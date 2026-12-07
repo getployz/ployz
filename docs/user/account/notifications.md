@@ -24,19 +24,25 @@ Active notifications resolve automatically once the underlying issue clears:
 - **Failed GitHub deploys**: resolve on the next clean deploy covering that service or environment.
 - **Failed automatic upgrades**: resolve on the next succeeded upgrade of that server (or when the server is removed or forgotten).
 - **Crashed services**: collapse repeated crashes into one row with an updated count, and resolve after a one-hour quiet window with no new crashes or on the next clean deploy of that service.
+- **Offline servers**: resolve when the server reconnects or sends a fresh heartbeat, or when the server is removed or forgotten.
+- **Domains needing attention**: resolve when the domain becomes ready, or when the domain, service, or environment is removed.
+- **Volume space**: open when disk usage reaches 90% and resolve once usage drops below 80%, or when the volume is removed.
 
 Any organization member can also click **Resolve** on an active notification to move it to **Resolved** manually.
 
 ## Notification types and preferences
 
-Each notification type has separate **In-app** and **Email** toggles. You can change them in **Account → Notifications** or from the preferences button inside the **Inbox** sheet:
+Each notification type has an **In-app** toggle, and the four types that send email also have a separate **Email** toggle (**Offline servers**, **Domains needing attention**, and **Volume space** are **In-app** only and have no **Email** toggle). You can change them in **Account → Notifications** or from the preferences button inside the **Inbox** sheet:
 
 - **Uptime incidents**: when a check goes down, and when it recovers. On hosted Cloud, an organization sends these once it has [Production](organizations.md#billing). Without it, Ployz still records the incident without alerting.
 - **Failed GitHub deploys**: when a deploy from a push or pull request fails, or Cloud loses track of it partway. The alert names the service that failed and links to the logs. A deploy that leaves services [waiting](../deploy/deployments.md#follow-a-deployment) alerts too, naming each service and what it waits on. A deploy you start yourself doesn't alert.
 - **Failed automatic upgrades**: when an automatic server upgrade fails.
 - **Crashed services**: when a service's replica exits with an error or runs out of memory. The alert names the service and the server, counts repeated crashes, and gives the last exit code. A service that keeps crashing sends at most one email an hour while updating its Inbox row in place. A stop, a restart, or a deploy you asked for doesn't alert. A [self-hosted](#on-a-self-hosted-ployz-cloud) Cloud emits these only with log shipping on.
+- **Offline servers**: when a server goes offline in cluster gossip, stops answering Ployz Cloud, or misses observe heartbeats for more than five minutes. **In-app** only (no **Email** toggle).
+- **Domains needing attention**: when a service domain or your Cluster Domain fails DNS or TLS checks. **In-app** only (no **Email** toggle).
+- **Volume space**: when a managed volume crosses 90% disk usage (escalating at 95%). To avoid alert flap, it stays active until usage drops below 80%. **In-app** only (no **Email** toggle).
 
-Both **In-app** and **Email** start enabled. Changes save immediately. Turning **In-app** off hides that type from your Inbox and excludes it from your badge count without affecting other members or your email setting.
+Both **In-app** and **Email** start enabled where supported. Changes save immediately. Turning **In-app** off hides that type from your Inbox and excludes it from your badge count without affecting other members or your email setting.
 
 From the CLI, `ployz account notifications` shows your email choices, and a flag per kind changes one:
 

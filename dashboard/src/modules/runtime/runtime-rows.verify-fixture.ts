@@ -48,14 +48,16 @@ export const verifyKinRuntimeRows = (): RuntimeRow[] => {
   return project(ops);
 };
 
+export const verifyRuntimeMachineRows = () => [
+  machine(NORMAL, "fra-1", "up", "0.3.0", [requirements.liveLogs.capability], "fra"),
+  machine(ONES, "fra-2", "down", "0.3.0", [requirements.liveLogs.capability], "fra"),
+  machine(TWOS, "syd-1", "up", "0.2.4", [requirements.liveLogs.capability], "syd"),
+  machine(FOURS, "ams-1", "up", "0.3.0", [requirements.liveLogs.capability]),
+];
+
 /** The browser rows `FAKE_SERVERS` shows: four Servers, one down and one on an older Ployz, and six Services. */
 export const verifyRuntimeRows = (): RuntimeRow[] => {
-  const ops: RowOp[] = [
-    machine(NORMAL, "fra-1", "up", "0.3.0", [requirements.liveLogs.capability], "fra"),
-    machine(ONES, "fra-2", "down", "0.3.0", [requirements.liveLogs.capability], "fra"),
-    machine(TWOS, "syd-1", "up", "0.2.4", [requirements.liveLogs.capability], "syd"),
-    machine(FOURS, "ams-1", "up", "0.3.0", [requirements.liveLogs.capability]),
-  ].map((row) => ({ op: "put", kind: "machine", row }));
+  const ops: RowOp[] = verifyRuntimeMachineRows().map((row) => ({ op: "put", kind: "machine", row }));
   for (const container of [
     ...service("api", [NORMAL, TWOS]),
     ...service("cron", [NORMAL]),

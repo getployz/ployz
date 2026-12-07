@@ -33,6 +33,8 @@ import { linkGithubInstallation, upsertCachedGithubRepositories, upsertGithubIns
 import { InngestClient, type PloyzInngest } from "#/modules/inngest/client";
 import { account, session, user } from "#/modules/identity/tables";
 import { clusterSealingKey, organizationMachine } from "#/modules/machines/tables";
+import { syncServerOfflineNotifications } from "#/modules/machines/server-offline-notifications.server";
+import { verifyRuntimeMachineRows } from "#/modules/runtime/runtime-rows.verify-fixture";
 import { ensurePersonalOrganizationForUser } from "#/modules/organization/organization-state.server";
 import { permissionsOf } from "#/modules/organization/permissions";
 import { member, organization } from "#/modules/organization/tables";
@@ -159,6 +161,9 @@ const seed = Effect.gen(function* () {
     });
     const publicKey = Buffer.from(generateKeyPairSync("x25519").publicKey.export({ format: "jwk" }).x ?? "", "base64url").toString("base64");
     yield* drizzle.insert(clusterSealingKey).values({ organizationId, clusterKey, publicKey });
+    if (process.env["PLOYZ_VERIFY_RUNTIME"] === "1") {
+      yield* syncServerOfflineNotifications(organizationId, { machines: verifyRuntimeMachineRows(), incomplete: [] });
+    }
   }
 
   yield* write("project shop", { command: "create_project", id: randomUUID(), name: "shop", default_environment: randomUUID() });

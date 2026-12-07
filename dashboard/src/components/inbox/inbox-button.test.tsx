@@ -46,8 +46,24 @@ type Feed = ReturnType<typeof feedOf>;
 
 const settings: NotificationSettings = {
   mailOn: true, shippingOn: true,
-  channels: { uptime: "email", "deploy-failed": "email", "upgrade-failed": "email", crash: "email" },
-  inApp: { uptime: true, "deploy-failed": true, "upgrade-failed": true, crash: true },
+  channels: {
+    uptime: "email",
+    "deploy-failed": "email",
+    "upgrade-failed": "email",
+    crash: "email",
+    "server-offline": "email",
+    "domain-attention": "email",
+    "volume-space": "email",
+  },
+  inApp: {
+    uptime: true,
+    "deploy-failed": true,
+    "upgrade-failed": true,
+    crash: true,
+    "server-offline": true,
+    "domain-attention": true,
+    "volume-space": true,
+  },
 };
 
 function show({ proposals = [], joins = [], liveUntil = new Date(Date.now() + 60_000), feed = feedOf([]), all, at = "/a" }: {
