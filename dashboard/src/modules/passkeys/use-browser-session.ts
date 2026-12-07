@@ -1,9 +1,13 @@
 import { useEffect, useState } from "react";
-import { useMatch } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import { forgetExpiredSessions, forgetIfSessionOver, type HeldSession, liveSessionIn, onSessionChange, SERVER_CLOCK_AHEAD_MARGIN_MS, type SessionOwner } from "./browser-session";
 
+function signedIn(router: ReturnType<typeof useRouter> | null): string | undefined {
+  return router?.state.matches.find((match) => match.routeId === "__root__")?.loaderData?.session?.user.id;
+}
+
 export function useSessionOwner(organization: string | undefined): SessionOwner | null {
-  const user = useMatch({ from: "__root__", select: (match) => match.loaderData?.session?.user.id });
+  const user = signedIn(useRouter({ warn: false }));
   return user === undefined || organization === undefined ? null : { user, organization };
 }
 
@@ -35,7 +39,7 @@ export function useBrowserSession(owner: SessionOwner | null): HeldSession | nul
 }
 
 export function useForgetOverSession(organization: string, problem: string | undefined) {
-  const user = useMatch({ from: "__root__", select: (match) => match.loaderData?.session?.user.id });
+  const user = signedIn(useRouter({ warn: false }));
   useEffect(() => {
     if (user !== undefined && problem !== undefined) void forgetIfSessionOver({ user, organization }, problem);
   }, [user, organization, problem]);
