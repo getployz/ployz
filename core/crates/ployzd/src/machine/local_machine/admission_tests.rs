@@ -812,14 +812,20 @@ async fn a_trash_restore_of_an_entry_not_listed_readable_changes_nothing() {
     );
 }
 
-#[tokio::test]
-async fn a_trash_restore_in_place_of_a_copy_forgets_the_point_its_baton_fixed() {
+async fn replace_on_a_held_baton(
+    restore: Value,
+) -> (
+    Result<ployz_core::TrashRestored, Error>,
+    Vec<ployz_core::baton::Mount<ployz_core::baton::MachineIds>>,
+    ployz_core::baton::Number,
+) {
     use ployz_core::baton::{Held, MachineIds, Mount, Number, Record, ServiceBirth};
     let fixture = fixture().await;
     let dir = crate::test_dir::TestDir::new("replace-trash");
     std::fs::create_dir_all(&dir.0).unwrap();
     let name = ployz_core::DockerVolumeName::parse("app_data").unwrap();
     let origin = VolumeOrigin::legacy(&name);
+    let other = VolumeOrigin::legacy(&ployz_core::DockerVolumeName::parse("app_logs").unwrap());
     let (runtime, _docker) =
         crate::docker::test_support::fake_runtime_with(Default::default()).await;
     let birth = ServiceBirth {
@@ -831,10 +837,16 @@ async fn a_trash_restore_in_place_of_a_copy_forgets_the_point_its_baton_fixed() 
         number: Number(4),
         branch: None,
         owner: ployz_core::DeploymentLogId::parse("r1").unwrap(),
-        volumes: vec![Mount {
-            volume: origin,
-            point: Some(ployz_core::SnapshotGuid::new(9)),
-        }],
+        volumes: vec![
+            Mount {
+                volume: origin,
+                point: Some(ployz_core::SnapshotGuid::new(9)),
+            },
+            Mount {
+                volume: other,
+                point: Some(ployz_core::SnapshotGuid::new(5)),
+            },
+        ],
         started: Vec::new(),
         skipped: Vec::new(),
         fault: None,
@@ -845,16 +857,15 @@ async fn a_trash_restore_in_place_of_a_copy_forgets_the_point_its_baton_fixed() 
     runtime.lifecycle().keep_baton(&birth, &held).await.unwrap();
     let plugin = crate::storage::test_support::FakePlugin::default();
     let id = "c".repeat(26);
-    let replaced = "d".repeat(26);
     plugin.reply(
         crate::volume_copy::TRASH_LIST_ROUTE,
         json!({"Ok": {"entries": [{"id": id, "place": "root", "name": name,
             "origin": origin, "trashed_at": 0, "expires_at": 0, "used_bytes": 0}]}}),
     );
+    plugin.reply(crate::volume_copy::TRASH_RESTORE_ROUTE, restore);
     plugin.reply(
-        crate::volume_copy::TRASH_RESTORE_ROUTE,
-        json!({"Ok": {"id": id, "name": name, "place": "root",
-            "state": {"kind": "restored", "epoch": 1}, "replaced": replaced}}),
+        crate::volume_copy::SNAPSHOT_TAKE_ROUTE,
+        json!({"Ok": {"taken": "77", "newest": "77"}}),
     );
     let (served, _server) = plugin.serve(&dir.0);
     let machine = fixture
@@ -864,24 +875,54 @@ async fn a_trash_restore_in_place_of_a_copy_forgets_the_point_its_baton_fixed() 
         .with_plugin(served);
     let request = ployz_core::RestoreTrashRequest {
         id: ployz_core::TrashId::parse(&id).unwrap(),
-        promote: false,
+        promote: true,
         replace: Some(ployz_core::Replace::Empty),
         approval: None,
     };
-    machine.restore_trash(&request).await.unwrap();
+    let restored = machine.restore_trash(&request).await;
     let batons = runtime.lifecycle().batons().await.unwrap();
     let Some(Record::Held(kept)) =
         crate::docker::baton_gate::naming(&batons, &[origin]).map(|kept| kept.record.clone())
     else {
         panic!("{batons:?}");
     };
-    assert_eq!(kept.number, Number(4));
+    (restored, kept.volumes, kept.number)
+}
+
+#[tokio::test]
+async fn a_replace_fixes_the_baton_on_the_data_it_put_back_and_only_once_it_landed() {
+    use ployz_core::SnapshotGuid;
+    let name = ployz_core::DockerVolumeName::parse("app_data").unwrap();
+    let points = |volumes: &[ployz_core::baton::Mount<_>]| -> Vec<Option<SnapshotGuid>> {
+        volumes.iter().map(|mount| mount.point).collect()
+    };
+    let (restored, volumes, number) = replace_on_a_held_baton(json!({"Ok": {
+        "id": "c".repeat(26), "name": name, "place": "root",
+        "state": {"kind": "restored", "epoch": 1}, "replaced": "d".repeat(26)}}))
+    .await;
+    assert!(restored.is_ok(), "{restored:?}");
+    assert_eq!(number, ployz_core::baton::Number(4));
     assert_eq!(
-        kept.volumes,
-        vec![Mount {
-            volume: origin,
-            point: None
-        }]
+        points(&volumes),
+        [Some(SnapshotGuid::new(77)), Some(SnapshotGuid::new(5))]
+    );
+    let (restored, volumes, _) = replace_on_a_held_baton(json!({"Ok": {
+        "id": "c".repeat(26), "name": name, "place": "root",
+        "state": {"kind": "pinned", "epoch": 1}}}))
+    .await;
+    assert!(restored.is_ok(), "{restored:?}");
+    assert_eq!(
+        points(&volumes),
+        [Some(SnapshotGuid::new(9)), Some(SnapshotGuid::new(5))]
+    );
+    let (restored, volumes, _) = replace_on_a_held_baton(
+        json!({"Err": {"code": "conflict", "message": "a Container uses it", "details": null}}),
+    )
+    .await;
+    assert!(restored.is_err());
+    assert_eq!(
+        points(&volumes),
+        [Some(SnapshotGuid::new(9)), Some(SnapshotGuid::new(5))]
     );
 }
 

@@ -335,16 +335,17 @@ impl LocalMachine {
         switch
             .finish_detached(move |switch| async move {
                 switch.open_preview_arrival(&name).await?;
-                if request.replace.is_some() {
-                    switch.unfix_point(origin).await?;
-                }
-                switch
+                let restored: ployz_core::TrashRestored = switch
                     .volume_verb(
                         "RestoreTrash",
                         crate::volume_copy::TRASH_RESTORE_ROUTE,
                         &request,
                     )
-                    .await
+                    .await?;
+                if restored.replaced.is_some() {
+                    switch.reanchor(origin, &name, &restored.id).await?;
+                }
+                Ok(restored)
             })
             .await
     }
