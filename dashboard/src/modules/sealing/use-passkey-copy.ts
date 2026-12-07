@@ -11,10 +11,12 @@ type CopySetup = { readonly organizationId: string; readonly sealingKey: string;
 
 const asked = new Set<string>();
 const noPrfKey = (credentialId: string) => `ployz.passkey-no-prf.${credentialId}`;
+const declinedKey = (sealingKey: string, credentialId: string) => `ployz.passkey-copy-declined.${sealingKey}.${credentialId}`;
 
 async function setUpPasskeyCopy(organizationSlug: string, setup: CopySetup) {
   const passkeys = setup.passkeys.filter(({ credentialId }) =>
-    readStored(noPrfKey(credentialId)) === null && !asked.has(`${setup.sealingKey}\0${credentialId}`));
+    readStored(noPrfKey(credentialId)) === null && readStored(declinedKey(setup.sealingKey, credentialId)) === null
+    && !asked.has(`${setup.sealingKey}\0${credentialId}`));
   if (passkeys.length === 0) return false;
   const ask = (credentialId: string) => asked.add(`${setup.sealingKey}\0${credentialId}`);
   let answered: OnlyPasskey | undefined;
@@ -35,7 +37,7 @@ async function setUpPasskeyCopy(organizationSlug: string, setup: CopySetup) {
     await wrapPasskeyCopyFn({ data: { organizationSlug, body, assertion: signed } });
     return true;
   } catch {
-    if (answered === undefined) for (const { credentialId } of passkeys) ask(credentialId);
+    if (answered === undefined) for (const { credentialId } of passkeys) writeStored(declinedKey(setup.sealingKey, credentialId), "1");
     return false;
   }
 }
