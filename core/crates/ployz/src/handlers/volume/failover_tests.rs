@@ -324,9 +324,15 @@ fn a_start_anyway_the_server_took_is_recorded_in_cloud() {
     assert_eq!(*took.lock().unwrap(), 1);
     let written = written.lock().unwrap();
     assert_eq!(written.len(), 1);
-    let command: serde_json::Value = serde_json::from_str(&written[0]).unwrap();
-    assert_eq!(command["command"], "record_start_anyway");
-    assert_eq!(command["step"], serde_json::to_value(&step).unwrap());
+    let command: serde_json::Value = serde_json::from_str(written.first().unwrap()).unwrap();
+    assert_eq!(
+        command.get("command"),
+        Some(&serde_json::json!("record_start_anyway"))
+    );
+    assert_eq!(
+        command.get("step"),
+        Some(&serde_json::to_value(&step).unwrap())
+    );
     assert_eq!(pending.step(), None);
 }
 

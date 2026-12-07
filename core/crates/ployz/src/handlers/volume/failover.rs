@@ -464,7 +464,7 @@ pub(in crate::handlers) fn failover(
         })
         .map_err(|unsent| match unsent {
             Unsent::Refused(refused) if staged => unstaged(&store, &at, &restored, refused),
-            unsent => unsent.into(),
+            Unsent::Refused(error) | Unsent::Failed(error) => error,
         })?;
     failed_over(
         out,
