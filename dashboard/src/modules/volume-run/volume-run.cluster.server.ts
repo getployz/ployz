@@ -294,7 +294,7 @@ export function switchFailureMessage(
     case "written_here":
       return `${name}'s copy on ${machine.name} may hold writes no other Server has; only ployz volume mirror rm deletes it`;
     case "followed":
-      return `${name}'s mirror on ${machine.name} follows its writer and takes no other pulls`;
+      return `${name}'s mirror on ${machine.name} is kept current by its writer`;
     case "busy":
       return undefined;
   }

@@ -123,10 +123,11 @@ it every 15 minutes. It sends only what changed since the mirror's last point, c
 
 - **Not protected yet**: the first copy hasn't landed.
 - **Copying 1.2 GB of 4 GB**: a pull is under way.
-- **Live · 6 min old**: the mirror holds the volume as of 6 minutes ago, and `ployz volume failover`
-  can start the service from it.
-- **Not ready to take over**: `ployz volume failover` can't start the service from the mirror's
-  newest point yet. It clears at the volume's server's next pull.
+- **Live · 6 min old**: the mirror holds the volume as of 6 minutes ago, and this copy can take
+  over. `ployz volume failover` still takes only
+  [a service with one volume](volumes.md#when-a-deploy-handed-it-to-a-server-that-stopped-answering).
+- **Not ready to take over**: `ployz volume failover` can't start from the mirror's newest point
+  yet. It clears at the volume's server's next pull.
 - **Lagging · 52 min old**: the mirror's newest point is older than three pulls, 45 minutes,
   whatever the reason.
 - **Lagging: no room on web-2**: the last pull failed, here because web-2 is full. It shows until

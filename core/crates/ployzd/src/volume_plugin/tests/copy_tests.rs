@@ -451,7 +451,7 @@ async fn the_cut_refuses_a_root_written_after_an_existing_target() {
 async fn a_pull_refuses_a_mirror_its_writer_follows() {
     let test = test_dir();
     let (socket, server) = slot(&test, &[("w-1-1", 11)]);
-    set_property(&test, SLOT, "ployz:mirror-home", &"a".repeat(32));
+    set_property(&test, SLOT, "ployz:mirror-home", "::1");
 
     let reply = post(&socket, "/Volume.Copy.Pull", pull("w-1-2")).await;
     assert_eq!(reason(&reply), "followed", "{reply}");
@@ -460,6 +460,21 @@ async fn a_pull_refuses_a_mirror_its_writer_follows() {
         Some(&json!("11"))
     );
     assert!(effects(&commands(&test)).is_empty(), "{}", commands(&test));
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_pull_from_another_writer_reaches_a_mirror_its_old_writer_started() {
+    let test = test_dir();
+    let (socket, server) = slot(&test, &[("w-1-1", 11)]);
+    set_property(&test, SLOT, "ployz:mirror-home", "fd00::2");
+
+    let reply = post(&socket, "/Volume.Copy.Pull", pull("w-1-2")).await;
+    assert_ne!(
+        reply.pointer("/Err/details/reason"),
+        Some(&json!("followed")),
+        "{reply}"
+    );
     server.abort();
 }
 

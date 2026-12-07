@@ -586,13 +586,17 @@ impl VolumeStorage {
             }
         };
         let parent = DatasetLayout::of(&scope.pool).slot_parent(&scope.name);
-        if scope.slot().is_some() && self.marks(&parent).local(Mark::MirrorHome).await?.is_some() {
+        let home = match scope.slot() {
+            Some(_) => self.marks(&parent).local(Mark::MirrorHome).await?,
+            None => None,
+        };
+        if home.as_deref() == Some(request.from.0.to_string().as_str()) {
             return Err(self
                 .refuse_found(
                     &scope,
                     CopyRefusal::Followed,
                     format!(
-                        "Volume {} is a Mirror here; it pulls only from the Server that started it",
+                        "Volume {} is a Mirror its writer keeps current itself",
                         scope.name
                     ),
                 )
