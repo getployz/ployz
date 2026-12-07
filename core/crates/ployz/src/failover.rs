@@ -665,8 +665,8 @@ pub async fn retire(client: &Client, step: Signed<RetireStep>) -> Result<Retired
         .map(|observed| observed.machine.name.to_string());
     let warnings = old_copies_on(client, &machines, &body.namespace).await;
     if let Some(runs_on) = &named
-        && let Some((service, _, on)) =
-            unstarted_failovers(&warnings, runs_on).find(|(_, birth, _)| **birth == body.birth)
+        && let Some(UnstartedFailover { service, on, .. }) =
+            unstarted_failovers(&warnings, runs_on).find(|failover| *failover.birth == body.birth)
     {
         return Err(RpcError::new(
             RpcErrorCode::Conflict,
@@ -691,12 +691,16 @@ pub async fn retire(client: &Client, step: Signed<RetireStep>) -> Result<Retired
     }
 }
 
-/// Each failover that never started while its Service still runs on `runs_on`: its
-/// Service, its birth and the failover's Server.
+pub(crate) struct UnstartedFailover<'a> {
+    pub(crate) service: &'a ServiceName,
+    pub(crate) birth: &'a ServiceBirth,
+    pub(crate) on: &'a str,
+}
+
 pub(crate) fn unstarted_failovers<'a>(
     warnings: &'a [DeployWarning],
     runs_on: &'a str,
-) -> impl Iterator<Item = (&'a ServiceName, &'a ServiceBirth, &'a str)> {
+) -> impl Iterator<Item = UnstartedFailover<'a>> {
     warnings.iter().filter_map(move |warning| {
         if let DeployWarning::OldCopy {
             service,
@@ -707,7 +711,11 @@ pub(crate) fn unstarted_failovers<'a>(
         } = warning
             && running == runs_on
         {
-            Some((service, birth, on.as_str()))
+            Some(UnstartedFailover {
+                service,
+                birth,
+                on: on.as_str(),
+            })
         } else {
             None
         }

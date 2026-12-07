@@ -563,35 +563,17 @@ pub enum PeersSay {
     NoAnswer,
 }
 
-/// Whether the mark a peers' ask left at `marked`, the branch this Server's line was on
-/// then, still holds for its record now: the start gate asks the peers again while it does.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct PassedOverMark<I: Ids> {
+    pub branch: Option<I::Branch>,
+}
+
 #[must_use]
-pub fn mark_holds<I: Ids>(marked: Option<&Option<I::Branch>>, own: Option<&Record<I>>) -> bool {
-    marked.is_some_and(|branch| {
+pub fn mark_holds<I: Ids>(marked: Option<&PassedOverMark<I>>, own: Option<&Record<I>>) -> bool {
+    marked.is_some_and(|mark| {
         own.and_then(Record::held)
-            .is_some_and(|held| held.branch == *branch)
+            .is_some_and(|held| held.branch == mark.branch)
     })
-}
-
-/// What the start gate does with a run's or a person's start on a Server whose mark holds,
-/// once its peers said `say`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PassedOver {
-    /// Peers answered and none lists this Server: the mark ends and the start goes ahead.
-    Clear,
-    /// A holder on a newer branch still lists this Server.
-    Listed,
-    /// No peer answered, so a listing can't be ruled out.
-    Unheard,
-}
-
-#[must_use]
-pub const fn passed_over(say: PeersSay) -> PassedOver {
-    match say {
-        PeersSay::Skipped => PassedOver::Listed,
-        PeersSay::NotListed => PassedOver::Clear,
-        PeersSay::NoAnswer => PassedOver::Unheard,
-    }
 }
 
 /// The Containers a daemon start stops: each that runs on a governed Volume and that no

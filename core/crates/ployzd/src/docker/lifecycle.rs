@@ -239,7 +239,8 @@ impl Lifecycle {
     pub async fn passed_over(
         &self,
         birth: &ployz_core::baton::ServiceBirth,
-    ) -> Result<Option<Option<ployz_core::authority::StepDigest>>, Error> {
+    ) -> Result<Option<ployz_decide::baton::PassedOverMark<ployz_core::baton::MachineIds>>, Error>
+    {
         Ok(self.specs.passed_over(birth).await?)
     }
 

@@ -14,8 +14,8 @@ use ployz_core::{
 };
 use ployz_decide::{
     baton::{
-        Begin, PassedOver, PeersSay, Start, StartRefused, Starter, Steps, Take, admit_start,
-        begin_pass, end_pass, restart_after, take,
+        Begin, PeersSay, Start, StartRefused, Starter, Steps, Take, admit_start, begin_pass,
+        end_pass, restart_after, take,
     },
     snapshots,
 };
@@ -204,15 +204,15 @@ impl LocalMachine {
             .await
         {
             None => Ok(()),
-            Some(PassedOver::Clear) => {
+            Some(PeersSay::NotListed) => {
                 lifecycle.clear_passed_over(&birth).await?;
                 tracing::info!(%service, ?birth, "no peer lists this Server past anymore; it starts again");
                 Ok(())
             }
-            Some(PassedOver::Listed) => Err(refused(format!(
+            Some(PeersSay::Skipped) => Err(refused(format!(
                 "{service} failed over to another Server, so it doesn't start here. Retire the copy you don't keep with ployz volume retire, then deploy again."
             ))),
-            Some(PassedOver::Unheard) => Err(refused(format!(
+            Some(PeersSay::NoAnswer) => Err(refused(format!(
                 "{service} failed over to another Server, and no other Server answers to say where it runs now, so it doesn't start here. Deploy again once another Server answers."
             ))),
         }

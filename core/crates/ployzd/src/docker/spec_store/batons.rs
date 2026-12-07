@@ -3,6 +3,7 @@ use ployz_core::{
     authority::StepDigest,
     baton::{KeptBaton, MachineIds, Record, ServiceBirth},
 };
+use ployz_decide::baton::PassedOverMark;
 use ployz_decide::volume_admit::{self, Create, DeleteRefused, End, Entry, Refused, Tag};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
@@ -55,15 +56,10 @@ impl MachineSpecStore {
         .await
     }
 
-    /// The branch this Machine's line of `birth` was on when its peers' ask found a newer
-    /// branch listing it, while that mark lasts.
-    ///
-    /// # Errors
-    /// The database's, and a row this store wrote that no longer decodes.
     pub async fn passed_over(
         &self,
         birth: &ServiceBirth,
-    ) -> Result<Option<Option<StepDigest>>, Error> {
+    ) -> Result<Option<PassedOverMark<MachineIds>>, Error> {
         let birth = serde_json::to_string(birth)?;
         self.run(move |connection| {
             connection
@@ -73,7 +69,11 @@ impl MachineSpecStore {
                     |row| row.get::<_, String>(0),
                 )
                 .optional()?
-                .map(|branch| serde_json::from_str(&branch).map_err(Error::from))
+                .map(|branch| {
+                    Ok(PassedOverMark {
+                        branch: serde_json::from_str(&branch)?,
+                    })
+                })
                 .transpose()
         })
         .await
@@ -219,7 +219,10 @@ mod tests {
         drop(store);
 
         let reopened = MachineSpecStore::open(&path).await.unwrap();
-        assert_eq!(reopened.passed_over(&birth).await.unwrap(), Some(None));
+        assert_eq!(
+            reopened.passed_over(&birth).await.unwrap(),
+            Some(ployz_decide::baton::PassedOverMark { branch: None })
+        );
         reopened.clear_passed_over(&birth).await.unwrap();
         assert_eq!(reopened.passed_over(&birth).await.unwrap(), None);
         assert_eq!(

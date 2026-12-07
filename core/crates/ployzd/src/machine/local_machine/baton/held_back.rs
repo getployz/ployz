@@ -6,7 +6,7 @@ use ployz_core::{
     authority::StepDigest,
     baton::{BatonStatus, MachineIds, Number, Record, ServiceBirth, past_closed},
 };
-use ployz_decide::baton::{PassedOver, PeersSay, mark_holds, passed_over};
+use ployz_decide::baton::{PassedOverMark, PeersSay, mark_holds};
 use tokio::time::Instant;
 
 use crate::{boot_pass::BootPassWait, machine::local_machine::LocalMachine};
@@ -150,14 +150,14 @@ fn hold(birth: &ServiceBirth, own: &Record<MachineIds>) -> Hold {
 }
 
 pub(super) async fn start_past<F: Future<Output = PeersSay>>(
-    marked: Option<&Option<StepDigest>>,
+    marked: Option<&PassedOverMark<MachineIds>>,
     own: &Record<MachineIds>,
     ask: impl FnOnce() -> F,
-) -> Option<PassedOver> {
+) -> Option<PeersSay> {
     if !mark_holds(marked, Some(own)) {
         return None;
     }
-    Some(passed_over(ask().await))
+    Some(ask().await)
 }
 
 pub(super) async fn first_skip<F: Future<Output = Option<BatonStatus>>>(

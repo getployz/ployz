@@ -11,7 +11,7 @@ use ployz_core::{
 use super::{BootGate, PeersSay, first_skip, lists, start_past};
 use crate::boot_pass::boot_pass_signal;
 use crate::machine::local_machine::LocalMachine;
-use ployz_decide::baton::PassedOver;
+use ployz_decide::baton::PassedOverMark;
 
 fn machine(fill: char) -> MachineId {
     MachineId::parse(fill.to_string().repeat(32)).unwrap()
@@ -247,26 +247,28 @@ async fn a_server_a_failover_went_past_starts_again_once_that_failover_is_retire
     let cases = [
         (
             "the failover was retired",
-            Some(None),
+            Some(PassedOverMark { branch: None }),
             Some(failover_retired),
-            Some(PassedOver::Clear),
+            Some(PeersSay::NotListed),
         ),
         (
             "the failover still holds",
-            Some(None),
+            Some(PassedOverMark { branch: None }),
             Some(holding(branch, 'a')),
-            Some(PassedOver::Listed),
+            Some(PeersSay::Skipped),
         ),
         (
             "no peer answers",
-            Some(None),
+            Some(PassedOverMark { branch: None }),
             None,
-            Some(PassedOver::Unheard),
+            Some(PeersSay::NoAnswer),
         ),
         ("never marked", None, Some(holding(branch, 'a')), None),
         (
             "marked on a line it left since",
-            Some(Some(StepDigest::of("earlier"))),
+            Some(PassedOverMark {
+                branch: Some(StepDigest::of("earlier")),
+            }),
             Some(holding(branch, 'a')),
             None,
         ),

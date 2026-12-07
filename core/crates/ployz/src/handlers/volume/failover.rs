@@ -916,8 +916,8 @@ struct OldCopy {
 
 fn failover_beside(warnings: &[DeployWarning], on: &str, service: &ServiceName) -> Option<String> {
     crate::failover::unstarted_failovers(warnings, on)
-        .find(|(named, _, _)| *named == service)
-        .map(|(_, _, failover)| failover.to_owned())
+        .find(|failover| failover.service == service)
+        .map(|failover| failover.on.to_owned())
 }
 
 fn old_copy(

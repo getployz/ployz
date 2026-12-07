@@ -7,8 +7,8 @@ use ployz_core::baton::{
     Confirmation, Held, Ids, Kind, Number, Pass, Proof, Record, Skipped, Started, To, past_closed,
 };
 use ployz_decide::baton::{
-    Begin, PassedOver, PeersSay, Start, Starter, Steps, Take, admit_start, begin_pass, end_pass,
-    mark_holds, passed_over, take,
+    Begin, PassedOverMark, PeersSay, Start, Starter, Steps, Take, admit_start, begin_pass,
+    end_pass, mark_holds, take,
 };
 use serde::{Deserialize, Serialize};
 use stateright::{Model, Property};
@@ -70,8 +70,8 @@ struct Host {
     restart_pending: bool,
     asked: bool,
     hold: Option<(Option<u8>, Number)>,
-    mark: Option<Option<u8>>,
-    learned: Option<Option<u8>>,
+    mark: Option<PassedOverMark<Past>>,
+    learned: Option<PassedOverMark<Past>>,
     stamp: Number,
 }
 
@@ -253,28 +253,31 @@ impl BatonPast {
 
     fn gate(self, state: &mut State, server: Server) -> bool {
         let host = state.host(server);
-        let marked = host.mark.filter(|_| !self.has(Change::GateIgnoresMark));
-        if !mark_holds(marked.as_ref(), host.record.as_ref()) {
+        let marked = host
+            .mark
+            .as_ref()
+            .filter(|_| !self.has(Change::GateIgnoresMark));
+        if !mark_holds(marked, host.record.as_ref()) {
             return true;
         }
-        let answer = passed_over(self.peers_say(state, server));
+        let answer = self.peers_say(state, server);
         let dropped = SERVERS.into_iter().any(|peer| {
             matches!(state.record(peer), Some(Record::Passed(passed)) if passed.successor.is_none() && passed.branch.is_some())
         });
         let refusal = match answer {
-            PassedOver::Clear if !self.has(Change::MarkNeverClears) => {
+            PeersSay::NotListed if !self.has(Change::MarkNeverClears) => {
                 state.event = dropped.then_some(Event::DeployedAfterDrop);
                 let host = state.host_mut(server);
                 host.mark = None;
                 host.learned = None;
                 return true;
             }
-            PassedOver::Clear => {
+            PeersSay::NotListed => {
                 state.refused_unlisted = true;
                 None
             }
-            PassedOver::Listed => Some(Event::DeployRefusedListed),
-            PassedOver::Unheard => Some(Event::DeployRefusedUnheard),
+            PeersSay::Skipped => Some(Event::DeployRefusedListed),
+            PeersSay::NoAnswer => Some(Event::DeployRefusedUnheard),
         };
         state.event = refusal;
         false
@@ -387,8 +390,10 @@ impl BatonPast {
                     .record
                     .as_ref()
                     .map(|record| (record.branch().copied(), record.number()));
-                host.mark = host.record.as_ref().map(|record| record.branch().copied());
-                host.learned = host.mark;
+                host.mark = host.record.as_ref().map(|record| PassedOverMark {
+                    branch: record.branch().copied(),
+                });
+                host.learned = host.mark.clone();
                 return Some(());
             }
         }
@@ -513,7 +518,7 @@ impl Model for BatonPast {
             })),
             running: Some(first),
             kept: Some(first),
-            ..idle
+            ..idle.clone()
         };
         vec![State {
             hosts: [x, idle.clone(), idle],
@@ -716,7 +721,10 @@ impl Model for BatonPast {
                     number: held.number,
                     branch: held.branch,
                 };
-                state.deployed_listed |= state.host(server).learned == Some(held.branch)
+                state.deployed_listed |= state.host(server).learned
+                    == Some(PassedOverMark {
+                        branch: held.branch,
+                    })
                     && state.listed_by_answering(container);
                 let (number, stamp) = (held.number, state.host(server).stamp);
                 first_start(
@@ -1003,8 +1011,8 @@ fn story(path: &[(State, Option<Action>)]) -> String {
                         number.0
                     )),
             );
-            if let Some(mark) = host.mark {
-                let _ = writeln!(story, "      marked passed over on {mark:?}");
+            if let Some(mark) = &host.mark {
+                let _ = writeln!(story, "      marked passed over on {:?}", mark.branch);
             }
         }
     }
