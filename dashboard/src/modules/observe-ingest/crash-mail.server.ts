@@ -4,7 +4,11 @@ import { Effect } from "effect";
 import { placeService } from "#/modules/config-store/store-places.server";
 import { namespaceOf, runtimeName } from "#/modules/config-store/store-deployments";
 import { crashMail, type CrashPlace } from "#/modules/observe-ingest/crash-mail";
-import { emitNotification, findActiveNotification } from "#/modules/notifications/notifications.server";
+import {
+  emitNotification,
+  findActiveNotification,
+  findLatestNotificationResolution,
+} from "#/modules/notifications/notifications.server";
 import { queueOrganizationMail } from "#/modules/notifications/recipients.server";
 import { PRUNE_BATCH_ROWS } from "#/modules/inngest/prune";
 import { AppConfig } from "#/server/config.server";
@@ -60,50 +64,67 @@ export const claimCrashMail = Effect.fn("CrashMail.claim")(function* (
     if (context !== null) {
       const dedupeKey = `crash:${serviceId}`;
       const active = yield* findActiveNotification(organizationId, dedupeKey, now);
-      let episodeCount = unmailed.length;
-      if (active !== null) {
-        const [counted] = yield* drizzle.execute<{ total: number }>(sql`
-          select count(*)::int as total from crash_event
-          where organization_id = ${organizationId}
-            and service_id = ${serviceId}
-            and (mailed_at is null or mailed_at >= ${active.createdAt.toISOString()}::timestamptz)
-        `, "objects");
-        episodeCount = Math.max(counted?.total ?? unmailed.length, unmailed.length);
+      const latestResolvedAt = yield* findLatestNotificationResolution(organizationId, dedupeKey, now);
+      const resolvedBeforeMs = latestResolvedAt?.getTime() ?? null;
+      const freshCrashes = resolvedBeforeMs === null
+        ? unmailed
+        : unmailed.filter((row) => row.occurredMs > resolvedBeforeMs);
+      const [firstFresh] = freshCrashes;
+      if (firstFresh !== undefined) {
+        const lastFresh = freshCrashes.reduce((latest, row) => row.occurredMs >= latest.occurredMs ? row : latest, firstFresh);
+        let episodeCount = freshCrashes.length;
+        if (active !== null) {
+          const [counted] = yield* drizzle.execute<{ total: number }>(sql`
+            select count(*)::int as total from crash_event
+            where organization_id = ${organizationId}
+              and service_id = ${serviceId}
+              and (mailed_at is null or mailed_at >= ${active.createdAt.toISOString()}::timestamptz)
+              ${latestResolvedAt !== null ? sql`and occurred_at > ${latestResolvedAt.toISOString()}::timestamptz` : sql``}
+          `, "objects");
+          episodeCount = Math.max(counted?.total ?? freshCrashes.length, freshCrashes.length);
+        }
+        const autoResolveMs = Math.max(lastFresh.occurredMs + MAIL_GAP_MS, active?.autoResolveAt?.getTime() ?? 0);
+        const unchanged = active !== null
+          && active.count === episodeCount
+          && active.autoResolveAt?.getTime() === autoResolveMs;
+        if (!unchanged) {
+          const freshServerName = serverNames.get(lastFresh.machineId) ?? lastFresh.machineId.slice(0, 12);
+          const ended = crashEnded(lastFresh.exitCode, lastFresh.oom);
+          const title = episodeCount === 1 ? `${serviceName} crashed` : `${serviceName} crashed ${episodeCount} times`;
+          const body = placed !== null
+            ? `${placed.project} / ${placed.environment} · Replica on ${freshServerName} ${ended}.`
+            : `Replica on ${freshServerName} ${ended}.`;
+          const target = placed !== null
+            ? {
+                kind: "service" as const,
+                organizationSlug: context.organizationSlug,
+                project: placed.project,
+                environment: placed.environment,
+                serviceId,
+                tab: "logs" as const,
+              }
+            : {
+                kind: "server" as const,
+                organizationSlug: context.organizationSlug,
+                machineId: lastFresh.machineId,
+              };
+          yield* emitNotification({
+            organizationId,
+            kind: "crash",
+            dedupeKey,
+            severity: "destructive",
+            title,
+            body,
+            target,
+            resourceKind: "service",
+            resourceId: serviceId,
+            count: episodeCount,
+            countMode: "replace",
+            autoResolveAt: new Date(autoResolveMs),
+            now,
+          });
+        }
       }
-      const ended = crashEnded(last.exitCode, last.oom);
-      const title = episodeCount === 1 ? `${serviceName} crashed` : `${serviceName} crashed ${episodeCount} times`;
-      const body = placed !== null
-        ? `${placed.project} / ${placed.environment} · Replica on ${serverName} ${ended}.`
-        : `Replica on ${serverName} ${ended}.`;
-      const target = placed !== null
-        ? {
-            kind: "service" as const,
-            organizationSlug: context.organizationSlug,
-            project: placed.project,
-            environment: placed.environment,
-            serviceId,
-            tab: "logs" as const,
-          }
-        : {
-            kind: "server" as const,
-            organizationSlug: context.organizationSlug,
-            machineId: last.machineId,
-          };
-      yield* emitNotification({
-        organizationId,
-        kind: "crash",
-        dedupeKey,
-        severity: "destructive",
-        title,
-        body,
-        target,
-        resourceKind: "service",
-        resourceId: serviceId,
-        count: episodeCount,
-        countMode: "replace",
-        autoResolveAt: new Date(last.occurredMs + MAIL_GAP_MS),
-        now,
-      });
     }
 
     const [mailed] = yield* drizzle.execute<{ ms: number | null }>(sql`

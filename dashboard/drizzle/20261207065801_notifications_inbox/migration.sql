@@ -37,6 +37,7 @@ CREATE INDEX "notification_org_status_updated_idx" ON "notification" ("organizat
 CREATE INDEX "notification_status_updated_idx" ON "notification" ("status","updated_at" DESC NULLS LAST);--> statement-breakpoint
 CREATE INDEX "notification_active_resource_idx" ON "notification" ("organization_id","resource_kind","resource_id") WHERE "status" = 'active';--> statement-breakpoint
 CREATE INDEX "notification_auto_resolve_idx" ON "notification" ("auto_resolve_at") WHERE "status" = 'active' and "auto_resolve_at" is not null;--> statement-breakpoint
+CREATE INDEX "notification_active_summary_idx" ON "notification" ("organization_id","id","kind","severity","auto_resolve_at") WHERE "status" = 'active';--> statement-breakpoint
 CREATE INDEX "notification_receipt_user_idx" ON "notification_receipt" ("user_id","notification_id");--> statement-breakpoint
 ALTER TABLE "notification" ADD CONSTRAINT "notification_organization_id_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organization"("id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "notification" ADD CONSTRAINT "notification_resolved_by_user_id_user_id_fkey" FOREIGN KEY ("resolved_by_user_id") REFERENCES "user"("id") ON DELETE SET NULL;--> statement-breakpoint

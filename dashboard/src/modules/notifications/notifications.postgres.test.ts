@@ -8,6 +8,7 @@ import { user } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
 import {
   buildInboxQuery,
+  buildInboxUnreadSummaryQuery,
   emitNotification,
   listInboxNotifications,
   manualResolveNotification,
@@ -565,6 +566,154 @@ describe("producer end-to-end integration (uptime, crash, deploy-failed)", () =>
       expect(feed.active.filter((n) => n.kind === "deploy-failed")).toHaveLength(0);
     })));
   }, 60_000);
+
+  it("does not reopen a manually resolved crash notification when the delayed email retry runs", async () => {
+    const prodOrg = "00000000-0000-4000-8000-00000000c501";
+    const projectId = "00000000-0000-4000-8000-00000000c502";
+    const envId = "00000000-0000-4000-8000-00000000c503";
+    const svcId = "00000000-0000-4000-8000-00000000c504";
+
+    await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const testInngest = new Inngest({ id: "crash-resolve-retry-test" });
+      vi.spyOn(testInngest, "send").mockResolvedValue({ ids: [] });
+      const services = yield* storeTestCloud({ inngest: testInngest, env: { APP_URL: "https://cloud.example.com" } });
+      const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(services));
+
+      const ownerId = yield* provide(seedStoreOrganization(prodOrg, { name: "CrashOrg", slug: "crashorg" }));
+      yield* provide(enrollStoreServer(prodOrg));
+      const enrolledMachine = machineId("0");
+      const store = yield* provide(cloudStore);
+      yield* Effect.promise(() => store.write(prodOrg, { command: "create_project", id: projectId, name: "shop", default_environment: envId }));
+      yield* Effect.promise(() => store.write(prodOrg, { command: "create_service", id: svcId, environment: { project: null, environment: null }, name: "api", image: "nginx:1" }));
+
+      yield* provide(Effect.gen(function* () {
+        const { drizzle } = yield* Database;
+        yield* drizzle.execute(sql`insert into config_namespace (organization_id, namespace, environment_id) values (${prodOrg}, 'shop-prod', ${envId}) on conflict do nothing`);
+        yield* drizzle.insert(crashEvent).values({
+          organizationId: prodOrg, machineId: enrolledMachine, eventId: "r-1", serviceId: svcId, serviceName: "shop-prod/api",
+          replica: "1", containerId: "a".repeat(64), deploymentId: null, exitCode: 137, oom: true,
+          occurredAt: new Date("2026-10-15T04:00:00Z"), receivedAt: new Date("2026-10-15T04:00:00Z"),
+        });
+      }));
+      const firstClaim = yield* provide(claimCrashMail(prodOrg, svcId, new Date("2026-10-15T04:01:00Z"), new Map([[enrolledMachine, "fra-1"]])));
+      expect(firstClaim).toEqual({ kind: "mailed", count: 1 });
+
+      yield* provide(Effect.gen(function* () {
+        const { drizzle } = yield* Database;
+        yield* drizzle.insert(crashEvent).values({
+          organizationId: prodOrg, machineId: enrolledMachine, eventId: "r-2", serviceId: svcId, serviceName: "shop-prod/api",
+          replica: "1", containerId: "b".repeat(64), deploymentId: null, exitCode: 137, oom: true,
+          occurredAt: new Date("2026-10-15T04:20:00Z"), receivedAt: new Date("2026-10-15T04:20:00Z"),
+        });
+      }));
+      const waitClaim = yield* provide(claimCrashMail(prodOrg, svcId, new Date("2026-10-15T04:21:00Z"), new Map([[enrolledMachine, "fra-1"]])));
+      expect(waitClaim.kind).toBe("wait");
+
+      const beforeResolve = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "crashorg" }, new Date("2026-10-15T04:22:00Z")));
+      expect(beforeResolve.active).toHaveLength(1);
+      const originalId = beforeResolve.active[0]?.id;
+      if (originalId === undefined) throw new Error("expected active crash notification");
+
+      yield* provide(manualResolveNotification({ userId: ownerId }, originalId, new Date("2026-10-15T04:25:00Z")));
+
+      const retryClaim = yield* provide(claimCrashMail(prodOrg, svcId, new Date("2026-10-15T05:01:00Z"), new Map([[enrolledMachine, "fra-1"]])));
+      expect(retryClaim).toEqual({ kind: "mailed", count: 1 });
+
+      const afterRetry = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "crashorg" }, new Date("2026-10-15T05:02:00Z")));
+      expect(afterRetry.active).toHaveLength(0);
+      expect(afterRetry.resolved).toHaveLength(1);
+      expect(afterRetry.resolved[0]?.id).toBe(originalId);
+      expect(afterRetry.resolved[0]?.status).toBe("resolved");
+
+      yield* provide(Effect.gen(function* () {
+        const { drizzle } = yield* Database;
+        yield* drizzle.insert(crashEvent).values({
+          organizationId: prodOrg, machineId: enrolledMachine, eventId: "r-3", serviceId: svcId, serviceName: "shop-prod/api",
+          replica: "1", containerId: "c".repeat(64), deploymentId: null, exitCode: 1, oom: false,
+          occurredAt: new Date("2026-10-15T05:10:00Z"), receivedAt: new Date("2026-10-15T05:10:00Z"),
+        });
+      }));
+      yield* provide(claimCrashMail(prodOrg, svcId, new Date("2026-10-15T05:11:00Z"), new Map([[enrolledMachine, "fra-1"]])));
+      const afterNewCrash = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "crashorg" }, new Date("2026-10-15T05:12:00Z")));
+      expect(afterNewCrash.active).toHaveLength(1);
+      expect(afterNewCrash.active[0]?.id).not.toBe(originalId);
+      expect(afterNewCrash.active[0]?.count).toBe(1);
+    })));
+  }, 60_000);
+
+  it("resolves an active uptime notification even when its recovery email alert expires after 1 hour", async () => {
+    const prodOrg = "00000000-0000-4000-8000-00000000c601";
+    const projectId = "00000000-0000-4000-8000-00000000c602";
+    const envId = "00000000-0000-4000-8000-00000000c603";
+    const svcId = "00000000-0000-4000-8000-00000000c604";
+
+    await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const testInngest = new Inngest({ id: "uptime-expired-recovery-test" });
+      vi.spyOn(testInngest, "send").mockResolvedValue({ ids: [] });
+      const services = yield* storeTestCloud({ inngest: testInngest, env: { APP_URL: "https://cloud.example.com" } });
+      const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(services));
+
+      const ownerId = yield* provide(seedStoreOrganization(prodOrg, { name: "UptimeOrg", slug: "uptimeorg" }));
+      const store = yield* provide(cloudStore);
+      yield* Effect.promise(() => store.write(prodOrg, { command: "create_project", id: projectId, name: "shop", default_environment: envId }));
+      yield* Effect.promise(() => store.write(prodOrg, { command: "create_service", id: svcId, environment: { project: null, environment: null }, name: "api", image: "nginx:1" }));
+
+      const [check] = yield* provide(Effect.gen(function* () {
+        const { drizzle } = yield* Database;
+        return yield* drizzle.execute<{ id: string }>(sql`
+          insert into uptime_check (organization_id, name, url, environment_id, service_id)
+          values (${prodOrg}, 'api', 'https://api.uptimeorg.test/health', ${envId}, ${svcId}) returning id
+        `, "objects");
+      }));
+      if (check === undefined) throw new Error("expected uptime_check row");
+
+      const runStatement = (text: string, values: readonly unknown[]) => provide(Effect.gen(function* () {
+        const { drizzle } = yield* Database;
+        return yield* drizzle.execute(
+          sql.join(text.split(/\$(\d+)/).map((part, idx) => (idx % 2 === 0 ? sql.raw(part) : sql`${values[Number(part) - 1]}`))),
+          "objects",
+        );
+      }));
+
+      const incidentId = randomUUID();
+      const evidence = {
+        quorum: { distinctRegions: 2 },
+        observations: [{ region: "fra", kind: "confirm", verdict: "fail", status: 503, failedPhase: null, error: null, remoteIp: null, at: "2026-10-15T03:00:00Z" }],
+      };
+      yield* runStatement(controlPlaneStatements.open, [check.id, 1, incidentId, "2026-10-15T03:00:00Z", evidence, { transition: "opened" }]);
+      yield* provide(Effect.gen(function* () {
+        const { drizzle } = yield* Database;
+        yield* drizzle.execute(sql`update uptime_alert set created_at = '2026-10-15T03:00:00Z'::timestamptz where incident_id = ${incidentId} and kind = 'opened'`);
+      }));
+      yield* provide(sendUptimeAlerts(new Date("2026-10-15T03:01:00Z")));
+
+      let feed = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "uptimeorg" }, new Date("2026-10-15T03:02:00Z")));
+      expect(feed.active).toHaveLength(1);
+      expect(feed.active[0]?.title).toBe("api is down");
+
+      yield* runStatement(controlPlaneStatements.observedClose, [incidentId, 1, "2026-10-15T03:05:00Z", { kind: "observed" }, { transition: "resolved" }]);
+      yield* provide(Effect.gen(function* () {
+        const { drizzle } = yield* Database;
+        yield* drizzle.execute(sql`update uptime_alert set created_at = '2026-10-15T03:05:00Z'::timestamptz where incident_id = ${incidentId} and kind = 'resolved'`);
+      }));
+
+      yield* provide(sendUptimeAlerts(new Date("2026-10-15T04:06:00Z")));
+
+      const [resolvedAlert] = yield* provide(Effect.gen(function* () {
+        const { drizzle } = yield* Database;
+        return yield* drizzle.execute<{ state: string }>(sql`
+          select state from uptime_alert where incident_id = ${incidentId} and kind = 'resolved'
+        `, "objects");
+      }));
+      expect(resolvedAlert?.state).toBe("expired");
+
+      feed = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "uptimeorg" }, new Date("2026-10-15T04:07:00Z")));
+      expect(feed.active).toHaveLength(0);
+      expect(feed.resolved).toHaveLength(1);
+      expect(feed.resolved[0]?.title).toBe("api is down");
+      expect(feed.resolved[0]?.status).toBe("resolved");
+    })));
+  }, 60_000);
 });
 
 describe("listInboxNotifications performance (EXPLAIN ANALYZE)", () => {
@@ -627,7 +776,7 @@ describe("listInboxNotifications performance (EXPLAIN ANALYZE)", () => {
     });
     const inserted = await harness.db.insert(notification).values(rows).returning({ id: notification.id });
     const receiptValues = [
-      ...inserted.slice(0, 250).map(({ id }) => ({ notificationId: id, userId, readAt: new Date(baseTime) })),
+      ...inserted.slice(0, 125).map(({ id }) => ({ notificationId: id, userId, readAt: new Date(baseTime) })),
       ...otherUsers.flatMap((other) => inserted.map(({ id }) => ({ notificationId: id, userId: other.id, readAt: new Date(baseTime) }))),
     ];
     await harness.db.insert(notificationReceipt).values(receiptValues);
@@ -635,8 +784,7 @@ describe("listInboxNotifications performance (EXPLAIN ANALYZE)", () => {
     await harness.pool.query("ANALYZE notification");
     await harness.pool.query("ANALYZE notification_receipt");
 
-    const explain = async (orgIds: readonly string[], status: "active" | "resolved") => {
-      const query = buildInboxQuery(userId, orgIds, NOTIFICATION_TYPE_IDS, status, 25);
+    const explainQuery = async (query: ReturnType<typeof buildInboxQuery>) => {
       const rows = await run(Effect.gen(function* () {
         const { drizzle } = yield* Database;
         return yield* drizzle.execute<{ "QUERY PLAN": ExplainJson }>(sql`EXPLAIN (ANALYZE, FORMAT JSON) ${query}`, "objects");
@@ -650,18 +798,34 @@ describe("listInboxNotifications performance (EXPLAIN ANALYZE)", () => {
 
     for (const [label, orgIds] of [["single-org", [perfOrgs[0]]], ["all-5-orgs", perfOrgs]] as const) {
       for (const status of ["active", "resolved"] as const) {
-        const { seqScans, execMs, plan } = await explain(orgIds, status);
+        const { seqScans, execMs, plan } = await explainQuery(buildInboxQuery(userId, orgIds, NOTIFICATION_TYPE_IDS, status, 25));
         expect(
           seqScans.filter((rel) => rel === "notification" || rel === "notification_receipt"),
           `${label}/${status} had seq scan (${execMs}ms): ${JSON.stringify(plan)}`,
         ).toEqual([]);
         expect(execMs, `${label}/${status} took ${execMs}ms`).toBeLessThan(20);
       }
+
+      const { seqScans, execMs, plan } = await explainQuery(
+        buildInboxUnreadSummaryQuery(userId, orgIds, NOTIFICATION_TYPE_IDS, new Date(baseTime + 600 * 60_000)),
+      );
+      expect(
+        seqScans.filter((rel) => rel === "notification" || rel === "notification_receipt"),
+        `${label}/unread-summary had seq scan (${execMs}ms): ${JSON.stringify(plan)}`,
+      ).toEqual([]);
+      expect(execMs, `${label}/unread-summary took ${execMs}ms`).toBeLessThan(20);
     }
 
+    const singleOrgFeed = await run(listInboxNotifications({ userId }, { scope: "organization", organizationSlug: "perf-org-0" }));
+    expect(singleOrgFeed.active).toHaveLength(50);
+    expect(singleOrgFeed.unreadActiveCount).toBe(25);
+    expect(singleOrgFeed.highestUnreadSeverity).toBe("destructive");
+
     const allFeed = await run(listInboxNotifications({ userId }, { scope: "all" }));
-    expect(allFeed.active.length).toBeGreaterThan(0);
+    expect(allFeed.active).toHaveLength(50);
     expect(allFeed.resolved.length).toBeGreaterThan(0);
+    expect(allFeed.unreadActiveCount).toBe(125);
+    expect(allFeed.highestUnreadSeverity).toBe("destructive");
 
     for (const orgId of perfOrgs) {
       await harness.db.delete(organization).where(eq(organization.id, orgId));

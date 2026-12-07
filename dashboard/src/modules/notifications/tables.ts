@@ -71,6 +71,9 @@ export const notification = pgTable(
     index("notification_auto_resolve_idx")
       .on(table.autoResolveAt)
       .where(sql`${table.status} = 'active' and ${table.autoResolveAt} is not null`),
+    index("notification_active_summary_idx")
+      .on(table.organizationId, table.id, table.kind, table.severity, table.autoResolveAt)
+      .where(sql`${table.status} = 'active'`),
     check("notification_kind_check", sql`${table.kind} in (${sqlStringLiterals(NOTIFICATION_TYPE_IDS)})`),
     check("notification_severity_check", sql`${table.severity} in (${sqlStringLiterals(NOTIFICATION_SEVERITIES)})`),
     check("notification_status_check", sql`${table.status} in (${sqlStringLiterals(NOTIFICATION_STATUSES)})`),

@@ -128,8 +128,8 @@ export const findActiveNotification = Effect.fn("Notifications.findActive")(func
 ) {
   const { drizzle } = yield* Database;
   const at = now.toISOString();
-  const [row] = yield* drizzle.execute<{ id: string; count: number; createdAt: string }>(sql`
-    select id, count, created_at::text as "createdAt"
+  const [row] = yield* drizzle.execute<{ id: string; count: number; createdAt: string; autoResolveAt: string | null }>(sql`
+    select id, count, created_at::text as "createdAt", auto_resolve_at::text as "autoResolveAt"
     from notification
     where organization_id = ${organizationId}::uuid
       and dedupe_key = ${dedupeKey}
@@ -137,7 +137,36 @@ export const findActiveNotification = Effect.fn("Notifications.findActive")(func
       and (auto_resolve_at is null or auto_resolve_at > ${at}::timestamptz)
     limit 1
   `, "objects");
-  return row === undefined ? null : { id: row.id, count: row.count, createdAt: new Date(row.createdAt) };
+  return row === undefined
+    ? null
+    : {
+        id: row.id,
+        count: row.count,
+        createdAt: new Date(row.createdAt),
+        autoResolveAt: row.autoResolveAt === null ? null : new Date(row.autoResolveAt),
+      };
+});
+
+/** Return the latest resolution time (explicit or elapsed `auto_resolve_at`) for `(organizationId, dedupeKey)`, or null. */
+export const findLatestNotificationResolution = Effect.fn("Notifications.latestResolution")(function* (
+  organizationId: string,
+  dedupeKey: string,
+  now = new Date(),
+) {
+  const { drizzle } = yield* Database;
+  const at = now.toISOString();
+  const [row] = yield* drizzle.execute<{ resolvedAt: string | null }>(sql`
+    select max(
+      case
+        when status = 'resolved' then coalesce(resolved_at, updated_at)
+        when status = 'active' and auto_resolve_at is not null and auto_resolve_at <= ${at}::timestamptz then auto_resolve_at
+      end
+    )::text as "resolvedAt"
+    from notification
+    where organization_id = ${organizationId}::uuid
+      and dedupe_key = ${dedupeKey}
+  `, "objects");
+  return row?.resolvedAt ? new Date(row.resolvedAt) : null;
 });
 
 /** Auto-resolve the active notification matching `(organizationId, dedupeKey)`. Idempotent. */
@@ -399,6 +428,57 @@ export function buildInboxQuery(
   `;
 }
 
+export function buildInboxUnreadSummaryQuery(
+  userId: string,
+  orgIds: readonly string[],
+  enabledKinds: readonly NotificationType[],
+  now: Date,
+): SQL {
+  const at = now.toISOString();
+  if (orgIds.length === 1) {
+    return sql`
+      select
+        count(*)::int as "unreadCount",
+        coalesce(bool_or(n.severity = 'destructive'), false) as "hasDestructive",
+        coalesce(bool_or(n.severity = 'warning'), false) as "hasWarning",
+        coalesce(bool_or(n.severity = 'info'), false) as "hasInfo"
+      from notification n
+      left join notification_receipt r
+        on r.notification_id = n.id and r.user_id = ${userId}::uuid
+      where n.organization_id = ${orgIds[0]}::uuid
+        and n.status = 'active'
+        and n.kind in (${textListSql(enabledKinds)})
+        and (n.auto_resolve_at is null or n.auto_resolve_at > ${at}::timestamptz)
+        and r.dismissed_at is null
+        and r.read_at is null
+    `;
+  }
+  return sql`
+    select
+      coalesce(sum(s."unreadCount"), 0)::int as "unreadCount",
+      coalesce(bool_or(s."hasDestructive"), false) as "hasDestructive",
+      coalesce(bool_or(s."hasWarning"), false) as "hasWarning",
+      coalesce(bool_or(s."hasInfo"), false) as "hasInfo"
+    from unnest(array[${uuidListSql(orgIds)}]) as scope(organization_id)
+    cross join lateral (
+      select
+        count(*)::int as "unreadCount",
+        bool_or(n.severity = 'destructive') as "hasDestructive",
+        bool_or(n.severity = 'warning') as "hasWarning",
+        bool_or(n.severity = 'info') as "hasInfo"
+      from notification n
+      left join notification_receipt r
+        on r.notification_id = n.id and r.user_id = ${userId}::uuid
+      where n.organization_id = scope.organization_id
+        and n.status = 'active'
+        and n.kind in (${textListSql(enabledKinds)})
+        and (n.auto_resolve_at is null or n.auto_resolve_at > ${at}::timestamptz)
+        and r.dismissed_at is null
+        and r.read_at is null
+    ) s
+  `;
+}
+
 /**
  * List Active and Resolved notifications for the signed-in user in either the current Organization or across All
  * organizations they belong to. Respects per-user `in_app` preferences, per-user read receipts, and query-time
@@ -443,28 +523,12 @@ export const listInboxNotifications = Effect.fn("Notifications.listInbox")(funct
   let highestUnreadSeverity = highestSeverity(active);
 
   if (rawActive.length === ACTIVE_LIST_LIMIT) {
-    const at = now.toISOString();
     const [summary] = yield* drizzle.execute<{
       unreadCount: number;
       hasDestructive: boolean;
       hasWarning: boolean;
       hasInfo: boolean;
-    }>(sql`
-      select
-        count(*)::int as "unreadCount",
-        bool_or(n.severity = 'destructive') as "hasDestructive",
-        bool_or(n.severity = 'warning') as "hasWarning",
-        bool_or(n.severity = 'info') as "hasInfo"
-      from notification n
-      left join notification_receipt r
-        on r.notification_id = n.id and r.user_id = ${actor.userId}::uuid
-      where ${orgFilterSql(orgIds)}
-        and n.status = 'active'
-        and n.kind in (${textListSql(enabledKinds)})
-        and (n.auto_resolve_at is null or n.auto_resolve_at > ${at}::timestamptz)
-        and r.dismissed_at is null
-        and r.read_at is null
-    `, "objects");
+    }>(buildInboxUnreadSummaryQuery(actor.userId, orgIds, enabledKinds, now), "objects");
     if (summary !== undefined) {
       unreadActiveCount = summary.unreadCount;
       highestUnreadSeverity = summary.hasDestructive
