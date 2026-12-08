@@ -32,8 +32,7 @@ pub(crate) fn removed_volumes(
     let mut removed: BTreeMap<String, BTreeSet<MachineId>> = BTreeMap::new();
     for row in tx.query(
         &format!(
-            "SELECT nodes FROM config_deployment WHERE environment_id = ?1 AND saved_revision = {} \
-             ORDER BY number",
+            "SELECT nodes FROM config_deployment WHERE environment_id = ?1 AND saved_revision = {}",
             NOTHING.0
         ),
         &[environment.as_str().into()],
@@ -41,14 +40,10 @@ pub(crate) fn removed_volumes(
         let nodes: Vec<TargetNode> = row.json(0, "Deployment")?;
         for node in nodes {
             if let TargetNode::Volume { id, deletes, .. } = node {
-                removed.insert(
-                    id.as_str().to_owned(),
-                    deletes
-                        .into_iter()
-                        .flatten()
-                        .map(|copy| copy.machine_id)
-                        .collect(),
-                );
+                removed
+                    .entry(id.as_str().to_owned())
+                    .or_default()
+                    .extend(deletes.into_iter().flatten().map(|copy| copy.machine_id));
             }
         }
     }
