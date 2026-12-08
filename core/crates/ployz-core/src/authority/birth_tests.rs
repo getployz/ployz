@@ -901,9 +901,6 @@ fn on(container: ContainerObservation, machine: char) -> ContainerObservation {
     serde_json::from_value(parts).unwrap()
 }
 
-/// Data from before births that one Server's Containers mount gets a birth adopting it
-/// there, and the approval still reads it as that data. Anything that leaves where it lives
-/// in doubt adopts nothing.
 #[test]
 fn legacy_data_one_server_lists_is_adopted_there_and_reads_as_before() {
     let legacy = files(None);

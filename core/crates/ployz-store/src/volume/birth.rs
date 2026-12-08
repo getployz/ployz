@@ -97,9 +97,8 @@ fn forgotten_at(tx: &mut dyn Tx, environment: &EnvironmentId) -> Result<Option<i
 ///
 /// # Errors
 /// Returns `invalid_argument` for a birth made in another Namespace, for a Volume
-/// `intent` doesn't hold, for a new birth of one whose data a Server may already hold, or
-/// for a birth adopting the data of one that holds none; `conflict` when another approval
-/// recorded a different birth first.
+/// `intent` doesn't hold, or for one whose data a Server may already hold; `conflict`
+/// when another approval recorded a different birth first.
 pub(crate) fn record(
     tx: &mut dyn Tx,
     (environment, namespace): (&EnvironmentId, &Namespace),

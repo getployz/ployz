@@ -1,5 +1,3 @@
-//! Stamping a birth's origin on data from before births, over fake ZFS.
-
 use super::copy_tests::BORN;
 use super::inspect_tests::{set_property, start};
 use super::*;
@@ -28,8 +26,6 @@ async fn a_legacy_root_takes_the_origin_once_and_keeps_it() {
     server.abort();
 }
 
-/// A root whose data came from elsewhere, or isn't settled here yet, is no data from before
-/// births that began here, so it adopts nothing.
 #[tokio::test]
 async fn a_root_whose_data_came_from_elsewhere_adopts_nothing() {
     for mark in [

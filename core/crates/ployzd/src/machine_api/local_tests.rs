@@ -3257,7 +3257,6 @@ mod set_volume_copy {
             "nonce": "00112233445566778899aabbccddeeff"}))
     }
 
-    /// A spec mounting `data` with `birth`.
     fn born_spec_of(birth: Value) -> (ResolvedServiceSpec, ployz_core::VolumeOrigin) {
         let birth: ployz_core::VolumeBirth = serde_json::from_value(birth).unwrap();
         let origin = ployz_core::VolumeOrigin::of(&birth).unwrap();
@@ -3354,8 +3353,6 @@ mod set_volume_copy {
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
-    /// A birth adopting data from before births opens it only on the Server it names, which
-    /// stamps its origin there first; anywhere else it names no data.
     #[tokio::test]
     async fn an_adopting_birth_stamps_legacy_data_only_on_the_server_it_names() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-origin-adopt").await;

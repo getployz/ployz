@@ -162,8 +162,7 @@ pub fn mint<'a>(
 
 /// Give each Provisioned Volume from before births that `target`'s specs mount a birth that
 /// adopts its data where it is: on the one Server whose Containers `held` lists mounting
-/// it, when every Server answered and no Container expects other data under its name. The
-/// Server stamps it on that data, and later deploys carry it like any birth.
+/// it, when every Server answered and no Container expects other data under its name.
 #[must_use]
 pub fn adopt<'a>(
     target: impl IntoIterator<Item = &'a mut RequestedServiceSpec>,
@@ -429,8 +428,6 @@ pub struct HeldContainer {
     /// origin the Container's label expects of it. `None` for a bind mount, or a label that
     /// doesn't parse or leaves the name out.
     mounts: BTreeMap<String, Option<(DockerVolumeName, VolumeOrigin)>>,
-    /// The Server that listed it, known only from a listing read directly, never from one
-    /// Ployz Cloud relays.
     #[serde(skip)]
     #[ts(skip)]
     machine: Option<MachineId>,

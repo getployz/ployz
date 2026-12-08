@@ -4,6 +4,15 @@ use ployz_core::RpcError;
 use super::{PluginError, VolumeStorage, marks::Mark};
 use crate::volume_copy::AdoptRequest;
 
+const CAME_FROM_ELSEWHERE: [Mark; 6] = [
+    Mark::Seed,
+    Mark::Arrived,
+    Mark::Promote,
+    Mark::Restored,
+    Mark::TrashRestored,
+    Mark::Cut,
+];
+
 pub(super) async fn adopt(
     State(storage): State<VolumeStorage>,
     Json(request): Json<AdoptRequest>,
@@ -12,9 +21,6 @@ pub(super) async fn adopt(
 }
 
 impl VolumeStorage {
-    /// Stamps `request.origin` on the writer root of `request.name` when it carries none: data
-    /// from before births that began here, never a copy of other data. A root that already
-    /// carries the origin changes nothing.
     async fn adopt(&self, request: &AdoptRequest) -> Result<(), RpcError> {
         let scope = self
             .scope(&request.name)
@@ -38,14 +44,7 @@ impl VolumeStorage {
             None => {}
         }
         let marks = self.marks(&root);
-        for mark in [
-            Mark::Seed,
-            Mark::Arrived,
-            Mark::Promote,
-            Mark::Restored,
-            Mark::TrashRestored,
-            Mark::Cut,
-        ] {
+        for mark in CAME_FROM_ELSEWHERE {
             if marks.is_set(mark).await? {
                 return Err(other());
             }

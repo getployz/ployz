@@ -483,11 +483,13 @@ impl VolumeSource {
         labels
     }
 
+    fn origin_is_labelled(&self) -> bool {
+        !matches!(self.kind(), RawVolumeSource::Provisioned { .. })
+    }
+
     /// Whether an observed Docker Volume exactly matches this managed source.
     ///
-    /// Requested labels must match; extra observed labels are accepted. A Provisioned
-    /// Volume's origin is its dataset's, which the plugin checks, so its label may be
-    /// missing from data a later birth adopted. External
+    /// Requested labels must match; extra observed labels are accepted. External
     /// Volumes, Bind Mounts, and Tmpfs are not managed shapes and return false.
     /// A Provisioned Volume's limit is its live ZFS bound, not the `size` option
     /// Docker froze at create. A bound grown above the request still holds it.
@@ -501,10 +503,7 @@ impl VolumeSource {
             && expected
                 .labels
                 .iter()
-                .filter(|(key, _)| {
-                    !matches!(self.kind(), RawVolumeSource::Provisioned { .. })
-                        || *key != labels::VOLUME_ORIGIN
-                })
+                .filter(|(key, _)| self.origin_is_labelled() || *key != labels::VOLUME_ORIGIN)
                 .all(|(key, value)| observed.labels.get(key) == Some(value))
             && match (self.kind(), &observed.storage) {
                 (

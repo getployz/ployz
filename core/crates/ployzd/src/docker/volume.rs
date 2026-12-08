@@ -747,7 +747,6 @@ fn volume_in_use(holders: Vec<Option<QualifiedService>>) -> Error {
     }
 }
 
-/// Stamps `origin` on the writable root of `name`, data from before births that began here.
 async fn adopt(
     plugin: &crate::storage::Plugin,
     name: &DockerVolumeName,

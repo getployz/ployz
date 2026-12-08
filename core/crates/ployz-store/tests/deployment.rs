@@ -10969,7 +10969,6 @@ fn a_volume_is_born_once_and_never_over_data_it_holds() {
     );
 }
 
-/// `web` signed with a birth adopting its Volume's data where it lies.
 fn adopting_web(store: &ConfigStore, who: &Actor) -> ployz_store::PostedVersion {
     use ployz_core::authority::{PayloadDigest, Timestamp};
     use ployz_core::{BirthNonce, MachineId, VolumeBirth};
