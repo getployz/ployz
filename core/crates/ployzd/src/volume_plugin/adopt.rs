@@ -24,6 +24,7 @@ impl VolumeStorage {
             .scope(&request.name)
             .await?
             .ok_or_else(|| PluginError::from("this Server has no Machine Pool".to_owned()))?;
+        scope.not_restoring()?;
         let name = &scope.name;
         let other = || {
             RpcError::from(PluginError::HeldForOtherData {

@@ -54,19 +54,35 @@ impl VolumeStorage {
             return Err(refused(format!("Volume {into} has no restore underway")));
         };
         let (parent, bound) = (slot.name.clone(), slot.refquota);
+        let step = request.step.to_string();
+        if self.receives.status(&into).busy() {
+            return Err(refused(format!("Volume {into} is still receiving")));
+        }
         let marks = self.marks(&parent);
-        if marks.get(Mark::CopyStep).await? != Some(request.step.to_string())
-            || marks.local(Mark::BackupRestore).await?.is_none()
+        if marks.local(Mark::CopyStep).await?.as_ref() != Some(&step)
+            || marks.local(Mark::BackupRestore).await?.as_ref() != Some(&step)
         {
             return Err(refused(format!(
                 "Volume {into} holds another copy, so this restore can't land on it"
             )));
+        }
+        for mirrored in [Mark::MirrorHome, Mark::MirrorRequest, Mark::MirrorBaton] {
+            if marks.local(mirrored).await?.is_some() {
+                return Err(refused(format!(
+                    "Volume {into} is a Mirror here, so this restore can't land on it"
+                )));
+            }
         }
         let Some(pulling) = marks.pull_target().await? else {
             return Err(refused(format!("Volume {into} has no restore underway")));
         };
         let fs = DatasetLayout::of(&pool).slot_fs(&into);
         let present = Self::slot_fs(&datasets, &pool, &into).is_some();
+        if present && self.marks(&fs).local(Mark::Pulled).await?.is_some() {
+            return Err(refused(format!(
+                "Volume {into} holds a pulled copy, so this restore can't land on it"
+            )));
+        }
         match request.base {
             None if present => {
                 if self.marks(&fs).is_set(Mark::ResumeToken).await? {

@@ -468,7 +468,7 @@ impl VolumeStorage {
                         &[
                             copy.slot_marks(&format!("f-{}", copy.taken_at.as_millis() / 1000))
                                 .as_slice(),
-                            &[(Mark::BackupRestore, "on".to_owned())],
+                            &[(Mark::BackupRestore, copy.step.to_string())],
                         ]
                         .concat(),
                     )
@@ -546,6 +546,15 @@ impl VolumeStorage {
             );
         }
         let fs = Self::slot_fs(datasets, pool, into).map(|fs| fs.name.clone());
+        if slot {
+            let restoring = self.marks(&parent).local(Mark::BackupRestore).await?;
+            let owner = copy
+                .filter(|copy| matches!(copy.from, CopySource::Backup { .. }))
+                .map(|copy| copy.step.to_string());
+            if restoring.is_some() && restoring != owner {
+                return Ok(SeedProgress::Taken);
+            }
+        }
         if let Some(copy) = copy
             && slot
         {
