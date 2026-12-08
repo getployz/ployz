@@ -670,6 +670,9 @@ pub struct RestoredFrom {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub birth: Option<crate::VolumeBirth>,
+    /// Whether the restore took over the source's mounts. Written only when set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replaces: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

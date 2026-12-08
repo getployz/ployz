@@ -396,6 +396,7 @@ fn restoring(from: &str) -> ployz_store::RestoreListing {
         from: Some(ployz_store::VolumeName::parse(from).unwrap()),
         at: 1,
         moved: false,
+        replaced: false,
         state: ployz_store::RestoreState::Pending,
         source: None,
         source_birth: None,

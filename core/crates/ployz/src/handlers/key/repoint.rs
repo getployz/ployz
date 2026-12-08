@@ -63,15 +63,8 @@ fn replaced_by(listed: &[VolumeListing], volume: &DockerVolumeName) -> Option<Gr
     let restore = listed
         .iter()
         .filter_map(|listing| listing.restore.as_ref())
-        .find(|restore| restore.into.as_ref() == Some(volume))?;
-    let from = restore.from.as_ref()?;
+        .find(|restore| restore.replaced && restore.into.as_ref() == Some(volume))?;
     let source = restore.source.as_ref()?;
-    if !listed
-        .iter()
-        .any(|listing| listing.volume.name == *from && listing.mounts.is_empty())
-    {
-        return None;
-    }
     Some(GrantVolume {
         origin: VolumeOrigin::expected(restore.source_birth.as_ref(), source).ok()?,
         name: source.clone(),

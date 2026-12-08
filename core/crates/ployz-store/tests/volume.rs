@@ -492,6 +492,7 @@ fn a_volume_restores_only_from_a_volume_in_its_environment() {
                     at: 1_790_000_000,
                     moved: None,
                     birth: None,
+                    replaces: false,
                 }),
                 storage: VolumeKind::Docker {},
                 id: VolumeId::parse("00000000-0000-4000-8000-000000000009").unwrap(),
@@ -2894,6 +2895,30 @@ fn every_retry_of_a_staged_restore_reads_the_birth_it_was_staged_with() {
         .unwrap()
         .birth;
     assert_eq!(listed, Some(staged.birth));
+}
+
+#[test]
+fn a_restore_records_whether_it_took_over_its_volume() {
+    for keep_as_new in [false, true] {
+        let (store, who) = shop();
+        restore(&store, &who, keep_as_new);
+        let restored = store
+            .read(
+                &who,
+                &VolumeQuery {
+                    environment: EnvironmentRef::default(),
+                    volume: VolumeName::parse("data-2").unwrap(),
+                },
+            )
+            .unwrap()
+            .volume
+            .restore
+            .unwrap();
+        assert_eq!(
+            restored.replaced, !keep_as_new,
+            "kept as new: {keep_as_new}"
+        );
+    }
 }
 
 #[test]

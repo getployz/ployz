@@ -155,25 +155,15 @@ fn each_server_swaps_only_the_grant_it_holds() {
     );
 }
 
-fn listing(
-    name: &str,
-    mounted: bool,
-    restore: Option<ployz_store::RestoreListing>,
-) -> ployz_store::VolumeListing {
+fn listing(restore: Option<ployz_store::RestoreListing>) -> ployz_store::VolumeListing {
     ployz_store::VolumeListing {
         volume: ployz_store::VolumeSummary {
             id: ployz_store::VolumeId::parse(uuid::Uuid::new_v4().to_string()).unwrap(),
-            name: ployz_store::VolumeName::parse(name).unwrap(),
+            name: ployz_store::VolumeName::parse("data").unwrap(),
             storage: ployz_core::config::VolumeKind::provisioned_default(),
             shared_writes: false,
         },
-        mounts: mounted
-            .then(|| ployz_store::Mount {
-                service: ServiceName::parse("files").unwrap(),
-                path: "/data".to_owned(),
-            })
-            .into_iter()
-            .collect(),
+        mounts: Vec::new(),
         deployed: true,
         storage_locked: true,
         born: true,
@@ -184,19 +174,21 @@ fn listing(
 }
 
 fn made(
-    (into, from, source): (&str, Option<&str>, &str),
+    (into, source): (&str, &str),
+    replaced: bool,
     source_birth: Option<VolumeBirth>,
-) -> Option<ployz_store::RestoreListing> {
-    Some(ployz_store::RestoreListing {
-        from: from.map(|from| ployz_store::VolumeName::parse(from).unwrap()),
+) -> ployz_store::VolumeListing {
+    listing(Some(ployz_store::RestoreListing {
+        from: None,
         at: 1,
-        moved: true,
+        moved: false,
+        replaced,
         state: ployz_store::RestoreState::Ready,
         source: Some(DockerVolumeName::parse(source).unwrap()),
         source_birth,
         into: Some(DockerVolumeName::parse(into).unwrap()),
         birth: None,
-    })
+    }))
 }
 
 fn unborn(name: &str) -> GrantVolume {
@@ -211,51 +203,21 @@ fn unborn(name: &str) -> GrantVolume {
 fn a_replaced_volume_reaches_back_only_through_volumes_it_replaced() {
     let newest = volume("app_vol-3", 'c');
     let chain = [
-        listing("data", false, None),
-        listing(
-            "data-2",
-            false,
-            made(("app_vol-2", Some("data"), "app_vol-1"), None),
-        ),
-        listing(
-            "data-3",
-            true,
-            made(("app_vol-3", Some("data-2"), "app_vol-2"), None),
-        ),
+        listing(None),
+        made(("app_vol-2", "app_vol-1"), true, None),
+        made(("app_vol-3", "app_vol-2"), true, None),
     ];
     assert_eq!(
         lineage(&chain, newest.clone()),
         [newest.clone(), unborn("app_vol-2"), unborn("app_vol-1")]
     );
 
-    let kept_beside = [
-        listing("data", true, None),
-        listing(
-            "data-copy",
-            false,
-            made(("app_vol-3", Some("data"), "app_vol-1"), None),
-        ),
-    ];
-    assert_eq!(lineage(&kept_beside, newest.clone()), vec![newest.clone()]);
-
-    let source_gone = [listing(
-        "data-3",
-        true,
-        made(("app_vol-3", None, "app_vol-2"), None),
-    )];
-    assert_eq!(lineage(&source_gone, newest.clone()), [newest]);
+    let kept_beside = [made(("app_vol-3", "app_vol-1"), false, None)];
+    assert_eq!(lineage(&kept_beside, newest.clone()), vec![newest]);
 
     let looped = [
-        listing(
-            "data",
-            false,
-            made(("app_vol-1", Some("data-2"), "app_vol-2"), None),
-        ),
-        listing(
-            "data-2",
-            false,
-            made(("app_vol-2", Some("data"), "app_vol-1"), None),
-        ),
+        made(("app_vol-1", "app_vol-2"), true, None),
+        made(("app_vol-2", "app_vol-1"), true, None),
     ];
     assert_eq!(
         lineage(&looped, unborn("app_vol-1")),
@@ -281,17 +243,7 @@ fn a_volume_adopted_from_before_births_also_matches_its_old_origin() {
         ("adopted", born(adopted.adopts), true),
         ("born new", born(None), false),
     ] {
-        let listed = [
-            listing("data", false, None),
-            listing(
-                "data-2",
-                true,
-                made(
-                    ("app_vol-2", Some("data"), "app_vol-1"),
-                    Some(birth.clone()),
-                ),
-            ),
-        ];
+        let listed = [made(("app_vol-2", "app_vol-1"), true, Some(birth.clone()))];
         let source = DockerVolumeName::parse("app_vol-1").unwrap();
         let mut expected = vec![
             moved.clone(),
