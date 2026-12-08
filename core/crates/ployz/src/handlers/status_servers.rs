@@ -210,8 +210,6 @@ enum Copies {
 
 type SuccessorByGiver = BTreeMap<(MachineId, QualifiedService), MachineId>;
 
-/// The Volume a Start anyway names for a copy that handed its data on: the mounted Volume a
-/// move made from it, by the Docker name of the Volume it left.
 pub(super) fn start_anyway_volumes(
     namespace: &Namespace,
     listings: &[ployz_store::VolumeListing],
