@@ -11,6 +11,7 @@ import { PATIENCE, PATIENCE_WAITS, waitsFor } from "#/modules/volume-run/patienc
 import { type DeploymentsSeen, gb, gbAtLeast, type ResizePhase, type ResizeStep, type SizeDirection, type SizeOutcome, undoOnRefusal } from "#/modules/volume-run/resize";
 import { type RecordAnswer, recordVolumeSize, resizeCopy } from "#/modules/volume-run/volume-size.server";
 import { fenceTaken } from "#/modules/volume-run/volume-run.deploy.server";
+import { recordRestoredOrigin } from "#/modules/volume-run/volume-restored.server";
 import { alreadyOn, committedWriter, epochOf, expectOf, forgetExpect, type ForwardRelease, holdingNewest, keptMessage, newestGuid, observedEpoch, type Planned, planForwardRelease, planFromCopies, type Refusal, releaseKept, releaseUnasked, ROLE_NOUN, stillConfirmed, unconfirmedDelete, withdrawnMessage } from "#/modules/volume-run/plan";
 import { type AnsweredMember, copyName, type MachineRef, type Member, type ReleasePlan } from "#/modules/volume-run/volume-run";
 import { claimVolumeRun, closeStaleVolumeRuns, closeVolumeRun, endRun, failAndRelease, failRun, laneTarget, noteRun, pinDestination, recordRestarted, refuseRun, releaseChangedMessage, runDeploymentsSeen, type RunContext, takeEpoch } from "#/modules/volume-run/volume-run.rows.server";
@@ -510,6 +511,8 @@ async function restoreVolume(steps: RunSteps, phase: PhaseOf<"restore">, epoch: 
   } catch (error) {
     return stopped(steps, "03-failed", error instanceof Error ? error : new Error(String(error)));
   }
+  const origin = copy.origin ?? null;
+  if (origin !== null) await steps.step.run("03-record", () => steps.runEffect(recordRestoredOrigin(run, steps.runId, origin)));
   const lostAfter = phase.lostAfter;
   const message = lostAfter === null
     ? `${run.volumeName} restored on ${from.name}`

@@ -1303,6 +1303,9 @@ A reset empties `/var/lib/ployz`, apart from host preparation's `prepare/`. That
 Ployz, so keep nothing of your own in it.
 That reset can delete the server's mirrors, so don't use it while a mirror there may be the last copy
 of a volume.
+The reset keeps the server's volume data. Its volumes come back with no writer, so the next deploy
+names each one with a `ployz volume restore` line. Run it, then deploy again to start the service on
+its data. A server whose disk was wiped gets new, empty volumes on the first deploy.
 
 Before Ployz 0.3.11, that refused plain `ployz server add` still put the forgotten server back on
 your list, under its old id, and a second add leaves two servers with the same name. To clear it,

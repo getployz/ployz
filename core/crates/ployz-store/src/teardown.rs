@@ -494,7 +494,8 @@ pub(crate) fn applied_volumes(
 /// Forget what `who`'s Organization's Servers held once its Cluster is gone (see
 /// [`crate::SystemEvent::ClusterForgotten`]): cancel every Deployment that might still
 /// run, and let go of Applied State, each Environment's Namespace and its Volumes'
-/// fixed storage and births. Returns the cancelled Deployments.
+/// fixed storage and births. Each birth is kept apart as forgotten, for a restore of a
+/// copy a Server added back still holds. Returns the cancelled Deployments.
 pub(crate) fn forget_cluster(tx: &mut dyn Tx, who: &Actor) -> Result<Vec<DeploymentId>, RpcError> {
     let organization = who.organization.as_str();
     let environments = tx
@@ -522,6 +523,13 @@ pub(crate) fn forget_cluster(tx: &mut dyn Tx, who: &Actor) -> Result<Vec<Deploym
             &[environment.as_str().into(), now.into()],
         )?;
     }
+    tx.execute(
+        "INSERT INTO config_volume_forgotten_birth (environment_id, volume_id, birth) \
+         SELECT environment_id, volume_id, birth FROM config_volume_birth WHERE environment_id IN \
+         (SELECT id FROM config_environment WHERE organization_id = ?1) \
+         ON CONFLICT DO NOTHING",
+        &[organization.into()],
+    )?;
     for table in [
         "config_volume_storage",
         "config_volume_birth",

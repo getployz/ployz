@@ -32,6 +32,7 @@ const notOrganizationOwned = {
   config_migration: "The Config Store's applied migrations.",
   config_volume_storage: "Storage fixed when a Deployment first targets a Volume. The Volume listing reads it as recorded_storage, and it moves only in the transaction that moves Applied State, whose change log covers the move.",
   config_volume_birth: "Where each Volume's data began, recorded with a signed version or rule. It cascades from its Environment, and only server-side reads use it, so it needs no change log.",
+  config_volume_forgotten_birth: "Each birth a Volume had when its Organization forgot its Cluster, which a restore of a copy carrying it makes the Volume's birth again. It cascades from its Environment, and only server-side reads use it, so it needs no change log.",
   config_volume_first_copy: "The Server each Volume's first copy goes on, written with the Deploy Preview that places it. It cascades from its Environment, and only server-side reads use it, so it needs no change log.",
   config_sealed_variable: "Which variables an Environment ever sealed, read only when History restores or scrubs; no view reads it, so it needs no change log.",
   config_github_attempt: "Each worker run that began running a Deployment, numbered in order, read only by the Store's own GitHub writes. It cascades from its Deployment, and no view reads it, so it needs no change log.",

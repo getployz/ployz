@@ -57,6 +57,9 @@ pub enum SystemEvent {
     /// direction: the Store records it in the Volume's fixed storage, Applied State
     /// and, where it still says the old size, Working State, at once.
     VolumeResized(VolumeResized),
+    /// Cloud's restore run made a copy of a Volume its writer: the Volume takes back the
+    /// birth it had before a Forget when the copy carries that birth's origin.
+    VolumeRestored(crate::volume::birth::VolumeRestored),
     /// The digest a followed image tag points at now, or that Cloud couldn't read it: a
     /// moved digest deploys the Services that follow the tag.
     TagObserved(crate::tag_follow::TagObserved),
@@ -196,6 +199,9 @@ pub(crate) fn system(
         }),
         SystemEvent::VolumeResized(resized) => {
             crate::volume::size::record(tx, &who, resized, trusted).map(|()| Automated::default())
+        }
+        SystemEvent::VolumeRestored(restored) => {
+            crate::volume::birth::restored(tx, &who, restored).map(|()| Automated::default())
         }
         SystemEvent::TagObserved(observed) => {
             crate::tag_follow::observed(tx, &who, observed, trusted)
