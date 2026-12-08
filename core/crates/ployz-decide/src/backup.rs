@@ -62,7 +62,7 @@ impl Schedule {
         daily_kept: Duration::from_secs(7 * 24 * 60 * 60),
         weekly_kept: Duration::from_secs(28 * 24 * 60 * 60),
         monthly_kept: Duration::from_secs(90 * 24 * 60 * 60),
-        abandon_after: Duration::from_secs(3 * 24 * 60 * 60),
+        abandon_after: Duration::from_secs(14 * 24 * 60 * 60),
     };
 
     #[must_use]

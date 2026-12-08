@@ -70,7 +70,8 @@ enum Event {
     QuietSkip,
     Monthly,
     Refused,
-    PublishRefused,
+    PublishAbandoned,
+    PublishBaseGone,
     Pruned,
     KeptForDependent,
     Abandoned,
@@ -156,7 +157,7 @@ impl State {
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Mutation {
-    PublishUnfenced,
+    PublishIgnoresPending,
     SweepByListing,
     BlindCatalogWrite,
     DeletesBeforeCatalog,
@@ -168,6 +169,7 @@ enum Mutation {
 enum Scenario {
     Busy,
     Move,
+    Late,
     Quiet,
 }
 
@@ -206,6 +208,12 @@ const MOVE: BackupChain = BackupChain {
     until: 7,
 };
 
+const LATE: BackupChain = BackupChain {
+    scenario: Scenario::Late,
+    variant: Variant::Shipped,
+    until: 5,
+};
+
 const QUIET: BackupChain = BackupChain {
     scenario: Scenario::Quiet,
     variant: Variant::Shipped,
@@ -225,8 +233,19 @@ impl BackupChain {
         match self.scenario {
             Scenario::Busy => 2,
             Scenario::Move => 1,
-            Scenario::Quiet => 0,
+            Scenario::Late | Scenario::Quiet => 0,
         }
+    }
+
+    const fn stalls(self) -> u8 {
+        match self.scenario {
+            Scenario::Busy | Scenario::Move | Scenario::Quiet => 2,
+            Scenario::Late => 4,
+        }
+    }
+
+    const fn stalls_each_upload(self) -> bool {
+        matches!(self.scenario, Scenario::Late | Scenario::Quiet)
     }
 
     fn lands(self, state: &State, read: &Catalog) -> bool {
@@ -293,6 +312,9 @@ impl BackupChain {
             base,
             objects: false,
         });
+        if self.stalls_each_upload() {
+            state.stalls = self.stalls();
+        }
         Uploader::Reserved(upload)
     }
 
@@ -302,10 +324,20 @@ impl BackupChain {
             return Uploader::Put(upload);
         }
         let base = state.uploads.get(upload).and_then(|upload| upload.base);
-        if !self.has(Mutation::PublishUnfenced)
-            && !publishes(&state.listed(read), &state.pending(read), upload, base)
-        {
-            state.event = Some(Event::PublishRefused);
+        let pending = if self.has(Mutation::PublishIgnoresPending) {
+            vec![Pending {
+                upload,
+                started: at(state.now),
+            }]
+        } else {
+            state.pending(read)
+        };
+        if !publishes(&state.listed(read), &pending, upload, base) {
+            state.event = Some(if read.pending.contains(&upload) {
+                Event::PublishBaseGone
+            } else {
+                Event::PublishAbandoned
+            });
             return Uploader::Idle;
         }
         let mut catalog = read.clone();
@@ -403,10 +435,11 @@ impl Model for BackupChain {
             catalog: Catalog::default(),
             uploads: Vec::new(),
             uploader: Uploader::Idle,
-            stalls: 2,
+            stalls: self.stalls(),
             pruners: match self.scenario {
                 Scenario::Busy => vec![pruner(1, 2)],
                 Scenario::Move => vec![pruner(0, 1), pruner(1, 1)],
+                Scenario::Late => vec![pruner(1, 1)],
                 Scenario::Quiet => vec![pruner(1, 3)],
             },
             crashes: u8::from(self.busy()),
@@ -555,7 +588,7 @@ impl Model for BackupChain {
         let mut properties = vec![Property::always(LISTED_WHOLE, |_, state: &State| {
             listed_whole(state)
         })];
-        if !self.busy() {
+        if self.scenario == Scenario::Quiet {
             properties.push(Property::always(RESTORABLE, |_, state: &State| {
                 !state.ever_listed || !state.catalog.listed.is_empty()
             }));
@@ -576,10 +609,14 @@ fn listed_whole(state: &State) -> bool {
 
 const LISTED_WHOLE: &str =
     "every backup the catalog lists has its objects in the bucket, its chain's included";
-const RESTORABLE: &str = "a Volume nobody writes, whose uploads finish within the weekly slack, always has a restorable chain";
+const RESTORABLE: &str = "a Volume nobody writes always has a restorable chain: each replacement full publishes before the last one expires";
 
 fn busy(model: &BackupChain) -> bool {
     model.variant.is_shipped() && model.scenario == Scenario::Busy
+}
+
+fn late(model: &BackupChain) -> bool {
+    model.variant.is_shipped() && model.scenario == Scenario::Late
 }
 
 fn moving(model: &BackupChain) -> bool {
@@ -587,7 +624,7 @@ fn moving(model: &BackupChain) -> bool {
 }
 
 fn quiet(model: &BackupChain) -> bool {
-    model.variant.is_shipped() && !model.busy()
+    model.variant.is_shipped() && model.scenario == Scenario::Quiet
 }
 
 const COVERAGE: &[Coverage<BackupChain>] = &[
@@ -604,10 +641,13 @@ const COVERAGE: &[Coverage<BackupChain>] = &[
         reached: |_, state| state.event == Some(Event::Refused),
     },
     Coverage {
-        name: "a stalled upload's publish refused after a prune abandoned it",
-        on: busy,
+        name: "an upload's publish refused after a prune abandoned it and deleted its objects",
+        on: late,
         omit: None,
-        reached: |_, state| state.event == Some(Event::PublishRefused),
+        reached: |_, state| {
+            state.event == Some(Event::PublishAbandoned)
+                && state.uploads.iter().all(|upload| !upload.objects)
+        },
     },
     Coverage {
         name: "a prune removes a backup past its time",
@@ -697,7 +737,7 @@ fn story(path: &[(State, Option<Action>)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness::{Narrated, breaks, check};
+    use crate::harness::{Narrated, breaks, check, reaches};
     use stateright::Checker;
 
     impl Narrated for BackupChain {
@@ -728,6 +768,18 @@ mod tests {
     }
 
     #[test]
+    fn a_publisher_held_past_abandonment_finds_its_reservation_gone() {
+        let checker = check(LATE);
+        println!("{} states", checker.unique_state_count());
+        checker.assert_properties();
+        assert!(reaches(LATE, |state| {
+            matches!(&state.uploader, Uploader::Publishing(upload, read)
+                if !read.pending.contains(upload)
+                    && state.uploads.get(*upload).is_some_and(|upload| !upload.objects))
+        }));
+    }
+
+    #[test]
     fn a_volume_nobody_writes_keeps_a_restorable_chain() {
         let checker = check(QUIET);
         println!("{} states", checker.unique_state_count());
@@ -736,7 +788,7 @@ mod tests {
 
     #[test]
     fn a_publish_lands_only_while_its_upload_is_pending() {
-        breaks(changed(BUSY, Mutation::PublishUnfenced), LISTED_WHOLE);
+        breaks(changed(LATE, Mutation::PublishIgnoresPending), LISTED_WHOLE);
     }
 
     #[test]
