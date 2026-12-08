@@ -704,6 +704,7 @@ fn oom_lines(events: &[MetricEvent], of_service: bool) -> Vec<String> {
 }
 
 pub(super) fn processes(
+    root: &clap::ArgMatches,
     credential: &Credential,
     scoped: Option<Scoped>,
     sort: super::service::ProcessOrder,
@@ -747,8 +748,13 @@ pub(super) fn processes(
         chrono::Utc::now(),
     );
     let done = out.reply(&json!({ "containers": answer }), || ui::rows(&table))?;
-    for line in not_running(&answer, |service| scoped.service_name(service)) {
-        ui::warn(line);
+    for service in not_running(&answer, |service| scoped.service_name(service)) {
+        ui::warn(format!("{service} isn't running."));
+        ui::hint(&ployz_core::Hint::Next(
+            crate::cli::Rerun::then(root, &["service", "start", service.as_str()])
+                .carrying(root, &["project", "env"])
+                .line(),
+        ));
     }
     ui::unanswered(&answer.seen.unanswered)?;
     Ok(done)
@@ -757,14 +763,11 @@ pub(super) fn processes(
 fn not_running<'a>(
     answer: &'a ContainersAnswer,
     named: impl Fn(&'a ServiceName) -> &'a ServiceName,
-) -> Vec<String> {
+) -> Vec<&'a ServiceName> {
     ployz_agent_tools::service_statuses(answer)
         .into_iter()
         .filter(|(_, status)| matches!(status, ServiceStatus::Crashed | ServiceStatus::NotRunning))
-        .map(|(service, _)| {
-            let service = named(service);
-            format!("{service} isn't running. Start it with ployz service start {service}.")
-        })
+        .map(|(service, _)| named(service))
         .collect()
 }
 
@@ -826,14 +829,11 @@ mod tests {
             },
         }))
         .unwrap();
-        let lines = not_running(&answer, |service| service);
-        assert_eq!(lines.len(), 1, "{lines:?}");
-        assert!(
-            lines
-                .iter()
-                .all(|line| line.contains("ployz service start db")),
-            "{lines:?}"
-        );
+        let services: Vec<&str> = not_running(&answer, |service| service)
+            .into_iter()
+            .map(ServiceName::as_str)
+            .collect();
+        assert_eq!(services, ["db"]);
     }
 
     #[test]

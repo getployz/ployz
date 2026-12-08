@@ -102,7 +102,9 @@ pub fn processes(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
     })?;
     match asked {
         Ok(done) => Ok(done),
-        Err((credential, out)) => super::cloud_read::processes(&credential, scoped, sort, out),
+        Err((credential, out)) => {
+            super::cloud_read::processes(root, &credential, scoped, sort, out)
+        }
     }
 }
 
