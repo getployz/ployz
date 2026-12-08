@@ -600,8 +600,6 @@ fn set_from_env_file(root: &ArgMatches, file: &str, out: ui::Answer) -> Result<u
         }
         other @ (InputError::Unreadable { .. } | InputError::TooLong { .. }) => other.into(),
     })?;
-    // A key the file repeats takes its last value, in its first place; variables are
-    // uppercase, so case doesn't make a new key.
     let mut variables: Vec<(String, String)> = Vec::new();
     for (key, value) in env_file(&text)? {
         match variables
@@ -634,7 +632,7 @@ fn set_from_env_file(root: &ArgMatches, file: &str, out: ui::Answer) -> Result<u
     let changes = variables
         .into_iter()
         .map(|(key, value)| {
-            let sealed = seal_all || secret.contains(&key.to_ascii_uppercase());
+            let sealed = seal_all || secret.iter().any(|set| set.eq_ignore_ascii_case(&key));
             Ok(Change::Set {
                 path: SettingPath::parse(&format!("{service}.env.{key}"))?,
                 value: if sealed {

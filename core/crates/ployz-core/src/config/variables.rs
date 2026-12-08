@@ -526,7 +526,7 @@ fn resolve_parts(
         };
         // ponytail: linear lookup; index by owner/key if large environments make it measurable.
         let found = producers.iter().rev().find(|producer| {
-            producer.key == *key
+            producer.key.eq_ignore_ascii_case(key)
                 && match owner {
                     ValuePartOwner::Self_ => producer.owner_id == self_owner_id,
                     ValuePartOwner::Service { .. } => producer.owner == *owner,

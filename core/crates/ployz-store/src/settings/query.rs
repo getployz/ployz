@@ -139,7 +139,7 @@ pub(crate) fn environment(
         let mut row = |target: Target, value: Value, default: Value, apply: Apply| {
             if whole && value == default {
                 hidden_defaults += 1;
-            } else if only.is_none_or(|only| *only == target) {
+            } else if only.is_none_or(|only| only.matches_ignoring_case(&target)) {
                 let (row, note) = match &target {
                     Target::Variable(key) => (
                         Some(crate::branch::row_id(

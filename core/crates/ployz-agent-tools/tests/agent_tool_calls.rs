@@ -737,6 +737,45 @@ fn a_new_volume_on_a_second_replica_is_refused_in_a_whole_sentence() {
 }
 
 #[test]
+fn a_variable_comes_back_as_the_service_spells_it() {
+    let store = shop();
+    call(
+        &store,
+        "service_add",
+        json!({ "name": "web", "image": "traefik/whoami" }),
+        "add-1",
+    )
+    .ok();
+    let set = |env: Value, key: &str| {
+        call(
+            &store,
+            "service_update",
+            json!({ "service": "web", "set": { "env": env } }),
+            key,
+        )
+        .ok()
+    };
+    let added = set(
+        json!({ "http_proxy": "http://proxy:3128", "DATABASE_URL": "postgres://one" }),
+        "set-1",
+    );
+    assert_eq!(
+        added["changed"],
+        json!(["env.DATABASE_URL", "env.http_proxy"])
+    );
+    assert_eq!(
+        added["notes"],
+        json!(["web gets http_proxy exactly as typed, not HTTP_PROXY"])
+    );
+    let updated = set(json!({ "database_url": "postgres://two" }), "set-2");
+    assert_eq!(updated["changed"], json!(["env.DATABASE_URL"]));
+    assert_eq!(
+        updated["notes"],
+        json!(["web has DATABASE_URL, so this changed DATABASE_URL, not a new database_url"])
+    );
+}
+
+#[test]
 fn review_and_environment_show_name_and_count_a_region_change() {
     let store = shop();
     let edit = Edit {

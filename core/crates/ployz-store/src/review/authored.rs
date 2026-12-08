@@ -382,7 +382,7 @@ impl Plan {
                     service
                         .variables
                         .iter()
-                        .find(|variable| variable.key == key.as_str())
+                        .find(|variable| key.names(&variable.key))
                 })
                 .cloned()
         };
@@ -397,11 +397,16 @@ impl Plan {
             defaults.description = None;
             before = Some(defaults);
         }
+        let stored = after
+            .as_ref()
+            .or(before.as_ref())
+            .map_or(key.as_str(), |variable| variable.key.as_str())
+            .to_owned();
         let mut effects = Vec::new();
         variable_changes(
             &mut effects,
             &node.id,
-            key.as_str(),
+            &stored,
             before.as_ref(),
             after.as_ref(),
             false,
@@ -2559,6 +2564,15 @@ fn selector_path(
     baseline: &SavedEnvironmentIntent,
 ) -> Result<String, RpcError> {
     let (name, _) = node_info(node, working, baseline)?;
+    let spelled = |key: &crate::variables::VariableKey| {
+        [working, baseline]
+            .into_iter()
+            .flat_map(|intent| &intent.services)
+            .filter(|service| service.id == node.id)
+            .flat_map(|service| &service.variables)
+            .find(|variable| key.names(&variable.key))
+            .map_or_else(|| key.to_string(), |variable| variable.key.clone())
+    };
     if let Some(field) = path.node_field() {
         return Ok(match field {
             crate::settings::NodeField::Volume(field) => format!("volumes.{name}.{}", field.name()),
@@ -2583,9 +2597,9 @@ fn selector_path(
         },
         Some(Target::Source) => format!("{name}.source"),
         Some(Target::Domains) => format!("{name}.domains"),
-        Some(Target::Variable(key)) => format!("{name}.env.{key}"),
-        Some(Target::Exported(key)) => format!("{name}.env.{key}.exported"),
-        Some(Target::Description(key)) => format!("{name}.env.{key}.description"),
+        Some(Target::Variable(key)) => format!("{name}.env.{}", spelled(key)),
+        Some(Target::Exported(key)) => format!("{name}.env.{}.exported", spelled(key)),
+        Some(Target::Description(key)) => format!("{name}.env.{}.description", spelled(key)),
         Some(Target::Mount(volume)) => format!("{name}.mounts.{volume}"),
         Some(Target::ConfigMount(config)) => format!(
             "{name}.configs.@{}",

@@ -473,7 +473,7 @@ fn secrets_never_leave_reads_and_reach_a_claim_as_sealed() {
     let edited = set(
         &store,
         &[
-            ("web.env.password", sealed(3, "PASSWORD", 1)),
+            ("web.env.PASSWORD", sealed(3, "PASSWORD", 1)),
             ("web.env.DB_HOST", json!("db")),
             (
                 "api.env.DATABASE_URL",
@@ -746,7 +746,7 @@ fn a_renamed_secret_stays_sealed_and_keeps_its_value() {
         ],
     )
     .unwrap();
-    let edited = rename(&store, &[], "web.env.TOKEN", "api_token").unwrap();
+    let edited = rename(&store, &[], "web.env.TOKEN", "API_TOKEN").unwrap();
     assert_eq!(staged(&edited), ["web.env.API_TOKEN", "web.env.TOKEN"]);
     assert!(!json!(edited).to_string().contains(&backend::ciphertext(1)));
     assert_eq!(
@@ -1168,8 +1168,132 @@ fn ployz_built_ins_cannot_be_set_but_port_can() {
             "{name}: {refused:?}"
         );
     }
+    let refused = set(&store, &[("web.env.port", json!("8080"))]).unwrap_err();
+    assert!(refused.message.contains("use PORT"), "{refused:?}");
     set(&store, &[("web.env.PORT", json!("8080"))]).unwrap();
     assert_eq!(value(&store, "web.env.PORT"), json!("8080"));
+    let refused = set(&store, &[("web.env.port", json!("8081"))]).unwrap_err();
+    assert!(refused.message.contains("use PORT"), "{refused:?}");
+}
+
+fn notes(edited: &Edited) -> Vec<String> {
+    edited
+        .notes
+        .iter()
+        .map(|noted| noted.note.clone())
+        .collect()
+}
+
+#[test]
+fn a_name_keeps_its_case_and_names_differing_only_in_case_are_one_variable() {
+    let store = backend::open();
+    shop(&store);
+    let edited = set(
+        &store,
+        &[
+            ("web.env.http_proxy", json!("http://proxy:3128")),
+            ("web.env.NEO4J_server_memory_heap_max__size", json!("512M")),
+            ("web.env.DATABASE_URL", json!("postgres://one")),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        staged(&edited),
+        [
+            "web.env.http_proxy",
+            "web.env.NEO4J_server_memory_heap_max__size",
+            "web.env.DATABASE_URL"
+        ]
+    );
+    assert_eq!(
+        notes(&edited)
+            .into_iter()
+            .filter(|note| note.contains("exactly as typed"))
+            .collect::<Vec<_>>(),
+        [
+            "web gets http_proxy exactly as typed, not HTTP_PROXY",
+            "web gets NEO4J_server_memory_heap_max__size exactly as typed, not NEO4J_SERVER_MEMORY_HEAP_MAX__SIZE",
+        ]
+    );
+
+    let edited = set(&store, &[("web.env.database_url", json!("postgres://two"))]).unwrap();
+    assert_eq!(staged(&edited), ["web.env.DATABASE_URL"]);
+    assert!(
+        notes(&edited).contains(
+            &"web has DATABASE_URL, so this changed DATABASE_URL, not a new database_url"
+                .to_owned()
+        ),
+        "{:?}",
+        notes(&edited)
+    );
+    assert_eq!(
+        value(&store, "web.env.database_url"),
+        json!("postgres://two")
+    );
+
+    let refused = set(
+        &store,
+        &[("web.env.LOG", json!("a")), ("web.env.log", json!("b"))],
+    )
+    .unwrap_err();
+    assert!(refused.message.contains("changed twice"), "{refused:?}");
+
+    set(
+        &store,
+        &[("api.env.UPSTREAM", json!("${{ web.Http_Proxy }}"))],
+    )
+    .unwrap();
+    let edited = rename_with(&store, &[], "web.env.http_proxy", "HTTP_PROXY", true).unwrap();
+    assert_eq!(
+        staged(&edited),
+        [
+            "web.env.HTTP_PROXY",
+            "web.env.http_proxy",
+            "api.env.UPSTREAM"
+        ]
+    );
+    assert!(staged(&rename(&store, &[], "web.env.http_proxy", "HTTP_PROXY").unwrap()).is_empty());
+
+    let id = admit(&store, 1).unwrap();
+    let claimed = store
+        .claim(&id, &RunnerId::parse("runner").unwrap())
+        .unwrap();
+    let web = environment_of(&claimed, "web");
+    assert_eq!(web["HTTP_PROXY"], "http://proxy:3128");
+    assert_eq!(web["NEO4J_server_memory_heap_max__size"], "512M");
+    assert_eq!(web["DATABASE_URL"], "postgres://two");
+    assert!(web.get("http_proxy").is_none() && web.get("database_url").is_none());
+    assert_eq!(
+        environment_of(&claimed, "api")["UPSTREAM"],
+        "http://proxy:3128"
+    );
+}
+
+#[test]
+fn a_secret_sealed_under_another_case_is_refused_naming_the_stored_spelling() {
+    let store = backend::open();
+    shop(&store);
+    set(&store, &[("web.env.API_KEY", sealed(3, "API_KEY", 1))]).unwrap();
+    let refused = set(&store, &[("web.env.api_key", sealed(3, "api_key", 2))]).unwrap_err();
+    assert!(
+        refused
+            .message
+            .contains("sealed as api_key, but this variable is spelled API_KEY"),
+        "{refused:?}"
+    );
+    set(
+        &store,
+        &[("web.env.db_password", sealed(3, "db_password", 3))],
+    )
+    .unwrap();
+    let id = admit(&store, 1).unwrap();
+    let claimed = store
+        .claim(&id, &RunnerId::parse("runner").unwrap())
+        .unwrap();
+    assert_eq!(
+        environment_of(&claimed, "web")["db_password"],
+        carried(3, "db_password", 3)
+    );
 }
 
 #[test]
