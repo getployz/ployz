@@ -36,6 +36,7 @@ import { type EnvironmentResourceIds, pruneDiscardedCanvasGroups } from "#/modul
 import type { StoreAnswer, StoreWriteResult, StoreCall, StoreRead, StoreResult, ViewAnswer } from "./store.contract";
 import { environmentKey } from "./environment-ref";
 import { TRASH_SECONDS } from "./store-trash";
+import { findOnlineTemplate, readOnlineTemplates } from "./online-templates.server";
 
 /** One view Cloud reads for itself, with no evidence: its own lookups, such as a Deployment's Namespace for its logs. */
 export const readStore = <Q extends ConfigQuery>(organizationId: string, query: Q) =>
@@ -294,8 +295,22 @@ export const callStore = <C extends StoreCall>(
     }
     if (call.operation === "read") {
       const query = call.query;
+      if (query.query === "templates") {
+        const online = yield* Effect.promise(() => readOnlineTemplates());
+        if (online !== null && online.length > 0) {
+          return { ok: true, value: { view: "templates" as const, templates: online } };
+        }
+      }
       if (query.query !== "sources") {
-        const value = yield* storeTry(() => store.read(organizationId, query, trusted));
+        let effectiveQuery = query;
+        if (query.query === "template_plan" && query.templateId != null && query.spec == null) {
+          const { templateId, ...rest } = query;
+          const onlineSpec = yield* Effect.promise(() => findOnlineTemplate(templateId));
+          if (onlineSpec !== null) {
+            effectiveQuery = { ...rest, spec: onlineSpec };
+          }
+        }
+        const value = yield* storeTry(() => store.read(organizationId, effectiveQuery, trusted));
         if (value.view === "domains" || value.view === "domain") {
           const domains = value.view === "domains" ? value.domains : [value.domain];
           yield* syncServiceDomainNotifications(organizationId, value.environment, domains, {

@@ -7,7 +7,8 @@ use ployz_core::baton::{
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{
     ContainerObservation, DeployWarning, ExecutionError, HandOver, MachineAction, MachineId,
-    ReplacementOperation, RpcError, ServiceName, SlotId, SlotKey, SnapshotGuid, VolumeOrigin,
+    QualifiedService, ReplacementOperation, RpcError, ServiceName, SlotId, SlotKey, SnapshotGuid,
+    VolumeOrigin,
 };
 use ployz_decide::move_budget::{Catch, catch};
 use tokio_util::sync::CancellationToken;
@@ -338,6 +339,14 @@ pub(super) async fn replace<C: MachineOperations>(
                     );
                     starting.done();
                     moving.done();
+                    shared.report.moved(
+                        (
+                            hand_over.from,
+                            QualifiedService::new(shared.plan.namespace.clone(), service.clone()),
+                        ),
+                        to,
+                        shared.volume_name(&hand_over.new_volume).to_owned(),
+                    );
                     let mirror_on = keep_mirror(client, operation, hand_over, shared).await;
                     progress.warn(DeployWarning::Moved {
                         service: service.clone(),
