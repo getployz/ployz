@@ -1,6 +1,7 @@
 use ployz_core::authority::{
-    Cap, CapSet, Grant, GrantKind, GrantVolume, KeyChange, KeyMember, KeyPlaces, KeyScope, NewKey,
-    PasskeyApprover, Prior, Signer, Timestamp, TrustedGrant, TrustedKeys,
+    Cap, CapSet, Grant, GrantKind, GrantVolume, KeyChange, KeyMember, KeyPlace, KeyPlaces,
+    KeyScope, NewKey, PasskeyApprover, PlaceService, Prior, Signer, Timestamp, TrustedGrant,
+    TrustedKeys,
 };
 use ployz_core::{
     DockerVolumeName, MachineId, ServiceName, VolumeBirth, VolumeOrigin, WireGuardPublicKey,
@@ -107,6 +108,18 @@ fn member(seed: u8, grants: Vec<Grant>) -> Member {
     }
 }
 
+fn serving(mut grant: Grant, service: Option<&str>) -> Grant {
+    grant.scope.places = KeyPlaces::Only(vec![KeyPlace {
+        environment: uuid::Uuid::nil(),
+        namespace: ployz_core::Namespace::parse("app").unwrap(),
+        service: service.map(|name| PlaceService {
+            id: uuid::Uuid::nil(),
+            name: ServiceName::parse(name).unwrap(),
+        }),
+    }]);
+    grant
+}
+
 fn swapped(member: &Member, held: &Grant, volumes: Vec<GrantVolume>) -> KeyChange {
     KeyChange::Trust {
         key: Box::new(NewKey::Ci {
@@ -131,13 +144,15 @@ fn each_server_swaps_only_the_grant_it_holds() {
     let narrower = grant(1, vec![old.clone(), cache.clone()]);
     let lacking = grant(1, vec![db.clone()]);
     let older = volume("app_vol-older", 'f');
-    let missed = grant(1, vec![older.clone()]);
+    let missed = serving(grant(1, vec![older.clone()]), Some("files"));
+    let elsewhere = serving(grant(1, vec![older.clone()]), Some("recovery"));
     let members = [
         member(1, vec![wider.clone()]),
         member(2, vec![narrower.clone()]),
         member(3, Vec::new()),
         member(4, vec![lacking]),
         member(5, vec![missed.clone()]),
+        member(6, vec![elsewhere]),
     ];
     let replaced = [Replaced {
         from: vec![old.clone(), older],

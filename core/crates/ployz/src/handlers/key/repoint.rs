@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use clap::ArgMatches;
-use ployz_core::authority::{Grant, GrantVolume, KeyChange, NamedVolume};
+use ployz_core::authority::{Grant, GrantVolume, KeyChange, KeyPlaces, NamedVolume};
 use ployz_core::{DeviceCode, DockerVolumeName, ServiceName, VolumeOrigin};
 use ployz_store::VolumeListing;
 
@@ -83,6 +83,18 @@ fn replaced_by(
     })
 }
 
+fn serves(grant: &Grant, service: &ServiceName) -> bool {
+    let KeyPlaces::Only(places) = &grant.scope.places else {
+        return false;
+    };
+    places.iter().any(|place| {
+        place
+            .service
+            .as_ref()
+            .is_none_or(|placed| placed.name == *service)
+    })
+}
+
 #[derive(Debug, PartialEq)]
 struct Swap<'a> {
     grant: &'a Grant,
@@ -97,16 +109,22 @@ fn swaps<'a>(grants: &[&'a Grant], replaced: &'a [Replaced]) -> Vec<Swap<'a>> {
             let mut hit = Vec::new();
             let mut volumes: Vec<GrantVolume> = Vec::new();
             for held in &grant.volumes {
-                let next = match replaced
-                    .iter()
-                    .find(|replaced| replaced.from.contains(held))
-                {
-                    Some(replaced) => {
-                        hit.push(replaced);
-                        &replaced.to
-                    }
-                    None => held,
-                };
+                let next =
+                    match replaced
+                        .iter()
+                        .find(|replaced| match replaced.from.split_first() {
+                            Some((last, _)) if last == held => true,
+                            Some((_, earlier)) => {
+                                earlier.contains(held) && serves(grant, &replaced.service)
+                            }
+                            None => false,
+                        }) {
+                        Some(replaced) => {
+                            hit.push(replaced);
+                            &replaced.to
+                        }
+                        None => held,
+                    };
                 if !volumes.contains(next) {
                     volumes.push(next.clone());
                 }
