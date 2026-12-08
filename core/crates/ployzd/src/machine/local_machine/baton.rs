@@ -206,22 +206,7 @@ impl LocalMachine {
         };
         let mut volumes = Vec::new();
         for (origin, name) in &governed.volumes {
-            let arrived: bool = self
-                .plugin
-                .call(
-                    crate::volume_copy::ARRIVED_ROUTE,
-                    &crate::volume_copy::ArrivedRequest {
-                        name: name.clone(),
-                        settle: false,
-                    },
-                )
-                .await?;
-            if arrived {
-                return Err(refused(format!(
-                    "{service} doesn't start on {name}: its data was copied to this Server outside a move. To start it from a mirror, run ployz volume failover.",
-                    service = governed.service.name
-                )));
-            }
+            self.refuse_arrived(governed, name).await?;
             volumes.push((*origin, Fresh::Unnamed));
         }
         let held = take(
@@ -238,6 +223,30 @@ impl LocalMachine {
         containers.lifecycle().keep_baton(&birth, &record).await?;
         tracing::info!(service = %governed.service, ?birth, "took the Baton's genesis");
         Ok((birth, record))
+    }
+
+    async fn refuse_arrived(
+        &self,
+        governed: &Governed,
+        name: &ployz_core::DockerVolumeName,
+    ) -> Result<(), Error> {
+        let arrived: bool = self
+            .plugin
+            .call(
+                crate::volume_copy::ARRIVED_ROUTE,
+                &crate::volume_copy::ArrivedRequest {
+                    name: name.clone(),
+                    settle: false,
+                },
+            )
+            .await?;
+        if arrived {
+            return Err(refused(format!(
+                "{service} doesn't start on {name}: its data was copied to this Server outside a move. To start it from a mirror, run ployz volume failover.",
+                service = governed.service.name
+            )));
+        }
+        Ok(())
     }
 
     async fn pass_itself(
@@ -283,7 +292,7 @@ impl LocalMachine {
         Ok(ended)
     }
 
-    async fn swap_volumes(
+    pub(super) async fn swap_volumes(
         &self,
         containers: &ContainerRuntime,
         governed: &Governed,
@@ -305,6 +314,7 @@ impl LocalMachine {
         let ([old], [(new, new_name)]) = (leaving.as_slice(), arriving.as_slice()) else {
             return Err(refused(start_refusal(governed, &StartRefused::Volumes)));
         };
+        self.refuse_arrived(governed, new_name).await?;
         let lifecycle = containers.lifecycle();
         let old_name = lifecycle
             .every_governed()

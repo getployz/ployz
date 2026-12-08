@@ -1312,3 +1312,89 @@ async fn a_version_admitted_in_its_session_is_placed_again_after_it_ends_and_a_r
     assert!(placed.is_ok(), "{placed:?}");
     assert!(admit(&replayed).await.is_err());
 }
+
+/// A start that keeps one held Volume and swaps in one that arrived outside a hand-over is
+/// refused before the Baton names it, so a retry after the refusal is refused the same way.
+#[tokio::test]
+async fn a_swap_onto_a_volume_that_arrived_is_refused_and_leaves_the_baton_as_it_was() {
+    use ployz_core::baton::{Held, Kind, MachineIds, Mount, Number, Record, ServiceBirth};
+    let fixture = fixture().await;
+    let dir = crate::test_dir::TestDir::new("swap-arrived");
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let named = |name: &str| {
+        let name = ployz_core::DockerVolumeName::parse(name).unwrap();
+        (VolumeOrigin::legacy(&name), name)
+    };
+    let (kept, logs, imported) = (named("app_data"), named("app_logs"), named("app_imported"));
+    let (runtime, _docker) =
+        crate::docker::test_support::fake_runtime_with(Default::default()).await;
+    let birth = ServiceBirth {
+        namespace: app(),
+        made_at: ployz_core::authority::Timestamp::from_millis(1).unwrap(),
+        nonce: ployz_core::BirthNonce::from_bytes([3; 16]),
+    };
+    let held = Held::<MachineIds> {
+        number: Number(4),
+        branch: None,
+        owner: ployz_core::DeploymentLogId::parse("r1").unwrap(),
+        volumes: vec![
+            Mount {
+                volume: kept.0,
+                point: None,
+            },
+            Mount {
+                volume: logs.0,
+                point: None,
+            },
+        ],
+        started: Vec::new(),
+        skipped: Vec::new(),
+        fault: None,
+        served: true,
+        service: None,
+        moved: false,
+    };
+    runtime
+        .lifecycle()
+        .keep_baton(&birth, &Record::Held(held.clone()))
+        .await
+        .unwrap();
+    let plugin = crate::storage::test_support::FakePlugin::default();
+    plugin.reply(crate::volume_copy::ARRIVED_ROUTE, json!({"Ok": true}));
+    plugin.reply(
+        crate::volume_copy::SNAPSHOT_TAKE_ROUTE,
+        json!({"Ok": {"taken": "77", "newest": "77"}}),
+    );
+    let (served, _server) = plugin.serve(&dir.0);
+    let machine = fixture
+        .machine
+        .clone()
+        .with_containers(Some(runtime.clone()))
+        .with_plugin(served);
+    let governed = crate::docker::baton_gate::Governed {
+        container: ployz_core::ContainerId::parse("c".repeat(64)).unwrap(),
+        service: api(),
+        kind: Kind::Service,
+        volumes: vec![kept.clone(), imported],
+        running: false,
+        exit: None,
+        restart: None,
+        may_begin: true,
+    };
+    let run = ployz_core::DeploymentLogId::parse("r2").unwrap();
+    for _ in 0..2 {
+        let refused = machine
+            .swap_volumes(&runtime, &governed, (&birth, held.clone()), &run)
+            .await;
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|error| error.to_string().contains("ployz volume failover")),
+            "{refused:?}"
+        );
+        let batons = runtime.lifecycle().batons().await.unwrap();
+        let record =
+            crate::docker::baton_gate::naming(&batons, &[kept.0]).map(|kept| kept.record.clone());
+        assert_eq!(record, Some(Record::Held(held.clone())));
+    }
+}
