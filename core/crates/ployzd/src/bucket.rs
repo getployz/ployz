@@ -34,6 +34,15 @@ pub(crate) struct Versioned {
 }
 
 impl Bucket {
+    pub(crate) fn reach(access: &ployz_core::BucketAccess) -> Result<Self, BucketError> {
+        Self::open(
+            &access.endpoint,
+            &access.bucket,
+            &access.region,
+            &access.credentials,
+        )
+    }
+
     pub(crate) fn open(
         endpoint: &url::Url,
         bucket: &str,
@@ -184,6 +193,14 @@ impl HttpConnector for StaysAtEndpoint {
 }
 
 const VOLUMES_PREFIX: &str = "ployz/volumes";
+
+pub(crate) fn key_copy_key() -> Path {
+    Path::from("ployz/sealing-key")
+}
+
+pub(crate) fn record_key() -> Path {
+    Path::from("ployz/bucket-record")
+}
 
 pub(crate) fn volume_prefix(volume: VolumeOrigin) -> Path {
     Path::from(format!("{VOLUMES_PREFIX}/{volume}"))

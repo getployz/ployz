@@ -415,6 +415,71 @@ pub(crate) fn stage_restore(
     })
 }
 
+/// Stage a restore of a backup in the Cluster's bucket into a new Volume, Not in use.
+/// The backup's Volume need not be in this Environment, as after losing every Server.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreBackup {
+    /// The new Volume's ID, also its lineage.
+    pub id: VolumeId,
+    #[serde(default)]
+    pub environment: EnvironmentRef,
+    pub name: VolumeName,
+    /// The Volume the backup was taken of, as the bucket names it.
+    #[ts(type = "string")]
+    pub origin: ployz_core::VolumeOrigin,
+    #[ts(type = "string")]
+    pub manifest: ployz_core::backup::ManifestDigest,
+    /// When the backup's snapshot was taken, in Unix seconds.
+    #[ts(type = "number")]
+    pub at: u64,
+}
+
+pub(crate) fn stage_backup_restore(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    restore: &RestoreBackup,
+    trusted: &Trusted,
+) -> Result<RestoreStaged, RpcError> {
+    let summary = scope::lock(tx, who, &restore.environment)?.summary;
+    let namespace = crate::deployment::reserve_namespace(tx, who, &summary)?;
+    let restore_birth = birth::mint(&namespace, &restore.name)?;
+    let from = restore.origin.to_string();
+    let created = create_volume(
+        tx,
+        who,
+        &CreateVolume {
+            id: restore.id.clone(),
+            environment: restore.environment.clone(),
+            name: restore.name.clone(),
+            storage: VolumeKind::provisioned_default(),
+            mounts: Vec::new(),
+            shared_writes: false,
+            storage_locked: true,
+            restored_from: Some(RestoredFrom {
+                volume: from.clone(),
+                at: restore.at,
+                moved: None,
+                birth: Some(restore_birth.clone()),
+                backup: Some(restore.manifest),
+            }),
+        },
+        trusted,
+    )?;
+    Ok(RestoreStaged {
+        into: namespace.volume_name(&birth::declared(restore.id.as_str())?),
+        source: namespace.volume_name(&birth::declared(&from)?),
+        volume: created.volume,
+        environment: created.environment,
+        staged: created.staged,
+        namespace,
+        source_birth: None,
+        origin: ployz_core::VolumeOrigin::of(&restore_birth)
+            .map_err(|error| error::internal(error.to_string()))?,
+        birth: restore_birth,
+    })
+}
+
 /// Record a staged restore's Restore step once it landed on its Server, so a Deploy can
 /// mount the new Volume.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -565,6 +630,7 @@ pub(crate) fn create_volume(
 ) -> Result<VolumeStaged, RpcError> {
     let mut environment = scope::lock(tx, who, &create.environment)?;
     if let Some(from) = &create.restored_from
+        && from.backup.is_none()
         && environment
             .working
             .volumes

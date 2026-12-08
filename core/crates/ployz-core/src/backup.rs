@@ -87,6 +87,12 @@ impl TryFrom<String> for ManifestDigest {
     }
 }
 
+impl std::fmt::Display for ManifestDigest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        crate::hex::write(&self.0, formatter)
+    }
+}
+
 impl From<ManifestDigest> for String {
     fn from(digest: ManifestDigest) -> Self {
         crate::hex::encode(&digest.0)
@@ -155,6 +161,15 @@ impl std::fmt::Debug for BucketCredentials {
             .field("access_key_id", &self.access_key_id)
             .finish_non_exhaustive()
     }
+}
+
+/// The Sealing Key wrapped under the Recovery code, kept in the bucket so the backups
+/// open again after every Server and Cloud are gone.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BucketKeyCopy {
+    pub public_key: crate::SealingPublicKey,
+    pub backup: crate::SealingKeyBackup,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

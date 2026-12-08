@@ -367,6 +367,10 @@ impl MachineRpc for MachineService {
         set_private_access,
         set_backup_bucket,
         backup_now,
+        keep_key_copy,
+        read_bucket_key_copy,
+        read_bucket_record,
+        list_bucket_backups,
     }
 
     async fn describe_contract(&self, request: Request<OpaquePayload>) -> Answer {
@@ -1641,8 +1645,14 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             | BackupError::NoBucket
             | BackupError::NotWritten
             | BackupError::OtherRecord
-            | BackupError::Restore(_),
+            | BackupError::Restore(_)
+            | BackupError::NoRecoveryCode
+            | BackupError::NoKeyCopyInBucket
+            | BackupError::NotThisCluster,
         ) => Ok(RpcError::caused(RpcErrorCode::Conflict, &error)),
+        LocalMachineError::Backup(BackupError::CloudRouted) => {
+            Ok(RpcError::caused(RpcErrorCode::Unsupported, &error))
+        }
         LocalMachineError::Backup(
             BackupError::Bucket(_) | BackupError::Catalog(_) | BackupError::Upload(_),
         ) => {

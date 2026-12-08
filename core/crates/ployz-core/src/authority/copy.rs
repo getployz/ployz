@@ -114,6 +114,10 @@ pub struct CopyTerms {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub backup: Option<BackupSource>,
+    /// The bucket Volume a backup comes from, when this Cluster holds no birth for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "string")]
+    pub origin: Option<VolumeOrigin>,
     pub operation: OperationId,
     pub issued_at: Timestamp,
     pub expires_at: Timestamp,
@@ -145,9 +149,10 @@ impl CopyStep {
             signer,
             machine: terms.machine,
             source: terms.source.clone(),
-            origin: match &terms.source_birth {
-                Some(birth) => VolumeOrigin::of(birth)?,
-                None => VolumeOrigin::legacy(&terms.source),
+            origin: match (terms.origin, &terms.source_birth) {
+                (Some(origin), _) => origin,
+                (None, Some(birth)) => VolumeOrigin::of(birth)?,
+                (None, None) => VolumeOrigin::legacy(&terms.source),
             },
             point: terms.point,
             taken_at: terms.taken_at,

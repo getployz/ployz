@@ -45,6 +45,10 @@ pub struct RecoverSealingKeyRequest {
     /// Absent on a founder that holds the backup it was founded with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<SealingKeyBackup>,
+    /// Read the copy from this bucket instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub bucket: Option<super::BucketAccess>,
 }
 
 /// The Sealing Key this Machine now holds, answered by Recover.

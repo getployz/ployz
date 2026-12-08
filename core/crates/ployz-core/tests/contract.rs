@@ -1957,6 +1957,7 @@ fn sealing_key_recovery_rpcs_have_one_typed_wire_contract() {
         let recover = ployz_core::RecoverSealingKeyRequest {
             code: code.clone(),
             backup,
+            bucket: None,
         };
         assert_eq!(
             op::RecoverSealingKey::into_request(recover.clone())

@@ -744,6 +744,7 @@ async fn recover_replaces_an_unusable_key_file() {
         .recover_sealing_key(RecoverSealingKeyRequest {
             code,
             backup: Some(wrapped.backup),
+            bucket: None,
         })
         .await;
 
@@ -914,6 +915,7 @@ async fn routes_refuse_a_key_file_they_cannot_read_and_leave_it() {
         .recover_sealing_key(RecoverSealingKeyRequest {
             code,
             backup: Some(wrapped.backup),
+            bucket: None,
         })
         .await;
 

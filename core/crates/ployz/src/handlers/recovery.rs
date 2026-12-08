@@ -4,15 +4,15 @@ use std::io::Read;
 
 use clap::{ArgMatches, Command};
 use ployz_core::{
-    DescribeContractRequest, Hint, MachineLayout, RECOVER_SEALING_KEY_CAPABILITY,
-    RecoverSealingKeyRequest, RecoveryCode, RecoveryRefusal, RpcErrorCode, SealingKeyBackup,
-    SealingPublicKey, WRAP_SEALING_KEY_CAPABILITY, op,
+    DescribeContractRequest, Hint, KeepKeyCopyRequest, MachineLayout,
+    RECOVER_SEALING_KEY_CAPABILITY, RecoverSealingKeyRequest, RecoveryCode, RecoveryRefusal,
+    RpcErrorCode, SealingKeyBackup, SealingPublicKey, WRAP_SEALING_KEY_CAPABILITY, op,
 };
 use serde::Deserialize;
 use serde_json::json;
 
 use super::{Error, config_path, leaf_matches, route, runtime};
-use crate::cli::{Rerun, base, switch};
+use crate::cli::{Rerun, base, switch, value};
 use crate::cloud::account::Credential;
 use crate::cloud::login::LoginError;
 use crate::connect::{Client, ConnectError};
@@ -43,7 +43,21 @@ pub(super) fn recover_command(command: Command) -> Command {
              from stdin with --code-stdin, and hands it to the Server's daemon. Runs on the \
              Server or over --connect; never through Cloud.",
         )
-        .arg(switch("code-stdin", None).help("Read the recovery code from stdin"))
+        .arg(switch("code-stdin", None).help(
+            "Read the recovery code from stdin; with --bucket, the access key ID, the secret \
+             access key and the code, one per line",
+        ))
+        .arg(
+            value("bucket", None).value_name("URL").help(
+                "Read the Sealing Key's copy from this bucket, as https://<endpoint>/<bucket>",
+            ),
+        )
+        .arg(
+            value("bucket-region", None)
+                .default_value("auto")
+                .requires("bucket")
+                .help("The bucket's region"),
+        )
 }
 
 pub(super) fn rotate_command(command: Command) -> Command {
@@ -70,6 +84,9 @@ fn recover_from(root: &ArgMatches, stdin: impl Read, out: ui::Answer) -> Result<
         RECOVER_SEALING_KEY_CAPABILITY,
         "ployz recover",
     ))?;
+    if let Some(url) = matches.get_one::<String>("bucket") {
+        return recover_from_bucket(root, url, stdin, &runtime, &mut client, out);
+    }
     if !matches.get_flag("code-stdin") {
         match runtime.block_on(crate::recovery_copy::recover(
             &mut client,
@@ -130,6 +147,54 @@ fn recover_from(root: &ArgMatches, stdin: impl Read, out: ui::Answer) -> Result<
     out.fields(
         &json!({ "publicKey": recovered }),
         &Fields::new().field("Sealing key", recovered),
+    )
+}
+
+fn recover_from_bucket(
+    root: &ArgMatches,
+    url: &str,
+    stdin: impl Read,
+    runtime: &tokio::runtime::Runtime,
+    client: &mut Client,
+    out: ui::Answer,
+) -> Result<ui::Done, Error> {
+    let matches = leaf_matches(root);
+    let region = matches
+        .get_one::<String>("bucket-region")
+        .map_or("auto", String::as_str);
+    let (credentials, code) = if matches.get_flag("code-stdin") {
+        let [access_key_id, secret_access_key, code] =
+            super::backup::stdin_lines(stdin, "--code-stdin")?;
+        (
+            ployz_core::backup::BucketCredentials {
+                access_key_id,
+                secret_access_key,
+            },
+            parse_code(&code)?,
+        )
+    } else {
+        let credentials = super::backup::prompted_credentials("--code-stdin")?;
+        (credentials, read_code(matches, stdin)?)
+    };
+    let bucket = super::backup::bucket_at(url, region, credentials)?;
+    let recovered = runtime
+        .block_on(client.call::<op::RecoverSealingKey>(
+            RecoverSealingKeyRequest {
+                code,
+                backup: None,
+                bucket: Some(bucket),
+            },
+            Call::keyed().waiting(Wait::standard()),
+        ))
+        .map_err(|refused| match refusal(&refused) {
+            Some(RecoveryRefusal::NoBackup) => Error::conflict(
+                "That bucket holds no copy of a Sealing Key; nothing was recovered.",
+            ),
+            _ => recover_failure(refused, &Rerun::again(root)),
+        })?;
+    out.fields(
+        &json!({ "publicKey": recovered.public_key }),
+        &Fields::new().field("Sealing key", recovered.public_key),
     )
 }
 
@@ -228,6 +293,19 @@ fn rotate_for(
                 "Cloud stored a backup other than the one this Server wrapped. {ROTATE_AGAIN}"
             )));
         }
+        let kept = client
+            .call::<op::KeepKeyCopy>(
+                KeepKeyCopyRequest {
+                    backup: wrapped.backup.clone(),
+                },
+                Call::keyed().waiting(Wait::standard()),
+            )
+            .await;
+        if let Err(error) = kept {
+            ui::warn(format!(
+                "The backup bucket still holds the Sealing Key under your old recovery code ({error}). Run ployz recovery rotate again."
+            ));
+        }
         Ok((wrapped.public_key, code))
     })?;
     print_code(public_key, &code, KEEP_THE_CODE, out)
@@ -269,7 +347,11 @@ pub(super) async fn dial(matches: &ArgMatches, verb: &str) -> Result<Client, Err
 }
 
 /// Refuses a Server whose daemon predates `capability`, naming the Server.
-async fn require(client: &mut Client, capability: &str, verb: &str) -> Result<(), Error> {
+pub(super) async fn require(
+    client: &mut Client,
+    capability: &str,
+    verb: &str,
+) -> Result<(), Error> {
     let contract = client
         .call::<op::DescribeContract>(
             DescribeContractRequest {},
@@ -326,7 +408,11 @@ fn read_code(matches: &ArgMatches, stdin: impl Read) -> Result<RecoveryCode, Err
             "Cancelled. Nothing was recovered.",
         )?
     };
-    RecoveryCode::parse(&raw).map_err(|error| {
+    parse_code(&raw)
+}
+
+fn parse_code(raw: &str) -> Result<RecoveryCode, Error> {
+    RecoveryCode::parse(raw).map_err(|error| {
         Error::caused(
             RpcErrorCode::InvalidArgument,
             "That isn't a recovery code.",
@@ -345,6 +431,7 @@ async fn recover_with(
             RecoverSealingKeyRequest {
                 code: code.clone(),
                 backup,
+                bucket: None,
             },
             Call::keyed().waiting(Wait::standard()),
         )
@@ -397,7 +484,7 @@ fn recover_failure(error: ConnectError, again: &Rerun) -> Error {
 #[serde(rename_all = "camelCase")]
 pub(super) struct RecoveryRow {
     pub(super) public_key: SealingPublicKey,
-    backup: Option<SealingKeyBackup>,
+    pub(super) backup: Option<SealingKeyBackup>,
     digest: Option<String>,
 }
 

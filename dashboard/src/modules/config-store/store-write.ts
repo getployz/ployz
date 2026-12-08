@@ -38,6 +38,7 @@ const SPANS = {
   create_volume: false,
   stage_move: false,
   restore_volume: false,
+  restore_backup: false,
   record_restore: false,
   record_failover: false,
   record_start_anyway: false,

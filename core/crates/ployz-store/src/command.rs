@@ -32,9 +32,9 @@ pub use crate::settings::edit::{
 pub use crate::typed_address::Instead;
 pub use crate::volume::{
     CreateVolume, DEFAULT_MOVE_DOWNTIME_SECS, FailoverRecorded, Mount, RecordFailover,
-    RecordRestore, RecordStartAnyway, Remounted, RemoveVolume, RenameVolume, RestoreStaged,
-    RestoreVolume, SetVolumeSharedWrites, SetVolumeStorage, StageMove, StartAnywayRecorded,
-    VolumeStaged, VolumeSummary,
+    RecordRestore, RecordStartAnyway, Remounted, RemoveVolume, RenameVolume, RestoreBackup,
+    RestoreStaged, RestoreVolume, SetVolumeSharedWrites, SetVolumeStorage, StageMove,
+    StartAnywayRecorded, VolumeStaged, VolumeSummary,
 };
 
 use crate::error;
@@ -151,6 +151,7 @@ in_environment!(
     CreateVolume,
     StageMove,
     RestoreVolume,
+    RestoreBackup,
     RecordRestore,
     RecordFailover,
     RecordStartAnyway,
@@ -385,6 +386,12 @@ commands! {
         needs ChangesStage
         agent none "A restore is staged from the CLI or the dashboard."
         => crate::volume::stage_restore(tx, who, c, trusted);
+    /// Stage a restore of a backup in the Cluster's bucket into a new Volume, Not in use.
+    RestoreBackup(RestoreBackup) -> Restored(RestoreStaged)
+        keyed [c.id.as_str()] if crate::replay::same_environment
+        needs ChangesStage
+        agent none "A restore is staged from the CLI or the dashboard."
+        => crate::volume::stage_backup_restore(tx, who, c, trusted);
     /// Record a staged restore's Restore step once it landed, so a Deploy can mount it.
     RecordRestore(RecordRestore) -> Volume(VolumeStaged)
         needs ChangesStage

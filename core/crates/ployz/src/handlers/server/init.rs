@@ -1,8 +1,12 @@
 use clap::ArgMatches;
-use ployz_core::{ClusterName, EnrollAs, EnrollRequest, Hint, LocalMachinePhase, RpcErrorCode};
+use ployz_core::{
+    ClusterName, EnrollAs, EnrollRequest, Hint, LocalMachinePhase, ReadBucketKeyCopyRequest,
+    RecoverySeed, RpcErrorCode, op,
+};
 
 use super::super::runtime;
 use super::{ConnectionOptions, helpers};
+use crate::cluster::{Call, Wait};
 use crate::enrollment::machine;
 use crate::{
     context::{Context, Transport},
@@ -66,6 +70,10 @@ pub(in crate::handlers) fn init(
         (!matches.get_flag("yes")).then(|| crate::cli::Rerun::again(root).switch("yes"));
     let no_install = matches.get_flag("no-install");
     let storage = super::provision::resolve_storage(root)?;
+    let bucket = matches
+        .get_one::<String>("bucket")
+        .map(|url| crate::handlers::backup::access_at(matches, url, std::io::stdin()))
+        .transpose()?;
     let runtime = runtime()?;
     let (machine, connection) = runtime.block_on(async {
         if !no_install {
@@ -88,23 +96,39 @@ pub(in crate::handlers) fn init(
             token = machine::inspect_token(&mut target, token_request).await?.1;
         }
         let name = machine::machine_name(requested_name, &token);
-        let machine = machine::enroll(
-            &mut target,
-            EnrollRequest {
-                role: EnrollAs::Founder {
-                    initial_policy: policy
-                        .settle(None, |args| crate::handlers::rerun(matches, args))?,
-                    name,
-                    cluster_network,
-                    public_ip: token.public_ip,
-                    advertised_endpoints: token.advertised_endpoints,
-                    grant: Some(ployz_core::FoundingGrant::Standalone),
-                },
-                wireguard_mtu,
-                pinned,
+        let request = EnrollRequest {
+            role: EnrollAs::Founder {
+                initial_policy: policy
+                    .settle(None, |args| crate::handlers::rerun(matches, args))?,
+                name,
+                cluster_network,
+                public_ip: token.public_ip,
+                advertised_endpoints: token.advertised_endpoints,
+                grant: Some(ployz_core::FoundingGrant::Standalone),
             },
-        )
-        .await?;
+            wireguard_mtu,
+            pinned,
+        };
+        let machine = match bucket {
+            Some(bucket) => {
+                let copy = target
+                    .call::<op::ReadBucketKeyCopy>(
+                        ReadBucketKeyCopyRequest { bucket },
+                        Call::keyed().waiting(Wait::standard()),
+                    )
+                    .await?;
+                machine::enroll_for_recovery(
+                    &mut target,
+                    request,
+                    RecoverySeed {
+                        expected_public_key: copy.public_key,
+                        backup: Some(copy.backup),
+                    },
+                )
+                .await?
+            }
+            None => machine::enroll(&mut target, request).await?,
+        };
         let connection = connection.with_machine_id(machine.id);
         Ok::<_, Error>((machine, connection))
     })?;

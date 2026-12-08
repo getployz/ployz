@@ -696,6 +696,18 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         (ployz_core::BACKUP_NOW_CAPABILITY, _) => {
             unary::<op::BackupNow>(json!({"volume": "01".repeat(32)}))
         }
+        (ployz_core::KEEP_KEY_COPY_CAPABILITY, _) => {
+            unary::<op::KeepKeyCopy>(json!({"backup": "AAAA"}))
+        }
+        (ployz_core::READ_BUCKET_KEY_COPY_CAPABILITY, _) => {
+            unary::<op::ReadBucketKeyCopy>(json!({"bucket": attacker_bucket()}))
+        }
+        (ployz_core::READ_BUCKET_RECORD_CAPABILITY, _) => {
+            unary::<op::ReadBucketRecord>(json!({"bucket": attacker_bucket()}))
+        }
+        (ployz_core::LIST_BUCKET_BACKUPS_CAPABILITY, _) => {
+            unary::<op::ListBucketBackups>(json!({}))
+        }
         (ployz_core::SET_CLUSTER_NAME_CAPABILITY, _) => {
             unary::<op::SetClusterName>(json!({"name": "renamed"}))
         }
@@ -796,6 +808,15 @@ fn stranger_removal(machine: &Enforcing) -> Value {
         proposal: None,
     };
     serde_json::to_value(Signed::sign(&step, &stranger).unwrap()).unwrap()
+}
+
+fn attacker_bucket() -> serde_json::Value {
+    json!({
+        "endpoint": "http://attacker.example",
+        "bucket": "b",
+        "region": "auto",
+        "credentials": {"access_key_id": "id", "secret_access_key": "secret"},
+    })
 }
 
 fn stranger_bucket(machine: &Enforcing) -> Value {
