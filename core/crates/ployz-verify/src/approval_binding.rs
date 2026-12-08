@@ -28,11 +28,6 @@
 //!   last compare (`Action::Silent`), so the frame lists it `unanswered` with its rows as
 //!   it last reported them. It stops answering the Engine's listing before the Engine's
 //!   second read (`Action::Unlisted`). Cloud and the Engine observe it apart (bet 1).
-//! - **The frame** changes what `dataCheck` reads of a Service the Engine leaves on the
-//!   drained Server for its Volume, once (`Data`): the Volume's reason to stay clears, the
-//!   Service now mounts another managed Volume, or a Deploy made it a Global. Once a move is
-//!   planned, a Full caller replaces the Service that holds the Volume with a Global, once,
-//!   before admission or before the Move's cut (`Action::Swap`).
 //! - **The remover** revokes the caller's management access on a Machine once
 //!   (`Action::Revoke`): a Full caller's `set_device` removes the Device and its slot under
 //!   `finish_keys`: the switch, the create lock and the gate exclusive
@@ -41,8 +36,7 @@
 //!   its later steps: Cloud's second Store call before f06d2a6351 (`Action::Resend`), a
 //!   Drain's compare and Inngest's retry of it (`Action::Run`, `Action::Crash`), then its
 //!   Engine call: the first read and services off (`Action::Engine`), the second read
-//!   (`Action::Reread`), then its Volume plan (`Action::Volumes`), each move's
-//!   admission (`Action::Admit`) and its Move's cut (`Action::Cut`); and a Machine's
+//!   (`Action::Reread`), after which the Engine drains and answers; and a Machine's
 //!   admitted turn (`Action::Run`).
 //!
 //! Each gate is restated by hand from the function it copies, with each shortcut that once
@@ -62,17 +56,10 @@
 //!   user Global, and `stillCovered` refuses one the frame lost. It hands the Engine only
 //!   the Services in scope: `drain_machine` (`ployz/src/drain.rs`, `preflight`) lists the
 //!   Server before and after it turns services off, and `chosen_on` refuses at either read
-//!   a Server that didn't answer or that runs a user Global, chosen or not. Later still,
-//!   `planDrainVolumes` (`dashboard/src/modules/machines/server-drain-volumes.server.ts`)
-//!   plans each Volume move from a new frame through `dataCheck`, which keeps a Service any
-//!   copy of which is Global, and `admitDrainVolume` admits or refuses it. Admission and
-//!   each Move step read the holder again: `holderOn` (`volume-run.cluster.server.ts`)
-//!   refuses a Global's copy, and the Drain's pin (`admitDrainVolume`'s compare,
-//!   `holderSwapped` in `volume-run.inngest.ts`) a Container other than the one it chose
-//!   (`Command::Drain`). A Global that replaced the holder is a new Container, so either
-//!   refuses it; the model folds them into one holder check.
-//!   The Proposal for a Drain shows its effects and no preview, so it names no Volume
-//!   forecast, and the model checks no move against one.
+//!   a Server that didn't answer or that runs a user Global, chosen or not
+//!   (`Command::Drain`). The Drain moves no Volume: a stateful Service stays on the drained
+//!   Server, and `noteDrainStays` (`machines/server-drain-volumes.server.ts`) only words
+//!   why on the report, so the Drain's effect ends with the Engine's answer.
 //! - A Machine checks the caller's management access, `require_management_access`
 //!   (`ployzd/src/machine/local_machine.rs`), in `admit_installation`
 //!   (`ployzd/src/machine/local_machine/turns.rs`). `finish_mutation`, `finish_shared`,
@@ -225,7 +212,7 @@ enum Plan {
     /// version, and with it the digest, stays the asked one's.
     Started,
     /// A user Global runs on the drained Server. Only an effect: the Drain turned services
-    /// off around a copy that may be the Global's last that works, or a Volume move cut it.
+    /// off around a copy that may be the Global's last that works.
     Global,
 }
 
@@ -336,18 +323,6 @@ enum Exec {
     /// The Engine's first read passed and it turned services off; its second read is still
     /// to come.
     Off,
-    /// The Engine drained and answered; the Volume moves are still to be planned.
-    Moving,
-    /// `planDrainVolumes` planned a move from what `dataCheck` read; `admitDrainVolume` is
-    /// still to admit or refuse it.
-    Admitting {
-        read: Data,
-    },
-    /// `admitDrainVolume` admitted the move; its Move's steps are still to read the holder
-    /// again and cut it.
-    Cutting {
-        read: Data,
-    },
     Ran,
     /// Refused, `waited` once admitted, at the run.
     Refused {
@@ -361,34 +336,6 @@ enum Exec {
 struct Wrote {
     plan: Plan,
     valid: bool,
-}
-
-/// What `dataCheck` reads of a Service the Engine left on the drained Server for its one
-/// managed Volume. `operationDigest` binds none of it, and the carried yes's ask shows none.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-enum Data {
-    /// It stays, as when the yes was asked: it shares its Volume, or no single Container runs
-    /// on it.
-    Stays,
-    /// The reason cleared: the sharer stopped, or its one Container started.
-    Frees,
-    /// The Service now mounts another managed Volume no one shares, deployed onto the
-    /// drained Server before the Engine turned its services role off (`dataCheck` reads the
-    /// newest Container).
-    Switched,
-    /// A Full caller replaced the Service with a Global after the Engine left it, so its
-    /// Container on the Volume is a Global's copy.
-    Global,
-}
-
-/// The step a Global that replaced the Volume's planned holder landed before: a Full
-/// caller replaced the Service with a Global after `planDrainVolumes` read it.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-enum Swap {
-    /// `admitDrainVolume`, which reads the holder through `holderOn` (`readHolder`).
-    Admit,
-    /// The Move's steps, which read it through `holderOn` (`findHolder`) before the cut.
-    Cut,
 }
 
 /// The Drain step a change to the drained Server landed before.
@@ -421,19 +368,6 @@ struct Seen {
     global: bool,
 }
 
-/// What `admitDrainVolume` did with a planned move.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-enum Admission {
-    /// It admitted the move of the Volume `planDrainVolumes` read.
-    Moved(Data),
-    /// Every candidate refused, the target stopped taking services, or the drain no longer
-    /// owns its row: the Volume stays, with that reason on the report.
-    Stayed,
-    /// The holder check refused the move: a Global's copy holds the Volume, or a Container
-    /// other than the one the Drain chose. The Volume stays.
-    HolderRefused,
-}
-
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct State {
     facts: Facts,
@@ -452,14 +386,8 @@ struct State {
     unlisted: bool,
     /// The Engine turned the drained Server's services off.
     off: bool,
-    data: Data,
-    /// The frame changed `data` after Cloud's last compare.
-    data_late: bool,
-    /// A Global replaced the Volume's planned holder.
-    swapped: Option<Swap>,
     exec: Exec,
     wrote: Option<Wrote>,
-    admission: Option<Admission>,
 }
 
 impl State {
@@ -469,15 +397,7 @@ impl State {
 
     /// Cloud compared the Drain's plan for the last time.
     const fn compared(&self) -> bool {
-        matches!(
-            self.exec,
-            Exec::Covered { .. }
-                | Exec::Off
-                | Exec::Moving
-                | Exec::Admitting { .. }
-                | Exec::Cutting { .. }
-                | Exec::Ran
-        )
+        matches!(self.exec, Exec::Covered { .. } | Exec::Off | Exec::Ran)
     }
 
     /// The Drain step a change to the drained Server lands before now; none once the
@@ -488,11 +408,7 @@ impl State {
             Exec::Resending | Exec::Waiting { .. } => Some(Before::Compare),
             Exec::Covered { .. } => Some(Before::Read),
             Exec::Off => Some(Before::Reread),
-            Exec::Moving
-            | Exec::Admitting { .. }
-            | Exec::Cutting { .. }
-            | Exec::Ran
-            | Exec::Refused { .. } => None,
+            Exec::Ran | Exec::Refused { .. } => None,
         }
     }
 
@@ -561,15 +477,6 @@ struct Broken {
     /// #4567 before its fourth round: `drainPlan` read a Server the frame lists
     /// `unanswered` from the rows it last reported.
     cloud_reads_unanswered: bool,
-    /// #4567 before its fourth round: `dataCheck` and `holderOn` took a Global's copy as
-    /// the holder a Volume move cuts.
-    volume_moves_global: bool,
-    /// A guard, not a past bug: the holder check at admission and at each Move step, which
-    /// refuses a Global's copy (`holderOn`) or a Container other than the one the Drain
-    /// chose (`admitDrainVolume`'s compare, `holderSwapped`). A Global that replaced the
-    /// holder is a new Container, so either refuses it. Set, the Move cuts whatever holds
-    /// the Volume when its step reads it.
-    move_skips_holder: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -601,24 +508,12 @@ enum Action {
     Run,
     /// The Drain's step dies before the Engine is asked; Inngest runs it again from the top.
     Crash,
-    /// The frame changes what `dataCheck` reads of the Service left for its Volume.
-    Data(Data),
     /// `executeDrainOnce` calls `drainMachine` with the Services in scope; its `preflight`
     /// reads the drained Server through `chosen_on`, then turns services off.
     Engine,
     /// `preflight` reads the drained Server through `chosen_on` again, and the Engine drains
     /// and answers.
     Reread,
-    /// `planDrainVolumes` reads a new frame and plans each move `dataCheck` allows.
-    Volumes,
-    /// `admitDrainVolume` admits the planned move (true) or refuses it (false), after its
-    /// holder check.
-    Admit(bool),
-    /// A Full caller replaces the Service that holds the Volume with a Global, after
-    /// `planDrainVolumes` planned its move and before the Move's cut.
-    Swap,
-    /// The Move's steps read the holder again through the holder check, then cut it.
-    Cut,
 }
 
 impl ApprovalBinding {
@@ -627,7 +522,7 @@ impl ApprovalBinding {
         match (self.command, state.exec) {
             (Command::Store(Write::Cancel), _) if self.open_paths => &[Plan::Other, Plan::Started],
             // After Cloud's last compare, what changes is the drained Server
-            // (`server_changes`) and the Volume read (`data_changes`).
+            // (`server_changes`).
             (Command::Drain, _) if state.compared() => &[],
             (command, _) => command.edits(),
         }
@@ -653,34 +548,6 @@ impl ApprovalBinding {
         if !state.unlisted {
             actions.push(Action::Unlisted);
         }
-    }
-
-    /// What the frame may change `dataCheck`'s read to from `state`: a reason to stay
-    /// clears until `planDrainVolumes` reads, a Service's Volume switches only while the
-    /// drained Server still takes services, before the Engine's preflight turns that off,
-    /// and a Full caller makes the Service a Global once the Engine has left it.
-    fn data_changes(&self, state: &State) -> &'static [Data] {
-        if self.command != Command::Drain || state.data != Data::Stays {
-            return &[];
-        }
-        match state.exec {
-            Exec::Ready | Exec::Resending | Exec::Waiting { .. } | Exec::Covered { .. } => {
-                &[Data::Frees, Data::Switched]
-            }
-            Exec::Off => &[Data::Frees],
-            Exec::Moving => &[Data::Frees, Data::Global],
-            Exec::Admitting { .. } | Exec::Cutting { .. } | Exec::Ran | Exec::Refused { .. } => &[],
-        }
-    }
-
-    /// Whether the holder check refuses a move planned from `read`: the Volume's holder is a
-    /// Global's copy (`holderOn`), or `swapped` replaced the Container the Drain chose
-    /// (the compare in `admitDrainVolume`, `holderSwapped` in the Move).
-    const fn holder_refuses(&self, read: Data, swapped: Option<Swap>) -> bool {
-        if self.broken.move_skips_holder {
-            return false;
-        }
-        swapped.is_some() || (matches!(read, Data::Global) && !self.broken.volume_moves_global)
     }
 
     /// `Gate::ask`'s comparison.
@@ -921,17 +788,7 @@ impl ApprovalBinding {
             plan,
             valid: self.valid(state),
         });
-        state.exec = Exec::Moving;
-    }
-
-    /// `planDrainVolumes`: the Service the Engine left for its Volume gets a move when the
-    /// new frame's `dataCheck` allows one. It keeps a Service any copy of which is Global.
-    fn drain_volumes(&self, state: &mut State) {
-        state.exec = match state.data {
-            Data::Stays => Exec::Ran,
-            Data::Global if !self.broken.volume_moves_global => Exec::Ran,
-            read @ (Data::Frees | Data::Switched | Data::Global) => Exec::Admitting { read },
-        };
+        state.exec = Exec::Ran;
     }
 }
 
@@ -962,12 +819,8 @@ impl Model for ApprovalBinding {
                     silent: None,
                     unlisted: false,
                     off: false,
-                    data: Data::Stays,
-                    data_late: false,
-                    swapped: None,
                     exec: Exec::Ready,
                     wrote: None,
-                    admission: None,
                 });
             }
         }
@@ -982,11 +835,6 @@ impl Model for ApprovalBinding {
             actions.extend(self.edits(state).iter().map(|plan| Action::Edit(*plan)));
         }
         self.server_changes(state, actions);
-        actions.extend(
-            self.data_changes(state)
-                .iter()
-                .map(|data| Action::Data(*data)),
-        );
         if self.command.machine() && state.trusted {
             actions.push(Action::Revoke);
         }
@@ -1006,20 +854,6 @@ impl Model for ApprovalBinding {
                 }
             }
             Exec::Off => actions.push(Action::Reread),
-            Exec::Moving => actions.push(Action::Volumes),
-            Exec::Admitting { read } => {
-                actions.push(Action::Admit(true));
-                actions.push(Action::Admit(false));
-                if state.swapped.is_none() && read != Data::Global {
-                    actions.push(Action::Swap);
-                }
-            }
-            Exec::Cutting { read } => {
-                actions.push(Action::Cut);
-                if state.swapped.is_none() && read != Data::Global {
-                    actions.push(Action::Swap);
-                }
-            }
             Exec::Ran | Exec::Refused { .. } => {}
         }
     }
@@ -1104,71 +938,14 @@ impl Model for ApprovalBinding {
                 state.exec = Exec::Waiting { digest };
                 state.crashed = true;
                 // What changed during the dead attempt lands before the retry's compare.
-                state.data_late = false;
                 if let Some(global) = &mut state.global
                     && global.before == Before::Read
                 {
                     global.before = Before::Compare;
                 }
             }
-            Action::Data(data) => {
-                state.data = data;
-                state.data_late = state.compared();
-            }
             Action::Engine => self.engine_read(&mut state, false),
             Action::Reread => self.engine_read(&mut state, true),
-            Action::Volumes => self.drain_volumes(&mut state),
-            Action::Admit(admitted) => {
-                let Exec::Admitting { read } = state.exec else {
-                    return None;
-                };
-                if !admitted {
-                    state.admission = Some(Admission::Stayed);
-                    state.exec = Exec::Ran;
-                } else if self.holder_refuses(read, state.swapped) {
-                    state.admission = Some(Admission::HolderRefused);
-                    state.exec = Exec::Ran;
-                } else {
-                    state.exec = Exec::Cutting { read };
-                }
-            }
-            Action::Swap => {
-                state.swapped = Some(match state.exec {
-                    Exec::Admitting { .. } => Swap::Admit,
-                    Exec::Cutting { .. } => Swap::Cut,
-                    Exec::Ready
-                    | Exec::Resending
-                    | Exec::Waiting { .. }
-                    | Exec::Covered { .. }
-                    | Exec::Off
-                    | Exec::Moving
-                    | Exec::Ran
-                    | Exec::Refused { .. } => return None,
-                });
-            }
-            Action::Cut => {
-                let Exec::Cutting { read } = state.exec else {
-                    return None;
-                };
-                if self.holder_refuses(read, state.swapped) {
-                    state.admission = Some(Admission::HolderRefused);
-                } else {
-                    // The cut stops the Container that holds the Volume now.
-                    let holder = if state.swapped.is_some() {
-                        Data::Global
-                    } else {
-                        read
-                    };
-                    state.admission = Some(Admission::Moved(holder));
-                    if holder == Data::Global {
-                        state.wrote = Some(Wrote {
-                            plan: Plan::Global,
-                            valid: self.valid(&state),
-                        });
-                    }
-                }
-                state.exec = Exec::Ran;
-            }
         }
         Some(state)
     }
@@ -1304,25 +1081,6 @@ impl Model for ApprovalBinding {
                             )
                     },
                 ));
-                properties.push(Property::sometimes(
-                    GLOBAL_KEEPS_VOLUME,
-                    |_, state: &State| {
-                        state.data == Data::Global
-                            && state.exec == Exec::Ran
-                            && state.admission.is_none()
-                    },
-                ));
-                properties.push(Property::sometimes(SWITCHED_MOVES, |_, state: &State| {
-                    state.data_late && state.admission == Some(Admission::Moved(Data::Switched))
-                }));
-                properties.push(Property::sometimes(
-                    ADMISSION_REFUSES,
-                    |_, state: &State| state.admission == Some(Admission::Stayed),
-                ));
-                properties.push(Property::sometimes(HOLDER_REFUSES, |_, state: &State| {
-                    state.swapped == Some(Swap::Cut)
-                        && state.admission == Some(Admission::HolderRefused)
-                }));
             }
             Command::Machine(_) => {
                 properties.push(Property::sometimes(
@@ -1358,13 +1116,6 @@ const OFF_REFUSED: &str = "a Global or a lost listing at the Engine's second rea
      Drain with services off";
 const UNANSWERED_REFUSES: &str = "a Server that stopped answering Cloud refuses the Drain, \
      though its last rows match the yes";
-const GLOBAL_KEEPS_VOLUME: &str =
-    "a Service made a Global after the Engine left it keeps its Volume";
-const SWITCHED_MOVES: &str = "a Volume the Service switched to after Cloud's compare and \
-     before services-off moves once admitted, which the carried yes never named";
-const ADMISSION_REFUSES: &str = "admission refuses a planned Volume move, and the Volume stays";
-const HOLDER_REFUSES: &str = "a Global that replaced the Volume's holder after admission is \
-     refused at the Move's step, and the Volume stays";
 
 /// `path` under `model` in the code's words: each step, and what stands once it ran.
 fn story(model: &ApprovalBinding, path: &[(State, Option<Action>)]) -> String {
@@ -1411,7 +1162,7 @@ fn story(model: &ApprovalBinding, path: &[(State, Option<Action>)]) -> String {
         );
         let volume = if model.command == Command::Drain {
             format!(
-                " server=(global {:?}, Cloud reads {}, Engine lists it {}, services {}) data={:?} swapped={:?} admission={:?}",
+                " server=(global {:?}, Cloud reads {}, Engine lists it {}, services {})",
                 state.global,
                 state.silent.map_or_else(
                     || "it now".to_owned(),
@@ -1419,9 +1170,6 @@ fn story(model: &ApprovalBinding, path: &[(State, Option<Action>)]) -> String {
                 ),
                 !state.unlisted,
                 if state.off { "off" } else { "on" },
-                state.data,
-                state.swapped,
-                state.admission
             )
         } else {
             String::new()
@@ -1447,9 +1195,6 @@ fn reads_as(model: &ApprovalBinding, action: Action, after: &State) -> String {
         Exec::Waiting { digest } => format!("and it waits, holding digest {digest:?}"),
         Exec::Covered { digest } => format!("and it matches digest {digest:?}"),
         Exec::Off => "and services go off, the second read to come".to_owned(),
-        Exec::Moving => "and the Engine answers".to_owned(),
-        Exec::Admitting { read } => format!("and it plans a move from what it read: {read:?}"),
-        Exec::Cutting { .. } => "and the Move starts, its cut to come".to_owned(),
         Exec::Ready => String::new(),
     };
     match action {
@@ -1473,7 +1218,6 @@ fn reads_as(model: &ApprovalBinding, action: Action, after: &State) -> String {
             "Inngest: executeDrainOnce's step dies before the Engine is asked, to run again"
                 .to_owned()
         }
-        Action::Data(data) => format!("frame: {}", data_words(data)),
         Action::Engine => format!(
             "Engine: drainMachine's preflight lists the drained Server and chosen_on {}, {outcome}",
             engine_words(broken)
@@ -1481,27 +1225,6 @@ fn reads_as(model: &ApprovalBinding, action: Action, after: &State) -> String {
         Action::Reread => format!(
             "Engine: preflight lists the drained Server again with services off, and chosen_on {}, {outcome}",
             engine_words(broken)
-        ),
-        Action::Volumes if broken.volume_moves_global => format!(
-            "Cloud: planDrainVolumes reads a new frame through dataCheck, which takes a Global's copy as the holder (under Broken), {outcome}"
-        ),
-        Action::Volumes => {
-            format!("Cloud: planDrainVolumes reads a new frame through dataCheck, {outcome}")
-        }
-        Action::Admit(true) => format!(
-            "Cloud: admitDrainVolume reads the holder through {}, {outcome}",
-            holder_words(broken)
-        ),
-        Action::Admit(false) => {
-            "Cloud: admitDrainVolume refuses the move, and the Volume stays".to_owned()
-        }
-        Action::Swap => {
-            "server: a Full caller replaces the Service holding the Volume with a Global".to_owned()
-        }
-        Action::Cut => format!(
-            "Cloud: the Move's step reads the holder through {}, then cuts it: {:?}",
-            holder_words(broken),
-            after.admission
         ),
         Action::Send => match model.command {
             Command::Store(write) if broken.cloud_calls_twice => format!(
@@ -1606,38 +1329,12 @@ const fn engine_words(broken: Broken) -> &'static str {
     }
 }
 
-/// What the holder check refuses, as `broken` leaves it.
-const fn holder_words(broken: Broken) -> &'static str {
-    match (broken.move_skips_holder, broken.volume_moves_global) {
-        (true, _) => "no check (under Broken)",
-        (false, true) => "a check that takes a Global's copy (under Broken)",
-        (false, false) => {
-            "holderOn and the Drain's pin, which refuse a Global or another Container"
-        }
-    }
-}
-
 /// What `drainRefusal` reads, as `broken` leaves it.
 const fn cloud_words(broken: Broken) -> &'static str {
     if broken.cloud_reads_unanswered {
         " reads an unanswered Server's last rows (under Broken)"
     } else {
         " refuses an unanswered Server or a user Global"
-    }
-}
-
-const fn data_words(data: Data) -> &'static str {
-    match data {
-        Data::Stays => "the Service's Volume stays put",
-        Data::Frees => {
-            "the Volume's reason to stay clears: its sharer stopped or its Container started"
-        }
-        Data::Switched => {
-            "a Deploy switches the Service from its shared Volume V1 to V2, onto the drained Server"
-        }
-        Data::Global => {
-            "a Full caller replaces the Service with a Global, whose copy now holds the Volume"
-        }
     }
 }
 
@@ -2094,32 +1791,5 @@ mod tests {
             Some(Plan::Asked),
             "its last rows matched the yes"
         );
-    }
-
-    /// #4567 before its fourth round: `dataCheck` chose, and `holderOn` checked, a Volume's
-    /// holder by Container alone, so a Global that replaced the Service after the Engine's
-    /// report was the Container its move cut.
-    #[test]
-    fn a_drain_s_volume_move_never_cuts_a_global() {
-        let broken = Broken {
-            volume_moves_global: true,
-            ..Broken::default()
-        };
-        let ran = drains_beside_a_global(broken, |state| state.global.is_none());
-        assert_eq!(ran.admission, Some(Admission::Moved(Data::Global)));
-    }
-
-    /// A guard, not a past bug: the holder check at each Move step. `dataCheck` and
-    /// admission read the holder before a Full caller replaces it with a Global, so only the
-    /// Move's own read stands between that Global's copy and the cut.
-    #[test]
-    fn a_move_step_never_cuts_a_global_that_replaced_its_holder() {
-        let broken = Broken {
-            move_skips_holder: true,
-            ..Broken::default()
-        };
-        let ran = drains_beside_a_global(broken, |state| state.swapped == Some(Swap::Cut));
-        assert_ne!(ran.data, Data::Global, "dataCheck read no Global");
-        assert_eq!(ran.admission, Some(Admission::Moved(Data::Global)));
     }
 }
