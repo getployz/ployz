@@ -296,7 +296,7 @@ Ployz Cloud refuses its deploy before anything is queued and names the update to
 
 ```text
 This ployz signs deploys in an older form this Config Store no longer takes, so nothing was deployed. Update ployz, then deploy again.
-next: curl -fsSL https://ployz.sh | sh -s -- beta
+next: curl -fsSL https://ployz.sh | sh
 ```
 
 A server also keeps which devices approved each container it made, and checks they're still
