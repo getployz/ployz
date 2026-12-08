@@ -472,10 +472,10 @@ Containers already running keep starting, stopping and restarting after the upgr
 deploy of a service that ran unsigned asks for a signature, even one that only scales it down.
 Deploy each such service once: **Deploy** in the dashboard signs it, and so does `ployz deploy`.
 
-A container from a release that kept no record of who approved it starts again only over its own
-server's SSH, or from a deploy an approved device signed. A start through any other server says
-`This container was made before this server's upgrade ...`. Run it again with
-`--connect ssh://root@<that server>`, or deploy that service again from an approved device.
+A container from a release that kept no record of who approved it is replaced or started again
+only over its own server's SSH. A deploy from the dashboard, or through any other server, leaves it
+running and says `This container was made before this server's upgrade ...`. Run it again with
+`--connect ssh://root@<that server>`.
 
 Upgrading from 0.4.0-beta.2 or earlier, upgrade every server first, then deploy each environment
 once with your passkey or `ployz deploy`. That deploy restarts each service once, including ones

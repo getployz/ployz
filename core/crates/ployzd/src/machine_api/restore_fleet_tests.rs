@@ -160,6 +160,63 @@ async fn a_restore_over_the_servers_own_socket_starts_a_copy_it_kept_no_admissio
     assert!(node.running(old));
 }
 
+fn as_operator(node: &Node, want: ContainerWant) -> LocalBoxFuture<'_, EnsuredContainer> {
+    let mut request = Request::new(
+        op::EnsureContainer::into_request(EnsureContainerRequest {
+            want,
+            rule: None,
+            versions: Vec::new(),
+        })
+        .encode()
+        .unwrap(),
+    );
+    request
+        .metadata_mut()
+        .insert(ployz_core::OPERATOR_SCOPE_HEADER, "1".parse().unwrap());
+    Box::pin(async move {
+        node.service
+            .ensure_container(request)
+            .answered()
+            .await
+            .unwrap()
+            .into_inner()
+            .decode_response()
+            .unwrap()
+            .decode::<op::EnsureContainer>()
+            .unwrap()
+    })
+}
+
+#[tokio::test]
+async fn an_operator_hands_off_a_copy_only_when_it_could_start_it_again() {
+    for kept_admission in [true, false] {
+        let fleet = Fleet::start().await;
+        let node = fleet.node(0);
+        let old = routed(&fleet, "api-old", "api").await;
+        if !kept_admission {
+            rusqlite::Connection::open(node.runtime.spec_store_path_for_test())
+                .unwrap()
+                .execute("DELETE FROM admitted WHERE id = ?1", [old.to_string()])
+                .unwrap();
+        }
+
+        let reply = as_operator(node, handed_off(old, RUN, slot("api-new", "api"))).await;
+
+        assert_eq!(
+            matches!(reply, EnsuredContainer::Refused { .. }),
+            !kept_admission,
+            "{reply:?}"
+        );
+        let rotation = if kept_admission {
+            CopyRotation::Held(run(RUN))
+        } else {
+            CopyRotation::In
+        };
+        assert_eq!(node.rotation(old).await, rotation);
+        assert!(node.running(old));
+    }
+}
+
 #[tokio::test]
 async fn a_restore_removes_the_runs_copy_before_it_starts_the_old_one() {
     let fleet = Fleet::start().await;

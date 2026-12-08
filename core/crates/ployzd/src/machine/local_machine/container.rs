@@ -23,7 +23,7 @@ use ployz_core::{
     LocalMachinePhase, MachineStorageObservation, Namespace, NewContainer, PeerPullSent,
     PruneImagesRequest, PullImageFromMachineRequest, PullImageRequest, QualifiedService,
     RemoveKeptVolumesRequest, ReservedKind, ResolvedServiceSpec, RotationTarget, RpcError,
-    RunRotation, RunTarget, Start, StopOptions, VolumeGen, VolumeRemoved,
+    RunRotation, RunTarget, SlotKey, Start, StopOptions, VolumeGen, VolumeRemoved,
 };
 use ployz_core::{
     AnswerWhen, ContainerRun, DeploymentLogId, Gen, HealthFailure, HealthPoll, HealthVerdict,
@@ -1628,8 +1628,16 @@ impl LocalMachine {
                 handoff,
             } => {
                 crate::progress::phase(ServerPhase::Rotating);
-                self.rotate(container, RotationWant::Held(run), expect, handoff)
-                    .await
+                match self
+                    .refuse_unrestartable_handoff(&container, handoff.as_ref())
+                    .await?
+                {
+                    Some(refused) => Ok(refused),
+                    None => {
+                        self.rotate(container, RotationWant::Held(run), expect, handoff)
+                            .await
+                    }
+                }
             }
             ContainerWant::Running {
                 container,
@@ -1662,6 +1670,33 @@ impl LocalMachine {
     /// copy: an error becomes the source of [`Error::Departing`], and a verdict that
     /// is not Healthy names the Server. A delivered copy, a refusal and a Machine with
     /// no record answer as they were.
+    async fn refuse_unrestartable_handoff(
+        &self,
+        locator: &ContainerLocator,
+        handoff: Option<&SlotKey>,
+    ) -> Result<Option<EnsuredContainer>, Error> {
+        if handoff.is_none() || !matches!(self.scope_now()?, Scope::Operator) {
+            return Ok(None);
+        }
+        let now = self.container_now(locator).await?;
+        let Some(observed) = now
+            .present()
+            .filter(|observed| is_running(&observed.runtime))
+        else {
+            return Ok(None);
+        };
+        let id = observed.container_id;
+        let Some(refusal) = self.operator_start_refusal(self.docker()?, &id).await? else {
+            return Ok(None);
+        };
+        tracing::warn!(container = %id, "hand-off refused: {refusal}");
+        let message = super::admission::refusal_text(&refusal);
+        Ok(Some(EnsuredContainer::Refused {
+            now: redacted(now),
+            refusal: refuse(ContainerRefusalReason::RotationMismatch, message),
+        }))
+    }
+
     fn marked_departing(
         &self,
         ensured: Result<EnsuredContainer, Error>,
