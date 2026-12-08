@@ -240,6 +240,7 @@ describe("volume runs", () => {
   let storeProject: string;
   /** Runs once after the Store answers a namespaces read, as a write committed between that read and the next. */
   let afterNamespaces: (() => void) | null;
+  let storeTrashed: boolean;
   let storeVolumes: Array<{ id: string; name: string; storage: { kind: "provisioned"; maximumBytes: number } | { kind: "docker" }; change?: "delete"; recorded_storage?: number; born?: boolean; shared_writes?: boolean }>;
   /** Every system event the Store recorded, and how it refuses the next one, if it does. */
   let storeEvents: SystemEvent[];
@@ -615,7 +616,7 @@ describe("volume runs", () => {
           },
           read: async (_: string, query: { query: string; id?: string; environment?: { project: string | null } }) => {
             if (query.query === "namespaces") {
-              const answer = { namespaces: [{ namespace: "shop-production", project: storeProject, environment: "production" }] };
+              const answer = { namespaces: [{ namespace: "shop-production", project: storeProject, environment: "production", ...(storeTrashed && { trashed: true }) }] };
               const after = afterNamespaces;
               afterNamespaces = null;
               after?.();
@@ -734,6 +735,7 @@ describe("volume runs", () => {
     containers = [{ machine: "fsn-1", id: "web-fsn-1", running: true }];
     storeProject = "shop";
     afterNamespaces = null;
+    storeTrashed = false;
     storeVolumes = [{ id: volumeId, name: "data", storage: { kind: "provisioned", maximumBytes: 5_000_000 } }];
     storeEvents = [];
     startProof = (query) => ({ kind: "admits", spec: query.spec, versions: [] });
@@ -4910,6 +4912,16 @@ describe("volume runs", () => {
 
       expect(started).toEqual([]);
       expect(await rows()).toEqual([]);
+    });
+
+    it("deletes the mirror of a Volume whose Environment waits in Trash", async () => {
+      storeTrashed = true;
+      const inspect = () => Effect.succeed([member("fsn-2", "mirror")]);
+
+      const started = await runEffect(startOrphanDeletes(organizationId, () => Effect.succeed(copies(["fsn-2", dockerVolume, "slot"])), inspect).pipe(Effect.orDie));
+
+      expect(started).toHaveLength(1);
+      expect((await rows()).map((row) => [row.docker_volume, row.orphan, row.kind])).toEqual([[dockerVolume, true, "delete_mirror"]]);
     });
 
     it("keeps the slot of a Volume whose removal is staged but not yet deployed", async () => {

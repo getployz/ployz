@@ -1060,25 +1060,45 @@ fn a_direct_preview_refuses_a_volume_without_a_writer_as_a_whole() {
 
 #[test]
 fn a_provisioned_volume_without_a_writer_refuses_and_names_the_way_back() {
-    let intent = automatic_provisioned_intent();
-    for (case, copies, rows, needle) in [
+    let placed = || {
+        automatic_provisioned_intent()
+            .with_first_copies([(app_volume("data"), machine_id('1'))].into())
+    };
+    for (case, intent, copies, rows, needle) in [
         (
             "a slot alone",
+            automatic_provisioned_intent(),
             vec![('2', CopyRole::Slot)],
             vec![],
             "Volume data has no writer; second holds its only copy. Make it the writer: ployz volume restore data --from second",
         ),
         (
             "a switching root",
+            automatic_provisioned_intent(),
             vec![('1', CopyRole::Switching)],
             vec![provisioned_row('1')],
             "Volume data is mid-Move; it is held as first (switching); ployz volume release data stops it",
         ),
         (
             "slots on both",
+            automatic_provisioned_intent(),
             vec![('1', CopyRole::Slot), ('2', CopyRole::Slot)],
             vec![],
             "Restore needs a single copy: keep the newest, delete each other one from the Volume's page in Ployz Cloud, which shows whether it is a mirror or an old copy, then run ployz volume restore data --from <server you kept>",
+        ),
+        (
+            "a deployed volume's slot",
+            placed().with_deployed_volumes([app_volume("data")].into()),
+            vec![('2', CopyRole::Slot)],
+            vec![],
+            "Volume data has no writer; second holds its only copy. Make it the writer: ployz volume restore data --from second",
+        ),
+        (
+            "a slot beside a restored volume's trash",
+            placed(),
+            vec![('2', CopyRole::Slot)],
+            vec![],
+            "Volume data has no writer; second holds its only copy. Its newest data may wait in first's Trash, where it started: remove that copy with ployz volume mirror rm data --on second, then deploy again to take the data back. If first's Trash no longer holds it, make the copy the writer instead: ployz volume restore data --from second",
         ),
     ] {
         let preview = runner_preview(&intent, &copies_snapshot(&copies, rows)).unwrap();
@@ -4096,20 +4116,6 @@ fn a_first_copy_starts_where_an_earlier_deploy_placed_it() {
         automatic_provisioned_intent()
             .with_first_copies([(app_volume("data"), machine_id(machine))].into())
     };
-    let moved = || {
-        pinned('1').with_moves(
-            [(
-                app_volume("data"),
-                ployz_core::VolumeMove {
-                    from: app_volume("data-1"),
-                    to: machine_id('1'),
-                    max_downtime_secs: 20,
-                    keep_mirror: true,
-                },
-            )]
-            .into(),
-        )
-    };
     let first = Some(ployz_core::FirstCopy {});
     for (case, intent, copies, created) in [
         (
@@ -4122,19 +4128,13 @@ fn a_first_copy_starts_where_an_earlier_deploy_placed_it() {
             "placed on first",
             pinned('1'),
             vec![],
-            (machine_id('1'), first.clone()),
+            (machine_id('1'), first),
         ),
         (
             "moved to second",
             pinned('1'),
             vec![('2', CopyRole::Writer)],
             (machine_id('2'), None),
-        ),
-        (
-            "restored after its move landed",
-            moved(),
-            vec![],
-            (machine_id('1'), first),
         ),
     ] {
         let (creates, blocked) = first_copies_planned(&intent, &copies_snapshot(&copies, vec![]));

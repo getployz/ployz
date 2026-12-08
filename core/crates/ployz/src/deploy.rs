@@ -1149,7 +1149,7 @@ pub enum PlanError {
         service: ServiceName,
     },
     /// Every copy of a Managed Volume is a slot or mid-switch; nothing can mount it.
-    #[error("{}", crate::volume_recovery::no_writer_message(.name, .copies, *.operator))]
+    #[error("{}", crate::volume_recovery::no_writer_message(.name, .copies, *.operator, .trashed_on.as_ref()))]
     NoWriter {
         /// The Volume without a writer, as its owner named it.
         name: String,
@@ -1157,6 +1157,9 @@ pub enum PlanError {
         copies: Vec<ployz_core::KnownCopy>,
         /// Who runs the Deploy, which decides the way back the message names.
         operator: ployz_core::Operator,
+        /// The Server the Volume started on, when no Deploy holds it now, as after its
+        /// Environment came back from Trash: its newest data may wait in that Server's Trash.
+        trashed_on: Option<MachineName>,
     },
     /// The Volume's writer is on a Machine that accepts no services, as after a drain.
     #[error(

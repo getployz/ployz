@@ -24,6 +24,7 @@ export const configVolumeNames = Effect.fn("VolumeRun.configVolumeNames")(functi
   const names = new Set<string>();
   const { namespaces } = yield* readStore(organizationId, { query: "namespaces" });
   for (const owned of namespaces) {
+    if (owned.trashed === true) continue;
     const { volumes } = yield* readStore(organizationId, {
       query: "volumes",
       environment: { project: owned.project, environment: owned.environment },

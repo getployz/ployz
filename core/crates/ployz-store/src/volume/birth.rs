@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::authority::{Births, CopyStep, PlannedVolume, PlannedVolumes};
 use ployz_core::config::{RestoredFrom, SavedEnvironmentIntent};
-use ployz_core::{DockerVolumeName, Namespace, RpcError, VolumeBirth};
+use ployz_core::{DockerVolumeName, MachineId, Namespace, RpcError, VolumeBirth};
 use serde_json::json;
 
 use crate::error;
@@ -57,24 +57,27 @@ pub(crate) fn planned(
         .collect()
 }
 
-pub(crate) fn drop_forgotten_moves(
+pub(crate) fn drop_ended_moves(
     tx: &mut dyn Tx,
     environment: &EnvironmentId,
     intent: &mut SavedEnvironmentIntent,
-) -> Result<(), RpcError> {
-    let Some(forgotten) = forgotten_at(tx, environment)? else {
-        return Ok(());
-    };
+) -> Result<BTreeMap<String, MachineId>, RpcError> {
+    let forgotten = forgotten_at(tx, environment)?;
+    let removed = crate::deployment::removed_volumes(tx, environment)?;
+    let mut landed = BTreeMap::new();
     for volume in &mut intent.volumes {
-        if volume
-            .restored_from
-            .as_ref()
-            .is_some_and(|from| from.moved.is_some() && !moves(from, Some(forgotten)))
-        {
-            volume.restored_from = None;
+        let Some(moved) = volume.restored_from.as_ref().and_then(|from| {
+            from.moved
+                .filter(|_| !moves(from, forgotten) || removed.contains(&volume.resource_id))
+        }) else {
+            continue;
+        };
+        if removed.contains(&volume.resource_id) {
+            landed.insert(volume.resource_id.clone(), moved.to);
         }
+        volume.restored_from = None;
     }
-    Ok(())
+    Ok(landed)
 }
 
 fn moves(from: &RestoredFrom, forgotten: Option<i64>) -> bool {

@@ -2,37 +2,49 @@
 //! reports only what it saw (`ployz_core::no_writer_observation`); this crate owns the
 //! commands, so it adds them.
 
-use ployz_core::{KnownCopy, NoWriterCase, Operator, no_writer_observation};
+use ployz_core::{KnownCopy, MachineName, NoWriterCase, Operator, no_writer_observation};
 
 #[must_use]
-pub(crate) fn no_writer_message(name: &str, copies: &[KnownCopy], operator: Operator) -> String {
+pub(crate) fn no_writer_message(
+    name: &str,
+    copies: &[KnownCopy],
+    operator: Operator,
+    trashed_on: Option<&MachineName>,
+) -> String {
     let observed = no_writer_observation(name, copies);
-    match (NoWriterCase::of(copies), operator) {
-        (NoWriterCase::WriterElsewhere(_), _) => observed,
-        (NoWriterCase::MidMove, Operator::Cloud) => {
+    match (NoWriterCase::of(copies), operator, trashed_on) {
+        (NoWriterCase::OneCopy(only), _, Some(trashed)) => format!(
+            "{observed}. Its newest data may wait in {trashed}'s Trash, where it started: remove that copy with ployz volume mirror rm {name} --on {only}, then deploy again to take the data back. If {trashed}'s Trash no longer holds it, make the copy the writer instead: ployz volume restore {name} --from {only}",
+            only = only.machine
+        ),
+        (NoWriterCase::SeveralCopies, _, Some(trashed)) => format!(
+            "{observed}. Its newest data may wait in {trashed}'s Trash, where it started: remove each copy with ployz volume mirror rm {name} --on <server>, then deploy again to take the data back. If {trashed}'s Trash no longer holds it, keep the newest copy, remove the others the same way, then run ployz volume restore {name} --from <server you kept>"
+        ),
+        (NoWriterCase::WriterElsewhere(_), _, _) => observed,
+        (NoWriterCase::MidMove, Operator::Cloud, _) => {
             format!("{observed}; ployz volume release {name} stops it")
         }
-        (NoWriterCase::MidMove, Operator::Cli) => {
+        (NoWriterCase::MidMove, Operator::Cli, _) => {
             format!("{observed}; stopping it needs Ployz Cloud")
         }
-        (NoWriterCase::NoCopy, _) => format!(
+        (NoWriterCase::NoCopy, _, _) => format!(
             "{observed}. If a Server you removed still holds its data, add that Server back, then run ployz volume restore {name} --from <server>. If the data is gone, run ployz volume rm {name} --env <environment> to delete the Volume's record, then add it back with ployz volume add {name} --env <environment> --mount <service>:<path> and deploy"
         ),
-        (NoWriterCase::OneCopy(only), Operator::Cloud) => format!(
+        (NoWriterCase::OneCopy(only), Operator::Cloud, None) => format!(
             "{observed}. Make it the writer: ployz volume restore {name} --from {}",
             only.machine
         ),
-        (NoWriterCase::OneCopy(only), Operator::Cli) => format!(
+        (NoWriterCase::OneCopy(only), Operator::Cli, None) => format!(
             "{observed}. Make it the writer: ployz volume restore {name} --from {}. {}",
             only.machine,
             start_over(name)
         ),
         // Copies carry no age, so the operator picks which one to keep. They carry no slot
         // role either, so no removal line is printed: run late, it could delete a live mirror.
-        (NoWriterCase::SeveralCopies, Operator::Cloud) => format!(
+        (NoWriterCase::SeveralCopies, Operator::Cloud, None) => format!(
             "{observed}. Restore needs a single copy: keep the newest, delete each other one from the Volume's page in Ployz Cloud, which shows whether it is a mirror or an old copy, then run ployz volume restore {name} --from <server you kept>"
         ),
-        (NoWriterCase::SeveralCopies, Operator::Cli) => format!(
+        (NoWriterCase::SeveralCopies, Operator::Cli, None) => format!(
             "{observed}. Restore needs a single copy: keep the newest, remove each other Server from the Cluster with ployz server rm, then run ployz volume restore {name} --from <server you kept>. {}",
             start_over(name)
         ),
@@ -66,7 +78,12 @@ mod tests {
     #[test]
     fn no_writer_message_restores_a_single_copy_and_mirrors_need_removing_first() {
         assert_eq!(
-            no_writer_message("data", &[copy("fsn-2", CopyRole::Slot)], Operator::Cloud),
+            no_writer_message(
+                "data",
+                &[copy("fsn-2", CopyRole::Slot)],
+                Operator::Cloud,
+                None
+            ),
             "Volume data has no writer; fsn-2 holds its only copy. Make it the writer: ployz volume restore data --from fsn-2"
         );
         assert_eq!(
@@ -77,7 +94,8 @@ mod tests {
                     copy("hel-1", CopyRole::Slot),
                     copy("nbg-3", CopyRole::Slot),
                 ],
-                Operator::Cloud
+                Operator::Cloud,
+                None
             ),
             "Volume data has no writer; it is held as fsn-2 (copy), hel-1 (copy), nbg-3 (copy). Restore needs a single copy: keep the newest, delete each other one from the Volume's page in Ployz Cloud, which shows whether it is a mirror or an old copy, then run ployz volume restore data --from <server you kept>"
         );
@@ -85,10 +103,11 @@ mod tests {
             "data",
             &[copy("fsn-2", CopyRole::Slot), copy("hel-1", CopyRole::Slot)],
             Operator::Cloud,
+            None,
         );
         assert!(!several.contains("mirror rm"), "{several}");
         assert_eq!(
-            no_writer_message("data", &[], Operator::Cloud),
+            no_writer_message("data", &[], Operator::Cloud, None),
             "Volume data was deployed, but no Server in this Cluster holds a copy of it. If a Server you removed still holds its data, add that Server back, then run ployz volume restore data --from <server>. If the data is gone, run ployz volume rm data --env <environment> to delete the Volume's record, then add it back with ployz volume add data --env <environment> --mount <service>:<path> and deploy"
         );
     }
@@ -96,23 +115,34 @@ mod tests {
     #[test]
     fn no_writer_message_without_cloud_offers_restore_and_starting_empty() {
         assert_eq!(
-            no_writer_message("data", &[copy("fsn-2", CopyRole::Slot)], Operator::Cli),
+            no_writer_message(
+                "data",
+                &[copy("fsn-2", CopyRole::Slot)],
+                Operator::Cli,
+                None
+            ),
             "Volume data has no writer; fsn-2 holds its only copy. Make it the writer: ployz volume restore data --from fsn-2. To start over with an empty Volume instead, run ployz volume rm data, which deletes its data, then add it back with ployz volume add data --mount <service>:<path> and deploy"
         );
         assert_eq!(
-            no_writer_message("data", &[], Operator::Cli),
+            no_writer_message("data", &[], Operator::Cli, None),
             "Volume data was deployed, but no Server in this Cluster holds a copy of it. If a Server you removed still holds its data, add that Server back, then run ployz volume restore data --from <server>. If the data is gone, run ployz volume rm data --env <environment> to delete the Volume's record, then add it back with ployz volume add data --env <environment> --mount <service>:<path> and deploy"
         );
         assert_eq!(
             no_writer_message(
                 "data",
                 &[copy("fsn-2", CopyRole::Slot), copy("hel-1", CopyRole::Slot)],
-                Operator::Cli
+                Operator::Cli,
+                None
             ),
             "Volume data has no writer; it is held as fsn-2 (copy), hel-1 (copy). Restore needs a single copy: keep the newest, remove each other Server from the Cluster with ployz server rm, then run ployz volume restore data --from <server you kept>. To start over with an empty Volume instead, run ployz volume rm data, which deletes its data, then add it back with ployz volume add data --mount <service>:<path> and deploy"
         );
         assert_eq!(
-            no_writer_message("data", &[copy("hel-1", CopyRole::Switching)], Operator::Cli),
+            no_writer_message(
+                "data",
+                &[copy("hel-1", CopyRole::Switching)],
+                Operator::Cli,
+                None
+            ),
             "Volume data is mid-Move; it is held as hel-1 (switching); stopping it needs Ployz Cloud"
         );
         for copies in [
@@ -121,15 +151,15 @@ mod tests {
             vec![copy("fsn-2", CopyRole::Slot), copy("hel-1", CopyRole::Slot)],
             vec![copy("hel-1", CopyRole::Switching)],
         ] {
-            let message = no_writer_message("data", &copies, Operator::Cli);
+            let message = no_writer_message("data", &copies, Operator::Cli, None);
             for cloud_only in ["volume release", "Volume's page"] {
                 assert!(!message.contains(cloud_only), "{copies:?}: {message}");
             }
         }
         let writer_elsewhere = [copy("hel-1", CopyRole::Writer)];
         assert_eq!(
-            no_writer_message("data", &writer_elsewhere, Operator::Cli),
-            no_writer_message("data", &writer_elsewhere, Operator::Cloud)
+            no_writer_message("data", &writer_elsewhere, Operator::Cli, None),
+            no_writer_message("data", &writer_elsewhere, Operator::Cloud, None)
         );
     }
 
@@ -142,7 +172,7 @@ mod tests {
                 copy("hel-1", CopyRole::Switching),
             ],
         ] {
-            let message = no_writer_message("data", &copies, Operator::Cloud);
+            let message = no_writer_message("data", &copies, Operator::Cloud, None);
             assert!(
                 message.starts_with("Volume data is mid-Move; it is held as "),
                 "{message}"
@@ -165,7 +195,8 @@ mod tests {
                     copy("fsn-2", CopyRole::Slot),
                     copy("hel-1", CopyRole::Writer)
                 ],
-                Operator::Cloud
+                Operator::Cloud,
+                None
             ),
             "Volume data's writer is on hel-1, so this Server cannot mount it"
         );
@@ -184,7 +215,7 @@ mod tests {
             let observed = no_writer_observation("data", &copies);
             for operator in [Operator::Cloud, Operator::Cli] {
                 assert!(
-                    no_writer_message("data", &copies, operator).starts_with(&observed),
+                    no_writer_message("data", &copies, operator, None).starts_with(&observed),
                     "{observed}"
                 );
             }
