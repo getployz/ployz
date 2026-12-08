@@ -1158,7 +1158,7 @@ fn awaiting_reseal(service: &str, key: &str) -> RpcError {
                 "{variable} was sealed before Ployz 0.4, and PORT can't be sealed now: Ployz reads it to route traffic. \
                  Set {variable} again as plain text, then deploy"
             ),
-            json!({ "variable": variable, "reseal": "never" }),
+            json!({ "variable": variable, "reseal": "pending" }),
         );
     }
     error::invalid(
