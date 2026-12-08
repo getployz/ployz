@@ -1,7 +1,7 @@
 {
   "appVersion": "11.6",
   "category": "observability",
-  "description": "Dashboards and observability backed by PostgreSQL.",
+  "description": "Dashboards and alerts for your metrics and logs, backed by PostgreSQL.",
   "groups": [
     {
       "children": [],
