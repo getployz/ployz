@@ -855,6 +855,7 @@ async fn replace_on_a_held_baton(
         nonce: ployz_core::BirthNonce::from_bytes([3; 16]),
     };
     let held: Record<MachineIds> = Record::Held(Held {
+        never_started: false,
         number: Number(4),
         branch: None,
         owner: ployz_core::DeploymentLogId::parse("r1").unwrap(),
@@ -1332,6 +1333,7 @@ async fn a_swap_onto_a_volume_that_arrived_is_refused_and_leaves_the_baton_as_it
         nonce: ployz_core::BirthNonce::from_bytes([3; 16]),
     };
     let held = Held::<MachineIds> {
+        never_started: false,
         number: Number(4),
         branch: None,
         owner: ployz_core::DeploymentLogId::parse("r1").unwrap(),

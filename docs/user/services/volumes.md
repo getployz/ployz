@@ -203,6 +203,50 @@ ployz volume retire data-2 --on web-1
 Retire is signed like a failover. It stops whatever runs on web-1 on the volume, keeps its data
 there read-only and not in use, and the old copy never starts again.
 
+Once web-1 has learned a failover went past it, a deploy doesn't start the service there either,
+even after web-1 restarts. It asks the failover's server first. While that server still has the
+service, the deploy fails with `db failed over to another Server, so it doesn't start here.` When
+that server doesn't answer, the deploy fails until it does, and if it's gone for good, see
+[When the failover's server is gone for good](#when-the-failovers-server-is-gone-for-good). If the
+service moved on from there, the next deploy asks the server it moved to. Once the failover is
+retired, web-1 deploys as before; retiring a failover that never started tells web-1 right away when
+it answers.
+
+### When the failover never started
+
+If the failover's copy on web-3 never started and web-1 came back, web-1 holds the newest data and
+nothing was lost. While `db` runs on web-1, a deploy doesn't start the failover: it leaves `db` on
+web-1, deploys your other services and says `db still runs on web-1, and its failover to web-3
+never started, so this deploy leaves db on web-1.` Keep it there by retiring the failover:
+
+```sh
+ployz volume retire data-2 --on web-3
+```
+
+This drops the failover and discards it, so `db` mounts `data` again and the next deploy leaves it
+running on web-1. If the failover was dropped another way and is still staged, deploys keep
+leaving `db` on web-1 until you run the same command, which then only discards it. To run `db` on
+web-3 after that, [move it](move-a-volume.md) there.
+
+If `db` isn't running on web-1, a deploy finishes the failover: it starts `db` on web-3 from the
+mirror's point and keeps the copy on web-1 stopped. To keep web-1's newer data instead, retire the
+failover the same way before you deploy, then deploy to start `db` on web-1 again.
+
+Retiring the copy on web-1 instead is refused, since web-1 holds the newest data. If web-1's copy
+was already retired and web-1 was the last server to run `db` before the failover, retire the
+failover first, then start web-1 again:
+
+```sh
+ployz volume retire data-2 --on web-3
+ployz volume start-anyway data --on web-1
+```
+
+It starts from web-1's own data, so nothing is lost. Deploy next. A deploy names this case too: `db's
+failover to web-3 never started, and its copy on web-1 was retired.`
+
+If the failover starts after you checked, web-3 refuses the retire, since it now holds the newest
+data.
+
 ### When a deploy handed it to a server that stopped answering
 
 If a deploy moved the service and the server it moved to stopped answering, the deploy fails. When it
@@ -237,12 +281,34 @@ more is refused before anything is signed.
 
 A server that only lost its network and never restarted keeps its old copy running until you
 retire it once it answers. A server that restarts while every server that went past it is away
-starts its old copy as before, after 3 seconds of asking. And a server a deploy in flight was
+starts its old copy as before, after 3 seconds of asking, and a deploy can start it there too
+until that server has heard about the failover from another server. And a server a deploy in flight was
 handing the service to may run a copy too: the failover question names it as a server where the
 service may still be running.
 
 To keep deploying your other services meanwhile, see
 [When a server goes down](scaling.md#when-a-server-goes-down).
+
+#### When the failover's server is gone for good
+
+If the server a failover went to is gone for good, web-1 keeps refusing to deploy the service:
+`db failed over past this Server, and web-3 doesn't answer, so it doesn't start here.` The
+refusal ends with web-3's server ID. Ployz has no command for this yet. To deploy on web-1 again:
+
+1. Make sure web-3 never runs `db` again, and that it didn't hand `db` to another server that
+   still runs it. If web-3 is still in the cluster, forget it with `ployz server forget web-3` so it
+   can't come back.
+2. On web-1, as root, delete the marks that name web-3, using the ID from the refusal:
+
+   ```sh
+   sqlite3 /var/lib/ployz/machine.db "DELETE FROM passed_over WHERE json_extract(mark, '$.holder') = 'WEB3_ID'"
+   ```
+
+3. Deploy. `db` starts on web-1 from web-1's own data.
+
+> [!WARNING]
+> If web-3, or a server it handed `db` to, still runs `db`, web-1 now runs a second copy, and
+> whatever one of them writes is lost. Anything web-3 wrote after the failover is lost either way.
 
 > [!WARNING]
 > A volume lives on one server. Add a [mirror](mirror-a-volume.md) to keep a backup

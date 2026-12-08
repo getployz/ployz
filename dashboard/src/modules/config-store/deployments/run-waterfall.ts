@@ -170,7 +170,8 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
   }
   for (const entry of waitingServices(deployment)) {
     const node = services.find((candidate) => candidate.name === entry.service);
-    const why = Object.keys(entry.regions ?? {}).length ? `${heldBack(entry.regions ?? {})}: ${entry.reason}` : `Waiting: ${entry.reason}`;
+    const reason = entry.reason.replace(/\.$/, "");
+    const why = Object.keys(entry.regions ?? {}).length ? `${heldBack(entry.regions ?? {})}: ${reason}` : `Waiting: ${reason}`;
     warn(node?.id ?? "deployment", node ? why : `${entry.service}: ${why}`);
   }
 

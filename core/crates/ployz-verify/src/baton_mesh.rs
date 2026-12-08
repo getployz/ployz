@@ -642,6 +642,7 @@ impl Model for BatonMesh {
         let host = |server: Server| Host {
             record: (server == Server::A).then(|| {
                 Record::Held(Held {
+                    never_started: false,
                     number: Number::FIRST,
                     branch: None,
                     owner: Run::R0,

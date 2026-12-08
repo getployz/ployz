@@ -1245,6 +1245,22 @@ pub enum ObservationGapReason {
     Unrecognized,
 }
 
+/// The Server a failover that never started went past, which holds the newest data.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct OldWriter {
+    /// The Server, by name.
+    pub on: String,
+    pub machine_id: MachineId,
+    /// Its Server said the Service's copy runs there now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub running: bool,
+    /// Its copy there was retired, so only Start anyway brings it back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub retired: bool,
+}
+
 /// A warning attached to a Deploy Preview. Display matches the CLI warning body.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1298,6 +1314,10 @@ pub enum DeployWarning {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[ts(as = "Option<bool>", optional)]
         held_back: bool,
+        /// This copy is a failover that never started, and the Server here wrote last.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        old_writer: Option<OldWriter>,
     },
     /// The admitted storage budget leaves less than one GiB beyond the OS reserve.
     StorageHeadroom {
@@ -1558,6 +1578,9 @@ impl Display for DeployWarning {
                     None => write!(f, " {left_on} didn't say whether that copy wrote anything after the move."),
                 }
             }
+            Self::OldCopy { service, on, old_writer: Some(OldWriter { on: writer, retired: true, .. }), .. } => write!(f, "{service}'s failover to {on} never started, and its copy on {writer} was retired. Retire the failover on {on}, then start {service} on {writer} with ployz volume start-anyway."),
+            Self::OldCopy { service, on, old_writer: Some(OldWriter { on: writer, running: true, .. }), .. } => write!(f, "{service} still runs on {writer}, and its failover to {on} never started. Retire the failover on {on} to keep {service} on {writer}."),
+            Self::OldCopy { service, on, old_writer: Some(OldWriter { on: writer, .. }), .. } => write!(f, "{service}'s failover to {on} never started and {service} isn't running on {writer}, so this deploy starts {service} on {on} from its Mirror's point. The copy on {writer} is kept stopped."),
             Self::OldCopy { service, on, unanswered: true, .. } => write!(f, "An old {service} may still be running on {on}. Retire it there once {on} answers."),
             Self::OldCopy { service, on, held_back: true, .. } => write!(f, "An old {service} on {on} is kept stopped. Retire it there so it never starts again."),
             Self::OldCopy { service, on, .. } => write!(f, "In use by an old {service} on {on}. Retire it there to stop it for good."),

@@ -8,9 +8,12 @@ use ployz_core::{
     },
 };
 
-use super::{BootGate, PeersSay, first_skip, lists};
+use super::{BootGate, Listing, PeersSay, first_skip, listing};
 use crate::boot_pass::boot_pass_signal;
 use crate::machine::local_machine::LocalMachine;
+
+type Ask =
+    std::pin::Pin<Box<dyn std::future::Future<Output = (MachineId, Option<BatonStatus>)> + Send>>;
 
 fn machine(fill: char) -> MachineId {
     MachineId::parse(fill.to_string().repeat(32)).unwrap()
@@ -30,6 +33,7 @@ fn held(
     skipped: Vec<Skipped<MachineIds>>,
 ) -> Record<MachineIds> {
     Record::Held(Held {
+        never_started: false,
         number: Number(number),
         branch,
         owner: DeploymentLogId::parse("r3").unwrap(),
@@ -52,6 +56,7 @@ fn holding(branch: Option<StepDigest>, skipped: char) -> BatonStatus {
         batons: vec![KeptBaton {
             birth: birth(4),
             record: Record::Held(Held {
+                never_started: false,
                 number: Number(8),
                 branch,
                 owner: DeploymentLogId::parse("r3").unwrap(),
@@ -69,6 +74,7 @@ fn holding(branch: Option<StepDigest>, skipped: char) -> BatonStatus {
         }],
         mirrors: Vec::new(),
         held_back: Vec::new(),
+        running: Vec::new(),
     }
 }
 
@@ -76,10 +82,10 @@ fn holding(branch: Option<StepDigest>, skipped: char) -> BatonStatus {
 fn a_returning_server_stays_stopped_only_when_a_branch_holder_lists_it() {
     let branch = Some(StepDigest::of("confirmation"));
     let own = old_copy();
-    assert!(lists(&holding(branch, 'a'), &birth(4), machine('a'), &own));
-    assert!(!lists(&holding(branch, 'b'), &birth(4), machine('a'), &own));
-    assert!(!lists(&holding(branch, 'a'), &birth(5), machine('a'), &own));
-    assert!(!lists(&holding(None, 'a'), &birth(4), machine('a'), &own));
+    assert!(listing(&holding(branch, 'a'), &birth(4), machine('a'), &own).is_some());
+    assert!(listing(&holding(branch, 'b'), &birth(4), machine('a'), &own).is_none());
+    assert!(listing(&holding(branch, 'a'), &birth(5), machine('a'), &own).is_none());
+    assert!(listing(&holding(None, 'a'), &birth(4), machine('a'), &own).is_none());
 }
 
 #[test]
@@ -91,6 +97,7 @@ fn a_listing_holds_back_only_the_copy_it_went_past() {
         number: Number(7),
     };
     let retired = Record::Passed(Passed {
+        never_started: false,
         number: Number(7),
         branch: None,
         run: DeploymentLogId::parse("retire").unwrap(),
@@ -121,7 +128,7 @@ fn a_listing_holds_back_only_the_copy_it_went_past() {
     ];
     for (case, own, holds) in cases {
         assert_eq!(
-            lists(&holding(branch, 'a'), &birth(4), me, &own),
+            listing(&holding(branch, 'a'), &birth(4), me, &own).is_some(),
             holds,
             "{case}"
         );
@@ -170,7 +177,10 @@ async fn every_supervisor_start_waits_for_the_real_boot_pass_and_asks_peers_firs
         tokio::spawn(async move {
             gate.clear_to_restart(&skipped, &old_copy(), || async move {
                 asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                PeersSay::Skipped
+                PeersSay::Skipped(vec![Listing {
+                    holder: machine('b'),
+                    line: StepDigest::of("confirmation"),
+                }])
             })
             .await
         })
@@ -194,21 +204,45 @@ async fn every_supervisor_start_waits_for_the_real_boot_pass_and_asks_peers_firs
 #[tokio::test(start_paused = true)]
 async fn a_peer_that_lists_this_server_holds_it_back_while_another_never_answers() {
     let me = machine('a');
-    let silent = std::future::pending::<Option<BatonStatus>>();
-    let lister = async { Some(holding(Some(StepDigest::of("confirmation")), 'a')) };
-    let asks: Vec<
-        std::pin::Pin<Box<dyn std::future::Future<Output = Option<BatonStatus>> + Send>>,
-    > = vec![Box::pin(silent), Box::pin(lister)];
+    let line = StepDigest::of("confirmation");
+    let silent = async {
+        (
+            machine('c'),
+            std::future::pending::<Option<BatonStatus>>().await,
+        )
+    };
+    let later = StepDigest::of("later confirmation");
+    let lister = async move { (machine('b'), Some(holding(Some(line), 'a'))) };
+    let later_lister = async move { (machine('d'), Some(holding(Some(later), 'a'))) };
+    let asks: Vec<Ask> = vec![Box::pin(silent), Box::pin(lister), Box::pin(later_lister)];
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    let PeersSay::Skipped(mut listings) =
+        first_skip(asks, &birth(4), (me, &old_copy()), deadline).await
+    else {
+        panic!("a listing holds it back");
+    };
+    listings.sort_by_key(|listing| listing.holder);
     assert_eq!(
-        first_skip(asks, &birth(4), (me, &old_copy()), deadline).await,
-        PeersSay::Skipped
+        listings,
+        vec![
+            Listing {
+                holder: machine('b'),
+                line,
+            },
+            Listing {
+                holder: machine('d'),
+                line: later,
+            },
+        ]
     );
-    let quiet: Vec<
-        std::pin::Pin<Box<dyn std::future::Future<Output = Option<BatonStatus>> + Send>>,
-    > = vec![
-        Box::pin(std::future::pending::<Option<BatonStatus>>()),
-        Box::pin(async { Some(holding(None, 'a')) }),
+    let quiet: Vec<Ask> = vec![
+        Box::pin(async {
+            (
+                machine('c'),
+                std::future::pending::<Option<BatonStatus>>().await,
+            )
+        }),
+        Box::pin(async { (machine('b'), Some(holding(None, 'a'))) }),
     ];
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     assert_eq!(
