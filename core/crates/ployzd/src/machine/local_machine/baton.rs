@@ -115,6 +115,7 @@ impl LocalMachine {
             None if governed.may_begin => self.genesis(containers, &governed, &run).await?,
             None => return Ok(()),
         };
+        let held_before = record.held().map(|held| held.volumes.clone());
         if let Some(held) = record.held() {
             let held_volumes: HashSet<VolumeOrigin> =
                 held.volumes.iter().map(|mount| mount.volume).collect();
@@ -171,8 +172,11 @@ impl LocalMachine {
         lifecycle
             .keep_baton(&birth, &Record::Held(admitted))
             .await?;
-        for (_, name) in &governed.volumes {
-            let settled: Result<bool, _> = self
+        for name in settled(
+            held_before.as_deref().unwrap_or_default(),
+            &governed.volumes,
+        ) {
+            let answer: Result<bool, _> = self
                 .plugin
                 .call(
                     crate::volume_copy::ARRIVED_ROUTE,
@@ -182,7 +186,7 @@ impl LocalMachine {
                     },
                 )
                 .await;
-            if let Err(error) = settled {
+            if let Err(error) = answer {
                 tracing::warn!(volume = %name, ?error, "a started Volume still reads as arrived");
             }
         }
@@ -1179,5 +1183,47 @@ impl LocalMachine {
             }
         }
         Ok(())
+    }
+}
+
+/// The Volumes a start the Baton admitted settles: those it held before this start, never
+/// one a swap brought in beside them.
+fn settled<'volumes>(
+    held: &[Mount<MachineIds>],
+    volumes: &'volumes [(VolumeOrigin, ployz_core::DockerVolumeName)],
+) -> impl Iterator<Item = &'volumes ployz_core::DockerVolumeName> {
+    volumes
+        .iter()
+        .filter(|(origin, _)| held.iter().any(|mount| mount.volume == *origin))
+        .map(|(_, name)| name)
+}
+
+#[cfg(test)]
+mod settle_tests {
+    use ployz_core::baton::{MachineIds, Mount};
+    use ployz_core::{DockerVolumeName, VolumeOrigin};
+
+    #[test]
+    fn a_start_settles_only_the_volumes_that_held_the_baton_before_it() {
+        let named = |name: &str| {
+            let name = DockerVolumeName::parse(name).unwrap();
+            (VolumeOrigin::legacy(&name), name)
+        };
+        let (kept, swapped) = (named("app_data"), named("app_imported"));
+        let held: Vec<Mount<MachineIds>> = vec![
+            Mount {
+                volume: kept.0,
+                point: None,
+            },
+            Mount {
+                volume: named("app_logs").0,
+                point: None,
+            },
+        ];
+        let volumes = [kept.clone(), swapped];
+        assert_eq!(
+            super::settled(&held, &volumes).collect::<Vec<_>>(),
+            [&kept.1]
+        );
     }
 }
