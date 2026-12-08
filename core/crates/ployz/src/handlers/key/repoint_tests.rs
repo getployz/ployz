@@ -236,7 +236,7 @@ fn a_replaced_volume_reaches_back_only_through_volumes_it_replaced() {
             made(("app_vol-3", Some("data"), "app_vol-1"), None),
         ),
     ];
-    assert_eq!(lineage(&kept_beside, newest.clone()), [newest.clone()]);
+    assert_eq!(lineage(&kept_beside, newest.clone()), vec![newest.clone()]);
 
     let source_gone = [listing(
         "data-3",
