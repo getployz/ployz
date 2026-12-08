@@ -11898,6 +11898,168 @@ fn a_move_staged_before_a_forget_stays_forgotten_once_its_old_volume_deploys_aga
 }
 
 #[test]
+fn a_restored_environment_moves_again_only_a_move_that_never_landed() {
+    for (case, landed, deleted_on, moves) in [
+        ("landed", true, &["b"][..], 0),
+        (
+            "landed beside a mirror on its source",
+            true,
+            &["a", "b"][..],
+            1,
+        ),
+        ("landed, then moved on with no mirror", true, &["c"][..], 1),
+        (
+            "landed, then moved on beside a mirror",
+            true,
+            &["b", "c"][..],
+            1,
+        ),
+        ("only staged", false, &["b"][..], 1),
+    ] {
+        let (store, who) = shop();
+        data_volume(&store, &who);
+        admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
+        apply(&store, 1);
+        let moved = stage_web_move(&store, &who, "00000000-0000-4000-8000-000000000019");
+        if landed {
+            admit_signed(
+                &store,
+                &who,
+                2,
+                vec![signed_web_moving(&store, &who, false)],
+            );
+            assert_eq!(apply(&store, 2).moves.len(), 1, "{case}");
+        }
+        remove_and_restore(
+            &store,
+            &who,
+            &[DATA, "00000000-0000-4000-8000-000000000019"],
+            &deleted_on
+                .iter()
+                .map(|machine| ("00000000-0000-4000-8000-000000000019", machine.repeat(32)))
+                .collect::<Vec<_>>(),
+        );
+
+        let intent = claim_redeploy(&store, &who, 3);
+        assert_eq!(intent.moves.len(), moves, "{case}: {:?}", intent.moves);
+        assert!(
+            intent.first_copies.iter().any(|(name, machine)| {
+                name.as_str().ends_with(moved.as_str()) && machine.as_str() == "b".repeat(32)
+            }),
+            "{case}: {:?}",
+            intent.first_copies
+        );
+    }
+}
+
+fn remove_and_restore(store: &ConfigStore, who: &Actor, volumes: &[&str], held: &[(&str, String)]) {
+    let shop = ProjectName::parse("shop").unwrap();
+    let production = ployz_store::EnvironmentName::parse("production").unwrap();
+    store
+        .write(
+            who,
+            &ployz_store::CreateEnvironment {
+                id: EnvironmentId::parse("00000000-0000-4000-8000-000000000208").unwrap(),
+                project: None,
+                name: ployz_store::EnvironmentName::parse("staging").unwrap(),
+                region: None,
+                from: None,
+            },
+        )
+        .unwrap();
+    let default = |environment: &str| {
+        store
+            .write(
+                who,
+                &ployz_store::SetDefaultEnvironment {
+                    environment: EnvironmentRef {
+                        project: Some(shop.clone()),
+                        environment: Some(
+                            ployz_store::EnvironmentName::parse(environment).unwrap(),
+                        ),
+                    },
+                },
+            )
+            .unwrap();
+    };
+    default("staging");
+    let trusted = Trusted {
+        trash: Some(3600),
+        volumes: Some(ployz_store::VolumeObservation {
+            sought: volumes
+                .iter()
+                .map(|volume| {
+                    ployz_core::DockerVolumeName::parse(format!("shop-production_vol-{volume}"))
+                        .unwrap()
+                })
+                .collect(),
+            held: held
+                .iter()
+                .map(|(volume, machine)| ployz_core::DockerVolumeId {
+                    machine_id: machine.parse().unwrap(),
+                    name: ployz_core::DockerVolumeName::parse(format!(
+                        "shop-production_vol-{volume}"
+                    ))
+                    .unwrap(),
+                })
+                .collect(),
+            unanswered: Vec::new(),
+            failure: None,
+        }),
+        ..Trusted::default()
+    };
+    let remove = ployz_store::Remove {
+        project: shop.clone(),
+        environment: Some(production.clone()),
+        version: None,
+        accept_volume_loss: std::collections::BTreeMap::new(),
+        every_copy: std::collections::BTreeMap::new(),
+    };
+    let removal = match store.write_trusted(who, &remove, &trusted) {
+        Err(refused) if refused.code == RpcErrorCode::ConfirmationRequired => {
+            let version = refused.details["version"].as_str().unwrap().to_owned();
+            store.write_trusted(
+                who,
+                &ployz_store::Remove {
+                    version: Some(version),
+                    accept_volume_loss: serde_json::from_value(refused.details["accept"].clone())
+                        .unwrap(),
+                    ..remove
+                },
+                &trusted,
+            )
+        }
+        sent => sent,
+    }
+    .unwrap();
+    let ployz_store::Removal::Removing { left, .. } = removal else {
+        panic!("{removal:?}");
+    };
+    let taking = left[0].deployment.as_ref().unwrap().id.clone();
+    let a = runner("runner-a");
+    store.claim(&taking, &a).unwrap();
+    store
+        .record(&taking, &a, RunEvidence::Prepared(preview(&["web"])))
+        .unwrap();
+    store.record(&taking, &a, succeeded(&["web"])).unwrap();
+    store
+        .write(
+            who,
+            &ployz_store::CancelRemoval {
+                project: shop.clone(),
+                environment: Some(production),
+            },
+        )
+        .unwrap();
+    default("production");
+}
+
+fn claim_redeploy(store: &ConfigStore, who: &Actor, n: u8) -> ployz_core::DeployIntent {
+    admit_signed(store, who, n, signed(store, who, false, &["web"]));
+    store.claim(&id(n), &runner("runner-a")).unwrap().intent
+}
+
+#[test]
 fn a_move_staged_with_no_forget_still_moves() {
     let (store, who) = shop();
     data_volume(&store, &who);

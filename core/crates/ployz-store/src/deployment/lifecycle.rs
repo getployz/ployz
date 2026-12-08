@@ -653,10 +653,13 @@ pub(crate) fn lower_held(
 ) -> Result<Lowered, RpcError> {
     let opening = super::Opening::of(tx, environment, &namespace)?;
     let mut saved = saved.clone();
-    crate::volume::birth::drop_forgotten_moves(tx, environment, &mut saved)?;
+    let landed = crate::volume::birth::drop_ended_moves(tx, environment, &mut saved)?;
     let deployed = deployed_volumes(tx, environment, &saved)?;
     let born = crate::volume::birth::born(tx, environment)?;
-    let first_copies = crate::volume::first_copy::first_copies(tx, environment)?;
+    let mut first_copies = crate::volume::first_copy::first_copies(tx, environment)?;
+    for (volume, to) in landed {
+        first_copies.entry(volume).or_insert(to);
+    }
     lower(
         environment,
         &saved,

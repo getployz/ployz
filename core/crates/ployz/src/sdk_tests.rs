@@ -260,6 +260,7 @@ fn every_plan_refusals_code_and_retry_through_preparation() {
                 role: CopyRole::Slot,
             }],
             operator: Operator::Cloud,
+            trashed_on: None,
         },
         PlanError::VolumeServerTakesNoServices {
             volume: "app_data".into(),

@@ -9,10 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::{
     BlockedService, CopyRole, DockerVolumeId, DockerVolumeName, DockerVolumeStorageObservation,
-    FirstCopy, KnownCopy, MachineId, MachineObservation, Namespace, Operator, PlacementConstraint,
-    PreservedVolume, Region, RequestedServiceSpec, ServiceMode, ServiceName, ServiceObservation,
-    ServicePlacementEligibility, ServicePlacementIneligibleReason, ServiceStorageSpec,
-    ServiceVolume, ServiceVolumeGraph, VolumeSource, owned_volume_namespace,
+    FirstCopy, KnownCopy, MachineId, MachineName, MachineObservation, Namespace, Operator,
+    PlacementConstraint, PreservedVolume, Region, RequestedServiceSpec, ServiceMode, ServiceName,
+    ServiceObservation, ServicePlacementEligibility, ServicePlacementIneligibleReason,
+    ServiceStorageSpec, ServiceVolume, ServiceVolumeGraph, VolumeSource, owned_volume_namespace,
 };
 
 use crate::deploy::{
@@ -271,6 +271,7 @@ impl<'snapshot> VolumePlan<'snapshot> {
                         name: authored.to_owned(),
                         copies,
                         operator: self.operator,
+                        trashed_on: self.trashed_on(name),
                     });
                 }
                 if let Some((machine, unread @ Unread::PoolMissing)) = self.unread_storage() {
@@ -398,6 +399,14 @@ impl<'snapshot> VolumePlan<'snapshot> {
             .and_then(|capacity| capacity.as_ref().ok())
             .and_then(|capacity| capacity.copies.get(name))
             .map_or(CopyRole::Writer, |copy| copy.place().role())
+    }
+
+    fn trashed_on(&self, name: &DockerVolumeName) -> Option<MachineName> {
+        if self.deployed_volumes.contains(name) {
+            return None;
+        }
+        let machine = self.snapshot.machine(*self.first_copies.get(name)?)?;
+        Some(machine.machine.name.clone())
     }
 
     /// Every copy of `name` that is not a writer, by Machine name.
