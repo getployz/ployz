@@ -50,6 +50,7 @@ pub struct Manifest {
     pub tier: Tier,
     pub snapped: u64,
     pub attempt: Uuid,
+    pub guid: u64,
     pub base: Option<Base>,
     pub record: RecordDigest,
     pub chunks: Vec<u64>,
@@ -60,6 +61,7 @@ pub struct Manifest {
 pub struct Base {
     pub upload: u64,
     pub manifest: ManifestDigest,
+    pub guid: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
@@ -106,6 +108,7 @@ pub struct CatalogEntry {
     pub manifest: ManifestDigest,
     pub tier: Tier,
     pub snapped: u64,
+    pub guid: u64,
     pub base: Option<u64>,
 }
 
@@ -317,13 +320,17 @@ mod keys {
         /// As [`Self::open`], and [`OpenFailed::NotTheBase`] when `sealed` isn't the exact
         /// manifest `diff` names as its base.
         pub fn open_base(&self, diff: &Manifest, sealed: &[u8]) -> Result<Manifest, OpenFailed> {
-            if diff
+            let Some(base) = diff
                 .base
-                .is_none_or(|base| base.manifest != ManifestDigest::of(sealed))
-            {
+                .filter(|base| base.manifest == ManifestDigest::of(sealed))
+            else {
+                return Err(OpenFailed::NotTheBase);
+            };
+            let parent: Manifest = self.open(&diff.volume, sealed)?;
+            if parent.guid != base.guid {
                 return Err(OpenFailed::NotTheBase);
             }
-            self.open(&diff.volume, sealed)
+            Ok(parent)
         }
 
         fn cipher(&self) -> XChaCha20Poly1305 {
@@ -385,9 +392,11 @@ mod keys {
                 tier: Tier::Hourly,
                 snapped: 1_765_000_000,
                 attempt: Uuid::from_u128(5),
+                guid: 11,
                 base: Some(Base {
                     upload: 2,
                     manifest: ManifestDigest::of(b"base"),
+                    guid: 10,
                 }),
                 record: RecordDigest::of_body("{}"),
                 chunks: vec![64, 17],
@@ -466,6 +475,7 @@ mod keys {
                 upload: 2,
                 tier: Tier::Weekly,
                 attempt: Uuid::from_u128(attempt),
+                guid: 10,
                 base: None,
                 ..manifest()
             };
@@ -475,6 +485,7 @@ mod keys {
                 base: Some(Base {
                     upload: 2,
                     manifest: ManifestDigest::of(&named),
+                    guid: 10,
                 }),
                 ..manifest()
             };
@@ -500,7 +511,7 @@ mod keys {
             let sealed = keys().seal(&manifest()).unwrap();
             assert_eq!(
                 String::from_utf8(sealed.clone()).unwrap(),
-                "ea70c8105627e30a8799dd1f1c5cc2c1c5da130718f8180a72c70d2aade7a25a\n{\"volume\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"upload\":3,\"tier\":\"hourly\",\"snapped\":1765000000,\"attempt\":\"00000000-0000-0000-0000-000000000005\",\"base\":{\"upload\":2,\"manifest\":\"cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2\"},\"record\":\"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"chunks\":[64,17]}"
+                "032db7b179131b65d636210468a693bbd6f0a063b50b43d48df881ebb389a218\n{\"volume\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"upload\":3,\"tier\":\"hourly\",\"snapped\":1765000000,\"attempt\":\"00000000-0000-0000-0000-000000000005\",\"guid\":11,\"base\":{\"upload\":2,\"manifest\":\"cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2\",\"guid\":10},\"record\":\"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"chunks\":[64,17]}"
             );
             assert_eq!(keys().open::<Manifest>(&origin(1), &sealed), Ok(manifest()));
         }

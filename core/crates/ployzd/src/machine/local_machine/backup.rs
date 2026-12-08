@@ -13,11 +13,11 @@ use serde::{Deserialize, Serialize};
 
 use super::{Error, LocalMachine};
 use crate::backup_catalog::{CatalogError, Reservation, VolumeBackups, When};
-use crate::backup_upload::{Upload, UploadError, snapshot_of};
+use crate::backup_upload::{Upload, UploadError, Uploaded, kept, kept_volumes, retire};
 use crate::bucket::{Bucket, BucketError};
 use crate::filesystem::atomic_write;
 use crate::sealing_key::SealingKey;
-use crate::volume_copy::{BACKUP_KEEP_ROUTE, BackupKeepRequest, BackupKept};
+use crate::volume_copy::{BACKUP_KEEP_ROUTE, BackupKeep, BackupKeepRequest, BackupKept};
 
 const HELD_FILE: &str = "backup-bucket.json";
 
@@ -274,39 +274,33 @@ impl LocalMachine {
         let (opened, key) = self.raise_held_bucket().await?;
         let keys = key.backup_keys();
         let name = self
-            .writing()
+            .baton_volumes()
             .await?
             .into_iter()
             .find_map(|(origin, name)| (origin == volume).then_some(name))
             .ok_or(BackupError::NotWritten)?;
         let reservation = self
             .upload(&opened, &keys, volume, &name)
-            .begin(&schedule(), SystemTime::now(), When::Now)
+            .resume_or_reserve(&schedule(), SystemTime::now(), When::Now)
             .await
             .map_err(BackupError::from)?;
         let reserved = match reservation {
             Reservation::Reserved(reserved) => reserved,
-            Reservation::Skipped { held_since } => {
-                return Ok(BackupNowDone::UpToDate {
-                    snapped: held_since,
-                });
+            Reservation::Skipped { snapped } => {
+                return Ok(BackupNowDone::UpToDate { snapped });
             }
             Reservation::NothingDue => return Err(BackupError::NotWritten.into()),
         };
         let local = self.clone();
         tokio::spawn(async move {
             let _alone = alone;
-            let upload = local.upload(&opened, &keys, volume, &name);
-            let finished = match upload.finish(&reserved).await {
-                Ok(uploaded) => {
-                    tracing::info!(%volume, ?uploaded, "a Volume's backup ran");
-                    local.tidy(&opened, &keys, volume, SystemTime::now()).await
-                }
-                Err(error) => Err(error.into()),
-            };
-            if let Err(error) = finished {
-                tracing::warn!(%volume, error = %ployz_core::error_chain::inline(&error), "a Volume's backup failed");
-            }
+            let uploaded = local
+                .upload(&opened, &keys, volume, &name)
+                .finish(reserved)
+                .await;
+            local
+                .after_upload(&opened, &keys, volume, SystemTime::now(), uploaded)
+                .await;
         });
         Ok(BackupNowDone::Started {
             upload: reserved.upload,
@@ -323,48 +317,90 @@ impl LocalMachine {
             Err(error) => return Err(error),
         };
         let keys = key.backup_keys();
-        let writing = self.writing().await?;
+        let volumes = self.baton_volumes().await?;
         for volume in opened.bucket.volumes().await.map_err(BackupError::Bucket)? {
-            if writing.iter().any(|(origin, _)| *origin == volume) {
+            if volumes.iter().any(|(origin, _)| *origin == volume) {
                 continue;
             }
             if let Err(error) = self.tidy(&opened, &keys, volume, SystemTime::now()).await {
                 tracing::warn!(%volume, error = %ployz_core::error_chain::inline(&error), "a Volume's backup failed");
             }
         }
-        let mut kept = Vec::new();
-        for (volume, name) in &writing {
-            if let Err(error) = self.back_up(&opened, &keys, *volume, name).await {
+        for (volume, name) in &volumes {
+            let now = SystemTime::now();
+            let uploaded = self
+                .upload(&opened, &keys, *volume, name)
+                .run(&schedule(), now)
+                .await;
+            self.after_upload(&opened, &keys, *volume, now, uploaded)
+                .await;
+        }
+        self.refresh_holds(&opened, &keys).await
+    }
+
+    async fn after_upload(
+        &self,
+        opened: &Opened,
+        keys: &BackupKeys,
+        volume: VolumeOrigin,
+        now: SystemTime,
+        uploaded: Result<Uploaded, UploadError>,
+    ) {
+        match uploaded {
+            Ok(uploaded) => tracing::info!(%volume, ?uploaded, "a Volume's backup ran"),
+            Err(error) => {
                 tracing::warn!(%volume, error = %ployz_core::error_chain::inline(&error), "a Volume's backup failed");
             }
-            let named = VolumeBackups {
+        }
+        if let Err(error) = self.tidy(opened, keys, volume, now).await {
+            tracing::warn!(%volume, error = %ployz_core::error_chain::inline(&error), "a Volume's backup prune failed");
+        }
+    }
+
+    async fn refresh_holds(&self, opened: &Opened, keys: &BackupKeys) -> Result<(), Error> {
+        if self.docker().is_err() {
+            return Ok(());
+        }
+        let volumes = self.baton_volumes().await?;
+        let data_dir = self.owner.data_dir();
+        for volume in kept_volumes(data_dir).map_err(BackupError::from)? {
+            if !volumes.iter().any(|(origin, _)| *origin == volume) {
+                retire(data_dir, volume).map_err(BackupError::from)?;
+            }
+        }
+        let mut writing = Vec::new();
+        for (volume, name) in &volumes {
+            let backups = VolumeBackups {
                 bucket: &opened.bucket,
-                keys: &keys,
+                keys,
                 volume: *volume,
-            }
-            .named_uploads()
-            .await;
-            if let Err(error) = &named {
-                tracing::warn!(%volume, %error, "kept a Volume's backup holds as they are");
-            }
-            kept.push(BackupKept {
+            };
+            let keep = match backups.base_uploads().await {
+                Ok(mut uploads) => {
+                    if let Some(resumed) = kept(data_dir, *volume).map_err(BackupError::from)? {
+                        uploads.push(resumed.upload);
+                        uploads.extend(resumed.base.map(|base| base.upload));
+                    }
+                    BackupKeep::Listed(uploads)
+                }
+                Err(error) => {
+                    tracing::warn!(%volume, %error, "kept a Volume's backup holds as they are");
+                    BackupKeep::Unread
+                }
+            };
+            writing.push(BackupKept {
                 name: name.clone(),
-                keep: named
-                    .ok()
-                    .map(|uploads| uploads.into_iter().map(snapshot_of).collect()),
+                keep,
             });
         }
-        if self.docker().is_ok() {
-            self.plugin
-                .call::<()>(BACKUP_KEEP_ROUTE, &BackupKeepRequest { writing: kept })
-                .await
-                .map_err(|error| BackupError::Upload(error.into()))?;
-        }
+        self.plugin
+            .call::<()>(BACKUP_KEEP_ROUTE, &BackupKeepRequest { writing })
+            .await
+            .map_err(|error| BackupError::Upload(error.into()))?;
         Ok(())
     }
 
-    /// The Volumes a Baton held here names, with their Docker names.
-    async fn writing(&self) -> Result<Vec<(VolumeOrigin, DockerVolumeName)>, Error> {
+    async fn baton_volumes(&self) -> Result<Vec<(VolumeOrigin, DockerVolumeName)>, Error> {
         let Ok(containers) = self.docker() else {
             return Ok(Vec::new());
         };
@@ -409,22 +445,6 @@ impl LocalMachine {
             name,
             record: opened.held.digest,
         }
-    }
-
-    async fn back_up(
-        &self,
-        opened: &Opened,
-        keys: &BackupKeys,
-        volume: VolumeOrigin,
-        name: &DockerVolumeName,
-    ) -> Result<(), BackupError> {
-        let now = SystemTime::now();
-        let uploaded = self
-            .upload(opened, keys, volume, name)
-            .run(&schedule(), now)
-            .await?;
-        tracing::info!(%volume, ?uploaded, "a Volume's backup ran");
-        self.tidy(opened, keys, volume, now).await
     }
 
     async fn tidy(

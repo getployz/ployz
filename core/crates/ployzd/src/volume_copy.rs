@@ -245,8 +245,7 @@ pub struct SnapshotTicked {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct BackupSnapRequest {
     pub name: DockerVolumeName,
-    /// `backup-<key>`.
-    pub snapshot: String,
+    pub upload: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -268,22 +267,31 @@ pub struct BackupKeepRequest {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct BackupKept {
     pub name: DockerVolumeName,
-    /// The backup snapshots its catalog lists, `None` when the catalog didn't read, which
-    /// leaves its holds as they are.
-    pub keep: Option<Vec<String>>,
+    pub keep: BackupKeep,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "catalog", content = "uploads", rename_all = "snake_case")]
+pub enum BackupKeep {
+    Unread,
+    Listed(Vec<u64>),
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct BackupPoint {
+    pub upload: u64,
+    pub guid: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct BackupSinceRequest {
     pub name: DockerVolumeName,
-    pub snapshots: Vec<String>,
+    pub points: Vec<BackupPoint>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct BackupSince {
-    /// For each asked snapshot: whether the Volume was written since it, `None` when it
-    /// isn't on this Server.
-    pub written: Vec<Option<bool>>,
+    pub since: Vec<ployz_decide::backup::Since>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

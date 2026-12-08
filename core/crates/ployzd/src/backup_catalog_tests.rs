@@ -67,6 +67,7 @@ async fn a_prune_drops_an_abandoned_upload_from_the_catalog_and_deletes_its_obje
                 manifest: ManifestDigest::of(b"full"),
                 tier: Tier::Monthly,
                 snapped: START,
+                guid: 1,
                 base: None,
             }],
             pending: vec![PendingUpload {
@@ -154,7 +155,7 @@ async fn a_publish_after_a_prune_abandoned_its_reservation_is_refused_and_its_ob
 
     assert_eq!(
         backups
-            .publish(&upload, ManifestDigest::of(b"manifest"))
+            .publish(&upload, 1, ManifestDigest::of(b"manifest"))
             .await
             .unwrap(),
         Published::Abandoned
@@ -182,11 +183,11 @@ async fn a_published_backup_is_listed_once_and_its_diff_names_its_manifest() {
     );
     let manifest = ManifestDigest::of(b"full");
     assert_eq!(
-        backups.publish(&full, manifest).await.unwrap(),
+        backups.publish(&full, 1, manifest).await.unwrap(),
         Published::Listed
     );
     assert_eq!(
-        backups.publish(&full, manifest).await.unwrap(),
+        backups.publish(&full, 1, manifest).await.unwrap(),
         Published::Listed
     );
     let hourly = reserved(
@@ -202,7 +203,8 @@ async fn a_published_backup_is_listed_once_and_its_diff_names_its_manifest() {
         hourly.base,
         Some(Base {
             upload: full.upload,
-            manifest
+            manifest,
+            guid: 1,
         })
     );
     assert_eq!(backups.read().await.unwrap().catalog.listed.len(), 1);
@@ -226,7 +228,7 @@ async fn back_up_now_takes_an_hourly_before_one_is_due_unless_nothing_was_writte
             .unwrap(),
     );
     backups
-        .publish(&full, ManifestDigest::of(b"full"))
+        .publish(&full, 1, ManifestDigest::of(b"full"))
         .await
         .unwrap();
     let soon = at(START + 60);
@@ -242,7 +244,7 @@ async fn back_up_now_takes_an_hourly_before_one_is_due_unless_nothing_was_writte
             .reserve(&schedule, soon, When::Now, |_| Since::Quiet)
             .await
             .unwrap(),
-        Reservation::Skipped { held_since: START }
+        Reservation::Skipped { snapped: START }
     );
     let now = reserved(
         backups
@@ -252,4 +254,71 @@ async fn back_up_now_takes_an_hourly_before_one_is_due_unless_nothing_was_writte
     );
     assert_eq!(now.tier, Tier::Hourly);
     assert_eq!(now.base.map(|base| base.upload), Some(full.upload));
+}
+
+#[tokio::test]
+async fn a_resumed_upload_never_replaces_the_manifest_its_listed_attempt_names() {
+    let bucket = Bucket::in_memory();
+    let keys = keys();
+    let volume = VolumeOrigin::from_bytes([1; 32]);
+    let backups = VolumeBackups {
+        bucket: &bucket,
+        keys: &keys,
+        volume,
+    };
+    let schedule = Schedule::FIXED;
+    let full = reserved(
+        backups
+            .reserve(&schedule, at(START), When::Due, |_| Since::Written)
+            .await
+            .unwrap(),
+    );
+    let manifest = |chunks: Vec<u64>| {
+        keys.seal(&Manifest {
+            volume,
+            upload: full.upload,
+            tier: full.tier,
+            snapped: full.snapped,
+            attempt: full.attempt,
+            guid: 1,
+            base: None,
+            record: ployz_core::authority::RecordDigest::of_body("{}"),
+            chunks,
+        })
+        .unwrap()
+    };
+    let published = manifest(vec![64]);
+    let digest = backups
+        .put_manifest(&full, published.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        backups
+            .put_manifest(&full, published.clone())
+            .await
+            .unwrap(),
+        digest
+    );
+    assert!(matches!(
+        backups.put_manifest(&full, manifest(vec![65])).await,
+        Err(CatalogError::ManifestDiffers)
+    ));
+    backups.publish(&full, 1, digest).await.unwrap();
+    assert_eq!(
+        backups.standing(full.attempt).await.unwrap(),
+        Standing::Listed(digest)
+    );
+
+    assert_eq!(
+        backups
+            .put_manifest(&full, manifest(vec![65]))
+            .await
+            .unwrap(),
+        digest
+    );
+    let key = attempt_prefix(volume, full.upload, full.attempt).join("manifest");
+    assert_eq!(
+        bucket.read(&key).await.unwrap().unwrap().bytes.as_ref(),
+        published.as_slice()
+    );
 }

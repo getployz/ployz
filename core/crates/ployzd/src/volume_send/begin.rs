@@ -80,6 +80,18 @@ pub fn check(record: &[u8; RECORD_BYTES], guid: u64) -> Result<(), BeginError> {
     Ok(())
 }
 
+/// `drr_fromguid` of a record [`check`] passed: the snapshot an incremental stream builds
+/// on, 0 for a full one.
+#[must_use]
+pub fn from_guid(record: &[u8; RECORD_BYTES]) -> u64 {
+    let raw = u64::from_le_bytes(field(record, 48));
+    if u64::from_le_bytes(field(record, 8)) == DMU_BACKUP_MAGIC {
+        raw
+    } else {
+        raw.swap_bytes()
+    }
+}
+
 /// The `N` bytes at `at`, a fixed field offset inside the record.
 fn field<const N: usize>(record: &[u8; RECORD_BYTES], at: usize) -> [u8; N] {
     record

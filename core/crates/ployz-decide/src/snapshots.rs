@@ -14,7 +14,6 @@ pub enum Kind {
     /// Asked for by a Service before its new Containers start in a Deploy.
     Asked,
     Manual,
-    /// The Volume loop's backup of one upload, held while a later backup diffs from it.
     Backup,
 }
 
@@ -193,23 +192,18 @@ pub fn prune<P: PartialEq>(
     Prune { now, for_room }
 }
 
-/// What this Server knows of the backups one dataset's Volume keeps.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BackupKeeper<'a> {
-    /// No Volume written here: a copy left after a move, a Mirror, Trash.
-    None,
-    /// A Volume written here whose catalog didn't read.
+    NotWrittenHere,
     Unread,
-    /// A Volume written here, with the backup snapshots its catalog names.
     Keeps(&'a [String]),
 }
 
-/// The held backup snapshots of one dataset that lose their backup hold.
 #[must_use]
 pub fn backup_released<'a, P>(listed: &'a [Listed<P>], keeper: BackupKeeper<'_>) -> Vec<&'a str> {
     let keep: &[String] = match keeper {
         BackupKeeper::Unread => return Vec::new(),
-        BackupKeeper::None => &[],
+        BackupKeeper::NotWrittenHere => &[],
         BackupKeeper::Keeps(keep) => keep,
     };
     listed
@@ -241,7 +235,10 @@ mod tests {
         let listed = ["backup-0".to_owned(), "backup-7".to_owned()];
         for (keeper, released) in [
             (BackupKeeper::Keeps(&listed), vec!["backup-4"]),
-            (BackupKeeper::None, vec!["backup-7", "backup-4", "backup-0"]),
+            (
+                BackupKeeper::NotWrittenHere,
+                vec!["backup-7", "backup-4", "backup-0"],
+            ),
             (BackupKeeper::Unread, vec![]),
         ] {
             assert_eq!(backup_released(&held, keeper), released, "{keeper:?}");

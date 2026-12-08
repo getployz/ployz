@@ -3,7 +3,8 @@ use std::time::{Duration, SystemTime};
 use ployz_core::{
     VolumeOrigin,
     backup::{
-        BackupKeys, Base, Catalog, CatalogEntry, ManifestDigest, OpenFailed, PendingUpload, Tier,
+        BackupKeys, Base, Catalog, CatalogEntry, Manifest, ManifestDigest, OpenFailed,
+        PendingUpload, Tier,
     },
 };
 use ployz_decide::backup::{self as decide, Listed, Newest, Pending, Plan, Schedule, Since};
@@ -19,6 +20,8 @@ pub enum CatalogError {
     Unopenable(#[from] OpenFailed),
     #[error("the Volume's backup catalog doesn't encode")]
     Encode(#[from] serde_json::Error),
+    #[error("another manifest is already stored for this upload")]
+    ManifestDiffers,
 }
 
 pub(crate) struct VolumeBackups<'a> {
@@ -39,24 +42,27 @@ pub(crate) struct Reserved {
     pub(crate) tier: Tier,
     pub(crate) snapped: u64,
     pub(crate) base: Option<Base>,
+    pub(crate) guid: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Reservation {
     NothingDue,
-    /// Nothing was written since the listed backup snapped at this time.
-    Skipped {
-        held_since: u64,
-    },
+    Skipped { snapped: u64 },
     Reserved(Reserved),
 }
 
-/// A scheduled pass takes the tier that is due; a person's Back up now takes an hourly
-/// whether or not one is due.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum When {
     Due,
     Now,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Standing {
+    Listed(ManifestDigest),
+    Pending,
+    Gone,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -106,13 +112,14 @@ impl VolumeBackups<'_> {
             let base = match decided {
                 Plan::Skip { holds } => {
                     return Ok(Reservation::Skipped {
-                        held_since: entry(&holds).map_or(0, |entry| entry.snapped),
+                        snapped: entry(&holds).map_or(0, |entry| entry.snapped),
                     });
                 }
                 Plan::Full => None,
                 Plan::Diff { base } => entry(&base).map(|entry| Base {
                     upload: entry.upload,
                     manifest: entry.manifest,
+                    guid: entry.guid,
                 }),
             };
             let reserved = Reserved {
@@ -121,6 +128,7 @@ impl VolumeBackups<'_> {
                 tier,
                 snapped: seconds(now),
                 base,
+                guid: None,
             };
             let mut catalog = held.catalog.clone();
             catalog.next += 1;
@@ -141,6 +149,7 @@ impl VolumeBackups<'_> {
     pub(crate) async fn publish(
         &self,
         reserved: &Reserved,
+        guid: u64,
         manifest: ManifestDigest,
     ) -> Result<Published, CatalogError> {
         loop {
@@ -192,6 +201,7 @@ impl VolumeBackups<'_> {
                 manifest,
                 tier: reserved.tier,
                 snapped: reserved.snapped,
+                guid,
                 base: reserved.base.map(|base| base.upload),
             });
             match self.write(&held, &catalog).await {
@@ -202,19 +212,11 @@ impl VolumeBackups<'_> {
         }
     }
 
-    pub(crate) async fn listed_uploads(&self) -> Result<Vec<u64>, CatalogError> {
-        Ok(self
-            .read()
-            .await?
-            .catalog
-            .listed
-            .iter()
-            .map(|entry| entry.upload)
-            .collect())
+    pub(crate) async fn listed(&self) -> Result<Vec<CatalogEntry>, CatalogError> {
+        Ok(self.read().await?.catalog.listed)
     }
 
-    /// Uploads the catalog lists or holds pending, whose snapshots a later upload needs.
-    pub(crate) async fn named_uploads(&self) -> Result<Vec<u64>, CatalogError> {
+    pub(crate) async fn base_uploads(&self) -> Result<Vec<u64>, CatalogError> {
         let catalog = self.read().await?.catalog;
         Ok(catalog
             .listed
@@ -222,6 +224,54 @@ impl VolumeBackups<'_> {
             .map(|entry| entry.upload)
             .chain(catalog.pending.iter().map(|entry| entry.upload))
             .collect())
+    }
+
+    pub(crate) async fn standing(&self, attempt: Uuid) -> Result<Standing, CatalogError> {
+        let catalog = self.read().await?.catalog;
+        if let Some(entry) = catalog.listed.iter().find(|entry| entry.attempt == attempt) {
+            return Ok(Standing::Listed(entry.manifest));
+        }
+        Ok(
+            if catalog.pending.iter().any(|entry| entry.attempt == attempt) {
+                Standing::Pending
+            } else {
+                Standing::Gone
+            },
+        )
+    }
+
+    pub(crate) async fn put_manifest(
+        &self,
+        reserved: &Reserved,
+        sealed: Vec<u8>,
+    ) -> Result<ManifestDigest, CatalogError> {
+        let key = attempt_prefix(self.volume, reserved.upload, reserved.attempt).join("manifest");
+        let ours = ManifestDigest::of(&sealed);
+        match self.bucket.create(&key, sealed).await {
+            Ok(_) => return Ok(ours),
+            Err(BucketError::Conflict(_)) => {}
+            Err(error) => return Err(error.into()),
+        }
+        let stored = self
+            .bucket
+            .read(&key)
+            .await?
+            .ok_or(CatalogError::ManifestDiffers)?;
+        let theirs = ManifestDigest::of(&stored.bytes);
+        let expected = match self.standing(reserved.attempt).await? {
+            Standing::Listed(listed) => listed,
+            Standing::Pending | Standing::Gone => ours,
+        };
+        if theirs == expected
+            && self
+                .keys
+                .open::<Manifest>(&self.volume, &stored.bytes)
+                .is_ok()
+        {
+            Ok(theirs)
+        } else {
+            Err(CatalogError::ManifestDiffers)
+        }
     }
 
     pub(crate) async fn prune(

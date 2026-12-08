@@ -110,27 +110,19 @@ pub struct Pending<B> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Plan<B> {
-    /// Nothing was written since `holds`, which already keeps the Volume's data.
-    Skip {
-        holds: B,
-    },
-    Diff {
-        base: B,
-    },
+    Skip { holds: B },
+    Diff { base: B },
     Full,
 }
 
-/// What a Server knows of a Volume since a listed backup's snapshot.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Since {
     Written,
     Quiet,
-    /// The snapshot isn't on this Server, so nothing can diff from it here.
     Elsewhere,
 }
 
-/// An hourly also skips when nothing was written since the newest listed backup of any
-/// tier, so a Volume written then left alone uploads one hourly, not one each hour.
 #[must_use]
 pub fn plan<B: Copy>(tier: Tier, listed: &[Listed<B>], since: impl Fn(&B) -> Since) -> Plan<B> {
     if tier == Tier::Hourly
