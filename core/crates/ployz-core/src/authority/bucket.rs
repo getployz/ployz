@@ -70,8 +70,6 @@ impl RecordDigest {
         Self(sha2::Sha256::digest(body.as_bytes()).into())
     }
 
-    /// # Errors
-    /// Returns a [`crate::ValueError`] unless `value` is 64 lowercase hex digits.
     pub fn parse(value: &str) -> Result<Self, crate::ValueError> {
         crate::hex::decode(value).map(Self).ok_or_else(|| {
             crate::ValueError::new("bucket record digest", value, "64 lowercase hex digits")

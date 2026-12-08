@@ -47,6 +47,7 @@ pub struct Manifest {
     pub upload: u64,
     pub tier: Tier,
     pub snapped: u64,
+    pub attempt: Uuid,
     pub base: Option<u64>,
     pub record: RecordDigest,
     pub chunks: Vec<u64>,
@@ -75,7 +76,7 @@ pub struct CatalogEntry {
 pub struct PendingUpload {
     pub upload: u64,
     pub started: u64,
-    pub nonce: u64,
+    pub attempt: Uuid,
 }
 
 pub trait Maced: Serialize + serde::de::DeserializeOwned {
@@ -101,6 +102,7 @@ impl Maced for Catalog {
 pub struct ChunkAt {
     pub volume: Uuid,
     pub upload: u64,
+    pub attempt: Uuid,
     pub index: u64,
 }
 
@@ -218,15 +220,14 @@ mod keys {
                 .map_err(|_| OpenFailed::Forged)
         }
 
-        /// # Panics
-        /// Never: a manifest or catalog always serializes.
-        #[must_use]
-        pub fn seal<T: Maced>(&self, value: &T) -> Vec<u8> {
-            let body = serde_json::to_vec(value).expect("a backup manifest or catalog serializes");
+        /// # Errors
+        /// The serializer's error, which a manifest or catalog never meets.
+        pub fn seal<T: Maced>(&self, value: &T) -> Result<Vec<u8>, serde_json::Error> {
+            let body = serde_json::to_vec(value)?;
             let mut sealed = crate::hex::encode(&self.tag::<T>(&body)).into_bytes();
             sealed.push(b'\n');
             sealed.extend(body);
-            sealed
+            Ok(sealed)
         }
 
         /// # Errors
@@ -274,6 +275,7 @@ mod keys {
         let mut aad = separation::BACKUP_CHUNK.to_vec();
         aad.extend_from_slice(at.volume.as_bytes());
         aad.extend_from_slice(&at.upload.to_be_bytes());
+        aad.extend_from_slice(at.attempt.as_bytes());
         aad.extend_from_slice(&at.index.to_be_bytes());
         aad
     }
@@ -294,6 +296,7 @@ mod keys {
             ChunkAt {
                 volume: Uuid::from_u128(1),
                 upload: 3,
+                attempt: Uuid::from_u128(5),
                 index,
             }
         }
@@ -304,6 +307,7 @@ mod keys {
                 upload: 3,
                 tier: Tier::Hourly,
                 snapped: 1_765_000_000,
+                attempt: Uuid::from_u128(5),
                 base: Some(2),
                 record: RecordDigest::of_body("{}"),
                 chunks: vec![64, 17],
@@ -311,7 +315,7 @@ mod keys {
         }
 
         #[test]
-        fn a_chunk_opens_only_under_its_keys_at_its_place() {
+        fn a_chunk_opens_only_under_its_keys_at_its_place_in_its_attempt() {
             let sealed = keys().seal_chunk(at(0), b"volume bytes");
             assert_eq!(
                 keys().open_chunk(at(0), &sealed),
@@ -324,6 +328,13 @@ mod keys {
                     keys(),
                     ChunkAt {
                         volume: Uuid::from_u128(2),
+                        ..at(0)
+                    },
+                ),
+                (
+                    keys(),
+                    ChunkAt {
+                        attempt: Uuid::from_u128(6),
                         ..at(0)
                     },
                 ),
@@ -344,7 +355,7 @@ mod keys {
 
         #[test]
         fn a_manifest_or_catalog_opens_only_as_itself_under_its_keys_for_its_volume() {
-            let sealed = keys().seal(&manifest());
+            let sealed = keys().seal(&manifest()).unwrap();
             let volume = Uuid::from_u128(1);
             assert_eq!(keys().open::<Manifest>(volume, &sealed), Ok(manifest()));
             assert_eq!(
@@ -374,17 +385,17 @@ mod keys {
             let chunk = keys().seal_chunk_with(at(0), [5; NONCE_LEN], b"volume bytes");
             assert_eq!(
                 crate::hex::encode(&chunk),
-                "01050505050505050505050505050505050505050505050505de95ee099b20defd02b99dabc6c048281460fb06378fcfb44a7ad61f"
+                "01050505050505050505050505050505050505050505050505de95ee099b20defd02b99dabce6556ed27a36865e172192718c5c565"
             );
             assert_eq!(
                 keys().open_chunk(at(0), &chunk),
                 Ok(b"volume bytes".to_vec())
             );
-            let sealed = keys().seal(&manifest());
+            let sealed = keys().seal(&manifest()).unwrap();
             assert_eq!(
                 String::from_utf8(sealed.clone()).unwrap(),
-                r#"f86e2793eb57fbd196ee3ec6365d15ade0774adfe69e7d27ca1588ce23ee4388
-{"volume":"00000000-0000-0000-0000-000000000001","upload":3,"tier":"hourly","snapped":1765000000,"base":2,"record":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","chunks":[64,17]}"#
+                r#"d1a6a8dfd3b109c809ac5afe32ddc129f0c0f4cdf9c85916e0d1ee413c2c30b1
+{"volume":"00000000-0000-0000-0000-000000000001","upload":3,"tier":"hourly","snapped":1765000000,"attempt":"00000000-0000-0000-0000-000000000005","base":2,"record":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","chunks":[64,17]}"#
             );
             assert_eq!(
                 keys().open::<Manifest>(Uuid::from_u128(1), &sealed),
