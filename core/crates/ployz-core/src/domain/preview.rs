@@ -125,6 +125,7 @@ impl PreviewNamespace {
             name: logical.to_owned(),
             made_at: Timestamp::from_millis(0).expect("zero is a time"),
             nonce: crate::BirthNonce::from_bytes(*nonce),
+            adopts: None,
         }
     }
 

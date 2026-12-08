@@ -83,6 +83,7 @@ fn previews() -> VolumeBirth {
         name: "previews".to_owned(),
         made_at: at(MADE),
         nonce: BirthNonce::from_bytes([9; 16]),
+        adopts: None,
     }
 }
 
@@ -829,6 +830,7 @@ fn a_move_mints_the_birth_that_continues_the_data_its_approved_version_mounted_t
         name: "previews".to_owned(),
         made_at: at(MADE),
         nonce: BirthNonce::from_bytes([1; 16]),
+        adopts: None,
     };
     let base = mounting(
         json!({"kind": "provisioned", "name": "vol-0", "maximum_bytes": 1024, "birth": old}),
@@ -890,5 +892,121 @@ fn a_move_with_no_approved_version_to_carry_from_is_refused_before_anything_is_s
             matches!(refused, Err(BirthError::Unmoved { ref path, .. }) if path == "/srv/previews"),
             "{refused:?}"
         );
+    }
+}
+
+fn on(container: ContainerObservation, machine: char) -> ContainerObservation {
+    let mut parts = serde_json::to_value(&container).unwrap();
+    parts["machine_id"] = json!(machine.to_string().repeat(32));
+    serde_json::from_value(parts).unwrap()
+}
+
+/// Data from before births that one Server's Containers mount gets a birth adopting it
+/// there, and the approval still reads it as that data. Anything that leaves where it lives
+/// in doubt adopts nothing.
+#[test]
+fn legacy_data_one_server_lists_is_adopted_there_and_reads_as_before() {
+    let legacy = files(None);
+    let six = crate::MachineId::parse("6".repeat(32)).unwrap();
+    let adopted = |spec: &RequestedServiceSpec,
+                   volumes: &PlannedVolumes,
+                   containers: &[ContainerObservation],
+                   unheard: &[&str]| {
+        let held = Held::of(
+            &APP,
+            containers,
+            (unheard.iter())
+                .map(|name| ((*name).to_owned(), crate::Unheard::NoAnswer))
+                .collect(),
+        );
+        let mut target = spec.clone();
+        let births = adopt(
+            std::iter::once(&mut target),
+            (&APP, volumes, Some(&held)),
+            at(MADE),
+            |_| BirthNonce::from_bytes([3; 16]),
+        );
+        (target, births)
+    };
+    let mine = listed(&legacy, true, true);
+    let (target, births) = adopted(
+        &legacy,
+        &planned("previews", false),
+        std::slice::from_ref(&mine),
+        &[],
+    );
+    let birth = births.get(&declared()).expect("adopted");
+    assert_eq!(birth.adopts, Some(six));
+    assert_eq!(birth.name, "previews");
+    assert_eq!(
+        target.volume_graph().volumes()[0].source.birth(),
+        Some(birth)
+    );
+    let (lines, confirm) = reviewed(
+        &target,
+        approved(&legacy),
+        std::slice::from_ref(&mine),
+        &[],
+        &births,
+    )
+    .unwrap();
+    assert!(confirm.is_empty(), "{confirm:#?}");
+    assert!(lines[0].starts_with("1 volume keeps"), "{lines:#?}");
+    let (_, confirm) = reviewed(
+        &target,
+        Before::New,
+        std::slice::from_ref(&mine),
+        &[],
+        &births,
+    )
+    .unwrap();
+    assert!(confirm[0].contains(LEGACY), "{confirm:#?}");
+
+    let docker = mounting(
+        json!({"kind": "ordinary", "name": "vol-1", "driver": {"name": "local"}}),
+        json!({"volume": "data", "target": "/srv/previews"}),
+    );
+    for (spec, volumes, containers, unheard) in [
+        (
+            &legacy,
+            planned("previews", true),
+            vec![mine.clone()],
+            vec![],
+        ),
+        (
+            &legacy,
+            planned("previews", false),
+            vec![mine.clone()],
+            vec!["web-2"],
+        ),
+        (&legacy, planned("previews", false), vec![], vec![]),
+        (
+            &legacy,
+            planned("previews", false),
+            vec![
+                mine.clone(),
+                on(listed(&named(legacy.clone(), "db"), false, true), '7'),
+            ],
+            vec![],
+        ),
+        (
+            &legacy,
+            planned("previews", false),
+            vec![
+                mine,
+                listed(&named(files(Some(&previews())), "db"), true, false),
+            ],
+            vec![],
+        ),
+        (
+            &docker,
+            planned("previews", false),
+            vec![listed(&docker, true, true)],
+            vec![],
+        ),
+    ] {
+        let (target, births) = adopted(spec, &volumes, &containers, &unheard);
+        assert!(births.is_empty(), "{births:?}");
+        assert_eq!(&target, spec);
     }
 }

@@ -278,6 +278,16 @@ pub(in crate::handlers) fn sign(
             .collect();
         Some(Held::of(&namespace, &listing.containers, unheard))
     });
+    let direct = evidence
+        .as_ref()
+        .is_some_and(|evidence| evidence.answers_for_itself);
+    let adopted = birth::adopt(
+        &mut target,
+        (&namespace, &plan.volumes, held.as_ref().filter(|_| direct)),
+        now,
+        |name| birth::nonce(&seed, name),
+    );
+    let minted: ployz_core::authority::Births = minted.into_iter().chain(adopted).collect();
     let mounts = Mounts {
         namespace: &namespace,
         volumes: &plan.volumes,

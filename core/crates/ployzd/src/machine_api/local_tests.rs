@@ -3252,10 +3252,14 @@ mod set_volume_copy {
 
     /// A spec mounting `data` born in `namespace`.
     fn born_spec(namespace: &str) -> (ResolvedServiceSpec, ployz_core::VolumeOrigin) {
-        let birth: ployz_core::VolumeBirth = serde_json::from_value(json!({
+        born_spec_of(json!({
             "namespace": namespace, "name": "data", "made_at": 1_762_178_640_000_u64,
             "nonce": "00112233445566778899aabbccddeeff"}))
-        .unwrap();
+    }
+
+    /// A spec mounting `data` with `birth`.
+    fn born_spec_of(birth: Value) -> (ResolvedServiceSpec, ployz_core::VolumeOrigin) {
+        let birth: ployz_core::VolumeBirth = serde_json::from_value(birth).unwrap();
         let origin = ployz_core::VolumeOrigin::of(&birth).unwrap();
         let mut source = ployz_core::RawVolumeSource::Provisioned {
             name: "data".parse().unwrap(),
@@ -3346,6 +3350,65 @@ mod set_volume_copy {
 
         create(spec).await.unwrap();
         assert_eq!(made(), 1);
+        server.abort();
+        std::fs::remove_dir_all(data_dir).unwrap();
+    }
+
+    /// A birth adopting data from before births opens it only on the Server it names, which
+    /// stamps its origin there first; anywhere else it names no data.
+    #[tokio::test]
+    async fn an_adopting_birth_stamps_legacy_data_only_on_the_server_it_names() {
+        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-origin-adopt").await;
+        let plugin = FakePlugin::default();
+        let (socket, server) = plugin.serve(&data_dir);
+        let service = service.with_volume_plugin(socket);
+        let adopting = |machine: MachineId| {
+            born_spec_of(json!({
+                "namespace": "app", "name": "data", "made_at": 1_762_178_640_000_u64,
+                "nonce": "00112233445566778899aabbccddeeff", "adopts": machine}))
+        };
+        let made = || {
+            fake.named_containers
+                .as_ref()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .len()
+        };
+        let adopted = || {
+            plugin
+                .routes_called()
+                .iter()
+                .filter(|route| route.as_str() == crate::volume_copy::ADOPT_ROUTE)
+                .count()
+        };
+        plugin.reply(INSPECT_ROUTE, root_carrying(None));
+        plugin.reply(crate::volume_copy::ADOPT_ROUTE, json!({"Ok": null}));
+
+        let (elsewhere, _) = adopting(MachineId::random());
+        let refused = create_api(&service, &elsewhere).await.unwrap_err();
+        assert!(
+            matches!(
+                refused,
+                crate::machine::LocalMachineError::Docker(
+                    crate::docker::Error::ForeignVolume { .. }
+                )
+            ),
+            "{refused:?}"
+        );
+        assert_eq!((made(), adopted()), (0, 0));
+
+        let (here, origin) = adopting(service.local.record().id());
+        create_api(&service, &here).await.unwrap();
+        assert_eq!((made(), adopted()), (1, 1));
+        let stamped = plugin
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(route, _)| route == crate::volume_copy::ADOPT_ROUTE)
+            .map(|(_, body)| body["origin"].clone());
+        assert_eq!(stamped, Some(json!(origin)));
         server.abort();
         std::fs::remove_dir_all(data_dir).unwrap();
     }

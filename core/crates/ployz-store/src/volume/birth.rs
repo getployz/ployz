@@ -97,8 +97,9 @@ fn forgotten_at(tx: &mut dyn Tx, environment: &EnvironmentId) -> Result<Option<i
 ///
 /// # Errors
 /// Returns `invalid_argument` for a birth made in another Namespace, for a Volume
-/// `intent` doesn't hold, or for one whose data a Server may already hold; `conflict`
-/// when another approval recorded a different birth first.
+/// `intent` doesn't hold, for a new birth of one whose data a Server may already hold, or
+/// for a birth adopting the data of one that holds none; `conflict` when another approval
+/// recorded a different birth first.
 pub(crate) fn record(
     tx: &mut dyn Tx,
     (environment, namespace): (&EnvironmentId, &Namespace),
@@ -140,7 +141,17 @@ pub(crate) fn record(
                     json!({ "volume": volume.name }),
                 ));
             }
-            None if !held.unborn(&volume.resource_id) => {
+            None if held.unborn(&volume.resource_id) && birth.adopts.is_some() => {
+                return Err(error::invalid(
+                    format!(
+                        "{} holds no data yet, so this approval can't record where it began. \
+                         Approve again.",
+                        volume.name
+                    ),
+                    json!({ "volume": volume.name }),
+                ));
+            }
+            None if !held.unborn(&volume.resource_id) && birth.adopts.is_none() => {
                 return Err(error::invalid(
                     format!(
                         "{} already holds data, so this approval can't make it a new volume. \
@@ -283,6 +294,7 @@ pub(crate) fn mint(
         name: name.to_string(),
         made_at: ployz_core::authority::Timestamp::now(),
         nonce: ployz_core::BirthNonce::from_bytes(nonce),
+        adopts: None,
     })
 }
 
