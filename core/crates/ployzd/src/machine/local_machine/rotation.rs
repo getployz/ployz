@@ -135,6 +135,22 @@ impl LocalMachine {
         }
     }
 
+    async fn unrestartable(
+        &self,
+        containers: &crate::docker::ContainerRuntime,
+        id: &ContainerId,
+    ) -> Result<bool, Error> {
+        if !matches!(self.scope_now()?, super::Scope::Operator) {
+            return Ok(false);
+        }
+        let runtime = containers.observation().inspect_runtime(id).await?;
+        Ok(!super::is_running(&runtime)
+            && self
+                .operator_start_refusal(containers, id, None)
+                .await?
+                .is_some())
+    }
+
     /// Writes In only once the copy is healthy. An unhealthy copy keeps its rotation,
     /// and the answer carries the verdict.
     pub(super) async fn route_in(
@@ -448,6 +464,9 @@ impl LocalMachine {
                     }
                     let mark = match handoff {
                         HandoffWrite::None => None,
+                        HandoffWrite::Mark(_) if local.unrestartable(containers, &id).await? => {
+                            None
+                        }
                         HandoffWrite::Mark(mark) => Some(mark),
                         HandoffWrite::WhileHandedOff { old, run } => {
                             if containers

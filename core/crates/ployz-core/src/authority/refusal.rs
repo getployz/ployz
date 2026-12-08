@@ -378,7 +378,7 @@ impl MismatchField {
                 "This server kept no record of who approved this container. Deploy it again."
             }
             Self::KeptAdmission => {
-                "This container was made before this server's upgrade, so the server starts it only over its own SSH or from a deploy an approved device signed. Run the command again with --connect ssh://root@<this server>."
+                "This container was made before this server's upgrade, so the server starts it only over its own SSH, or when the deploy that stopped it brings it back. Start it with ployz service start <service> --connect ssh://root@<this server>."
             }
             Self::Generation => {
                 "A newer approval of the automatic deploy rule replaced the one this container ran under."

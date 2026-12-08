@@ -244,7 +244,7 @@ impl LocalMachine {
                     return Ok(Some("a copy came into the replacement's slot"));
                 }
                 local
-                    .start_checked(containers, &started.old, Some(&started.run))
+                    .start_kept(containers, &started.old, Some(&started.run))
                     .await?;
                 Ok(None)
             })

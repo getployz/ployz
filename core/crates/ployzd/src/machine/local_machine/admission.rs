@@ -1132,21 +1132,11 @@ impl Checked {
                 .map_err(Error::PreviewRefused)?;
             self.admit_preview_runs(preview.namespace()).await?;
         }
-        if let Scope::Operator = self.scope() {
-            let refusal = match containers.lifecycle().admitted_by(id).await? {
-                Some(by) => self
-                    .standing()
-                    .admits(&by, Error::ApprovalRecord)
-                    .await?
-                    .err(),
-                None => Some(AuthorityRefusal::Mismatch {
-                    field: MismatchField::KeptAdmission,
-                }),
-            };
-            if let Some(refusal) = refusal {
-                tracing::warn!(container = %id, "start refused: {refusal}");
-                return Err(Error::DeployRefused(refusal));
-            }
+        if let Scope::Operator = self.scope()
+            && let Some(refusal) = self.operator_start_refusal(containers, id, run).await?
+        {
+            tracing::warn!(container = %id, "start refused: {refusal}");
+            return Err(Error::DeployRefused(refusal));
         }
         self.admit_baton(containers, id, run).await?;
         containers
@@ -1190,6 +1180,34 @@ impl Checked {
             Scope::Operator => self.refuse_hook_start(&ContainerLocator::Id(*id)).await,
             Scope::Full(_) => Ok(()),
         }
+    }
+}
+
+impl LocalMachine {
+    pub(super) async fn operator_start_refusal(
+        &self,
+        containers: &ContainerRuntime,
+        id: &ContainerId,
+        run: Option<&ployz_core::DeploymentLogId>,
+    ) -> Result<Option<AuthorityRefusal>, Error> {
+        if let Some(by) = containers.lifecycle().admitted_by(id).await? {
+            return Ok(self
+                .standing()
+                .admits(&by, Error::ApprovalRecord)
+                .await?
+                .err());
+        }
+        let handed_off = match run {
+            Some(run) => containers
+                .observation()
+                .handoff(id)
+                .await?
+                .is_some_and(|handoff| handoff.run == *run),
+            None => false,
+        };
+        Ok((!handed_off).then_some(AuthorityRefusal::Mismatch {
+            field: MismatchField::KeptAdmission,
+        }))
     }
 }
 
