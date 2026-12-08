@@ -748,26 +748,36 @@ pub(super) fn processes(
         chrono::Utc::now(),
     );
     let done = out.reply(&json!({ "containers": answer }), || ui::rows(&table))?;
-    for service in not_running(&answer, |service| scoped.service_name(service)) {
-        ui::warn(format!("{service} isn't running."));
-        ui::hint(&ployz_core::Hint::Next(
-            crate::cli::Rerun::then(root, &["service", "start", service.as_str()])
+    let then = |words: &[&str]| {
+        ployz_core::Hint::Next(
+            crate::cli::Rerun::then(root, words)
                 .carrying(root, &["project", "env"])
                 .line(),
-        ));
+        )
+    };
+    for runtime in not_running(&answer) {
+        let service = scoped.service_name(runtime);
+        if scoped.services.values().any(|deployed| deployed == runtime) {
+            ui::warn(format!(
+                "{service} isn't running. Starting it needs an owner or admin."
+            ));
+            ui::hint(&then(&["service", "start", service.as_str()]));
+        } else {
+            ui::warn(format!(
+                "{service} isn't running: its first deploy didn't finish."
+            ));
+            ui::hint(&then(&["deploy"]));
+        }
     }
     ui::unanswered(&answer.seen.unanswered)?;
     Ok(done)
 }
 
-fn not_running<'a>(
-    answer: &'a ContainersAnswer,
-    named: impl Fn(&'a ServiceName) -> &'a ServiceName,
-) -> Vec<&'a ServiceName> {
+fn not_running(answer: &ContainersAnswer) -> Vec<&ServiceName> {
     ployz_agent_tools::service_statuses(answer)
         .into_iter()
         .filter(|(_, status)| matches!(status, ServiceStatus::Crashed | ServiceStatus::NotRunning))
-        .map(|(service, _)| named(service))
+        .map(|(service, _)| service)
         .collect()
 }
 
@@ -829,7 +839,7 @@ mod tests {
             },
         }))
         .unwrap();
-        let services: Vec<&str> = not_running(&answer, |service| service)
+        let services: Vec<&str> = not_running(&answer)
             .into_iter()
             .map(ServiceName::as_str)
             .collect();

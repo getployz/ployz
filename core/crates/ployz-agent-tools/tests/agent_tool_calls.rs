@@ -1870,17 +1870,28 @@ fn environment_show_says_which_services_run_as_the_servers_report_them() {
             &mut cloud,
         )
         .ok();
-        shown["services"]
+        let status = shown["services"]
             .as_array()
             .and_then(|services| services.iter().find(|service| service["name"] == "web"))
             .map(|web| web["status"].clone())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        (status, shown["note"].clone())
     };
-    assert_eq!(shown("running", Value::Null, json!([]), "show-1"), "online");
-    assert_eq!(shown("exited", json!(130), json!([]), "show-2"), "crashed");
     assert_eq!(
-        shown("exited", json!(130), json!(["web-1", "web-2"]), "show-3"),
-        "cant_reach_servers"
+        shown("running", Value::Null, json!([]), "show-1"),
+        (json!("online"), Value::Null)
+    );
+    assert_eq!(
+        shown("exited", json!(130), json!([]), "show-2"),
+        (json!("crashed"), Value::Null)
+    );
+    assert_eq!(
+        shown("exited", json!(130), json!(["web-2"]), "show-3"),
+        (json!("cant_reach_servers"), Value::Null)
+    );
+    assert_eq!(
+        shown("exited", json!(130), json!(["web-1", "web-2"]), "show-4"),
+        (Value::Null, json!("No Server answered."))
     );
 }
 

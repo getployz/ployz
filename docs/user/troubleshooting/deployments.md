@@ -316,9 +316,10 @@ nothing to fix.
 - If it stopped because of something outside your app, like a database that was down, restart
   it: open the service, click **⋮**, then **Restart**.
 
-On a cluster with Ployz Cloud, `ployz ps` names each service that crashed or isn't running below
-its table, with the `ployz service start` command that brings it back. A service you stopped isn't
-named.
+When Ployz Cloud reads your servers for you, as it does for a member, `ployz ps` names each service
+that crashed or isn't running below its table, with the command that brings it back:
+`ployz service start`, which needs an owner or admin, or `ployz deploy` when its first deploy didn't
+finish. A service you stopped isn't named.
 
 A service with some replicas still serving can crash in the rest. `ployz status` names those
 replicas. See

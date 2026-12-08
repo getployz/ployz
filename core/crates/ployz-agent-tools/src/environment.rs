@@ -14,7 +14,7 @@ use super::machine::{Cx, Effect, Stop, Tool, store};
 use super::refusal::{Call, Refusal, Writes, from_store};
 use super::runtime::{status_of, watch_of};
 use super::service::source;
-use super::status::ServiceStatus;
+use super::status::{ServiceStatus, Watch};
 use super::step::{Ask, CloudQuery, DashboardPage};
 use ployz_core::{Region, RpcErrorCode};
 use ployz_store::catalog::NODE_NAME;
@@ -153,7 +153,11 @@ fn reported_statuses(
     let mut answers = cx
         .read(vec![store(&NamespaceQuery { environment })?])?
         .into_iter();
-    let namespace = cx.view::<NamespaceQuery>(answers.next())?;
+    let namespace = match cx.view::<NamespaceQuery>(answers.next()) {
+        Ok(namespace) => namespace,
+        Err(Stop::Refuse(refusal)) => return Ok(Err(refusal.message)),
+        Err(stop) => return Err(stop),
+    };
     let mut answers = cx
         .read(vec![Ask::Cloud(CloudQuery::Containers {
             namespace: namespace.namespace.clone(),
@@ -162,17 +166,13 @@ fn reported_statuses(
         .into_iter();
     let seen = match cx.cloud::<ContainersAnswer>(answers.next()) {
         Ok(seen) => seen,
-        Err(Stop::Refuse(refusal))
-            if matches!(
-                refusal.code,
-                RpcErrorCode::Conflict | RpcErrorCode::Unavailable
-            ) =>
-        {
-            return Ok(Err(refusal.message));
-        }
+        Err(Stop::Refuse(refusal)) => return Ok(Err(refusal.message)),
         Err(stop) => return Err(stop),
     };
     let watch = watch_of(&seen);
+    if watch == Watch::Unreachable {
+        return Ok(Err("No Server answered.".to_owned()));
+    }
     let statuses = listed
         .iter()
         .map(|listing| {
