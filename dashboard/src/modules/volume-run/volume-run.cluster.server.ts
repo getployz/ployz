@@ -22,6 +22,7 @@ import { type VolumeRunKind } from "#/modules/volume-run/volume-run-states";
 import { Database } from "#/server/database.server";
 import { listNames } from "#/lib/plural";
 import { scopeFlags } from "#/modules/operations/scope-flags";
+import { handOverRefusal, otherMounts } from "#/modules/machines/server-drain-volumes";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { REGION_LABEL } from "#/modules/runtime/runtime-row-projection";
 import { type ClusterPlan, type LaneTaker, OBSERVE_TIMEOUT, type Owed, type PlanRequest, type ResolvedVolume, type RunContext, VERBS, type VolumeRunPlan, activeLane, answered, commitment, committedTo, deletesCopy, deploymentsSeen, ended, failRun, keepsLane, laneInputOf, laneRefusal, machineNamed, namedOwedRefusal, newestFirst, openSession, originRefusal, owedTarget, pastReturn, phaseEffects, planForward, readRow, recordRemoved, refusedWhileOwed, releasePlan, requestName, requestPreview, requireOwner, resolveVolume, seedLandingRefusal, shrinkWhileDeploying, storeRefusal, takeLane, unanswered, unreachable, withSlotMachine } from "#/modules/volume-run/volume-run.rows.server";
@@ -492,9 +493,6 @@ const volumeFrame = Effect.fn("VolumeRun.volumeFrame")(function* (organizationId
 const serviceContainers = (organizationId: string, dockerVolume: string) =>
   volumeFrame(organizationId, dockerVolume).pipe(Effect.map(({ containers }) => containers.filter((container) => container.kind === "service_container")));
 
-const otherMounts = (container: ContainerObservation, dockerVolume: string) =>
-  container.resolved_spec.volumes.filter(({ source }) => source.kind !== "tmpfs" && !(source.kind === "provisioned" && source.name === dockerVolume));
-
 const writerRefusal = (
   containers: readonly ContainerObservation[],
   { volumeName, dockerVolume }: Pick<ResolvedVolume, "volumeName" | "dockerVolume">,
@@ -508,7 +506,8 @@ const writerRefusal = (
   const [newest] = newestFirst(writes);
   if (newest === undefined || writes.some((container) => container.resolved_spec.name !== newest.resolved_spec.name)) return null;
   const writer = newest.resolved_spec.name;
-  if (otherMounts(newest, dockerVolume).length > 0) return `${writer} writes ${volumeName} and mounts other volumes too, so it can't move.`;
+  const refusal = handOverRefusal(newest, dockerVolume);
+  if (refusal !== null) return `${writer} writes ${volumeName} and can't move: ${refusal}.`;
   return `${writer} writes ${volumeName}. Move it with ployz service move ${writer} --to ${to} ${scope}, then ployz deploy ${scope}.`;
 };
 

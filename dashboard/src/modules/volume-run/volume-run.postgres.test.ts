@@ -136,6 +136,7 @@ type FakeContainer = {
   /** Its spec runs one copy per Server. */
   global?: true;
   exclusive?: true;
+  startFirst?: true;
 };
 
 /**
@@ -410,7 +411,8 @@ describe("volume runs", () => {
     resolved_spec: { name: "web", container: { pull_policy: "always", environment: {}, shared_writes: container.exclusive === true ? [] : [dockerVolume] }, volumes: [
       { reference: dockerVolume, source: { kind: "provisioned", name: dockerVolume } },
       ...(container.binds === undefined ? [] : [{ reference: container.binds, source: { kind: "bind", machine_path: container.binds } }]),
-    ], regions: container.regions ?? {}, mode: { mode: container.global === true ? "global" : "replicated" } },
+    ], regions: container.regions ?? {}, mode: { mode: container.global === true ? "global" : "replicated" },
+    update: { order: container.startFirst === true ? "start_first" : "stop_first", monitor_millis: null } },
     display_name: container.id,
     runtime: { state: container.running ? "running" : "exited" },
     rotation: container.rotation,
@@ -917,7 +919,8 @@ describe("volume runs", () => {
       const cases: Array<[Partial<FakeContainer>, string]> = [
         [{ running: true }, move],
         [{ running: false }, move],
-        [{ running: true, binds: "/srv/cache" }, "web writes data and mounts other volumes too, so it can't move."],
+        [{ running: true, binds: "/srv/cache" }, "web writes data and can't move: it mounts other volumes too, and a move takes one."],
+        [{ running: true, startFirst: true }, "web writes data and can't move: it starts a new copy before the old one stops, and a move stops it first."],
       ];
       const writer = containers;
       for (const [change, message] of cases) {
@@ -1938,8 +1941,11 @@ describe("volume runs", () => {
       ];
     });
 
-    it("names the commands that move a Service writing its volume, admitting nothing, and reads incomplete", async () => {
-      containers = containers.map((container) => ({ ...container, exclusive: true }));
+    it.each([
+      ["the commands that move it", {}, (project: string) => `it writes a volume here; move it with ployz service move web --to <another server> --project ${project} --env production, then ployz deploy --project ${project} --env production`],
+      ["why it can't move", { startFirst: true }, () => "it writes a volume here and can't move: it starts a new copy before the old one stops, and a move stops it first"],
+    ] as const)("names %s for a Service writing its volume, admitting nothing, and reads incomplete", async (_, change, detail) => {
+      containers = containers.map((container) => ({ ...container, ...change, exclusive: true }));
       await answered();
 
       expect(await drain()).toEqual({ attemptId: DRAIN, state: "finished" });
@@ -1949,7 +1955,7 @@ describe("volume runs", () => {
       expect(await entry()).toEqual({
         entry: expect.objectContaining({
           result: "stays",
-          detail: `it writes a volume here; move it with ployz service move web --to <another server> --project ${storeProject} --env production, then ployz deploy --project ${storeProject} --env production`,
+          detail: detail(storeProject),
         }),
         complete: false,
       });

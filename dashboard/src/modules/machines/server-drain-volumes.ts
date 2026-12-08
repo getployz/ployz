@@ -15,6 +15,15 @@ const mountsVolume = (container: Container, dockerVolume: string) =>
 
 const serviceName = (container: Container) => container.resolved_spec.name;
 
+export const otherMounts = (container: Container, dockerVolume: string) =>
+  container.resolved_spec.volumes.filter(({ source }) => source.kind !== "tmpfs" && !(source.kind === "provisioned" && source.name === dockerVolume));
+
+export function handOverRefusal(container: Container, dockerVolume: string): string | null {
+  if (container.resolved_spec.update.order === "start_first") return "it starts a new copy before the old one stops, and a move stops it first";
+  if (otherMounts(container, dockerVolume).length > 0) return "it mounts other volumes too, and a move takes one";
+  return null;
+}
+
 export function dataCheck(frame: RuntimeView, service: QualifiedService, machineId: string): DataCheck {
   const { namespace, name } = splitQualifiedService(service);
   const own = (container: Container) => container.namespace === namespace && serviceName(container) === name;
@@ -40,6 +49,8 @@ export function dataCheck(frame: RuntimeView, service: QualifiedService, machine
   if ((spec.resolved_spec.container.shared_writes ?? []).includes(one.reference)) {
     return { kind: "named", why: "its volume allows shared writes, and a move takes a volume one service writes" };
   }
+  const refusal = handOverRefusal(spec, dockerVolume);
+  if (refusal !== null) return { kind: "named", why: `${WRITES} and can't move: ${refusal}` };
   return { kind: "writes_alone" };
 }
 
