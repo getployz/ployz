@@ -1098,6 +1098,17 @@ pub(crate) mod tests {
         assert_eq!(variable(&after, "PORT"), &port);
         client_sealed(variable(&after, "TOKEN"));
         set_mode(&store, &who);
+
+        let error = deploy(&store, &who, 1, &[]).unwrap_err();
+        assert!(error.message.contains("web.PORT"), "{error:?}");
+        assert!(
+            error.message.contains("Set web.PORT again as plain text"),
+            "{error:?}"
+        );
+        assert!(
+            !error.message.contains("waiting for Ployz Cloud"),
+            "{error:?}"
+        );
     }
 
     fn deploy(store: &ConfigStore, who: &Actor, n: u8, services: &[&str]) -> Result<(), RpcError> {
