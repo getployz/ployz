@@ -42,6 +42,8 @@ Each passkey and computer that holds a copy is tagged **Recovery**.
 When a server waits in **Needs recovery**, **Sealed values are locked** on the **Servers** page
 shows **Recover** to an owner or admin whose passkey holds a copy. Click it and answer the
 passkey prompt. The server takes the key back, as with `ployz recover`.
+If you suspect Ployz Cloud has been breached, recover with `ployz recover` on your computer instead.
+The dashboard sends the key to the server Ployz Cloud names; your computer reaches the server itself.
 
 ## Recover from your computer
 
