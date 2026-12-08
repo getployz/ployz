@@ -637,12 +637,12 @@ pub(crate) fn plan(
             .get(&service.key)
             .ok_or_else(|| error::internal("missing service name"))?
             .clone();
-        let TemplateSource::Image { image } = &service.source;
+        let image = resolve_service_image(&service.key, &service.source, &resolve_ctx)?;
         commands.push(BatchCommand::CreateService(CreateService {
             id,
             environment: env_ref.clone(),
             name,
-            image: Some(image.clone()),
+            image: Some(image),
             template: service.template.clone(),
         }));
     }
@@ -950,7 +950,7 @@ pub fn validate_template_spec(spec: &TemplateSpec) -> Result<(), RpcError> {
             json!({}),
         ));
     }
-    let mut input_keys = BTreeSet::new();
+    let mut input_defs = BTreeMap::new();
     for input in &spec.inputs {
         if input.key.is_empty()
             || !input
@@ -963,7 +963,7 @@ pub fn validate_template_spec(spec: &TemplateSpec) -> Result<(), RpcError> {
                 json!({ "input": input.key }),
             ));
         }
-        if !input_keys.insert(input.key.as_str()) {
+        if input_defs.insert(input.key.as_str(), input).is_some() {
             return Err(error::invalid(
                 format!("Duplicate template input key {}", input.key),
                 json!({ "input": input.key }),
@@ -1006,6 +1006,7 @@ pub fn validate_template_spec(spec: &TemplateSpec) -> Result<(), RpcError> {
                 json!({ "service": service.key }),
             ));
         }
+        validate_service_image(&service.key, &service.source, &input_defs)?;
     }
 
     let mut volume_keys = BTreeSet::new();
@@ -1947,6 +1948,147 @@ fn propagate_secret_taint(
         }
     }
     tainted
+}
+
+fn validate_service_image(
+    service_key: &str,
+    source: &TemplateSource,
+    input_defs: &BTreeMap<&str, &TemplateInput>,
+) -> Result<(), RpcError> {
+    let TemplateSource::Image { image } = source;
+    if image.trim().is_empty() {
+        return Err(error::invalid(
+            format!("{service_key}.source.image cannot be empty"),
+            json!({ "service": service_key }),
+        ));
+    }
+    let parsed = parse_variable_template(image, |owner, _| {
+        (owner == "inputs").then(|| owner.to_owned())
+    });
+    if parsed.unterminated {
+        return Err(error::invalid(
+            format!("{service_key}.source.image: unterminated `${{{{` expression"),
+            json!({ "service": service_key }),
+        ));
+    }
+    if let Some(foreign) = parsed.unresolved.first() {
+        return Err(error::invalid(
+            format!(
+                "{service_key}.source.image: only `${{{{ inputs.<key> }}}}` select inputs are allowed (found `{foreign}`)"
+            ),
+            json!({ "service": service_key, "target": foreign }),
+        ));
+    }
+    for part in &parsed.parts {
+        match part {
+            ValuePart::Text { value } => {
+                if value.chars().any(char::is_whitespace) {
+                    return Err(error::invalid(
+                        format!("{service_key}.source.image cannot contain whitespace"),
+                        json!({ "service": service_key }),
+                    ));
+                }
+            }
+            ValuePart::Ref {
+                owner: ValuePartOwner::Self_,
+                key,
+            } => {
+                return Err(error::invalid(
+                    format!(
+                        "{service_key}.source.image: only `${{{{ inputs.<key> }}}}` select inputs are allowed (found `{key}`)"
+                    ),
+                    json!({ "service": service_key, "target": key }),
+                ));
+            }
+            ValuePart::Ref {
+                owner: ValuePartOwner::Service { .. },
+                key,
+            } => {
+                let Some(def) = input_defs.get(key.as_str()) else {
+                    return Err(error::invalid(
+                        format!("{service_key}.source.image: undeclared input `{key}`"),
+                        json!({ "service": service_key, "input": key }),
+                    ));
+                };
+                if def.kind != TemplateInputKind::Select {
+                    return Err(error::invalid(
+                        format!(
+                            "{service_key}.source.image: input `{key}` must be a `select` input"
+                        ),
+                        json!({ "service": service_key, "input": key }),
+                    ));
+                }
+                if !def.required && def.default.is_none() {
+                    return Err(error::invalid(
+                        format!(
+                            "{service_key}.source.image: select input `{key}` must be required or declare a default"
+                        ),
+                        json!({ "service": service_key, "input": key }),
+                    ));
+                }
+                if def
+                    .options
+                    .iter()
+                    .any(|opt| opt.is_empty() || opt.chars().any(char::is_whitespace))
+                {
+                    return Err(error::invalid(
+                        format!(
+                            "{service_key}.source.image: select input `{key}` options cannot be empty or contain whitespace"
+                        ),
+                        json!({ "service": service_key, "input": key }),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn resolve_service_image(
+    service_key: &str,
+    source: &TemplateSource,
+    ctx: &ResolveContext<'_>,
+) -> Result<String, RpcError> {
+    let TemplateSource::Image { image } = source;
+    let parsed = parse_variable_template(image, |owner, _| {
+        (owner == "inputs").then(|| owner.to_owned())
+    });
+    let mut out = String::with_capacity(image.len());
+    for part in &parsed.parts {
+        match part {
+            ValuePart::Text { value } => out.push_str(value),
+            ValuePart::Ref {
+                owner: ValuePartOwner::Service { .. },
+                key,
+            } => {
+                let Some(val) = ctx.resolved_inputs.get(key).and_then(Option::as_deref) else {
+                    return Err(error::invalid(
+                        format!("{service_key}.source.image: missing value for input `{key}`"),
+                        json!({ "service": service_key, "input": key }),
+                    ));
+                };
+                out.push_str(val);
+            }
+            ValuePart::Ref {
+                owner: ValuePartOwner::Self_,
+                key,
+            } => {
+                return Err(error::invalid(
+                    format!(
+                        "{service_key}.source.image: only `${{{{ inputs.<key> }}}}` select inputs are allowed (found `{key}`)"
+                    ),
+                    json!({ "service": service_key, "target": key }),
+                ));
+            }
+        }
+    }
+    if out.is_empty() || out.chars().any(char::is_whitespace) || out.contains("${{") {
+        return Err(error::invalid(
+            format!("{service_key}.source.image resolved to an invalid image reference"),
+            json!({ "service": service_key }),
+        ));
+    }
+    Ok(out)
 }
 
 fn plan_group(

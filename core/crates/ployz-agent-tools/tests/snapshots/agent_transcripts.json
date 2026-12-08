@@ -1976,7 +1976,7 @@
                 {
                   "app_version": "18",
                   "category": "database",
-                  "description": "Relational database with SSL enabled, persistent volume, and exported connection variables.",
+                  "description": "A relational database for most web apps, with SSL on by default.",
                   "id": "postgres",
                   "inputs": [],
                   "name": "PostgreSQL",
@@ -1987,7 +1987,7 @@
                 {
                   "app_version": "8.2",
                   "category": "database",
-                  "description": "In-memory data store with password auth, RDB persistence, and exported connection variables.",
+                  "description": "An in-memory data store for caching, queues and sessions.",
                   "id": "redis",
                   "inputs": [],
                   "name": "Redis",
@@ -1998,7 +1998,7 @@
                 {
                   "app_version": "8.0",
                   "category": "database",
-                  "description": "Document database with persistent volume and exported connection variables.",
+                  "description": "A document database for apps that store flexible JSON-like data.",
                   "id": "mongodb",
                   "inputs": [],
                   "name": "MongoDB",
@@ -2009,7 +2009,7 @@
                 {
                   "app_version": "9.4",
                   "category": "database",
-                  "description": "Relational database with persistent volume and exported connection variables.",
+                  "description": "A relational database for apps such as Ghost, WordPress and Laravel.",
                   "id": "mysql",
                   "inputs": [],
                   "name": "MySQL",
@@ -2020,7 +2020,7 @@
                 {
                   "app_version": "1.123",
                   "category": "automation",
-                  "description": "Workflow automation backed by PostgreSQL.",
+                  "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
                   "id": "n8n",
                   "inputs": [
                     {
@@ -2038,7 +2038,7 @@
                 {
                   "app_version": "2.17",
                   "category": "analytics",
-                  "description": "Privacy-focused web analytics backed by PostgreSQL. Initial sign-in uses admin / umami; change it immediately in Settings after first sign-in.",
+                  "description": "Privacy-friendly website analytics without cookies, backed by PostgreSQL.",
                   "id": "umami",
                   "inputs": [],
                   "name": "Umami",
@@ -2050,7 +2050,7 @@
                 {
                   "app_version": "5.118",
                   "category": "cms",
-                  "description": "Publishing platform and CMS backed by MySQL and persistent content storage.",
+                  "description": "Publish a blog, newsletter or membership site, backed by MySQL.",
                   "id": "ghost",
                   "inputs": [],
                   "name": "Ghost",
@@ -2062,7 +2062,7 @@
                 {
                   "app_version": "11.6",
                   "category": "observability",
-                  "description": "Dashboards and observability backed by PostgreSQL.",
+                  "description": "Dashboards and alerts for your metrics and logs, backed by PostgreSQL.",
                   "id": "grafana",
                   "inputs": [
                     {
@@ -2106,7 +2106,7 @@
                 {
                   "app_version": "18",
                   "category": "database",
-                  "description": "Relational database with SSL enabled, persistent volume, and exported connection variables.",
+                  "description": "A relational database for most web apps, with SSL on by default.",
                   "id": "postgres",
                   "inputs": [],
                   "name": "PostgreSQL",
@@ -2117,7 +2117,7 @@
                 {
                   "app_version": "8.2",
                   "category": "database",
-                  "description": "In-memory data store with password auth, RDB persistence, and exported connection variables.",
+                  "description": "An in-memory data store for caching, queues and sessions.",
                   "id": "redis",
                   "inputs": [],
                   "name": "Redis",
@@ -2128,7 +2128,7 @@
                 {
                   "app_version": "8.0",
                   "category": "database",
-                  "description": "Document database with persistent volume and exported connection variables.",
+                  "description": "A document database for apps that store flexible JSON-like data.",
                   "id": "mongodb",
                   "inputs": [],
                   "name": "MongoDB",
@@ -2139,7 +2139,7 @@
                 {
                   "app_version": "9.4",
                   "category": "database",
-                  "description": "Relational database with persistent volume and exported connection variables.",
+                  "description": "A relational database for apps such as Ghost, WordPress and Laravel.",
                   "id": "mysql",
                   "inputs": [],
                   "name": "MySQL",
@@ -2150,7 +2150,7 @@
                 {
                   "app_version": "1.123",
                   "category": "automation",
-                  "description": "Workflow automation backed by PostgreSQL.",
+                  "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
                   "id": "n8n",
                   "inputs": [
                     {
@@ -2168,7 +2168,7 @@
                 {
                   "app_version": "2.17",
                   "category": "analytics",
-                  "description": "Privacy-focused web analytics backed by PostgreSQL. Initial sign-in uses admin / umami; change it immediately in Settings after first sign-in.",
+                  "description": "Privacy-friendly website analytics without cookies, backed by PostgreSQL.",
                   "id": "umami",
                   "inputs": [],
                   "name": "Umami",
@@ -2180,7 +2180,7 @@
                 {
                   "app_version": "5.118",
                   "category": "cms",
-                  "description": "Publishing platform and CMS backed by MySQL and persistent content storage.",
+                  "description": "Publish a blog, newsletter or membership site, backed by MySQL.",
                   "id": "ghost",
                   "inputs": [],
                   "name": "Ghost",
@@ -2192,7 +2192,7 @@
                 {
                   "app_version": "11.6",
                   "category": "observability",
-                  "description": "Dashboards and observability backed by PostgreSQL.",
+                  "description": "Dashboards and alerts for your metrics and logs, backed by PostgreSQL.",
                   "id": "grafana",
                   "inputs": [
                     {
@@ -2238,7 +2238,7 @@
               "template": {
                 "appVersion": "1.123",
                 "category": "automation",
-                "description": "Workflow automation backed by PostgreSQL.",
+                "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
                 "groups": [
                   {
                     "members": [
@@ -2433,7 +2433,7 @@
               "template": {
                 "appVersion": "1.123",
                 "category": "automation",
-                "description": "Workflow automation backed by PostgreSQL.",
+                "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
                 "groups": [
                   {
                     "members": [

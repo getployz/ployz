@@ -73,6 +73,13 @@ pub(super) struct Report<'a> {
     /// Copies on unobserved Machines a removal already left to the next full Deploy,
     /// so a Service losing several live copies names each one once.
     unreached: std::sync::Mutex<BTreeSet<ContainerId>>,
+    moved: std::sync::Mutex<BTreeMap<(MachineId, QualifiedService), Moved>>,
+}
+
+#[derive(Clone)]
+struct Moved {
+    to: MachineId,
+    volume: String,
 }
 
 impl<'a> Report<'a> {
@@ -84,7 +91,20 @@ impl<'a> Report<'a> {
             names,
             dropped_large_packets,
             unreached: std::sync::Mutex::new(BTreeSet::new()),
+            moved: std::sync::Mutex::new(BTreeMap::new()),
         }
+    }
+
+    pub(super) fn moved(
+        &self,
+        (from, service): (MachineId, QualifiedService),
+        to: MachineId,
+        volume: String,
+    ) {
+        self.moved
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert((from, service), Moved { to, volume });
     }
 
     /// What a rotation that did not finish leaves its copy as, and the Deploy's error
@@ -289,10 +309,27 @@ impl<'a> Report<'a> {
             Left::Failed(error) => self.failed_on(copy.machine_id, error),
             Left::NotRestored(left, why) => {
                 let (reason, away) = self.explain(copy, *left);
-                (
-                    format!("{reason}, and it could not go back In: {why}"),
-                    away,
-                )
+                let reason = format!("{reason}, and it could not go back In: {why}");
+                let moved = self
+                    .moved
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(&(copy.machine_id, copy.service.clone()))
+                    .cloned();
+                match moved {
+                    Some(Moved { to, volume }) => {
+                        let (from, to) =
+                            (self.machine_name(&copy.machine_id), self.machine_name(&to));
+                        let service = &copy.service.name;
+                        (
+                            format!(
+                                "{reason}. Deploy again once {to} answers, or start {service} on {from} by running ployz volume start-anyway {volume} --on {from} in this deploy's Project and Environment"
+                            ),
+                            away,
+                        )
+                    }
+                    None => (reason, away),
+                }
             }
             Left::OlderNotRemoved(left) => {
                 let (reason, away) = self.explain(copy, *left);

@@ -75,12 +75,14 @@ function setup({
   servers = { settled: true, region: null },
   sealingState = "ready",
   templates = [N8N_TEMPLATE, POSTGRES_TEMPLATE, REQUIRED_SECRET_TEMPLATE],
+  templateId,
 }: {
   project: Answer;
   database: Answer;
   servers?: ReturnType<typeof regionHooks.useNewEnvironmentRegion>;
   sealingState?: "ready" | "no_server";
   templates?: TemplateSpec[];
+  templateId?: string;
 }) {
   const queryClient = new QueryClient();
   const scope = { queryClient, sessionId: "session", userId: "user" };
@@ -139,7 +141,7 @@ function setup({
     createRoute({ getParentRoute: () => root, path, component });
   const router = createRouter({
     routeTree: root.addChildren([
-      page("/cloud/$organizationSlug/new", () => <ServiceCreateCommand organizationSlug="acme" initialPanel="template" />),
+      page("/cloud/$organizationSlug/new", () => <ServiceCreateCommand organizationSlug="acme" initialPanel="template" templateId={templateId} />),
       page("/cloud/$organizationSlug/~/servers"),
       page("/cloud/$organizationSlug/$projectSlug/$environmentSlug"),
       page("/cloud/$organizationSlug/$projectSlug/$environmentSlug/services/$serviceId"),
@@ -327,4 +329,21 @@ it("pressing Enter on a focused Customize button does not trigger cmdk selection
   expect(await screen.findByText("Configure PostgreSQL")).toBeTruthy();
   expect(installSpy).not.toHaveBeenCalled();
   expect(sent).toEqual([]);
+});
+
+it("a link to a template opens its Configure form, and Back leaves the picker open", async () => {
+  const { sent } = setup({ project: saved, database: saved, templateId: "n8n" });
+
+  expect(await screen.findByText("Configure n8n")).toBeTruthy();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Back to templates" })));
+  expect(await screen.findByRole("option", { name: /^n8n/ })).toBeTruthy();
+  expect(screen.queryByText("Configure n8n")).toBeNull();
+  expect(sent).toEqual([]);
+});
+
+it("a link to a template that doesn't exist opens the template picker", async () => {
+  setup({ project: saved, database: saved, templateId: "nope" });
+
+  expect(await screen.findByRole("option", { name: /n8n/ })).toBeTruthy();
+  expect(screen.queryByText(/^Configure/)).toBeNull();
 });

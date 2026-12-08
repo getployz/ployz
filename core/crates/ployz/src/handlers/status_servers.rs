@@ -6,15 +6,16 @@ use std::time::{Duration, SystemTime};
 use clap::ArgMatches;
 use futures_util::future::join_all;
 use ipnet::Ipv4Net;
+use ployz_core::baton::{BatonStatusRequest, Record};
 use ployz_core::{
-    Asked, ContainerAddress, ContainerId, ContainerObservation, CopyRotation, LiveServices,
-    MachineId, MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
-    QualifiedService, ReadLiveRoutesRequest, ReadRoutedAddressesRequest, RouteQuestion,
+    Asked, ContainerAddress, ContainerId, ContainerObservation, CopyRotation, DockerVolumeName,
+    LiveServices, MachineId, MachineName, MachineObservation, MachineTarget, MembershipObservation,
+    Namespace, QualifiedService, ReadLiveRoutesRequest, ReadRoutedAddressesRequest, RouteQuestion,
     RoutedAddresses, RoutesRead, RpcError, RpcErrorCode, ServiceContainer, ServiceMode,
     ServiceName, ServiceObservation, ServingContainer, Unacked, op, publishes_hostname_anywhere,
     routes_all, routes_none, serving_containers,
 };
-use ployz_store::{DeploymentStatus, DeploymentSummary};
+use ployz_store::{DeploymentStatus, DeploymentSummary, VolumeName};
 
 use super::route::{self, Reach, Unreached};
 use super::shared::disk;
@@ -46,6 +47,7 @@ pub(super) fn attention(
     namespace: &Namespace,
     deployed: &BTreeMap<ServiceName, ServiceName>,
     authored: Option<&BTreeSet<ServiceName>>,
+    volumes: BTreeMap<DockerVolumeName, VolumeName>,
     deploying: &[DeploymentSummary],
 ) -> ServerCheck {
     let leaf = leaf_matches(root);
@@ -100,6 +102,7 @@ pub(super) fn attention(
                 SystemTime::now(),
                 deployed,
                 authored,
+                volumes,
                 |words| super::store::next(leaf, words),
             );
             check.warn();
@@ -201,7 +204,29 @@ enum Copies {
         reads: Vec<(ServiceObservation, Result<RoutesRead, RpcError>)>,
         /// Each routed-address read, taken before the listing from every Machine it asks.
         routed: BTreeMap<MachineId, Result<RoutedAddresses, RpcError>>,
+        handed: SuccessorByGiver,
     },
+}
+
+type SuccessorByGiver = BTreeMap<(MachineId, QualifiedService), MachineId>;
+
+pub(super) fn start_anyway_volumes(
+    namespace: &Namespace,
+    listings: &[ployz_store::VolumeListing],
+) -> BTreeMap<DockerVolumeName, VolumeName> {
+    listings
+        .iter()
+        .filter_map(|moved| {
+            let restore =
+                (moved.restore.as_ref()).filter(|r| r.moved && !moved.mounts.is_empty())?;
+            let from = restore.from.as_ref()?;
+            let left = listings
+                .iter()
+                .find(|listing| &listing.volume.name == from)?;
+            let docker = ployz_store::docker_volume(namespace, left.volume.id.as_str()).ok()?;
+            Some((docker, moved.volume.name.clone()))
+        })
+        .collect()
 }
 
 async fn observe(
@@ -267,6 +292,7 @@ async fn observe(
             )
     });
     let services: Vec<ServiceObservation> = services.collect();
+    let handed = handed(client, &live, namespace).await;
     let reads = match reader {
         Some(reader) => {
             let questions: Vec<RouteQuestion> = services
@@ -321,8 +347,51 @@ async fn observe(
             live,
             reads,
             routed,
+            handed,
         },
     })
+}
+
+async fn handed(
+    client: &crate::connect::Client,
+    live: &LiveServices<RpcError>,
+    namespace: &Namespace,
+) -> SuccessorByGiver {
+    let givers: BTreeSet<MachineId> = (live.containers.successes.iter())
+        .flat_map(|answered| &answered.value)
+        .filter(|copy| {
+            copy.namespace == *namespace
+                && copy.handed_off.is_some()
+                && copy
+                    .resolved_spec
+                    .volume_graph()
+                    .has_mounted_provisioned_volume()
+        })
+        .map(|copy| copy.machine_id)
+        .collect();
+    let read = join_all(givers.into_iter().map(|machine| async move {
+        let status = client
+            .call_shared::<op::BatonStatus>(
+                BatonStatusRequest::default(),
+                Call::once()
+                    .to(&MachineTarget::from(&machine))
+                    .within(Deadline::Target(ROUTED_READ_TIMEOUT)),
+            )
+            .await;
+        status.ok().map(|status| (machine, status.batons))
+    }))
+    .await;
+    read.into_iter()
+        .flatten()
+        .flat_map(|(machine, batons)| {
+            batons.into_iter().filter_map(move |kept| {
+                let Record::Passed(passed) = kept.record else {
+                    return None;
+                };
+                Some(((machine, passed.service?), passed.successor?))
+            })
+        })
+        .collect()
 }
 
 struct Check {
@@ -331,6 +400,7 @@ struct Check {
     unseen: Vec<Unseen>,
     names: HashMap<MachineId, MachineName>,
     services: Names,
+    volumes: BTreeMap<DockerVolumeName, VolumeName>,
     pool_missing: BTreeSet<MachineId>,
 }
 
@@ -420,6 +490,7 @@ fn judge(
     now: SystemTime,
     deployed: &BTreeMap<ServiceName, ServiceName>,
     authored: Option<&BTreeSet<ServiceName>>,
+    volumes: BTreeMap<DockerVolumeName, VolumeName>,
     next: impl Fn(&[&str]) -> String,
 ) -> Check {
     let Observed {
@@ -454,13 +525,14 @@ fn judge(
             .map(|observed| (observed.machine.id, observed.machine.name.clone()))
             .collect(),
         services: Names::new(deployed, authored),
+        volumes,
         pool_missing: machines
             .iter()
             .filter(|observed| observed.storage_pool_missing())
             .map(|observed| observed.machine.id)
             .collect(),
     };
-    let (live, reads, routed) = match copies {
+    let (live, reads, routed, handed) = match copies {
         Copies::RollingOut(deployment) => {
             check.unseen.push(Unseen::RollingOut(deployment));
             return check;
@@ -473,7 +545,8 @@ fn judge(
             live,
             reads,
             routed,
-        } => (live, reads, routed),
+            handed,
+        } => (live, reads, routed, handed),
     };
     let unanswered: Vec<MachineId> = live
         .containers
@@ -511,7 +584,7 @@ fn judge(
         }
     }
     for service in services {
-        let stopped = check.stopped_for_deploy(&service, &away, &next);
+        let stopped = check.stopped_for_deploy(&service, &away, &handed, &next);
         let left = check.left_pending(&service, &away, &next);
         check.attention.extend(stopped);
         if let Some(short) = check.not_serving(service, &away, complete, now, &next) {
@@ -1051,6 +1124,7 @@ impl Check {
         &self,
         service: &ServiceObservation,
         away: &BTreeSet<MachineId>,
+        handed: &SuccessorByGiver,
         next: impl Fn(&[&str]) -> String,
     ) -> Option<Attention> {
         let copies = || {
@@ -1068,16 +1142,41 @@ impl Check {
         }
         stopped.sort_by_key(|copy| (copy.machine_id, copy.container_id));
         let name = self.services.authored_of(&service.identity.name);
-        let hint = next(&["service", "start", name.as_str()]);
-        let machines = stopped
-            .iter()
-            .map(|copy| copy.machine_id)
-            .collect::<BTreeSet<_>>();
-        let message = format!(
-            "A deploy is replacing it on {}, or stopped partway there. If no deploy is running, run `{}` to bring the old version back.",
-            self.names(&machines),
-            crate::ui::pasteable(&hint)
-        );
+        let silent_successor = stopped.iter().find_map(|copy| {
+            let successor = handed.get(&(copy.machine_id, service.identity.clone()))?;
+            let volume = (copy
+                .resolved_spec
+                .volume_graph()
+                .mounted_provisioned_volumes())
+            .find_map(|volume| volume.source.docker_volume_name())
+            .and_then(|docker| self.volumes.get(docker))?;
+            away.contains(successor)
+                .then_some((copy.machine_id, *successor, volume))
+        });
+        let (hint, message) = match silent_successor {
+            Some((from, to, volume)) => {
+                let (from, to) = (self.name(&from), self.name(&to));
+                let hint = next(&["volume", "start-anyway", volume.as_str(), "--on", &from]);
+                let message = format!(
+                    "It was handed to {to}, which isn't answering, so Ployz can't tell if it runs there. Deploy again once {to} answers, or run `{}` to start it on {from} now.",
+                    crate::ui::pasteable(&hint)
+                );
+                (hint, message)
+            }
+            None => {
+                let hint = next(&["service", "start", name.as_str()]);
+                let machines = stopped
+                    .iter()
+                    .map(|copy| copy.machine_id)
+                    .collect::<BTreeSet<_>>();
+                let message = format!(
+                    "A deploy is replacing it on {}, or stopped partway there. If no deploy is running, run `{}` to bring the old version back.",
+                    self.names(&machines),
+                    crate::ui::pasteable(&hint)
+                );
+                (hint, message)
+            }
+        };
         Some(
             Attention::new(
                 Some(Subject::StoppedForDeploy {
