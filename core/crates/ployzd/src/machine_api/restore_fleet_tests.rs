@@ -225,7 +225,13 @@ async fn an_operator_starts_no_copy_with_no_kept_admission_its_run_did_not_stop(
         .await
         .unwrap();
     assert!(
-        matches!(marked, EnsuredContainer::Refused { .. }),
+        matches!(
+            marked,
+            EnsuredContainer::Ensured {
+                rotation_written: true,
+                ..
+            }
+        ),
         "{marked:?}"
     );
     let started = operator(

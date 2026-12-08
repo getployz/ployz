@@ -130,34 +130,25 @@ impl LocalMachine {
                     }),
                     _ => HandoffWrite::None,
                 };
-                if let HandoffWrite::Mark(_) = &handoff
-                    && let Some(refusal) = self.unrestartable_mark(observed).await?
-                {
-                    return Ok(refused(now, refusal));
-                }
                 self.write(copy, (want, None), expect, None, handoff).await
             }
         }
     }
 
-    async fn unrestartable_mark(
+    async fn unrestartable(
         &self,
-        observed: &ployz_core::ContainerObservation,
-    ) -> Result<Option<ployz_core::ContainerRefusal>, Error> {
-        if super::is_running(&observed.runtime)
-            || !matches!(self.scope_now()?, super::Scope::Operator)
-        {
-            return Ok(None);
+        containers: &crate::docker::ContainerRuntime,
+        id: &ContainerId,
+    ) -> Result<bool, Error> {
+        if !matches!(self.scope_now()?, super::Scope::Operator) {
+            return Ok(false);
         }
-        let refusal = self
-            .operator_start_refusal(self.docker()?, &observed.container_id, None)
-            .await?;
-        Ok(refusal.map(|refusal| {
-            refuse(
-                ployz_core::ContainerRefusalReason::RotationMismatch,
-                super::super::admission::refusal_text(&refusal),
-            )
-        }))
+        let runtime = containers.observation().inspect_runtime(id).await?;
+        Ok(!super::is_running(&runtime)
+            && self
+                .operator_start_refusal(containers, id, None)
+                .await?
+                .is_some())
     }
 
     /// Writes In only once the copy is healthy. An unhealthy copy keeps its rotation,
@@ -473,6 +464,9 @@ impl LocalMachine {
                     }
                     let mark = match handoff {
                         HandoffWrite::None => None,
+                        HandoffWrite::Mark(_) if local.unrestartable(containers, &id).await? => {
+                            None
+                        }
                         HandoffWrite::Mark(mark) => Some(mark),
                         HandoffWrite::WhileHandedOff { old, run } => {
                             if containers
