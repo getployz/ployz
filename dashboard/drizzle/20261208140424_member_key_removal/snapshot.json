@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "10",
   "dialect": "postgres",
-  "id": "6ee7e3b2-9eaa-4c3c-903c-a90af51e4f7e",
+  "id": "06de067c-0c53-4752-aa5f-e335af7ac2fa",
   "prevIds": [
     "e4a03f65-16ba-40fb-a02c-4a9cecb9bcf0"
   ],
@@ -281,6 +281,22 @@
       "row": {
         "schema": "public",
         "table": "member_key_removal",
+        "name": "signing",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "member_key_removal",
         "name": "signed_by",
         "type": "uuid",
         "typeSchema": null,
@@ -363,6 +379,22 @@
         "table": "member_key_removal_server",
         "name": "machine_id",
         "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "member_key_removal_server",
+        "name": "signing",
+        "type": "integer",
         "typeSchema": null,
         "notNull": true,
         "dimensions": 0,
@@ -553,7 +585,8 @@
         "columns": [
           "organization_id",
           "user_id",
-          "machine_id"
+          "machine_id",
+          "signing"
         ],
         "nameExplicit": false,
         "entityType": "pks"

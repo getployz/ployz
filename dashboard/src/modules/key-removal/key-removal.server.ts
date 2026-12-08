@@ -45,8 +45,11 @@ const serversOf = (connections: readonly Connection[]) =>
 const ofRemoval = (removal: Pick<Removal, "organizationId" | "userId">) =>
   and(eq(memberKeyRemoval.organizationId, removal.organizationId), eq(memberKeyRemoval.userId, removal.userId));
 
-const answersOf = (removal: Pick<Removal, "organizationId" | "userId">) =>
-  and(eq(memberKeyRemovalServer.organizationId, removal.organizationId), eq(memberKeyRemovalServer.userId, removal.userId));
+const answersOf = (removal: Pick<Removal, "organizationId" | "userId" | "signing">) => and(
+  eq(memberKeyRemovalServer.organizationId, removal.organizationId),
+  eq(memberKeyRemovalServer.userId, removal.userId),
+  eq(memberKeyRemovalServer.signing, removal.signing),
+);
 
 const RemovalBody = Schema.fromJsonString(Schema.Struct({
   cluster: Schema.String,
@@ -114,7 +117,8 @@ export const keyRemovals = Effect.fn("KeyRemoval.list")(function* (organizationI
     yield* drizzle.delete(memberKeyRemoval).where(eq(memberKeyRemoval.organizationId, organizationId));
     return { cluster: null, removals: [] };
   }
-  const answers = yield* drizzle.select().from(memberKeyRemovalServer).where(eq(memberKeyRemovalServer.organizationId, organizationId));
+  const answers = (yield* drizzle.select().from(memberKeyRemovalServer).where(eq(memberKeyRemovalServer.organizationId, organizationId)))
+    .filter((answer) => rows.some((row) => row.userId === answer.userId && row.signing === answer.signing));
   const refused = (row: Removal) => answers.some((answer) => answer.userId === row.userId && answer.refusal !== null);
   const signable = (row: Removal) => row.steps === null || unresolvedOf(row).length > 0 || refused(row);
   const { listed, everyServer } = discover && rows.some(signable) ? yield* listedDevices(organizationId) : { listed: new Map<string, string>(), everyServer: false };
@@ -179,9 +183,9 @@ export const deliverKeyRemovals = Effect.fn("KeyRemoval.deliver")(function* (org
           }
           const answered = refusal === null ? { removedAt: sql`now()`, refusal: null } : { removedAt: null, refusal };
           yield* drizzle.insert(memberKeyRemovalServer)
-            .values({ organizationId: row.organizationId, userId: row.userId, machineId: id, ...answered })
+            .values({ organizationId: row.organizationId, userId: row.userId, machineId: id, signing: row.signing, ...answered })
             .onConflictDoUpdate({
-              target: [memberKeyRemovalServer.organizationId, memberKeyRemovalServer.userId, memberKeyRemovalServer.machineId],
+              target: [memberKeyRemovalServer.organizationId, memberKeyRemovalServer.userId, memberKeyRemovalServer.machineId, memberKeyRemovalServer.signing],
               set: { ...answered, updatedAt: sql`now()` },
             });
         }).pipe(Effect.timeout(SERVER_REACH_TIMEOUT_MS), Effect.ignore), { concurrency: 4, discard: true });
@@ -196,7 +200,7 @@ export const deliverKeyRemovals = Effect.fn("KeyRemoval.deliver")(function* (org
       const { listed, everyServer } = yield* listedDevices(row.organizationId);
       if (!everyServer || unresolved.some((code) => listed.has(code))) return;
     }
-    yield* drizzle.delete(memberKeyRemoval).where(ofRemoval(row));
+    yield* drizzle.delete(memberKeyRemoval).where(and(ofRemoval(row), eq(memberKeyRemoval.signing, row.signing)));
   }), { discard: true });
 });
 
@@ -221,8 +225,9 @@ export const signKeyRemoval = Effect.fn("KeyRemoval.sign")(function* (
   if (!removal.passkeys.every(({ key }) => passkeys.includes(key))) {
     return yield* new KeyRemovalRefused({ message: "That removal leaves some of their keys. Try again." });
   }
-  yield* drizzle.delete(memberKeyRemovalServer).where(answersOf(removal));
-  yield* drizzle.update(memberKeyRemoval).set({ steps, signedBy, signedAt: sql`now()` }).where(ofRemoval(removal));
+  const saved = yield* drizzle.update(memberKeyRemoval).set({ steps, signedBy, signedAt: sql`now()`, signing: removal.signing + 1 })
+    .where(and(ofRemoval(removal), eq(memberKeyRemoval.signing, removal.signing))).returning({ userId: memberKeyRemoval.userId });
+  if (saved.length === 0) return yield* new KeyRemovalRefused({ message: "Someone else just signed this. Try again." });
   yield* deliverKeyRemovals(organizationId);
 });
 

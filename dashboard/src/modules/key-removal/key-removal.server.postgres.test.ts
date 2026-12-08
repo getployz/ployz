@@ -8,7 +8,7 @@ import { expect } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { session, user } from "#/modules/identity/tables";
 import { deliverKeyRemovals, keyRemovals, signKeyRemoval } from "#/modules/key-removal/key-removal.server";
-import { memberKeyRemoval, userDevice } from "#/modules/key-removal/tables";
+import { memberKeyRemoval, memberKeyRemovalServer, userDevice } from "#/modules/key-removal/tables";
 import { organizationMachine } from "#/modules/machines/tables";
 import { removeMembership } from "#/modules/organization/membership.server";
 import { member } from "#/modules/organization/tables";
@@ -127,8 +127,18 @@ it.live("a removed member's passkeys and Devices stay pending until every Server
     expect(yield* withServers(keyRemovals(ORGANIZATION))).toMatchObject({
       removals: [{ userId: linus, signed: true, needsSignature: true, keys: [{ kind: "device", key: LATE }] }],
     });
-    sent.length = 0;
+    answers.set(DOWN, { answer: "refused", machine: DOWN, code: "unavailable", reason: "no route" });
     yield* withServers(signKeyRemoval(ORGANIZATION, ownerId, { userId: linus, steps: [removing({ kind: "device", key: LATE })] }));
+    const [current] = yield* drizzle.select({ signing: memberKeyRemoval.signing }).from(memberKeyRemoval);
+    yield* drizzle.insert(memberKeyRemovalServer).values({
+      organizationId: ORGANIZATION, userId: linus, machineId: DOWN, signing: (current?.signing ?? 0) - 1, removedAt: new Date(),
+    }).onConflictDoNothing();
+    yield* withServers(deliverKeyRemovals());
+    expect(yield* withServers(keyRemovals(ORGANIZATION, { discover: false }))).toMatchObject({ removals: [{ userId: linus, waiting: [DOWN] }] });
+
+    answers.set(DOWN, { answer: "set", machine: DOWN, set: { outcome: "removed", code: deviceCode(LATE) } });
+    sent.length = 0;
+    yield* withServers(deliverKeyRemovals());
     expect(sent.filter(({ machine }) => machine === DOWN)).toHaveLength(3);
     expect(yield* drizzle.select().from(memberKeyRemoval).where(eq(memberKeyRemoval.organizationId, ORGANIZATION))).toEqual([]);
     expect(yield* withServers(keyRemovals(ORGANIZATION))).toEqual({ cluster: null, removals: [] });
