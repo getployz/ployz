@@ -682,7 +682,7 @@ pub(in crate::handlers) fn start_anyway(
             remounted = record_start_anyway(&store, &at.environment, step)?;
             Ok(())
         })?;
-        crate::handlers::key::repoint(matches, &self::remounted(&at, remounted));
+        crate::handlers::key::repoint(matches, &self::remounted(&at, remounted, &body.volumes));
         return started_anyway(
             out,
             &at,
@@ -729,7 +729,7 @@ pub(in crate::handlers) fn start_anyway(
         remounted = record_start_anyway(&store, &at.environment, step)?;
         Ok(())
     })?;
-    crate::handlers::key::repoint(matches, &self::remounted(&at, remounted));
+    crate::handlers::key::repoint(matches, &self::remounted(&at, remounted, &terms.volumes));
     started_anyway(out, &at, (&on, &silent), &point, started.number)
 }
 
@@ -786,9 +786,15 @@ fn record_start_anyway(
 fn remounted(
     at: &Located,
     remounted: Vec<ployz_store::Remounted>,
+    signed: &[ployz_core::authority::ConfirmedVolume],
 ) -> Vec<crate::handlers::key::Replaced> {
     remounted
         .into_iter()
+        .filter(|remounted| {
+            signed.iter().any(|confirmed| {
+                confirmed.name == remounted.to.name && confirmed.origin == remounted.to.origin
+            })
+        })
         .map(|remounted| crate::handlers::key::Replaced {
             service: at.service.clone(),
             from: remounted.from,

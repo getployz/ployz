@@ -587,7 +587,9 @@ pub(super) fn upload_and_ship(
         .then(|| forget::everywhere(matches, forgets))
         .transpose()?;
     let mut shipped = execute(matches, store, &admitted, source.as_deref(), events, out)?;
-    if let Some(device) = &device {
+    if let Some(device) = &device
+        && shipped.view.deployment.status == ployz_store::DeploymentStatus::Applied
+    {
         let moved: Vec<_> = (device.replaced.iter())
             .filter(|replaced| moved_by(&shipped.view, &replaced.service))
             .cloned()
