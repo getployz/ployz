@@ -201,7 +201,8 @@ pub(crate) fn system(
             crate::volume::size::record(tx, &who, resized, trusted).map(|()| Automated::default())
         }
         SystemEvent::VolumeRestored(restored) => {
-            crate::volume::birth::restored(tx, &who, restored).map(|()| Automated::default())
+            crate::volume::birth::take_back_forgotten_birth(tx, &who, restored)
+                .map(|()| Automated::default())
         }
         SystemEvent::TagObserved(observed) => {
             crate::tag_follow::observed(tx, &who, observed, trusted)

@@ -11871,9 +11871,6 @@ fn restored(store: &ConfigStore, who: &Actor, birth: &ployz_core::VolumeBirth) {
         .unwrap();
 }
 
-/// After a Forget a Volume is born new, so a Server with an empty disk creates it at once.
-/// Restoring a copy a Server added back still holds gives the Volume back the birth that
-/// copy carries, so the next approval signs the data it holds.
 #[test]
 fn a_restore_after_a_forget_takes_back_the_birth_its_copy_carries() {
     let (store, who) = shop();
@@ -11900,8 +11897,6 @@ fn a_restore_after_a_forget_takes_back_the_birth_its_copy_carries() {
     assert!(!planned().unborn, "{:?}", planned());
 }
 
-/// A birth from before a Forget names data under the Namespace it was made in, so once the
-/// Environment deploys into another one, restoring a copy that carries it changes nothing.
 #[test]
 fn a_restore_after_a_forget_keeps_the_birth_of_a_renamed_environment() {
     let (store, who) = shop();

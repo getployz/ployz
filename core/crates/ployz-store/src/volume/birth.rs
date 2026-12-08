@@ -261,10 +261,7 @@ pub struct VolumeRestored {
     pub origin: VolumeOrigin,
 }
 
-/// Make the birth `restored`'s Volume had before a Forget its birth again when the copy
-/// carries that birth's origin, so the next approval signs the data the copy holds. Any
-/// other copy changes nothing.
-pub(crate) fn restored(
+pub(crate) fn take_back_forgotten_birth(
     tx: &mut dyn Tx,
     who: &Actor,
     restored: &VolumeRestored,

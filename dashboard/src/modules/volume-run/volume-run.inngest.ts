@@ -506,13 +506,13 @@ async function restoreVolume(steps: RunSteps, phase: PhaseOf<"restore">, epoch: 
   const at = copy?.newest ?? null;
   if (copy === null || at === null) return fail(steps, "03-failed", `${copyName(run.volumeName, from.name)} holds no snapshot to restore`);
   const keep = copy.kind === "root" ? copy.epoch : epoch;
+  const origin = copy.origin ?? null;
+  if (origin !== null) await steps.step.run("03-record", () => steps.runEffect(recordRestoredOrigin(run, steps.runId, origin)));
   try {
     await mustSet(steps, "03-restore", from, expectOf(copy), { kind: "writer", at: at.guid, epoch: keep, start: null }, `${from.name} is still busy with ${run.volumeName}`);
   } catch (error) {
     return stopped(steps, "03-failed", error instanceof Error ? error : new Error(String(error)));
   }
-  const origin = copy.origin ?? null;
-  if (origin !== null) await steps.step.run("03-record", () => steps.runEffect(recordRestoredOrigin(run, steps.runId, origin)));
   const lostAfter = phase.lostAfter;
   const message = lostAfter === null
     ? `${run.volumeName} restored on ${from.name}`
