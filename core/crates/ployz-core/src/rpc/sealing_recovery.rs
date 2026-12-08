@@ -42,13 +42,15 @@ pub struct SealingKeyWrapped {
 pub struct RecoverSealingKeyRequest {
     #[ts(type = "string")]
     pub code: RecoveryCode,
-    /// Absent on a founder that holds the backup it was founded with.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub backup: Option<SealingKeyBackup>,
-    /// Read the copy from this bucket instead.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub bucket: Option<super::BucketAccess>,
+    pub from: CopyFrom,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "from", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CopyFrom {
+    Sent { backup: SealingKeyBackup },
+    Seed,
+    Bucket { bucket: super::BucketAccess },
 }
 
 /// The Sealing Key this Machine now holds, answered by Recover.

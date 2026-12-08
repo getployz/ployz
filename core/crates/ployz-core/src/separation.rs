@@ -111,12 +111,14 @@ pub const BACKUP_MAC_KEY: &[u8] = b"ployz-backup-mac-key-v1";
 pub const BACKUP_CHUNK: &[u8] = b"ployz-backup-chunk/v1\n";
 pub const BACKUP_MANIFEST: &[u8] = b"ployz-backup-manifest/v1\n";
 pub const BACKUP_CATALOG: &[u8] = b"ployz-backup-catalog/v1\n";
+pub const BACKUP_RECORD_KEY: &[u8] = b"ployz-backup-record-key-v1";
+pub const BACKUP_RECORD: &[u8] = b"ployz-backup-record/v1\n";
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const ALL: [(&str, &[u8]); 37] = [
+    const ALL: [(&str, &[u8]); 39] = [
         ("SEALED_VALUE", SEALED_VALUE),
         ("PLATFORM_SEALED", PLATFORM_SEALED),
         ("REGISTRY_LOGIN", REGISTRY_LOGIN),
@@ -154,6 +156,8 @@ mod tests {
         ("BACKUP_CHUNK", BACKUP_CHUNK),
         ("BACKUP_MANIFEST", BACKUP_MANIFEST),
         ("BACKUP_CATALOG", BACKUP_CATALOG),
+        ("BACKUP_RECORD_KEY", BACKUP_RECORD_KEY),
+        ("BACKUP_RECORD", BACKUP_RECORD),
     ];
 
     #[test]

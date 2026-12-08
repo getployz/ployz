@@ -260,10 +260,7 @@ async fn set_bucket(
     let approval = BucketApproval::Signed(Signed::sign(record, signer).map_err(Error::command)?);
     Ok(client
         .call::<op::SetBackupBucket>(
-            SetBackupBucketRequest {
-                approval,
-                key_copy: Some(key_copy),
-            },
+            SetBackupBucketRequest { approval, key_copy },
             Call::keyed().waiting(Wait::standard()),
         )
         .await?)

@@ -4,7 +4,7 @@ use std::io::Read;
 
 use clap::{ArgMatches, Command};
 use ployz_core::{
-    DescribeContractRequest, Hint, KeepKeyCopyRequest, MachineLayout,
+    CopyFrom, DescribeContractRequest, Hint, KeepKeyCopyRequest, MachineLayout,
     RECOVER_SEALING_KEY_CAPABILITY, RecoverSealingKeyRequest, RecoveryCode, RecoveryRefusal,
     RpcErrorCode, SealingKeyBackup, SealingPublicKey, WRAP_SEALING_KEY_CAPABILITY, op,
 };
@@ -181,8 +181,7 @@ fn recover_from_bucket(
         .block_on(client.call::<op::RecoverSealingKey>(
             RecoverSealingKeyRequest {
                 code,
-                backup: None,
-                bucket: Some(bucket),
+                from: CopyFrom::Bucket { bucket },
             },
             Call::keyed().waiting(Wait::standard()),
         ))
@@ -297,13 +296,15 @@ fn rotate_for(
             .call::<op::KeepKeyCopy>(
                 KeepKeyCopyRequest {
                     backup: wrapped.backup.clone(),
+                    generation: u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0),
                 },
                 Call::keyed().waiting(Wait::standard()),
             )
             .await;
         if let Err(error) = kept {
             ui::warn(format!(
-                "The backup bucket still holds the Sealing Key under your old recovery code ({error}). Run ployz recovery rotate again."
+                "Keep your old recovery code too: the backup bucket still holds the Sealing Key under it ({error}). To move the bucket to a new code, run {} again.",
+                Rerun::again(root).line()
             ));
         }
         Ok((wrapped.public_key, code))
@@ -426,12 +427,15 @@ async fn recover_with(
     code: &RecoveryCode,
     backup: Option<SealingKeyBackup>,
 ) -> Result<SealingPublicKey, ConnectError> {
+    let from = match backup {
+        Some(backup) => CopyFrom::Sent { backup },
+        None => CopyFrom::Seed,
+    };
     let recovered = client
         .call::<op::RecoverSealingKey>(
             RecoverSealingKeyRequest {
                 code: code.clone(),
-                backup,
-                bucket: None,
+                from,
             },
             Call::keyed().waiting(Wait::standard()),
         )
@@ -700,8 +704,12 @@ mod tests {
                 if !capabilities.contains(&RECOVER_SEALING_KEY_CAPABILITY) {
                     return Err(tonic::Status::unimplemented(RECOVER_SEALING_KEY_CAPABILITY));
                 }
-                seen.lock().unwrap().push(request.backup.clone());
-                let opens = match (&request.backup, seed) {
+                let backup = match &request.from {
+                    ployz_core::CopyFrom::Sent { backup } => Some(backup.clone()),
+                    ployz_core::CopyFrom::Seed | ployz_core::CopyFrom::Bucket { .. } => None,
+                };
+                seen.lock().unwrap().push(backup.clone());
+                let opens = match (&backup, seed) {
                     (Some(_), _) => CODE,
                     (None, Some(seed)) => seed,
                     (None, None) => return Ok(refused(RecoveryRefusal::NoBackup)),

@@ -1646,7 +1646,7 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             | BackupError::NotWritten
             | BackupError::OtherRecord
             | BackupError::Restore(_)
-            | BackupError::NoRecoveryCode
+            | BackupError::KeyCopyNewer
             | BackupError::NoKeyCopyInBucket
             | BackupError::NotThisCluster,
         ) => Ok(RpcError::caused(RpcErrorCode::Conflict, &error)),

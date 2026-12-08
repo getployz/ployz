@@ -95,8 +95,9 @@ async fn recover(
     local
         .recover_sealing_key(RecoverSealingKeyRequest {
             code: code.clone(),
-            backup,
-            bucket: None,
+            from: backup.map_or(ployz_core::CopyFrom::Seed, |backup| {
+                ployz_core::CopyFrom::Sent { backup }
+            }),
         })
         .await
         .map(|recovered| recovered.public_key)
@@ -521,8 +522,7 @@ async fn the_management_tunnel_never_carries_a_recovery_code() {
     let recover = || {
         op::RecoverSealingKey::into_request(RecoverSealingKeyRequest {
             code: code.clone(),
-            backup: None,
-            bucket: None,
+            from: ployz_core::CopyFrom::Seed,
         })
         .encode()
         .unwrap()
@@ -589,8 +589,7 @@ async fn the_cloud_slot_needs_full_access_to_wrap_or_recover() {
         .recover_sealing_key(operator(
             op::RecoverSealingKey::into_request(RecoverSealingKeyRequest {
                 code,
-                backup: None,
-                bucket: None,
+                from: ployz_core::CopyFrom::Seed,
             })
             .encode()
             .unwrap(),

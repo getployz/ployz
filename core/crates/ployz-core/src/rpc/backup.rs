@@ -9,19 +9,13 @@ use crate::{SealingKeyBackup, SealingPublicKey, VolumeOrigin};
 #[serde(deny_unknown_fields)]
 pub struct SetBackupBucketRequest {
     pub approval: BucketApproval,
-    /// The bucket's copy of the Sealing Key under the Recovery code; the bucket is refused
-    /// without one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub key_copy: Option<KeyCopy>,
+    pub key_copy: KeyCopy,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "from", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KeyCopy {
-    /// Written to the bucket as sent.
     Wrapped { backup: SealingKeyBackup },
-    /// Already in the bucket, as after `ployz recover --bucket`.
     InBucket,
 }
 
@@ -42,17 +36,17 @@ pub struct BucketAccess {
 #[serde(deny_unknown_fields)]
 pub struct KeepKeyCopyRequest {
     pub backup: SealingKeyBackup,
+    #[ts(type = "number")]
+    pub generation: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum KeyCopyKept {
     Written,
-    /// The Cluster has no backup bucket, so there was nothing to rewrite.
     NoBucket,
 }
 
-/// Read the bucket's copy of the Sealing Key, so a new Cluster can be founded awaiting it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct ReadBucketKeyCopyRequest {

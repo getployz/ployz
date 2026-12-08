@@ -369,9 +369,9 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         (ployz_core::WRAP_SEALING_KEY_CAPABILITY, _) => {
             unary::<op::WrapSealingKey>(json!({"code": recovery_code()}))
         }
-        (ployz_core::RECOVER_SEALING_KEY_CAPABILITY, _) => {
-            unary::<op::RecoverSealingKey>(json!({"code": recovery_code(), "backup": null}))
-        }
+        (ployz_core::RECOVER_SEALING_KEY_CAPABILITY, _) => unary::<op::RecoverSealingKey>(
+            json!({"code": recovery_code(), "from": {"from": "seed"}}),
+        ),
         (ployz_core::WRAP_RECOVERY_COPY_CAPABILITY, _) => {
             unary::<op::WrapRecoveryCopy>(json!({"declaration": unanswered_declaration(machine)}))
         }
@@ -690,14 +690,14 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         (ployz_core::SET_PRIVATE_ACCESS_CAPABILITY, branch) => unary::<op::SetPrivateAccess>(
             json!({"enabled": branch == "on", "sealed_auth_key": null}),
         ),
-        (ployz_core::SET_BACKUP_BUCKET_CAPABILITY, _) => {
-            unary::<op::SetBackupBucket>(json!({"approval": stranger_bucket(machine)}))
-        }
+        (ployz_core::SET_BACKUP_BUCKET_CAPABILITY, _) => unary::<op::SetBackupBucket>(
+            json!({"approval": stranger_bucket(machine), "key_copy": {"from": "in_bucket"}}),
+        ),
         (ployz_core::BACKUP_NOW_CAPABILITY, _) => {
             unary::<op::BackupNow>(json!({"volume": "01".repeat(32)}))
         }
         (ployz_core::KEEP_KEY_COPY_CAPABILITY, _) => {
-            unary::<op::KeepKeyCopy>(json!({"backup": "AAAA"}))
+            unary::<op::KeepKeyCopy>(json!({"backup": "AAAA", "generation": 1}))
         }
         (ployz_core::READ_BUCKET_KEY_COPY_CAPABILITY, _) => {
             unary::<op::ReadBucketKeyCopy>(json!({"bucket": attacker_bucket()}))

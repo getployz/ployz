@@ -4,8 +4,7 @@ use ployz_core::{
     BackupBucketSet, BackupNowDone, BackupNowRequest, BucketBackups, BucketKeyCopyRead,
     BucketRecordRead, BucketVolume, DockerVolumeName, KeepKeyCopyRequest, KeyCopy, KeyCopyKept,
     ListBucketBackupsRequest, ListedBackup, PlatformPurpose, ReadBucketKeyCopyRequest,
-    ReadBucketRecordRequest, SealingKeyBackup, SealingPublicKey, SetBackupBucketRequest,
-    VolumeOrigin,
+    ReadBucketRecordRequest, SealingPublicKey, SetBackupBucketRequest, VolumeOrigin,
     authority::{
         AuthorityRefusal, BucketApproval, BucketFacts, BucketRecord, InstalledBucket, RecordDigest,
         bucket,
@@ -96,9 +95,9 @@ pub enum BackupError {
     #[error("The restore from this backup failed: {0}")]
     Restore(String),
     #[error(
-        "A backup bucket needs a copy of the Sealing Key under your Recovery code. Make one first: ployz recovery rotate"
+        "The bucket already holds a newer copy of the Sealing Key, under another recovery code."
     )]
-    NoRecoveryCode,
+    KeyCopyNewer,
     #[error("The bucket holds no copy of this Cluster's Sealing Key under a Recovery code.")]
     NoKeyCopyInBucket,
     #[error(
@@ -222,13 +221,29 @@ fn invalid_data(error: serde_json::Error) -> BackupError {
     BackupError::File(io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
 async fn keep_key_copy_in(
     bucket: &Bucket,
     public_key: SealingPublicKey,
-    copy: Option<&KeyCopy>,
+    copy: &KeyCopy,
 ) -> Result<(), BackupError> {
-    match copy.ok_or(BackupError::NoRecoveryCode)? {
-        KeyCopy::Wrapped { backup } => put_key_copy(bucket, public_key, backup.clone()).await,
+    match copy {
+        KeyCopy::Wrapped { backup } => {
+            let copy = BucketKeyCopy {
+                public_key,
+                backup: backup.clone(),
+                generation: now_millis(),
+            };
+            let bytes = serde_json::to_vec(&copy).map_err(invalid_data)?;
+            Ok(bucket.put(&key_copy_key(), bytes).await?)
+        }
         KeyCopy::InBucket => match read_key_copy(bucket).await? {
             Some(copy) if copy.public_key == public_key => Ok(()),
             _ => Err(BackupError::NoKeyCopyInBucket),
@@ -236,13 +251,28 @@ async fn keep_key_copy_in(
     }
 }
 
-async fn put_key_copy(
-    bucket: &Bucket,
-    public_key: SealingPublicKey,
-    backup: SealingKeyBackup,
-) -> Result<(), BackupError> {
-    let bytes = serde_json::to_vec(&BucketKeyCopy { public_key, backup }).map_err(invalid_data)?;
-    Ok(bucket.put(&key_copy_key(), bytes).await?)
+async fn replace_key_copy(bucket: &Bucket, copy: BucketKeyCopy) -> Result<(), BackupError> {
+    let bytes = serde_json::to_vec(&copy).map_err(invalid_data)?;
+    let Some(held) = bucket.read(&key_copy_key()).await? else {
+        return match bucket.create(&key_copy_key(), bytes).await {
+            Ok(_) => Ok(()),
+            Err(BucketError::Conflict(_)) => Err(BackupError::KeyCopyNewer),
+            Err(error) => Err(error.into()),
+        };
+    };
+    let current: Option<BucketKeyCopy> = serde_json::from_slice(&held.bytes).ok();
+    match current {
+        Some(current) if current.backup == copy.backup => return Ok(()),
+        Some(current) if current.generation >= copy.generation => {
+            return Err(BackupError::KeyCopyNewer);
+        }
+        _ => {}
+    }
+    match bucket.replace(&key_copy_key(), bytes, &held.etag).await {
+        Ok(_) => Ok(()),
+        Err(BucketError::Conflict(_)) => Err(BackupError::KeyCopyNewer),
+        Err(error) => Err(error.into()),
+    }
 }
 
 pub(super) async fn read_key_copy(bucket: &Bucket) -> Result<Option<BucketKeyCopy>, BackupError> {
@@ -259,8 +289,12 @@ async fn stored_record(bucket: &Bucket, key: &SealingKey) -> Result<BucketApprov
         .read(&record_key())
         .await?
         .ok_or(BackupError::NotThisCluster)?;
+    let record = key
+        .backup_keys()
+        .open_record(&got.bytes)
+        .map_err(|_| BackupError::NotThisCluster)?;
     let approval: BucketApproval =
-        serde_json::from_slice(&got.bytes).map_err(|_| BackupError::NotThisCluster)?;
+        serde_json::from_slice(record).map_err(|_| BackupError::NotThisCluster)?;
     let installed =
         bucket::installed(&approval, key.public_key()).map_err(|_| BackupError::NotThisCluster)?;
     open_credentials(&installed.record, key).map_err(|_| BackupError::NotThisCluster)?;
@@ -312,11 +346,11 @@ impl LocalMachine {
         };
         let held = read_held(self.owner.data_dir())?;
         let (_, opened) = take_offer(&approval, &facts, &key, held.as_ref())?;
-        keep_key_copy_in(&opened.bucket, key.public_key(), key_copy.as_ref()).await?;
+        keep_key_copy_in(&opened.bucket, key.public_key(), &key_copy).await?;
         let stored = serde_json::to_vec(&approval).map_err(invalid_data)?;
         opened
             .bucket
-            .put(&record_key(), stored)
+            .put(&record_key(), key.backup_keys().seal_record(&stored))
             .await
             .map_err(BackupError::from)?;
         self.finish_mutation(move |local| async move {
@@ -350,14 +384,22 @@ impl LocalMachine {
 
     pub(crate) async fn keep_key_copy(
         &self,
-        KeepKeyCopyRequest { backup }: KeepKeyCopyRequest,
+        KeepKeyCopyRequest { backup, generation }: KeepKeyCopyRequest,
     ) -> Result<KeyCopyKept, Error> {
         let (opened, key) = match self.raise_held_bucket().await {
             Ok(held) => held,
             Err(Error::Backup(BackupError::NoBucket)) => return Ok(KeyCopyKept::NoBucket),
             Err(error) => return Err(error),
         };
-        put_key_copy(&opened.bucket, key.public_key(), backup).await?;
+        replace_key_copy(
+            &opened.bucket,
+            BucketKeyCopy {
+                public_key: key.public_key(),
+                backup,
+                generation,
+            },
+        )
+        .await?;
         tracing::info!("rewrote the bucket's copy of the Sealing Key");
         Ok(KeyCopyKept::Written)
     }
@@ -370,7 +412,9 @@ impl LocalMachine {
             return Err(BackupError::CloudRouted.into());
         }
         let bucket = Bucket::reach(&bucket).map_err(BackupError::from)?;
-        let BucketKeyCopy { public_key, backup } = read_key_copy(&bucket)
+        let BucketKeyCopy {
+            public_key, backup, ..
+        } = read_key_copy(&bucket)
             .await?
             .ok_or(BackupError::NoKeyCopyInBucket)?;
         Ok(BucketKeyCopyRead { public_key, backup })

@@ -7,10 +7,10 @@
 use std::io;
 
 use ployz_core::{
-    EnrollForRecoveryRequest, Enrolled, RECOVER_WITH_COPY_CAPABILITY, RecoverSealingKeyRequest,
-    RecoverWithCopyRequest, RecoveryCode, SealingKeyBackup, SealingKeyRecovered, SealingKeyWrapped,
-    SealingPublicKey, WRAP_RECOVERY_COPY_CAPABILITY, WrapRecoveryCopyRequest,
-    WrapRecoveryCopyResponse, WrapSealingKeyRequest,
+    CopyFrom, EnrollForRecoveryRequest, Enrolled, RECOVER_WITH_COPY_CAPABILITY,
+    RecoverSealingKeyRequest, RecoverWithCopyRequest, RecoveryCode, SealingKeyBackup,
+    SealingKeyRecovered, SealingKeyWrapped, SealingPublicKey, WRAP_RECOVERY_COPY_CAPABILITY,
+    WrapRecoveryCopyRequest, WrapRecoveryCopyResponse, WrapSealingKeyRequest,
     authority::{
         AuthorityRefusal, Declared, RecoveryFacts, Timestamp, verify_declaration, verify_recover,
     },
@@ -259,29 +259,24 @@ impl LocalMachine {
     /// (a no-op when a key is already published there) and answers it.
     async fn recover_admitted(
         &self,
-        RecoverSealingKeyRequest {
-            code,
-            backup,
-            bucket,
-        }: RecoverSealingKeyRequest,
+        RecoverSealingKeyRequest { code, from }: RecoverSealingKeyRequest,
     ) -> Result<SealingKeyRecovered, super::Error> {
         let expected = self.awaited_key().await?;
-        let backup = match bucket {
-            Some(access) => {
-                let bucket = crate::bucket::Bucket::reach(&access)
+        let backup = match from {
+            CopyFrom::Sent { backup } => backup,
+            CopyFrom::Seed => self
+                .record()
+                .recovery_seed()
+                .and_then(|seed| seed.backup.clone())
+                .ok_or(Error::NoBackup)?,
+            CopyFrom::Bucket { bucket } => {
+                let bucket = crate::bucket::Bucket::reach(&bucket)
                     .map_err(super::backup::BackupError::from)?;
                 super::backup::read_key_copy(&bucket)
                     .await?
                     .ok_or(Error::NoBackup)?
                     .backup
             }
-            None => backup
-                .or_else(|| {
-                    self.record()
-                        .recovery_seed()
-                        .and_then(|seed| seed.backup.clone())
-                })
-                .ok_or(Error::NoBackup)?,
         };
         let key = restore(&backup, &code, expected)?;
         self.keep_recovered(key, expected).await

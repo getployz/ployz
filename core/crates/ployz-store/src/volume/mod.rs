@@ -415,8 +415,6 @@ pub(crate) fn stage_restore(
     })
 }
 
-/// Stage a restore of a backup in the Cluster's bucket into a new Volume, Not in use.
-/// The backup's Volume need not be in this Environment, as after losing every Server.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct RestoreBackup {
@@ -425,14 +423,13 @@ pub struct RestoreBackup {
     #[serde(default)]
     pub environment: EnvironmentRef,
     pub name: VolumeName,
-    /// The Volume the backup was taken of, as the bucket names it.
     #[ts(type = "string")]
     pub origin: ployz_core::VolumeOrigin,
     #[ts(type = "string")]
     pub manifest: ployz_core::backup::ManifestDigest,
-    /// When the backup's snapshot was taken, in Unix seconds.
-    #[ts(type = "number")]
-    pub at: u64,
+    pub at: ployz_core::authority::Timestamp,
+    pub made_at: ployz_core::authority::Timestamp,
+    pub nonce: ployz_core::BirthNonce,
 }
 
 pub(crate) fn stage_backup_restore(
@@ -443,7 +440,13 @@ pub(crate) fn stage_backup_restore(
 ) -> Result<RestoreStaged, RpcError> {
     let summary = scope::lock(tx, who, &restore.environment)?.summary;
     let namespace = crate::deployment::reserve_namespace(tx, who, &summary)?;
-    let restore_birth = birth::mint(&namespace, &restore.name)?;
+    let restore_birth = ployz_core::VolumeBirth {
+        namespace: namespace.clone(),
+        name: restore.name.to_string(),
+        made_at: restore.made_at,
+        nonce: restore.nonce,
+        adopts: None,
+    };
     let from = restore.origin.to_string();
     let created = create_volume(
         tx,
@@ -458,7 +461,7 @@ pub(crate) fn stage_backup_restore(
             storage_locked: true,
             restored_from: Some(RestoredFrom {
                 volume: from.clone(),
-                at: restore.at,
+                at: restore.at.as_millis() / 1000,
                 moved: None,
                 birth: Some(restore_birth.clone()),
                 backup: Some(restore.manifest),

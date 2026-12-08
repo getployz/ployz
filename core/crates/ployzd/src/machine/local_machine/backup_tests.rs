@@ -186,32 +186,24 @@ fn the_held_generation_survives_a_restart_and_refuses_an_older_or_forked_record(
 }
 
 #[tokio::test]
-async fn a_bucket_is_refused_without_a_copy_of_the_sealing_key_under_a_recovery_code() {
+async fn a_bucket_takes_only_a_copy_of_its_own_sealing_key() {
     let bucket = Bucket::in_memory();
     let key = SealingKey::generate();
     assert!(matches!(
-        keep_key_copy_in(&bucket, key.public_key(), None).await,
-        Err(BackupError::NoRecoveryCode)
-    ));
-    assert!(matches!(
-        keep_key_copy_in(&bucket, key.public_key(), Some(&KeyCopy::InBucket)).await,
+        keep_key_copy_in(&bucket, key.public_key(), &KeyCopy::InBucket).await,
         Err(BackupError::NoKeyCopyInBucket)
     ));
     let other = SealingKey::generate();
     let backup =
         super::super::sealing_recovery::back_up(&other, &ployz_core::RecoveryCode::generate());
-    keep_key_copy_in(
-        &bucket,
-        other.public_key(),
-        Some(&KeyCopy::Wrapped { backup }),
-    )
-    .await
-    .unwrap();
+    keep_key_copy_in(&bucket, other.public_key(), &KeyCopy::Wrapped { backup })
+        .await
+        .unwrap();
     assert!(matches!(
-        keep_key_copy_in(&bucket, key.public_key(), Some(&KeyCopy::InBucket)).await,
+        keep_key_copy_in(&bucket, key.public_key(), &KeyCopy::InBucket).await,
         Err(BackupError::NoKeyCopyInBucket)
     ));
-    keep_key_copy_in(&bucket, other.public_key(), Some(&KeyCopy::InBucket))
+    keep_key_copy_in(&bucket, other.public_key(), &KeyCopy::InBucket)
         .await
         .unwrap();
     assert_eq!(
@@ -221,17 +213,48 @@ async fn a_bucket_is_refused_without_a_copy_of_the_sealing_key_under_a_recovery_
 }
 
 #[tokio::test]
-async fn only_a_record_that_opens_with_this_clusters_key_is_adopted_from_the_bucket() {
+async fn a_rotation_that_finishes_late_leaves_the_newer_copy_in_the_bucket() {
+    let bucket = Bucket::in_memory();
+    let key = SealingKey::generate();
+    let copy = |generation| BucketKeyCopy {
+        public_key: key.public_key(),
+        backup: super::super::sealing_recovery::back_up(
+            &key,
+            &ployz_core::RecoveryCode::generate(),
+        ),
+        generation,
+    };
+    let newer = copy(20);
+    replace_key_copy(&bucket, newer.clone()).await.unwrap();
+    assert!(matches!(
+        replace_key_copy(&bucket, copy(10)).await,
+        Err(BackupError::KeyCopyNewer)
+    ));
+    replace_key_copy(&bucket, newer.clone()).await.unwrap();
+    assert_eq!(read_key_copy(&bucket).await.unwrap(), Some(newer));
+    let newest = copy(30);
+    replace_key_copy(&bucket, newest.clone()).await.unwrap();
+    assert_eq!(read_key_copy(&bucket).await.unwrap(), Some(newest));
+}
+
+#[tokio::test]
+async fn only_a_record_this_cluster_stored_is_adopted_from_the_bucket() {
     let bucket = Bucket::in_memory();
     let key = SealingKey::generate();
     assert!(matches!(
         stored_record(&bucket, &key).await,
         Err(BackupError::NotThisCluster)
     ));
+    let theirs = signed(&record(key.public_key(), 3), &Signer::from_seed(&[9; 32]));
+    let unsealed = serde_json::to_vec(&theirs).unwrap();
+    bucket.put(&record_key(), unsealed.clone()).await.unwrap();
+    assert!(matches!(
+        stored_record(&bucket, &key).await,
+        Err(BackupError::NotThisCluster)
+    ));
     let other = SealingKey::generate();
-    let theirs = signed(&record(other.public_key(), 3), &device());
     bucket
-        .put(&record_key(), serde_json::to_vec(&theirs).unwrap())
+        .put(&record_key(), other.backup_keys().seal_record(&unsealed))
         .await
         .unwrap();
     assert!(matches!(
@@ -240,21 +263,18 @@ async fn only_a_record_that_opens_with_this_clusters_key_is_adopted_from_the_buc
     ));
     let mut sealed_elsewhere = record(key.public_key(), 3);
     sealed_elsewhere.credentials = credentials(other.public_key(), PlatformPurpose::BackupBucket);
+    let elsewhere = serde_json::to_vec(&signed(&sealed_elsewhere, &device())).unwrap();
     bucket
-        .put(
-            &record_key(),
-            serde_json::to_vec(&signed(&sealed_elsewhere, &device())).unwrap(),
-        )
+        .put(&record_key(), key.backup_keys().seal_record(&elsewhere))
         .await
         .unwrap();
     assert!(matches!(
         stored_record(&bucket, &key).await,
         Err(BackupError::NotThisCluster)
     ));
-    let ours = signed(&record(key.public_key(), 3), &Signer::from_seed(&[9; 32]));
     bucket
-        .put(&record_key(), serde_json::to_vec(&ours).unwrap())
+        .put(&record_key(), key.backup_keys().seal_record(&unsealed))
         .await
         .unwrap();
-    assert_eq!(stored_record(&bucket, &key).await.unwrap(), ours);
+    assert_eq!(stored_record(&bucket, &key).await.unwrap(), theirs);
 }
