@@ -343,21 +343,24 @@ impl LocalMachine {
             volume,
         };
         let now = SystemTime::now();
-        if let Some(name) = name {
-            let upload = Upload {
-                backups: backups(),
-                plugin: &self.plugin,
-                zfs: Path::new("zfs"),
-                data_dir: self.owner.data_dir(),
-                name,
-                record: opened.held.digest,
-            };
+        let upload = name.map(|name| Upload {
+            backups: backups(),
+            plugin: &self.plugin,
+            zfs: Path::new("zfs"),
+            data_dir: self.owner.data_dir(),
+            name,
+            record: opened.held.digest,
+        });
+        if let Some(upload) = &upload {
             let uploaded = upload.run(&schedule(), now).await?;
             tracing::info!(%volume, ?uploaded, "a Volume's backup ran");
         }
         let backups = backups();
         backups.prune(&schedule(), now).await?;
         backups.sweep().await?;
+        if let Some(upload) = &upload {
+            upload.hold_listed().await?;
+        }
         Ok(())
     }
 }

@@ -90,9 +90,7 @@ impl Upload<'_> {
         if !matches!(uploaded, Ok(Uploaded::PoolFull) | Err(_)) {
             self.forget()?;
         }
-        let uploaded = uploaded?;
-        self.hold_listed().await?;
-        Ok(uploaded)
+        uploaded
     }
 
     async fn reserve(
@@ -235,7 +233,7 @@ impl Upload<'_> {
         }
     }
 
-    async fn hold_listed(&self) -> Result<(), UploadError> {
+    pub(crate) async fn hold_listed(&self) -> Result<(), UploadError> {
         let keep = self
             .backups
             .listed_uploads()
