@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   assignCanvasNodesToGroupSchema,
   createCanvasGroupSchema,
+  findEmptyAffectedCanvasGroups,
   removeCanvasGroupSchema,
   updateCanvasGroupSchema,
   wouldCreateCanvasGroupCycle,
@@ -106,5 +107,30 @@ describe("canvas group boundary schemas", () => {
         { resourceType: "group", resourceId: ENV, x: 30, y: 40 },
       ],
     })).toBe(true);
+  });
+});
+
+describe("findEmptyAffectedCanvasGroups", () => {
+  it("prunes emptied template groups bottom-up when both parent and child lost members, while keeping groups with live members and untouched empty groups", () => {
+    const parents = new Map<string, string | null>([
+      ["outer", null],
+      ["inner", "outer"],
+      ["partial", null],
+      ["manual-empty", null],
+    ]);
+    const liveMembers = [{ groupId: "partial" }];
+    const affected = new Set(["inner", "outer", "partial"]);
+
+    expect(findEmptyAffectedCanvasGroups(parents, liveMembers, affected)).toEqual(["inner", "outer"]);
+  });
+
+  it("preserves a pre-existing empty manual parent group when a child template group installed inside it is discarded", () => {
+    const parents = new Map<string, string | null>([
+      ["manual-parent", null],
+      ["template-child", "manual-parent"],
+    ]);
+    const affected = new Set(["template-child"]);
+
+    expect(findEmptyAffectedCanvasGroups(parents, [], affected)).toEqual(["template-child"]);
   });
 });

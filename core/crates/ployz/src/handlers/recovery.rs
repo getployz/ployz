@@ -82,6 +82,15 @@ fn recover_from(root: &ArgMatches, stdin: impl Read, out: ui::Answer) -> Result<
                 );
             }
             Ok(None) => {}
+            Err(crate::recovery_copy::CopyError::Server(refused))
+                if crate::coded::Coded::code(&refused).as_str() == ployz_core::FORBIDDEN_CODE =>
+            {
+                ui::warn(format!(
+                    "The Server refused the recovery copy. If it doesn't trust this computer yet, as after adding it back with an install code, run {}, then {}. Or enter the recovery code now.",
+                    Rerun::then(root, &["device", "approve", "--this-device"]).line(),
+                    Rerun::again(root).line(),
+                ));
+            }
             Err(error) => ui::warn(format!("{error}. Enter the recovery code instead.")),
         }
     }

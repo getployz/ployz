@@ -1,16 +1,12 @@
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { useLoaderData, useNavigate, useRouter } from "@tanstack/react-router";
-import type { ConfigCommand, EnvironmentRef } from "@ployz/sdk";
-import { createServiceCommand, newServiceName, serviceName, uniqueName, type NewServiceSource } from "#/modules/config-store/store-services";
-import { DATABASE_PASSWORD, databaseCommand, type DatabasePreset } from "#/modules/config-store/database-presets";
-import { madeSecret } from "#/modules/sealing/made-secret";
-import { useSealing } from "#/modules/sealing/use-sealing";
-import { servicesQuery, storeViewOptions, volumesQuery } from "#/modules/config-store/store-view.queries";
+import type { EnvironmentRef } from "@ployz/sdk";
+import { createServiceCommand, newServiceName, type NewServiceSource } from "#/modules/config-store/store-services";
+import { servicesQuery, storeViewOptions } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { toast } from "sonner";
 import { toErrorMessage } from "#/lib/error-message";
 import { usePlaceNewNode } from "../../$projectSlug/$environmentSlug/-components/canvas/useCanvasPositionMutation";
-import { SERVICE_NODE_HEIGHT, SNAP_GRID } from "../../$projectSlug/$environmentSlug/-components/canvas/constants";
 import type { FlowPosition } from "../../$projectSlug/$environmentSlug/-components/canvas/types";
 import { ENVIRONMENT_INDEX_ROUTE_TO, ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO, type EnvironmentRouteParams } from "#/lib/environment-routes";
 
@@ -18,7 +14,7 @@ import { ENVIRONMENT_INDEX_ROUTE_TO, ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE
 export type NewServicePlacement = { store: EnvironmentRef; environmentId: string; position: FlowPosition; groupId?: string | null };
 
 /** A Service created on the canvas: its id at once, and the write that saves it. */
-export type CreatedService = { service: { id: string }; persisted: Promise<unknown> };
+export type CreatedService = { service: { id: string }; persisted: Promise<unknown>; grouped?: boolean };
 
 /** What creating a Service needs: the writer, canvas placement, and the names this tab has seen taken. */
 function useStoreCreate(organizationSlug: string) {
@@ -34,10 +30,6 @@ function useStoreCreate(organizationSlug: string) {
       const listed = cached(servicesQuery(store));
       return listed?.ok ? listed.value.services : [];
     },
-    volumeNames: (store: EnvironmentRef) => {
-      const listed = cached(volumesQuery(store));
-      return listed?.ok ? listed.value.volumes.map((volume) => volume.name) : [];
-    },
   };
 }
 
@@ -52,32 +44,6 @@ export function useCreateStoreService(organizationSlug: string) {
     place({ environmentId: target.environmentId, resourceType: "service", resourceId: id, ...target.position, groupId: target.groupId ?? null });
     const name = newServiceName(source, services(target.store));
     return { service: { id }, persisted: writer.commit(createServiceCommand(id, target.store, name, source)) };
-  };
-}
-
-/**
- * Creates a Database Preset's Service, as `useCreateStoreService` does, with its Volume placed below it: one Batch. Its
- * password is made and sealed in this browser, once, so a resend carries the same value. A failed seal writes nothing.
- */
-export function useCreateStoreDatabase(organizationSlug: string) {
-  const { writer, place, services, volumeNames } = useStoreCreate(organizationSlug);
-  const sealing = useSealing(organizationSlug);
-  return (target: NewServicePlacement, preset: DatabasePreset): CreatedService => {
-    const service = crypto.randomUUID();
-    const volume = crypto.randomUUID();
-    const { x, y } = target.position;
-    const groupId = target.groupId ?? null;
-    place({ environmentId: target.environmentId, resourceType: "service", resourceId: service, x, y, groupId });
-    place({ environmentId: target.environmentId, resourceType: "volume", resourceId: volume, x, y: y + SERVICE_NODE_HEIGHT + SNAP_GRID[1] * 2, groupId });
-    const name = serviceName(preset.id, services(target.store));
-    const ids = { service, volume, environment: target.store, name, volumeName: uniqueName(`${name}-data`, volumeNames(target.store)) };
-    let sealed: Promise<ConfigCommand> | undefined;
-    const seal = async () => {
-      const value = await (await sealing.sealer())({ key: preset.passwordKey, value: await madeSecret(DATABASE_PASSWORD), target: { environment: target.environmentId, service } });
-      return databaseCommand(preset, ids, { ...value, generated: DATABASE_PASSWORD });
-    };
-    const shown = databaseCommand(preset, ids, { sealing: true });
-    return { service: { id: service }, persisted: writer.commit(shown, [], () => sealed ??= seal()) };
   };
 }
 

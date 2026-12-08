@@ -44,6 +44,8 @@ export type {
   RuleSummary,
   RuleTerms,
   ServiceBirth,
+  SessionGrant,
+  SessionTerms,
   Signed,
   SignerKey,
   SkippedHolder,
@@ -96,6 +98,7 @@ import type {
   RuleView,
   SealedIdentity,
   SealedLogin,
+  SessionTerms,
   Signed,
   SourceNeed,
   TrashTerms,
@@ -150,6 +153,15 @@ export function recoverBody(recover: Recover): string;
  * Servers run. Throws an Error for malformed terms.
  */
 export function removalApprovalBody(terms: Omit<RemovalTerms, "operation"> & { operation: string }): string;
+
+/**
+ * The grant a passkey answers to let this browser's key `terms.key` act for fifteen minutes from `terms.issued_at`, in
+ * canonical form, by the ployz-core code the Servers run. Throws an Error for malformed terms.
+ */
+export function sessionGrantBody(terms: SessionTerms): string;
+
+/** The End of the session `grant` started, in canonical form, for the session's own key. Throws an Error for a malformed grant. */
+export function endSessionBody(grant: Signed): string;
 
 /**
  * The removal of the Mirror `terms.slot` of `terms.volume` on `terms.mirror_machine`, as the one step of a bundle a passkey
@@ -252,6 +264,8 @@ export function versionSteps(asked: {
    * `source` drafts, else the live rule `source.rule` keeps. Throws an Error when no live rule builds one.
    */
   selected?: readonly { commit: string; builder_service: string; run_services: readonly string[] }[];
+  /** Who answers the bundle: the passkey, the default, or a session it granted. */
+  signer?: "passkey" | "session";
 }): VersionsDraft | null;
 
 /** A Git Service's source as the Store relays it, and the latest commit of its branch as Cloud last saw it. */

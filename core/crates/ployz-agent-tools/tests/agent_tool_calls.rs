@@ -5115,6 +5115,8 @@ fn missing_targets() -> Vec<(&'static str, Value)> {
         ("metrics", json!({ "service": "web", "deployment": 99 })),
         ("volume_show", json!({ "volume": "nope" })),
         ("volume_show", json!({ "environment": "nope" })),
+        ("template_list", json!({ "category": "nope" })),
+        ("template_show", json!({ "template": "nope" })),
     ]
 }
 
@@ -5998,4 +6000,75 @@ fn an_agent_deploys_a_members_pull_request_as_a_preview_and_a_forks_waits_for_a_
         fork.message,
         "Not deployed: approve ada's commit with your passkey"
     );
+}
+
+#[test]
+fn template_tools_list_show_and_install() {
+    let store = shop();
+    let trusted = Trusted {
+        domains: ployz_store::DomainEvidence {
+            cluster_domain: Some(ployz_store::ClusterDomain {
+                name: ployz_store::Hostname::parse("org.ployz.app").unwrap(),
+                status: ployz_store::ClusterDomainStatus::Ready,
+            }),
+            ..ployz_store::DomainEvidence::default()
+        },
+        ..with_server()
+    };
+
+    let listed = drive_as(
+        &store,
+        (&who(), &trusted),
+        in_org(),
+        "template_list",
+        json!({}),
+        "tpl-list",
+        &mut no_cloud,
+    )
+    .ok();
+    assert_eq!(listed["templates"].as_array().unwrap().len(), 8);
+
+    let shown = drive_as(
+        &store,
+        (&who(), &trusted),
+        in_org(),
+        "template_show",
+        json!({ "template": "n8n" }),
+        "tpl-show",
+        &mut no_cloud,
+    )
+    .ok();
+    assert_eq!(shown["template"]["id"], json!("n8n"));
+
+    let installed = drive_as(
+        &store,
+        (&who(), &trusted),
+        in_org(),
+        "template_install",
+        json!({ "template": "n8n" }),
+        "tpl-install",
+        &mut no_cloud,
+    );
+    assert_eq!(installed.writes, 1);
+    let installed = installed.ok();
+    assert_eq!(installed["staged"], json!(true));
+    assert_eq!(installed["services"]["n8n"], json!("n8n"));
+    assert_eq!(installed["services"]["postgres"], json!("n8n-postgres"));
+    assert_eq!(
+        installed["services"].as_object().map(serde_json::Map::len),
+        Some(2)
+    );
+
+    // Custom hostnames are refused in template_install (pointing to domain_set afterwards).
+    let custom_refused = drive_as(
+        &store,
+        (&who(), &trusted),
+        in_org(),
+        "template_install",
+        json!({ "template": "n8n", "domains": { "n8n": "n8n.example.com" } }),
+        "tpl-custom-domain",
+        &mut no_cloud,
+    )
+    .refused();
+    assert_eq!(custom_refused.code, RpcErrorCode::InvalidArgument);
 }

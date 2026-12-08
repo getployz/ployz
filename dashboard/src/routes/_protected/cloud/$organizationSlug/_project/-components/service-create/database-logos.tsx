@@ -1,4 +1,5 @@
 import type { ComponentType, SVGProps } from "react";
+import { ActivityIcon, BarChart3Icon, BlocksIcon, FileTextIcon, WorkflowIcon } from "lucide-react";
 import type { DatabasePreset } from "#/modules/config-store/database-presets";
 
 // Brand marks from Simple Icons (CC0), in each brand's color.
@@ -24,3 +25,16 @@ export const DATABASE_LOGOS = {
   mongodb: MongoIcon,
   mysql: MysqlIcon,
 } satisfies Record<DatabasePreset["id"], ComponentType<SVGProps<SVGSVGElement>>>;
+
+const TEMPLATE_ICONS = new Map<string, ComponentType<SVGProps<SVGSVGElement>>>([
+  ...Object.entries(DATABASE_LOGOS),
+  ["n8n", WorkflowIcon],
+  ["umami", BarChart3Icon],
+  ["ghost", FileTextIcon],
+  ["grafana", ActivityIcon],
+]);
+
+/** Icon for any catalog template (brand mark for databases, lucide icon for apps). */
+export function templateIcon(icon: string): ComponentType<SVGProps<SVGSVGElement>> {
+  return TEMPLATE_ICONS.get(icon) ?? BlocksIcon;
+}

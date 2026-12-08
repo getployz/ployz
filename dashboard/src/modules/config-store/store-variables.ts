@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import type { Change, EnvironmentRef, EnvironmentView, RowId, SecretValue, ServiceListing, SettingRow } from "@ployz/sdk";
+import type { Change, DomainRow, EnvironmentRef, EnvironmentView, RowId, SecretValue, ServiceListing, SettingRow } from "@ployz/sdk";
 import { getManagedServiceExports } from "#/modules/variables/managed-service-exports";
 import { buildReferenceTargets } from "#/modules/variables/variable-autocomplete";
 import { variableNameFold, type VariableRecord, type VariableWriter } from "#/modules/variables/variables";
@@ -132,22 +132,45 @@ export function storeVariableWriter(
   };
 }
 
+/** Primary public hostname for a Service: first custom domain, else first generated domain with a hostname. */
+export function primaryPublicDomain(serviceName: string, domains: readonly Pick<DomainRow, "service" | "kind" | "hostname">[] = []): string | null {
+  let generated: string | null = null;
+  for (const domain of domains) {
+    if (domain.service !== serviceName) continue;
+    if (domain.kind === "custom") return domain.hostname;
+    if (domain.kind === "generated" && generated === null && domain.hostname) generated = domain.hostname;
+  }
+  return generated;
+}
+
 /** Default built-in reference values; authored variables take precedence. */
-export function storeManagedExports(service: ServiceListing, environment: EnvironmentView["environment"]) {
+export function storeManagedExports(
+  service: ServiceListing,
+  environment: EnvironmentView["environment"],
+  domains: readonly Pick<DomainRow, "service" | "kind" | "hostname">[] = [],
+) {
   return getManagedServiceExports({
-    id: service.id, privateDns: service.private_dns,
-    environmentId: environment.id, environmentSlug: environment.name,
+    id: service.id,
+    privateDns: service.private_dns,
+    environmentId: environment.id,
+    environmentSlug: environment.name,
+    publicDomain: primaryPublicDomain(service.name, domains),
   });
 }
 
 /** What a value's `${{ }}` autocomplete offers: this Service's variables and every other Service's exported ones. */
-export function storeReferenceTargets(view: EnvironmentView, services: readonly ServiceListing[], self: string) {
+export function storeReferenceTargets(
+  view: EnvironmentView,
+  services: readonly ServiceListing[],
+  self: string,
+  domains: readonly Pick<DomainRow, "service" | "kind" | "hostname">[] = [],
+) {
   return buildReferenceTargets({
     services: services.map((service) => ({
       slug: service.name, name: service.name, isSelf: service.id === self,
       variables: serviceVariables(serviceSettingRows(view, service.name), service.id)
         .map((variable) => ({ key: variable.key, exported: variable.exported, isSecret: variable.value.type === "sealed", description: null })),
-      managedExports: storeManagedExports(service, view.environment),
+      managedExports: storeManagedExports(service, view.environment, domains),
     })),
   });
 }

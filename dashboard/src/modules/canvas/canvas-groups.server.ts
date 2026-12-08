@@ -8,6 +8,7 @@ import { Database, isUniqueViolation } from "#/server/database.server";
 import { withMutationResult } from "#/server/mutation-result.server";
 import { Conflict, NotFound, Validation } from "#/server/public-error";
 import {
+  findEmptyAffectedCanvasGroups,
   wouldCreateCanvasGroupCycle,
   type AssignCanvasNodesToGroupInput,
   type CanvasGroupMemberInput,
@@ -461,5 +462,94 @@ export const assignCanvasNodesToGroup = Effect.fn("Canvas.assignNodesToGroup")(f
       yield* assertCanvasGroupsInEnvironment(organization.id, input.environmentId, [input.groupId]);
     }
     return yield* upsertNodeGroupMemberships(organization.id, input.environmentId, input.groupId, input.nodes);
+  }));
+});
+
+export type EnvironmentResourceIds = {
+  readonly services: ReadonlySet<string>;
+  readonly volumes: ReadonlySet<string>;
+  readonly configs: ReadonlySet<string>;
+};
+
+/**
+ * Deletes canvas member positions for the exact resources removed by a Config Store Discard,
+ * and removes any canvas groups that those discarded members left completely empty (preserving
+ * manually created empty groups and concurrent in-flight placements).
+ */
+export const pruneDiscardedCanvasGroups = Effect.fn("Canvas.pruneDiscardedGroups")(function* (
+  organizationId: string,
+  environmentId: string,
+  discarded: EnvironmentResourceIds,
+) {
+  return yield* withMutationResult(Effect.gen(function* () {
+    const database = yield* Database;
+    const parents = yield* lockEnvironmentGroupParents(organizationId, environmentId);
+    const memberRows = yield* database.drizzle
+      .select({
+        id: environmentCanvasNodePosition.id,
+        resourceType: environmentCanvasNodePosition.resourceType,
+        resourceId: environmentCanvasNodePosition.resourceId,
+        groupId: environmentCanvasNodePosition.groupId,
+      })
+      .from(environmentCanvasNodePosition)
+      .where(and(
+        eq(environmentCanvasNodePosition.organizationId, organizationId),
+        eq(environmentCanvasNodePosition.environmentId, environmentId),
+        inArray(environmentCanvasNodePosition.resourceType, ["service", "volume", "config"]),
+      ));
+
+    const isDiscarded = (resourceType: string, resourceId: string) => {
+      if (resourceType === "service") return discarded.services.has(resourceId);
+      if (resourceType === "volume") return discarded.volumes.has(resourceId);
+      if (resourceType === "config") return discarded.configs.has(resourceId);
+      return false;
+    };
+
+    const discardedRows: typeof memberRows = [];
+    const remainingRows: typeof memberRows = [];
+    for (const row of memberRows) {
+      if (isDiscarded(row.resourceType, row.resourceId)) discardedRows.push(row);
+      else remainingRows.push(row);
+    }
+
+    if (discardedRows.length === 0) {
+      const emptyGroupIds: string[] = [];
+      return { removedGroupIds: emptyGroupIds, removedPositionCount: 0 };
+    }
+
+    yield* database.drizzle
+      .delete(environmentCanvasNodePosition)
+      .where(and(
+        eq(environmentCanvasNodePosition.organizationId, organizationId),
+        eq(environmentCanvasNodePosition.environmentId, environmentId),
+        inArray(environmentCanvasNodePosition.id, discardedRows.map((row) => row.id)),
+      ));
+
+    const affectedGroupIds = new Set<string>();
+    for (const row of discardedRows) {
+      if (row.groupId !== null) affectedGroupIds.add(row.groupId);
+    }
+
+    const removedGroupIds = findEmptyAffectedCanvasGroups(parents, remainingRows, affectedGroupIds);
+    if (removedGroupIds.length > 0) {
+      yield* database.drizzle
+        .delete(environmentCanvasNodePosition)
+        .where(and(
+          eq(environmentCanvasNodePosition.organizationId, organizationId),
+          eq(environmentCanvasNodePosition.environmentId, environmentId),
+          eq(environmentCanvasNodePosition.resourceType, "group"),
+          inArray(environmentCanvasNodePosition.resourceId, removedGroupIds),
+        ));
+
+      yield* database.drizzle
+        .delete(environmentCanvasGroup)
+        .where(and(
+          eq(environmentCanvasGroup.organizationId, organizationId),
+          eq(environmentCanvasGroup.environmentId, environmentId),
+          inArray(environmentCanvasGroup.id, removedGroupIds),
+        ));
+    }
+
+    return { removedGroupIds, removedPositionCount: discardedRows.length };
   }));
 });

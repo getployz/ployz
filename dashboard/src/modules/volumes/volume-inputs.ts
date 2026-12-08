@@ -11,6 +11,7 @@ const SignedStep: Schema.Codec<Signed> = Schema.Struct({
   signatures: Schema.mutable(Schema.Array(Schema.Struct({ key: Text, signature: Text }))),
   proposal: Schema.optionalKey(Schema.suspend((): Schema.Codec<Signed> => SignedStep)),
   assertions: Schema.optionalKey(Schema.mutable(Schema.Array(Assertion))),
+  session: Schema.optionalKey(Schema.suspend((): Schema.Codec<Signed> => SignedStep)),
 });
 
 export const SignedJson = Schema.fromJsonString(SignedStep);

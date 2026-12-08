@@ -697,16 +697,16 @@ where
                 None
             }
             Some(Recovery::Seed(_)) => {
+                let awaits = format!(
+                    "This Server waits for your Sealing Key. Give it the key from the computer you signed in on: {}",
+                    crate::recovery_copy::RECOVER_LINE
+                );
                 match crate::recovery_copy::recover(&mut ready, &plan.reach().config()).await {
                     Ok(Some(_)) => ui::note("Recovered your Sealing Key."),
-                    Ok(None) => ui::note(
-                        "This Server needs access to the Sealing Key; ployz recover restores it.",
-                    ),
+                    Ok(None) => ui::note(awaits),
                     Err(error) => {
                         tracing::debug!(%error, "this Device's recovery copy didn't recover the key");
-                        ui::note(
-                            "This Server needs access to the Sealing Key; ployz recover restores it.",
-                        );
+                        ui::note(awaits);
                     }
                 }
                 None

@@ -115,24 +115,59 @@ pub(in crate::handlers) fn pinned(
 /// # Errors
 /// Returns why `PLOYZ_KEY` holds no key, and the agent login's error. A key is never
 /// echoed.
-pub(in crate::handlers) fn key(matches: &ArgMatches) -> Result<Option<DeviceSigning>, Error> {
+pub(in crate::handlers) fn key(matches: &ArgMatches) -> Result<Option<Key>, Error> {
     if crate::agent_login::acting()
         && let Some(login) =
             crate::agent_login::AgentLogin::load(&super::super::config_path(matches)?)?
     {
-        return login.signing().map(Some);
+        return login.signing().map(|signing| Some(Key::Agent(signing)));
     }
     if crate::agent_login::named() {
         return Ok(None);
     }
     match crate::ci_key::from_env() {
         None | Some(crate::ci_key::EnvKey::Sandbox(_)) => Ok(None),
-        Some(crate::ci_key::EnvKey::Key(seed)) => Ok(Some(DeviceSigning::from_seed(&seed))),
+        Some(crate::ci_key::EnvKey::Key(seed)) => {
+            Ok(Some(Key::Ci(DeviceSigning::from_seed(&seed))))
+        }
         Some(crate::ci_key::EnvKey::Legacy) => {
             Err(crate::cloud::login::LoginError::LegacyToken.into())
         }
         Some(crate::ci_key::EnvKey::Malformed) => {
             Err(crate::cloud::login::LoginError::TokenMalformed.into())
+        }
+    }
+}
+
+pub(in crate::handlers) enum Key {
+    Agent(DeviceSigning),
+    Ci(DeviceSigning),
+}
+
+impl Key {
+    fn signing(&self) -> &DeviceSigning {
+        match self {
+            Self::Agent(signing) | Self::Ci(signing) => signing,
+        }
+    }
+
+    pub(super) fn refuse(
+        &self,
+        refused: Refused,
+        matches: &ArgMatches,
+        again: Rerun,
+        environment: Option<&EnvironmentSummary>,
+    ) -> Error {
+        match self {
+            Self::Agent(_)
+                if refused.code(imaged(matches)) == RpcErrorCode::ConfirmationRequired =>
+            {
+                Error::coded(
+                    RpcErrorCode::ConfirmationRequired,
+                    "An agent key can't sign this, so it waits for a person.",
+                )
+            }
+            Self::Agent(_) | Self::Ci(_) => refused.error(matches, again, environment),
         }
     }
 }
@@ -216,9 +251,6 @@ pub(in crate::handlers) fn servers_ready(matches: &ArgMatches) -> Result<(), Err
     super::approve::admit(matches, &behind, PARENT_VERSIONS_CAPABILITY)
 }
 
-/// Sign each Service `edits` names as an edit of the last version a person approved, with
-/// `signing`, changing only its image. `plan`'s other Services sign nothing.
-///
 /// # Errors
 /// Refuses before signing anything, as [`pending`] and [`children`] say, and returns the
 /// Store's error when it can't read the parents.
@@ -227,9 +259,10 @@ pub(in crate::handlers) fn sign(
     store: &Store,
     (environment, plan): (&EnvironmentRef, PlanView),
     edits: &[ImageEdit],
-    signing: &DeviceSigning,
+    key: &Key,
 ) -> Result<DeviceApproval, Error> {
-    let refuse = |refused: Refused| refused.error(matches, store.again(), Some(&plan.environment));
+    let refuse =
+        |refused: Refused| key.refuse(refused, matches, store.again(), Some(&plan.environment));
     pending(&plan.changes, edits).map_err(refuse)?;
     moves(&plan.regions).map_err(refuse)?;
     let named = plan.target.map(|target| {
@@ -268,7 +301,7 @@ pub(in crate::handlers) fn sign(
     let approved = ApprovedChange::of(&shown, &plan.namespace, (&pins, &BTreeMap::new()), &mounts)
         .map_err(Error::command)?;
     super::approve::show(&approved, super::approve::flag(matches, "show-signed"));
-    let versions = posted(children, signing, now)?;
+    let versions = posted(children, key.signing(), now)?;
     // Only a person signs a rule: it stands for every future push.
     Ok(DeviceApproval {
         versions,
@@ -559,7 +592,24 @@ fn first_difference(left: &Value, right: &Value) -> Option<String> {
     }
 }
 
+fn imaged(matches: &ArgMatches) -> bool {
+    typed(matches).is_ok_and(|typed| !typed.is_empty())
+}
+
 impl Refused {
+    fn code(&self, imaged: bool) -> RpcErrorCode {
+        match self {
+            Self::NotShipped(_) => RpcErrorCode::InvalidArgument,
+            Self::Unnamed { .. } | Self::Pending { .. } if imaged => RpcErrorCode::Conflict,
+            Self::Forged(_) | Self::Replaced { .. } => RpcErrorCode::Conflict,
+            Self::Unnamed { .. }
+            | Self::Pending { .. }
+            | Self::NoParent { .. }
+            | Self::Mounts(_)
+            | Self::Differs { .. } => RpcErrorCode::ConfirmationRequired,
+        }
+    }
+
     /// The refusal, with `again`, this deploy's command line, to name what it lacks, in
     /// `environment`, the one it deploys.
     pub(super) fn error(
@@ -568,11 +618,8 @@ impl Refused {
         again: Rerun,
         environment: Option<&EnvironmentSummary>,
     ) -> Error {
-        let imaged = typed(matches).is_ok_and(|typed| !typed.is_empty());
-        let staged = || match imaged {
-            true => RpcErrorCode::Conflict,
-            false => RpcErrorCode::ConfirmationRequired,
-        };
+        let imaged = imaged(matches);
+        let code = self.code(imaged);
         let discard = |path: &str| match environment {
             Some(environment) => super::super::store::next_in(
                 &environment.project,
@@ -589,7 +636,7 @@ impl Refused {
         };
         match self {
             Self::NotShipped(service) => Error::detailed(
-                RpcErrorCode::InvalidArgument,
+                code,
                 format!(
                     "--image names {service}, which this deploy doesn't ship. Name it in the \
                      deploy too. Nothing signed or deployed."
@@ -598,7 +645,7 @@ impl Refused {
             ),
             Self::Unnamed { service, image } => {
                 let error = Error::detailed(
-                    staged(),
+                    code,
                     format!(
                         "{service}'s saved image isn't in its last approved version. Name it with \
                          --image. Nothing signed or deployed."
@@ -625,7 +672,7 @@ impl Refused {
                     None => format!("discard every staged change to {node}"),
                 };
                 Error::detailed(
-                    staged(),
+                    code,
                     format!(
                         "{node} has a staged change{at}. CI and agent keys ship only the \
                          images --image names, so deploy it from a Device or {discarded} first. \
@@ -639,7 +686,7 @@ impl Refused {
                 service,
                 deployed: false,
             } => Error::detailed(
-                RpcErrorCode::ConfirmationRequired,
+                code,
                 format!(
                     "{service} has no version a person approved yet. Deploy it once on a \
                      Device. Nothing signed or deployed."
@@ -651,7 +698,7 @@ impl Refused {
                 service,
                 deployed: true,
             } => Error::detailed(
-                RpcErrorCode::ConfirmationRequired,
+                code,
                 format!(
                     "{service} runs a version no person approved, such as one built from \
                      source. Switch it to an image and deploy it once on a Device. Nothing \
@@ -664,7 +711,7 @@ impl Refused {
                 &["set", &format!("{service}.image=IMAGE")],
             ))),
             Self::Forged(service) => Error::detailed(
-                RpcErrorCode::Conflict,
+                code,
                 format!(
                     "Ployz Cloud's copy of {service}'s last approved version doesn't match its \
                      signature. Nothing signed or deployed."
@@ -672,7 +719,7 @@ impl Refused {
                 json!({ "service": service }),
             ),
             Self::Mounts(service) => Error::detailed(
-                RpcErrorCode::ConfirmationRequired,
+                code,
                 format!(
                     "This deploy changes {service}'s volumes or mounts. Deploy it on a \
                      Device. Nothing signed or deployed."
@@ -681,7 +728,7 @@ impl Refused {
             )
             .hint(on_device(&service)),
             Self::Replaced { service, planned } => Error::detailed(
-                RpcErrorCode::Conflict,
+                code,
                 format!(
                     "Ployz Cloud's plan runs {service} from {planned}, not the image --image \
                      gave it. Nothing signed or deployed."
@@ -689,7 +736,7 @@ impl Refused {
                 json!({ "service": service, "image": planned }),
             ),
             Self::Differs { service, field } => Error::detailed(
-                RpcErrorCode::ConfirmationRequired,
+                code,
                 format!(
                     "{service} changes more than its image, at {field}. Deploy it on a \
                      Device. Nothing signed or deployed."

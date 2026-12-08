@@ -372,6 +372,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: only a person reads it, and an older daemon refuses the unknown call, naming the capability",
     ),
     (
+        "ployz.machine.end-session.v1",
+        "refused legibly: an older daemon refuses the unknown call, naming the capability, and the session still ends at its window",
+    ),
+    (
         "ployz.machine.join.device-approval.v1",
         "falls back: an older daemon never refuses Register with it, so the join proceeds unsigned as before",
     ),

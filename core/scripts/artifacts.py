@@ -58,7 +58,7 @@ KINDS = {
                 tuple(f"{SDK}/{name}" for name in SDK_FILES if name.startswith("generated/")),
                 (f"{SDK}/src", f"{SDK}/index.d.ts", f"{SDK}/index.js", f"{SDK}/wrap.js",
                  f"{SDK}/scripts/native-dts.mjs", f"{SDK}/config.d.ts",
-                 "crates/ployz-store/src/settings", "crates/ployz-store/src/variables.rs", "crates/ployz-store/src/database.rs",
+                 "crates/ployz-store/src/settings", "crates/ployz-store/src/variables.rs", "crates/ployz-store/src/database.rs", "crates/ployz-store/src/template.rs",
                  "crates/ployz-core/src/rpc_catalog.rs", "crates/ployz-core/src/cloud_contract.rs",
                  "crates/ployz-core/src/authority/session.rs", "crates/ployz-core/src/authority/validity.rs"),
                 ("config-wasm",), ("ts_rs", "TS")),
@@ -70,7 +70,10 @@ KINDS = {
 }
 WORKSPACE = ("Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain.toml")
 # Files outside core/ a crate's build script embeds, keyed by crate.
-EMBEDDED = {"ployz-agent-tools": ("../docs/user",)}
+EMBEDDED = {
+    "ployz-agent-tools": ("../docs/user",),
+    "ployz-store": ("../templates/compiled",),
+}
 # A Linux host's Incus VMs share its arch; every Boat sandbox is x86_64.
 MACHINE_ARCH = platform.machine() if platform.system() == "Linux" else "x86_64"
 

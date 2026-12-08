@@ -50,6 +50,7 @@ mod stand_alone;
 mod storage;
 mod tag_follow;
 mod teardown;
+mod template;
 #[cfg(feature = "test-support")]
 pub mod testing;
 pub mod trace;
@@ -149,6 +150,14 @@ pub use teardown::{
     EnvironmentListing, EnvironmentRemoval, EnvironmentsQuery, EnvironmentsView,
     OrganizationRemoved, ProjectsQuery, ProjectsView, RemovedBecause, SetDefaultEnvironment,
     SetEnvironmentAsks,
+};
+pub use template::{
+    MissingTemplateSecret, PlannedTemplateGroup, TemplateCommandHealthcheck, TemplateConfig,
+    TemplateConfigFile, TemplateDomainChoice, TemplateEnvEntry, TemplateGroup, TemplateHealthcheck,
+    TemplateHttpHealthcheck, TemplateInput, TemplateInputKind, TemplateMount, TemplatePlanQuery,
+    TemplatePlanView, TemplatePublic, TemplateSecretKind, TemplateSecretSlot, TemplateService,
+    TemplateSource, TemplateSpec, TemplateVolume, TemplatesQuery, TemplatesView,
+    catalog as template_catalog, find_template, validate_template_spec,
 };
 pub use trusted::{
     Approval, Asks, ObservationFailure, ObservationStage, RunningObservation, SealingRecipient,

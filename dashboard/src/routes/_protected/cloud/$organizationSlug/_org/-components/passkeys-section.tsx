@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient, useQueryErrorResetBoundary, useSuspenseQuery } from "@tanstack/react-query";
 import { CatchBoundary, getRouteApi, type ErrorComponentProps } from "@tanstack/react-router";
-import { KeyRoundIcon, TerminalIcon } from "lucide-react";
+import { KeyRoundIcon, MonitorIcon, TerminalIcon } from "lucide-react";
 import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { RouteErrorAlert } from "#/components/route-error-alert";
@@ -17,6 +17,9 @@ import { AskToBeTrusted } from "#/modules/passkeys/ask-trust";
 import { CopyBlock } from "#/modules/machines/add-server/copy-block";
 import type { SecurityFrom } from "#/modules/passkeys/passkey-trouble";
 import { useAddPasskey } from "#/modules/passkeys/use-add-passkey";
+import { endSession } from "#/modules/passkeys/browser-session";
+import { endBrowserSessionServerFn } from "#/modules/passkeys/passkeys.functions";
+import { useBrowserSession, useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import {
   passkeysQueryOptions,
   type DeviceRow,
@@ -54,7 +57,8 @@ function MemberKeys({ organizationSlug, from }: { organizationSlug: string; from
           : null}
         {failure === null ? null : <AddPasskeyFailed message={failure} />}
         <AfterLiveTrustRead organizationSlug={organizationSlug}>
-          {(view) => <PasskeyList organizationSlug={organizationSlug} view={view} onAdd={() => add.mutate()} adding={add.isPending} />}
+          {(view) => <PasskeyList organizationSlug={organizationSlug} view={view} onAdd={() => add.mutate()} adding={add.isPending}
+            thisBrowser={<ThisBrowserRow organizationSlug={organizationSlug} />} />}
         </AfterLiveTrustRead>
       </SettingsSection>
     </>
@@ -84,7 +88,9 @@ function KeysError({ reset }: ErrorComponentProps) {
   );
 }
 
-export function PasskeyList({ organizationSlug, view, onAdd, adding = false }: { organizationSlug: string; view: PasskeysView; onAdd?: () => void; adding?: boolean }) {
+export function PasskeyList({ organizationSlug, view, onAdd, adding = false, thisBrowser }: {
+  organizationSlug: string; view: PasskeysView; onAdd?: () => void; adding?: boolean; thisBrowser?: ReactNode;
+}) {
   if (view.passkeys.length === 0 && view.devices.length === 0) {
     return (
       <SettingsEmpty title="No passkey yet"
@@ -111,6 +117,7 @@ export function PasskeyList({ organizationSlug, view, onAdd, adding = false }: {
         </SettingsListItem>
       ))}
       <DeviceRows devices={view.devices} />
+      {thisBrowser}
     </SettingsList>
   );
 }
@@ -145,6 +152,28 @@ function AddRecoveryCopy({ organizationSlug, code, trustedOn }: { organizationSl
       {adding ? <Spinner data-icon="inline-start" /> : null}
       Add recovery copy
     </Button>
+  );
+}
+
+function ThisBrowserRow({ organizationSlug }: { organizationSlug: string }) {
+  const session = useBrowserSession(useSessionOwner(organizationSlug));
+  if (session === null) return null;
+  const end = async () => {
+    const signed = await endSession(session);
+    const ended = await endBrowserSessionServerFn({ data: { organizationSlug, end: JSON.stringify(signed) } }).catch(() => null);
+    if (ended?.everywhere !== true) {
+      const until = new Date(session.expiresAt).toLocaleTimeString(undefined, { timeStyle: "short" });
+      toast.message(`Ended in this browser. Some servers didn't answer, so they keep it until ${until}.`);
+    }
+  };
+  return (
+    <SettingsListItem
+      media={<MonitorIcon />}
+      label="This browser"
+      hint={<>Deploys and server removals · Started <RelativeTime date={new Date(session.issuedAt)} /></>}
+      commit="change"
+      actions={<Button variant="outline" size="sm" onClick={() => void end()}>End</Button>}
+    />
   );
 }
 

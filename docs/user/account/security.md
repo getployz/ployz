@@ -1,6 +1,6 @@
 ---
 title: Security
-description: Your passkeys and devices, which servers trust each one, members' passkeys waiting for trust, where you're signed in, and your connected agents.
+description: Your passkeys and devices, which servers trust each one, this browser's 15 minutes after a passkey, members' passkeys waiting for trust, where you're signed in, and your connected agents.
 ---
 
 Security lists what can sign or act as you. Click your avatar at the bottom of the sidebar and
@@ -15,6 +15,9 @@ Security asks each of your servers what it trusts while the page is open.
 
 One list of what your servers accept as you: your passkeys first, then the computers you approved.
 Each row says **Passkey** or **Computer** and shows which servers trust it.
+
+Your servers check that someone was at your passkey, not who: if your passkey allows a plain click or
+touch, that's enough to approve. Recovering the Sealing Key still asks your passkey to verify you.
 
 Each passkey you added is listed by the code `ployz device ls` shows, with which servers trust it:
 
@@ -65,6 +68,18 @@ full code that computer prints. See [Approve a device](../servers/manage-servers
 
 Removing a passkey or a device from your servers takes `ployz device rm <code>` from a trusted
 device or a server's own terminal. Ployz Cloud can't remove one.
+
+### This browser
+
+After you use your passkey to deploy or to remove or forget a server, that browser does both
+without asking again for 15 minutes. Your servers stop taking it after 15 minutes by their own
+clock. Everything else still asks every time: adding servers, devices and passkeys, automatic
+deploy rules, Private Access, recovery, and volume actions.
+
+While it lasts, the list shows **This browser**. Choose **End** to end it early. Signing out ends it
+too. Either way the browser deletes its key in every tab, and the next deploy asks for your passkey.
+A server that doesn't answer the End keeps it until the 15 minutes are up.
+A browser that can't keep a key asks every time.
 
 ## Sessions
 

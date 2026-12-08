@@ -150,10 +150,16 @@ describe("Preview values", () => {
     { id: "s1", row: "s1:node" as RowId, name: "redis", private_dns: "redis", source: "image", change: null, applied: true, rollout: null, template: null },
     { id: "s2", row: "s2:node" as RowId, name: "api", private_dns: "api", source: "image", change: null, applied: true, rollout: null, template: null },
   ] satisfies ServiceListing[];
-  const values = configReferenceValues(view, services);
+  const domains = [
+    { service: "api", kind: "generated" as const, hostname: "api.ada.ployz.test" },
+    { service: "api", kind: "custom" as const, hostname: "api.acme.com" },
+  ];
+  const values = configReferenceValues(view, services, domains);
 
-  it("resolves a Service's private address and its own PORT over the default", () => {
+  it("resolves a Service's private address, primary public domain, and its own PORT over the default", () => {
     expect(values.get("redis.PLOYZ_PRIVATE_DOMAIN")).toEqual({ secret: false, value: "redis.internal" });
+    expect(values.get("redis.PLOYZ_PUBLIC_DOMAIN")).toBeUndefined();
+    expect(values.get("api.PLOYZ_PUBLIC_DOMAIN")).toEqual({ secret: false, value: "api.acme.com" });
     expect(values.get("redis.PORT")).toEqual({ secret: false, value: "6379" });
     expect(values.get("api.PORT")).toEqual({ secret: false, value: "8080" });
   });

@@ -26,8 +26,6 @@ pub fn password_generator() -> Generator {
         .expect("DATABASE_PASSWORD is a secret() call")
 }
 
-const HOST: &str = "${{ PLOYZ_PRIVATE_DOMAIN }}";
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum DatabaseTemplate {
@@ -78,120 +76,44 @@ impl DatabaseTemplate {
 
     #[must_use]
     pub fn preset(self) -> DatabasePreset {
-        let env = |pairs: &[(&str, &str)]| {
-            pairs
-                .iter()
-                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
-                .collect()
+        let spec = crate::template::find_template(self.as_str())
+            .expect("every DatabaseTemplate exists in the embedded template catalog");
+        let service = spec
+            .services
+            .first()
+            .expect("database template declares one service");
+        let crate::template::TemplateSource::Image { image } = &service.source;
+        let data_path = spec
+            .volumes
+            .first()
+            .and_then(|volume| volume.mounts.first())
+            .map(|mount| mount.path.clone())
+            .expect("database template declares a data volume mount");
+        let healthcheck = match &service.healthcheck {
+            Some(crate::template::TemplateHealthcheck::Command(cmd)) => cmd.command.clone(),
+            _ => panic!("database template declares a command healthcheck"),
         };
-        let (label, image, data_path, start_command, healthcheck, password, env) = match self {
-            Self::Postgres => (
-                "PostgreSQL",
-                "ghcr.io/railwayapp-templates/postgres-ssl:18",
-                "/var/lib/postgresql/data",
-                None,
-                "pg_isready -h 127.0.0.1 -p 5432",
-                "POSTGRES_PASSWORD",
-                env(&[
-                    ("POSTGRES_USER", "postgres"),
-                    ("POSTGRES_PASSWORD", DATABASE_PASSWORD),
-                    ("POSTGRES_DB", "ployz"),
-                    ("PGDATA", "/var/lib/postgresql/data/pgdata"),
-                    ("SSL_CERT_DAYS", "820"),
-                    ("PGUSER", "${{ POSTGRES_USER }}"),
-                    ("PGPASSWORD", "${{ POSTGRES_PASSWORD }}"),
-                    ("PGDATABASE", "${{ POSTGRES_DB }}"),
-                    ("PGHOST", HOST),
-                    ("PGPORT", "5432"),
-                    (
-                        "DATABASE_URL",
-                        &format!(
-                            "postgresql://${{{{ PGUSER }}}}:${{{{ POSTGRES_PASSWORD }}}}@{HOST}:5432/${{{{ PGDATABASE }}}}"
-                        ),
-                    ),
-                ]),
-            ),
-            Self::Redis => (
-                "Redis",
-                "redis:8.2",
-                "/data",
-                Some(
-                    "sh -c 'exec docker-entrypoint.sh redis-server --requirepass \"$REDIS_PASSWORD\" --save 60 1 --dir /data'",
-                ),
-                "redis-cli -h 127.0.0.1 -a \"$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG",
-                "REDIS_PASSWORD",
-                env(&[
-                    ("REDIS_PASSWORD", DATABASE_PASSWORD),
-                    ("REDISUSER", "default"),
-                    ("REDISPASSWORD", "${{ REDIS_PASSWORD }}"),
-                    ("REDISHOST", HOST),
-                    ("REDISPORT", "6379"),
-                    (
-                        "REDIS_URL",
-                        "redis://${{ REDISUSER }}:${{ REDIS_PASSWORD }}@${{ REDISHOST }}:${{ REDISPORT }}",
-                    ),
-                ]),
-            ),
-            Self::Mongodb => (
-                "MongoDB",
-                "mongo:8.0",
-                "/data/db",
-                Some(
-                    "docker-entrypoint.sh mongod --ipv6 --bind_ip ::,0.0.0.0 --setParameter diagnosticDataCollectionEnabled=false",
-                ),
-                "mongosh --quiet --host 127.0.0.1 --eval \"db.adminCommand('ping').ok\" | grep -q 1",
-                "MONGO_INITDB_ROOT_PASSWORD",
-                env(&[
-                    ("MONGO_INITDB_ROOT_USERNAME", "mongo"),
-                    ("MONGO_INITDB_ROOT_PASSWORD", DATABASE_PASSWORD),
-                    ("MONGOUSER", "${{ MONGO_INITDB_ROOT_USERNAME }}"),
-                    ("MONGOPASSWORD", "${{ MONGO_INITDB_ROOT_PASSWORD }}"),
-                    ("MONGOHOST", HOST),
-                    ("MONGOPORT", "27017"),
-                    (
-                        "MONGO_URL",
-                        &format!(
-                            "mongodb://${{{{ MONGO_INITDB_ROOT_USERNAME }}}}:${{{{ MONGO_INITDB_ROOT_PASSWORD }}}}@{HOST}:27017"
-                        ),
-                    ),
-                ]),
-            ),
-            Self::Mysql => (
-                "MySQL",
-                "mysql:9.4",
-                "/var/lib/mysql",
-                Some(
-                    "docker-entrypoint.sh mysqld --innodb-use-native-aio=0 --disable-log-bin --performance_schema=0",
-                ),
-                "mysqladmin ping -h 127.0.0.1 -uroot -p\"$MYSQL_ROOT_PASSWORD\" --silent",
-                "MYSQL_ROOT_PASSWORD",
-                env(&[
-                    ("MYSQL_ROOT_PASSWORD", DATABASE_PASSWORD),
-                    ("MYSQL_DATABASE", "ployz"),
-                    ("MYSQLUSER", "root"),
-                    ("MYSQLPASSWORD", "${{ MYSQL_ROOT_PASSWORD }}"),
-                    ("MYSQLDATABASE", "${{ MYSQL_DATABASE }}"),
-                    ("MYSQLHOST", HOST),
-                    ("MYSQLPORT", "3306"),
-                    (
-                        "MYSQL_URL",
-                        &format!(
-                            "mysql://${{{{ MYSQLUSER }}}}:${{{{ MYSQL_ROOT_PASSWORD }}}}@{HOST}:3306/${{{{ MYSQL_DATABASE }}}}"
-                        ),
-                    ),
-                ]),
-            ),
-        };
+        let env: BTreeMap<String, String> = service
+            .env
+            .iter()
+            .map(|(key, entry)| (key.clone(), entry.value.clone()))
+            .collect();
+        let password_key = service
+            .env
+            .iter()
+            .find(|(_, entry)| entry.value == DATABASE_PASSWORD)
+            .map(|(key, _)| key.clone())
+            .expect("database template declares a generated password");
         DatabasePreset {
             id: self,
-            label: label.to_owned(),
-            version: NonZeroU32::MIN,
-            image: image.to_owned(),
-            data_path: data_path.to_owned(),
-            start_command: start_command.map(str::to_owned),
-            healthcheck: healthcheck.to_owned(),
+            label: spec.name.clone(),
+            version: spec.version.unwrap_or(NonZeroU32::MIN),
+            image: image.clone(),
+            data_path,
+            start_command: service.start_command.clone(),
+            healthcheck,
             env,
-            password_key: password.to_owned(),
+            password_key,
         }
     }
 }

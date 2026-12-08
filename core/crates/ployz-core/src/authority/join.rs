@@ -126,6 +126,9 @@ pub struct JoinApproval {
 
 impl Statement for JoinApproval {
     const PURPOSE: Purpose = Purpose::Join;
+    fn signed_at(&self) -> Option<Timestamp> {
+        Some(self.issued_at)
+    }
 }
 
 impl StepBody for JoinApproval {
@@ -411,7 +414,8 @@ fn approves_signer(body: &JoinApproval, by: &Approver) -> bool {
         (SignerKey::Passkey(_), Approver::Passkey(code)) => {
             body.passkeys.iter().any(|passkey| passkey.code() == *code)
         }
-        (SignerKey::Passkey(_), Approver::Signing(_)) => false,
+        (SignerKey::Passkey(_), Approver::Signing(_) | Approver::Session(_))
+        | (SignerKey::Session(_), _) => false,
     }
 }
 

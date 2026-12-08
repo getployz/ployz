@@ -26,6 +26,7 @@ pub use crate::service::query::{
     ServiceView, ServicesQuery, ServicesView, SourceKind,
 };
 pub use crate::settings::query::{EnvironmentQuery, EnvironmentView, SettingRow};
+pub use crate::template::{TemplatePlanQuery, TemplatePlanView, TemplatesQuery, TemplatesView};
 pub use crate::volume::query::{
     RemovalsQuery, RemovalsView, RestoreListing, RestoreState, VolumeListing, VolumeQuery,
     VolumeView, VolumesQuery, VolumesView,
@@ -256,4 +257,12 @@ queries! {
     /// Each Git Service's Running and Latest.
     Sources(crate::SourcesQuery) -> crate::SourcesView
         => crate::build::states(tx, who, q);
+    /// Embedded application templates in the catalog.
+    Templates(TemplatesQuery) -> TemplatesView => {
+        let _ = (tx, who);
+        crate::template::list()
+    };
+    /// Plan an application template into an atomic Batch, sealing slots, and groups.
+    TemplatePlan(TemplatePlanQuery) -> TemplatePlanView
+        => crate::template::plan_query(tx, who, q);
 }
