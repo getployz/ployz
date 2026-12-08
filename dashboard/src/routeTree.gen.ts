@@ -20,6 +20,7 @@ import { Route as McpRouteImport } from './routes/mcp'
 import { Route as DotwellKnownMcpRegistryAuthRouteImport } from './routes/[.]well-known/mcp-registry-auth'
 import { Route as ProtectedCloudRouteRouteImport } from './routes/_protected/cloud/route'
 import { Route as ProtectedDashboardRouteImport } from './routes/_protected/dashboard'
+import { Route as ProtectedNewRouteImport } from './routes/_protected/new'
 import { Route as PublicAuthRouteImport } from './routes/_public/auth'
 import { Route as ApiSplatRouteImport } from './routes/api/$'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
@@ -171,6 +172,11 @@ const ProtectedCloudRouteRoute = ProtectedCloudRouteRouteImport.update({
 const ProtectedDashboardRoute = ProtectedDashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
+  getParentRoute: () => ProtectedRouteRoute,
+} as any)
+const ProtectedNewRoute = ProtectedNewRouteImport.update({
+  id: '/new',
+  path: '/new',
   getParentRoute: () => ProtectedRouteRoute,
 } as any)
 const PublicAuthRoute = PublicAuthRouteImport.update({
@@ -794,6 +800,7 @@ export interface FileRoutesByFullPath {
   '/cloud': typeof ProtectedCloudRouteRouteWithChildren
   '/.well-known/mcp-registry-auth': typeof DotwellKnownMcpRegistryAuthRoute
   '/dashboard': typeof ProtectedDashboardRoute
+  '/new': typeof ProtectedNewRoute
   '/auth': typeof PublicAuthRoute
   '/api/$': typeof ApiSplatRoute
   '/api/health': typeof ApiHealthRoute
@@ -899,6 +906,7 @@ export interface FileRoutesByTo {
   '/mcp': typeof McpRoute
   '/.well-known/mcp-registry-auth': typeof DotwellKnownMcpRegistryAuthRoute
   '/dashboard': typeof ProtectedDashboardRoute
+  '/new': typeof ProtectedNewRoute
   '/auth': typeof PublicAuthRoute
   '/api/$': typeof ApiSplatRoute
   '/api/health': typeof ApiHealthRoute
@@ -1003,6 +1011,7 @@ export interface FileRoutesById {
   '/_protected/cloud': typeof ProtectedCloudRouteRouteWithChildren
   '/.well-known/mcp-registry-auth': typeof DotwellKnownMcpRegistryAuthRoute
   '/_protected/dashboard': typeof ProtectedDashboardRoute
+  '/_protected/new': typeof ProtectedNewRoute
   '/_public/auth': typeof PublicAuthRoute
   '/api/$': typeof ApiSplatRoute
   '/api/health': typeof ApiHealthRoute
@@ -1114,6 +1123,7 @@ export interface FileRouteTypes {
     | '/cloud'
     | '/.well-known/mcp-registry-auth'
     | '/dashboard'
+    | '/new'
     | '/auth'
     | '/api/$'
     | '/api/health'
@@ -1219,6 +1229,7 @@ export interface FileRouteTypes {
     | '/mcp'
     | '/.well-known/mcp-registry-auth'
     | '/dashboard'
+    | '/new'
     | '/auth'
     | '/api/$'
     | '/api/health'
@@ -1322,6 +1333,7 @@ export interface FileRouteTypes {
     | '/_protected/cloud'
     | '/.well-known/mcp-registry-auth'
     | '/_protected/dashboard'
+    | '/_protected/new'
     | '/_public/auth'
     | '/api/$'
     | '/api/health'
@@ -1562,6 +1574,13 @@ declare module '@tanstack/react-router' {
       path: '/dashboard'
       fullPath: '/dashboard'
       preLoaderRoute: typeof ProtectedDashboardRouteImport
+      parentRoute: typeof ProtectedRouteRoute
+    }
+    '/_protected/new': {
+      id: '/_protected/new'
+      path: '/new'
+      fullPath: '/new'
+      preLoaderRoute: typeof ProtectedNewRouteImport
       parentRoute: typeof ProtectedRouteRoute
     }
     '/_public/auth': {
@@ -2496,11 +2515,13 @@ const ProtectedCloudRouteRouteWithChildren =
 interface ProtectedRouteRouteChildren {
   ProtectedCloudRouteRoute: typeof ProtectedCloudRouteRouteWithChildren
   ProtectedDashboardRoute: typeof ProtectedDashboardRoute
+  ProtectedNewRoute: typeof ProtectedNewRoute
 }
 
 const ProtectedRouteRouteChildren: ProtectedRouteRouteChildren = {
   ProtectedCloudRouteRoute: ProtectedCloudRouteRouteWithChildren,
   ProtectedDashboardRoute: ProtectedDashboardRoute,
+  ProtectedNewRoute: ProtectedNewRoute,
 }
 
 const ProtectedRouteRouteWithChildren = ProtectedRouteRoute._addFileChildren(
