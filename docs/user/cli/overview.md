@@ -15,18 +15,12 @@ curl -fsSL https://ployz.sh | sh
 It runs on Linux and macOS. On Windows, install it inside WSL. To upgrade, run the same command
 again.
 
-The line installs the stable release, now 0.4, to `/usr/local/bin`. For the beta channel, end it with
+The line installs the stable release to `/usr/local/bin`. For the beta channel, end it with
 `sh -s -- beta`. For one version, name it after `sh -s --` instead. To install somewhere else, set
 `INSTALL_BIN_DIR` to a directory that exists:
 
 ```sh
 curl -fsSL https://ployz.sh | INSTALL_BIN_DIR="$HOME/.local/bin" sh
-```
-
-Still on 0.3 with hosted Ployz Cloud? Keep the 0.3 CLI until hosted Cloud moves to 0.4:
-
-```sh
-curl -fsSL https://ployz.sh | sh -s -- 0.3.19
 ```
 
 The install script checks that the release is signed by Ployz before it installs anything. It needs

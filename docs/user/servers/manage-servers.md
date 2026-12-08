@@ -854,10 +854,11 @@ can break, then `1.x`. When a new line like 0.5 or 1.0 is published, the top of 
 links **Ployz 0.5 is out** to its release notes. Nothing installs the new line for you: your servers
 stay on their line and keep getting its upgrades.
 
-Servers on 0.3, or on 0.4.0-beta.6 or older, look for upgrades on the 0.3 line, so they never find
-0.4.0. Upgrade each one once by exact version, such as
-`ployz server upgrade 0.4.0 web-1 --connect ssh://root@203.0.113.10`. From then on they follow
-the 0.4 line.
+Servers on 0.3, or on 0.4.0-beta.6 or older, look for upgrades on the 0.3 line, and that line now
+leads to 0.4: `ployz server upgrade stable web-1` takes a 0.3.19 Server to 0.4.0, and from then on
+it follows the 0.4 line. Run it with a 0.4 CLI. A 0.3.19 CLI upgrades the Server but leaves its
+Ingress doors closed, so your apps stop answering on ports 80 and 443. To open them again, run
+`ployz ingress use public --connect ssh://root@203.0.113.10` with a 0.4 CLI.
 
 ### Upgrade from the CLI
 
