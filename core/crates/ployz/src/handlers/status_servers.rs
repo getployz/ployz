@@ -210,6 +210,27 @@ enum Copies {
 
 type SuccessorByGiver = BTreeMap<(MachineId, QualifiedService), MachineId>;
 
+/// The Volume a Start anyway names for a copy that handed its data on: the mounted Volume a
+/// move made from it, by the Docker name of the Volume it left.
+pub(super) fn start_anyway_volumes(
+    namespace: &Namespace,
+    listings: &[ployz_store::VolumeListing],
+) -> BTreeMap<DockerVolumeName, VolumeName> {
+    listings
+        .iter()
+        .filter_map(|moved| {
+            let restore =
+                (moved.restore.as_ref()).filter(|r| r.moved && !moved.mounts.is_empty())?;
+            let from = restore.from.as_ref()?;
+            let left = listings
+                .iter()
+                .find(|listing| &listing.volume.name == from)?;
+            let docker = ployz_store::docker_volume(namespace, left.volume.id.as_str()).ok()?;
+            Some((docker, moved.volume.name.clone()))
+        })
+        .collect()
+}
+
 async fn observe(
     client: &crate::connect::Client,
     machines: Vec<MachineObservation>,
@@ -1136,11 +1157,10 @@ impl Check {
         });
         let (hint, message) = match silent_successor {
             Some((from, to, volume)) => {
-                let from = self.name(&from);
+                let (from, to) = (self.name(&from), self.name(&to));
                 let hint = next(&["volume", "start-anyway", volume.as_str(), "--on", &from]);
                 let message = format!(
-                    "It was handed to {}, which isn't answering, so it runs nowhere. Run `{}` to start it on {from} again.",
-                    self.name(&to),
+                    "It was handed to {to}, which isn't answering, so Ployz can't tell if it runs there. Deploy again once {to} answers, or run `{}` to start it on {from} now.",
                     crate::ui::pasteable(&hint)
                 );
                 (hint, message)

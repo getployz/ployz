@@ -786,7 +786,7 @@ fn a_copy_handed_to_a_server_that_went_away_names_start_anyway() {
     assert_eq!(
         silent.get("message"),
         Some(&json!(
-            "It was handed to machine-3, which isn't answering, so it runs nowhere. Run `ployz volume start-anyway fdata-7 --on machine-1` to start it on machine-1 again."
+            "It was handed to machine-3, which isn't answering, so Ployz can't tell if it runs there. Deploy again once machine-3 answers, or run `ployz volume start-anyway fdata-7 --on machine-1` to start it on machine-1 now."
         )),
     );
 
@@ -2912,5 +2912,57 @@ fn a_copy_that_cannot_start_because_its_storage_pool_is_missing_says_so() {
             .attention
             .iter()
             .all(|attention| attention.command().is_none())
+    );
+}
+
+#[test]
+fn start_anyway_names_the_mounted_volume_the_last_move_made() {
+    let namespace = Namespace::parse("app").unwrap();
+    let listing = |name: &str, mounts: &[&str], from: Option<&str>| ployz_store::VolumeListing {
+        volume: ployz_store::VolumeSummary {
+            id: ployz_store::VolumeId::parse(uuid::Uuid::new_v4().to_string()).unwrap(),
+            name: VolumeName::parse(name).unwrap(),
+            storage: ployz_core::config::VolumeKind::provisioned_default(),
+            shared_writes: false,
+        },
+        mounts: mounts
+            .iter()
+            .map(|service| ployz_store::Mount {
+                service: ServiceName::parse(*service).unwrap(),
+                path: "/data".to_owned(),
+            })
+            .collect(),
+        deployed: true,
+        storage_locked: true,
+        born: false,
+        recorded_storage: None,
+        change: None,
+        restore: from.map(|from| ployz_store::RestoreListing {
+            from: Some(VolumeName::parse(from).unwrap()),
+            at: 1,
+            moved: true,
+            state: ployz_store::RestoreState::Ready,
+            source: None,
+            source_birth: None,
+            into: None,
+            birth: None,
+        }),
+    };
+    let listings = [
+        listing("data", &[], None),
+        listing("data-2", &[], Some("data")),
+        listing("data-3", &["web"], Some("data-2")),
+    ];
+    let docker = |name: &str| {
+        let listed = listings
+            .iter()
+            .find(|l| l.volume.name.as_str() == name)
+            .unwrap();
+        ployz_store::docker_volume(&namespace, listed.volume.id.as_str()).unwrap()
+    };
+
+    assert_eq!(
+        start_anyway_volumes(&namespace, &listings),
+        BTreeMap::from([(docker("data-2"), VolumeName::parse("data-3").unwrap())]),
     );
 }
