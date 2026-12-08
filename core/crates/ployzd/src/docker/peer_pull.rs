@@ -874,7 +874,7 @@ async fn pull(
     from: &str,
     mut sent: Option<Sent>,
 ) -> Result<(), Failed> {
-    let mut downloads = crate::docker_image::Downloads::begin();
+    let mut downloads = crate::docker_image::Downloads::proxied();
     let output = docker
         .output_lines(&["pull", "--platform", platform, from], |line| {
             if let Some((id, status)) = line.split_once(": ") {
@@ -1028,9 +1028,7 @@ impl ImageProxy {
                     accepted = listener.accept() => {
                         let Ok((inbound, _)) = accepted else { break };
                         connections.spawn(crate::progress::carried(async move {
-                            if let Ok(outbound) = TcpStream::connect(source).await {
-                                let _ = relay(inbound, outbound).await;
-                            }
+                            let _ = relay(inbound, source).await;
                         }));
                     }
                     _ = connections.join_next(), if !connections.is_empty() => {}
@@ -1041,24 +1039,49 @@ impl ImageProxy {
     }
 }
 
-async fn relay(inbound: TcpStream, outbound: TcpStream) -> std::io::Result<()> {
+/// How long a relayed connection may carry no byte either way before it closes. A source
+/// that stops answering then fails Docker's fetch instead of holding the pull open.
+const RELAY_IDLE: Duration = Duration::from_secs(30);
+
+async fn relay(inbound: TcpStream, source: SocketAddr) -> std::io::Result<()> {
+    let outbound = tokio::time::timeout(RELAY_IDLE, TcpStream::connect(source))
+        .await
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))??;
     let (mut inbound_read, mut inbound_write) = inbound.into_split();
     let (mut outbound_read, mut outbound_write) = outbound.into_split();
+    let (heard, mut quiet) = watch::channel(());
     let asked = async {
-        tokio::io::copy(&mut inbound_read, &mut outbound_write).await?;
+        let mut buffer = Vec::with_capacity(64 * 1024);
+        while inbound_read.read_buf(&mut buffer).await? > 0 {
+            heard.send_replace(());
+            outbound_write.write_all(&buffer).await?;
+            buffer.clear();
+        }
         outbound_write.shutdown().await
     };
     let served = async {
         let mut buffer = Vec::with_capacity(64 * 1024);
         while outbound_read.read_buf(&mut buffer).await? > 0 {
+            heard.send_replace(());
             crate::progress::moved();
             inbound_write.write_all(&buffer).await?;
+            heard.send_replace(());
             buffer.clear();
         }
         inbound_write.shutdown().await
     };
-    tokio::try_join!(asked, served).map(|_| ())
+    let idle = async {
+        while let Ok(changed) = tokio::time::timeout(RELAY_IDLE, quiet.changed()).await {
+            changed.map_err(|_| std::io::Error::from(std::io::ErrorKind::BrokenPipe))?;
+        }
+        Err::<(), _>(std::io::Error::from(std::io::ErrorKind::TimedOut))
+    };
+    tokio::select! {
+        relayed = async { tokio::try_join!(asked, served).map(drop) } => relayed,
+        stopped = idle => stopped,
+    }
 }
+
 impl Drop for ImageProxy {
     fn drop(&mut self) {
         self.task.abort();
@@ -1094,49 +1117,86 @@ mod tests {
     use ployz_core::UNREGISTRY_PORT;
 
     #[tokio::test(start_paused = true)]
-    async fn an_unnamed_delivery_whose_layers_arrived_moves_while_docker_and_the_disk_answer() {
+    async fn an_unnamed_delivery_docker_is_unpacking_moves_while_docker_and_the_disk_answer() {
         use crate::progress::tests::{
             WINDOW, frames_during, longest_silence, never_answers, probe,
         };
         use futures_util::StreamExt as _;
 
-        let root = std::env::temp_dir().join(format!(
-            "ployz-quiet-write-{}",
-            ployz_core::MachineId::random()
-        ));
-        std::fs::create_dir(&root).unwrap();
-        let script = root.join("docker");
-        crate::docker::test_support::write_script(
-            &script,
-            &format!(
-                "#!/bin/sh\nprintf '%s\\n' '{a}: Pulling fs layer' '{a}: Download complete' '{a}: Extracting'\nexec sleep 600\n",
-                a = "a".repeat(12)
+        let layer = "a".repeat(12);
+        for (case, lines) in [
+            (
+                "its layers arrived",
+                vec!["Pulling fs layer", "Download complete", "Extracting"],
             ),
-        );
-        let pulls = pulls_in(&root, script);
-        let work = async move {
-            let _ = crate::progress::busy(pull(&pulls.cli, "linux/amd64", "app", None)).await;
-            never_answers()
-        };
-        let mut stream = crate::progress::serve(
-            crate::progress::Pulse::default(),
-            probe(true, true),
-            true,
-            work,
-        )
-        .into_inner();
-        stream.next().await.unwrap().unwrap();
-        let span = WINDOW * 6;
-        let frames = frames_during(&mut stream, span).await;
-        drop(stream);
-        assert!(longest_silence(&frames, span) < WINDOW, "{frames:?}");
-        assert!(
-            frames
+            ("Docker already held its layers", vec!["Pulling fs layer"]),
+        ] {
+            let root = std::env::temp_dir().join(format!(
+                "ployz-quiet-write-{}",
+                ployz_core::MachineId::random()
+            ));
+            std::fs::create_dir(&root).unwrap();
+            let script = root.join("docker");
+            let printed = lines
                 .iter()
-                .all(|(_, work)| work.phase.step() == ployz_core::ServerStep::Pulling),
-            "{frames:?}"
-        );
-        std::fs::remove_dir_all(root).unwrap();
+                .map(|line| format!(" '{layer}: {line}'"))
+                .collect::<String>();
+            crate::docker::test_support::write_script(
+                &script,
+                &format!("#!/bin/sh\nprintf '%s\\n'{printed}\nexec sleep 600\n"),
+            );
+            let pulls = pulls_in(&root, script);
+            let work = async move {
+                let _ = crate::progress::busy(pull(&pulls.cli, "linux/amd64", "app", None)).await;
+                never_answers()
+            };
+            let mut stream = crate::progress::serve(
+                crate::progress::Pulse::default(),
+                probe(true, true),
+                true,
+                work,
+            )
+            .into_inner();
+            stream.next().await.unwrap().unwrap();
+            let span = WINDOW * 6;
+            let frames = frames_during(&mut stream, span).await;
+            drop(stream);
+            assert!(longest_silence(&frames, span) < WINDOW, "{case}: {frames:?}");
+            assert!(
+                frames
+                    .iter()
+                    .all(|(_, work)| work.phase.step() == ployz_core::ServerStep::Pulling),
+                "{case}: {frames:?}"
+            );
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_relayed_connection_closes_once_its_source_stops_answering() {
+        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let destination = ImageIngestDestination {
+            management_address: ployz_core::ManagementAddress(
+                Ipv4Addr::LOCALHOST.to_ipv6_mapped(),
+            ),
+            port: silent.local_addr().unwrap().port(),
+        };
+        let proxy = ImageProxy::open(destination).await.unwrap();
+        let mut docker = TcpStream::connect((Ipv4Addr::LOCALHOST, proxy.port))
+            .await
+            .unwrap();
+        let (_source, _) = silent.accept().await.unwrap();
+        docker
+            .write_all(b"GET /v2/ HTTP/1.1\r\nHost: x\r\n\r\n")
+            .await
+            .unwrap();
+        let started = tokio::time::Instant::now();
+        let mut answer = Vec::new();
+        let read = tokio::time::timeout(RELAY_IDLE * 2, docker.read_to_end(&mut answer))
+            .await
+            .expect("the relay kept a silent source's connection open");
+        assert!(read.is_err() || answer.is_empty(), "{answer:?}");
+        assert!(started.elapsed() >= RELAY_IDLE, "{:?}", started.elapsed());
     }
 
     fn source() -> ImageIngestDestination {

@@ -374,17 +374,28 @@ pub(crate) struct Downloads {
     downloading: std::collections::BTreeSet<String>,
     done: std::collections::BTreeSet<String>,
     downloaded_any: bool,
-    away: crate::progress::Away,
+    away: Option<crate::progress::Away>,
 }
 
 impl Downloads {
     pub(crate) fn begin() -> Self {
+        Self::counting(Some(crate::progress::Away::begin()))
+    }
+
+    /// Layers of a pull whose source is reached through [`crate::docker::ImageProxy`],
+    /// which reports the work's progress itself. Docker names no layer done while it
+    /// unpacks content it already holds, so its lines can't tell that wait from the source's.
+    pub(crate) fn proxied() -> Self {
+        Self::counting(None)
+    }
+
+    fn counting(away: Option<crate::progress::Away>) -> Self {
         Self {
             announced: std::collections::BTreeSet::new(),
             downloading: std::collections::BTreeSet::new(),
             done: std::collections::BTreeSet::new(),
             downloaded_any: false,
-            away: crate::progress::Away::begin(),
+            away,
         }
     }
 
@@ -409,10 +420,13 @@ impl Downloads {
             _ => return,
         }
         self.announced.insert(id.to_owned());
-        if self.on_registry() {
-            self.away.left();
-        } else {
-            self.away.arrived();
+        let on_registry = self.on_registry();
+        if let Some(away) = &mut self.away {
+            if on_registry {
+                away.left();
+            } else {
+                away.arrived();
+            }
         }
     }
 
