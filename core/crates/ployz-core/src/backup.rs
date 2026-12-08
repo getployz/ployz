@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use sha2::Digest as _;
 use uuid::Uuid;
 
 use crate::authority::RecordDigest;
@@ -48,9 +49,43 @@ pub struct Manifest {
     pub tier: Tier,
     pub snapped: u64,
     pub attempt: Uuid,
-    pub base: Option<u64>,
+    pub base: Option<Base>,
     pub record: RecordDigest,
     pub chunks: Vec<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Base {
+    pub upload: u64,
+    pub manifest: ManifestDigest,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ManifestDigest([u8; 32]);
+
+impl ManifestDigest {
+    #[must_use]
+    pub fn of(sealed: &[u8]) -> Self {
+        Self(sha2::Sha256::digest(sealed).into())
+    }
+}
+
+impl TryFrom<String> for ManifestDigest {
+    type Error = crate::ValueError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        crate::hex::decode(&value).map(Self).ok_or_else(|| {
+            crate::ValueError::new("manifest digest", &value, "64 lowercase hex digits")
+        })
+    }
+}
+
+impl From<ManifestDigest> for String {
+    fn from(digest: ManifestDigest) -> Self {
+        crate::hex::encode(&digest.0)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -114,6 +149,8 @@ pub enum OpenFailed {
     Forged,
     #[error("the backup object belongs to another Volume")]
     Misplaced,
+    #[error("the manifest is not the base its diff was written against")]
+    NotTheBase,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -133,7 +170,7 @@ mod keys {
     use sha2_0_10::Sha256;
     use zeroize::Zeroizing;
 
-    use super::{ChunkAt, Maced, OpenFailed};
+    use super::{ChunkAt, Maced, Manifest, ManifestDigest, OpenFailed};
     use crate::separation;
 
     const CHUNK_VERSION: u8 = 1;
@@ -253,6 +290,19 @@ mod keys {
             Ok(value)
         }
 
+        /// # Errors
+        /// As [`Self::open`], and [`OpenFailed::NotTheBase`] when `sealed` isn't the exact
+        /// manifest `diff` names as its base.
+        pub fn open_base(&self, diff: &Manifest, sealed: &[u8]) -> Result<Manifest, OpenFailed> {
+            if diff
+                .base
+                .is_none_or(|base| base.manifest != ManifestDigest::of(sealed))
+            {
+                return Err(OpenFailed::NotTheBase);
+            }
+            self.open(diff.volume, sealed)
+        }
+
         fn cipher(&self) -> XChaCha20Poly1305 {
             XChaCha20Poly1305::new_from_slice(self.chunk.as_slice())
                 .expect("HKDF gives XChaCha20-Poly1305 its 32-byte key")
@@ -286,7 +336,7 @@ mod keys {
 
         use super::*;
         use crate::authority::RecordDigest;
-        use crate::backup::{Catalog, Manifest, Tier};
+        use crate::backup::{Base, Catalog, Tier};
 
         fn keys() -> BackupKeys {
             BackupKeys::derive(&[7; 32])
@@ -308,7 +358,10 @@ mod keys {
                 tier: Tier::Hourly,
                 snapped: 1_765_000_000,
                 attempt: Uuid::from_u128(5),
-                base: Some(2),
+                base: Some(Base {
+                    upload: 2,
+                    manifest: ManifestDigest::of(b"base"),
+                }),
                 record: RecordDigest::of_body("{}"),
                 chunks: vec![64, 17],
             }
@@ -381,6 +434,32 @@ mod keys {
         }
 
         #[test]
+        fn a_diff_opens_only_the_exact_base_manifest_it_names() {
+            let full = |attempt| Manifest {
+                upload: 2,
+                tier: Tier::Weekly,
+                attempt: Uuid::from_u128(attempt),
+                base: None,
+                ..manifest()
+            };
+            let named = keys().seal(&full(7)).unwrap();
+            let other = keys().seal(&full(8)).unwrap();
+            let diff = Manifest {
+                base: Some(Base {
+                    upload: 2,
+                    manifest: ManifestDigest::of(&named),
+                }),
+                ..manifest()
+            };
+            assert_eq!(keys().open_base(&diff, &named), Ok(full(7)));
+            assert_eq!(keys().open_base(&diff, &other), Err(OpenFailed::NotTheBase));
+            assert_eq!(
+                keys().open_base(&full(7), &named),
+                Err(OpenFailed::NotTheBase)
+            );
+        }
+
+        #[test]
         fn backup_formats_stay_readable() {
             let chunk = keys().seal_chunk_with(at(0), [5; NONCE_LEN], b"volume bytes");
             assert_eq!(
@@ -394,8 +473,8 @@ mod keys {
             let sealed = keys().seal(&manifest()).unwrap();
             assert_eq!(
                 String::from_utf8(sealed.clone()).unwrap(),
-                r#"d1a6a8dfd3b109c809ac5afe32ddc129f0c0f4cdf9c85916e0d1ee413c2c30b1
-{"volume":"00000000-0000-0000-0000-000000000001","upload":3,"tier":"hourly","snapped":1765000000,"attempt":"00000000-0000-0000-0000-000000000005","base":2,"record":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","chunks":[64,17]}"#
+                r#"dc4beb1ac149ccf275da7ecc6268076dcb71cc61ab4e1c0cb4fd77ccbbe785b7
+{"volume":"00000000-0000-0000-0000-000000000001","upload":3,"tier":"hourly","snapped":1765000000,"attempt":"00000000-0000-0000-0000-000000000005","base":{"upload":2,"manifest":"cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2"},"record":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","chunks":[64,17]}"#
             );
             assert_eq!(
                 keys().open::<Manifest>(Uuid::from_u128(1), &sealed),
