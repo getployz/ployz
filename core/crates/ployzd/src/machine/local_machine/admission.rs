@@ -1133,7 +1133,7 @@ impl Checked {
             self.admit_preview_runs(preview.namespace()).await?;
         }
         if let Scope::Operator = self.scope()
-            && let Some(refusal) = self.operator_start_refusal(containers, id).await?
+            && let Some(refusal) = self.operator_start_refusal(containers, id, run).await?
         {
             tracing::warn!(container = %id, "start refused: {refusal}");
             return Err(Error::DeployRefused(refusal));
@@ -1184,21 +1184,30 @@ impl Checked {
 }
 
 impl LocalMachine {
-    pub(super) async fn operator_start_refusal(
+    async fn operator_start_refusal(
         &self,
         containers: &ContainerRuntime,
         id: &ContainerId,
+        run: Option<&ployz_core::DeploymentLogId>,
     ) -> Result<Option<AuthorityRefusal>, Error> {
-        Ok(match containers.lifecycle().admitted_by(id).await? {
-            Some(by) => self
+        if let Some(by) = containers.lifecycle().admitted_by(id).await? {
+            return Ok(self
                 .standing()
                 .admits(&by, Error::ApprovalRecord)
                 .await?
-                .err(),
-            None => Some(AuthorityRefusal::Mismatch {
-                field: MismatchField::KeptAdmission,
-            }),
-        })
+                .err());
+        }
+        let observed = containers
+            .observation()
+            .inspect_managed(id, &self.record().id())
+            .await?;
+        let stopped_by_run = run.is_some_and(|run| {
+            observed.handed_off.as_ref() == Some(run)
+                || *observed.rotation() == ployz_core::CopyRotation::Held(run.clone())
+        });
+        Ok((!stopped_by_run).then_some(AuthorityRefusal::Mismatch {
+            field: MismatchField::KeptAdmission,
+        }))
     }
 }
 

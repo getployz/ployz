@@ -160,10 +160,42 @@ async fn a_restore_over_the_servers_own_socket_starts_a_copy_it_kept_no_admissio
     assert!(node.running(old));
 }
 
-fn as_operator(node: &Node, want: ContainerWant) -> LocalBoxFuture<'_, EnsuredContainer> {
+fn forget_admission(node: &Node, copy: ContainerId) {
+    rusqlite::Connection::open(node.runtime.spec_store_path_for_test())
+        .unwrap()
+        .execute("DELETE FROM admitted WHERE id = ?1", [copy.to_string()])
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_restore_starts_a_copy_with_no_kept_admission_its_run_stopped() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    let old = handed_off_and_stopped(&fleet, "api").await;
+    forget_admission(node, old);
+
+    assert_eq!(
+        restore(node, RUN, "api").await,
+        restored(old, HandoffOutcome::Restored)
+    );
+    assert!(node.running(old));
+}
+
+#[tokio::test]
+async fn an_operator_starts_no_copy_with_no_kept_admission_its_run_did_not_stop() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    let old = routed(&fleet, "api-old", "api").await;
+    ensured(&ask(node, out(old, true, None)).await);
+    ensured(&ask(node, stopped(old)).await);
+    forget_admission(node, old);
     let mut request = Request::new(
         op::EnsureContainer::into_request(EnsureContainerRequest {
-            want,
+            want: ContainerWant::Running {
+                container: RunTarget::Existing(id(old)),
+                rotation: RunRotation::Pending,
+                run: Some(run(RUN)),
+            },
             rule: None,
             versions: Vec::new(),
         })
@@ -173,48 +205,21 @@ fn as_operator(node: &Node, want: ContainerWant) -> LocalBoxFuture<'_, EnsuredCo
     request
         .metadata_mut()
         .insert(ployz_core::OPERATOR_SCOPE_HEADER, "1".parse().unwrap());
-    Box::pin(async move {
-        node.service
-            .ensure_container(request)
-            .answered()
-            .await
-            .unwrap()
-            .into_inner()
-            .decode_response()
-            .unwrap()
-            .decode::<op::EnsureContainer>()
-            .unwrap()
-    })
-}
 
-#[tokio::test]
-async fn an_operator_hands_off_a_copy_only_when_it_could_start_it_again() {
-    for kept_admission in [true, false] {
-        let fleet = Fleet::start().await;
-        let node = fleet.node(0);
-        let old = routed(&fleet, "api-old", "api").await;
-        if !kept_admission {
-            rusqlite::Connection::open(node.runtime.spec_store_path_for_test())
-                .unwrap()
-                .execute("DELETE FROM admitted WHERE id = ?1", [old.to_string()])
-                .unwrap();
-        }
+    let refused = node
+        .service
+        .ensure_container(request)
+        .answered()
+        .await
+        .unwrap_err();
 
-        let reply = as_operator(node, handed_off(old, RUN, slot("api-new", "api"))).await;
-
-        assert_eq!(
-            matches!(reply, EnsuredContainer::Refused { .. }),
-            !kept_admission,
-            "{reply:?}"
-        );
-        let rotation = if kept_admission {
-            CopyRotation::Held(run(RUN))
-        } else {
-            CopyRotation::In
-        };
-        assert_eq!(node.rotation(old).await, rotation);
-        assert!(node.running(old));
-    }
+    assert!(
+        refused
+            .message()
+            .contains("made before this server's upgrade"),
+        "{refused:?}"
+    );
+    assert!(!node.running(old));
 }
 
 #[tokio::test]
