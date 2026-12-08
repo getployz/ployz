@@ -574,6 +574,7 @@ fn a_recorded_failover_that_never_started_is_undone_whole_by_its_origin() {
             },
         )
         .unwrap();
+    ployz_store::testing::backend::deploy(&local, &who, "production", 1);
     let staged = local
         .write(
             &who,

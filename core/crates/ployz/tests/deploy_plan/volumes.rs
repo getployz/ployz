@@ -2711,14 +2711,8 @@ fn a_failover_that_never_started_waits_while_the_server_it_went_past_runs_its_se
         [&web, &db],
         PlanOptions::default(),
     );
-    let staged = db
-        .volume_graph()
-        .mounted_volumes()
-        .find_map(|volume| {
-            let name = volume.source.managed_docker_volume_name()?;
-            ployz_core::VolumeOrigin::expected(volume.source.birth(), name).ok()
-        })
-        .unwrap();
+    let staged =
+        ployz_core::VolumeOrigin::legacy(&ployz_core::DockerVolumeName::parse("app_data").unwrap());
     let another = ployz_core::VolumeOrigin::legacy(
         &ployz_core::DockerVolumeName::parse("app_other").unwrap(),
     );
