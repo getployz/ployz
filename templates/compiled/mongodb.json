@@ -1,7 +1,7 @@
 {
   "appVersion": "8.0",
   "category": "database",
-  "description": "Document database with persistent volume and exported connection variables.",
+  "description": "A document database for apps that store flexible JSON-like data.",
   "icon": "mongodb",
   "id": "mongodb",
   "name": "MongoDB",

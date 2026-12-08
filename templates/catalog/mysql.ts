@@ -7,7 +7,7 @@ export default template({
   version: 1,
   appVersion: "9.4",
   name: "MySQL",
-  description: "Relational database with persistent volume and exported connection variables.",
+  description: "A relational database for apps such as Ghost, WordPress and Laravel.",
   category: "database",
   icon: "mysql",
   services: [db.service],

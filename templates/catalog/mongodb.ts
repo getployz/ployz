@@ -7,7 +7,7 @@ export default template({
   version: 1,
   appVersion: "8.0",
   name: "MongoDB",
-  description: "Document database with persistent volume and exported connection variables.",
+  description: "A document database for apps that store flexible JSON-like data.",
   category: "database",
   icon: "mongodb",
   services: [db.service],

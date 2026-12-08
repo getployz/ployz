@@ -29,7 +29,7 @@ export default template({
   version: 1,
   appVersion: "1.123",
   name: "n8n",
-  description: "Workflow automation backed by PostgreSQL.",
+  description: "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
   category: "automation",
   icon: "n8n",
   inputs: [

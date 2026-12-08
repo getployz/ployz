@@ -26,7 +26,7 @@ export default template({
   version: 1,
   appVersion: "5.118",
   name: "Ghost",
-  description: "Publishing platform and CMS backed by MySQL and persistent content storage.",
+  description: "Publish a blog, newsletter or membership site, backed by MySQL.",
   category: "cms",
   icon: "ghost",
   services: [app, db.service],

@@ -1,7 +1,7 @@
 {
   "appVersion": "8.2",
   "category": "database",
-  "description": "In-memory data store with password auth, RDB persistence, and exported connection variables.",
+  "description": "An in-memory data store for caching, queues and sessions.",
   "icon": "redis",
   "id": "redis",
   "name": "Redis",

@@ -7,7 +7,7 @@ export default template({
   version: 1,
   appVersion: "18",
   name: "PostgreSQL",
-  description: "Relational database with SSL enabled, persistent volume, and exported connection variables.",
+  description: "A relational database for most web apps, with SSL on by default.",
   category: "database",
   icon: "postgres",
   services: [db.service],

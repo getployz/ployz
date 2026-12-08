@@ -20,7 +20,7 @@ export default template({
   version: 1,
   appVersion: "2.17",
   name: "Umami",
-  description: "Privacy-focused web analytics backed by PostgreSQL. Initial sign-in uses admin / umami; change it immediately in Settings after first sign-in.",
+  description: "Privacy-friendly website analytics without cookies, backed by PostgreSQL.",
   category: "analytics",
   icon: "umami",
   services: [app, db.service],
