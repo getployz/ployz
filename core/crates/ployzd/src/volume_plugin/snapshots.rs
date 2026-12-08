@@ -1,7 +1,8 @@
 use axum::{Json, extract::State};
 use ployz_core::{Namespace, PreviewNamespace, RpcError, SnapshotGuid};
 use ployz_decide::snapshots::{
-    self, Kind, Listed, Pressure, pool_pressure, prune, takes, volume_over,
+    self, BackupKeeper, Kind, Listed, Pressure, backup_released, pool_pressure, prune, takes,
+    volume_over,
 };
 
 use super::{Dataset, PluginError, Result, VolumeName, VolumeStorage};
@@ -208,26 +209,34 @@ impl VolumeStorage {
     }
 
     async fn backup_keep(&self, request: &BackupKeepRequest) -> Result<()> {
-        let name = VolumeName::try_from(&request.name).map_err(PluginError::from)?;
         let (_held, _installation) = self.admit_mutation().await?;
         let Some(pool) = self.pool.one_usable().await? else {
             return Ok(());
         };
         let datasets = self.datasets(&pool).await?;
-        let Some(dataset) = VolumeStorage::dataset(&datasets, &pool, &name)? else {
-            return Ok(());
-        };
-        for listed in self.listed(&dataset.name).await? {
-            if Kind::of(&listed.name) == Some(Kind::Backup)
-                && !request.keep.contains(&listed.name)
-                && self.backup_held(&dataset.name, &listed.name).await?
-            {
-                self.zfs(&[
-                    "release",
-                    BACKUP_HOLD,
-                    &format!("{}@{}", dataset.name, listed.name),
-                ])
-                .await?;
+        let mut writing = Vec::new();
+        for kept in &request.writing {
+            let name = VolumeName::try_from(&kept.name).map_err(PluginError::from)?;
+            if let Some(dataset) = VolumeStorage::dataset(&datasets, &pool, &name)? {
+                writing.push((dataset.name.clone(), kept.keep.as_deref()));
+            }
+        }
+        for dataset in &datasets {
+            let keeper = match writing.iter().find(|(name, _)| *name == dataset.name) {
+                Some((_, Some(keep))) => BackupKeeper::Keeps(keep),
+                Some((_, None)) => BackupKeeper::Unread,
+                None => BackupKeeper::None,
+            };
+            let listed = self.listed(&dataset.name).await?;
+            for snapshot in backup_released(&listed, keeper) {
+                if self.backup_held(&dataset.name, snapshot).await? {
+                    self.zfs(&[
+                        "release",
+                        BACKUP_HOLD,
+                        &format!("{}@{snapshot}", dataset.name),
+                    ])
+                    .await?;
+                }
             }
         }
         Ok(())

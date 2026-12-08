@@ -11,7 +11,7 @@ fn keys() -> BackupKeys {
 fn reserved(reservation: Reservation) -> Reserved {
     match reservation {
         Reservation::Reserved(reserved) => reserved,
-        other @ (Reservation::NothingDue | Reservation::Skipped(_)) => {
+        other @ (Reservation::NothingDue | Reservation::Skipped { .. }) => {
             panic!("expected a reservation, got {other:?}")
         }
     }
@@ -141,7 +141,7 @@ async fn a_publish_after_a_prune_abandoned_its_reservation_is_refused_and_its_ob
     let schedule = Schedule::FIXED;
     let upload = reserved(
         backups
-            .reserve(&schedule, at(START), |_| Since::Written)
+            .reserve(&schedule, at(START), When::Due, |_| Since::Written)
             .await
             .unwrap(),
     );
@@ -176,7 +176,7 @@ async fn a_published_backup_is_listed_once_and_its_diff_names_its_manifest() {
     let schedule = Schedule::FIXED;
     let full = reserved(
         backups
-            .reserve(&schedule, at(START), |_| Since::Written)
+            .reserve(&schedule, at(START), When::Due, |_| Since::Written)
             .await
             .unwrap(),
     );
@@ -191,7 +191,9 @@ async fn a_published_backup_is_listed_once_and_its_diff_names_its_manifest() {
     );
     let hourly = reserved(
         backups
-            .reserve(&schedule, at(START) + schedule.hour, |_| Since::Written)
+            .reserve(&schedule, at(START) + schedule.hour, When::Due, |_| {
+                Since::Written
+            })
             .await
             .unwrap(),
     );
@@ -204,4 +206,50 @@ async fn a_published_backup_is_listed_once_and_its_diff_names_its_manifest() {
         })
     );
     assert_eq!(backups.read().await.unwrap().catalog.listed.len(), 1);
+}
+
+#[tokio::test]
+async fn back_up_now_takes_an_hourly_before_one_is_due_unless_nothing_was_written() {
+    let bucket = Bucket::in_memory();
+    let keys = keys();
+    let volume = VolumeOrigin::from_bytes([1; 32]);
+    let backups = VolumeBackups {
+        bucket: &bucket,
+        keys: &keys,
+        volume,
+    };
+    let schedule = Schedule::FIXED;
+    let full = reserved(
+        backups
+            .reserve(&schedule, at(START), When::Due, |_| Since::Written)
+            .await
+            .unwrap(),
+    );
+    backups
+        .publish(&full, ManifestDigest::of(b"full"))
+        .await
+        .unwrap();
+    let soon = at(START + 60);
+    assert_eq!(
+        backups
+            .reserve(&schedule, soon, When::Due, |_| Since::Written)
+            .await
+            .unwrap(),
+        Reservation::NothingDue
+    );
+    assert_eq!(
+        backups
+            .reserve(&schedule, soon, When::Now, |_| Since::Quiet)
+            .await
+            .unwrap(),
+        Reservation::Skipped { held_since: START }
+    );
+    let now = reserved(
+        backups
+            .reserve(&schedule, soon, When::Now, |_| Since::Written)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(now.tier, Tier::Hourly);
+    assert_eq!(now.base.map(|base| base.upload), Some(full.upload));
 }

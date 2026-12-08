@@ -44,8 +44,19 @@ pub(crate) struct Reserved {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Reservation {
     NothingDue,
-    Skipped(Tier),
+    /// Nothing was written since the listed backup snapped at this time.
+    Skipped {
+        held_since: u64,
+    },
     Reserved(Reserved),
+}
+
+/// A scheduled pass takes the tier that is due; a person's Back up now takes an hourly
+/// whether or not one is due.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum When {
+    Due,
+    Now,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,6 +71,7 @@ impl VolumeBackups<'_> {
         &self,
         schedule: &Schedule,
         now: SystemTime,
+        when: When,
         since: impl Fn(&CatalogEntry) -> Since,
     ) -> Result<Reservation, CatalogError> {
         let attempt = Uuid::new_v4();
@@ -75,7 +87,11 @@ impl VolumeBackups<'_> {
             {
                 return Ok(Reservation::Reserved(tried));
             }
-            let Some(tier) = decide::due(schedule, &newest(&held.catalog), now) else {
+            let tier = match when {
+                When::Due => decide::due(schedule, &newest(&held.catalog), now),
+                When::Now => Some(Tier::Hourly),
+            };
+            let Some(tier) = tier else {
                 return Ok(Reservation::NothingDue);
             };
             let entry = |upload: &u64| {
@@ -88,7 +104,11 @@ impl VolumeBackups<'_> {
                 entry(upload).map_or(Since::Elsewhere, &since)
             });
             let base = match decided {
-                Plan::Skip => return Ok(Reservation::Skipped(tier)),
+                Plan::Skip { holds } => {
+                    return Ok(Reservation::Skipped {
+                        held_since: entry(&holds).map_or(0, |entry| entry.snapped),
+                    });
+                }
                 Plan::Full => None,
                 Plan::Diff { base } => entry(&base).map(|entry| Base {
                     upload: entry.upload,
@@ -190,6 +210,17 @@ impl VolumeBackups<'_> {
             .listed
             .iter()
             .map(|entry| entry.upload)
+            .collect())
+    }
+
+    /// Uploads the catalog lists or holds pending, whose snapshots a later upload needs.
+    pub(crate) async fn named_uploads(&self) -> Result<Vec<u64>, CatalogError> {
+        let catalog = self.read().await?.catalog;
+        Ok(catalog
+            .listed
+            .iter()
+            .map(|entry| entry.upload)
+            .chain(catalog.pending.iter().map(|entry| entry.upload))
             .collect())
     }
 

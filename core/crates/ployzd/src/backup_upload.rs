@@ -17,13 +17,13 @@ use tokio::{
     process::Command,
 };
 
-use crate::backup_catalog::{CatalogError, Published, Reservation, Reserved, VolumeBackups};
+use crate::backup_catalog::{CatalogError, Published, Reservation, Reserved, VolumeBackups, When};
 use crate::bucket::{BucketError, attempt_prefix};
 use crate::filesystem::atomic_write;
 use crate::storage::Plugin;
 use crate::volume_copy::{
-    BACKUP_KEEP_ROUTE, BACKUP_SINCE_ROUTE, BACKUP_SNAP_ROUTE, BackupKeepRequest, BackupSince,
-    BackupSinceRequest, BackupSnapRequest, BackupSnapped,
+    BACKUP_SINCE_ROUTE, BACKUP_SNAP_ROUTE, BackupSince, BackupSinceRequest, BackupSnapRequest,
+    BackupSnapped,
 };
 use crate::volume_send::begin;
 
@@ -75,18 +75,32 @@ impl Upload<'_> {
         schedule: &Schedule,
         now: SystemTime,
     ) -> Result<Uploaded, UploadError> {
-        let reserved = match self.kept()? {
-            Some(reserved) => reserved,
-            None => match self.reserve(schedule, now).await? {
-                Reservation::NothingDue => return Ok(Uploaded::NothingDue),
-                Reservation::Skipped(_) => return Ok(Uploaded::Quiet),
-                Reservation::Reserved(reserved) => {
-                    self.keep(&reserved)?;
-                    reserved
-                }
-            },
-        };
-        let uploaded = self.upload(&reserved).await;
+        match self.begin(schedule, now, When::Due).await? {
+            Reservation::NothingDue => Ok(Uploaded::NothingDue),
+            Reservation::Skipped { .. } => Ok(Uploaded::Quiet),
+            Reservation::Reserved(reserved) => self.finish(&reserved).await,
+        }
+    }
+
+    /// The upload this Server kept from an interrupted pass, else a new reservation.
+    pub(crate) async fn begin(
+        &self,
+        schedule: &Schedule,
+        now: SystemTime,
+        when: When,
+    ) -> Result<Reservation, UploadError> {
+        if let Some(reserved) = self.kept()? {
+            return Ok(Reservation::Reserved(reserved));
+        }
+        let reservation = self.reserve(schedule, now, when).await?;
+        if let Reservation::Reserved(reserved) = &reservation {
+            self.keep(reserved)?;
+        }
+        Ok(reservation)
+    }
+
+    pub(crate) async fn finish(&self, reserved: &Reserved) -> Result<Uploaded, UploadError> {
+        let uploaded = self.upload(reserved).await;
         if !matches!(uploaded, Ok(Uploaded::PoolFull) | Err(_)) {
             self.forget()?;
         }
@@ -97,6 +111,7 @@ impl Upload<'_> {
         &self,
         schedule: &Schedule,
         now: SystemTime,
+        when: When,
     ) -> Result<Reservation, UploadError> {
         let listed = self.backups.listed_uploads().await?;
         let since: BackupSince = self
@@ -112,7 +127,7 @@ impl Upload<'_> {
         let written: BTreeMap<u64, Option<bool>> = listed.into_iter().zip(since.written).collect();
         Ok(self
             .backups
-            .reserve(schedule, now, |entry| {
+            .reserve(schedule, now, when, |entry| {
                 match written.get(&entry.upload).copied().flatten() {
                     Some(true) => Since::Written,
                     Some(false) => Since::Quiet,
@@ -231,26 +246,6 @@ impl Upload<'_> {
             }
             chunks.push(filled as u64);
         }
-    }
-
-    pub(crate) async fn hold_listed(&self) -> Result<(), UploadError> {
-        let keep = self
-            .backups
-            .listed_uploads()
-            .await?
-            .into_iter()
-            .map(snapshot_of)
-            .collect();
-        self.plugin
-            .call::<()>(
-                BACKUP_KEEP_ROUTE,
-                &BackupKeepRequest {
-                    name: self.name.clone(),
-                    keep,
-                },
-            )
-            .await?;
-        Ok(())
     }
 
     fn kept_path(&self) -> PathBuf {

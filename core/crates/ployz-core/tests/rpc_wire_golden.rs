@@ -167,7 +167,7 @@ fn ingress_and_volume_dtos_keep_their_wire_text() {
         PrivateAccessSet => json!({});
         BackupBucketSet => json!({ "generation": 2, "digest": "ab".repeat(32) });
         BackupNowRequest => json!({ "volume": "01".repeat(32) });
-        BackupNowDone => json!({});
+        BackupNowDone => json!({ "state": "started", "upload": 7 });
         PublishCertificateMaterialRequest => json!({
             "hostname": "example.com",
             "change": { "action": "clear" },

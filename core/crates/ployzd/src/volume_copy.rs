@@ -258,11 +258,19 @@ pub struct BackupSnapped {
     pub origin: Option<ployz_core::VolumeOrigin>,
 }
 
+/// Every backup snapshot on this Server loses its backup hold but those a Volume written
+/// here keeps.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct BackupKeepRequest {
+    pub writing: Vec<BackupKept>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct BackupKept {
     pub name: DockerVolumeName,
-    /// The backup snapshots still held; every other loses its backup hold.
-    pub keep: Vec<String>,
+    /// The backup snapshots its catalog lists, `None` when the catalog didn't read, which
+    /// leaves its holds as they are.
+    pub keep: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

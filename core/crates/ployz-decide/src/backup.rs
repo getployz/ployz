@@ -110,8 +110,13 @@ pub struct Pending<B> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Plan<B> {
-    Skip,
-    Diff { base: B },
+    /// Nothing was written since `holds`, which already keeps the Volume's data.
+    Skip {
+        holds: B,
+    },
+    Diff {
+        base: B,
+    },
     Full,
 }
 
@@ -124,8 +129,38 @@ pub enum Since {
     Elsewhere,
 }
 
+/// An hourly also skips when nothing was written since the newest listed backup of any
+/// tier, so a Volume written then left alone uploads one hourly, not one each hour.
 #[must_use]
 pub fn plan<B: Copy>(tier: Tier, listed: &[Listed<B>], since: impl Fn(&B) -> Since) -> Plan<B> {
+    if tier == Tier::Hourly
+        && let Some(holds) = listed
+            .iter()
+            .filter(|listed| since(&listed.backup) == Since::Quiet)
+            .max_by_key(|listed| listed.snapped)
+    {
+        return Plan::Skip {
+            holds: holds.backup,
+        };
+    }
+    plan_against_base(tier, listed, since)
+}
+
+#[cfg(feature = "verify-mutations")]
+#[must_use]
+pub fn plan_ignoring_newer<B: Copy>(
+    tier: Tier,
+    listed: &[Listed<B>],
+    since: impl Fn(&B) -> Since,
+) -> Plan<B> {
+    plan_against_base(tier, listed, since)
+}
+
+fn plan_against_base<B: Copy>(
+    tier: Tier,
+    listed: &[Listed<B>],
+    since: impl Fn(&B) -> Since,
+) -> Plan<B> {
     let Some(least) = tier.least_base() else {
         return Plan::Full;
     };
@@ -138,7 +173,7 @@ pub fn plan<B: Copy>(tier: Tier, listed: &[Listed<B>], since: impl Fn(&B) -> Sin
     };
     match since(&base.backup) {
         Since::Written => Plan::Diff { base: base.backup },
-        Since::Quiet => Plan::Skip,
+        Since::Quiet => Plan::Skip { holds: base.backup },
         Since::Elsewhere => Plan::Full,
     }
 }

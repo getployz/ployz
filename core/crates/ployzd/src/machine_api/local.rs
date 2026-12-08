@@ -1638,7 +1638,8 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             BackupError::Older { .. }
             | BackupError::Forked(_)
             | BackupError::NoSealingKey
-            | BackupError::NoBucket,
+            | BackupError::NoBucket
+            | BackupError::NotWritten,
         ) => Ok(RpcError::caused(RpcErrorCode::Conflict, &error)),
         LocalMachineError::Backup(
             BackupError::Bucket(_) | BackupError::Catalog(_) | BackupError::Upload(_),

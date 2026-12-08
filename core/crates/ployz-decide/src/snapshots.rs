@@ -193,9 +193,60 @@ pub fn prune<P: PartialEq>(
     Prune { now, for_room }
 }
 
+/// What this Server knows of the backups one dataset's Volume keeps.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BackupKeeper<'a> {
+    /// No Volume written here: a copy left after a move, a Mirror, Trash.
+    None,
+    /// A Volume written here whose catalog didn't read.
+    Unread,
+    /// A Volume written here, with the backup snapshots its catalog names.
+    Keeps(&'a [String]),
+}
+
+/// The held backup snapshots of one dataset that lose their backup hold.
+#[must_use]
+pub fn backup_released<'a, P>(listed: &'a [Listed<P>], keeper: BackupKeeper<'_>) -> Vec<&'a str> {
+    let keep: &[String] = match keeper {
+        BackupKeeper::Unread => return Vec::new(),
+        BackupKeeper::None => &[],
+        BackupKeeper::Keeps(keep) => keep,
+    };
+    listed
+        .iter()
+        .filter(|snapshot| {
+            snapshot.held
+                && Kind::of(&snapshot.name) == Some(Kind::Backup)
+                && !keep.contains(&snapshot.name)
+        })
+        .map(|snapshot| snapshot.name.as_str())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_backup_hold_stays_only_while_a_volume_written_here_names_it() {
+        let held: Vec<Listed<usize>> = ["backup-7", "backup-4", "hourly-2026120814", "backup-0"]
+            .into_iter()
+            .enumerate()
+            .map(|(point, name)| Listed {
+                name: name.to_owned(),
+                point,
+                held: true,
+            })
+            .collect();
+        let listed = ["backup-0".to_owned(), "backup-7".to_owned()];
+        for (keeper, released) in [
+            (BackupKeeper::Keeps(&listed), vec!["backup-4"]),
+            (BackupKeeper::None, vec!["backup-7", "backup-4", "backup-0"]),
+            (BackupKeeper::Unread, vec![]),
+        ] {
+            assert_eq!(backup_released(&held, keeper), released, "{keeper:?}");
+        }
+    }
 
     fn listed(names: &[&str]) -> Vec<Listed<usize>> {
         names
