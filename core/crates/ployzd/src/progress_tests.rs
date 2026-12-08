@@ -165,6 +165,43 @@ async fn a_queued_call_passes_on_the_work_ahead_until_it_stops() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_docker_request_whose_write_waits_behind_a_pull_moves_with_the_pull() {
+    let pulse = Pulse::default();
+    let pull_moves = WINDOW * 3;
+    let pull = async move {
+        let started = Instant::now();
+        while started.elapsed() < pull_moves {
+            phase(ServerPhase::Pulling {
+                layers_done: 0,
+                layers: 1,
+            });
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        std::future::pending::<()>().await;
+        never_answers()
+    };
+    let mut pull = serve(pulse.clone(), probe(false, false), true, pull).into_inner();
+    let write_behind_the_pull: Probe =
+        Arc::new(|| answers(async { true }, std::future::pending::<Option<Duration>>()).boxed());
+    let stop = busy(std::future::pending::<()>()).map(|()| never_answers());
+    let mut stop = serve(pulse, write_behind_the_pull, true, stop).into_inner();
+    let span = WINDOW * 6;
+    let (_, frames) = tokio::join!(
+        frames_during(&mut pull, span),
+        frames_during(&mut stop, span),
+    );
+    let (moved_with, after): (Vec<_>, Vec<_>) = frames
+        .iter()
+        .cloned()
+        .partition(|(at, _)| *at <= pull_moves + Duration::from_secs(1));
+    assert!(after.is_empty(), "{after:?}");
+    assert!(
+        longest_silence(&moved_with, pull_moves) < WINDOW,
+        "{frames:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_answer_ends_the_stream_after_the_frames_its_work_moved() {
     let work = async {
         phase(ServerPhase::Creating);

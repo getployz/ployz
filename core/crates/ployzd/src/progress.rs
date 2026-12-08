@@ -507,7 +507,7 @@ async fn drive(
                     cadence.own_work_moved();
                 }
             }
-            Ok(()) = pulses.changed(), if claiming => {
+            Ok(()) = pulses.changed(), if claiming || busy_since.is_some() => {
                 pulses.borrow_and_update();
                 cadence.machine_moved();
             }
