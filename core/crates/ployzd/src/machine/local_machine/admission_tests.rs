@@ -1313,8 +1313,6 @@ async fn a_version_admitted_in_its_session_is_placed_again_after_it_ends_and_a_r
     assert!(admit(&replayed).await.is_err());
 }
 
-/// A start that keeps one held Volume and swaps in one that arrived outside a hand-over is
-/// refused before the Baton names it, so a retry after the refusal is refused the same way.
 #[tokio::test]
 async fn a_swap_onto_a_volume_that_arrived_is_refused_and_leaves_the_baton_as_it_was() {
     use ployz_core::baton::{Held, Kind, MachineIds, Mount, Number, Record, ServiceBirth};
