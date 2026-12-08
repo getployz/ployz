@@ -631,6 +631,23 @@ pub fn restored<I: Ids>(
     named.then_some(record)
 }
 
+/// Whether a restored copy running as `container` on `mounted` may keep the standing its
+/// record gives it: the record holds the number, names it, and mounts exactly these Volumes.
+#[must_use]
+pub fn keeps_restored<I: Ids>(
+    record: &Record<I>,
+    container: &I::Container,
+    mounted: &[I::Volume],
+) -> bool {
+    record.held().is_some_and(|held| {
+        held.names(container)
+            && same_set(
+                mounted.iter(),
+                held.volumes.iter().map(|mount| &mount.volume),
+            )
+    })
+}
+
 /// The Containers a daemon start stops: each that runs on a governed Volume and that no
 /// Held record names. `running` lists each running Container with the governed Volumes it
 /// mounts.
@@ -666,8 +683,38 @@ mod tests {
 
     use super::{
         Start, StartRefused, Starter, Steps, Take, TakeRefused, admit_start, failed_steps,
-        kept_point, take,
+        keeps_restored, kept_point, take,
     };
+
+    #[test]
+    fn a_restored_copy_keeps_its_standing_only_on_exactly_its_records_volumes() {
+        let held_on = VolumeOrigin::parse(&"a".repeat(64)).unwrap();
+        let extra = VolumeOrigin::parse(&"b".repeat(64)).unwrap();
+        let restored = ContainerId::parse("c".repeat(64)).unwrap();
+        let other = ContainerId::parse("d".repeat(64)).unwrap();
+        let record = Record::<MachineIds>::Held(ployz_core::baton::Held {
+            number: Number::FIRST,
+            branch: None,
+            owner: DeploymentLogId::parse("run-1").unwrap(),
+            volumes: vec![Mount {
+                volume: held_on,
+                point: None,
+            }],
+            started: vec![ployz_core::baton::Started {
+                container: restored,
+                kind: Kind::Service,
+            }],
+            skipped: Vec::new(),
+            fault: None,
+            served: false,
+            service: None,
+            moved: false,
+        });
+        assert!(keeps_restored(&record, &restored, &[held_on]));
+        assert!(!keeps_restored(&record, &restored, &[held_on, extra]));
+        assert!(!keeps_restored(&record, &restored, &[extra]));
+        assert!(!keeps_restored(&record, &other, &[held_on]));
+    }
 
     #[test]
     fn a_pass_keeps_the_point_of_a_volume_not_written_beside_one_that_was() {

@@ -89,6 +89,9 @@ CREATE TABLE IF NOT EXISTS kept_volumes (
     kept_at   INTEGER NOT NULL,
     created   TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS restored_copies (
+    id TEXT NOT NULL PRIMARY KEY
+);
 ";
 /// The tables keyed by a Container's Docker ID, which move and are dropped with it.
 const ID_TABLES: [&str; 6] = [
@@ -1050,10 +1053,35 @@ impl MachineSpecStore {
                 if let Ok(old) = ContainerId::parse(&restored.old) {
                     restore_in_batons(transaction, &old, &restored.new)?;
                 }
+                transaction.execute(
+                    "INSERT INTO restored_copies (id) VALUES (?1) ON CONFLICT DO NOTHING",
+                    [restored.new.as_str()],
+                )?;
                 moved.push((restored.old.clone(), restored.new));
                 Ok(())
             })?;
             Ok(moved)
+        })
+        .await
+    }
+
+    pub(crate) async fn restored_unjudged(&self, id: &ContainerId) -> Result<bool, Error> {
+        let id = id.to_string();
+        self.run(move |connection| {
+            Ok(connection.query_row(
+                "SELECT EXISTS (SELECT 1 FROM restored_copies WHERE id = ?1)",
+                [id],
+                |row| row.get::<_, bool>(0),
+            )?)
+        })
+        .await
+    }
+
+    pub(crate) async fn judged_restored(&self, id: &ContainerId) -> Result<(), Error> {
+        let id = id.to_string();
+        self.write(move |connection| {
+            connection.execute("DELETE FROM restored_copies WHERE id = ?1", [id])?;
+            Ok(())
         })
         .await
     }
@@ -2568,8 +2596,12 @@ mod tests {
             .collect();
         assert_eq!(
             records,
-            vec![(named, held('0', restored).1), (beside, untouched),]
+            vec![(named, held('0', restored).1), (beside, untouched)]
         );
+        assert!(store.restored_unjudged(&restored).await.unwrap());
+        assert!(!store.restored_unjudged(&other).await.unwrap());
+        store.judged_restored(&restored).await.unwrap();
+        assert!(!store.restored_unjudged(&restored).await.unwrap());
         let _ = fs::remove_dir_all(root);
     }
 

@@ -829,8 +829,8 @@ impl LocalMachine {
                     }
                     Some(Ok(BatonEvent::Started(id))) => {
                         killed.remove(&id);
-                        let local = self.clone();
-                        tokio::spawn(async move { local.stop_if_stray(&id).await });
+                        let (local, gate) = (self.clone(), gate.clone());
+                        tokio::spawn(async move { local.stop_if_stray(&id, &gate).await });
                     }
                     Some(Ok(BatonEvent::Died { id, exit })) => {
                         if killed.remove(&id) {
@@ -856,7 +856,7 @@ impl LocalMachine {
         }
     }
 
-    async fn stop_if_stray(&self, id: &ContainerId) {
+    async fn stop_if_stray(&self, id: &ContainerId, gate: &held_back::BootGate) {
         let stray = async {
             let containers = self.docker()?;
             containers.observation().adopt_if_restored(id).await?;
@@ -870,7 +870,9 @@ impl LocalMachine {
                 naming(&batons, &governed.origins())
                     .is_none_or(|kept| kept.record.held().is_some_and(|held| held.names(id)))
             };
-            if named || !governed.running {
+            if !governed.running
+                || named && self.keeps_restored(containers, &governed, gate).await?
+            {
                 return Ok(false);
             }
             lifecycle.stop_stray(id).await?;
@@ -885,6 +887,39 @@ impl LocalMachine {
                 tracing::warn!(container = %id, error = %inline(&error), "couldn't check a start against the Baton")
             }
         }
+    }
+
+    async fn keeps_restored(
+        &self,
+        containers: &ContainerRuntime,
+        governed: &Governed,
+        gate: &held_back::BootGate,
+    ) -> Result<bool, Error> {
+        let observation = containers.observation();
+        if !observation.restored_unjudged(&governed.container).await? {
+            return Ok(true);
+        }
+        let kept = {
+            let _records = RECORDS.lock().await;
+            let batons = containers.lifecycle().batons().await?;
+            naming(&batons, &governed.origins()).cloned()
+        };
+        let keeps = match &kept {
+            None => true,
+            Some(KeptBaton { birth, record }) => {
+                ployz_decide::baton::keeps_restored(
+                    record,
+                    &governed.container,
+                    &governed.origins(),
+                ) && gate
+                    .clear_to_restart(birth, record, || self.peers_on(birth, record))
+                    .await
+            }
+        };
+        if keeps {
+            observation.judged_restored(&governed.container).await?;
+        }
+        Ok(keeps)
     }
 
     async fn supervise(
@@ -1091,9 +1126,14 @@ impl LocalMachine {
         containers: &ContainerRuntime,
         gate: &held_back::BootGate,
     ) -> Result<(), Error> {
-        containers.observation().managed_inventory().await?;
         let lifecycle = containers.lifecycle();
         let every = lifecycle.every_governed().await?;
+        for governed in &every {
+            containers
+                .observation()
+                .adopt_if_restored(&governed.container)
+                .await?;
+        }
         let named: Vec<(Governed, ServiceBirth)> = {
             let _records = RECORDS.lock().await;
             let batons = lifecycle.batons().await?;
@@ -1151,6 +1191,12 @@ impl LocalMachine {
                 })
             })
             .collect();
+        for governed in every.iter().filter(|governed| governed.running) {
+            if !self.keeps_restored(containers, governed, gate).await? {
+                lifecycle.stop_stray(&governed.container).await?;
+                tracing::warn!(container = %governed.container, "stopped a restored copy the Baton can't keep running");
+            }
+        }
         for (governed, _) in named {
             match self.restart_named(&governed, gate).await {
                 Ok(Restart::Done) => {

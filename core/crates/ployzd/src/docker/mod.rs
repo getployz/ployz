@@ -803,6 +803,14 @@ impl Observation {
         Ok(listed.into_iter().map(|(id, _)| id).collect())
     }
 
+    pub(crate) async fn restored_unjudged(&self, id: &ContainerId) -> Result<bool, Error> {
+        Ok(self.specs.restored_unjudged(id).await?)
+    }
+
+    pub(crate) async fn judged_restored(&self, id: &ContainerId) -> Result<(), Error> {
+        Ok(self.specs.judged_restored(id).await?)
+    }
+
     pub(crate) async fn adopt_if_restored(&self, id: &ContainerId) -> Result<(), Error> {
         let listed = self.managed_slots().await?;
         let Some(slot) = listed
