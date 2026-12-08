@@ -554,8 +554,10 @@ async fn publishing_a_sealing_public_key_never_replaces_the_clusters() {
 }
 
 #[tokio::test]
-async fn a_replayed_older_backup_bucket_never_replaces_the_published_one() {
-    use ployz_core::authority::{BucketApproval, BucketRecord, Signed, Signer, Timestamp};
+async fn every_published_backup_bucket_stays_readable_newest_first() {
+    use ployz_core::authority::{
+        BucketApproval, BucketRecord, RecordDigest, Signed, Signer, Timestamp,
+    };
     let (store, task) = identity_store(corrosion_db()).await;
     let signer = Signer::from_seed(&[7; 32]);
     let approval = |generation| {
@@ -571,13 +573,21 @@ async fn a_replayed_older_backup_bucket_never_replaces_the_published_one() {
         };
         BucketApproval::Signed(Signed::sign(&record, &signer).unwrap())
     };
-    let newer = approval(3);
-    store.publish_backup_bucket(3, &newer).await.unwrap();
-    store.publish_backup_bucket(2, &approval(2)).await.unwrap();
-    assert_eq!(store.backup_bucket().await.unwrap(), Some(newer));
-    let newest = approval(4);
-    store.publish_backup_bucket(4, &newest).await.unwrap();
-    assert_eq!(store.backup_bucket().await.unwrap(), Some(newest));
+    let (second, third) = (approval(2), approval(3));
+    for (generation, approval) in [(3, &third), (2, &second), (3, &third)] {
+        store
+            .publish_backup_bucket(
+                generation,
+                RecordDigest::of_body(&generation.to_string()),
+                approval,
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        store.unverified_backup_buckets().await.unwrap(),
+        vec![third, second]
+    );
     task.abort();
 }
 

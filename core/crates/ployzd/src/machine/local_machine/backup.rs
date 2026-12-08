@@ -3,7 +3,7 @@ use std::{io, path::Path, time::SystemTime};
 use ployz_core::{
     BackupBucketSet, BackupNowDone, BackupNowRequest, PlatformPurpose, SetBackupBucketRequest,
     authority::{
-        AuthorityRefusal, BucketApproval, BucketFacts, BucketRecord, RecordDigest, bucket,
+        AuthorityRefusal, BucketApproval, BucketFacts, InstalledBucket, RecordDigest, bucket,
     },
     backup::BucketCredentials,
 };
@@ -63,19 +63,7 @@ impl HeldBucket {
 
 struct Opened {
     held: HeldBucket,
-    record: BucketRecord,
-    credentials: BucketCredentials,
-}
-
-impl Opened {
-    fn bucket(&self) -> Result<Bucket, BucketError> {
-        Bucket::open(
-            &self.record.endpoint,
-            &self.record.bucket,
-            &self.record.region,
-            &self.credentials,
-        )
-    }
+    bucket: Bucket,
 }
 
 fn take_offer(
@@ -85,17 +73,42 @@ fn take_offer(
     held: Option<&HeldBucket>,
 ) -> Result<(Accept, Opened), BackupError> {
     let verified = bucket::verify(approval, facts).map_err(BackupError::Refused)?;
-    if verified.record.endpoint.scheme() != "https" {
-        return Err(BackupError::Insecure(verified.record.endpoint));
+    let checked = InstalledBucket {
+        record: verified.record,
+        digest: verified.digest,
+    };
+    admit(approval, checked, key, held)
+}
+
+fn take_installed(
+    approval: &BucketApproval,
+    key: &SealingKey,
+    held: Option<&HeldBucket>,
+) -> Result<(Accept, Opened), BackupError> {
+    let checked = bucket::installed(approval, key.public_key()).map_err(BackupError::Refused)?;
+    admit(approval, checked, key, held)
+}
+
+fn admit(
+    approval: &BucketApproval,
+    InstalledBucket { record, digest }: InstalledBucket,
+    key: &SealingKey,
+    held: Option<&HeldBucket>,
+) -> Result<(Accept, Opened), BackupError> {
+    if record.endpoint.scheme() != "https" {
+        return Err(BackupError::Insecure(record.endpoint));
     }
     let opened = key
-        .open_platform(PlatformPurpose::BackupBucket, &verified.record.credentials)
+        .open_platform(PlatformPurpose::BackupBucket, &record.credentials)
         .ok_or(BackupError::Credentials)?;
     let credentials: BucketCredentials =
         serde_json::from_slice(&opened).map_err(|_| BackupError::Credentials)?;
+    if credentials.access_key_id.is_empty() || credentials.secret_access_key.is_empty() {
+        return Err(BackupError::Credentials);
+    }
     let offered = Record {
-        generation: verified.record.generation,
-        digest: verified.digest,
+        generation: record.generation,
+        digest,
     };
     let accept =
         decide::accept(held.map(HeldBucket::floor).as_ref(), &offered).map_err(|refused| {
@@ -107,16 +120,21 @@ fn take_offer(
                 decide::Refused::Forked => BackupError::Forked(offered.generation),
             }
         })?;
+    let bucket = Bucket::open(
+        &record.endpoint,
+        &record.bucket,
+        &record.region,
+        &credentials,
+    )?;
     Ok((
         accept,
         Opened {
             held: HeldBucket {
                 approval: approval.clone(),
                 generation: offered.generation,
-                digest: offered.digest,
+                digest,
             },
-            record: verified.record,
-            credentials,
+            bucket,
         },
     ))
 }
@@ -137,13 +155,15 @@ fn keep_held(data_dir: &Path, held: &HeldBucket) -> Result<(), BackupError> {
     atomic_write(&data_dir.join(HELD_FILE), &bytes, 0o600).map_err(BackupError::File)
 }
 
-/// Whether this Server or its Cluster holds a backup bucket record, whose backups only the
-/// current Sealing Key opens.
 pub(super) async fn bucket_known(local: &LocalMachine) -> Result<bool, Error> {
     if read_held(local.owner.data_dir())?.is_some() {
         return Ok(true);
     }
-    Ok(local.replicated()?.backup_bucket().await?.is_some())
+    Ok(!local
+        .replicated()?
+        .unverified_backup_buckets()
+        .await?
+        .is_empty())
 }
 
 impl LocalMachine {
@@ -152,11 +172,6 @@ impl LocalMachine {
             .ok_or(BackupError::NoSealingKey)
     }
 
-    /// # Errors
-    /// Returns [`BackupError::Refused`] for a record a key this Server trusts didn't approve
-    /// for backups, or one naming another Cluster; [`BackupError::Insecure`],
-    /// [`BackupError::Credentials`], [`BackupError::Older`] or [`BackupError::Forked`] for one
-    /// this Server can't take; and the errors of keeping and publishing it.
     pub(crate) async fn set_backup_bucket(
         &self,
         SetBackupBucketRequest { approval }: SetBackupBucketRequest,
@@ -175,68 +190,54 @@ impl LocalMachine {
             if accept == Accept::Take {
                 keep_held(data_dir, &opened.held)?;
             }
+            let HeldBucket {
+                approval,
+                generation,
+                digest,
+            } = opened.held;
             local
                 .replicated()?
-                .publish_backup_bucket(opened.held.generation, &opened.held.approval)
+                .publish_backup_bucket(generation, digest, &approval)
                 .await?;
-            tracing::info!(
-                generation = opened.held.generation,
-                digest = %opened.held.digest,
-                "took the backup bucket record"
-            );
-            Ok(BackupBucketSet {
-                generation: opened.held.generation,
-                digest: opened.held.digest,
-            })
+            tracing::info!(generation, %digest, "took the backup bucket record");
+            Ok(BackupBucketSet { generation, digest })
         })
         .await
     }
 
-    /// The bucket this Server holds, raised to a newer record a trusted Server published.
-    async fn held_bucket(&self) -> Result<(Opened, SealingKey), Error> {
-        let published = self.replicated()?.backup_bucket().await?;
+    async fn raise_held_bucket(&self) -> Result<(Opened, SealingKey), Error> {
+        let published = self.replicated()?.unverified_backup_buckets().await?;
         self.finish_mutation(move |local| async move {
-            let record = local.record();
             let key = local.sealing_for_backups()?;
-            let trusted = record.trusted_keys();
-            let facts = BucketFacts {
-                cluster: Some(key.public_key()),
-                trusted: &trusted,
-            };
             let data_dir = local.owner.data_dir();
             let held = read_held(data_dir)?;
-            if let Some(published) = published {
-                match take_offer(&published, &facts, &key, held.as_ref()) {
+            for approval in &published {
+                match take_installed(approval, &key, held.as_ref()) {
                     Ok((Accept::Take, opened)) => {
                         keep_held(data_dir, &opened.held)?;
                         return Ok((opened, key));
                     }
                     Ok((Accept::Same, opened)) => return Ok((opened, key)),
-                    Err(error) if held.is_none() => return Err(error.into()),
                     Err(error) => {
-                        tracing::warn!(%error, "kept this Server's backup bucket record over the published one");
+                        tracing::debug!(%error, "passed over a published backup bucket record");
                     }
                 }
             }
             let held = held.ok_or(BackupError::NoBucket)?;
-            let (_, opened) = take_offer(&held.approval, &facts, &key, None)?;
+            let (_, opened) = take_installed(&held.approval, &key, Some(&held))?;
             Ok((opened, key))
         })
         .await
     }
 
-    /// # Errors
-    /// Returns [`BackupError::NoBucket`] when the Cluster has no backup bucket, the
-    /// refusals of a held record that no longer verifies, and the bucket's errors.
     pub(crate) async fn backup_now(
         &self,
         BackupNowRequest { volume }: BackupNowRequest,
     ) -> Result<BackupNowDone, Error> {
-        let (opened, key) = self.held_bucket().await?;
-        let bucket = opened.bucket().map_err(BackupError::Bucket)?;
+        let (opened, key) = self.raise_held_bucket().await?;
         let keys = key.backup_keys();
         let backups = VolumeBackups {
-            bucket: &bucket,
+            bucket: &opened.bucket,
             keys: &keys,
             volume,
         };

@@ -108,6 +108,12 @@ fn a_record_for_another_cluster_or_from_an_unknown_key_is_refused() {
             field: MismatchField::Cluster
         })
     );
+    assert_eq!(
+        installed(&by_device(), SealingPublicKey::from_bytes([8; 32])),
+        Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::Cluster
+        })
+    );
     let stranger = Signer::from_seed(&[8; 32]);
     let signed = Signed::sign(
         &record(SignerKey::Device(stranger.public().into())),

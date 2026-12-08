@@ -1,6 +1,6 @@
 use ployz_core::{
     Ciphertext, DeviceKey, SealingPublicKey,
-    authority::{Signed, Signer, SignerKey, Timestamp, TrustedKeys},
+    authority::{BucketRecord, Signed, Signer, SignerKey, Timestamp, TrustedKeys},
 };
 
 use super::*;
@@ -62,8 +62,32 @@ fn a_server_takes_a_bucket_its_own_key_approved_and_opens_its_credentials() {
     let (accept, opened) =
         offer(&key, &signed(&record(key.public_key(), 1), &device()), None).unwrap();
     assert_eq!(accept, Accept::Take);
-    assert_eq!(opened.credentials.secret_access_key, "secret");
     assert_eq!(opened.held.generation, 1);
+}
+
+#[test]
+fn a_bucket_stays_in_use_after_its_signer_is_removed() {
+    let key = SealingKey::generate();
+    let approval = signed(&record(key.public_key(), 1), &device());
+    let (_, opened) = offer(&key, &approval, None).unwrap();
+    let held = opened.held;
+
+    assert!(matches!(
+        take_installed(&held.approval, &key, Some(&held)),
+        Ok((Accept::Same, _))
+    ));
+    assert!(matches!(
+        take_offer(
+            &signed(&record(key.public_key(), 2), &device()),
+            &BucketFacts {
+                cluster: Some(key.public_key()),
+                trusted: &TrustedKeys::new(vec![], vec![], []),
+            },
+            &key,
+            Some(&held),
+        ),
+        Err(BackupError::Refused(_))
+    ));
 }
 
 #[test]
@@ -103,6 +127,12 @@ fn a_bucket_whose_credentials_dont_open_here_is_refused() {
             &key.public_key(),
             PlatformPurpose::BackupBucket,
             b"not credentials",
+        )
+        .unwrap(),
+        ployz_core::seal_platform(
+            &key.public_key(),
+            PlatformPurpose::BackupBucket,
+            br#"{"access_key_id":"","secret_access_key":"secret"}"#,
         )
         .unwrap(),
     ] {

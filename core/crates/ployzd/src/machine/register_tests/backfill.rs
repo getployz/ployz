@@ -262,6 +262,7 @@ async fn generate_never_replaces_a_lost_key_the_clusters_backups_need() {
     replicated
         .publish_backup_bucket(
             1,
+            ployz_core::authority::RecordDigest::of_body("1"),
             &BucketApproval::Signed(Signed::sign(&record, &signer).unwrap()),
         )
         .await
