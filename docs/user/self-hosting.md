@@ -270,6 +270,16 @@ full, Cloud answers `503` and the server keeps the batch and sends it again. Kee
 through upgrades, since it holds what ClickHouse hasn't written yet. Back up the
 `ployz-cloud-self-host_clickhouse-data` volume if you want to keep the history.
 
+ClickHouse keeps its own query, part, error and crash logs for 3 days and writes none of its
+other internal logs. An install that ran the profile before this release still holds the old
+ones. To free that space, drop them once after upgrading:
+
+```sh
+docker compose --profile observe up -d --wait clickhouse
+docker compose --profile observe exec -T clickhouse clickhouse-client -q "SELECT 'DROP TABLE system.' || name || ' SYNC;' FROM system.tables WHERE database = 'system' AND match(name, '_log(_[0-9]+)?\$') AND engine LIKE '%MergeTree' FORMAT TSVRaw" \
+  | docker compose --profile observe exec -T clickhouse clickhouse-client --multiquery --max_table_size_to_drop=0
+```
+
 Ployz masks the values it sealed from what a server sends, but only on a best-effort basis.
 A secret that is encoded, shorter than 6 bytes, split by a very long line, or not one Ployz
 sealed can reach Ployz Cloud. Don't print secrets from your services.

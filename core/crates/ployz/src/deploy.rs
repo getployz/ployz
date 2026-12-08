@@ -546,6 +546,39 @@ pub struct DeploySnapshot {
     /// cover, or the entry when those rows are unread. A prune skips on any.
     pub prune_unread: BTreeMap<MachineId, RpcError>,
     pub down_with_full_disk: BTreeSet<MachineId>,
+    pub failover_holds: BTreeMap<ServiceName, FailoverHold>,
+}
+
+fn failover_held(service: &ServiceName, volume: &str, hold: &FailoverHold) -> String {
+    let FailoverHold {
+        writer,
+        on,
+        running,
+        dropped,
+        ..
+    } = hold;
+    let retire = format!("ployz volume retire {volume} --on {on}");
+    match (dropped, running) {
+        (false, _) => format!(
+            "{service} still runs on {writer}, and its failover to {on} never started, so this deploy leaves {service} on {writer}. Keep it there with {retire}, which drops the failover and discards it; nothing is lost."
+        ),
+        (true, true) => format!(
+            "{service} still runs on {writer}, and its dropped failover to {on} is still staged, so this deploy leaves {service} on {writer}. Discard it with {retire}; nothing is lost."
+        ),
+        (true, false) => format!(
+            "{service}'s dropped failover to {on} is still staged, so this deploy doesn't start {service} there. Discard it with {retire}, then deploy to start {service} on {writer} again."
+        ),
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FailoverHold {
+    pub writer: String,
+    pub on: String,
+    pub on_id: MachineId,
+    pub running: bool,
+    pub dropped: bool,
+    pub origins: Vec<ployz_core::VolumeOrigin>,
 }
 
 /// A read of a Namespace on every Server that invites a call, made alongside a plan that
@@ -1277,6 +1310,12 @@ pub enum PlanError {
         machine: MachineName,
         unread: Unread,
     },
+    #[error("{}", failover_held(.service, .volume, .hold))]
+    FailoverNeverStarted {
+        service: ServiceName,
+        volume: String,
+        hold: Box<FailoverHold>,
+    },
     /// A Docker Volume this Deploy would create, which a Machine that did not answer
     /// its listing may already hold.
     #[error("{}", holder_unknown(.name, .machine, *.unheard))]
@@ -1658,6 +1697,7 @@ impl PlanError {
             | Self::StatefulVolumeCount { .. }
             | Self::CannotMove { .. }
             | Self::FirstCopyUnfit { .. }
+            | Self::FailoverNeverStarted { .. }
             | Self::VolumeOriginsUnchecked { .. } => row(Conflict, Conflict, Internal, false),
             Self::RegionUnmatched { .. }
             | Self::VolumeOutsideRegion { .. }
@@ -1724,6 +1764,7 @@ impl PlanError {
             | Self::StatefulVolumeCount { .. }
             | Self::CannotMove { .. }
             | Self::FirstCopyUnfit { .. }
+            | Self::FailoverNeverStarted { .. }
             | Self::VolumeOriginsUnchecked { .. }
             | Self::RegionUnmatched { .. }
             | Self::VolumeOutsideRegion { .. }
@@ -1753,6 +1794,13 @@ impl PlanError {
                 serde_json::json!({ "reason": "stateful_volume_count" })
             }
             Self::CannotMove { .. } => serde_json::json!({ "reason": "cannot_move" }),
+            Self::FailoverNeverStarted { volume, hold, .. } => serde_json::json!({
+                "reason": "failover_never_started",
+                "server": hold.writer,
+                "failover": hold.on,
+                "volume": volume,
+                "dropped": hold.dropped,
+            }),
             Self::VolumeOriginsUnchecked { names, .. } => serde_json::json!({
                 "reason": "upgrade_required",
                 "servers": names,

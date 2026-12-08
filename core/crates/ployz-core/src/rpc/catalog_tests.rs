@@ -223,6 +223,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "EndSession",
+        "end_session",
+        "ployz.machine.end-session.v1",
+        "Always",
+        "Operator",
+        "Unary",
+    ),
+    (
         "ListContainers",
         "list_containers",
         "ployz.container.list.v1",

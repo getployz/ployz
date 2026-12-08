@@ -11,7 +11,7 @@ use super::{
     Error, account, approval, build, catalog, cloud, cluster, completion, config, config_item,
     context, deploy, device, docs, domain, env, events, github, github_rule, ingress, key, link,
     login, mcp, metrics, operator, permissions, preview, private_access, project, recovery, region,
-    review, server, service, trash, up, volume,
+    review, server, service, template, trash, up, volume,
 };
 use crate::ui::{self, Run};
 use Approval::{Always, Depends, Never};
@@ -1189,6 +1189,28 @@ pub(crate) const VOLUME_RM: Verb = Verb::cloud(
     Run::Result(volume::remove),
 )
 .docs("services/volumes.md");
+pub(crate) const TEMPLATE_INSTALL: Verb = Verb::cloud(
+    "template install",
+    Never,
+    template::install_command,
+    Run::Result(template::install),
+)
+.docs("cli/templates.md")
+.stdin(&[("--file", Stdin::OnDash), ("--secret-file", Stdin::OnDash)]);
+pub(crate) const TEMPLATE_LS: Verb = Verb::local(
+    "template ls",
+    Never,
+    template::list_command,
+    Run::Result(template::list),
+)
+.docs("cli/templates.md");
+pub(crate) const TEMPLATE_SHOW: Verb = Verb::local(
+    "template show",
+    Never,
+    template::show_command,
+    Run::Result(template::show),
+)
+.docs("cli/templates.md");
 pub(crate) const TRASH_RM: Verb = Verb::cloud(
     "trash rm",
     Always,
@@ -1407,6 +1429,9 @@ pub(crate) const VERBS: &[Verb] = &[
     SERVICE_STOP,
     SET,
     STATUS,
+    TEMPLATE_INSTALL,
+    TEMPLATE_LS,
+    TEMPLATE_SHOW,
     TRASH_RM,
     UNSET,
     UP,
@@ -1518,6 +1543,10 @@ const GROUPS: &[Group] = &[
     Group {
         path: "service",
         command: service::group,
+    },
+    Group {
+        path: "template",
+        command: template::group,
     },
     Group {
         path: "trash",

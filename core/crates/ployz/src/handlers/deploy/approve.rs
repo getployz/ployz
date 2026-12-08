@@ -52,6 +52,7 @@ pub(in crate::handlers) struct DeviceApproval {
     /// saves.
     pub(in crate::handlers) rule: Option<SavedRule>,
     pub(in crate::handlers) selected: Vec<Signed<SelectedCommit>>,
+    pub(in crate::handlers) replaced: Vec<crate::handlers::key::Replaced>,
 }
 
 /// The Cluster as this Device sees it: the Sealing key every Server holds and the
@@ -182,6 +183,7 @@ pub(in crate::handlers) fn sign(
                  the deploy. Run ployz status, then deploy again.",
             ));
         }
+        Probe::AwaitsRecovery(waiting) => return Err(awaits_recovery(&waiting, "the deploy")),
         Probe::Signing(enforcing) => enforcing,
     };
     admit(matches, &enforcing.behind, SIGNED_VERSION_CAPABILITY)?;
@@ -277,6 +279,16 @@ pub(in crate::handlers) fn sign(
             .collect();
         Some(Held::of(&namespace, &listing.containers, unheard))
     });
+    let direct = evidence
+        .as_ref()
+        .is_some_and(|evidence| evidence.answers_for_itself);
+    let adopted = birth::adopt(
+        &mut target,
+        (&namespace, &plan.volumes, held.as_ref().filter(|_| direct)),
+        now,
+        |name| birth::nonce(&seed, name),
+    );
+    let minted: ployz_core::authority::Births = minted.into_iter().chain(adopted).collect();
     let mounts = Mounts {
         namespace: &namespace,
         volumes: &plan.volumes,
@@ -299,6 +311,16 @@ pub(in crate::handlers) fn sign(
             }
         })?;
     show(&approved, flag(matches, "show-signed"));
+    let replaced = birth::moves(&target, &namespace, &before)
+        .into_iter()
+        .map(|moved| crate::handlers::key::Replaced {
+            service: moved.service,
+            from: moved.from,
+            to: moved.to,
+            from_name: moved.from_name,
+            to_name: moved.to_name,
+        })
+        .collect();
     let forget_older = flag(matches, "forget-older");
     if forget_older {
         crate::ui::note(forgetting(&approved));
@@ -341,6 +363,7 @@ pub(in crate::handlers) fn sign(
             approved,
             rule: None,
             selected: Vec::new(),
+            replaced: Vec::new(),
         }));
     }
     let pushes = (source.as_ref())
@@ -499,6 +522,7 @@ pub(in crate::handlers) fn sign(
         approved,
         rule,
         selected,
+        replaced,
     }))
 }
 
@@ -1632,12 +1656,25 @@ pub(in crate::handlers) fn keyless(matches: &ArgMatches) -> bool {
         })
 }
 
+pub(in crate::handlers) fn awaits_recovery(names: &[String], what: &str) -> Error {
+    Error::coded(
+        RpcErrorCode::Unavailable,
+        format!(
+            "{} {} waiting for the cluster's key, so this device can't sign {what}. Give it the key from this computer, then try again.",
+            names.join(", "),
+            if names.len() == 1 { "is" } else { "are" },
+        ),
+    )
+    .hint(Hint::Next(crate::recovery_copy::RECOVER_LINE.to_owned()))
+}
+
 /// What the Servers say about checking what this device signs.
 #[derive(Debug, PartialEq)]
 pub(in crate::handlers) enum Probe {
     Signing(Enforcing),
     /// None reported the Cluster's Sealing key.
     NoClusterKey,
+    AwaitsRecovery(Vec<String>),
     /// No Server answered in time.
     Unknown,
 }
@@ -1705,7 +1742,22 @@ async fn asked(client: &Client, machines: &BTreeSet<MachineId>) -> BTreeMap<Mach
 fn enforced(observed: &[MachineObservation], answered: &BTreeMap<MachineId, bool>) -> Probe {
     let Some(cluster) = cluster_sealing_key(observed.iter().map(|observed| &observed.machine))
     else {
-        return Probe::NoClusterKey;
+        let waiting: Vec<_> = observed
+            .iter()
+            .map(|observed| &observed.machine)
+            .filter(|machine| {
+                matches!(
+                    machine.runtime.sealing,
+                    Some(ployz_core::Sealing::AwaitsRecovery { .. })
+                )
+            })
+            .map(|machine| machine.name.to_string())
+            .collect();
+        return if waiting.is_empty() {
+            Probe::NoClusterKey
+        } else {
+            Probe::AwaitsRecovery(waiting)
+        };
     };
     let mut machines: Vec<_> = observed
         .iter()

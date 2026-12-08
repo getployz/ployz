@@ -5,6 +5,8 @@ import { StoreRefused } from "#/lib/refusal";
 import { asTestDouble } from "#/lib/test-double";
 import { type AdmitDeploy, admitDeploy } from "#/modules/config-store/admit-deploy";
 import { environmentKey } from "#/modules/config-store/environment-ref";
+import { keepSessionsIn } from "#/modules/passkeys/browser-session";
+import { memorySessions } from "#/modules/passkeys/browser-session.test-fixture";
 import * as passkeys from "#/modules/passkeys/passkey-statement";
 import { admission, type Answer, type Ask, type DeploySteps, deployWith, type PlannedPick, prepareDeploy, sendAnswer, signVersions, withAnswer } from "./deploy-tap";
 import { type DeploySource, type DeployTap, outdated, SIGNS_PICK } from "./deploy-tap.server";
@@ -189,5 +191,49 @@ describe("a picked commit", () => {
     expect(admission({ plan, servers, source: undefined, covered: new Set(), carriedPickBuilders: new Set(["web"]), rule: { kind: "none" } })).toMatchObject({ kind: "admit" });
     expect(admission({ plan: { unsigned: [], picks: [pick(false)] }, servers, source: undefined, covered: new Set(), carriedPickBuilders: new Set(), rule: { kind: "none" } }))
       .toMatchObject({ kind: "admit" });
+  });
+});
+
+describe("a deploy in a session", () => {
+  const owner = { user: "ada", organization: "acme" };
+  const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+  const versionsOnly = async () => ({
+    kind: "plan" as const,
+    plan: asTestDouble<PlanView>()({ version: "v1", namespace: "app", unsigned: [], sources: ["web"], target: view().target }),
+    tap: ready, commits: view().sources.map((source) => ({ source, commit: COMMIT })),
+  });
+  const withRule = async () => ({
+    kind: "plan" as const, plan: asTestDouble<PlanView>()({ version: "v1", namespace: "app", unsigned: [] }), tap: ready,
+    source: { kind: "sign" as const, view: view(), unchecked: false },
+  });
+  const asked = async (read: typeof versionsOnly | typeof withRule, id: string) => {
+    const prepared = await prepareDeploy(admitDeploy(here, id), read, async () => ({ ownerId: 7 }), Date.now() - 60_000);
+    if (prepared.kind !== "ask") throw new Error(`asked: ${prepared.kind}`);
+    return prepared.ask;
+  };
+
+  it("asks the passkey once to start it, then deploys again with no prompt, and a deploy carrying the rule still asks", async () => {
+    const restore = keepSessionsIn(memorySessions());
+    const prompt = vi.spyOn(passkeys, "signWithPasskey").mockImplementation(async (body) => ({ body, signatures: [], assertions: [] }));
+    try {
+      const first = await signVersions(await asked(versionsOnly, "s1"), owner);
+      expect(prompt.mock.calls.map(([, purpose]) => purpose)).toEqual(["session"]);
+      expect(first.versions[0]?.statement.proposal?.session).toBeDefined();
+      expect(JSON.parse(first.versions[0]?.statement.body ?? "{}")).toMatchObject({ signer: "session" });
+      const issued = (signed: { body: string } | undefined) => (JSON.parse(signed?.body ?? "{}") as { issued_at: number }).issued_at;
+      const bundle = first.versions[0]?.statement.proposal;
+      expect(issued(bundle)).toBeGreaterThanOrEqual(issued(bundle?.session));
+
+      await signVersions(await asked(versionsOnly, "s2"), owner);
+      expect(prompt).toHaveBeenCalledTimes(1);
+
+      const rule = await asked(withRule, "s3");
+      expect(rule.inSession).toBeNull();
+      const answer = await signVersions(rule, owner);
+      expect(prompt.mock.calls.map(([, purpose]) => purpose)).toEqual(["session", "workflow"]);
+      expect(answer.rule?.rule.proposal?.session).toBeUndefined();
+    } finally {
+      restore();
+    }
   });
 });

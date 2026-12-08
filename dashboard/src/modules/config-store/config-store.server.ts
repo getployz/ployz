@@ -32,9 +32,11 @@ import { Database } from "#/server/database.server";
 import { countOrganizationMachines } from "#/modules/runtime/connections.server";
 import { readClusterSealing } from "#/modules/sealing/cluster-sealing.server";
 import { writeAdmitted } from "#/modules/volume-placement/volume-placement.server";
+import { type EnvironmentResourceIds, pruneDiscardedCanvasGroups } from "#/modules/canvas/canvas-groups.server";
 import type { StoreAnswer, StoreWriteResult, StoreCall, StoreRead, StoreResult, ViewAnswer } from "./store.contract";
 import { environmentKey } from "./environment-ref";
 import { TRASH_SECONDS } from "./store-trash";
+import { findOnlineTemplate, readOnlineTemplates } from "./online-templates.server";
 
 /** One view Cloud reads for itself, with no evidence: its own lookups, such as a Deployment's Namespace for its logs. */
 export const readStore = <Q extends ConfigQuery>(organizationId: string, query: Q) =>
@@ -190,9 +192,29 @@ export const gatherTrusted = Effect.fn("ConfigStore.gatherTrusted")(function* (
   return trusted;
 });
 
+const readEnvironmentResourceIds = Effect.fn("ConfigStore.readEnvironmentResourceIds")(function* (
+  organizationId: string,
+  environment: StoreEnvironmentRef,
+) {
+  const store = yield* cloudStore;
+  const [servicesView, volumesView, configsView] = yield* Effect.all([
+    storeTry(() => store.read(organizationId, { query: "services", environment })),
+    storeTry(() => store.read(organizationId, { query: "volumes", environment })),
+    storeTry(() => store.read(organizationId, { query: "configs", environment })),
+  ]);
+  return {
+    services: new Set(servicesView.services.map((service) => service.id)),
+    volumes: new Set(volumesView.volumes.map((volume) => volume.id)),
+    configs: new Set(configsView.configs.map((config) => config.id)),
+  } satisfies EnvironmentResourceIds;
+});
+
 /** What a committed write leaves Cloud to do: cancel the GitHub runs a cancelled Deployment owes, run an admitted one, recheck PRs. */
 const afterWrite = Effect.fn("ConfigStore.afterWrite")(function* (
-  organizationId: string, command: ConfigCommand, written: ConfigCommitted,
+  organizationId: string,
+  command: ConfigCommand,
+  written: ConfigCommitted,
+  beforeDiscard: EnvironmentResourceIds | null = null,
 ) {
   // The cancel ended its GitHub builds in its own write, owing each run Cloud dispatched a cancel.
   if (command.command === "cancel") {
@@ -223,6 +245,18 @@ const afterWrite = Effect.fn("ConfigStore.afterWrite")(function* (
         yield* resolveNotificationsByPrefix(organizationId, `deploy-failed:${left.deployment.environment_id}`);
         yield* resolveNotificationsByPrefix(organizationId, `domain-attention:${left.deployment.environment_id}`);
       }
+    }
+  }
+  if (command.command === "discard" && written.written === "discarded" && beforeDiscard !== null) {
+    const environment = { project: written.environment.project, environment: written.environment.name };
+    const after = yield* readEnvironmentResourceIds(organizationId, environment);
+    const discarded: EnvironmentResourceIds = {
+      services: new Set([...beforeDiscard.services].filter((id) => !after.services.has(id))),
+      volumes: new Set([...beforeDiscard.volumes].filter((id) => !after.volumes.has(id))),
+      configs: new Set([...beforeDiscard.configs].filter((id) => !after.configs.has(id))),
+    };
+    if (discarded.services.size > 0 || discarded.volumes.size > 0 || discarded.configs.size > 0) {
+      yield* pruneDiscardedCanvasGroups(organizationId, written.environment.id, discarded);
     }
   }
   const sweepOwed = written.written === "deployment" ? written.remove && written.status === "applied"
@@ -261,8 +295,22 @@ export const callStore = <C extends StoreCall>(
     }
     if (call.operation === "read") {
       const query = call.query;
+      if (query.query === "templates") {
+        const online = yield* Effect.promise(() => readOnlineTemplates());
+        if (online !== null && online.length > 0) {
+          return { ok: true, value: { view: "templates" as const, templates: online } };
+        }
+      }
       if (query.query !== "sources") {
-        const value = yield* storeTry(() => store.read(organizationId, query, trusted));
+        let effectiveQuery = query;
+        if (query.query === "template_plan" && query.templateId != null && query.spec == null) {
+          const { templateId, ...rest } = query;
+          const onlineSpec = yield* Effect.promise(() => findOnlineTemplate(templateId));
+          if (onlineSpec !== null) {
+            effectiveQuery = { ...rest, spec: onlineSpec };
+          }
+        }
+        const value = yield* storeTry(() => store.read(organizationId, effectiveQuery, trusted));
         if (value.view === "domains" || value.view === "domain") {
           const domains = value.view === "domains" ? value.domains : [value.domain];
           yield* syncServiceDomainNotifications(organizationId, value.environment, domains, {
@@ -285,10 +333,15 @@ export const callStore = <C extends StoreCall>(
     // Cloud sends every user's set, so a write by a user with none named is a defect, never a grant.
     if (userId !== null && gate.permissions === undefined) return yield* Effect.die("A user's Store write names no permissions");
     const principal = yield* principalFor(userId).pipe(Effect.orDie);
+    const beforeDiscard = call.command.command === "discard"
+      ? yield* readEnvironmentResourceIds(organizationId, call.command.environment).pipe(
+          Effect.catchCause(() => Effect.succeed<EnvironmentResourceIds | null>(null)),
+        )
+      : null;
     const written = yield* writeAdmitted(organizationId, call.command, (command) =>
       storeTry(() => store.write(organizationId, command, trusted, principal)));
     // The write committed: nothing after it may answer as its refusal. What failed is logged; sweeps redo it.
-    yield* afterWrite(organizationId, call.command, written).pipe(
+    yield* afterWrite(organizationId, call.command, written, beforeDiscard).pipe(
       Effect.catchCause((cause) => Effect.logWarning("Cloud's follow-up to a committed Store write failed.", cause)),
     );
     return { ok: true, value: written };

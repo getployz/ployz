@@ -49,6 +49,7 @@ fn asked(pins: BTreeMap<String, String>) -> VersionsAsked {
         source: None,
         commits: Vec::new(),
         selected: Vec::new(),
+        signer: passkey_signer(),
     }
 }
 

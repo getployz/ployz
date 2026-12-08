@@ -311,6 +311,7 @@ mod tests {
     fn a_volume_handed_to_another_server_stays_under_its_baton_here() {
         let given = origin('a');
         let held = Record::Held(Held {
+            never_started: false,
             number: Number::FIRST,
             branch: None,
             owner: DeploymentLogId::parse("run-1").unwrap(),

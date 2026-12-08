@@ -44,6 +44,7 @@ mod preview;
 mod run_support;
 mod running;
 mod sealed;
+mod session_end;
 pub mod stderr_log;
 mod store_call;
 mod store_runner;
@@ -63,6 +64,7 @@ pub use preview::{
     observe_preview_homes, observe_signers,
 };
 pub use running::Running;
+pub use session_end::SessionEndAnswer;
 pub use store_call::store_call;
 pub(crate) use store_runner::RunLease;
 pub use store_runner::{Sources, run_deployment, run_deployment_expecting};

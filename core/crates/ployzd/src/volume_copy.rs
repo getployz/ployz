@@ -73,6 +73,8 @@ pub const READONLY_ROUTE: &str = "Ployz.Volume.Readonly";
 /// Whether a writer root's data arrived by a seed or a promote of a copy, with no signed
 /// Copy step: a Baton's first start refuses such a root.
 pub const ARRIVED_ROUTE: &str = "Ployz.Volume.Arrived";
+/// Stamps a birth's origin on a writer root of data from before births that began here.
+pub const ADOPT_ROUTE: &str = "Ployz.Volume.Adopt";
 /// The Volume loop's hour: an Hourly snapshot of each writer root written since its newest,
 /// then every Volume's snapshots pruned as the Pool's room calls for.
 pub const SNAPSHOT_TICK_ROUTE: &str = "Ployz.Snapshot.Tick";
@@ -191,6 +193,12 @@ pub struct SnapshotTakeRequest {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ArrivedRequest {
     pub name: DockerVolumeName,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct AdoptRequest {
+    pub name: DockerVolumeName,
+    pub origin: ployz_core::VolumeOrigin,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

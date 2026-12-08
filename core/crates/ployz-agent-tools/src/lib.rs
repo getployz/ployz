@@ -29,6 +29,7 @@ mod server;
 mod service;
 pub mod status;
 mod step;
+mod template;
 mod volume;
 
 pub use machine::{
@@ -98,6 +99,9 @@ tools! {
     service::ServiceUpdate,
     service::ServiceRename,
     service::ServiceRemove,
+    template::TemplateList,
+    template::TemplateShow,
+    template::TemplateInstall,
     domain::DomainCheck,
     domain::DomainSet,
     domain::DomainRemove,

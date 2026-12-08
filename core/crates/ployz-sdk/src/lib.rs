@@ -402,6 +402,21 @@ impl Client {
         to_json(&self.inner.trust_key(step).await.map_err(rpc_to_napi)?)
     }
 
+    /// Hand a dashboard session's End, signed by the session's own key, to every Server;
+    /// each checks it itself. One answer per Server, refused or not.
+    ///
+    /// # Errors
+    /// Returns a generated [`RpcError`] JSON payload when `end` is not a signed End or the
+    /// session is closed.
+    #[napi(ts_return_type = "Promise<SessionEndAnswer[]>")]
+    pub async fn end_session(
+        &self,
+        #[napi(ts_arg_type = "Signed")] end: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let end = from_js(end).map_err(invalid_argument)?;
+        to_json(&self.inner.end_session(end).await.map_err(rpc_to_napi)?)
+    }
+
     /// Inspect identity and Management Client labels on this session.
     ///
     /// # Errors

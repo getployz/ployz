@@ -536,6 +536,7 @@ define_responses! {
     SealingKeyShared(SealingKeyShared) => "sealing_key_shared";
     Left(Left) => "left";
     Forgotten(Forgotten) => "forgotten";
+    SessionEnded(SessionEnded) => "session_ended";
     MetricsLiveReply(MetricsLiveReply) => "metrics_live";
     HandoffsRestored(HandoffsRestored) => "handoffs_restored";
     Error(RpcError) => "error";

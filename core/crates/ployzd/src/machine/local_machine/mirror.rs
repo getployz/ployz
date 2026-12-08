@@ -625,6 +625,7 @@ mod tests {
         let line = KeptBaton {
             birth: birth(4),
             record: Record::Held(ployz_core::baton::Held::<ployz_core::baton::MachineIds> {
+                never_started: false,
                 number: ployz_core::baton::Number(9),
                 branch: Some(ployz_core::authority::StepDigest::of("anyway")),
                 owner: ployz_core::DeploymentLogId::parse("r9").unwrap(),
@@ -675,6 +676,7 @@ mod tests {
         let line = KeptBaton {
             birth: birth(4),
             record: Record::Held(ployz_core::baton::Held::<ployz_core::baton::MachineIds> {
+                never_started: false,
                 number: ployz_core::baton::Number(9),
                 branch: None,
                 owner: ployz_core::DeploymentLogId::parse("r9").unwrap(),

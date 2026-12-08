@@ -1,0 +1,72 @@
+{
+  "appVersion": "9.4",
+  "category": "database",
+  "description": "A relational database for apps such as Ghost, WordPress and Laravel.",
+  "icon": "mysql",
+  "id": "mysql",
+  "name": "MySQL",
+  "schema": 1,
+  "services": [
+    {
+      "env": {
+        "MYSQLDATABASE": {
+          "exported": true,
+          "value": "${{ MYSQL_DATABASE }}"
+        },
+        "MYSQLHOST": {
+          "exported": true,
+          "value": "${{ PLOYZ_PRIVATE_DOMAIN }}"
+        },
+        "MYSQLPASSWORD": {
+          "exported": true,
+          "value": "${{ MYSQL_ROOT_PASSWORD }}"
+        },
+        "MYSQLPORT": {
+          "exported": true,
+          "value": "3306"
+        },
+        "MYSQLUSER": {
+          "exported": true,
+          "value": "root"
+        },
+        "MYSQL_DATABASE": {
+          "exported": true,
+          "value": "ployz"
+        },
+        "MYSQL_ROOT_PASSWORD": {
+          "exported": true,
+          "value": "${{ secret(32, \"a-zA-Z\") }}"
+        },
+        "MYSQL_URL": {
+          "exported": true,
+          "value": "mysql://${{ MYSQLUSER }}:${{ MYSQL_ROOT_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:3306/${{ MYSQL_DATABASE }}"
+        }
+      },
+      "healthcheck": {
+        "command": "mysqladmin ping -h 127.0.0.1 -uroot -p\"$MYSQL_ROOT_PASSWORD\" --silent"
+      },
+      "key": "mysql",
+      "source": {
+        "image": "mysql:9.4",
+        "kind": "image"
+      },
+      "startCommand": "docker-entrypoint.sh mysqld --innodb-use-native-aio=0 --disable-log-bin --performance_schema=0",
+      "template": {
+        "id": "mysql",
+        "version": 1
+      }
+    }
+  ],
+  "version": 1,
+  "volumes": [
+    {
+      "key": "mysql-data",
+      "mounts": [
+        {
+          "path": "/var/lib/mysql",
+          "service": "mysql"
+        }
+      ]
+    }
+  ]
+}

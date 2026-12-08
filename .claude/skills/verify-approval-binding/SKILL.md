@@ -120,6 +120,7 @@ The model covers the Store writes, the Drain and the Machine routes above. These
 | Organization removal (`removeOrganization`) | no | Gated through `gateOperation`, then one Cloud teardown. `organization-removal.server.postgres.test.ts`. |
 | Cluster rename (`renameAsked`) | no | `alwaysAsks` with no effects; the run writes the name the request asked for. `cluster-name.server.postgres.test.ts`. |
 | Ingress Door switch (`switchAsked`) | no | Its run moves the hostnames it reads later, the Drain's late-read shape (#4556). Not checked against this model; the next one to add. `doors.server.postgres.test.ts`. |
+| A dashboard session's version after its window (`versions_admit` in ployzd's admission.rs) | separately | `session_version.rs` in the same crate: a breached Cloud replays any session-signed version to any Machine after End or expiry, and it must be refused unless a Member admitted that version while the session was live. `cargo nextest run -p ployz-verify session_version`; `any_after_window` and `evidence_before_check` must break it. |
 | Member role change, member removal, invite revocation | no | `defineCommand` runs `gateOperation`, then `run` in the same request, not in one transaction. `members.functions.postgres.test.ts`, `invitation.server.postgres.test.ts`. |
 
 ## Coverage

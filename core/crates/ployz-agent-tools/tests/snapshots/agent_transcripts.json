@@ -1954,6 +1954,1675 @@
     ]
   },
   {
+    "tool": "template_list",
+    "input": {},
+    "place": {
+      "project": "shop",
+      "environment": null,
+      "store": {
+        "at": "cloud",
+        "organization": "org"
+      }
+    },
+    "call_key": "call-template_list",
+    "turns": [
+      {
+        "step": {
+          "step": "done",
+          "result": {
+            "ok": true,
+            "value": {
+              "templates": [
+                {
+                  "app_version": "18",
+                  "category": "database",
+                  "description": "A relational database for most web apps, with SSL on by default.",
+                  "id": "postgres",
+                  "inputs": [],
+                  "name": "PostgreSQL",
+                  "services": [
+                    "postgres"
+                  ]
+                },
+                {
+                  "app_version": "8.2",
+                  "category": "database",
+                  "description": "An in-memory data store for caching, queues and sessions.",
+                  "id": "redis",
+                  "inputs": [],
+                  "name": "Redis",
+                  "services": [
+                    "redis"
+                  ]
+                },
+                {
+                  "app_version": "8.0",
+                  "category": "database",
+                  "description": "A document database for apps that store flexible JSON-like data.",
+                  "id": "mongodb",
+                  "inputs": [],
+                  "name": "MongoDB",
+                  "services": [
+                    "mongodb"
+                  ]
+                },
+                {
+                  "app_version": "9.4",
+                  "category": "database",
+                  "description": "A relational database for apps such as Ghost, WordPress and Laravel.",
+                  "id": "mysql",
+                  "inputs": [],
+                  "name": "MySQL",
+                  "services": [
+                    "mysql"
+                  ]
+                },
+                {
+                  "app_version": "1.123",
+                  "category": "automation",
+                  "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
+                  "id": "n8n",
+                  "inputs": [
+                    {
+                      "key": "TIMEZONE",
+                      "kind": "string",
+                      "required": false
+                    }
+                  ],
+                  "name": "n8n",
+                  "services": [
+                    "n8n",
+                    "postgres"
+                  ]
+                },
+                {
+                  "app_version": "2.17",
+                  "category": "analytics",
+                  "description": "Privacy-friendly website analytics without cookies, backed by PostgreSQL.",
+                  "id": "umami",
+                  "inputs": [],
+                  "name": "Umami",
+                  "services": [
+                    "umami",
+                    "postgres"
+                  ]
+                },
+                {
+                  "app_version": "5.118",
+                  "category": "cms",
+                  "description": "Publish a blog, newsletter or membership site, backed by MySQL.",
+                  "id": "ghost",
+                  "inputs": [],
+                  "name": "Ghost",
+                  "services": [
+                    "ghost",
+                    "mysql"
+                  ]
+                },
+                {
+                  "app_version": "11.6",
+                  "category": "observability",
+                  "description": "Dashboards and alerts for your metrics and logs, backed by PostgreSQL.",
+                  "id": "grafana",
+                  "inputs": [
+                    {
+                      "key": "ADMIN_USER",
+                      "kind": "string",
+                      "required": false
+                    }
+                  ],
+                  "name": "Grafana",
+                  "services": [
+                    "grafana",
+                    "postgres"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "tool": "template_list",
+    "input": {},
+    "place": {
+      "project": "shop",
+      "environment": null,
+      "store": {
+        "at": "local"
+      }
+    },
+    "call_key": "call-template_list",
+    "turns": [
+      {
+        "step": {
+          "step": "done",
+          "result": {
+            "ok": true,
+            "value": {
+              "templates": [
+                {
+                  "app_version": "18",
+                  "category": "database",
+                  "description": "A relational database for most web apps, with SSL on by default.",
+                  "id": "postgres",
+                  "inputs": [],
+                  "name": "PostgreSQL",
+                  "services": [
+                    "postgres"
+                  ]
+                },
+                {
+                  "app_version": "8.2",
+                  "category": "database",
+                  "description": "An in-memory data store for caching, queues and sessions.",
+                  "id": "redis",
+                  "inputs": [],
+                  "name": "Redis",
+                  "services": [
+                    "redis"
+                  ]
+                },
+                {
+                  "app_version": "8.0",
+                  "category": "database",
+                  "description": "A document database for apps that store flexible JSON-like data.",
+                  "id": "mongodb",
+                  "inputs": [],
+                  "name": "MongoDB",
+                  "services": [
+                    "mongodb"
+                  ]
+                },
+                {
+                  "app_version": "9.4",
+                  "category": "database",
+                  "description": "A relational database for apps such as Ghost, WordPress and Laravel.",
+                  "id": "mysql",
+                  "inputs": [],
+                  "name": "MySQL",
+                  "services": [
+                    "mysql"
+                  ]
+                },
+                {
+                  "app_version": "1.123",
+                  "category": "automation",
+                  "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
+                  "id": "n8n",
+                  "inputs": [
+                    {
+                      "key": "TIMEZONE",
+                      "kind": "string",
+                      "required": false
+                    }
+                  ],
+                  "name": "n8n",
+                  "services": [
+                    "n8n",
+                    "postgres"
+                  ]
+                },
+                {
+                  "app_version": "2.17",
+                  "category": "analytics",
+                  "description": "Privacy-friendly website analytics without cookies, backed by PostgreSQL.",
+                  "id": "umami",
+                  "inputs": [],
+                  "name": "Umami",
+                  "services": [
+                    "umami",
+                    "postgres"
+                  ]
+                },
+                {
+                  "app_version": "5.118",
+                  "category": "cms",
+                  "description": "Publish a blog, newsletter or membership site, backed by MySQL.",
+                  "id": "ghost",
+                  "inputs": [],
+                  "name": "Ghost",
+                  "services": [
+                    "ghost",
+                    "mysql"
+                  ]
+                },
+                {
+                  "app_version": "11.6",
+                  "category": "observability",
+                  "description": "Dashboards and alerts for your metrics and logs, backed by PostgreSQL.",
+                  "id": "grafana",
+                  "inputs": [
+                    {
+                      "key": "ADMIN_USER",
+                      "kind": "string",
+                      "required": false
+                    }
+                  ],
+                  "name": "Grafana",
+                  "services": [
+                    "grafana",
+                    "postgres"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "tool": "template_show",
+    "input": {
+      "template": "n8n"
+    },
+    "place": {
+      "project": "shop",
+      "environment": null,
+      "store": {
+        "at": "cloud",
+        "organization": "org"
+      }
+    },
+    "call_key": "call-template_show",
+    "turns": [
+      {
+        "step": {
+          "step": "done",
+          "result": {
+            "ok": true,
+            "value": {
+              "template": {
+                "appVersion": "1.123",
+                "category": "automation",
+                "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
+                "groups": [
+                  {
+                    "members": [
+                      "n8n",
+                      "postgres"
+                    ],
+                    "name": "n8n"
+                  }
+                ],
+                "icon": "n8n",
+                "id": "n8n",
+                "inputs": [
+                  {
+                    "hint": "Optional IANA timezone for scheduled workflows (e.g. America/New_York).",
+                    "key": "TIMEZONE",
+                    "kind": "string",
+                    "label": "Timezone",
+                    "required": false
+                  }
+                ],
+                "name": "n8n",
+                "schema": 1,
+                "services": [
+                  {
+                    "env": {
+                      "DB_POSTGRESDB_DATABASE": {
+                        "value": "${{ postgres.PGDATABASE }}"
+                      },
+                      "DB_POSTGRESDB_HOST": {
+                        "value": "${{ postgres.PGHOST }}"
+                      },
+                      "DB_POSTGRESDB_PASSWORD": {
+                        "value": "${{ postgres.POSTGRES_PASSWORD }}"
+                      },
+                      "DB_POSTGRESDB_PORT": {
+                        "value": "${{ postgres.PGPORT }}"
+                      },
+                      "DB_POSTGRESDB_USER": {
+                        "value": "${{ postgres.PGUSER }}"
+                      },
+                      "DB_TYPE": {
+                        "value": "postgresdb"
+                      },
+                      "GENERIC_TIMEZONE": {
+                        "value": "${{ inputs.TIMEZONE }}"
+                      },
+                      "N8N_ENCRYPTION_KEY": {
+                        "value": "${{ secret(64, \"0-9a-f\") }}"
+                      },
+                      "N8N_HOST": {
+                        "value": "${{ PLOYZ_PUBLIC_DOMAIN }}"
+                      },
+                      "N8N_PORT": {
+                        "value": "5678"
+                      },
+                      "N8N_PROTOCOL": {
+                        "value": "https"
+                      },
+                      "PORT": {
+                        "value": "5678"
+                      },
+                      "WEBHOOK_URL": {
+                        "value": "https://${{ PLOYZ_PUBLIC_DOMAIN }}/"
+                      }
+                    },
+                    "healthcheck": {
+                      "path": "/healthz",
+                      "timeoutSeconds": 60
+                    },
+                    "key": "n8n",
+                    "public": {
+                      "port": 5678
+                    },
+                    "source": {
+                      "image": "docker.io/n8nio/n8n:1.123.32",
+                      "kind": "image"
+                    },
+                    "template": {
+                      "id": "n8n",
+                      "version": 1
+                    }
+                  },
+                  {
+                    "env": {
+                      "DATABASE_URL": {
+                        "exported": true,
+                        "value": "postgresql://${{ PGUSER }}:${{ POSTGRES_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:5432/${{ PGDATABASE }}"
+                      },
+                      "PGDATA": {
+                        "exported": true,
+                        "value": "/var/lib/postgresql/data/pgdata"
+                      },
+                      "PGDATABASE": {
+                        "exported": true,
+                        "value": "${{ POSTGRES_DB }}"
+                      },
+                      "PGHOST": {
+                        "exported": true,
+                        "value": "${{ PLOYZ_PRIVATE_DOMAIN }}"
+                      },
+                      "PGPASSWORD": {
+                        "exported": true,
+                        "value": "${{ POSTGRES_PASSWORD }}"
+                      },
+                      "PGPORT": {
+                        "exported": true,
+                        "value": "5432"
+                      },
+                      "PGUSER": {
+                        "exported": true,
+                        "value": "${{ POSTGRES_USER }}"
+                      },
+                      "POSTGRES_DB": {
+                        "exported": true,
+                        "value": "n8n"
+                      },
+                      "POSTGRES_PASSWORD": {
+                        "exported": true,
+                        "value": "${{ secret(32, \"a-zA-Z\") }}"
+                      },
+                      "POSTGRES_USER": {
+                        "exported": true,
+                        "value": "postgres"
+                      },
+                      "SSL_CERT_DAYS": {
+                        "exported": true,
+                        "value": "820"
+                      }
+                    },
+                    "healthcheck": {
+                      "command": "pg_isready -h 127.0.0.1 -p 5432"
+                    },
+                    "key": "postgres",
+                    "source": {
+                      "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
+                      "kind": "image"
+                    },
+                    "template": {
+                      "id": "postgres",
+                      "version": 1
+                    }
+                  }
+                ],
+                "version": 1,
+                "volumes": [
+                  {
+                    "key": "n8n-data",
+                    "mounts": [
+                      {
+                        "path": "/home/node/.n8n",
+                        "service": "n8n"
+                      }
+                    ]
+                  },
+                  {
+                    "key": "postgres-data",
+                    "mounts": [
+                      {
+                        "path": "/var/lib/postgresql/data",
+                        "service": "postgres"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "tool": "template_show",
+    "input": {
+      "template": "n8n"
+    },
+    "place": {
+      "project": "shop",
+      "environment": null,
+      "store": {
+        "at": "local"
+      }
+    },
+    "call_key": "call-template_show",
+    "turns": [
+      {
+        "step": {
+          "step": "done",
+          "result": {
+            "ok": true,
+            "value": {
+              "template": {
+                "appVersion": "1.123",
+                "category": "automation",
+                "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
+                "groups": [
+                  {
+                    "members": [
+                      "n8n",
+                      "postgres"
+                    ],
+                    "name": "n8n"
+                  }
+                ],
+                "icon": "n8n",
+                "id": "n8n",
+                "inputs": [
+                  {
+                    "hint": "Optional IANA timezone for scheduled workflows (e.g. America/New_York).",
+                    "key": "TIMEZONE",
+                    "kind": "string",
+                    "label": "Timezone",
+                    "required": false
+                  }
+                ],
+                "name": "n8n",
+                "schema": 1,
+                "services": [
+                  {
+                    "env": {
+                      "DB_POSTGRESDB_DATABASE": {
+                        "value": "${{ postgres.PGDATABASE }}"
+                      },
+                      "DB_POSTGRESDB_HOST": {
+                        "value": "${{ postgres.PGHOST }}"
+                      },
+                      "DB_POSTGRESDB_PASSWORD": {
+                        "value": "${{ postgres.POSTGRES_PASSWORD }}"
+                      },
+                      "DB_POSTGRESDB_PORT": {
+                        "value": "${{ postgres.PGPORT }}"
+                      },
+                      "DB_POSTGRESDB_USER": {
+                        "value": "${{ postgres.PGUSER }}"
+                      },
+                      "DB_TYPE": {
+                        "value": "postgresdb"
+                      },
+                      "GENERIC_TIMEZONE": {
+                        "value": "${{ inputs.TIMEZONE }}"
+                      },
+                      "N8N_ENCRYPTION_KEY": {
+                        "value": "${{ secret(64, \"0-9a-f\") }}"
+                      },
+                      "N8N_HOST": {
+                        "value": "${{ PLOYZ_PUBLIC_DOMAIN }}"
+                      },
+                      "N8N_PORT": {
+                        "value": "5678"
+                      },
+                      "N8N_PROTOCOL": {
+                        "value": "https"
+                      },
+                      "PORT": {
+                        "value": "5678"
+                      },
+                      "WEBHOOK_URL": {
+                        "value": "https://${{ PLOYZ_PUBLIC_DOMAIN }}/"
+                      }
+                    },
+                    "healthcheck": {
+                      "path": "/healthz",
+                      "timeoutSeconds": 60
+                    },
+                    "key": "n8n",
+                    "public": {
+                      "port": 5678
+                    },
+                    "source": {
+                      "image": "docker.io/n8nio/n8n:1.123.32",
+                      "kind": "image"
+                    },
+                    "template": {
+                      "id": "n8n",
+                      "version": 1
+                    }
+                  },
+                  {
+                    "env": {
+                      "DATABASE_URL": {
+                        "exported": true,
+                        "value": "postgresql://${{ PGUSER }}:${{ POSTGRES_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:5432/${{ PGDATABASE }}"
+                      },
+                      "PGDATA": {
+                        "exported": true,
+                        "value": "/var/lib/postgresql/data/pgdata"
+                      },
+                      "PGDATABASE": {
+                        "exported": true,
+                        "value": "${{ POSTGRES_DB }}"
+                      },
+                      "PGHOST": {
+                        "exported": true,
+                        "value": "${{ PLOYZ_PRIVATE_DOMAIN }}"
+                      },
+                      "PGPASSWORD": {
+                        "exported": true,
+                        "value": "${{ POSTGRES_PASSWORD }}"
+                      },
+                      "PGPORT": {
+                        "exported": true,
+                        "value": "5432"
+                      },
+                      "PGUSER": {
+                        "exported": true,
+                        "value": "${{ POSTGRES_USER }}"
+                      },
+                      "POSTGRES_DB": {
+                        "exported": true,
+                        "value": "n8n"
+                      },
+                      "POSTGRES_PASSWORD": {
+                        "exported": true,
+                        "value": "${{ secret(32, \"a-zA-Z\") }}"
+                      },
+                      "POSTGRES_USER": {
+                        "exported": true,
+                        "value": "postgres"
+                      },
+                      "SSL_CERT_DAYS": {
+                        "exported": true,
+                        "value": "820"
+                      }
+                    },
+                    "healthcheck": {
+                      "command": "pg_isready -h 127.0.0.1 -p 5432"
+                    },
+                    "key": "postgres",
+                    "source": {
+                      "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
+                      "kind": "image"
+                    },
+                    "template": {
+                      "id": "postgres",
+                      "version": 1
+                    }
+                  }
+                ],
+                "version": 1,
+                "volumes": [
+                  {
+                    "key": "n8n-data",
+                    "mounts": [
+                      {
+                        "path": "/home/node/.n8n",
+                        "service": "n8n"
+                      }
+                    ]
+                  },
+                  {
+                    "key": "postgres-data",
+                    "mounts": [
+                      {
+                        "path": "/var/lib/postgresql/data",
+                        "service": "postgres"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "tool": "template_install",
+    "input": {
+      "template": "n8n"
+    },
+    "place": {
+      "project": "shop",
+      "environment": null,
+      "store": {
+        "at": "cloud",
+        "organization": "org"
+      }
+    },
+    "call_key": "call-template_install",
+    "turns": [
+      {
+        "step": {
+          "step": "read",
+          "asks": [
+            {
+              "at": "store",
+              "ask": {
+                "query": "template_plan",
+                "environment": {
+                  "project": "shop",
+                  "environment": null
+                },
+                "templateId": "n8n",
+                "inputs": {},
+                "secretInputsProvided": [],
+                "domains": {}
+              }
+            }
+          ]
+        },
+        "answers": [
+          {
+            "value": {
+              "batch": {
+                "commands": [
+                  {
+                    "command": "create_service",
+                    "environment": {
+                      "environment": null,
+                      "project": "shop"
+                    },
+                    "id": "9e66ca0a-6aca-4e26-b4b7-1be5f00bae84",
+                    "image": "docker.io/n8nio/n8n:1.123.32",
+                    "name": "n8n",
+                    "template": {
+                      "id": "n8n",
+                      "version": 1
+                    }
+                  },
+                  {
+                    "command": "create_service",
+                    "environment": {
+                      "environment": null,
+                      "project": "shop"
+                    },
+                    "id": "007b407e-f936-4cb4-af08-bb0df6dcac9b",
+                    "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
+                    "name": "n8n-postgres",
+                    "template": {
+                      "id": "postgres",
+                      "version": 1
+                    }
+                  },
+                  {
+                    "command": "create_volume",
+                    "environment": {
+                      "environment": null,
+                      "project": "shop"
+                    },
+                    "id": "577d7c9c-06ac-4f61-bbf3-a6a6d4adc0c4",
+                    "mounts": [
+                      {
+                        "path": "/home/node/.n8n",
+                        "service": "n8n"
+                      }
+                    ],
+                    "name": "n8n-data",
+                    "shared_writes": false,
+                    "storage": {
+                      "kind": "provisioned",
+                      "maximumBytes": 5000000000
+                    },
+                    "storage_locked": false
+                  },
+                  {
+                    "command": "create_volume",
+                    "environment": {
+                      "environment": null,
+                      "project": "shop"
+                    },
+                    "id": "0023174c-4a5f-46b5-96fe-19c6337197f1",
+                    "mounts": [
+                      {
+                        "path": "/var/lib/postgresql/data",
+                        "service": "n8n-postgres"
+                      }
+                    ],
+                    "name": "n8n-postgres-data",
+                    "shared_writes": false,
+                    "storage": {
+                      "kind": "provisioned",
+                      "maximumBytes": 5000000000
+                    },
+                    "storage_locked": false
+                  },
+                  {
+                    "command": "add_domain",
+                    "environment": {
+                      "environment": null,
+                      "project": "shop"
+                    },
+                    "hostname": null,
+                    "port": 5678,
+                    "prefix": null,
+                    "service": "n8n"
+                  },
+                  {
+                    "changes": [
+                      {
+                        "op": "patch",
+                        "path": "n8n",
+                        "value": {
+                          "env": {
+                            "DB_POSTGRESDB_DATABASE": "${{ n8n-postgres.PGDATABASE }}",
+                            "DB_POSTGRESDB_HOST": "${{ n8n-postgres.PGHOST }}",
+                            "DB_POSTGRESDB_PASSWORD": "${{ n8n-postgres.POSTGRES_PASSWORD }}",
+                            "DB_POSTGRESDB_PORT": "${{ n8n-postgres.PGPORT }}",
+                            "DB_POSTGRESDB_USER": "${{ n8n-postgres.PGUSER }}",
+                            "DB_TYPE": "postgresdb",
+                            "N8N_ENCRYPTION_KEY": {
+                              "secret": {
+                                "generate": "${{ secret(64, \"0-9a-f\") }}"
+                              }
+                            },
+                            "N8N_HOST": "${{ PLOYZ_PUBLIC_DOMAIN }}",
+                            "N8N_PORT": "5678",
+                            "N8N_PROTOCOL": "https",
+                            "PORT": "5678",
+                            "WEBHOOK_URL": "https://${{ PLOYZ_PUBLIC_DOMAIN }}/"
+                          },
+                          "healthcheck": {
+                            "path": "/healthz",
+                            "timeoutSeconds": 60
+                          }
+                        }
+                      },
+                      {
+                        "op": "patch",
+                        "path": "n8n-postgres",
+                        "value": {
+                          "env": {
+                            "DATABASE_URL": {
+                              "exported": true,
+                              "value": "postgresql://${{ PGUSER }}:${{ POSTGRES_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:5432/${{ PGDATABASE }}"
+                            },
+                            "PGDATA": {
+                              "exported": true,
+                              "value": "/var/lib/postgresql/data/pgdata"
+                            },
+                            "PGDATABASE": {
+                              "exported": true,
+                              "value": "${{ POSTGRES_DB }}"
+                            },
+                            "PGHOST": {
+                              "exported": true,
+                              "value": "${{ PLOYZ_PRIVATE_DOMAIN }}"
+                            },
+                            "PGPASSWORD": {
+                              "exported": true,
+                              "value": "${{ POSTGRES_PASSWORD }}"
+                            },
+                            "PGPORT": {
+                              "exported": true,
+                              "value": "5432"
+                            },
+                            "PGUSER": {
+                              "exported": true,
+                              "value": "${{ POSTGRES_USER }}"
+                            },
+                            "POSTGRES_DB": {
+                              "exported": true,
+                              "value": "n8n"
+                            },
+                            "POSTGRES_PASSWORD": {
+                              "exported": true,
+                              "value": {
+                                "secret": {
+                                  "generate": "${{ secret(32, \"a-zA-Z\") }}"
+                                }
+                              }
+                            },
+                            "POSTGRES_USER": {
+                              "exported": true,
+                              "value": "postgres"
+                            },
+                            "SSL_CERT_DAYS": {
+                              "exported": true,
+                              "value": "820"
+                            }
+                          },
+                          "healthcheck": {
+                            "command": "pg_isready -h 127.0.0.1 -p 5432"
+                          }
+                        }
+                      }
+                    ],
+                    "command": "edit",
+                    "environment": {
+                      "environment": null,
+                      "project": "shop"
+                    },
+                    "expect": null
+                  }
+                ],
+                "environment": {
+                  "environment": null,
+                  "project": "shop"
+                },
+                "expect": null
+              },
+              "configs": {},
+              "environment": {
+                "id": "00000000-0000-4000-8000-000000000002",
+                "name": "production",
+                "project": "shop",
+                "revision": 1
+              },
+              "groups": [
+                {
+                  "configIds": [],
+                  "name": "n8n",
+                  "serviceIds": [
+                    "9e66ca0a-6aca-4e26-b4b7-1be5f00bae84",
+                    "007b407e-f936-4cb4-af08-bb0df6dcac9b"
+                  ],
+                  "volumeIds": []
+                }
+              ],
+              "missingSecrets": [],
+              "postBatchDomains": [],
+              "secretSlots": [
+                {
+                  "envKey": "N8N_ENCRYPTION_KEY",
+                  "exported": false,
+                  "kind": {
+                    "generator": "${{ secret(64, \"0-9a-f\") }}",
+                    "kind": "generated"
+                  },
+                  "serviceId": "9e66ca0a-6aca-4e26-b4b7-1be5f00bae84",
+                  "serviceName": "n8n"
+                },
+                {
+                  "envKey": "POSTGRES_PASSWORD",
+                  "exported": true,
+                  "kind": {
+                    "generator": "${{ secret(32, \"a-zA-Z\") }}",
+                    "kind": "generated"
+                  },
+                  "serviceId": "007b407e-f936-4cb4-af08-bb0df6dcac9b",
+                  "serviceName": "n8n-postgres"
+                }
+              ],
+              "services": {
+                "n8n": "n8n",
+                "postgres": "n8n-postgres"
+              },
+              "view": "template_plan",
+              "volumes": {
+                "n8n-data": "n8n-data",
+                "postgres-data": "n8n-postgres-data"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "step": {
+          "step": "write",
+          "write": {
+            "at": "store",
+            "write": {
+              "command": "batch",
+              "environment": {
+                "project": "shop",
+                "environment": null
+              },
+              "commands": [
+                {
+                  "command": "create_service",
+                  "id": "9e66ca0a-6aca-4e26-b4b7-1be5f00bae84",
+                  "environment": {
+                    "project": "shop",
+                    "environment": null
+                  },
+                  "name": "n8n",
+                  "image": "docker.io/n8nio/n8n:1.123.32",
+                  "template": {
+                    "id": "n8n",
+                    "version": 1
+                  }
+                },
+                {
+                  "command": "create_service",
+                  "id": "007b407e-f936-4cb4-af08-bb0df6dcac9b",
+                  "environment": {
+                    "project": "shop",
+                    "environment": null
+                  },
+                  "name": "n8n-postgres",
+                  "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
+                  "template": {
+                    "id": "postgres",
+                    "version": 1
+                  }
+                },
+                {
+                  "command": "create_volume",
+                  "id": "577d7c9c-06ac-4f61-bbf3-a6a6d4adc0c4",
+                  "environment": {
+                    "project": "shop",
+                    "environment": null
+                  },
+                  "name": "n8n-data",
+                  "storage": {
+                    "kind": "provisioned",
+                    "maximumBytes": 5000000000
+                  },
+                  "mounts": [
+                    {
+                      "service": "n8n",
+                      "path": "/home/node/.n8n"
+                    }
+                  ],
+                  "shared_writes": false,
+                  "storage_locked": false
+                },
+                {
+                  "command": "create_volume",
+                  "id": "0023174c-4a5f-46b5-96fe-19c6337197f1",
+                  "environment": {
+                    "project": "shop",
+                    "environment": null
+                  },
+                  "name": "n8n-postgres-data",
+                  "storage": {
+                    "kind": "provisioned",
+                    "maximumBytes": 5000000000
+                  },
+                  "mounts": [
+                    {
+                      "service": "n8n-postgres",
+                      "path": "/var/lib/postgresql/data"
+                    }
+                  ],
+                  "shared_writes": false,
+                  "storage_locked": false
+                },
+                {
+                  "command": "add_domain",
+                  "environment": {
+                    "project": "shop",
+                    "environment": null
+                  },
+                  "service": "n8n",
+                  "hostname": null,
+                  "prefix": null,
+                  "port": 5678
+                },
+                {
+                  "command": "edit",
+                  "environment": {
+                    "project": "shop",
+                    "environment": null
+                  },
+                  "expect": null,
+                  "changes": [
+                    {
+                      "op": "patch",
+                      "path": "n8n",
+                      "value": {
+                        "env": {
+                          "DB_POSTGRESDB_DATABASE": "${{ n8n-postgres.PGDATABASE }}",
+                          "DB_POSTGRESDB_HOST": "${{ n8n-postgres.PGHOST }}",
+                          "DB_POSTGRESDB_PASSWORD": "${{ n8n-postgres.POSTGRES_PASSWORD }}",
+                          "DB_POSTGRESDB_PORT": "${{ n8n-postgres.PGPORT }}",
+                          "DB_POSTGRESDB_USER": "${{ n8n-postgres.PGUSER }}",
+                          "DB_TYPE": "postgresdb",
+                          "N8N_ENCRYPTION_KEY": {
+                            "secret": {
+                              "generate": "${{ secret(64, \"0-9a-f\") }}"
+                            }
+                          },
+                          "N8N_HOST": "${{ PLOYZ_PUBLIC_DOMAIN }}",
+                          "N8N_PORT": "5678",
+                          "N8N_PROTOCOL": "https",
+                          "PORT": "5678",
+                          "WEBHOOK_URL": "https://${{ PLOYZ_PUBLIC_DOMAIN }}/"
+                        },
+                        "healthcheck": {
+                          "path": "/healthz",
+                          "timeoutSeconds": 60
+                        }
+                      }
+                    },
+                    {
+                      "op": "patch",
+                      "path": "n8n-postgres",
+                      "value": {
+                        "env": {
+                          "DATABASE_URL": {
+                            "exported": true,
+                            "value": "postgresql://${{ PGUSER }}:${{ POSTGRES_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:5432/${{ PGDATABASE }}"
+                          },
+                          "PGDATA": {
+                            "exported": true,
+                            "value": "/var/lib/postgresql/data/pgdata"
+                          },
+                          "PGDATABASE": {
+                            "exported": true,
+                            "value": "${{ POSTGRES_DB }}"
+                          },
+                          "PGHOST": {
+                            "exported": true,
+                            "value": "${{ PLOYZ_PRIVATE_DOMAIN }}"
+                          },
+                          "PGPASSWORD": {
+                            "exported": true,
+                            "value": "${{ POSTGRES_PASSWORD }}"
+                          },
+                          "PGPORT": {
+                            "exported": true,
+                            "value": "5432"
+                          },
+                          "PGUSER": {
+                            "exported": true,
+                            "value": "${{ POSTGRES_USER }}"
+                          },
+                          "POSTGRES_DB": {
+                            "exported": true,
+                            "value": "n8n"
+                          },
+                          "POSTGRES_PASSWORD": {
+                            "exported": true,
+                            "value": {
+                              "secret": {
+                                "generate": "${{ secret(32, \"a-zA-Z\") }}"
+                              }
+                            }
+                          },
+                          "POSTGRES_USER": {
+                            "exported": true,
+                            "value": "postgres"
+                          },
+                          "SSL_CERT_DAYS": {
+                            "exported": true,
+                            "value": "820"
+                          }
+                        },
+                        "healthcheck": {
+                          "command": "pg_isready -h 127.0.0.1 -p 5432"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "expect": null
+            }
+          }
+        },
+        "answers": [
+          {
+            "error": {
+              "code": "conflict",
+              "message": "Add a server to set sealed values.",
+              "details": {
+                "variable": "N8N_ENCRYPTION_KEY"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "step": {
+          "step": "done",
+          "result": {
+            "ok": false,
+            "refusal": {
+              "code": "conflict",
+              "message": "Add a server to set sealed values.",
+              "retry": {
+                "tool": "template_install",
+                "input": {
+                  "template": "n8n"
+                }
+              },
+              "writes": "none",
+              "next": []
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "tool": "template_install",
+    "input": {
+      "template": "n8n"
+    },
+    "place": {
+      "project": "shop",
+      "environment": null,
+      "store": {
+        "at": "local"
+      }
+    },
+    "call_key": "call-template_install",
+    "turns": [
+      {
+        "step": {
+          "step": "read",
+          "asks": [
+            {
+              "at": "store",
+              "ask": {
+                "query": "template_plan",
+                "environment": {
+                  "project": "shop",
+                  "environment": null
+                },
+                "templateId": "n8n",
+                "inputs": {},
+                "secretInputsProvided": [],
+                "domains": {}
+              }
+            }
+          ]
+        },
+        "answers": [
+          {
+            "value": {
+              "batch": {
+                "commands": [
+                  {
+                    "command": "create_service",
+                    "environment": {
+                      "environment": null,
+                      "project": "shop"
+                    },
+                    "id": "f66745f1-a3ea-43aa-9629-a48b28c3a958",
+                    "image": "docker.io/n8nio/n8n:1.123.32",
+                    "name": "n8n",
+                    "template": {
+                      "id": "n8n",
+                      "version": 1
+                    }
+                  },
+                  {
+                    "command": "create_service",
+                    "environment": {
+                      "environment": null,
+                      "project": "shop"
+                    },
+                    "id": "e67fe66b-2122-4e93-89ca-e2ad1944e4b5",
+                    "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
+                    "name": "n8n-postgres",
+                    "template": {
+                      "id": "postgres",
+                      "version": 1
+                    }
+                  },
+                  {
+                    "command": "create_volume",
+                    "environment": {
+                      "environment": null,
+                      "project": "shop"
+                    },
+                    "id": "6f045de8-362c-4b8b-b85a-e097289a277f",
+                    "mounts": [
+                      {
+                        "path": "/home/node/.n8n",
+                        "service": "n8n"
+                      }
+                    ],
+                    "name": "n8n-data",
+                    "shared_writes": false,
+                    "storage": {
+                      "kind": "provisioned",
+                      "maximumBytes": 5000000000
+                    },
+                    "storage_locked": false
+                  },
+                  {
+                    "command": "create_volume",
+                    "environment": {
+                      "environment": null,
+                      "project": "shop"
+                    },
+                    "id": "5ec4cb70-a0ed-469b-b6b0-6b5174ae4209",
+                    "mounts": [
+                      {
+                        "path": "/var/lib/postgresql/data",
+                        "service": "n8n-postgres"
+                      }
+                    ],
+                    "name": "n8n-postgres-data",
+                    "shared_writes": false,
+                    "storage": {
+                      "kind": "provisioned",
+                      "maximumBytes": 5000000000
+                    },
+                    "storage_locked": false
+                  },
+                  {
+                    "command": "add_domain",
+                    "environment": {
+                      "environment": null,
+                      "project": "shop"
+                    },
+                    "hostname": null,
+                    "port": 5678,
+                    "prefix": null,
+                    "service": "n8n"
+                  },
+                  {
+                    "changes": [
+                      {
+                        "op": "patch",
+                        "path": "n8n",
+                        "value": {
+                          "env": {
+                            "DB_POSTGRESDB_DATABASE": "${{ n8n-postgres.PGDATABASE }}",
+                            "DB_POSTGRESDB_HOST": "${{ n8n-postgres.PGHOST }}",
+                            "DB_POSTGRESDB_PASSWORD": "${{ n8n-postgres.POSTGRES_PASSWORD }}",
+                            "DB_POSTGRESDB_PORT": "${{ n8n-postgres.PGPORT }}",
+                            "DB_POSTGRESDB_USER": "${{ n8n-postgres.PGUSER }}",
+                            "DB_TYPE": "postgresdb",
+                            "N8N_ENCRYPTION_KEY": {
+                              "secret": {
+                                "generate": "${{ secret(64, \"0-9a-f\") }}"
+                              }
+                            },
+                            "N8N_HOST": "${{ PLOYZ_PUBLIC_DOMAIN }}",
+                            "N8N_PORT": "5678",
+                            "N8N_PROTOCOL": "https",
+                            "PORT": "5678",
+                            "WEBHOOK_URL": "https://${{ PLOYZ_PUBLIC_DOMAIN }}/"
+                          },
+                          "healthcheck": {
+                            "path": "/healthz",
+                            "timeoutSeconds": 60
+                          }
+                        }
+                      },
+                      {
+                        "op": "patch",
+                        "path": "n8n-postgres",
+                        "value": {
+                          "env": {
+                            "DATABASE_URL": {
+                              "exported": true,
+                              "value": "postgresql://${{ PGUSER }}:${{ POSTGRES_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:5432/${{ PGDATABASE }}"
+                            },
+                            "PGDATA": {
+                              "exported": true,
+                              "value": "/var/lib/postgresql/data/pgdata"
+                            },
+                            "PGDATABASE": {
+                              "exported": true,
+                              "value": "${{ POSTGRES_DB }}"
+                            },
+                            "PGHOST": {
+                              "exported": true,
+                              "value": "${{ PLOYZ_PRIVATE_DOMAIN }}"
+                            },
+                            "PGPASSWORD": {
+                              "exported": true,
+                              "value": "${{ POSTGRES_PASSWORD }}"
+                            },
+                            "PGPORT": {
+                              "exported": true,
+                              "value": "5432"
+                            },
+                            "PGUSER": {
+                              "exported": true,
+                              "value": "${{ POSTGRES_USER }}"
+                            },
+                            "POSTGRES_DB": {
+                              "exported": true,
+                              "value": "n8n"
+                            },
+                            "POSTGRES_PASSWORD": {
+                              "exported": true,
+                              "value": {
+                                "secret": {
+                                  "generate": "${{ secret(32, \"a-zA-Z\") }}"
+                                }
+                              }
+                            },
+                            "POSTGRES_USER": {
+                              "exported": true,
+                              "value": "postgres"
+                            },
+                            "SSL_CERT_DAYS": {
+                              "exported": true,
+                              "value": "820"
+                            }
+                          },
+                          "healthcheck": {
+                            "command": "pg_isready -h 127.0.0.1 -p 5432"
+                          }
+                        }
+                      }
+                    ],
+                    "command": "edit",
+                    "environment": {
+                      "environment": null,
+                      "project": "shop"
+                    },
+                    "expect": null
+                  }
+                ],
+                "environment": {
+                  "environment": null,
+                  "project": "shop"
+                },
+                "expect": null
+              },
+              "configs": {},
+              "environment": {
+                "id": "00000000-0000-4000-8000-000000000002",
+                "name": "production",
+                "project": "shop",
+                "revision": 1
+              },
+              "groups": [
+                {
+                  "configIds": [],
+                  "name": "n8n",
+                  "serviceIds": [
+                    "f66745f1-a3ea-43aa-9629-a48b28c3a958",
+                    "e67fe66b-2122-4e93-89ca-e2ad1944e4b5"
+                  ],
+                  "volumeIds": []
+                }
+              ],
+              "missingSecrets": [],
+              "postBatchDomains": [],
+              "secretSlots": [
+                {
+                  "envKey": "N8N_ENCRYPTION_KEY",
+                  "exported": false,
+                  "kind": {
+                    "generator": "${{ secret(64, \"0-9a-f\") }}",
+                    "kind": "generated"
+                  },
+                  "serviceId": "f66745f1-a3ea-43aa-9629-a48b28c3a958",
+                  "serviceName": "n8n"
+                },
+                {
+                  "envKey": "POSTGRES_PASSWORD",
+                  "exported": true,
+                  "kind": {
+                    "generator": "${{ secret(32, \"a-zA-Z\") }}",
+                    "kind": "generated"
+                  },
+                  "serviceId": "e67fe66b-2122-4e93-89ca-e2ad1944e4b5",
+                  "serviceName": "n8n-postgres"
+                }
+              ],
+              "services": {
+                "n8n": "n8n",
+                "postgres": "n8n-postgres"
+              },
+              "view": "template_plan",
+              "volumes": {
+                "n8n-data": "n8n-data",
+                "postgres-data": "n8n-postgres-data"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "step": {
+          "step": "write",
+          "write": {
+            "at": "store",
+            "write": {
+              "command": "batch",
+              "environment": {
+                "project": "shop",
+                "environment": null
+              },
+              "commands": [
+                {
+                  "command": "create_service",
+                  "id": "f66745f1-a3ea-43aa-9629-a48b28c3a958",
+                  "environment": {
+                    "project": "shop",
+                    "environment": null
+                  },
+                  "name": "n8n",
+                  "image": "docker.io/n8nio/n8n:1.123.32",
+                  "template": {
+                    "id": "n8n",
+                    "version": 1
+                  }
+                },
+                {
+                  "command": "create_service",
+                  "id": "e67fe66b-2122-4e93-89ca-e2ad1944e4b5",
+                  "environment": {
+                    "project": "shop",
+                    "environment": null
+                  },
+                  "name": "n8n-postgres",
+                  "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
+                  "template": {
+                    "id": "postgres",
+                    "version": 1
+                  }
+                },
+                {
+                  "command": "create_volume",
+                  "id": "6f045de8-362c-4b8b-b85a-e097289a277f",
+                  "environment": {
+                    "project": "shop",
+                    "environment": null
+                  },
+                  "name": "n8n-data",
+                  "storage": {
+                    "kind": "provisioned",
+                    "maximumBytes": 5000000000
+                  },
+                  "mounts": [
+                    {
+                      "service": "n8n",
+                      "path": "/home/node/.n8n"
+                    }
+                  ],
+                  "shared_writes": false,
+                  "storage_locked": false
+                },
+                {
+                  "command": "create_volume",
+                  "id": "5ec4cb70-a0ed-469b-b6b0-6b5174ae4209",
+                  "environment": {
+                    "project": "shop",
+                    "environment": null
+                  },
+                  "name": "n8n-postgres-data",
+                  "storage": {
+                    "kind": "provisioned",
+                    "maximumBytes": 5000000000
+                  },
+                  "mounts": [
+                    {
+                      "service": "n8n-postgres",
+                      "path": "/var/lib/postgresql/data"
+                    }
+                  ],
+                  "shared_writes": false,
+                  "storage_locked": false
+                },
+                {
+                  "command": "add_domain",
+                  "environment": {
+                    "project": "shop",
+                    "environment": null
+                  },
+                  "service": "n8n",
+                  "hostname": null,
+                  "prefix": null,
+                  "port": 5678
+                },
+                {
+                  "command": "edit",
+                  "environment": {
+                    "project": "shop",
+                    "environment": null
+                  },
+                  "expect": null,
+                  "changes": [
+                    {
+                      "op": "patch",
+                      "path": "n8n",
+                      "value": {
+                        "env": {
+                          "DB_POSTGRESDB_DATABASE": "${{ n8n-postgres.PGDATABASE }}",
+                          "DB_POSTGRESDB_HOST": "${{ n8n-postgres.PGHOST }}",
+                          "DB_POSTGRESDB_PASSWORD": "${{ n8n-postgres.POSTGRES_PASSWORD }}",
+                          "DB_POSTGRESDB_PORT": "${{ n8n-postgres.PGPORT }}",
+                          "DB_POSTGRESDB_USER": "${{ n8n-postgres.PGUSER }}",
+                          "DB_TYPE": "postgresdb",
+                          "N8N_ENCRYPTION_KEY": {
+                            "secret": {
+                              "generate": "${{ secret(64, \"0-9a-f\") }}"
+                            }
+                          },
+                          "N8N_HOST": "${{ PLOYZ_PUBLIC_DOMAIN }}",
+                          "N8N_PORT": "5678",
+                          "N8N_PROTOCOL": "https",
+                          "PORT": "5678",
+                          "WEBHOOK_URL": "https://${{ PLOYZ_PUBLIC_DOMAIN }}/"
+                        },
+                        "healthcheck": {
+                          "path": "/healthz",
+                          "timeoutSeconds": 60
+                        }
+                      }
+                    },
+                    {
+                      "op": "patch",
+                      "path": "n8n-postgres",
+                      "value": {
+                        "env": {
+                          "DATABASE_URL": {
+                            "exported": true,
+                            "value": "postgresql://${{ PGUSER }}:${{ POSTGRES_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:5432/${{ PGDATABASE }}"
+                          },
+                          "PGDATA": {
+                            "exported": true,
+                            "value": "/var/lib/postgresql/data/pgdata"
+                          },
+                          "PGDATABASE": {
+                            "exported": true,
+                            "value": "${{ POSTGRES_DB }}"
+                          },
+                          "PGHOST": {
+                            "exported": true,
+                            "value": "${{ PLOYZ_PRIVATE_DOMAIN }}"
+                          },
+                          "PGPASSWORD": {
+                            "exported": true,
+                            "value": "${{ POSTGRES_PASSWORD }}"
+                          },
+                          "PGPORT": {
+                            "exported": true,
+                            "value": "5432"
+                          },
+                          "PGUSER": {
+                            "exported": true,
+                            "value": "${{ POSTGRES_USER }}"
+                          },
+                          "POSTGRES_DB": {
+                            "exported": true,
+                            "value": "n8n"
+                          },
+                          "POSTGRES_PASSWORD": {
+                            "exported": true,
+                            "value": {
+                              "secret": {
+                                "generate": "${{ secret(32, \"a-zA-Z\") }}"
+                              }
+                            }
+                          },
+                          "POSTGRES_USER": {
+                            "exported": true,
+                            "value": "postgres"
+                          },
+                          "SSL_CERT_DAYS": {
+                            "exported": true,
+                            "value": "820"
+                          }
+                        },
+                        "healthcheck": {
+                          "command": "pg_isready -h 127.0.0.1 -p 5432"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "expect": null
+            }
+          }
+        },
+        "answers": [
+          {
+            "error": {
+              "code": "conflict",
+              "message": "Add a server to set sealed values.",
+              "details": {
+                "variable": "N8N_ENCRYPTION_KEY"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "step": {
+          "step": "done",
+          "result": {
+            "ok": false,
+            "refusal": {
+              "code": "conflict",
+              "message": "Add a server to set sealed values.",
+              "retry": {
+                "tool": "template_install",
+                "input": {
+                  "template": "n8n"
+                }
+              },
+              "writes": "none",
+              "next": []
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
     "tool": "domain_check",
     "input": {
       "domain": "app.example.com"

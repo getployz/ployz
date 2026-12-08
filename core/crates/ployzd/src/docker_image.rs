@@ -321,7 +321,7 @@ mod flight {
         auth: Option<&RegistryAuth>,
         sender: &watch::Sender<Pulled>,
     ) -> Result<(), Error> {
-        let mut downloads = Downloads::begin();
+        let mut downloads = Downloads::default();
         let pull = docker
             .create_image(
                 Some(
@@ -369,25 +369,15 @@ mod flight {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct Downloads {
     announced: std::collections::BTreeSet<String>,
     downloading: std::collections::BTreeSet<String>,
     done: std::collections::BTreeSet<String>,
     downloaded_any: bool,
-    away: crate::progress::Away,
 }
 
 impl Downloads {
-    pub(crate) fn begin() -> Self {
-        Self {
-            announced: std::collections::BTreeSet::new(),
-            downloading: std::collections::BTreeSet::new(),
-            done: std::collections::BTreeSet::new(),
-            downloaded_any: false,
-            away: crate::progress::Away::begin(),
-        }
-    }
-
     pub(crate) fn saw(&mut self, id: &str, status: &str) {
         match status {
             "Pulling fs layer" | "Waiting" | "Downloading" => {
@@ -409,11 +399,6 @@ impl Downloads {
             _ => return,
         }
         self.announced.insert(id.to_owned());
-        if self.on_registry() {
-            self.away.left();
-        } else {
-            self.away.arrived();
-        }
     }
 
     fn on_registry(&self) -> bool {
@@ -746,8 +731,12 @@ mod tests {
 
         let work = async move {
             crate::progress::busy(async move {
-                let mut downloads = Downloads::begin();
+                let mut away = crate::progress::Away::begin();
+                let mut downloads = Downloads::default();
                 downloads.saw("a", "Already exists");
+                if !downloads.on_registry() {
+                    away.arrived();
+                }
                 std::future::pending::<()>().await;
             })
             .await;
@@ -772,7 +761,8 @@ mod tests {
         let quiet = WINDOW * 2;
         let work = async move {
             crate::progress::busy(async move {
-                let mut downloads = Downloads::begin();
+                let mut away = crate::progress::Away::begin();
+                let mut downloads = Downloads::default();
                 for (id, status) in [
                     ("a", "Pulling fs layer"),
                     ("a", "Downloading"),
@@ -784,6 +774,11 @@ mod tests {
                     ("c", "Pull complete"),
                 ] {
                     downloads.saw(id, status);
+                    if downloads.on_registry() {
+                        away.left();
+                    } else {
+                        away.arrived();
+                    }
                     tokio::time::sleep(quiet).await;
                 }
                 std::future::pending::<()>().await;

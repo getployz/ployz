@@ -535,6 +535,9 @@ pub struct AutoDeployRule {
 impl Statement for AutoDeployRule {
     const PURPOSE: Purpose = Purpose::Rule;
     const TAKES_ASSERTION: bool = true;
+    fn signed_at(&self) -> Option<Timestamp> {
+        Some(self.issued_at)
+    }
 }
 
 impl StepBody for AutoDeployRule {
@@ -878,6 +881,9 @@ pub struct SelectedCommit {
 
 impl Statement for SelectedCommit {
     const PURPOSE: Purpose = Purpose::Commit;
+    fn signed_at(&self) -> Option<Timestamp> {
+        Some(self.issued_at)
+    }
 }
 
 impl StepBody for SelectedCommit {
@@ -940,6 +946,9 @@ pub struct CommitApproval {
 impl Statement for CommitApproval {
     const PURPOSE: Purpose = Purpose::Commit;
     const TAKES_ASSERTION: bool = true;
+    fn signed_at(&self) -> Option<Timestamp> {
+        Some(self.issued_at)
+    }
 }
 
 impl StepBody for CommitApproval {

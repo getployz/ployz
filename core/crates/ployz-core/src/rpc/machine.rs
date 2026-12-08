@@ -13,7 +13,7 @@ use crate::{
     AdvertisedEndpoint, CapabilityName, Machine, MachineId, MachineName, MachineObservation,
     MachineRuntime, MachineUpdate, PinnedAddresses, SelectedEndpoint, StorageChoice,
     WireGuardPublicKey,
-    authority::{RemovalApproval, Signed},
+    authority::{EndSession, RemovalApproval, Signed},
 };
 
 /// The empty payload of the capability-description command.
@@ -140,6 +140,22 @@ pub enum Forgotten {
         now: MachineNow,
         error: RpcError,
     },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct EndSessionRequest {
+    pub end: Signed<EndSession>,
+}
+
+/// An End answers the same however often it is sent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum SessionEnded {
+    /// This Machine refuses the session from now until its window closes.
+    Ended,
+    /// The session's window had already closed here.
+    Over,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

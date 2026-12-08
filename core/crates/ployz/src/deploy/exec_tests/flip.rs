@@ -2204,6 +2204,64 @@ pub(super) fn left_running(copy: &ContainerId, machine: &str, reason: &str) -> S
     )
 }
 
+#[test]
+fn an_old_copy_a_move_handed_on_that_cant_come_back_names_start_anyway() {
+    use super::super::report::{Left, Report};
+    let (from, to) = (machine('1'), machine('2'));
+    let names = BTreeMap::from([
+        (from, ployz_core::MachineName::parse("machine-1").unwrap()),
+        (to, ployz_core::MachineName::parse("machine-2").unwrap()),
+    ]);
+    let dropped = BTreeSet::new();
+    let report = Report::new(&names, &dropped);
+    let old = container('a');
+    let copy = cleanup::Copy {
+        machine_id: from,
+        service: api(),
+        container_id: old,
+        rotation: CopyRotation::Held(run_id()),
+        publishes_hostname: false,
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let progress = Progress::new(Vec::new(), Some(tx));
+    let refused = "this Server doesn't hold the data Volumes of app/api right now";
+    let leave = || {
+        report.leave_running(
+            &progress,
+            &copy,
+            Left::NotRestored(Box::new(Left::DeployFailed), refused.to_owned()),
+        );
+    };
+
+    leave();
+    report.moved((from, api()), to, "db-data".to_owned());
+    leave();
+
+    let mut warnings = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let DeployEvent::Warning { warning } = event {
+            warnings.push(warning.to_string());
+        }
+    }
+    assert_eq!(
+        warnings,
+        [
+            left_running(
+                &old,
+                "machine-1",
+                &format!("the Deploy failed, and it could not go back In: {refused}"),
+            ),
+            left_running(
+                &old,
+                "machine-1",
+                &format!(
+                    "the Deploy failed, and it could not go back In: {refused}. Deploy again once machine-2 answers, or start api on machine-1 by running ployz volume start-anyway db-data --on machine-1 in this deploy's Project and Environment"
+                ),
+            ),
+        ]
+    );
+}
+
 pub(super) fn left_unrouted(copy: &ContainerId, machine: &str, reason: &str) -> String {
     format!(
         "{} copy {} left running on {machine}, no longer serving ({reason}). The next deploy removes it.",

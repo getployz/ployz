@@ -6,6 +6,7 @@
 //! Cloud can store and replay it, but cannot mint one or change what it covers.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 use ts_rs::TS;
 
 use super::{
@@ -52,6 +53,9 @@ pub struct ServiceVersion {
 
 impl Statement for ServiceVersion {
     const PURPOSE: Purpose = Purpose::Workflow;
+    fn signed_at(&self) -> Option<Timestamp> {
+        Some(self.signed_at)
+    }
 }
 
 impl StepBody for ServiceVersion {
@@ -203,6 +207,8 @@ pub struct Approved {
     /// forget that reaches the parent also reaches every edit of it.
     pub floor_at: Timestamp,
     pub forget_older: bool,
+    /// SHA-256 of the version's body.
+    pub body_digest: [u8; 32],
 }
 
 /// Check `versions` against the creation `facts` names. Only a statement with the digest
@@ -377,6 +383,7 @@ fn admits(
         signed_at: body.signed_at,
         floor_at,
         forget_older: body.forget_older,
+        body_digest: Sha256::digest(version.body.as_bytes()).into(),
     })
 }
 
@@ -605,7 +612,11 @@ fn envelope_verifications<T>(signed: &Signed<T>, trusted: &TrustedKeys) -> usize
                 .count()
         })
         .sum::<usize>();
-    devices + passkeys
+    let session = signed
+        .session
+        .as_deref()
+        .map_or(0, |grant| envelope_verifications(grant, trusted) + 1);
+    devices + passkeys + session
 }
 
 /// Read at most [`MAX_PRESENTED`] signed versions.

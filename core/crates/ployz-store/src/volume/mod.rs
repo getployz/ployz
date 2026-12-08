@@ -28,7 +28,9 @@ use crate::scope::{self, Environment, EnvironmentRef, EnvironmentSummary};
 use crate::settings::{SettingPath, Target};
 use crate::storage::Tx;
 use crate::storage::json_text;
-pub use failover::{FailoverRecorded, RecordFailover, RecordStartAnyway, StartAnywayRecorded};
+pub use failover::{
+    FailoverRecorded, RecordFailover, RecordStartAnyway, Remounted, StartAnywayRecorded,
+};
 pub(crate) use size::{StorageRule, check_storage};
 
 /// Create a Volume, optionally mounted into Services.

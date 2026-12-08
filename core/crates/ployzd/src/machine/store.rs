@@ -626,7 +626,8 @@ impl LocalMachineStore {
                     code: signer.code(),
                 }
             }
-            ployz_core::authority::SignerKey::Passkey(_) => {
+            ployz_core::authority::SignerKey::Passkey(_)
+            | ployz_core::authority::SignerKey::Session(_) => {
                 ployz_core::authority::PasskeyApprover::Unknown
             }
         };
