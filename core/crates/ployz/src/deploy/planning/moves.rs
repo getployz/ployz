@@ -122,6 +122,9 @@ pub(super) fn hand_over(
         })
         .count();
     let [(remove, old)] = old.as_slice() else {
+        if old.is_empty() && !intent.deployed_volumes.contains(&staged.from) {
+            return Ok(operations);
+        }
         return Err(if old.is_empty() {
             refuse("no running copy of it holds the volume, so there's nothing to move from")
         } else {

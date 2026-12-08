@@ -216,8 +216,9 @@ ployz trash restore my-app
 
 It comes back with its settings, but nothing runs until you deploy it. Each volume's data waits in
 its server's own trash for 7 days, and the deploy puts it back on the server the volume first
-started on. A volume you moved to another server keeps its data in that server's trash instead,
-and the deploy doesn't bring it back.
+started on, or for a volume you moved, on the server you moved it to. A mirror stays on its server
+through the delete, and the deploy stops at a volume that has one: remove the mirror with
+`ployz volume mirror rm VOLUME --on SERVER`, then deploy again.
 
 To delete one for good before then, click **Delete** next to it in Trash and type its name, or run
 `ployz trash rm my-app/staging`. Only a person can: Ployz refuses it to the agents it [recognizes](../account/permissions.md#who-counts-as-an-agent). A volume's data stays in its

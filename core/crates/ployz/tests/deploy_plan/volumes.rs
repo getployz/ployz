@@ -4096,6 +4096,20 @@ fn a_first_copy_starts_where_an_earlier_deploy_placed_it() {
         automatic_provisioned_intent()
             .with_first_copies([(app_volume("data"), machine_id(machine))].into())
     };
+    let moved = || {
+        pinned('1').with_moves(
+            [(
+                app_volume("data"),
+                ployz_core::VolumeMove {
+                    from: app_volume("data-1"),
+                    to: machine_id('1'),
+                    max_downtime_secs: 20,
+                    keep_mirror: true,
+                },
+            )]
+            .into(),
+        )
+    };
     let first = Some(ployz_core::FirstCopy {});
     for (case, intent, copies, created) in [
         (
@@ -4108,13 +4122,19 @@ fn a_first_copy_starts_where_an_earlier_deploy_placed_it() {
             "placed on first",
             pinned('1'),
             vec![],
-            (machine_id('1'), first),
+            (machine_id('1'), first.clone()),
         ),
         (
             "moved to second",
             pinned('1'),
             vec![('2', CopyRole::Writer)],
             (machine_id('2'), None),
+        ),
+        (
+            "restored after its move landed",
+            moved(),
+            vec![],
+            (machine_id('1'), first),
         ),
     ] {
         let (creates, blocked) = first_copies_planned(&intent, &copies_snapshot(&copies, vec![]));
