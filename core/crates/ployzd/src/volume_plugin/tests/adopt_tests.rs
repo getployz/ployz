@@ -17,6 +17,7 @@ async fn adopt(socket: &Path, origin: &str) -> Value {
 #[tokio::test]
 async fn a_legacy_root_takes_the_origin_once_and_keeps_it() {
     let test = test_dir();
+    set_property(&test, ROOT, "ployz:seed", "42");
     let (socket, server) = start(&test, USABLE_POOL, &["root", "volume"]);
     assert_eq!(adopt(&socket, BORN).await, json!({"Ok": null}));
     assert_eq!(property(&test, ROOT, "ployz:origin").as_deref(), Some(BORN));
@@ -27,14 +28,8 @@ async fn a_legacy_root_takes_the_origin_once_and_keeps_it() {
 }
 
 #[tokio::test]
-async fn a_root_whose_data_came_from_elsewhere_adopts_nothing() {
-    for mark in [
-        "ployz:seed",
-        "ployz:arrived",
-        "ployz:promote",
-        "ployz:restored",
-        "ployz:trash-restored",
-    ] {
+async fn a_root_docker_has_not_registered_adopts_nothing() {
+    for mark in ["ployz:promote", "ployz:restored", "ployz:trash-restored"] {
         let test = test_dir();
         set_property(&test, ROOT, mark, "1");
         let (socket, server) = start(&test, USABLE_POOL, &["root", "volume"]);

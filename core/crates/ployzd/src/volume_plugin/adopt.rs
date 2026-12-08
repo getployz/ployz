@@ -4,9 +4,7 @@ use ployz_core::RpcError;
 use super::{PluginError, VolumeStorage, marks::Mark};
 use crate::volume_copy::AdoptRequest;
 
-const CAME_FROM_ELSEWHERE: [Mark; 6] = [
-    Mark::Seed,
-    Mark::Arrived,
+const UNSETTLED: [Mark; 4] = [
     Mark::Promote,
     Mark::Restored,
     Mark::TrashRestored,
@@ -44,7 +42,7 @@ impl VolumeStorage {
             None => {}
         }
         let marks = self.marks(&root);
-        for mark in CAME_FROM_ELSEWHERE {
+        for mark in UNSETTLED {
             if marks.is_set(mark).await? {
                 return Err(other());
             }

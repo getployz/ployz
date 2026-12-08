@@ -501,6 +501,10 @@ began, on the server whose containers use it, so afterwards they work like any v
   Ployz Cloud.
 - `ployz service move`, `ployz volume mirror` and `ployz volume failover` work on them.
 
+A Mirror made before that deploy keeps the old data and never becomes ready to take over. Once the
+deploy is done, remove it with `ployz volume mirror rm <volume> --on <server>` and mirror the
+volume again.
+
 The deploy records it only when every server answers and the containers using a volume run on
 one server. Otherwise the volume keeps working as before but can't move or fail over, and a
 `ployz deploy` that mounts it still needs `--connect ssh://root@<server>`. Run the SSH deploy
