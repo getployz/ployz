@@ -52,6 +52,10 @@ pub enum Error {
         #[source]
         source: OpenError,
     },
+    #[error(
+        "this Cluster's backups open only with the Sealing Key it lost, so recover that key instead of replacing it"
+    )]
+    BackupsHeld,
     #[error("the sealed Sealing Key is {opened}, not {requested}")]
     SealedAnother {
         opened: SealingPublicKey,
@@ -124,6 +128,9 @@ impl LocalMachine {
         }
         if let Some(awaited) = cluster.blocking_recovery(replaces) {
             return Err(Error::AwaitsRecovery(awaited).into());
+        }
+        if replaces.is_some() && super::backup::bucket_known(self).await? {
+            return Err(Error::BackupsHeld.into());
         }
         let key = SealingKey::generate();
         let public_key = key.public_key();

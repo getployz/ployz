@@ -1,0 +1,120 @@
+use ployz_core::backup::{CatalogEntry, ManifestDigest, PendingUpload, Tier};
+
+use super::*;
+
+const START: u64 = 1_765_000_000;
+
+fn keys() -> BackupKeys {
+    BackupKeys::derive(&[7; 32])
+}
+
+async fn put_chunk(bucket: &Bucket, volume: VolumeOrigin, upload: u64, attempt: Uuid) {
+    bucket
+        .create(
+            &attempt_prefix(volume, upload, attempt).join("00000000"),
+            vec![1],
+        )
+        .await
+        .unwrap();
+}
+
+async fn left(bucket: &Bucket, volume: VolumeOrigin) -> Vec<(u64, Uuid)> {
+    let mut left: Vec<_> = bucket
+        .list(&volume_prefix(volume))
+        .await
+        .unwrap()
+        .iter()
+        .filter_map(|key| upload_of(volume, key))
+        .collect();
+    left.sort();
+    left
+}
+
+async fn holding(backups: &VolumeBackups<'_>, catalog: Catalog) {
+    let empty = backups.read().await.unwrap();
+    backups.write(&empty, &catalog).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_prune_drops_an_abandoned_upload_from_the_catalog_and_deletes_its_objects() {
+    let bucket = Bucket::in_memory();
+    let keys = keys();
+    let volume = VolumeOrigin::from_bytes([1; 32]);
+    let backups = VolumeBackups {
+        bucket: &bucket,
+        keys: &keys,
+        volume,
+    };
+    let (kept, abandoned) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let schedule = Schedule::FIXED;
+    holding(
+        &backups,
+        Catalog {
+            volume,
+            next: 2,
+            listed: vec![CatalogEntry {
+                upload: 0,
+                attempt: kept,
+                manifest: ManifestDigest::of(b"full"),
+                tier: Tier::Monthly,
+                snapped: START,
+                base: None,
+            }],
+            pending: vec![PendingUpload {
+                upload: 1,
+                started: START,
+                attempt: abandoned,
+            }],
+        },
+    )
+    .await;
+    put_chunk(&bucket, volume, 0, kept).await;
+    put_chunk(&bucket, volume, 1, abandoned).await;
+
+    backups
+        .prune(&schedule, at(START) + schedule.abandon_after)
+        .await
+        .unwrap();
+
+    assert_eq!(left(&bucket, volume).await, vec![(0, kept)]);
+    let catalog = backups.read().await.unwrap().catalog;
+    assert!(catalog.pending.is_empty());
+    assert_eq!(catalog.listed.len(), 1);
+    assert_eq!(catalog.next, 2);
+}
+
+#[tokio::test]
+async fn a_sweep_takes_only_objects_the_catalog_cannot_name_again() {
+    let bucket = Bucket::in_memory();
+    let keys = keys();
+    let volume = VolumeOrigin::from_bytes([1; 32]);
+    let backups = VolumeBackups {
+        bucket: &bucket,
+        keys: &keys,
+        volume,
+    };
+    let live = Uuid::from_u128(1);
+    holding(
+        &backups,
+        Catalog {
+            volume,
+            next: 1,
+            listed: Vec::new(),
+            pending: vec![PendingUpload {
+                upload: 0,
+                started: START,
+                attempt: live,
+            }],
+        },
+    )
+    .await;
+    let replayed = Uuid::from_u128(9);
+    let ahead = Uuid::from_u128(10);
+    put_chunk(&bucket, volume, 0, live).await;
+    put_chunk(&bucket, volume, 0, replayed).await;
+    put_chunk(&bucket, volume, 1, ahead).await;
+
+    backups.sweep().await.unwrap();
+
+    assert_eq!(left(&bucket, volume).await, vec![(0, live), (1, ahead)]);
+}

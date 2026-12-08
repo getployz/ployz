@@ -1,6 +1,8 @@
 //! Linux daemon runtime for one Ployz Machine.
 
+pub(crate) mod backup_catalog;
 pub(crate) mod boot_pass;
+pub(crate) mod bucket;
 mod build;
 
 /// Numeric status returned by the Ployz Docker Volume plugin.

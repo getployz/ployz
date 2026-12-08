@@ -23,7 +23,7 @@ use ployz_core::{
     ContainerKind, ContainerObservation, DockerVolume, DockerVolumeId, DockerVolumeName,
     IngressDoors, IngressHost, IssuanceClock, KeptNames, Machine, MachineId, QualifiedService,
     RecoverySeed, SIGNED_SERVICE_KEY_PREFIX, SealingPublicKey,
-    authority::{GrantDigest, Timestamp},
+    authority::{BucketApproval, GrantDigest, Timestamp},
     signed_service_key,
 };
 use serde_json::json;
@@ -581,6 +581,51 @@ impl ReplicatedStore {
             )])
             .await?;
         Ok(())
+    }
+
+    /// Publish a verified bucket record for Servers that join later. A record of a lower
+    /// generation than the one published never replaces it.
+    pub(crate) async fn publish_backup_bucket(
+        &self,
+        generation: u64,
+        approval: &BucketApproval,
+    ) -> Result<(), Error> {
+        let stored = json!({"generation": generation, "approval": approval}).to_string();
+        self.api
+            .execute([Statement::new(
+                "INSERT INTO cluster (key, value) VALUES ('backup_bucket', ?) \
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value \
+                 WHERE json_extract(cluster.value, '$.generation') < json_extract(excluded.value, '$.generation')",
+                [json!(stored)],
+            )])
+            .await?;
+        Ok(())
+    }
+
+    /// The bucket record a Server published, unverified.
+    ///
+    /// # Errors
+    /// Returns an error when the Corrosion query fails, or the stored value is not a
+    /// published bucket record.
+    pub(crate) async fn backup_bucket(&self) -> Result<Option<BucketApproval>, Error> {
+        #[derive(serde::Deserialize)]
+        struct Published {
+            approval: BucketApproval,
+        }
+        let query = self
+            .api
+            .query(Statement::new(
+                "SELECT value FROM cluster WHERE key = 'backup_bucket'",
+                [],
+            ))
+            .await?;
+        let rows = query.rows(["value"])?;
+        let Some([value]) = rows.first() else {
+            return Ok(None);
+        };
+        serde_json::from_str::<Published>(text(value, "backup bucket")?)
+            .map(|published| Some(published.approval))
+            .map_err(|error| Error::Protocol(format!("invalid backup bucket record: {error}")))
     }
 
     /// Name the Sealing public key a keyless founder waits to recover. The

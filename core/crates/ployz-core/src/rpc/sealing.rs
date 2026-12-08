@@ -87,6 +87,8 @@ pub enum SealingRefusal {
     Unopenable,
     /// The sealed key opened to a different Sealing Key than the caller named.
     SealedAnother,
+    /// The Cluster's backups open only with the lost key, so a new one is refused.
+    BackupsHeld,
 }
 
 impl Evidence for SealingRefusal {

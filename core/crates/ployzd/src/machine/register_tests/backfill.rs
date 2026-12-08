@@ -242,6 +242,45 @@ async fn generate_replacing_the_awaited_key_publishes_a_new_one() {
 }
 
 #[tokio::test]
+async fn generate_never_replaces_a_lost_key_the_clusters_backups_need() {
+    use ployz_core::authority::{BucketApproval, BucketRecord, Signed, Signer, Timestamp};
+    let cluster = FakeCluster::start();
+    let replicated = cluster.store();
+    let awaited = SealingKey::generate().public_key();
+    cluster.write_sealing_awaits_recovery(&awaited.to_string());
+    let signer = Signer::from_seed(&[7; 32]);
+    let record = BucketRecord {
+        cluster: awaited,
+        generation: 1,
+        endpoint: "https://account.r2.cloudflarestorage.com".parse().unwrap(),
+        bucket: "backups".into(),
+        region: "auto".into(),
+        credentials: ployz_core::Ciphertext::from_bytes(vec![3; 80]),
+        issued_at: Timestamp::now(),
+        signer: ployz_core::DeviceKey::from(signer.public()).into(),
+    };
+    replicated
+        .publish_backup_bucket(
+            1,
+            &BucketApproval::Signed(Signed::sign(&record, &signer).unwrap()),
+        )
+        .await
+        .unwrap();
+    let peer = Peer::needing_access("ployzd-backfill-replaces-backups", &replicated).await;
+
+    let refused = peer
+        .local
+        .generate_sealing_key(GenerateSealingKeyRequest {
+            replaces: Some(awaited),
+        })
+        .await
+        .unwrap_err();
+
+    assert!(matches!(refusal(refused), SealingError::BackupsHeld));
+    assert_eq!(peer.key(), None);
+}
+
+#[tokio::test]
 async fn generate_replacing_the_awaited_key_publishes_a_new_key_saved_before() {
     let cluster = FakeCluster::start();
     let replicated = cluster.store();

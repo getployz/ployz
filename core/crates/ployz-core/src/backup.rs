@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
 use uuid::Uuid;
 
+use crate::VolumeOrigin;
 use crate::authority::RecordDigest;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -44,7 +45,7 @@ impl Tier {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
-    pub volume: Uuid,
+    pub volume: VolumeOrigin,
     pub upload: u64,
     pub tier: Tier,
     pub snapped: u64,
@@ -91,7 +92,7 @@ impl From<ManifestDigest> for String {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
-    pub volume: Uuid,
+    pub volume: VolumeOrigin,
     pub next: u64,
     pub listed: Vec<CatalogEntry>,
     pub pending: Vec<PendingUpload>,
@@ -101,6 +102,8 @@ pub struct Catalog {
 #[serde(deny_unknown_fields)]
 pub struct CatalogEntry {
     pub upload: u64,
+    pub attempt: Uuid,
+    pub manifest: ManifestDigest,
     pub tier: Tier,
     pub snapped: u64,
     pub base: Option<u64>,
@@ -116,26 +119,42 @@ pub struct PendingUpload {
 
 pub trait Maced: Serialize + serde::de::DeserializeOwned {
     const KIND: &'static [u8];
-    fn volume(&self) -> Uuid;
+    fn volume(&self) -> &VolumeOrigin;
 }
 
 impl Maced for Manifest {
     const KIND: &'static [u8] = crate::separation::BACKUP_MANIFEST;
-    fn volume(&self) -> Uuid {
-        self.volume
+    fn volume(&self) -> &VolumeOrigin {
+        &self.volume
     }
 }
 
 impl Maced for Catalog {
     const KIND: &'static [u8] = crate::separation::BACKUP_CATALOG;
-    fn volume(&self) -> Uuid {
-        self.volume
+    fn volume(&self) -> &VolumeOrigin {
+        &self.volume
+    }
+}
+
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BucketCredentials {
+    pub access_key_id: String,
+    pub secret_access_key: String,
+}
+
+impl std::fmt::Debug for BucketCredentials {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("BucketCredentials")
+            .field("access_key_id", &self.access_key_id)
+            .finish_non_exhaustive()
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ChunkAt {
-    pub volume: Uuid,
+    pub volume: VolumeOrigin,
     pub upload: u64,
     pub attempt: Uuid,
     pub index: u64,
@@ -271,7 +290,11 @@ mod keys {
         /// [`OpenFailed::Malformed`] for bytes that aren't a sealed object of this kind,
         /// [`OpenFailed::Forged`] for one whose MAC doesn't hold under these keys, and
         /// [`OpenFailed::Misplaced`] for one naming another Volume than `volume`.
-        pub fn open<T: Maced>(&self, volume: uuid::Uuid, sealed: &[u8]) -> Result<T, OpenFailed> {
+        pub fn open<T: Maced>(
+            &self,
+            volume: &crate::VolumeOrigin,
+            sealed: &[u8],
+        ) -> Result<T, OpenFailed> {
             let (tag, body) = sealed
                 .split_at_checked(MAC_HEX_LEN)
                 .and_then(|(tag, rest)| Some((tag, rest.strip_prefix(b"\n")?)))
@@ -300,7 +323,7 @@ mod keys {
             {
                 return Err(OpenFailed::NotTheBase);
             }
-            self.open(diff.volume, sealed)
+            self.open(&diff.volume, sealed)
         }
 
         fn cipher(&self) -> XChaCha20Poly1305 {
@@ -338,13 +361,17 @@ mod keys {
         use crate::authority::RecordDigest;
         use crate::backup::{Base, Catalog, Tier};
 
+        fn origin(byte: u8) -> crate::VolumeOrigin {
+            crate::VolumeOrigin::from_bytes([byte; 32])
+        }
+
         fn keys() -> BackupKeys {
             BackupKeys::derive(&[7; 32])
         }
 
         fn at(index: u64) -> ChunkAt {
             ChunkAt {
-                volume: Uuid::from_u128(1),
+                volume: origin(1),
                 upload: 3,
                 attempt: Uuid::from_u128(5),
                 index,
@@ -353,7 +380,7 @@ mod keys {
 
         fn manifest() -> Manifest {
             Manifest {
-                volume: Uuid::from_u128(1),
+                volume: origin(1),
                 upload: 3,
                 tier: Tier::Hourly,
                 snapped: 1_765_000_000,
@@ -380,7 +407,7 @@ mod keys {
                 (
                     keys(),
                     ChunkAt {
-                        volume: Uuid::from_u128(2),
+                        volume: origin(2),
                         ..at(0)
                     },
                 ),
@@ -409,18 +436,18 @@ mod keys {
         #[test]
         fn a_manifest_or_catalog_opens_only_as_itself_under_its_keys_for_its_volume() {
             let sealed = keys().seal(&manifest()).unwrap();
-            let volume = Uuid::from_u128(1);
-            assert_eq!(keys().open::<Manifest>(volume, &sealed), Ok(manifest()));
+            let volume = origin(1);
+            assert_eq!(keys().open::<Manifest>(&volume, &sealed), Ok(manifest()));
             assert_eq!(
-                keys().open::<Catalog>(volume, &sealed),
+                keys().open::<Catalog>(&volume, &sealed),
                 Err(OpenFailed::Forged)
             );
             assert_eq!(
-                BackupKeys::derive(&[8; 32]).open::<Manifest>(volume, &sealed),
+                BackupKeys::derive(&[8; 32]).open::<Manifest>(&volume, &sealed),
                 Err(OpenFailed::Forged)
             );
             assert_eq!(
-                keys().open::<Manifest>(Uuid::from_u128(2), &sealed),
+                keys().open::<Manifest>(&origin(2), &sealed),
                 Err(OpenFailed::Misplaced)
             );
             let edited = String::from_utf8(sealed)
@@ -428,7 +455,7 @@ mod keys {
                 .replace("\"upload\":3", "\"upload\":4")
                 .into_bytes();
             assert_eq!(
-                keys().open::<Manifest>(volume, &edited),
+                keys().open::<Manifest>(&volume, &edited),
                 Err(OpenFailed::Forged)
             );
         }
@@ -464,7 +491,7 @@ mod keys {
             let chunk = keys().seal_chunk_with(at(0), [5; NONCE_LEN], b"volume bytes");
             assert_eq!(
                 crate::hex::encode(&chunk),
-                "01050505050505050505050505050505050505050505050505de95ee099b20defd02b99dabce6556ed27a36865e172192718c5c565"
+                "01050505050505050505050505050505050505050505050505de95ee099b20defd02b99dab1a49f83cacbbddc30115becd13b269f3"
             );
             assert_eq!(
                 keys().open_chunk(at(0), &chunk),
@@ -473,13 +500,9 @@ mod keys {
             let sealed = keys().seal(&manifest()).unwrap();
             assert_eq!(
                 String::from_utf8(sealed.clone()).unwrap(),
-                r#"dc4beb1ac149ccf275da7ecc6268076dcb71cc61ab4e1c0cb4fd77ccbbe785b7
-{"volume":"00000000-0000-0000-0000-000000000001","upload":3,"tier":"hourly","snapped":1765000000,"attempt":"00000000-0000-0000-0000-000000000005","base":{"upload":2,"manifest":"cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2"},"record":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","chunks":[64,17]}"#
+                "ea70c8105627e30a8799dd1f1c5cc2c1c5da130718f8180a72c70d2aade7a25a\n{\"volume\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"upload\":3,\"tier\":\"hourly\",\"snapped\":1765000000,\"attempt\":\"00000000-0000-0000-0000-000000000005\",\"base\":{\"upload\":2,\"manifest\":\"cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2\"},\"record\":\"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"chunks\":[64,17]}"
             );
-            assert_eq!(
-                keys().open::<Manifest>(Uuid::from_u128(1), &sealed),
-                Ok(manifest())
-            );
+            assert_eq!(keys().open::<Manifest>(&origin(1), &sealed), Ok(manifest()));
         }
     }
 }

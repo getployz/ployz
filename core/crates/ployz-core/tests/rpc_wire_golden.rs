@@ -2,22 +2,23 @@
 //! is what a peer sends today, so moving a type between modules cannot change a byte.
 
 use ployz_core::{
-    ClusterNamed, ContainerNotFoundReason, ContainerNow, ContainerRefusal, ContainerRefusalReason,
-    ContainerWant, ContractDescription, CreateVolumeRequest, DescribeContractRequest, DeviceKey,
-    DeviceSet, DiskFull, DiskSpace, DoorChange, EnsureImageIngestRequest, EnvironmentValues,
-    Evidence, ExposedPort, ForgetRequest, Forgotten, HealthVerdict, ImageIngestReason, ImagePulled,
-    ImageRemovalOutcome, ImageSummary, ImagesRemoved, IngressDoors, IngressDoorsSet, IngressStage,
-    InspectContainerRequest, InspectStorageRequest, JoinApproved, LeaveRequest, Left,
-    LimitsRefusal, ListContainersRequest, ListImagesRequest, ListMachinesRequest,
-    ListVolumesRequest, LiveLogTarget, LiveRoutesRead, LocalMachineRemoved, LogsOptions,
-    MachineImages, MachineList, PeerImagePull, PendingJoins, PendingJoinsRequest, PlacementRefusal,
-    PrepareVolumesRequest, PreparedVolumes, PrivateAccessProblem, PrivateAccessSet,
-    PruneImagesRequest, PublishCertificateMaterialRequest, PullImageRequest, PushTargetSet,
-    ReadClusterNameRequest, ReadLiveRoutesRequest, ReadRoutedAddressesRequest,
-    ReadRoutedCopiesRequest, RemoveVolumeRequest, RoutedAddresses, RoutedCopies, RpcError,
-    RpcErrorCode, RuntimeChangesRequest, SetDeviceRequest, SetManagementClientRequest,
-    SetManagementClientResponse, SetPrivateAccessRequest, SetPushTargetRequest, TailLogsRequest,
-    VolumeInventory, VolumeObservationFailure, VolumeRemoved,
+    BackupBucketSet, BackupNowDone, BackupNowRequest, ClusterNamed, ContainerNotFoundReason,
+    ContainerNow, ContainerRefusal, ContainerRefusalReason, ContainerWant, ContractDescription,
+    CreateVolumeRequest, DescribeContractRequest, DeviceKey, DeviceSet, DiskFull, DiskSpace,
+    DoorChange, EnsureImageIngestRequest, EnvironmentValues, Evidence, ExposedPort, ForgetRequest,
+    Forgotten, HealthVerdict, ImageIngestReason, ImagePulled, ImageRemovalOutcome, ImageSummary,
+    ImagesRemoved, IngressDoors, IngressDoorsSet, IngressStage, InspectContainerRequest,
+    InspectStorageRequest, JoinApproved, LeaveRequest, Left, LimitsRefusal, ListContainersRequest,
+    ListImagesRequest, ListMachinesRequest, ListVolumesRequest, LiveLogTarget, LiveRoutesRead,
+    LocalMachineRemoved, LogsOptions, MachineImages, MachineList, PeerImagePull, PendingJoins,
+    PendingJoinsRequest, PlacementRefusal, PrepareVolumesRequest, PreparedVolumes,
+    PrivateAccessProblem, PrivateAccessSet, PruneImagesRequest, PublishCertificateMaterialRequest,
+    PullImageRequest, PushTargetSet, ReadClusterNameRequest, ReadLiveRoutesRequest,
+    ReadRoutedAddressesRequest, ReadRoutedCopiesRequest, RemoveVolumeRequest, RoutedAddresses,
+    RoutedCopies, RpcError, RpcErrorCode, RuntimeChangesRequest, SetDeviceRequest,
+    SetManagementClientRequest, SetManagementClientResponse, SetPrivateAccessRequest,
+    SetPushTargetRequest, TailLogsRequest, VolumeInventory, VolumeObservationFailure,
+    VolumeRemoved,
 };
 use serde_json::{Value, json};
 
@@ -164,6 +165,9 @@ fn ingress_and_volume_dtos_keep_their_wire_text() {
         SetPrivateAccessRequest => json!({ "enabled": false });
         PrivateAccessProblem => json!("key_refused");
         PrivateAccessSet => json!({});
+        BackupBucketSet => json!({ "generation": 2, "digest": "ab".repeat(32) });
+        BackupNowRequest => json!({ "volume": "01".repeat(32) });
+        BackupNowDone => json!({});
         PublishCertificateMaterialRequest => json!({
             "hostname": "example.com",
             "change": { "action": "clear" },

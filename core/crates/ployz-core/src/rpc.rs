@@ -12,6 +12,7 @@ use crate::{
     metrics::{MetricsLiveReply, MetricsLiveRequest},
 };
 
+mod backup;
 mod build_grant;
 mod catalog;
 #[cfg(test)]
@@ -30,6 +31,7 @@ mod sealing;
 mod sealing_recovery;
 mod upgrade;
 mod volume;
+pub use backup::*;
 pub use build_grant::*;
 pub use catalog::*;
 pub use container::*;
@@ -528,6 +530,8 @@ define_responses! {
     RoutedCopies(RoutedCopies) => "routed_copies";
     IngressDoorsSet(IngressDoorsSet) => "ingress_doors_set";
     PrivateAccessSet(PrivateAccessSet) => "private_access_set";
+    BackupBucketSet(BackupBucketSet) => "backup_bucket_set";
+    BackupNowDone(BackupNowDone) => "backup_now_done";
     ClusterNamed(ClusterNamed) => "cluster_named";
     ClusterDoorsDeclared(ClusterDoorsDeclared) => "cluster_doors_declared";
     MachineUpdated(MachineUpdated) => "machine_updated";

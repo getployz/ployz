@@ -33,8 +33,8 @@ pub use store::{LocalMachineStore, StoreError};
 #[cfg(test)]
 pub(crate) use local_machine::PeerInspect;
 pub(crate) use local_machine::{
-    Admit, AdmittedBy, AdmittedSpec, Call, Caller, KeyChangeHeld, RecoveryError, RuntimeTelemetry,
-    Scope, SealingError,
+    Admit, AdmittedBy, AdmittedSpec, BackupError, Call, Caller, KeyChangeHeld, RecoveryError,
+    RuntimeTelemetry, Scope, SealingError,
 };
 pub use local_machine::{
     Bound, Cause, Error as LocalMachineError, LocalMachine, LogUnavailable, Recheck, Seen, Tie,
