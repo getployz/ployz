@@ -162,6 +162,7 @@ impl Store<'_> {
                         name: create.name.clone(),
                         service: Uuid::parse_str(create.id.as_str()).ok(),
                         image: None,
+                        variables: Vec::new(),
                     };
                     if let Some(existing) = services
                         .iter_mut()
@@ -337,7 +338,8 @@ fn seal_edit_in(
             service,
         };
         let plaintext = secret.admit().map_err(refused)?;
-        seal(context.recipient, &identity, secret.key(), plaintext).map(Some)
+        let key = SealingService::spelling(context.services, secret.service(), secret.key());
+        seal(context.recipient, &identity, key, plaintext).map(Some)
     })?;
     edit.map_generated_secrets(refused, |secret| {
         let service = SealingService::bind(
@@ -353,7 +355,8 @@ fn seal_edit_in(
             service,
         };
         let plaintext = secret.generate().map_err(refused)?;
-        seal(context.recipient, &identity, secret.key(), &plaintext).map(Some)
+        let key = SealingService::spelling(context.services, secret.service(), secret.key());
+        seal(context.recipient, &identity, key, &plaintext).map(Some)
     })?;
     edit.map_plaintext_logins(refused, |service, set, login| {
         // Docker sends a login only with a username, so one without would pull as
@@ -548,6 +551,7 @@ mod tests {
                     name: ServiceName::parse("api").unwrap(),
                     service: Some(existing_id),
                     image: Some("ghcr.io/acme/api:1".to_owned()),
+                    variables: Vec::new(),
                 }],
             });
             (
@@ -836,6 +840,7 @@ mod tests {
                     name: ServiceName::parse("api").unwrap(),
                     service: Some(stale_api_id),
                     image: Some("docker.io/acme/stale:1".to_owned()),
+                    variables: Vec::new(),
                 }],
             });
             (

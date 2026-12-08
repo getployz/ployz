@@ -241,15 +241,22 @@ pub fn public_domain(service: &SavedServiceIntent) -> Option<&str> {
 /// Whether `service` provides built-in variable `key` without declaring it.
 #[must_use]
 pub fn provides_built_in(service: &SavedServiceIntent, key: &str) -> bool {
-    BUILT_IN_VARIABLES.contains(&key)
-        || (key == PUBLIC_DOMAIN_KEY && provides_public_domain(service))
+    built_in(key)
+        || (key.eq_ignore_ascii_case(PUBLIC_DOMAIN_KEY) && provides_public_domain(service))
 }
 
-/// Whether `key` is reserved by Ployz and cannot be set by a user.
+/// Whether `key`, in any case, is reserved by Ployz and cannot be set by a user.
 /// `PORT` is a built-in with a default that users are meant to override.
 #[must_use]
 pub fn is_reserved_variable(key: &str) -> bool {
-    key == PUBLIC_DOMAIN_KEY || (key != "PORT" && BUILT_IN_VARIABLES.contains(&key))
+    key.eq_ignore_ascii_case(PUBLIC_DOMAIN_KEY)
+        || (!key.eq_ignore_ascii_case("PORT") && built_in(key))
+}
+
+fn built_in(key: &str) -> bool {
+    BUILT_IN_VARIABLES
+        .iter()
+        .any(|built_in| built_in.eq_ignore_ascii_case(key))
 }
 
 /// Compile a validated authored document into node snapshots and variable producers.
