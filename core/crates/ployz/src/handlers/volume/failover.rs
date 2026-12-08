@@ -680,12 +680,15 @@ pub(in crate::handlers) fn start_anyway(
             remounted = record_start_anyway(&store, &at.environment, step)?;
             Ok(())
         })?;
-        let listed = store.read(&ployz_store::VolumesQuery {
-            environment: at.environment.clone(),
-        })?;
+        let listed = store
+            .read(&ployz_store::VolumesQuery {
+                environment: at.environment.clone(),
+            })
+            .map(|listed| listed.volumes)
+            .unwrap_or_default();
         crate::handlers::key::repoint(
             matches,
-            &self::remounted(&at, (remounted, &listed.volumes), &body.volumes),
+            &self::remounted(&at, (remounted, &listed), &body.volumes),
         );
         return started_anyway(
             out,
@@ -736,12 +739,15 @@ pub(in crate::handlers) fn start_anyway(
         remounted = record_start_anyway(&store, &at.environment, step)?;
         Ok(())
     })?;
-    let listed = store.read(&ployz_store::VolumesQuery {
-        environment: at.environment.clone(),
-    })?;
+    let listed = store
+        .read(&ployz_store::VolumesQuery {
+            environment: at.environment.clone(),
+        })
+        .map(|listed| listed.volumes)
+        .unwrap_or_default();
     crate::handlers::key::repoint(
         matches,
-        &self::remounted(&at, (remounted, &listed.volumes), &terms.volumes),
+        &self::remounted(&at, (remounted, &listed), &terms.volumes),
     );
     started_anyway(out, &at, (&on, &silent), &point, started.number)
 }

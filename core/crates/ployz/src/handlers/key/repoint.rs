@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use clap::ArgMatches;
 use ployz_core::authority::{Grant, GrantVolume, KeyChange, NamedVolume};
-use ployz_core::{DeviceCode, ServiceName, VolumeOrigin};
+use ployz_core::{DeviceCode, DockerVolumeName, ServiceName, VolumeOrigin};
 use ployz_store::VolumeListing;
 
 use super::members::{Bundle, Member, Roster};
@@ -40,31 +40,42 @@ pub(in crate::handlers) fn lineage(
         if lineage.contains(&volume) {
             break;
         }
-        next = listed.iter().find_map(|listing| {
-            let restore = listing.restore.as_ref()?;
-            let source = restore.source.as_ref()?;
-            if restore.into.as_ref() != Some(&volume.name) {
-                return None;
-            }
-            Some(GrantVolume {
-                origin: VolumeOrigin::expected(restore.source_birth.as_ref(), source).ok()?,
-                name: source.clone(),
-            })
-        });
-        let before_birth = before_birth(&volume);
+        next = replaced_by(listed, &volume.name);
+        let adopted = listed
+            .iter()
+            .filter_map(|listing| listing.restore.as_ref())
+            .find(|restore| restore.source.as_ref() == Some(&volume.name))
+            .and_then(|restore| restore.source_birth.as_ref())
+            .is_some_and(|birth| birth.adopts.is_some());
+        let before_birth = GrantVolume {
+            origin: VolumeOrigin::legacy(&volume.name),
+            name: volume.name.clone(),
+        };
         lineage.push(volume);
-        if !lineage.contains(&before_birth) {
+        if adopted {
             lineage.push(before_birth);
         }
     }
     lineage
 }
 
-fn before_birth(volume: &GrantVolume) -> GrantVolume {
-    GrantVolume {
-        origin: VolumeOrigin::legacy(&volume.name),
-        name: volume.name.clone(),
+fn replaced_by(listed: &[VolumeListing], volume: &DockerVolumeName) -> Option<GrantVolume> {
+    let restore = listed
+        .iter()
+        .filter_map(|listing| listing.restore.as_ref())
+        .find(|restore| restore.into.as_ref() == Some(volume))?;
+    let from = restore.from.as_ref()?;
+    let source = restore.source.as_ref()?;
+    if !listed
+        .iter()
+        .any(|listing| listing.volume.name == *from && listing.mounts.is_empty())
+    {
+        return None;
     }
+    Some(GrantVolume {
+        origin: VolumeOrigin::expected(restore.source_birth.as_ref(), source).ok()?,
+        name: source.clone(),
+    })
 }
 
 #[derive(Debug, PartialEq)]
