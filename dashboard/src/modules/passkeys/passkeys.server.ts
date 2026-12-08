@@ -15,7 +15,7 @@ import { requireAccess, requireAccessById } from "#/modules/organization/access.
 import { passkeyKeyOf, type PasskeyKey } from "#/modules/passkeys/passkey-key";
 import { passkeyCode } from "@ployz/sdk/authority";
 import { organizationRecoveryCopy, passkey, passkeyTrustAsk, type RecoveryHolderKind } from "#/modules/passkeys/tables";
-import { userDevice } from "#/modules/key-removal/tables";
+import { bindUserDevice } from "#/modules/key-removal/key-removal.server";
 import { clusterRead, firstRuntimeRows } from "#/modules/runtime/organization-runtime.server";
 import { Ployz } from "#/modules/runtime/ployz.server";
 import { readOrganizationSealingKey } from "#/modules/sealing/sealing-key.server";
@@ -464,7 +464,7 @@ const rememberCallerDevice = Effect.fn("Passkeys.rememberCallerDevice")(function
   if (caller.credential.kind !== "session") return;
   const { drizzle } = yield* Database;
   yield* drizzle.update(session).set({ deviceCode: device, updatedAt: sql`now()` }).where(eq(session.id, caller.credential.id));
-  yield* drizzle.insert(userDevice).values({ userId: caller.userId, code: device }).onConflictDoNothing();
+  yield* bindUserDevice(caller.userId, device);
 });
 
 export const cliPasskeys = Effect.fn("Passkeys.cli")(function* (caller: Caller, input: typeof CliPasskeysInput.Type) {

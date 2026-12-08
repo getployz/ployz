@@ -27,7 +27,6 @@ const DOWN = machineId("2");
 const DEVICE = "ab".repeat(32);
 const STRANGER = "cd".repeat(32);
 const LATE = "ef".repeat(32);
-const SHARED = "12".repeat(32);
 
 const removing = (key: KeyRef, cluster = CLUSTER): Signed => ({
   body: JSON.stringify({ cluster, change: { kind: "remove", key }, signer: { kind: "passkey" }, proposal: null }),
@@ -61,14 +60,12 @@ it.live("a removed member's passkeys and Devices stay pending until every Server
     });
     yield* drizzle.insert(userDevice).values({ userId: linus, code: deviceCode(DEVICE) });
     yield* loggedIn(linus, deviceCode(LATE));
-    yield* loggedIn(linus, deviceCode(SHARED));
-    yield* drizzle.insert(userDevice).values({ userId: mo, code: deviceCode(SHARED) });
 
     const answers = new Map<string, KeyTrustAnswer>([
       [UP, { answer: "set", machine: UP, set: { outcome: "removed", code: deviceCode(DEVICE) } }],
       [DOWN, { answer: "refused", machine: DOWN, code: "unavailable", reason: "no route" }],
     ]);
-    const listing = new Map<string, MachineDetails>([[UP, asTestDouble<MachineDetails>()({ devices: [DEVICE, SHARED], removed_keys: [] })]]);
+    const listing = new Map<string, MachineDetails>([[UP, asTestDouble<MachineDetails>()({ devices: [DEVICE], removed_keys: [] })]]);
     const sent: Array<{ machine: string; step: Signed }> = [];
     const ployz = asTestDouble<PloyzService>()({
       connect: () => Effect.succeed(asTestDouble<PloyzSession>()({
@@ -84,6 +81,7 @@ it.live("a removed member's passkeys and Devices stay pending until every Server
     });
     const withServers = <A, E, R>(effect: Effect.Effect<A, E, R>) => provided(effect.pipe(Effect.provideService(Ployz, ployz)));
 
+    yield* provided(removeMembership(ORGANIZATION, mo, ownerId));
     yield* provided(removeMembership(ORGANIZATION, linus, ownerId));
     expect(yield* drizzle.select({ userId: memberKeyRemoval.userId }).from(memberKeyRemoval)).toEqual([{ userId: linus }]);
     yield* drizzle.delete(user).where(eq(user.id, linus));
@@ -100,7 +98,6 @@ it.live("a removed member's passkeys and Devices stay pending until every Server
 
     const refused = (steps: readonly Signed[]) => withServers(signKeyRemoval(ORGANIZATION, ownerId, { userId: linus, steps }).pipe(Effect.flip));
     expect(yield* refused([removing({ kind: "device", key: STRANGER })])).toMatchObject({ message: "That removal names other keys. Try again." });
-    expect(yield* refused([removing({ kind: "device", key: SHARED })])).toMatchObject({ message: "That removal names other keys. Try again." });
     expect(yield* refused([removing({ kind: "device", key: DEVICE }, `${"B".repeat(43)}=`)])).toMatchObject({ message: "That removal names other keys. Try again." });
     expect(yield* refused([removing({ kind: "device", key: DEVICE })])).toMatchObject({ message: "That removal leaves some of their keys. Try again." });
     expect(sent).toEqual([]);

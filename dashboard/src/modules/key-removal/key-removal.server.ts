@@ -26,15 +26,18 @@ export const recordKeyRemoval = Effect.fn("KeyRemoval.record")(function* (organi
   if (person === undefined) return;
   const passkeys = (yield* drizzle.select({ algorithm: passkey.algorithm, key: passkey.publicKey }).from(passkey).where(eq(passkey.userId, userId)))
     .map(({ algorithm, key }) => ({ algorithm, key }));
-  const bound = [
-    ...(yield* drizzle.select({ userId: session.userId, code: session.deviceCode }).from(session).where(isNotNull(session.deviceCode))),
-    ...(yield* drizzle.select({ userId: userDevice.userId, code: userDevice.code }).from(userDevice)),
-  ];
-  const elsewhere = new Set(bound.flatMap((row) => row.userId === userId || row.code === null ? [] : [row.code]));
-  const devices = [...new Set(bound.flatMap((row) => row.userId !== userId || row.code === null || elsewhere.has(row.code) ? [] : [row.code]))];
+  const devices = [...new Set([
+    ...(yield* drizzle.select({ code: session.deviceCode }).from(session).where(and(eq(session.userId, userId), isNotNull(session.deviceCode)))),
+    ...(yield* drizzle.select({ code: userDevice.code }).from(userDevice).where(eq(userDevice.userId, userId))),
+  ].flatMap(({ code }) => code === null ? [] : [code]))];
   if (passkeys.length === 0 && devices.length === 0) return;
   yield* drizzle.delete(memberKeyRemoval).where(and(eq(memberKeyRemoval.organizationId, organizationId), eq(memberKeyRemoval.userId, userId)));
   yield* drizzle.insert(memberKeyRemoval).values({ organizationId, userId, name: person.name, email: person.email, passkeys, devices });
+});
+
+export const bindUserDevice = Effect.fn("KeyRemoval.bindDevice")(function* (userId: string, code: string) {
+  const { drizzle } = yield* Database;
+  yield* drizzle.insert(userDevice).values({ userId, code }).onConflictDoNothing();
 });
 
 type Removal = typeof memberKeyRemoval.$inferSelect;
