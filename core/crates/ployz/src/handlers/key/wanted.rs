@@ -224,12 +224,6 @@ pub(super) fn wanted(
     })
 }
 
-/// `grant` with each of `asked` added, each read as [`wanted`] reads a Volume, in every
-/// place of `grant` whose Environment has the Service. Its places, name and other
-/// Volumes stay as they are.
-///
-/// # Errors
-/// Refuses a key that names no place, and a Volume no place of the key resolves.
 pub(super) fn added(
     store: &Store,
     code: ployz_core::DeviceCode,

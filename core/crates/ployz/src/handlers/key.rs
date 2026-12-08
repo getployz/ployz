@@ -563,7 +563,6 @@ pub(crate) fn scope(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
     unreachable!("the last round returns")
 }
 
-/// What `key scope` was asked for: a whole new grant, or Volumes added to the one held.
 enum Asked {
     Whole(Typed),
     Add(Vec<(ployz_core::ServiceName, ployz_core::ServiceVolumeReference)>),
@@ -582,7 +581,6 @@ impl Asked {
     }
 }
 
-/// The grant for `code` the Members hold, the newest when they differ.
 fn newest_grant(members: &[Member], code: DeviceCode) -> Result<&Grant, Error> {
     members
         .iter()

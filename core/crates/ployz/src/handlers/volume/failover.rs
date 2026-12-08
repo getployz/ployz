@@ -735,8 +735,6 @@ pub(in crate::handlers) fn start_anyway(
     started_anyway(out, &at, (&on, &silent), &point, started.number)
 }
 
-/// Each Volume a confirmation lands from a Mirror of another, for `at`'s Service, named
-/// as `listed` names them.
 fn replaced(
     at: &Located,
     listed: &[ployz_store::VolumeListing],
@@ -765,7 +763,8 @@ fn replaced(
                     origin: confirmed.origin,
                     name: confirmed.name.clone(),
                 },
-                names: (named(&mirror.of), named(&confirmed.name)),
+                from_name: named(&mirror.of),
+                to_name: named(&confirmed.name),
             })
         })
         .collect()

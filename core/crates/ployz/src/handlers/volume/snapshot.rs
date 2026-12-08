@@ -305,7 +305,8 @@ pub(in crate::handlers) fn rollback(
                     origin,
                     name: staged.into.clone(),
                 },
-                names: (volume.to_string(), staged.name.to_string()),
+                from_name: volume.to_string(),
+                to_name: staged.name.to_string(),
             }],
         );
     }

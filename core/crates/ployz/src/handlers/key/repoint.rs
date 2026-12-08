@@ -1,6 +1,3 @@
-//! Moving a CI or agent key's Volume grant onto the Volume an operation put in a Volume's
-//! place, signed by this computer's Device in the command that did it.
-
 use clap::ArgMatches;
 use ployz_core::authority::{Grant, GrantVolume, NamedVolume};
 use ployz_core::{DeviceCode, DockerVolumeName, ServiceName};
@@ -11,38 +8,33 @@ use super::{Error, edits, newest_grant, own_signing};
 use crate::handlers::{route, runtime};
 use crate::ui;
 
-/// A Volume one operation replaced for `service`, and the Volume it put in its place.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::handlers) struct Replaced {
     pub(in crate::handlers) service: ServiceName,
     pub(in crate::handlers) from: DockerVolumeName,
     pub(in crate::handlers) to: GrantVolume,
-    /// Each Volume's name as `ployz volume ls` shows it.
-    pub(in crate::handlers) names: (String, String),
+    pub(in crate::handlers) from_name: String,
+    pub(in crate::handlers) to_name: String,
 }
 
 impl Replaced {
     fn line(&self, code: DeviceCode) -> String {
         NamedVolume {
             service: self.service.clone(),
-            volume: self.names.1.clone(),
+            volume: self.to_name.clone(),
         }
         .scope_line(code)
     }
 }
 
-/// One key whose grant names a replaced Volume: the Volumes it holds after the swap, and
-/// each swap.
 #[derive(Debug, PartialEq)]
 struct Swap<'a> {
-    code: DeviceCode,
+    grant: &'a Grant,
     volumes: Vec<GrantVolume>,
     replaced: Vec<&'a Replaced>,
 }
 
-/// Each grant naming a Volume of `replaced`, with that entry swapped for the Volume put in
-/// its place and every other entry kept. A grant naming none is left out.
-fn swaps<'a>(grants: &[&Grant], replaced: &'a [Replaced]) -> Vec<Swap<'a>> {
+fn swaps<'a>(grants: &[&'a Grant], replaced: &'a [Replaced]) -> Vec<Swap<'a>> {
     grants
         .iter()
         .filter_map(|grant| {
@@ -60,8 +52,8 @@ fn swaps<'a>(grants: &[&Grant], replaced: &'a [Replaced]) -> Vec<Swap<'a>> {
                     volumes.push(next.clone());
                 }
             }
-            (!hit.is_empty()).then(|| Swap {
-                code: grant.key.code(),
+            (!hit.is_empty()).then_some(Swap {
+                grant,
                 volumes,
                 replaced: hit,
             })
@@ -69,9 +61,6 @@ fn swaps<'a>(grants: &[&Grant], replaced: &'a [Replaced]) -> Vec<Swap<'a>> {
         .collect()
 }
 
-/// Move every key whose grant names a Volume of `replaced` onto the Volume put in its
-/// place, and say so for each. A key this can't move is named with the command that lets
-/// it. Nothing here fails the operation that replaced the Volumes.
 pub(in crate::handlers) fn repoint(leaf: &ArgMatches, replaced: &[Replaced]) {
     if replaced.is_empty() {
         return;
@@ -88,7 +77,7 @@ pub(in crate::handlers) fn repoint(leaf: &ArgMatches, replaced: &[Replaced]) {
 fn names(replaced: &[Replaced]) -> String {
     replaced
         .iter()
-        .map(|replaced| replaced.names.0.as_str())
+        .map(|replaced| replaced.from_name.as_str())
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -119,10 +108,7 @@ fn moved(leaf: &ArgMatches, replaced: &[Replaced]) -> Result<(), Error> {
     }
     let signing = own_signing(leaf);
     for swap in swaps {
-        let grant = grants
-            .iter()
-            .find(|grant| grant.key.code() == swap.code)
-            .expect("a swap is of a grant read");
+        let (grant, code) = (swap.grant, swap.grant.key.code());
         let send = |signing: &crate::device::DeviceSigning| -> Result<bool, Error> {
             let wanted = Wanted {
                 scope: grant.scope.clone(),
@@ -133,7 +119,7 @@ fn moved(leaf: &ArgMatches, replaced: &[Replaced]) -> Result<(), Error> {
             let held: Vec<_> = roster
                 .members
                 .iter()
-                .map(|member| (member, member.grant(swap.code).map(|held| &held.grant)))
+                .map(|member| (member, member.grant(code).map(|held| &held.grant)))
                 .collect();
             let changes = edits(grant.kind, grant.key, &wanted, &held);
             let bundle = Bundle::sign(signing, roster.cluster()?, changes)?;
@@ -145,21 +131,21 @@ fn moved(leaf: &ArgMatches, replaced: &[Replaced]) -> Result<(), Error> {
             Ok(signing) => send(signing).map_err(|error| error.report().message),
         };
         for replaced in &swap.replaced {
-            let (from, to) = (&replaced.names.0, &replaced.names.1);
+            let (from, to) = (&replaced.from_name, &replaced.to_name);
             match &sent {
                 Ok(true) => ui::note(format_args!(
                     "Key {} now mounts {to} in place of {from}.",
-                    swap.code
+                    code
                 )),
                 Ok(false) => ui::warn(format!(
                     "Not every server took key {}'s move from {from} to {to}. Run {}.",
-                    swap.code,
-                    replaced.line(swap.code)
+                    code,
+                    replaced.line(code)
                 )),
                 Err(error) => ui::warn(format!(
                     "Key {} still mounts {from}, not {to}: {error}. Run {}.",
-                    swap.code,
-                    replaced.line(swap.code)
+                    code,
+                    replaced.line(code)
                 )),
             }
         }

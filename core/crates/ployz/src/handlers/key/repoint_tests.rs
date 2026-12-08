@@ -31,7 +31,8 @@ fn moved(from: &str, to: GrantVolume) -> Replaced {
         service: ServiceName::parse("files").unwrap(),
         from: DockerVolumeName::parse(from).unwrap(),
         to,
-        names: ("fdata-3".to_owned(), "fdata-4".to_owned()),
+        from_name: "fdata-3".to_owned(),
+        to_name: "fdata-4".to_owned(),
     }
 }
 
@@ -49,7 +50,7 @@ fn only_the_replaced_entry_moves_and_nothing_else_is_added() {
     assert_eq!(
         swaps(&[&holder, &bystander], &replaced),
         [Swap {
-            code: holder.key.code(),
+            grant: &holder,
             volumes: vec![new, other],
             replaced: vec![&replaced[0]],
         }]

@@ -52,7 +52,6 @@ pub(in crate::handlers) struct DeviceApproval {
     /// saves.
     pub(in crate::handlers) rule: Option<SavedRule>,
     pub(in crate::handlers) selected: Vec<Signed<SelectedCommit>>,
-    /// Each Volume a move in this Deploy replaces, with the Volume it fills.
     pub(in crate::handlers) replaced: Vec<crate::handlers::key::Replaced>,
 }
 
@@ -307,7 +306,8 @@ pub(in crate::handlers) fn sign(
             service: moved.service,
             from: moved.from.name,
             to: moved.to,
-            names: moved.names,
+            from_name: moved.from_name,
+            to_name: moved.to_name,
         })
         .collect();
     let forget_older = flag(matches, "forget-older");

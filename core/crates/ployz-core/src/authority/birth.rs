@@ -200,8 +200,8 @@ pub struct Moved {
     pub service: ServiceName,
     pub from: crate::authority::GrantVolume,
     pub to: crate::authority::GrantVolume,
-    /// Each Volume's name as its birth gave it, or its physical name without one.
-    pub names: (String, String),
+    pub from_name: String,
+    pub to_name: String,
 }
 
 /// Each mount of `target` a move fills: where the Service's approved version in `before`
@@ -248,7 +248,8 @@ pub fn moves(
                     origin: to,
                     name: mounted.physical.clone(),
                 },
-                names: (named(old), named(&mounted)),
+                from_name: named(old),
+                to_name: named(&mounted),
             });
         }
     }
