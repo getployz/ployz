@@ -333,7 +333,11 @@ pub(super) async fn dial(matches: &ArgMatches, verb: &str) -> Result<Client, Err
     let selected = crate::connect::resolve_connections(
         &config_path(matches)?,
         crate::cli::connection(matches),
-        matches.get_one::<String>("context").map(String::as_str),
+        matches
+            .try_get_one::<String>("context")
+            .ok()
+            .flatten()
+            .map(String::as_str),
         &MachineLayout::production().socket(),
     )?;
     if selected
@@ -798,6 +802,24 @@ mod tests {
         crate::cli::command()
             .try_get_matches_from(arguments)
             .unwrap()
+    }
+
+    #[test]
+    fn a_volume_restore_from_the_bucket_dials_the_server_it_names() {
+        let dir = config_dir(None, "");
+        let daemon = daemon(dir.path(), key(1), true);
+        let backup = "0".repeat(64);
+        let root = root(
+            dir.path(),
+            Some(&daemon.socket),
+            &[
+                "volume", "restore", "--backup", &backup, "--into", "db-data",
+            ],
+        );
+        runtime()
+            .unwrap()
+            .block_on(dial(leaf_matches(&root), "ployz volume restore"))
+            .unwrap();
     }
 
     fn rotate_json(root: &ArgMatches) -> (Result<ui::Done, Error>, Option<Value>) {
