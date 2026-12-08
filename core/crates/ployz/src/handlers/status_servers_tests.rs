@@ -188,6 +188,7 @@ fn judged_authoring(observed: Observed, deployed: &[(&str, &str)], authored: &[&
         now(),
         &deployed,
         Some(&authored),
+        BTreeMap::new(),
         |words| format!("ployz {}", words.join(" ")),
     )
 }
@@ -723,14 +724,16 @@ fn a_copy_a_deploy_stopped_to_replace_names_its_server_and_service_start() {
 fn a_copy_handed_to_a_server_that_went_away_names_start_anyway() {
     let [one, two, three] = machines();
     let run = DeploymentLogId::parse("dead-run").unwrap();
+    let namespace = qualified("app", "web").namespace;
+    let docker = ployz_store::docker_volume(&namespace, "d36cf060").unwrap();
     let stopped = edited(stopped_by(&one, '1', &run, 1, '2'), |parts| {
         let mut spec = serde_json::to_value(&parts.resolved_spec).unwrap();
         let fields = spec.as_object_mut().unwrap();
         fields.insert(
             "volumes".into(),
             json!([{"reference": "data", "source": {"kind": "provisioned",
-            "name": "app_db-data", "maximum_bytes": 1_073_741_824_u64,
-            "scope": {"namespace": "app", "logical_name": "db-data"}}}]),
+            "name": docker, "maximum_bytes": 1_073_741_824_u64,
+            "scope": {"namespace": "app", "logical_name": "vol-d36cf060"}}}]),
         );
         fields.insert(
             "mounts".into(),
@@ -738,12 +741,15 @@ fn a_copy_handed_to_a_server_that_went_away_names_start_anyway() {
         );
         parts.resolved_spec = serde_json::from_value(spec).unwrap();
     });
-    let judged = |successor: &Machine, down: &[&Machine]| {
+    let web = ServiceName::parse("web").unwrap();
+    let deployed = BTreeMap::from([(web.clone(), web.clone())]);
+    let authored = BTreeSet::from([web]);
+    let judged = |successor: &Machine, down: &[&Machine], volumes| {
         let up: Vec<&Machine> = [&one, &two, &three]
             .into_iter()
             .filter(|machine| !down.iter().any(|down| down.id == machine.id))
             .collect();
-        judged_deploying(
+        judge(
             Observed {
                 down_with_full_disk: BTreeSet::new(),
                 machines: listed(&up, down),
@@ -754,7 +760,12 @@ fn a_copy_handed_to_a_server_that_went_away_names_start_anyway() {
                     handed: BTreeMap::from([((one.id, qualified("app", "web")), successor.id)]),
                 },
             },
-            &[("web", "web")],
+            &namespace,
+            now(),
+            &deployed,
+            Some(&authored),
+            volumes,
+            |words| format!("ployz {}", words.join(" ")),
         )
     };
     let stopped_for_deploy = |check: &Check| {
@@ -765,20 +776,24 @@ fn a_copy_handed_to_a_server_that_went_away_names_start_anyway() {
             .map(|attention| serde_json::to_value(attention).unwrap())
             .unwrap_or_else(|| panic!("{:?}", messages(check)))
     };
+    let named = || BTreeMap::from([(docker.clone(), VolumeName::parse("fdata-7").unwrap())]);
 
-    let silent = stopped_for_deploy(&judged(&three, &[&three]));
+    let silent = stopped_for_deploy(&judged(&three, &[&three], named()));
     assert_eq!(
         silent.get("next"),
-        Some(&json!("ployz volume start-anyway db-data --on machine-1")),
+        Some(&json!("ployz volume start-anyway fdata-7 --on machine-1")),
     );
     assert_eq!(
         silent.get("message"),
         Some(&json!(
-            "It was handed to machine-3, which isn't answering, so it runs nowhere. Run `ployz volume start-anyway db-data --on machine-1` to start it on machine-1 again."
+            "It was handed to machine-3, which isn't answering, so it runs nowhere. Run `ployz volume start-anyway fdata-7 --on machine-1` to start it on machine-1 again."
         )),
     );
 
-    let answering = stopped_for_deploy(&judged(&three, &[]));
+    let unnamed = stopped_for_deploy(&judged(&three, &[&three], BTreeMap::new()));
+    assert_eq!(unnamed.get("next"), Some(&json!("ployz service start web")));
+
+    let answering = stopped_for_deploy(&judged(&three, &[], named()));
     assert_eq!(
         answering.get("next"),
         Some(&json!("ployz service start web"))
@@ -898,6 +913,7 @@ fn a_left_pending_copy_when_the_store_does_not_say_what_is_authored_names_the_se
         now(),
         &deployed,
         None,
+        BTreeMap::new(),
         |words| format!("ployz {}", words.join(" ")),
     );
     let hints: Vec<_> = check
@@ -2625,7 +2641,14 @@ fn status_warnings(config: &std::path::Path, flags: &[&str]) -> (Vec<String>, bo
     args.extend(flags);
     let root = crate::cli::command().try_get_matches_from(args).unwrap();
     let namespace = qualified("app", "web").namespace;
-    let check = attention(&root, &namespace, &BTreeMap::new(), None, &[]);
+    let check = attention(
+        &root,
+        &namespace,
+        &BTreeMap::new(),
+        None,
+        BTreeMap::new(),
+        &[],
+    );
     assert!(check.attention.is_empty());
     let (_, json) = crate::ui::captured(|| crate::ui::Answer::granted().show(&json!({})));
     let warnings = json

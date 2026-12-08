@@ -8,14 +8,14 @@ use futures_util::future::join_all;
 use ipnet::Ipv4Net;
 use ployz_core::baton::{BatonStatusRequest, Record};
 use ployz_core::{
-    Asked, ContainerAddress, ContainerId, ContainerObservation, CopyRotation, LiveServices,
-    MachineId, MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
-    QualifiedService, ReadLiveRoutesRequest, ReadRoutedAddressesRequest, RouteQuestion,
+    Asked, ContainerAddress, ContainerId, ContainerObservation, CopyRotation, DockerVolumeName,
+    LiveServices, MachineId, MachineName, MachineObservation, MachineTarget, MembershipObservation,
+    Namespace, QualifiedService, ReadLiveRoutesRequest, ReadRoutedAddressesRequest, RouteQuestion,
     RoutedAddresses, RoutesRead, RpcError, RpcErrorCode, ServiceContainer, ServiceMode,
     ServiceName, ServiceObservation, ServingContainer, Unacked, op, publishes_hostname_anywhere,
     routes_all, routes_none, serving_containers,
 };
-use ployz_store::{DeploymentStatus, DeploymentSummary};
+use ployz_store::{DeploymentStatus, DeploymentSummary, VolumeName};
 
 use super::route::{self, Reach, Unreached};
 use super::shared::disk;
@@ -47,6 +47,7 @@ pub(super) fn attention(
     namespace: &Namespace,
     deployed: &BTreeMap<ServiceName, ServiceName>,
     authored: Option<&BTreeSet<ServiceName>>,
+    volumes: BTreeMap<DockerVolumeName, VolumeName>,
     deploying: &[DeploymentSummary],
 ) -> ServerCheck {
     let leaf = leaf_matches(root);
@@ -101,6 +102,7 @@ pub(super) fn attention(
                 SystemTime::now(),
                 deployed,
                 authored,
+                volumes,
                 |words| super::store::next(leaf, words),
             );
             check.warn();
@@ -381,6 +383,7 @@ struct Check {
     unseen: Vec<Unseen>,
     names: HashMap<MachineId, MachineName>,
     services: Names,
+    volumes: BTreeMap<DockerVolumeName, VolumeName>,
     pool_missing: BTreeSet<MachineId>,
 }
 
@@ -470,6 +473,7 @@ fn judge(
     now: SystemTime,
     deployed: &BTreeMap<ServiceName, ServiceName>,
     authored: Option<&BTreeSet<ServiceName>>,
+    volumes: BTreeMap<DockerVolumeName, VolumeName>,
     next: impl Fn(&[&str]) -> String,
 ) -> Check {
     let Observed {
@@ -504,6 +508,7 @@ fn judge(
             .map(|observed| (observed.machine.id, observed.machine.name.clone()))
             .collect(),
         services: Names::new(deployed, authored),
+        volumes,
         pool_missing: machines
             .iter()
             .filter(|observed| observed.storage_pool_missing())
@@ -1127,14 +1132,14 @@ impl Check {
                 .volume_graph()
                 .mounted_provisioned_volumes())
             .find_map(|volume| volume.source.docker_volume_name())
-            .and_then(Namespace::declared_volume_name)?;
+            .and_then(|docker| self.volumes.get(docker))?;
             away.contains(successor)
                 .then_some((copy.machine_id, *successor, volume))
         });
         let (hint, message) = match silent_successor {
             Some((from, to, volume)) => {
                 let from = self.name(&from);
-                let hint = next(&["volume", "start-anyway", volume, "--on", &from]);
+                let hint = next(&["volume", "start-anyway", volume.as_str(), "--on", &from]);
                 let message = format!(
                     "It was handed to {}, which isn't answering, so it runs nowhere. Run `{}` to start it on {from} again.",
                     self.name(&to),
