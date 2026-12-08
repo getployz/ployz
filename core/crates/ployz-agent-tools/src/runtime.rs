@@ -66,21 +66,21 @@ pub(super) fn watch_of(seen: &ContainersAnswer) -> Watch {
 
 pub(super) fn status_of<'a>(
     listing: &ServiceListing,
-    deployed_as: Option<&ServiceName>,
+    applied: bool,
     seen: &'a ContainersAnswer,
     watch: Watch,
 ) -> (ServiceStatus, Vec<&'a ContainerReport>) {
     let reports = seen
         .containers
         .iter()
-        .filter(|report| deployed_as == Some(&report.service))
+        .filter(|report| report.service == listing.service.private_dns)
         .collect::<Vec<_>>();
     let counted = reports
         .iter()
         .map(|report| container(report))
         .collect::<Vec<_>>();
     let status = service_status(&ServiceFacts {
-        new: deployed_as.is_none(),
+        new: !applied,
         empty_source: listing.source == SourceKind::Empty,
         watch,
         containers: (!counted.is_empty()).then_some(counted.as_slice()),
@@ -149,7 +149,7 @@ impl Tool for ServiceShow {
     const NAME: &'static str = "service_show";
     const TITLE: &'static str = "Show a Service";
     const STATUS: ToolId = ToolId::ServiceShow;
-    const DESCRIPTION: &'static str = "Show how each Service is running, with the status the dashboard shows: each container by Server with its state, health, exit code, restarts, image and Deployment number. Naming one Service also shows it as saved (source, Private DNS name, Settings, variables, mounts, public domains with any DNS records still to create, what is staged, the Environment's revision) and its latest restart, start or stop. Secret values are never shown.";
+    const DESCRIPTION: &'static str = "Show how each Service is running, with a status read from the Servers' reports: each container by Server with its state, health, exit code, restarts, image and Deployment number. Naming one Service also shows it as saved (source, Private DNS name, Settings, variables, mounts, public domains with any DNS records still to create, what is staged, the Environment's revision) and its latest restart, start or stop. Secret values are never shown.";
     const EFFECT: Effect = Effect::Read;
 
     fn example() -> Value {
@@ -276,7 +276,7 @@ impl Tool for ServiceShow {
             .iter()
             .map(|listing| {
                 let name = &listing.service.name;
-                let (status, reports) = status_of(listing, runtime(name).as_ref(), &seen, watch);
+                let (status, reports) = status_of(listing, runtime(name).is_some(), &seen, watch);
                 json!({
                     "service": name,
                     "status": status,

@@ -30,7 +30,7 @@
       "title": "Search the Ployz docs"
     },
     {
-      "description": "Show an Environment: its Services with source, domains and the status the dashboard shows, Volumes, Configs, how many changes are staged, broken references, latest Deployment and what waits, and revision. Also lists every Project with its Environments, and Trash.",
+      "description": "Show an Environment: its Services with source, domains and a status read from the Servers' reports, Volumes, Configs, how many changes are staged, broken references, latest Deployment and what waits, and revision. Also lists every Project with its Environments, and Trash.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
@@ -131,7 +131,7 @@
       "title": "Rename a Project or set its Default"
     },
     {
-      "description": "Show how each Service is running, with the status the dashboard shows: each container by Server with its state, health, exit code, restarts, image and Deployment number. Naming one Service also shows it as saved (source, Private DNS name, Settings, variables, mounts, public domains with any DNS records still to create, what is staged, the Environment's revision) and its latest restart, start or stop. Secret values are never shown.",
+      "description": "Show how each Service is running, with a status read from the Servers' reports: each container by Server with its state, health, exit code, restarts, image and Deployment number. Naming one Service also shows it as saved (source, Private DNS name, Settings, variables, mounts, public domains with any DNS records still to create, what is staged, the Environment's revision) and its latest restart, start or stop. Secret values are never shown.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,

@@ -34,7 +34,7 @@ tool_input! {
 impl Tool for EnvironmentShow {
     const NAME: &'static str = "environment_show";
     const TITLE: &'static str = "Show an Environment";
-    const DESCRIPTION: &'static str = "Show an Environment: its Services with source, domains and the status the dashboard shows, Volumes, Configs, how many changes are staged, broken references, latest Deployment and what waits, and revision. Also lists every Project with its Environments, and Trash.";
+    const DESCRIPTION: &'static str = "Show an Environment: its Services with source, domains and a status read from the Servers' reports, Volumes, Configs, how many changes are staged, broken references, latest Deployment and what waits, and revision. Also lists every Project with its Environments, and Trash.";
     const EFFECT: Effect = Effect::Read;
 
     fn example() -> Value {
@@ -176,8 +176,8 @@ fn reported_statuses(
     let statuses = listed
         .iter()
         .map(|listing| {
-            let deployed_as = namespace.services.get(&listing.service.name);
-            status_of(listing, deployed_as, &seen, watch).0
+            let applied = namespace.services.contains_key(&listing.service.name);
+            status_of(listing, applied, &seen, watch).0
         })
         .collect();
     Ok(Ok(statuses))

@@ -1845,11 +1845,18 @@ fn an_undeployed_project_is_removed_in_one_call() {
 #[test]
 fn environment_show_says_which_services_run_as_the_servers_report_them() {
     let store = deployed_shop();
-    let shown = |state: &str, exit_code: Value, unanswered: Value, key: &str| {
+    call(
+        &store,
+        "service_add",
+        json!({ "name": "worker", "image": "traefik/whoami" }),
+        "add-worker",
+    )
+    .ok();
+    let shown_as = |service: &str, state: &str, exit_code: Value, unanswered: Value, key: &str| {
         let mut cloud = |cloud: Cloud| match cloud {
             Cloud::Ask(CloudQuery::Containers { .. }) => Ok(json!({
                 "containers": [{
-                    "server": "web-1", "service": "web", "state": state, "exit_code": exit_code,
+                    "server": "web-1", "service": service, "state": state, "exit_code": exit_code,
                     "health": null, "restarts": null, "image": "nginx", "deployment": null,
                 }],
                 "servers": ["web-1", "web-2"],
@@ -1872,10 +1879,13 @@ fn environment_show_says_which_services_run_as_the_servers_report_them() {
         .ok();
         let status = shown["services"]
             .as_array()
-            .and_then(|services| services.iter().find(|service| service["name"] == "web"))
-            .map(|web| web["status"].clone())
+            .and_then(|services| services.iter().find(|listed| listed["name"] == service))
+            .map(|listed| listed["status"].clone())
             .unwrap_or_default();
         (status, shown["note"].clone())
+    };
+    let shown = |state: &str, exit_code: Value, unanswered: Value, key: &str| {
+        shown_as("web", state, exit_code, unanswered, key)
     };
     assert_eq!(
         shown("running", Value::Null, json!([]), "show-1"),
@@ -1892,6 +1902,10 @@ fn environment_show_says_which_services_run_as_the_servers_report_them() {
     assert_eq!(
         shown("exited", json!(130), json!(["web-1", "web-2"]), "show-4"),
         (Value::Null, json!("No Server answered."))
+    );
+    assert_eq!(
+        shown_as("worker", "exited", json!(1), json!([]), "show-5"),
+        (json!("crashed"), Value::Null)
     );
 }
 

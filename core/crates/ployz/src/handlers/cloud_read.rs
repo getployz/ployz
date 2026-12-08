@@ -769,9 +769,15 @@ pub(super) fn say_not_running(
     for runtime in not_running(answer) {
         let service = scoped.service_name(runtime);
         if !scoped.services.values().any(|deployed| deployed == runtime) {
-            ui::warn(format!(
-                "{service} isn't running: its first deploy didn't finish."
-            ));
+            if may_start {
+                ui::warn(format!(
+                    "{service} isn't running: its first deploy didn't finish."
+                ));
+            } else {
+                ui::warn(format!(
+                    "{service} isn't running: its first deploy didn't finish. Deploying needs someone who can deploy."
+                ));
+            }
             ui::hint(&then(&["deploy"]));
         } else if may_start {
             ui::warn(format!("{service} isn't running."));
