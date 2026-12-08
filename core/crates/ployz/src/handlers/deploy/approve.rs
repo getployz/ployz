@@ -52,6 +52,7 @@ pub(in crate::handlers) struct DeviceApproval {
     /// saves.
     pub(in crate::handlers) rule: Option<SavedRule>,
     pub(in crate::handlers) selected: Vec<Signed<SelectedCommit>>,
+    pub(in crate::handlers) replaced: Vec<crate::handlers::key::Replaced>,
 }
 
 /// The Cluster as this Device sees it: the Sealing key every Server holds and the
@@ -278,6 +279,16 @@ pub(in crate::handlers) fn sign(
             .collect();
         Some(Held::of(&namespace, &listing.containers, unheard))
     });
+    let direct = evidence
+        .as_ref()
+        .is_some_and(|evidence| evidence.answers_for_itself);
+    let adopted = birth::adopt(
+        &mut target,
+        (&namespace, &plan.volumes, held.as_ref().filter(|_| direct)),
+        now,
+        |name| birth::nonce(&seed, name),
+    );
+    let minted: ployz_core::authority::Births = minted.into_iter().chain(adopted).collect();
     let mounts = Mounts {
         namespace: &namespace,
         volumes: &plan.volumes,
@@ -300,6 +311,16 @@ pub(in crate::handlers) fn sign(
             }
         })?;
     show(&approved, flag(matches, "show-signed"));
+    let replaced = birth::moves(&target, &namespace, &before)
+        .into_iter()
+        .map(|moved| crate::handlers::key::Replaced {
+            service: moved.service,
+            from: moved.from,
+            to: moved.to,
+            from_name: moved.from_name,
+            to_name: moved.to_name,
+        })
+        .collect();
     let forget_older = flag(matches, "forget-older");
     if forget_older {
         crate::ui::note(forgetting(&approved));
@@ -342,6 +363,7 @@ pub(in crate::handlers) fn sign(
             approved,
             rule: None,
             selected: Vec::new(),
+            replaced: Vec::new(),
         }));
     }
     let pushes = (source.as_ref())
@@ -500,6 +522,7 @@ pub(in crate::handlers) fn sign(
         approved,
         rule,
         selected,
+        replaced,
     }))
 }
 

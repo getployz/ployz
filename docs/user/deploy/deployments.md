@@ -494,17 +494,21 @@ ployz deploy --connect ssh://root@<server>
 It asks `Use the data marked above?` for each of those volumes, then `Approve …?`. Answer `y` to
 both. It asks `Approve …?` only on an approved device. If your computer isn't one, approve it first
 with `ployz device approve --this-device --connect ssh://root@<server>`, or the servers you didn't
-connect to refuse the deploy. That signed deploy is the version later deploys compare with, so afterwards:
+connect to refuse the deploy. That signed deploy also records where each of those volumes' data
+began, on the server whose containers use it, so afterwards they work like any volume made on 0.4:
 
-- Deploys from CI with a key work through Ployz Cloud.
-- **Deploy** in the dashboard works.
-- `ployz deploy` of a service without a volume, like `ployz deploy web`, works through Ployz
-  Cloud.
+- Deploys from CI with a key, **Deploy** in the dashboard and `ployz deploy` all work through
+  Ployz Cloud.
+- `ployz service move`, `ployz volume mirror` and `ployz volume failover` work on them.
 
-A `ployz deploy` of a service with one of those volumes, or of the whole environment, still stops
-through Ployz Cloud with `data from before Ployz recorded where data began`. Your laptop can't
-check the data through Ployz Cloud alone. Keep adding `--connect ssh://root@<server>` to those
-deploys.
+A Mirror made before that deploy keeps the old data and never becomes ready to take over. Once the
+deploy is done, remove it with `ployz volume mirror rm <volume> --on <server>` and mirror the
+volume again.
+
+The deploy records it only when every server answers and the containers using a volume run on
+one server. Otherwise the volume keeps working as before but can't move or fail over, and a
+`ployz deploy` that mounts it still needs `--connect ssh://root@<server>`. Run the SSH deploy
+again once every server answers.
 
 ### Deploy from the dashboard
 

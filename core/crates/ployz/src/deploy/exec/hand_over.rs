@@ -7,7 +7,8 @@ use ployz_core::baton::{
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{
     ContainerObservation, DeployWarning, ExecutionError, HandOver, MachineAction, MachineId,
-    ReplacementOperation, RpcError, ServiceName, SlotId, SlotKey, SnapshotGuid, VolumeOrigin,
+    QualifiedService, ReplacementOperation, RpcError, ServiceName, SlotId, SlotKey, SnapshotGuid,
+    VolumeOrigin,
 };
 use ployz_decide::move_budget::{Catch, catch};
 use tokio_util::sync::CancellationToken;
@@ -338,6 +339,14 @@ pub(super) async fn replace<C: MachineOperations>(
                     );
                     starting.done();
                     moving.done();
+                    shared.report.moved(
+                        (
+                            hand_over.from,
+                            QualifiedService::new(shared.plan.namespace.clone(), service.clone()),
+                        ),
+                        to,
+                        shared.volume_name(&hand_over.new_volume).to_owned(),
+                    );
                     let mirror_on = keep_mirror(client, operation, hand_over, shared).await;
                     progress.warn(DeployWarning::Moved {
                         service: service.clone(),
@@ -519,7 +528,11 @@ async fn carry<C: MachineOperations>(
         }
         match answered {
             Ok(BatonHanded::Passed { receipt }) => break (point, receipt),
-            Ok(BatonHanded::Taken { .. } | BatonHanded::Retired { .. }) => {
+            Ok(
+                BatonHanded::Taken { .. }
+                | BatonHanded::Retired { .. }
+                | BatonHanded::Rechecked { .. },
+            ) => {
                 return Err(Carry::PassUnknown(failed(
                     service,
                     format!("{from_name} answered a pass with a take"),
@@ -674,7 +687,9 @@ async fn go_back<C: MachineOperations>(
                         .map_err(why)?
                     {
                         BatonHanded::Taken { number } => number,
-                        BatonHanded::Passed { .. } | BatonHanded::Retired { .. } => {
+                        BatonHanded::Passed { .. }
+                        | BatonHanded::Retired { .. }
+                        | BatonHanded::Rechecked { .. } => {
                             return Err(Unwent::refused("a take answered a pass".to_owned()));
                         }
                     }
@@ -807,7 +822,9 @@ pub(super) async fn bring_home<C: MachineOperations>(
             };
             match client.baton_hand(&to, take).await.map_err(why)? {
                 BatonHanded::Taken { number } => number,
-                BatonHanded::Passed { .. } | BatonHanded::Retired { .. } => {
+                BatonHanded::Passed { .. }
+                | BatonHanded::Retired { .. }
+                | BatonHanded::Rechecked { .. } => {
                     return Err("a take answered a pass".to_owned());
                 }
             }
@@ -908,7 +925,9 @@ async fn given<C: MachineOperations>(
     };
     match client.baton_hand(&hand_over.from, pass).await {
         Ok(BatonHanded::Passed { receipt }) => Ok(Some(receipt)),
-        Ok(BatonHanded::Taken { .. } | BatonHanded::Retired { .. }) => Ok(None),
+        Ok(
+            BatonHanded::Taken { .. } | BatonHanded::Retired { .. } | BatonHanded::Rechecked { .. },
+        ) => Ok(None),
         Err(error) => Err(ployz_core::error_chain::row(&error)),
     }
 }

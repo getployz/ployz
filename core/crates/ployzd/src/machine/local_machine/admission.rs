@@ -540,7 +540,7 @@ impl LocalMachine {
                 "spec refused for {}: {refusal}",
                 new.slot.service,
             );
-            Error::DeployRefused(refusal)
+            Error::DeployRefused(refusal.naming_volume(&new.resolved_spec))
         };
         let spec = AdmittedSpec::hash(&new.slot.namespace, &new.resolved_spec).map_err(refused)?;
         let placement = AdmittedSpec::placement_hash(&new.slot.namespace, &new.resolved_spec)
@@ -1341,9 +1341,24 @@ pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
                 "The CI key {code} that approved this deploy names no environment, so this server runs nothing it signs. Make a new key with ployz key add --ci --env, put its PLOYZ_KEY in CI, then remove this one with ployz key rm {code}."
             );
         }
-        AuthorityRefusal::VolumeNotGranted { code, kind, volume } => {
+        AuthorityRefusal::VolumeNotGranted {
+            code,
+            kind,
+            named: Some(named),
+            ..
+        } => {
             return format!(
-                "The {kind} key {code} that approved this deploy may not mount volume {volume}. A person adds the volume to the key's grant, or deploys this version themselves."
+                "The {kind} key {code} that approved this deploy may not mount {}'s volume {}. To let it, a person runs {}.",
+                named.service,
+                named.volume,
+                named.scope_line(*code)
+            );
+        }
+        AuthorityRefusal::VolumeNotGranted {
+            code, kind, volume, ..
+        } => {
+            return format!(
+                "The {kind} key {code} that approved this deploy may not mount volume {volume}. To let it, a person runs ployz key scope {code} --add-volume SERVICE/VOLUME."
             );
         }
         AuthorityRefusal::Malformed { .. }

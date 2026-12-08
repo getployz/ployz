@@ -1,7 +1,7 @@
 {
   "appVersion": "1.123",
   "category": "automation",
-  "description": "Workflow automation backed by PostgreSQL.",
+  "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
   "groups": [
     {
       "children": [],

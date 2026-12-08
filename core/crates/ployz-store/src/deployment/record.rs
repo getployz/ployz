@@ -308,7 +308,7 @@ pub(crate) fn record(
                     cause: failure.cause.clone(),
                     same_again: false,
                 });
-            let (reason, cause) = real
+            let (reason, cause, same_again) = real
                 .or_else(|| failure(&outcome, &stored.nodes, &preview.operations))
                 .or_else(|| refused(&stored.nodes, &preview.blocked))
                 .or_else(|| {
@@ -316,8 +316,8 @@ pub(crate) fn record(
                         .then(|| undeleted(&stored.nodes, &removed, &preview.operations))
                         .flatten()
                 })
-                .map_or((None, Vec::new()), |failure| {
-                    (Some(failure.reason), failure.cause)
+                .map_or((None, Vec::new(), false), |failure| {
+                    (Some(failure.reason), failure.cause, failure.same_again)
                 });
             let cancelling = stored.summary.status == DeploymentStatus::Cancelling;
             // The Deployment's cancel stopped the operation the run failed on.
@@ -424,6 +424,7 @@ pub(crate) fn record(
                 },
                 cancelled: stored.run.live_at.is_none() && stopped_by_cancel && failed.is_empty(),
                 waiting,
+                same_again,
             };
             super::rows::settle(tx, &stored)?;
             stored.run.nodes = nodes;
@@ -654,7 +655,11 @@ fn failure(
             operation, error, ..
         } => (Some(&operation.spec.name), operation.machine_id, error),
     };
-    let Failure { reason, cause, .. } = Failure::on(error, operations, Some(machine));
+    let Failure {
+        reason,
+        cause,
+        same_again,
+    } = Failure::on(error, operations, Some(machine));
     let reason = match service {
         Some(service) => format!("{}: {reason}", current_name(nodes, service)),
         None => reason,
@@ -662,7 +667,7 @@ fn failure(
     Some(Failure {
         reason: clipped(&reason),
         cause,
-        same_again: false,
+        same_again,
     })
 }
 

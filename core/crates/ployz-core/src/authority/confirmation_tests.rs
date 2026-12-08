@@ -167,6 +167,7 @@ fn a_target_an_earlier_start_went_past_starts_only_once_its_own_record_closed_th
     };
     let held = |number: u64, skipped: Vec<Skipped<MachineIds>>| {
         Record::Held(Held {
+            never_started: false,
             number: Number(number),
             branch: None,
             owner: DeploymentLogId::parse("r1").unwrap(),
@@ -181,6 +182,7 @@ fn a_target_an_earlier_start_went_past_starts_only_once_its_own_record_closed_th
     };
     let passed = |number: u64, successor: Option<MachineId>, skipped| {
         Record::Passed(Passed {
+            never_started: false,
             number: Number(number),
             branch: None,
             run: DeploymentLogId::parse("r2").unwrap(),

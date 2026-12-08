@@ -675,6 +675,7 @@ impl TrustedKeys {
                 code: key.code(),
                 kind: key.kind(),
                 volume,
+                named: None,
             },
             Denied::Unscoped => AuthorityRefusal::Unscoped { code: key.code() },
         })

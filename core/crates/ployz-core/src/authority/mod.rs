@@ -74,7 +74,7 @@ pub use recovery::{
     Declared, HolderRef, Recover, RecoveryDeclaration, RecoveryFacts, UnixSeconds,
     verify_declaration, verify_recover,
 };
-pub use refusal::{AuthorityRefusal, MismatchField};
+pub use refusal::{AuthorityRefusal, MismatchField, NamedVolume};
 pub use removal::{RemovalApproval, RemovalFacts, RemovalTerms};
 pub use retire::{RetireDraft, RetireFacts, RetireStep, RetireTerms};
 pub use rule::{

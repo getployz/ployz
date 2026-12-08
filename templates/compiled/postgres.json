@@ -1,7 +1,7 @@
 {
   "appVersion": "18",
   "category": "database",
-  "description": "Relational database with SSL enabled, persistent volume, and exported connection variables.",
+  "description": "A relational database for most web apps, with SSL on by default.",
   "icon": "postgres",
   "id": "postgres",
   "name": "PostgreSQL",

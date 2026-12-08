@@ -38,6 +38,11 @@ atomic batch. Nothing runs until you run `ployz deploy`.
 - `--file PATH`: install a local `TemplateSpec` (`schema: 1`) JSON file instead of an embedded
   catalog ID. Pass `--file -` to read JSON from stdin.
 
+## Umami's first sign-in
+
+Umami starts with one account, `admin` with password `umami`. Sign in and change the password in
+Settings right away.
+
 ## Single-service database shorthand
 
 `ployz service add db --template postgres` remains available as shorthand for single-service

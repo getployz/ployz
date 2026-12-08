@@ -824,6 +824,7 @@ fn unsigned_copy(machine: &Enforcing) -> Value {
             name: "restore".to_owned(),
             made_at: Timestamp::now(),
             nonce: ployz_core::BirthNonce::from_bytes([3; 16]),
+            adopts: None,
         },
     };
     let body = Signed::unsigned(&step).unwrap().body;

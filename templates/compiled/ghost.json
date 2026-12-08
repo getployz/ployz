@@ -1,7 +1,7 @@
 {
   "appVersion": "5.118",
   "category": "cms",
-  "description": "Publishing platform and CMS backed by MySQL and persistent content storage.",
+  "description": "Publish a blog, newsletter or membership site, backed by MySQL.",
   "groups": [
     {
       "children": [],

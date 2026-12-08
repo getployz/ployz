@@ -98,6 +98,9 @@ pub struct Held<I: Ids> {
     /// start must be `service`'s.
     #[serde(default)]
     pub moved: bool,
+    /// This line began at a Data Loss Confirmation and no holder of it has admitted a start.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub never_started: bool,
 }
 
 impl<I: Ids> Held<I> {
@@ -228,6 +231,8 @@ pub struct Passed<I: Ids> {
     pub service: Option<I::Service>,
     #[serde(default)]
     pub signed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub never_started: bool,
 }
 
 impl<I: Ids> Passed<I> {
@@ -243,6 +248,7 @@ impl<I: Ids> Passed<I> {
             skipped: self.skipped.clone(),
             service: self.service.clone(),
             signed: self.signed,
+            never_started: self.never_started,
         })
     }
 }
@@ -264,6 +270,8 @@ pub struct Receipt<I: Ids> {
     /// takes back only the exact hand-over it made to the giver, and lands no Mirror.
     #[serde(default)]
     pub signed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub never_started: bool,
 }
 
 /// A person's signed yes to go past a holder that can't answer, as the target reads it once
@@ -324,6 +332,14 @@ impl Ids for MachineIds {
     type Run = crate::DeploymentLogId;
     type Branch = crate::authority::StepDigest;
     type Service = crate::QualifiedService;
+}
+
+/// The run a Data Loss Confirmation's take names as the owner of the number it takes.
+#[must_use]
+pub fn confirmation_run(digest: &crate::authority::StepDigest) -> crate::DeploymentLogId {
+    let digest = digest.to_string();
+    crate::DeploymentLogId::parse(format!("confirm-{}", &digest[..16]))
+        .expect("a hex run id is valid")
 }
 
 /// A Receipt as the runner carries it from the giver to the successor: the giver MACs the
@@ -392,6 +408,9 @@ pub enum BatonAsk {
     Retire {
         step: Box<crate::authority::Signed<crate::authority::RetireStep>>,
     },
+    Recheck {
+        birth: ServiceBirth,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -411,6 +430,7 @@ pub enum BatonHanded {
     Passed { receipt: BatonReceipt },
     Taken { number: Number },
     Retired { number: Number },
+    Rechecked { left: usize },
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -428,6 +448,8 @@ pub struct BatonStatus {
     pub mirrors: Vec<MirroredBaton>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held_back: Vec<ServiceBirth>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub running: Vec<ServiceBirth>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

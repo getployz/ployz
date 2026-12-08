@@ -1,7 +1,7 @@
 {
   "appVersion": "9.4",
   "category": "database",
-  "description": "Relational database with persistent volume and exported connection variables.",
+  "description": "A relational database for apps such as Ghost, WordPress and Laravel.",
   "icon": "mysql",
   "id": "mysql",
   "name": "MySQL",

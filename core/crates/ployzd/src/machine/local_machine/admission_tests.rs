@@ -280,6 +280,26 @@ async fn a_kept_start_stops_once_the_grant_narrows_to_its_service_or_moves_to_an
     );
 }
 
+#[tokio::test]
+async fn a_ci_deploy_of_a_volume_its_grant_lacks_names_the_command_that_adds_it() {
+    let fixture = fixture().await;
+    trust(&fixture, grant(&fixture, None, Vec::new(), 1)).await;
+    let now = Timestamp::now();
+    let spec = mounting_data();
+    let Err(Error::DeployRefused(refused)) =
+        admit_ci(&fixture, &spec, &root(&fixture, &spec, now, false), now).await
+    else {
+        panic!("a CI key without the Volume's grant mounts it");
+    };
+    let code = ci().public().code();
+    assert_eq!(
+        super::refusal_text(&refused),
+        format!(
+            "The CI key {code} that approved this deploy may not mount api's volume data. To let it, a person runs ployz key scope {code} --add-volume api/data."
+        )
+    );
+}
+
 /// A rotation removes the old key once the new one is in place, and `key rm` removes a
 /// leaked one. A Container only that key admitted no longer starts, and its refusal says
 /// why and what heals it.
@@ -342,6 +362,7 @@ async fn a_kept_start_stops_once_the_grant_drops_its_volume() {
             code: ci().public().code(),
             kind: KeyKind::Ci,
             volume: data_entry().name,
+            named: None,
         })
     );
 }
@@ -834,6 +855,7 @@ async fn replace_on_a_held_baton(
         nonce: ployz_core::BirthNonce::from_bytes([3; 16]),
     };
     let held: Record<MachineIds> = Record::Held(Held {
+        never_started: false,
         number: Number(4),
         branch: None,
         owner: ployz_core::DeploymentLogId::parse("r1").unwrap(),

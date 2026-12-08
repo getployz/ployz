@@ -898,3 +898,200 @@ fn template_plan_n8n_latency_under_20ms() {
         elapsed
     );
 }
+
+fn image_input_spec(image: &str, inputs: Vec<TemplateInput>) -> TemplateSpec {
+    TemplateSpec {
+        schema: 1,
+        id: Some("postgres-test".to_owned()),
+        version: std::num::NonZeroU32::new(1),
+        app_version: None,
+        name: "PostgreSQL".to_owned(),
+        description: "Versioned Postgres".to_owned(),
+        category: "database".to_owned(),
+        icon: "postgres".to_owned(),
+        inputs,
+        services: vec![TemplateService {
+            key: "postgres".to_owned(),
+            source: TemplateSource::Image {
+                image: image.to_owned(),
+            },
+            template: None,
+            start_command: None,
+            pre_deploy_command: None,
+            healthcheck: None,
+            replicas: None,
+            stop_grace_period: None,
+            stop_signal: None,
+            restart_policy: None,
+            public: None,
+            env: BTreeMap::new(),
+        }],
+        volumes: Vec::new(),
+        configs: Vec::new(),
+        groups: Vec::new(),
+    }
+}
+
+#[test]
+fn select_input_interpolates_service_image_and_rejects_unapproved_option() {
+    let (store, who) = shop();
+    let spec = image_input_spec(
+        "ghcr.io/railwayapp-templates/postgres-ssl:${{ inputs.VERSION }}",
+        vec![TemplateInput {
+            key: "VERSION".to_owned(),
+            label: "PostgreSQL version".to_owned(),
+            hint: None,
+            kind: TemplateInputKind::Select,
+            required: false,
+            default: Some(json!("18")),
+            min: None,
+            max: None,
+            options: vec!["18".to_owned(), "17".to_owned()],
+        }],
+    );
+
+    let default_plan = store
+        .read(
+            &who,
+            &TemplatePlanQuery {
+                spec: Some(Box::new(spec.clone())),
+                ..TemplatePlanQuery::default()
+            },
+        )
+        .unwrap();
+    let default_image = default_plan.batch.commands.iter().find_map(|cmd| {
+        if let BatchCommand::CreateService(svc) = cmd {
+            svc.image.clone()
+        } else {
+            None
+        }
+    });
+    assert_eq!(
+        default_image.as_deref(),
+        Some("ghcr.io/railwayapp-templates/postgres-ssl:18")
+    );
+
+    let mut chosen = BTreeMap::new();
+    chosen.insert("VERSION".to_owned(), json!("17"));
+    let chosen_plan = store
+        .read(
+            &who,
+            &TemplatePlanQuery {
+                spec: Some(Box::new(spec.clone())),
+                inputs: chosen,
+                ..TemplatePlanQuery::default()
+            },
+        )
+        .unwrap();
+    let chosen_image = chosen_plan.batch.commands.iter().find_map(|cmd| {
+        if let BatchCommand::CreateService(svc) = cmd {
+            svc.image.clone()
+        } else {
+            None
+        }
+    });
+    assert_eq!(
+        chosen_image.as_deref(),
+        Some("ghcr.io/railwayapp-templates/postgres-ssl:17")
+    );
+
+    let mut bogus = BTreeMap::new();
+    bogus.insert("VERSION".to_owned(), json!("99"));
+    let err = store
+        .read(
+            &who,
+            &TemplatePlanQuery {
+                spec: Some(Box::new(spec)),
+                inputs: bogus,
+                ..TemplatePlanQuery::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err.code, RpcErrorCode::InvalidArgument);
+}
+
+#[test]
+fn service_image_interpolation_refuses_unsafe_inputs_and_refs() {
+    let cases = [
+        (
+            "non-select string input",
+            image_input_spec(
+                "postgres:${{ inputs.VERSION }}",
+                vec![TemplateInput {
+                    key: "VERSION".to_owned(),
+                    label: "Version".to_owned(),
+                    hint: None,
+                    kind: TemplateInputKind::String,
+                    required: true,
+                    default: Some(json!("18")),
+                    min: None,
+                    max: None,
+                    options: Vec::new(),
+                }],
+            ),
+            "select",
+        ),
+        (
+            "optional select without default",
+            image_input_spec(
+                "postgres:${{ inputs.VERSION }}",
+                vec![TemplateInput {
+                    key: "VERSION".to_owned(),
+                    label: "Version".to_owned(),
+                    hint: None,
+                    kind: TemplateInputKind::Select,
+                    required: false,
+                    default: None,
+                    min: None,
+                    max: None,
+                    options: vec!["18".to_owned(), "17".to_owned()],
+                }],
+            ),
+            "default",
+        ),
+        (
+            "undeclared input",
+            image_input_spec("postgres:${{ inputs.MISSING }}", Vec::new()),
+            "undeclared",
+        ),
+        (
+            "foreign service ref",
+            image_input_spec("postgres:${{ other.TAG }}", Vec::new()),
+            "select inputs",
+        ),
+        (
+            "self/builtin ref",
+            image_input_spec("postgres:${{ PLOYZ_PUBLIC_DOMAIN }}", Vec::new()),
+            "select inputs",
+        ),
+        (
+            "option with whitespace",
+            image_input_spec(
+                "postgres:${{ inputs.VERSION }}",
+                vec![TemplateInput {
+                    key: "VERSION".to_owned(),
+                    label: "Version".to_owned(),
+                    hint: None,
+                    kind: TemplateInputKind::Select,
+                    required: true,
+                    default: Some(json!("18")),
+                    min: None,
+                    max: None,
+                    options: vec!["18".to_owned(), "17 alpine".to_owned()],
+                }],
+            ),
+            "whitespace",
+        ),
+    ];
+
+    for (label, spec, expected_needle) in cases {
+        let err = validate_template_spec(&spec)
+            .expect_err(&format!("case `{label}` should have been rejected"));
+        assert_eq!(err.code, RpcErrorCode::InvalidArgument, "case `{label}`");
+        assert!(
+            err.message.contains(expected_needle),
+            "case `{label}`: expected `{expected_needle}` in `{}`",
+            err.message
+        );
+    }
+}

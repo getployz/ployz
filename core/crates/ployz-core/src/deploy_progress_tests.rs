@@ -770,3 +770,24 @@ fn an_unsigned_deploy_reads_as_the_servers_refusal() {
     assert_eq!(failure.reason, said);
     assert!(failure.cause.is_empty());
 }
+
+#[test]
+fn only_a_volume_grant_refusal_fails_the_same_way_again() {
+    use crate::rpc::Evidence as _;
+    let refused = |gate: crate::Gate| ExecutionError::Machine {
+        action: MachineAction::CreateContainer,
+        error: RpcError::new(RpcErrorCode::Unauthenticated, "refused")
+            .with_details(gate.to_details()),
+    };
+    let signed = crate::Gate::new(crate::SIGNED_VERSION_CAPABILITY);
+    let ungranted = refused(signed.clone().because(crate::GateReason::VolumeNotGranted));
+    let web = crate::ServiceName::parse("web").unwrap();
+    for (error, again) in [
+        (ungranted.clone(), true),
+        (ungranted.taken_back(web.clone()), true),
+        (refused(signed.clone()), false),
+        (refused(signed).taken_back(web), false),
+    ] {
+        assert_eq!(Failure::of(&error, &[]).same_again, again, "{error:?}");
+    }
+}

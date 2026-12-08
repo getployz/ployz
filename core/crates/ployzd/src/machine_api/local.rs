@@ -1405,6 +1405,17 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         LocalMachineError::OnlyCloudManagesSlots | LocalMachineError::NeedsFullScope => Err(
             ployz_core::rpc::caused_status(tonic::Code::PermissionDenied, &error),
         ),
+        LocalMachineError::DeployRefused(ployz_core::authority::AuthorityRefusal::VolumeNotGranted {
+            code, ref named, ..
+        }) => {
+            let gate = Gate::new(ployz_core::SIGNED_VERSION_CAPABILITY)
+                .because(ployz_core::GateReason::VolumeNotGranted);
+            let gate = match named {
+                Some(named) => gate.next(&named.scope_line(code)),
+                None => gate,
+            };
+            Err(gated(tonic::Code::PermissionDenied, &error, &gate))
+        }
         LocalMachineError::DeployRefused(_) => Err(gated(
             tonic::Code::PermissionDenied,
             &error,
