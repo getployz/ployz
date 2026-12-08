@@ -41,6 +41,7 @@ import { VolumeRestore } from "./VolumeRestore";
 import { type MoveChoice, VolumeMove } from "./VolumeMove";
 import { VolumeMirrors, type VolumeServer } from "./VolumeMirrors";
 import { VolumeSnapshots } from "./VolumeSnapshots";
+import { VolumeBackups } from "./VolumeBackups";
 import { VolumeRecovery } from "./VolumeRecovery";
 import { StoreVolumeSize } from "./StoreVolumeSize";
 import { useStagedPlacements } from "#/modules/volume-placement/volume-placement.hooks";
@@ -217,6 +218,13 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
                   run: () => actions.takeSnapshot.mutateAsync({ server: home, request: crypto.randomUUID().replaceAll("-", "") }).then(() => undefined),
                   pending: actions.takeSnapshot.isPending,
                 }} />
+                : <Unmanaged removing={removing} deployed={volume.deployed} />}
+            </TabBody>
+          </TabsContent>
+          <TabsContent value="backups" className="mt-3 min-h-0 flex-1 overflow-clip">
+            <TabBody>
+              {managed ? <VolumeBackups organizationSlug={organizationSlug} environment={environment} volumeId={volume.id} volumeName={volume.name}
+                servers={storageServers} taken={new Set(volumes.map((other) => other.name))} restoreGate={operateGate} />
                 : <Unmanaged removing={removing} deployed={volume.deployed} />}
             </TabBody>
           </TabsContent>
