@@ -67,11 +67,25 @@ impl LocalMachine {
                     purpose: Purpose::Workflow,
                 }))?;
         let record = self.record();
-        let trusted = record.trusted_keys();
+        let cluster = self.cluster_key(record.phase());
+        let (trusted, now) = match cluster {
+            Some(cluster) if approval.carries_session() => {
+                let clock = self
+                    .approvals
+                    .floor_and_read_session_clock(cluster, Timestamp::now)
+                    .await?;
+                let now = clock.now;
+                (record.trusted_keys().with_session_clock(clock), now)
+            }
+            _ => (
+                record.trusted_keys(),
+                self.approvals.observed_now(Timestamp::now).await?,
+            ),
+        };
         let facts = RemovalFacts {
             trusted: &trusted,
-            cluster: self.cluster_key(record.phase()),
-            now: self.approvals.observed_now(Timestamp::now).await?,
+            cluster,
+            now,
         };
         let approver =
             removal::verify(approval, request.machine_id, &facts).map_err(Error::RemovalRefused)?;

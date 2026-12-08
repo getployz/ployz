@@ -57,8 +57,9 @@ with, such as the Deploy sheet in Ployz Cloud, it reads "moves data to syd". The
 the move with the line that runs it. See
 [When a volume is outside the region](regions.md#when-a-volume-is-outside-the-region).
 
-A [drain](../servers/manage-servers.md#services-with-a-volume) moves each service with its volume
-the same way, one at a time, and names each one it can't move, with the reason.
+A [drain](../servers/manage-servers.md#services-with-a-volume) doesn't move a service that writes a
+volume. It leaves the service where it is and says so. Move each one with `ployz service move`, then
+deploy, before or after the drain.
 
 If you staged a mirror change before the move, the next deploy refuses it: the change was made for
 the server the volume left. Discard it, edit the volume's mirrors again and deploy.

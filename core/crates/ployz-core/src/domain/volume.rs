@@ -29,6 +29,11 @@ pub struct VolumeBirth {
     pub name: String,
     pub made_at: Timestamp,
     pub nonce: BirthNonce,
+    /// The Server whose data from before births this birth names, which it stamps on that
+    /// data in place of beginning new data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub adopts: Option<crate::MachineId>,
 }
 
 impl VolumeBirth {
@@ -478,6 +483,10 @@ impl VolumeSource {
         labels
     }
 
+    fn origin_is_labelled(&self) -> bool {
+        !matches!(self.kind(), RawVolumeSource::Provisioned { .. })
+    }
+
     /// Whether an observed Docker Volume exactly matches this managed source.
     ///
     /// Requested labels must match; extra observed labels are accepted. External
@@ -494,6 +503,7 @@ impl VolumeSource {
             && expected
                 .labels
                 .iter()
+                .filter(|(key, _)| self.origin_is_labelled() || *key != labels::VOLUME_ORIGIN)
                 .all(|(key, value)| observed.labels.get(key) == Some(value))
             && match (self.kind(), &observed.storage) {
                 (
@@ -1038,6 +1048,17 @@ mod tests {
 
         let smaller = observed(&source, bound(1_000));
         assert!(!source.matches_managed_volume(&smaller));
+
+        let adopted = source.born(|name| {
+            Some(VolumeBirth {
+                namespace: Namespace::parse("app").unwrap(),
+                name: name.to_string(),
+                made_at: Timestamp::from_millis(0).unwrap(),
+                nonce: BirthNonce::from_bytes([1; 16]),
+                adopts: Some(MachineId::parse("6".repeat(32)).unwrap()),
+            })
+        });
+        assert!(adopted.matches_managed_volume(&observed(&source, bound(2_000))));
     }
 
     #[test]

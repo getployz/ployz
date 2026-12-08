@@ -200,7 +200,7 @@ impl LocalMachine {
                         key::verify(&request.step, &facts).map_err(Error::KeyRefused)?;
                     let by = match by {
                         Approver::Signing(key) => PasskeyApprover::Device { code: key.code() },
-                        Approver::Passkey(_) => PasskeyApprover::Unknown,
+                        Approver::Passkey(_) | Approver::Session(_) => PasskeyApprover::Unknown,
                     };
                     match change {
                         KeyVerified::Trust {

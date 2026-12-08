@@ -5,7 +5,7 @@ use thiserror::Error;
 use super::canonical::Timestamp;
 use super::keys::{Purpose, SigningPublicKey};
 use super::scope::KeyKind;
-use crate::{DeviceCode, DockerVolumeName};
+use crate::{DeviceCode, DockerVolumeName, ResolvedServiceSpec, ServiceName};
 
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub enum AuthorityRefusal {
@@ -38,6 +38,7 @@ pub enum AuthorityRefusal {
         code: DeviceCode,
         kind: KeyKind,
         volume: DockerVolumeName,
+        named: Option<NamedVolume>,
     },
     #[error("nothing signed the spec")]
     NeedsSignature,
@@ -53,6 +54,14 @@ pub enum AuthorityRefusal {
     RetiredBuilder { sha: String },
     #[error("the approval expired")]
     Expired,
+    #[error("a session may not approve {what}; approve it with the passkey")]
+    OutsideSession { what: &'static str },
+    #[error("the session was ended")]
+    SessionEnded,
+    #[error("the session starts after this Server's clock")]
+    SessionNotStarted,
+    #[error("this Server takes no session's signature for this request")]
+    SessionNotTaken,
     #[error("this Machine holds no Sealing Key, so it cannot tell which Cluster was approved")]
     NoClusterIdentity,
     #[error("this GitHub token already minted a Build Grant; a build asks for a new one")]
@@ -62,6 +71,51 @@ pub enum AuthorityRefusal {
     /// A forget reached this Machine for the Service, signed at `floor`, after the approval.
     #[error("the approval was signed before {}, when this Service's older versions were forgotten", .floor.utc())]
     Forgotten { floor: Timestamp },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NamedVolume {
+    pub service: ServiceName,
+    pub volume: String,
+}
+
+impl NamedVolume {
+    #[must_use]
+    pub fn scope_line(&self, code: DeviceCode) -> String {
+        format!(
+            "ployz key scope {code} --add-volume {}/{}",
+            self.service, self.volume
+        )
+    }
+}
+
+impl AuthorityRefusal {
+    #[must_use]
+    pub fn naming_volume(self, spec: &ResolvedServiceSpec) -> Self {
+        let Self::VolumeNotGranted {
+            code, kind, volume, ..
+        } = self
+        else {
+            return self;
+        };
+        let named = spec
+            .volume_graph()
+            .mounted_volumes()
+            .find(|mounted| mounted.source.managed_docker_volume_name() == Some(&volume))
+            .map(|mounted| NamedVolume {
+                service: spec.name.clone(),
+                volume: mounted
+                    .source
+                    .birth()
+                    .map_or_else(|| mounted.reference.to_string(), |birth| birth.name.clone()),
+            });
+        Self::VolumeNotGranted {
+            code,
+            kind,
+            volume,
+            named,
+        }
+    }
 }
 
 /// The first of `checks` that does not hold, as a [`AuthorityRefusal::Mismatch`] naming its field.
@@ -196,6 +250,9 @@ pub enum MismatchField {
     /// The Volume, slot and Servers a Mirror's removal names.
     Mirror,
     Confirmation,
+    Session,
+    /// A statement a session signed outside the session's window.
+    SessionTime,
 }
 
 impl MismatchField {
@@ -294,6 +351,8 @@ impl MismatchField {
             Self::TrashAction => "a Trash action",
             Self::Mirror => "the mirror",
             Self::Confirmation => "the Servers and volumes to start on",
+            Self::Session => "a session",
+            Self::SessionTime => "a time outside its session",
         }
     }
 
@@ -412,7 +471,9 @@ impl MismatchField {
             | Self::TrashEntries
             | Self::TrashAction
             | Self::Mirror
-            | Self::Confirmation => return None,
+            | Self::Confirmation
+            | Self::Session
+            | Self::SessionTime => return None,
         })
     }
 
@@ -535,7 +596,9 @@ impl MismatchField {
             | Self::TrashEntries
             | Self::TrashAction
             | Self::Mirror
-            | Self::Confirmation => return None,
+            | Self::Confirmation
+            | Self::Session
+            | Self::SessionTime => return None,
         })
     }
 }

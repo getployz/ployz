@@ -2,6 +2,7 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import type { EnvironmentRef, ServiceListing } from "@ployz/sdk";
 import { toast } from "sonner";
 import { useCollectionScope } from "#/collections/use-collection-scope";
+import { isDatabaseTemplate } from "#/modules/config-store/database-presets";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { requireView, storeViewOptions, volumesQuery } from "#/modules/config-store/store-view.queries";
 import {
@@ -30,7 +31,7 @@ export function useRemoveStoreService(environment: EnvironmentRef, service: Serv
 
   // The preset's own Volumes, as mounted before its removal; read from the Store on a cold cache.
   async function ownVolumes() {
-    if (!service.template) return [];
+    if (!isDatabaseTemplate(service.template)) return [];
     const view = requireView(await scope.queryClient.ensureQueryData(
       storeViewOptions(params.organizationSlug, scope, volumesQuery(environment))));
     return view.volumes.filter((volume) =>

@@ -12,7 +12,7 @@ use ployz_core::{
 use ployz_store::{Parent, TagPin};
 use serde_json::{Value, json};
 
-use super::{ImageEdit, Refused, children, moves, pending, posted, refuse_forget};
+use super::{ImageEdit, Key, Refused, children, moves, pending, posted, refuse_forget};
 use crate::device::DeviceSigning;
 
 const P1: &str = "nginx@sha256:1111111111111111111111111111111111111111111111111111111111111111";
@@ -633,6 +633,43 @@ fn a_deploy_naming_no_image_asks_a_person_for_the_staged_change() {
         crate::handlers::leaf_matches(&root),
         &error
     ));
+}
+
+#[test]
+fn an_agents_deploy_of_its_own_staged_change_says_only_that_it_waits_for_a_person() {
+    let changes = staged_by_store(&[("web.env.GREETING", json!("hi"))]);
+    let root = deploy_matches(&["web"]);
+    let matches = crate::handlers::leaf_matches(&root);
+    let by = |key: Key| {
+        key.refuse(
+            pending(&changes, &[]).unwrap_err(),
+            matches,
+            crate::cli::Rerun::again(&root),
+            None,
+        )
+    };
+
+    let agent = by(Key::Agent(DeviceSigning::from_seed(&CI_SEED)));
+    assert_eq!(
+        agent.report().message,
+        "An agent key can't sign this, so it waits for a person."
+    );
+    assert!(agent.hints().is_empty(), "{:?}", agent.hints());
+    assert!(super::super::wants_a_person(matches, &agent));
+
+    let ci = by(Key::Ci(DeviceSigning::from_seed(&CI_SEED)));
+    assert!(
+        ci.report().message.contains("CI and agent keys"),
+        "{}",
+        ci.report().message
+    );
+    assert!(
+        ci.hints()
+            .iter()
+            .any(|hint| matches!(hint, Hint::Next(next) if next.starts_with("ployz discard"))),
+        "{:?}",
+        ci.hints()
+    );
 }
 
 #[test]

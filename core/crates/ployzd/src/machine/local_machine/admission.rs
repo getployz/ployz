@@ -5,12 +5,15 @@ use ployz_core::{
     ContainerWant, DeviceCode, DockerVolumeName, Namespace, NewContainer, QualifiedService,
     ResolvedServiceSpec, RunTarget, Sealing, SlotKey, Start,
     authority::{
-        Approver, AuthorityRefusal, Budget, MismatchField, Reach, RuleId, RuleProof,
-        ServiceVersion, Signed, SigningPublicKey, SourceBuilt, Timestamp, TrustedKeys, ValueReach,
-        VerifiedBuild, VersionFacts, deploy::Creation, version,
+        Approver, AuthorityRefusal, Budget, GrantDigest, MismatchField, Reach, RuleId, RuleProof,
+        ServiceVersion, SessionClock, Signed, SigningPublicKey, SourceBuilt, Timestamp,
+        TrustedKeys, ValueReach, VerifiedBuild, VersionFacts, deploy::Creation, version,
     },
 };
-use ployz_decide::service_floor::{self, Refused, Signature};
+use ployz_decide::{
+    service_floor::{self, Refused, Signature},
+    session_version::{self, Window},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -125,6 +128,7 @@ impl From<Approver> for KeptKey {
         match approver {
             Approver::Signing(key) => Self::Device(key),
             Approver::Passkey(code) => Self::Passkey(code),
+            Approver::Session(session) => Self::Passkey(session.passkey),
         }
     }
 }
@@ -536,7 +540,7 @@ impl LocalMachine {
                 "spec refused for {}: {refusal}",
                 new.slot.service,
             );
-            Error::DeployRefused(refusal)
+            Error::DeployRefused(refusal.naming_volume(&new.resolved_spec))
         };
         let spec = AdmittedSpec::hash(&new.slot.namespace, &new.resolved_spec).map_err(refused)?;
         let placement = AdmittedSpec::placement_hash(&new.slot.namespace, &new.resolved_spec)
@@ -717,11 +721,40 @@ impl LocalMachine {
                 field: MismatchField::SourceBuild,
             }));
         }
+        let clock = match cluster {
+            Some(cluster) if versions.iter().any(Signed::carries_session) => Some(
+                self.approvals
+                    .floor_and_read_session_clock(cluster, Timestamp::now)
+                    .await?,
+            ),
+            _ => None,
+        };
+        let (clock, window) = match clock {
+            Some(live) => match session_over(versions, &live) {
+                None => (Some(live), Window::Live),
+                Some(over) => match self.admitted_while_live(versions).await {
+                    Some(at) => {
+                        let then = SessionClock {
+                            now: at,
+                            ended: Vec::new(),
+                            cluster: live.cluster,
+                        };
+                        (Some(then), Window::Over)
+                    }
+                    None => return Ok(Err(over)),
+                },
+            },
+            None => (None, Window::Live),
+        };
+        let trusted = match clock.clone() {
+            Some(clock) => record.trusted_keys().with_session_clock(clock),
+            None => record.trusted_keys(),
+        };
         let approved = match version::verify(
             versions,
             &VersionFacts {
                 cluster,
-                trusted: &record.trusted_keys(),
+                trusted: &trusted,
                 namespace,
                 creation,
                 built,
@@ -736,22 +769,45 @@ impl LocalMachine {
         };
         let signatures: Vec<_> = approved
             .by
-            .into_iter()
-            .map(|approved| Signature {
-                key: KeptKey::from(approved.by),
+            .iter()
+            .enumerate()
+            .map(|(index, approved)| Signature {
+                key: (KeptKey::from(approved.by.clone()), index),
                 at: approved.floor_at,
                 signed: approved.signed_at,
                 forget: approved.forget_older,
             })
             .collect();
-        let keys = match self
+        let passed = match self
             .approvals
             .admit_versions(cluster, service, signatures, Timestamp::now(), admit)
             .await?
         {
-            Ok(keys) => keys,
+            Ok(passed) => passed,
             Err(refused) => return Ok(Err(floor_refusal(refused))),
         };
+        let mut keys: Vec<(KeptKey, Timestamp)> = Vec::new();
+        for ((key, _), at) in &passed {
+            match keys.iter_mut().find(|(kept, _)| kept == key) {
+                Some((_, newest)) => *newest = (*at).max(*newest),
+                None => keys.push((*key, *at)),
+            }
+        }
+        if let Some(clock) = &clock
+            && session_version::leaves_evidence(window, admit == Admit::Record)
+        {
+            let admitted = passed
+                .iter()
+                .filter_map(|((_, index), _)| match &approved.by.get(*index)?.by {
+                    Approver::Session(held) => Some((
+                        held.digest,
+                        hex::encode(approved.by.get(*index)?.body_digest),
+                    )),
+                    Approver::Signing(_) | Approver::Passkey(_) => None,
+                })
+                .collect();
+            self.keep_session_admissions(admitted, clock.now).await;
+        }
         tracing::info!(
             kind = %creation.kind,
             "{} admitted by signed version from {:?} digest={}",
@@ -764,6 +820,48 @@ impl LocalMachine {
             keys,
             reach: Some(approved.reach),
         }))
+    }
+
+    async fn admitted_while_live(&self, versions: &[Signed<ServiceVersion>]) -> Option<Timestamp> {
+        let admissions = session_admissions(versions);
+        let (grant, _) = admissions.first()?;
+        if admissions.iter().any(|(other, _)| other != grant) {
+            return None;
+        }
+        let digests: Vec<String> = admissions
+            .iter()
+            .map(|(_, version)| version.clone())
+            .collect();
+        match self
+            .replicated()
+            .ok()?
+            .session_admitted_at(grant, &digests)
+            .await
+        {
+            Ok(at) => at,
+            Err(error) => {
+                tracing::warn!(%error, "couldn't read the session admissions on this replica");
+                None
+            }
+        }
+    }
+
+    async fn keep_session_admissions(&self, admitted: Vec<(GrantDigest, String)>, at: Timestamp) {
+        let replicated = match self.replicated() {
+            Ok(replicated) => replicated,
+            Err(error) => {
+                tracing::warn!(%error, "couldn't keep a session's admission: no replica here");
+                return;
+            }
+        };
+        for (grant, version) in admitted {
+            if let Err(error) = replicated
+                .keep_session_admission(&grant, &version, at)
+                .await
+            {
+                tracing::warn!(%error, %grant, "couldn't keep a session's admission on the replica");
+            }
+        }
     }
 
     /// What a kept admission is checked against when it is used.
@@ -1151,7 +1249,41 @@ fn creation(new: &NewContainer) -> Creation<'_> {
     }
 }
 
-/// What a refused deploy says to the person who ran it.
+fn session_over(
+    versions: &[Signed<ServiceVersion>],
+    clock: &SessionClock,
+) -> Option<AuthorityRefusal> {
+    versions.iter().find_map(|version| {
+        let grant = session_of(version)?;
+        if clock.ended.contains(&GrantDigest::of(grant)) {
+            return Some(AuthorityRefusal::SessionEnded);
+        }
+        (grant.open().ok()?.expires_at < clock.now).then_some(AuthorityRefusal::Expired)
+    })
+}
+
+fn session_of(
+    version: &Signed<ServiceVersion>,
+) -> Option<&Signed<ployz_core::authority::SessionGrant>> {
+    version
+        .session
+        .as_deref()
+        .or_else(|| version.proposal.as_deref()?.session.as_deref())
+}
+
+fn session_admissions(versions: &[Signed<ServiceVersion>]) -> Vec<(GrantDigest, String)> {
+    versions
+        .iter()
+        .filter_map(|version| {
+            let grant = session_of(version)?;
+            Some((
+                GrantDigest::of(grant),
+                hex::encode(Sha256::digest(version.body.as_bytes())),
+            ))
+        })
+        .collect()
+}
+
 pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
     let text = match refusal {
         AuthorityRefusal::Mismatch { field } => match field.deploy_refusal() {
@@ -1179,7 +1311,16 @@ pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
                 floor.utc()
             );
         }
-        AuthorityRefusal::Expired => "The device's approval expired. Deploy again.",
+        AuthorityRefusal::Expired => "This approval expired. Deploy again.",
+        AuthorityRefusal::SessionEnded => {
+            "The session that approved this deploy ended. Deploy again."
+        }
+        AuthorityRefusal::SessionNotStarted => {
+            "This server's clock is behind the session that approved this deploy. Deploy again."
+        }
+        AuthorityRefusal::OutsideSession { .. } | AuthorityRefusal::SessionNotTaken => {
+            return format!("This deploy needs your passkey: {refusal}.");
+        }
         AuthorityRefusal::RetiredBuilder { .. } => {
             "This automatic deploy rule pins a builder Ployz no longer trusts. Your next deploy signs a new rule."
         }
@@ -1200,9 +1341,24 @@ pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
                 "The CI key {code} that approved this deploy names no environment, so this server runs nothing it signs. Make a new key with ployz key add --ci --env, put its PLOYZ_KEY in CI, then remove this one with ployz key rm {code}."
             );
         }
-        AuthorityRefusal::VolumeNotGranted { code, kind, volume } => {
+        AuthorityRefusal::VolumeNotGranted {
+            code,
+            kind,
+            named: Some(named),
+            ..
+        } => {
             return format!(
-                "The {kind} key {code} that approved this deploy may not mount volume {volume}. A person adds the volume to the key's grant, or deploys this version themselves."
+                "The {kind} key {code} that approved this deploy may not mount {}'s volume {}. To let it, a person runs {}.",
+                named.service,
+                named.volume,
+                named.scope_line(*code)
+            );
+        }
+        AuthorityRefusal::VolumeNotGranted {
+            code, kind, volume, ..
+        } => {
+            return format!(
+                "The {kind} key {code} that approved this deploy may not mount volume {volume}. To let it, a person runs ployz key scope {code} --add-volume SERVICE/VOLUME."
             );
         }
         AuthorityRefusal::Malformed { .. }

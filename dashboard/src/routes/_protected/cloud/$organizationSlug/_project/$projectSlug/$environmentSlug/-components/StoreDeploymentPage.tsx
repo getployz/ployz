@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { DeletionDialog } from "#/components/deletion-dialog";
 import { DeploymentStatusIcon } from "#/components/deployment-status-icon";
 import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert";
+import { useForgetOverSession } from "#/modules/passkeys/use-browser-session";
 import { buttonVariants } from "#/components/ui/button-variants";
 import { Empty, EmptyDescription } from "#/components/ui/empty";
 import {
@@ -71,6 +72,7 @@ function RunHeader({ deployment, graph, search, onCancel }: {
   const failing = failedAt(graph);
   const service = services.find((node) => node.name === failing) ?? services.find((node) => !nodeApplied(node.outcome));
   const terminal = terminalMessage(deployment, graph);
+  useForgetOverSession(params.organizationSlug, deployment.status === "failed" ? terminal?.title : undefined);
   const needsSource = deployment.outcome?.type === "not_executed" ? deployment.outcome.needs_upload : [];
   const { at, started, ended } = admission(deployment);
   const byline = deploymentByline(deployment, service?.name);

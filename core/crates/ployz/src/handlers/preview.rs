@@ -468,6 +468,12 @@ pub(super) fn sign_and_keep(
                 "No Server reported the Cluster's key, so this device can't sign for it yet.",
             ));
         }
+        Probe::AwaitsRecovery(waiting) => {
+            return Err(super::deploy::approve::awaits_recovery(
+                &waiting,
+                "for previews",
+            ));
+        }
         Probe::Unknown => {
             return Err(Error::unavailable(
                 "No Server answered, so this device couldn't read the Cluster's key. Try again.",

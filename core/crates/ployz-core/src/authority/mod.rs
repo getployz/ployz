@@ -30,6 +30,7 @@ pub mod retire;
 pub mod rule;
 pub mod rule_draft;
 pub mod scope;
+pub mod session;
 pub mod shown;
 pub mod source;
 pub mod summary;
@@ -57,8 +58,8 @@ pub use key::{
     PasskeyDeviceDraft, Prior,
 };
 pub use keys::{
-    Approver, KeySignature, OwnPrompt, Purpose, Signed, Signer, SignerKey, SigningPublicKey,
-    Statement,
+    Approver, KeySignature, OwnPrompt, OwnSession, Purpose, Signed, Signer, SignerKey,
+    SigningPublicKey, Statement,
 };
 pub use mirror_stop::{
     MirrorEnd, MirrorStopDraft, MirrorStopFacts, MirrorStopStep, MirrorStopTerms,
@@ -73,7 +74,7 @@ pub use recovery::{
     Declared, HolderRef, Recover, RecoveryDeclaration, RecoveryFacts, UnixSeconds,
     verify_declaration, verify_recover,
 };
-pub use refusal::{AuthorityRefusal, MismatchField};
+pub use refusal::{AuthorityRefusal, MismatchField, NamedVolume};
 pub use removal::{RemovalApproval, RemovalFacts, RemovalTerms};
 pub use retire::{RetireDraft, RetireFacts, RetireStep, RetireTerms};
 pub use rule::{
@@ -90,6 +91,9 @@ pub use rule_draft::{
 pub use scope::{
     Ask, Cap, CapSet, Grant, GrantKind, GrantVolume, KeyKind, KeyName, KeyPlace, KeyPlaces,
     KeyScope, PlaceService, Reach, TrustedGrant, ValueReach,
+};
+pub use session::{
+    EndSession, Ending, GrantDigest, InSession, SessionClock, SessionGrant, SessionTerms,
 };
 pub use source::{
     ReviewedSource, SOURCE_IMAGE_PREFIX, SignedSource, SourceBuildMac, SourceBuilt, SourceError,

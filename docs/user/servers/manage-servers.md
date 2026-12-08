@@ -347,6 +347,20 @@ The flags name the whole new grant. A volume or a name the key holds that you le
 dropped, so name them again to keep them. `ployz key scope` always prints what the key holds now
 on each server and what it becomes.
 
+To let a key mount one more volume and keep everything else it holds, use `--add-volume`:
+
+```sh
+ployz key scope mmg42klgyq --add-volume db/data-2
+```
+
+A key's volume is one particular volume, so a service that moves to a new one leaves the key
+behind. When you run `ployz service move` and deploy it, `ployz volume failover`,
+`ployz volume start-anyway` or `ployz volume rollback` from the CLI, each key that could mount
+the old volume moves to the new one, signed by your device, and the command prints
+`Key <code> now mounts <new> in place of <old>.` The same operation from the dashboard leaves the
+key on the old volume. Its next deploy then refuses with the `ployz key scope --add-volume` line
+that lets it, and deploying again without running that line fails the same way.
+
 A change that only narrows the key goes through without asking. One that widens it, drops a
 volume or the name, or that a server doesn't answer for, asks first, and `--yes` makes it fail
 instead of asking. If a server's copy of the key changed while the command ran, it reads the key
@@ -473,8 +487,8 @@ so the other server runs it even if it never ran that version. A copy an
 what a server answered when it first checked that build with GitHub, while the rule's approval
 stands. A copy of a version nobody signed
 doesn't move: the drain reports it as failed and leaves it where it runs. Turn off **Run services here**, then
-run `ployz deploy` from an approved device to move those off. A service whose volume is on the
-server moves with its data when it can; see [Services with a volume](#services-with-a-volume).
+run `ployz deploy` from an approved device to move those off. A service that writes a volume on
+the server stays there; see [Services with a volume](#services-with-a-volume).
 
 `ployz server drain` sends the same signatures, read from Ployz Cloud, even with `--connect`.
 Signed out, it changes nothing when any copy could move to another server, since it can't read
@@ -542,8 +556,7 @@ later deploy with `pull: never` runs whatever image the
 server holds under the tag.
 Pre-deploy commands don't run again, and nothing is deployed. The drain starts once you confirm:
 the dialog is the approval. Drains in one organization run one
-at a time: a second one reads **Queued · Waiting on web-1**. While a drain waits on a
-[volume it moves](#services-with-a-volume), another can run. While a drain runs, the
+at a time: a second one reads **Queued · Waiting on web-1**. While a drain runs, the
 **Drain** row counts the services left to move and lists them as **Pending**; each one leaves the
 list as it leaves the server. You can leave the page while one runs.
 If your servers don't answer when a drain's turn comes, as while one restarts, the drain reads
@@ -562,8 +575,8 @@ drain.
 
 A service stays running where it is, and is reported with the reason, when:
 
-- it mounts a bind mount or a Docker volume on the server (tmpfs mounts don't count), or a volume
-  the drain can't move (see [below](#services-with-a-volume));
+- it mounts a bind mount or a Docker volume on the server (tmpfs mounts don't count), or writes a
+  volume there (see [below](#services-with-a-volume));
 - its containers run different versions, because a deploy hasn't finished: deploy it first. A
   replica a deploy left on its old version in a
   [region with no server that can run it](../services/regions.md#when-no-server-is-in-the-region)
@@ -577,33 +590,16 @@ A service stays running where it is, and is reported with the reason, when:
 
 ### Services with a volume
 
-When the replicated services have moved, the drain moves each service whose
-[volume](../services/volumes.md) is on the server, one at a time, the same way
-[`ployz volume move`](../services/move-a-volume.md) does: the volume copies while the service keeps
-running, then the service stops while its last changes copy and starts on the other server. It
-goes to a server that answers, runs services, isn't draining, has managed storage and is in a
-region the service may run in. A server that already holds a mirror of the volume comes first,
-then servers in the drained server's region, each by name. If one would refuse the move, the drain
-asks the next. While a volume moves, the **Drain** row reads **Draining · Moving data to web-3**,
-the service's line names the run, and `ployz volume runs data` lists it.
+A drain doesn't move a service that writes a [volume](../services/volumes.md) on the server. It
+leaves the service where it is, and its line says so. Move each one yourself, before or
+after the drain:
 
-A service stays where it is, and its line says why, when:
+```sh
+ployz service move db --to web-3
+ployz deploy
+```
 
-- it mounts more than one volume;
-- another service, or a container on another server, uses its volume;
-- more than one of its containers runs on the volume, or none runs;
-- its volume allows shared writes;
-- another run on the volume hasn't finished;
-- the drained server runs an older Ployz: the line reads **Upgrade web-1 to move data with the drain**;
-- no server can take it, or each one that could would refuse the move: the line gives the reason.
-
-If you stop the service, or start another container on its volume, while it moves, the move ends
-before the service stops and the service stays as you left it. If a move fails, its line says why
-and names the release run that follows it: the release puts the volume back on the drained server
-and starts the service there when its container is still there, or, when it had already started on
-the other server, the release finishes it there and the service reads moved. When Ployz Cloud can't confirm where it runs, the line names the run and the
-`ployz volume release data` line that finishes it. The drain moves volumes for up to a day after it started; one it had no time for
-reads **Not tried**.
+See [Move a volume](../services/move-a-volume.md).
 
 While a volume moves to `web-3`, or a moved service still has to start there, Ployz Cloud refuses
 to drain `web-3` or turn off **Run services here** for it:
@@ -637,10 +633,10 @@ services are off, and when one of those moves fails without leaving anything beh
 service still runs on that server, but that failure alone doesn't make this server's drain incomplete. Turning services back on doesn't
 move anything back.
 
-`ployz server drain web-2` does the same from the CLI, moves volumes too, and exits non-zero if
-anything stayed or failed, apart from that other server's move. A service that moved with its data
-counts as moved. It follows the drain for as long as Ployz Cloud runs it, up to a day while volumes
-move. A global service stops it before it starts, as in the dialog.
+`ployz server drain web-2` does the same from the CLI and exits non-zero if anything stayed or
+failed, apart from that other server's move, so a service it left for its volume makes it exit
+non-zero. It follows the drain for as long as Ployz Cloud runs it. A global service stops it before
+it starts, as in the dialog.
 
 Under **Web traffic** on a server's page, **Takes web traffic** is a switch. On, the line under it
 reads **Your domains point at 203.0.113.10**: the server's address. When your servers use
@@ -1241,7 +1237,8 @@ never sent anything. `ployz server rm` and `ployz server forget` do this from yo
 (see [What needs an approved device](#what-needs-an-approved-device)), and answering y, or passing `--yes`, is your yes. The
 **Remove server** and **Forget server** dialogs do it through Ployz Cloud: confirm the dialog,
 then choose **Use passkey** on the **Verify your identity** card. Your passkey approves that one
-removal, and the server that forgets checks it. Use a passkey your servers trust (see
+removal, and the server that forgets checks it. For 15 minutes after you use your passkey, the
+dialogs don't ask again in that browser; see [This browser](../account/security.md#this-browser). Use a passkey your servers trust (see
 [Add a passkey](#add-a-passkey)); if yours isn't trusted, the dialog links to **Security**. An
 approval lasts 15 minutes. If the removal fails, **Try again** sends it again without asking for
 your passkey a second time.

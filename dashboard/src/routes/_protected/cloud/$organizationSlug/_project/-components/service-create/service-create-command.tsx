@@ -4,15 +4,18 @@ import { preloadGithubRepos } from "#/modules/github/github.collection";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Command as CommandPrimitive } from "cmdk";
 import { useQuery } from "@tanstack/react-query";
+import type { TemplateSpec } from "@ployz/sdk";
 import { sealingQueryOptions } from "#/modules/sealing/sealing.queries";
 import { ChevronRightIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert";
+import { Button } from "#/components/ui/button";
 import { InputGroupInput } from "#/components/ui/input-group";
 import { SourcePickerInput, SourcePickerLayout } from "./source-picker-layout";
 import {
   Command,
+  CommandEmpty,
   CommandGroup,
   CommandItem,
   CommandList,
@@ -28,7 +31,7 @@ import {
   type CreatePanel,
   getCreateMenuItems,
 } from "./create-menu-items";
-import { DATABASE_LOGOS } from "./database-logos";
+import { templateIcon } from "./database-logos";
 import { Spinner } from "#/components/ui/spinner";
 import { isUnauthorized, toErrorMessage } from "#/lib/error-message";
 import {
@@ -38,16 +41,28 @@ import {
 import {
   type CreatedService,
   type NewServicePlacement,
-  useCreateStoreDatabase,
   useCreateStoreService,
 } from "./useServiceCreator";
-import { DATABASE_PRESETS, type DatabasePreset } from "#/modules/config-store/database-presets";
+import {
+  requiresConfigureForm,
+  useInstallTemplate,
+} from "./use-install-template";
+import {
+  TemplateConfigureForm,
+  type TemplateConfigureSubmission,
+} from "./template-configure-form";
 import { newProjectName, randomName, type NewServiceSource } from "#/modules/config-store/store-services";
-import { environmentsQuery, fetchStoreView, projectsQuery } from "#/modules/config-store/store-view.queries";
+import {
+  environmentsQuery,
+  fetchStoreView,
+  projectsQuery,
+  storeViewOptions,
+  templatesQuery,
+} from "#/modules/config-store/store-view.queries";
 import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
 import { useNewEnvironmentRegion } from "#/modules/machines/server-regions.hooks";
 
-type Panel = { kind: CreatePanel };
+type Panel = { kind: CreatePanel } | { kind: "template-configure"; template: TemplateSpec };
 type CreateMode = "project" | "service";
 
 function pickerPresentation(panel: Panel, mode: CreateMode) {
@@ -58,11 +73,11 @@ function pickerPresentation(panel: Panel, mode: CreateMode) {
       placeholder: "Search repositories or paste a GitHub URL…",
     };
   }
-  if (panel.kind === "database") {
+  if (panel.kind === "template") {
     return {
-      title: "Database",
-      ariaLabel: "Choose a database",
-      placeholder: "Choose a database…",
+      title: "Template",
+      ariaLabel: "Search templates",
+      placeholder: "Search apps and databases…",
     };
   }
   return {
@@ -148,7 +163,7 @@ function RootPanel({ mode, organizationSlug, onSelectItem, isPending }: RootPane
   );
 }
 
-/** Why a database can't be added yet: its password is sealed to the Cluster's key, which a Server holds. */
+/** Why a template can't be added yet: its secrets are sealed to the Cluster's key, which a Server holds. */
 function useSealingBlock(organizationSlug: string) {
   const { data, isError } = useQuery(sealingQueryOptions(organizationSlug));
   if (isError) return "Couldn't check your servers. Try again.";
@@ -157,22 +172,139 @@ function useSealingBlock(organizationSlug: string) {
   return "awaitsRecovery" in data.sealing ? "Run ployz recover on a server first." : "Add a server first.";
 }
 
-function DatabasePanel({ organizationSlug, disabled, onSelectPreset }: {
-  organizationSlug: string; disabled: boolean; onSelectPreset: (preset: DatabasePreset) => void;
+function TemplateOption({
+  template,
+  disabled,
+  onSelect,
+  onCustomize,
+}: {
+  template: TemplateSpec;
+  disabled: boolean;
+  onSelect: () => void;
+  onCustomize: () => void;
 }) {
-  const blocked = useSealingBlock(organizationSlug);
+  const Icon = templateIcon(template.icon);
   return (
-    <CommandGroup heading={blocked ?? undefined}>
-      {DATABASE_PRESETS.map((preset) => {
-        const Logo = DATABASE_LOGOS[preset.id];
-        return (
-          <CommandItem key={preset.id} value={preset.label} disabled={disabled || blocked !== null} onSelect={() => onSelectPreset(preset)}>
-            <Logo />
-            <span>{preset.label}</span>
-          </CommandItem>
-        );
-      })}
-    </CommandGroup>
+    <CommandItem
+      key={template.id ?? template.name}
+      value={template.name}
+      keywords={[template.id ?? "", template.category, template.description]}
+      disabled={disabled}
+      onSelect={onSelect}
+      className="flex items-center justify-between gap-2"
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <Icon className="shrink-0" />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate">{template.name}</span>
+            {template.appVersion ? (
+              <span className="shrink-0 font-mono text-xs text-muted-foreground">{template.appVersion}</span>
+            ) : null}
+          </div>
+          <p className="truncate text-xs text-muted-foreground">{template.description}</p>
+        </div>
+      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-label={`Customize ${template.name}`}
+        className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
+        disabled={disabled}
+        onPointerDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+        }}
+        onClick={(event) => {
+          event.stopPropagation();
+          onCustomize();
+        }}
+      >
+        Customize
+      </Button>
+    </CommandItem>
+  );
+}
+
+function TemplatePanel({
+  organizationSlug,
+  disabled,
+  blocked,
+  onSelectTemplate,
+  onCustomizeTemplate,
+}: {
+  organizationSlug: string;
+  disabled: boolean;
+  blocked: string | null;
+  onSelectTemplate: (template: TemplateSpec) => void;
+  onCustomizeTemplate: (template: TemplateSpec) => void;
+}) {
+  const scope = useCollectionScope();
+  const { data, isLoading, isError } = useQuery(storeViewOptions(organizationSlug, scope, templatesQuery()));
+  const unavailable = disabled || blocked !== null;
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
+        <Spinner />
+        <span>Loading templates…</span>
+      </div>
+    );
+  }
+  if (isError || !data?.ok) {
+    return (
+      <div className="px-2 py-4 text-center text-sm text-muted-foreground">
+        Couldn’t load templates. Try again.
+      </div>
+    );
+  }
+
+  const templates = data.value.templates;
+  const apps = templates.filter((template) => template.category !== "database");
+  const databases = templates.filter((template) => template.category === "database");
+
+  const handleSelect = (template: TemplateSpec) => {
+    if (requiresConfigureForm(template)) {
+      onCustomizeTemplate(template);
+    } else {
+      onSelectTemplate(template);
+    }
+  };
+
+  return (
+    <>
+      {blocked ? (
+        <p className="px-2 py-1 text-xs text-muted-foreground">{blocked}</p>
+      ) : null}
+      <CommandEmpty>No matching templates.</CommandEmpty>
+      {apps.length > 0 ? (
+        <CommandGroup heading="Apps">
+          {apps.map((template) => (
+            <TemplateOption
+              key={template.id ?? template.name}
+              template={template}
+              disabled={unavailable}
+              onSelect={() => handleSelect(template)}
+              onCustomize={() => onCustomizeTemplate(template)}
+            />
+          ))}
+        </CommandGroup>
+      ) : null}
+      {databases.length > 0 ? (
+        <CommandGroup heading="Databases">
+          {databases.map((template) => (
+            <TemplateOption
+              key={template.id ?? template.name}
+              template={template}
+              disabled={unavailable}
+              onSelect={() => handleSelect(template)}
+              onCustomize={() => onCustomizeTemplate(template)}
+            />
+          ))}
+        </CommandGroup>
+      ) : null}
+    </>
   );
 }
 
@@ -197,7 +329,7 @@ function useServiceCreateActions({
   const navigate = useNavigate();
   const markHere = useStillHere();
   const createStoreService = useCreateStoreService(props.organizationSlug);
-  const createStoreDatabase = useCreateStoreDatabase(props.organizationSlug);
+  const installTemplate = useInstallTemplate(props.organizationSlug);
   // Holds the project a failed command already created, so any retry, from any panel, reuses it.
   const createdProjectRef = useRef<CreationTarget | null>(null);
   const storeWriter = useStoreWriter(props.organizationSlug);
@@ -216,6 +348,11 @@ function useServiceCreateActions({
   function setActivePanel(nextPanel: CreatePanel) {
     resetPanelState();
     setPanel({ kind: nextPanel });
+  }
+
+  function openTemplateConfigure(template: TemplateSpec) {
+    resetPanelState();
+    setPanel({ kind: "template-configure", template });
   }
 
   async function whileCreating(action: () => Promise<void>) {
@@ -279,13 +416,13 @@ function useServiceCreateActions({
 
   const createInTarget = (
     source: NewServiceSource | undefined,
-    kind: "service" | "database",
-    create: (placement: NewServicePlacement) => CreatedService,
+    kind: "service" | "template",
+    create: (placement: NewServicePlacement) => CreatedService | Promise<CreatedService>,
   ) =>
     whileCreating(async () => {
       const stillHere = markHere();
       const target = props.mode === "service" ? await serviceModeTarget(props) : await createProjectTarget(source);
-      const created = create({
+      const created = await create({
         store: { project: target.projectSlug, environment: target.environmentSlug },
         environmentId: target.environmentId,
         position: target.canvasPosition,
@@ -296,7 +433,7 @@ function useServiceCreateActions({
         await props.onCreated(created, stillHere());
         return;
       }
-      showRefusalInline(created.persisted);
+      if (kind === "service") showRefusalInline(created.persisted);
       // A new Project's canvas has nothing cached to show the Service in before the Store has it.
       try {
         await created.persisted;
@@ -309,6 +446,10 @@ function useServiceCreateActions({
         return;
       }
       if (!stillHere()) return;
+      if (created.grouped) {
+        await navigateToEnvironment(target);
+        return;
+      }
       await navigate({
         to: ENVIRONMENT_SERVICE_ROUTE_TO,
         params: { organizationSlug: props.organizationSlug, projectSlug: target.projectSlug, environmentSlug: target.environmentSlug,
@@ -319,8 +460,18 @@ function useServiceCreateActions({
 
   const createServiceFromSource = (source: NewServiceSource) =>
     createInTarget(source, "service", (placement) => createStoreService(placement, source));
-  const createDatabase = (preset: DatabasePreset) =>
-    createInTarget(undefined, "database", (placement) => createStoreDatabase(placement, preset));
+  const createTemplate = (template: TemplateSpec, submission?: TemplateConfigureSubmission) =>
+    createInTarget(undefined, "template", (placement) =>
+      installTemplate({
+        template,
+        target: placement,
+        name: submission?.name,
+        inputs: submission?.inputs,
+        secretInputs: submission?.secretInputs,
+        domains: submission?.domains,
+        showRefusalInline: props.mode !== "service",
+      }),
+    );
 
   function selectCreateItem({ id, panel }: CreateMenuItem) {
     if (panel) {
@@ -349,8 +500,9 @@ function useServiceCreateActions({
     isPending: creating || (props.mode !== "service" && !settled),
     selectCreateItem,
     setActivePanel,
+    openTemplateConfigure,
     createServiceFromSource,
-    createDatabase,
+    createTemplate,
   };
 }
 
@@ -359,13 +511,15 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
   const [panel, setPanel] = useState<Panel>({ kind: props.initialPanel ?? "root" });
   const [query, setQuery] = useState("");
   const presentation = pickerPresentation(panel, mode);
+  const sealingBlocked = useSealingBlock(props.organizationSlug);
   const {
     error,
     isPending,
     selectCreateItem,
     setActivePanel,
+    openTemplateConfigure,
     createServiceFromSource,
-    createDatabase,
+    createTemplate,
   } = useServiceCreateActions({ props, setPanel, setQuery });
 
   return (
@@ -375,10 +529,13 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
         if (panel.kind === "root" || event.key !== "Escape") {
           return;
         }
+        if (panel.kind === "template-configure" && document.querySelector('[role="listbox"]')) {
+          return;
+        }
 
         event.preventDefault();
         event.stopPropagation();
-        setActivePanel("root");
+        setActivePanel(panel.kind === "template-configure" ? "template" : "root");
       }}
     >
       {error ? (
@@ -402,9 +559,19 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
             void createServiceFromSource({ type: "image", image });
           }}
         />
+      ) : panel.kind === "template-configure" ? (
+        <TemplateConfigureForm
+          template={panel.template}
+          disabled={isPending}
+          blocked={sealingBlocked}
+          onBack={() => setActivePanel("template")}
+          onSubmit={(submission) => {
+            void createTemplate(panel.template, submission);
+          }}
+        />
       ) : (
       <SourcePickerLayout title={presentation.title}>
-      <Command key={panel.kind} shouldFilter={panel.kind === "root" || panel.kind === "database"} className="gap-3 p-0">
+      <Command key={panel.kind} shouldFilter={panel.kind === "root" || panel.kind === "template"} className="gap-3 p-0">
         <SourcePickerInput
             onBack={
               panel.kind !== "root"
@@ -422,7 +589,7 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
               />
             </CommandPrimitive.Input>
         </SourcePickerInput>
-        <CommandList>
+        <CommandList className={panel.kind === "template" ? "max-h-[400px]" : undefined}>
           {panel.kind === "root" ? (
             <RootPanel
               mode={mode}
@@ -441,8 +608,14 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
               }}
             />
           ) : null}
-          {panel.kind === "database" ? (
-            <DatabasePanel organizationSlug={props.organizationSlug} disabled={isPending} onSelectPreset={(preset) => void createDatabase(preset)} />
+          {panel.kind === "template" ? (
+            <TemplatePanel
+              organizationSlug={props.organizationSlug}
+              disabled={isPending}
+              blocked={sealingBlocked}
+              onSelectTemplate={(template) => void createTemplate(template)}
+              onCustomizeTemplate={openTemplateConfigure}
+            />
           ) : null}
           {panel.kind === "git" ? (
             <Suspense>

@@ -110,6 +110,9 @@ fn dense_steps<'de, D: serde::Deserializer<'de>>(
 impl Statement for ProposalApproval {
     const PURPOSE: Purpose = Purpose::Workflow;
     const TAKES_ASSERTION: bool = true;
+    fn signed_at(&self) -> Option<Timestamp> {
+        Some(self.issued_at)
+    }
 }
 
 /// Where a step body says it sits: which proposal, and at which index.

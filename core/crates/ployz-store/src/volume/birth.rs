@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::authority::{Births, CopyStep, PlannedVolume, PlannedVolumes};
-use ployz_core::config::SavedEnvironmentIntent;
+use ployz_core::config::{RestoredFrom, SavedEnvironmentIntent};
 use ployz_core::{DockerVolumeName, Namespace, RpcError, VolumeBirth};
 use serde_json::json;
 
@@ -37,6 +37,7 @@ pub(crate) fn planned(
     intent: &SavedEnvironmentIntent,
 ) -> Result<PlannedVolumes, RpcError> {
     let held = Held::read(tx, environment, intent)?;
+    let forgotten = forgotten_at(tx, environment)?;
     intent
         .volumes
         .iter()
@@ -49,11 +50,46 @@ pub(crate) fn planned(
                     moved: volume
                         .restored_from
                         .as_ref()
-                        .is_some_and(|from| from.moved.is_some()),
+                        .is_some_and(|from| moves(from, forgotten)),
                 },
             ))
         })
         .collect()
+}
+
+pub(crate) fn drop_forgotten_moves(
+    tx: &mut dyn Tx,
+    environment: &EnvironmentId,
+    intent: &mut SavedEnvironmentIntent,
+) -> Result<(), RpcError> {
+    let Some(forgotten) = forgotten_at(tx, environment)? else {
+        return Ok(());
+    };
+    for volume in &mut intent.volumes {
+        if volume
+            .restored_from
+            .as_ref()
+            .is_some_and(|from| from.moved.is_some() && !moves(from, Some(forgotten)))
+        {
+            volume.restored_from = None;
+        }
+    }
+    Ok(())
+}
+
+fn moves(from: &RestoredFrom, forgotten: Option<i64>) -> bool {
+    from.moved.is_some()
+        && forgotten.is_none_or(|forgotten| i64::try_from(from.at).is_ok_and(|at| at > forgotten))
+}
+
+fn forgotten_at(tx: &mut dyn Tx, environment: &EnvironmentId) -> Result<Option<i64>, RpcError> {
+    tx.query(
+        "SELECT MAX(cluster_forgotten_at) FROM config_environment WHERE organization_id = \
+         (SELECT organization_id FROM config_environment WHERE id = ?1)",
+        &[environment.as_str().into()],
+    )?
+    .first()
+    .map_or(Ok(None), |row| row.optional_int(0))
 }
 
 /// Record `births`, which an approval minted for Volumes of `intent` in `namespace`. A
@@ -104,7 +140,17 @@ pub(crate) fn record(
                     json!({ "volume": volume.name }),
                 ));
             }
-            None if !held.unborn(&volume.resource_id) => {
+            None if held.unborn(&volume.resource_id) && birth.adopts.is_some() => {
+                return Err(error::invalid(
+                    format!(
+                        "{} holds no data yet, so this approval can't record where it began. \
+                         Approve again.",
+                        volume.name
+                    ),
+                    json!({ "volume": volume.name }),
+                ));
+            }
+            None if !held.unborn(&volume.resource_id) && birth.adopts.is_none() => {
                 return Err(error::invalid(
                     format!(
                         "{} already holds data, so this approval can't make it a new volume. \
@@ -247,6 +293,7 @@ pub(crate) fn mint(
         name: name.to_string(),
         made_at: ployz_core::authority::Timestamp::now(),
         nonce: ployz_core::BirthNonce::from_bytes(nonce),
+        adopts: None,
     })
 }
 

@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::net::UnixListener;
 use tower_service::Service;
 
+mod adopt;
 mod arrived;
 mod capacity;
 mod close;
@@ -50,14 +51,15 @@ pub(crate) use trash::TrashSwept;
 use crate::{
     dataset_layout::VolumeName,
     volume_copy::{
-        ARRIVED_ROUTE, CUT_ROUTE, DESTROY_ROUTE, FORGET_ROUTE, INSPECT_ROUTE, MIRROR_BATON_ROUTE,
-        MIRROR_HOLD_ROUTE, MIRROR_HOLDS_ROUTE, MIRROR_LAND_ROUTE, MIRROR_POINT_ROUTE,
-        MIRROR_PULL_ROUTE, MIRROR_START_ROUTE, MIRROR_STOP_ROUTE, PREVIEW_CLOSE_ROUTE, PULL_ROUTE,
-        READONLY_ROUTE, SEND_POINT_ROUTE, SNAPSHOT_LIST_ROUTE, SNAPSHOT_ROUTE, SNAPSHOT_TAKE_ROUTE,
-        SNAPSHOT_TICK_ROUTE, STORAGE_DEMOTE_ROUTE, STORAGE_INSPECT_ROUTE, STORAGE_PREPARE_ROUTE,
-        STORAGE_SEAL_ROUTE, TRASH_EMPTY_ROUTE, TRASH_LIST_ROUTE, TRASH_RESTORE_ROUTE,
-        TRASH_SWEEP_ROUTE, VOLUME_INSPECT_ROUTE, VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE,
-        VOLUME_SIZE_SET_ROUTE, VOLUME_USAGE_ROUTE, WRITER_ROUTE,
+        ADOPT_ROUTE, ARRIVED_ROUTE, CUT_ROUTE, DESTROY_ROUTE, FORGET_ROUTE, INSPECT_ROUTE,
+        MIRROR_BATON_ROUTE, MIRROR_HOLD_ROUTE, MIRROR_HOLDS_ROUTE, MIRROR_LAND_ROUTE,
+        MIRROR_POINT_ROUTE, MIRROR_PULL_ROUTE, MIRROR_START_ROUTE, MIRROR_STOP_ROUTE,
+        PREVIEW_CLOSE_ROUTE, PULL_ROUTE, READONLY_ROUTE, SEND_POINT_ROUTE, SNAPSHOT_LIST_ROUTE,
+        SNAPSHOT_ROUTE, SNAPSHOT_TAKE_ROUTE, SNAPSHOT_TICK_ROUTE, STORAGE_DEMOTE_ROUTE,
+        STORAGE_INSPECT_ROUTE, STORAGE_PREPARE_ROUTE, STORAGE_SEAL_ROUTE, TRASH_EMPTY_ROUTE,
+        TRASH_LIST_ROUTE, TRASH_RESTORE_ROUTE, TRASH_SWEEP_ROUTE, VOLUME_INSPECT_ROUTE,
+        VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE, VOLUME_SIZE_SET_ROUTE, VOLUME_USAGE_ROUTE,
+        WRITER_ROUTE,
     },
 };
 use error::PluginError;
@@ -191,6 +193,7 @@ async fn serve(listener: UnixListener, storage: VolumeStorage) -> io::Result<()>
         .route(&at(SNAPSHOT_LIST_ROUTE), post(snapshots::list))
         .route(&at(READONLY_ROUTE), post(readonly::readonly))
         .route(&at(ARRIVED_ROUTE), post(arrived::arrived))
+        .route(&at(ADOPT_ROUTE), post(adopt::adopt))
         .route(&at(MIRROR_START_ROUTE), post(mirror::start))
         .route(&at(MIRROR_STOP_ROUTE), post(mirror::stop))
         .route(&at(MIRROR_PULL_ROUTE), post(mirror::pull))
@@ -461,6 +464,8 @@ mod tests {
     #[path = "departure_tests.rs"]
     mod departure_tests;
 
+    #[path = "adopt_tests.rs"]
+    mod adopt_tests;
     #[path = "copy_tests.rs"]
     mod copy_tests;
     #[path = "holders_tests.rs"]

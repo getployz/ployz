@@ -718,7 +718,11 @@ fn refusal_text(refusal: &AuthorityRefusal) -> String {
         | AuthorityRefusal::NoClusterIdentity
         | AuthorityRefusal::Expired
         | AuthorityRefusal::ProofReplayed
-        | AuthorityRefusal::Overspent => {
+        | AuthorityRefusal::Overspent
+        | AuthorityRefusal::OutsideSession { .. }
+        | AuthorityRefusal::SessionEnded
+        | AuthorityRefusal::SessionNotStarted
+        | AuthorityRefusal::SessionNotTaken => {
             return format!("This server refused the automatic deploy rule: {refusal}.");
         }
     };

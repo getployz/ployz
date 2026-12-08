@@ -354,6 +354,7 @@ impl MachineRpc for MachineService {
         request_machine_upgrade,
         leave,
         forget,
+        end_session,
         prune_images,
         list_kept_volumes,
         remove_kept_volumes,
@@ -1404,6 +1405,17 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         LocalMachineError::OnlyCloudManagesSlots | LocalMachineError::NeedsFullScope => Err(
             ployz_core::rpc::caused_status(tonic::Code::PermissionDenied, &error),
         ),
+        LocalMachineError::DeployRefused(ployz_core::authority::AuthorityRefusal::VolumeNotGranted {
+            code, ref named, ..
+        }) => {
+            let gate = Gate::new(ployz_core::SIGNED_VERSION_CAPABILITY)
+                .because(ployz_core::GateReason::VolumeNotGranted);
+            let gate = match named {
+                Some(named) => gate.next(&named.scope_line(code)),
+                None => gate,
+            };
+            Err(gated(tonic::Code::PermissionDenied, &error, &gate))
+        }
         LocalMachineError::DeployRefused(_) => Err(gated(
             tonic::Code::PermissionDenied,
             &error,
@@ -1435,6 +1447,11 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             &Gate::new(ployz_core::TRASH_APPROVAL_CAPABILITY).next(
                 "ployz volume trash on the Server, or the Server's Trash in the dashboard with your passkey",
             ),
+        )),
+        LocalMachineError::SessionRefused(_) => Err(gated(
+            tonic::Code::PermissionDenied,
+            &error,
+            &Gate::new(ployz_core::END_SESSION_CAPABILITY),
         )),
         LocalMachineError::RemovalRefused(_) => Err(gated(
             tonic::Code::PermissionDenied,

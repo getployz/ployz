@@ -10,7 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as scopes from "#/collections/use-collection-scope";
 import { asTestDouble } from "#/lib/test-double";
 import * as functions from "#/modules/config-store/store.functions";
-import { configQuery, configsQuery, diffQuery, environmentSettingsQuery, requireView, servicesQuery, storeViewOptions, useStoreViews } from "#/modules/config-store/store-view.queries";
+import { configQuery, configsQuery, diffQuery, domainsQuery, environmentSettingsQuery, requireView, servicesQuery, storeViewOptions, useStoreViews } from "#/modules/config-store/store-view.queries";
 import type { StoreResult } from "#/modules/config-store/store.contract";
 import { InspectorPresentation } from "../../../../-components/CanvasInspectorHeader";
 import { StoreRenameLock } from "../../../../-components/StoreRenameLock";
@@ -48,6 +48,7 @@ async function openDrawer(item = initial, settings: EnvironmentView["settings"] 
       case "config": return { view: "config", ...(replacement && query.config !== `@${store.item.id}` ? replacement : store.item) };
       case "configs": return { view: "configs", environment: env, configs: [store.item, ...replacement ? [replacement] : []] };
       case "services": return { view: "services", environment: env, services: [asTestDouble<ServiceListing>()({ id: "api", name: "api", private_dns: "api", change: null })] };
+      case "domains": return { view: "domains", environment: env, domains: [] };
       case "environment": return { view: "environment", environment: env, settings };
       case "diff": return { view: "diff", environment: env, version: "1", saved: 0, holds_staged: false, total_count: 0,
         changes: [] };
@@ -56,7 +57,7 @@ async function openDrawer(item = initial, settings: EnvironmentView["settings"] 
   }
   vi.spyOn(functions, "readStoreViewServerFn").mockImplementation(async ({ data }) => ({ ok: true, value: read(data.query) }));
   const write = vi.spyOn(functions, "writeStoreServerFn");
-  for (const query of [configQuery(environment, `@${item.id}`), configsQuery(environment), servicesQuery(environment), diffQuery(environment), environmentSettingsQuery(environment)]) {
+  for (const query of [configQuery(environment, `@${item.id}`), configsQuery(environment), servicesQuery(environment), domainsQuery(environment), diffQuery(environment), environmentSettingsQuery(environment)]) {
     queryClient.setQueryData<unknown>(storeViewOptions("acme", scope, query).queryKey, { ok: true, value: read(query) });
   }
   const root = createRootRoute({ component: Outlet });

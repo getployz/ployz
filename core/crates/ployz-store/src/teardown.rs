@@ -506,12 +506,20 @@ pub(crate) fn forget_cluster(tx: &mut dyn Tx, who: &Actor) -> Result<Vec<Deploym
         .map(|row| row.parse::<EnvironmentId>(0, "Environment"))
         .collect::<Result<Vec<_>, RpcError>>()?;
     // Every Deployment write locks its Environment; so does this, against a concurrent admission.
-    scope::lock_all(tx, environments)?;
+    scope::lock_all(tx, environments.clone())?;
     let cancelled = deployment::cancel_in_flight(tx, who)?;
     for table in CLUSTER_TABLES {
         tx.execute(
             &format!("DELETE FROM {table} WHERE organization_id = ?1"),
             &[organization.into()],
+        )?;
+    }
+    let now = crate::storage::now();
+    for environment in &environments {
+        crate::storage::ranked::take(crate::storage::ranked::Lock::environment(environment));
+        tx.execute(
+            "UPDATE config_environment SET cluster_forgotten_at = ?2 WHERE id = ?1",
+            &[environment.as_str().into(), now.into()],
         )?;
     }
     for table in [

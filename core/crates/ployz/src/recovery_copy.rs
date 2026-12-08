@@ -153,6 +153,8 @@ async fn make(
     Ok(true)
 }
 
+pub(crate) const RECOVER_LINE: &str = "ployz recover --connect ssh://root@HOST";
+
 pub(crate) async fn recover(
     client: &mut Client,
     config: &Path,

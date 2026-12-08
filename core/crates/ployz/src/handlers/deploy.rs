@@ -587,9 +587,26 @@ pub(super) fn upload_and_ship(
         .then(|| forget::everywhere(matches, forgets))
         .transpose()?;
     let mut shipped = execute(matches, store, &admitted, source.as_deref(), events, out)?;
+    if let Some(device) = &device
+        && shipped.view.deployment.status == ployz_store::DeploymentStatus::Applied
+    {
+        let moved: Vec<_> = (device.replaced.iter())
+            .filter(|replaced| moved_by(&shipped.view, &replaced.service))
+            .cloned()
+            .collect();
+        crate::handlers::key::repoint(matches, &moved);
+    }
     shipped.approved = device.map(|device| device.approved).unwrap_or_default();
     shipped.forgot = forgot;
     Ok(shipped)
+}
+
+fn moved_by(view: &DeploymentView, service: &ServiceName) -> bool {
+    view.nodes.iter().any(|node| {
+        node.outcome == NodeStatus::Deployed
+            && matches!(&node.node, DeployedNode::Service { name, .. }
+                if name == service || view.runtime_names.get(name) == Some(service))
+    })
 }
 
 /// Whether a deploy Cloud answers with a link waits for it.

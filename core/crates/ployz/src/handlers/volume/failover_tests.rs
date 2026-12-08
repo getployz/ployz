@@ -358,7 +358,7 @@ fn a_start_anyway_the_server_took_is_recorded_in_cloud() {
     let step = start_anyway_step();
     let started = pending
         .finish(&runtime, &client, step.clone(), |step| {
-            record_start_anyway(&store, &ployz_store::EnvironmentRef::default(), step)
+            record_start_anyway(&store, &ployz_store::EnvironmentRef::default(), step).map(drop)
         })
         .map_err(crate::handlers::Error::from)
         .unwrap();
@@ -417,7 +417,7 @@ fn a_rerun_after_a_start_anyway_cloud_never_recorded_resends_it_and_records_it()
     assert_eq!(saved, step);
     rerun
         .finish(&runtime, &client, saved, |step| {
-            record_start_anyway(&store, &ployz_store::EnvironmentRef::default(), step)
+            record_start_anyway(&store, &ployz_store::EnvironmentRef::default(), step).map(drop)
         })
         .map_err(crate::handlers::Error::from)
         .unwrap();

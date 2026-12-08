@@ -280,6 +280,26 @@ async fn a_kept_start_stops_once_the_grant_narrows_to_its_service_or_moves_to_an
     );
 }
 
+#[tokio::test]
+async fn a_ci_deploy_of_a_volume_its_grant_lacks_names_the_command_that_adds_it() {
+    let fixture = fixture().await;
+    trust(&fixture, grant(&fixture, None, Vec::new(), 1)).await;
+    let now = Timestamp::now();
+    let spec = mounting_data();
+    let Err(Error::DeployRefused(refused)) =
+        admit_ci(&fixture, &spec, &root(&fixture, &spec, now, false), now).await
+    else {
+        panic!("a CI key without the Volume's grant mounts it");
+    };
+    let code = ci().public().code();
+    assert_eq!(
+        super::refusal_text(&refused),
+        format!(
+            "The CI key {code} that approved this deploy may not mount api's volume data. To let it, a person runs ployz key scope {code} --add-volume api/data."
+        )
+    );
+}
+
 /// A rotation removes the old key once the new one is in place, and `key rm` removes a
 /// leaked one. A Container only that key admitted no longer starts, and its refusal says
 /// why and what heals it.
@@ -342,6 +362,7 @@ async fn a_kept_start_stops_once_the_grant_drops_its_volume() {
             code: ci().public().code(),
             kind: KeyKind::Ci,
             volume: data_entry().name,
+            named: None,
         })
     );
 }
@@ -1059,4 +1080,236 @@ async fn an_operators_forget_takes_only_an_approval_of_that_servers_removal() {
 fn a_container_admitted_free_before_every_create_was_signed_still_reads() {
     let by: AdmittedBy = serde_json::from_value(json!({"by": "free"})).unwrap();
     assert_eq!(by, AdmittedBy::Legacy);
+}
+
+fn browser() -> ployz_core::authority::Signer {
+    ployz_core::authority::Signer::from_seed(&[31; 32])
+}
+
+fn session(fixture: &Fixture, issued_at: Timestamp) -> Signed<ployz_core::authority::SessionGrant> {
+    use ployz_core::authority::{SessionGrant, SessionTerms};
+    let grant = Signed::unsigned(&SessionGrant::drafted(&SessionTerms {
+        cluster: fixture.cluster,
+        key: browser().public(),
+        issued_at,
+    }))
+    .unwrap();
+    let assertion = super::super::rule_grant::tests::answer(&grant.challenge());
+    grant.answered(assertion)
+}
+
+async fn floor_clock(fixture: &Fixture, at: Timestamp) {
+    fixture
+        .machine
+        .approvals
+        .observed_now(move || at)
+        .await
+        .unwrap();
+}
+
+async fn remove_passkey(fixture: &Fixture) {
+    let key = super::super::rule_grant::tests::passkey()
+        .passkey
+        .public_key;
+    fixture
+        .machine
+        .owner
+        .mutate(move |store| {
+            store
+                .remove_key(
+                    &crate::machine::KeyChangeHeld::for_test(),
+                    ployz_core::authority::KeyRef::Passkey { key },
+                )
+                .unwrap()
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_session_deploy_is_kept_under_its_passkey_and_outlives_the_window() {
+    let fixture = fixture().await;
+    let spec = opening_shared(&fixture);
+    let now = Timestamp::now();
+    let body = ServiceVersion {
+        cluster: fixture.cluster,
+        namespace: app(),
+        service: ServiceName::parse("api").unwrap(),
+        digest: PayloadDigest::of(&requested(&spec), &app()).unwrap(),
+        signed_at: now,
+        signer: SignerKey::Session(ployz_core::authority::OwnSession::Session),
+        proposal: None,
+        forget_older: false,
+        parent: None,
+    };
+    let versions = [Signed::in_session(&body, &browser(), session(&fixture, now)).unwrap()];
+    let operator = fixture.machine.clone().at_operator_scope();
+    let wanted = want(&spec);
+    let admit = || operator.admit_spec(&wanted, None, &versions, Admit::Record);
+    let kept = admit().await.unwrap().expect("a creation").by().clone();
+    let passkey = super::super::rule_grant::tests::passkey().passkey.code();
+    assert!(
+        matches!(&kept, AdmittedBy::Keys { keys, .. } if keys.as_slice() == [(KeptKey::Passkey(passkey), now)]),
+        "{kept:?}"
+    );
+
+    floor_clock(&fixture, now.plus(16 * 60 * 1000)).await;
+    assert!(
+        matches!(
+            admit().await,
+            Err(Error::DeployRefused(AuthorityRefusal::Expired))
+        ),
+        "a clock turned back to the window doesn't reopen it"
+    );
+    assert_eq!(start(&fixture, &kept).await, Ok(()));
+
+    remove_passkey(&fixture).await;
+    assert!(start(&fixture, &kept).await.is_err());
+}
+
+#[tokio::test]
+async fn an_ended_session_removes_no_server_and_its_end_resends_harmlessly() {
+    use ployz_core::authority::{
+        EndSession, GrantDigest, OwnSession, RemovalApproval, RemovalTerms,
+    };
+    let fixture = fixture().await;
+    let operator = fixture.machine.clone().at_operator_scope();
+    let now = Timestamp::now();
+    let grant = session(&fixture, now);
+    let leaving = ployz_core::MachineId::parse("5".repeat(32)).unwrap();
+    let approval = RemovalApproval::drafted(&RemovalTerms {
+        cluster: fixture.cluster,
+        machine: leaving,
+        operation: ployz_core::OperationId::random(),
+        issued_at: now,
+        signer: SignerKey::Session(OwnSession::Session),
+    });
+    let forget = || ployz_core::ForgetRequest {
+        machine_id: leaving,
+        approval: Some(Signed::in_session(&approval, &browser(), grant.clone()).unwrap()),
+    };
+    let first = operator.forget(forget()).await;
+    assert!(!matches!(first, Err(Error::RemovalRefused(_))), "{first:?}");
+
+    let end = ployz_core::EndSessionRequest {
+        end: Signed::in_session(
+            &EndSession {
+                grant: GrantDigest::of(&grant),
+                signer: OwnSession::Session,
+            },
+            &browser(),
+            grant.clone(),
+        )
+        .unwrap(),
+    };
+    for _ in 0..2 {
+        assert_eq!(
+            operator.end_session(end.clone()).await.unwrap(),
+            ployz_core::SessionEnded::Ended
+        );
+    }
+    let later = operator.forget(forget()).await;
+    assert!(
+        matches!(
+            later,
+            Err(Error::RemovalRefused(AuthorityRefusal::SessionEnded))
+        ),
+        "{later:?}"
+    );
+}
+
+fn session_version(
+    fixture: &Fixture,
+    spec: &Value,
+    grant: Signed<ployz_core::authority::SessionGrant>,
+    at: Timestamp,
+) -> Signed<ServiceVersion> {
+    let body = ServiceVersion {
+        cluster: fixture.cluster,
+        namespace: app(),
+        service: ServiceName::parse("api").unwrap(),
+        digest: PayloadDigest::of(&requested(spec), &app()).unwrap(),
+        signed_at: at,
+        signer: SignerKey::Session(ployz_core::authority::OwnSession::Session),
+        proposal: None,
+        forget_older: false,
+        parent: None,
+    };
+    Signed::in_session(&body, &browser(), grant).unwrap()
+}
+
+async fn end(operator: &LocalMachine, grant: &Signed<ployz_core::authority::SessionGrant>) {
+    use ployz_core::authority::{EndSession, GrantDigest, OwnSession};
+    let end = ployz_core::EndSessionRequest {
+        end: Signed::in_session(
+            &EndSession {
+                grant: GrantDigest::of(grant),
+                signer: OwnSession::Session,
+            },
+            &browser(),
+            grant.clone(),
+        )
+        .unwrap(),
+    };
+    assert_eq!(
+        operator.end_session(end).await.unwrap(),
+        ployz_core::SessionEnded::Ended
+    );
+}
+
+#[tokio::test]
+async fn a_version_admitted_in_its_session_is_placed_again_after_it_ends_and_a_replay_is_not() {
+    let fixture = fixture().await;
+    let (replicated, _server) = crate::corrosion::fake_cluster::store().await;
+    let machine = fixture.machine.clone().with_cluster(Some((
+        replicated,
+        crate::corrosion::AdminClient::new("/no/admin"),
+    )));
+    let operator = machine.at_operator_scope();
+    let spec = opening_shared(&fixture);
+    let wanted = want(&spec);
+    let now = Timestamp::now();
+    let grant = session(&fixture, now);
+    let admitted = [session_version(&fixture, &spec, grant.clone(), now)];
+    let replayed = [session_version(&fixture, &spec, grant.clone(), now.plus(1))];
+    let mut other = spec.clone();
+    *other.pointer_mut("/container/environment").unwrap() = json!({"MODE": "other"});
+    let unrelated = session_version(&fixture, &other, grant.clone(), now);
+    let admit_as = |wanted: ContainerWant, versions: &[Signed<ServiceVersion>]| {
+        let versions = versions.to_vec();
+        let operator = operator.clone();
+        async move {
+            operator
+                .admit_spec(&wanted, None, &versions, Admit::Record)
+                .await
+        }
+    };
+    let admit = |versions: &[Signed<ServiceVersion>]| admit_as(wanted.clone(), versions);
+    admit(&[admitted[0].clone(), unrelated.clone()])
+        .await
+        .unwrap();
+
+    end(&operator, &grant).await;
+    let placed = admit(&admitted).await;
+    assert!(placed.is_ok(), "{placed:?}");
+    assert!(
+        matches!(
+            admit(&replayed).await,
+            Err(Error::DeployRefused(AuthorityRefusal::SessionEnded))
+        ),
+        "a version no Member admitted while the session was live"
+    );
+    let rode = admit_as(want(&other), &[unrelated]).await;
+    assert!(
+        matches!(
+            rode,
+            Err(Error::DeployRefused(AuthorityRefusal::SessionEnded))
+        ),
+        "a version that rode beside an admitted one but admitted nothing itself: {rode:?}"
+    );
+
+    floor_clock(&fixture, now.plus(16 * 60 * 1000)).await;
+    let placed = admit(&admitted).await;
+    assert!(placed.is_ok(), "{placed:?}");
+    assert!(admit(&replayed).await.is_err());
 }

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import type { BrokenReference, EnvironmentRef, EnvironmentView, ServiceListing } from "@ployz/sdk";
+import type { BrokenReference, DomainRow, EnvironmentRef, EnvironmentView, ServiceListing } from "@ployz/sdk";
 import { brokenVariables } from "#/modules/config-store/store-broken";
 import { serviceSettingRows } from "#/modules/config-store/store-services";
 import { serviceVariables, storeManagedExports, storeReferenceTargets, storeVariableWriter } from "#/modules/config-store/store-variables";
@@ -28,7 +28,7 @@ import { ServiceVariablesRawEditor } from "./ServiceVariablesRawEditor";
 const LINK = buttonVariants({ variant: "link", size: "sm", className: "h-auto p-0" });
 
 /** A Config Store Service's variables: each edit is one optimistic write of `SERVICE.env.KEY`; a secret never reads back. */
-export function StoreServiceVariablesTab({ organizationSlug, environment, service, services, settings, changes, broken }: {
+export function StoreServiceVariablesTab({ organizationSlug, environment, service, services, settings, changes, broken, domains = [] }: {
   organizationSlug: string;
   environment: EnvironmentRef;
   service: ServiceListing;
@@ -39,6 +39,8 @@ export function StoreServiceVariablesTab({ organizationSlug, environment, servic
   changes: ReadonlyMap<string, unknown>;
   /** The Environment's broken references (`DiffView.broken`). */
   broken: readonly BrokenReference[];
+  /** The Environment's public domains, used for `PLOYZ_PUBLIC_DOMAIN`. */
+  domains?: readonly DomainRow[];
 }) {
   const store = useStoreWriter(organizationSlug);
   const sealing = useSealing(organizationSlug);
@@ -51,8 +53,8 @@ export function StoreServiceVariablesTab({ organizationSlug, environment, servic
     <ServiceVariablesView
       variables={variables}
       writer={writer}
-      managed={<ManagedVariables managed={storeManagedExports(service, settings.environment)} />}
-      valueTargets={storeReferenceTargets(settings, services, service.id)}
+      managed={<ManagedVariables managed={storeManagedExports(service, settings.environment, domains)} />}
+      valueTargets={storeReferenceTargets(settings, services, service.id, domains)}
       serviceNames={services.map((listed) => listed.name)}
       sealing={{
         state: sealing.state,

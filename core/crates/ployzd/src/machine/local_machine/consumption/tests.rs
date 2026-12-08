@@ -44,6 +44,7 @@ fn copy_step(index: u32, window: CopyWindow, body: &str) -> CopyVerified {
                 name: "data2".to_owned(),
                 made_at,
                 nonce: BirthNonce::from_bytes([3; 16]),
+                adopts: None,
             },
         },
         digest: StepDigest::of(body),

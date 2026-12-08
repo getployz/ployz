@@ -684,6 +684,11 @@ pub enum Outcome {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[ts(as = "Option<Vec<WaitingService>>", optional)]
         waiting: Vec<WaitingService>,
+        /// As [`Outcome::NotExecuted`]'s: the operation `reason` names fails this way
+        /// again until something changes outside the deploy.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        same_again: bool,
     },
     /// Nothing executed: preparation failed first. `needs_upload` names the Services
     /// that can build only from a new upload.

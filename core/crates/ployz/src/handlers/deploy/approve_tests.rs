@@ -6,8 +6,9 @@ use ployz_store::CommitSha;
 use serde_json::json;
 
 use super::{
-    Behind, Enforcing, Probe, Ruled, admit, asked_for, commit_prefix, consent, enforced, headless,
-    on_push, outdated, picked, pin_tags, pushes, refused, signable, unclaimed, unpinnable,
+    Behind, Enforcing, Probe, Ruled, admit, asked_for, awaits_recovery, commit_prefix, consent,
+    enforced, headless, on_push, outdated, picked, pin_tags, pushes, refused, signable, unclaimed,
+    unpinnable,
 };
 use crate::handlers::permissions::{Decision, Effect};
 use crate::image::PinError;
@@ -429,6 +430,27 @@ fn an_enforcing_cluster_with_no_reported_key_is_named() {
     assert_eq!(
         enforced(&[server(1, Some(true), None)], &BTreeMap::new()),
         Probe::NoClusterKey
+    );
+}
+
+#[test]
+fn a_server_waiting_for_the_key_names_recover_over_ssh() {
+    let mut waiting = server(1, Some(true), None);
+    waiting.machine.runtime.sealing = Some(ployz_core::Sealing::AwaitsRecovery {
+        public_key: ployz_core::SealingPublicKey::from_bytes([9; 32]),
+    });
+    let Probe::AwaitsRecovery(awaiting) = enforced(&[waiting], &BTreeMap::new()) else {
+        panic!("expected a Server waiting for the key");
+    };
+    let refused = awaits_recovery(&awaiting, "the deploy");
+    assert!(
+        refused
+            .to_string()
+            .contains("machine-1 is waiting for the cluster's key")
+    );
+    assert_eq!(
+        refused.hints(),
+        [Hint::Next("ployz recover --connect ssh://root@HOST".into())]
     );
 }
 

@@ -13,8 +13,8 @@ use crate::{
     BATON_STATUS_CAPABILITY, BUILD_CAPABILITY, BUILD_GRANT_RULE_CAPABILITY,
     BUILD_SOURCE_CAPABILITY, CHECK_CONTAINER_CAPABILITY, CLOSE_PREVIEW_CAPABILITY,
     CONFIRM_JOIN_CAPABILITY, DEPLOY_RULE_CAPABILITY, DESCRIBE_CONTRACT_CAPABILITY,
-    EMPTY_TRASH_CAPABILITY, ENROLL_FOR_RECOVERY_CAPABILITY, ENROLL_MACHINE_CAPABILITY,
-    ENSURE_CONTAINER_CAPABILITY, ENSURE_IMAGE_INGEST_CAPABILITY,
+    EMPTY_TRASH_CAPABILITY, END_SESSION_CAPABILITY, ENROLL_FOR_RECOVERY_CAPABILITY,
+    ENROLL_MACHINE_CAPABILITY, ENSURE_CONTAINER_CAPABILITY, ENSURE_IMAGE_INGEST_CAPABILITY,
     ENSURE_PINNED_CONTAINER_CAPABILITY, EXEC_CONTAINER_CAPABILITY, FORGET_MACHINE_CAPABILITY,
     FORGET_VERSIONS_CAPABILITY, GENERATE_SEALING_KEY_CAPABILITY, INSPECT_BUILD_GRANT_CAPABILITY,
     INSPECT_CONTAINER_CAPABILITY, INSPECT_MACHINE_CAPABILITY, INSPECT_STORAGE_CAPABILITY,
@@ -56,6 +56,7 @@ pub enum Statement {
     Trash,
     Recovery,
     Removal,
+    Session,
 }
 
 impl Statement {
@@ -73,7 +74,7 @@ impl Statement {
             Self::Copy => &[SEED_COPY_CAPABILITY],
             Self::Trash => &[TRASH_APPROVAL_CAPABILITY],
             Self::Recovery => &[],
-            Self::Removal => &[],
+            Self::Removal | Self::Session => &[],
         }
     }
 }
@@ -161,6 +162,7 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     ),
     (LEAVE_MACHINE_CAPABILITY, Full),
     (FORGET_MACHINE_CAPABILITY, Signed(&[Statement::Removal])),
+    (END_SESSION_CAPABILITY, Signed(&[Statement::Session])),
     (LIST_CONTAINERS_CAPABILITY, Read),
     (INSPECT_CONTAINER_CAPABILITY, Read),
     (
@@ -545,6 +547,12 @@ pub const CASES: &[Case] = &[
         "no approval",
         "a Forget of another Machine with no person's approval, from Cloud",
         Expected::Refused(&[FORGET_MACHINE_CAPABILITY]),
+    ),
+    case(
+        END_SESSION_CAPABILITY,
+        "no signature",
+        "an EndSession its session's key did not sign, from Cloud",
+        Expected::Refused(&[END_SESSION_CAPABILITY]),
     ),
     case(
         ENSURE_CONTAINER_CAPABILITY,

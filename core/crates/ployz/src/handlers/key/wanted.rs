@@ -13,8 +13,8 @@ use ployz_core::{
     VolumeOrigin,
 };
 use ployz_store::{
-    EnvironmentName, EnvironmentRef, NamespaceQuery, Parent, ParentQuery, ProjectName,
-    ServicesQuery, VolumesQuery,
+    EnvironmentName, EnvironmentRef, NamespaceQuery, NamespacesQuery, Parent, ParentQuery,
+    ProjectName, ServicesQuery, VolumesQuery,
 };
 use uuid::Uuid;
 
@@ -82,7 +82,7 @@ fn strings<'a>(matches: &'a ArgMatches, id: &str) -> impl Iterator<Item = &'a st
         .map(String::as_str)
 }
 
-fn volume(typed: &str) -> Result<(ServiceName, ServiceVolumeReference), Error> {
+pub(super) fn volume(typed: &str) -> Result<(ServiceName, ServiceVolumeReference), Error> {
     let (service, name) = typed.split_once('/').ok_or_else(|| {
         Error::usage(format!(
             "--volume {typed} must be SERVICE/VOLUME, such as db/data."
@@ -220,6 +220,73 @@ pub(super) fn wanted(
         },
         volumes,
         name: typed.name.clone(),
+        shown,
+    })
+}
+
+pub(super) fn added(
+    store: &Store,
+    code: ployz_core::DeviceCode,
+    grant: &ployz_core::authority::Grant,
+    asked: &[(ServiceName, ServiceVolumeReference)],
+    (trusted, cluster): (&TrustedKeys, SealingPublicKey),
+) -> Result<Wanted, Error> {
+    let KeyPlaces::Only(places) = &grant.scope.places else {
+        return Err(Error::conflict(format!(
+            "Key {code} names no environment, so it may deploy nothing. Make a new key with ployz key add --ci --env. Nothing changed."
+        )));
+    };
+    let owners = store.read(&NamespacesQuery {})?.namespaces;
+    let resolved: Vec<Resolved> = places
+        .iter()
+        .filter_map(|place| {
+            let owner = owners
+                .iter()
+                .find(|owner| owner.namespace == place.namespace)?;
+            Some(Resolved {
+                place: place.clone(),
+                environment: EnvironmentRef {
+                    project: Some(owner.project.clone()),
+                    environment: Some(owner.environment.clone()),
+                },
+                label: format!("{} ({})", owner.environment, place.namespace),
+            })
+        })
+        .collect();
+    let mut volumes = grant.volumes.clone();
+    let mut shown = Vec::new();
+    for (service, reference) in asked {
+        let mut refused = None;
+        let mut found = false;
+        for place in &resolved {
+            match root_volume(store, place, (service, reference), (trusted, cluster)) {
+                Ok(entry) => {
+                    found = true;
+                    shown.push(format!(
+                        "volume {service}/{reference} in {} ({})",
+                        place.place.namespace, entry.name
+                    ));
+                    if !volumes.contains(&entry) {
+                        volumes.push(entry);
+                    }
+                }
+                Err(error) => {
+                    refused.get_or_insert(error);
+                }
+            }
+        }
+        if !found {
+            return Err(refused.unwrap_or_else(|| {
+                Error::not_found(format!(
+                    "None of key {code}'s environments has {service}/{reference}. Nothing changed."
+                ))
+            }));
+        }
+    }
+    Ok(Wanted {
+        scope: grant.scope.clone(),
+        volumes,
+        name: grant.name.clone(),
         shown,
     })
 }

@@ -16,7 +16,7 @@ export const STORE_WRITES = new Set([
   ...TAPE_WRITES, "deploy", "project_create", "service_update", "service_rename", "service_remove", "volume_update",
   "volume_remove", "domain_remove", "config_write", "config_remove", "config_rename", "project_rename", "history",
   "deployment_cancel", "deployment_start", "environment_create", "environment_setup",
-  "region_rename", "preview",
+  "region_rename", "preview", "template_install",
 ]);
 
 /** Tools that only read unless their input sets this field. */

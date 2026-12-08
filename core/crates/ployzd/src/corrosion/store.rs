@@ -22,7 +22,9 @@ use ployz_core::{
     CERTIFICATE_POLICY_CLUSTER_KEY, CertificateHost, ClusterName, ClusterRoute, ContainerId,
     ContainerKind, ContainerObservation, DockerVolume, DockerVolumeId, DockerVolumeName,
     IngressDoors, IngressHost, IssuanceClock, KeptNames, Machine, MachineId, QualifiedService,
-    RecoverySeed, SIGNED_SERVICE_KEY_PREFIX, SealingPublicKey, signed_service_key,
+    RecoverySeed, SIGNED_SERVICE_KEY_PREFIX, SealingPublicKey,
+    authority::{GrantDigest, Timestamp},
+    signed_service_key,
 };
 use serde_json::json;
 
@@ -725,6 +727,50 @@ impl ReplicatedStore {
             ))
             .await?;
         Ok(!query.rows(["kept"])?.is_empty())
+    }
+
+    pub(crate) async fn keep_session_admission(
+        &self,
+        grant: &GrantDigest,
+        version: &str,
+        at: Timestamp,
+    ) -> Result<(), Error> {
+        self.api
+            .execute([Statement::new(
+                "INSERT INTO cluster (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
+                [
+                    json!(session_admission_key(grant, version)),
+                    json!(at.as_millis()),
+                ],
+            )])
+            .await
+    }
+
+    pub(crate) async fn session_admitted_at(
+        &self,
+        grant: &GrantDigest,
+        versions: &[String],
+    ) -> Result<Option<Timestamp>, Error> {
+        let mut earliest: Option<Timestamp> = None;
+        for version in versions {
+            let query = self
+                .api
+                .query(Statement::new(
+                    "SELECT value AS at FROM cluster WHERE key = ?",
+                    [json!(session_admission_key(grant, version))],
+                ))
+                .await?;
+            let Some(at) = query
+                .rows(["at"])?
+                .first()
+                .and_then(|[at]| at.as_u64())
+                .and_then(|at| Timestamp::from_millis(at).ok())
+            else {
+                return Ok(None);
+            };
+            earliest = Some(earliest.map_or(at, |earliest| earliest.min(at)));
+        }
+        Ok(earliest)
     }
 
     /// Every name this replica holds signed.
@@ -1689,6 +1735,10 @@ impl LocalVolumeSnapshot {
             .iter()
             .map(|(name, volume)| (name, volume.as_ref()))
     }
+}
+
+fn session_admission_key(grant: &GrantDigest, version: &str) -> String {
+    format!("session-version/{grant}/{version}")
 }
 
 /// The row that keeps `service` signed: inserted once, never changed or deleted.
