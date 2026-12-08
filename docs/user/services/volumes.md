@@ -223,7 +223,10 @@ never started, so this deploy leaves db on web-1.` Keep it there by retiring the
 ployz volume retire data-2 --on web-3
 ```
 
-To run `db` on web-3 after that, [move it](move-a-volume.md) there.
+This drops the failover and discards it, so `db` mounts `data` again and the next deploy leaves it
+running on web-1. If the failover was dropped another way and is still staged, deploys keep
+leaving `db` on web-1 until you run the same command, which then only discards it. To run `db` on
+web-3 after that, [move it](move-a-volume.md) there.
 
 If `db` isn't running on web-1, the deploy says that instead. Retire the failover the same way,
 then deploy to start `db` on web-1 again.

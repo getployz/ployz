@@ -2134,12 +2134,15 @@ fn assemble_plan(
             );
             continue;
         }
-        if let Some(hold) = snapshot.failover_holds.get(&spec.name) {
+        if let Some(hold) = snapshot
+            .failover_holds
+            .get(&spec.name)
+            .filter(|hold| !hold.dropped || writes_on(snapshot, spec, hold.on_id))
+        {
             let error = PlanError::FailoverNeverStarted {
                 service: spec.name.clone(),
-                writer: hold.writer.clone(),
-                on: hold.on.clone(),
                 volume: mounted_volume(intent, spec),
+                hold: Box::new(hold.clone()),
             };
             if !blocks_unmountable {
                 return Err(service_error(
@@ -2723,6 +2726,21 @@ enum Reservation<'snapshot> {
     /// Put back the budget as it was before the Service was placed, then give back what it
     /// had committed.
     Restore(Box<ServiceBudget<'snapshot>>),
+}
+
+fn writes_on(snapshot: &DeploySnapshot, spec: &RequestedServiceSpec, machine: MachineId) -> bool {
+    let Some(Ok(capacity)) = snapshot.storage_capacity.get(&machine) else {
+        return false;
+    };
+    spec.volume_graph()
+        .mounted_volumes()
+        .filter_map(|volume| volume.source.managed_docker_volume_name())
+        .any(|name| {
+            capacity
+                .copies
+                .get(name)
+                .is_some_and(|copy| copy.place().role() == ployz_core::CopyRole::Writer)
+        })
 }
 
 fn mounted_volume(intent: &DeployIntent, spec: &RequestedServiceSpec) -> String {

@@ -574,8 +574,89 @@ fn a_deploy_holds_a_failover_back_only_while_the_server_it_went_past_runs_its_se
             held.then(|| crate::deploy::FailoverHold {
                 writer: "a".to_owned(),
                 on: "c".to_owned(),
+                on_id: machine('c'),
+                running: true,
+                dropped: false,
             })
             .as_ref(),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn a_dropped_failover_holds_a_deploy_back_while_the_server_it_went_past_answers() {
+    let branch = Some(StepDigest::of("confirmation"));
+    let dropped = |skipped: &[(char, u64)]| {
+        let Record::Passed(passed) = passed_to(3, None) else {
+            unreachable!()
+        };
+        kept(Record::Passed(Passed {
+            never_started: true,
+            branch,
+            skipped: skipped
+                .iter()
+                .map(|(fill, number)| Skipped {
+                    machine: machine(*fill),
+                    number: Number(*number),
+                })
+                .collect(),
+            service: Some(QualifiedService::new(
+                app(),
+                ServiceName::parse("db").unwrap(),
+            )),
+            ..passed
+        }))
+    };
+    let running = |status: Option<BatonStatus>| {
+        status.map(|status| BatonStatus {
+            running: vec![birth()],
+            ..status
+        })
+    };
+    let hold = |running| crate::deploy::FailoverHold {
+        writer: "a".to_owned(),
+        on: "c".to_owned(),
+        on_id: machine('c'),
+        running,
+        dropped: true,
+    };
+    for (case, writer, failover, held) in [
+        (
+            "runs",
+            running(kept(held(1, None, &[]))),
+            dropped(&[('a', 1)]),
+            Some(hold(true)),
+        ),
+        (
+            "stopped",
+            kept(held(1, None, &[])),
+            dropped(&[('a', 1)]),
+            Some(hold(false)),
+        ),
+        ("silent", None, dropped(&[('a', 1)]), None),
+        (
+            "retired",
+            kept(passed_to(2, None)),
+            dropped(&[('a', 1)]),
+            None,
+        ),
+        (
+            "another wrote after it",
+            running(kept(held(1, None, &[]))),
+            dropped(&[('a', 1), ('b', 2)]),
+            None,
+        ),
+    ] {
+        let seen = BTreeMap::from([
+            (machine('a'), ("a".to_owned(), writer)),
+            (machine('c'), ("c".to_owned(), failover)),
+        ]);
+        assert_eq!(
+            dropped_failovers(&seen, &app())
+                .get(&ServiceName::parse("db").unwrap())
+                .cloned(),
+            held,
             "{case}"
         );
     }

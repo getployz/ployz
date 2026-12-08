@@ -542,8 +542,7 @@ async fn plan_gathered(
     intent: &DeployIntent,
 ) -> Result<(DeployPlan, CensusTail), DeployError> {
     let old = crate::failover::old_copies(client, &machines, intent);
-    let old = Box::pin(old).await;
-    let holds = crate::failover::failover_holds(&old);
+    let (old, holds) = Box::pin(old).await;
     let (mut plan, tail) = Box::pin(planned(client, machines, intent, &holds)).await?;
     plan.prepend_warnings(old);
     Ok((plan.with_chosen_ssh(client.ssh_named()), tail))

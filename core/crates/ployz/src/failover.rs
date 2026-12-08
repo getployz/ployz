@@ -849,15 +849,24 @@ pub(crate) fn may_have_batons(intent: &DeployIntent) -> bool {
         })
 }
 
+type Seen = BTreeMap<MachineId, (String, Option<BatonStatus>)>;
+
 pub(crate) async fn old_copies(
     client: &Client,
     machines: &[MachineObservation],
     intent: &DeployIntent,
-) -> Vec<DeployWarning> {
+) -> (
+    Vec<DeployWarning>,
+    BTreeMap<ServiceName, crate::deploy::FailoverHold>,
+) {
     if !may_have_batons(intent) {
-        return Vec::new();
+        return (Vec::new(), BTreeMap::new());
     }
-    old_copies_on(client, machines, &intent.namespace).await
+    let seen = seen_on(client, machines).await;
+    let warnings = old_copies_in(&seen, &intent.namespace);
+    let mut holds = dropped_failovers(&seen, &intent.namespace);
+    holds.extend(failover_holds(&warnings));
+    (warnings, holds)
 }
 
 pub(crate) async fn old_copies_on(
@@ -865,27 +874,87 @@ pub(crate) async fn old_copies_on(
     machines: &[MachineObservation],
     namespace: &Namespace,
 ) -> Vec<DeployWarning> {
+    old_copies_in(&seen_on(client, machines).await, namespace)
+}
+
+async fn seen_on(client: &Client, machines: &[MachineObservation]) -> Seen {
     let asked: Vec<(MachineId, String)> = machines
         .iter()
         .map(|observed| (observed.machine.id, observed.machine.name.to_string()))
         .collect();
-    let seen: BTreeMap<MachineId, (String, Option<BatonStatus>)> =
-        futures_util::future::join_all(asked.into_iter().map(|(id, name)| async move {
-            let batons = client
-                .call_shared::<op::BatonStatus>(
-                    BatonStatusRequest::default(),
-                    Call::once()
-                        .to(&MachineTarget::from(&id))
-                        .within(Deadline::Target(OLD_COPY_READ)),
-                )
-                .await
-                .ok();
-            (id, (name, batons))
-        }))
-        .await
-        .into_iter()
-        .collect();
-    old_copies_in(&seen, namespace)
+    futures_util::future::join_all(asked.into_iter().map(|(id, name)| async move {
+        let batons = client
+            .call_shared::<op::BatonStatus>(
+                BatonStatusRequest::default(),
+                Call::once()
+                    .to(&MachineTarget::from(&id))
+                    .within(Deadline::Target(OLD_COPY_READ)),
+            )
+            .await
+            .ok();
+        (id, (name, batons))
+    }))
+    .await
+    .into_iter()
+    .collect()
+}
+
+pub(crate) async fn dropped_failover_on(
+    client: &Client,
+    machines: &[MachineObservation],
+    namespace: &Namespace,
+    service: &ServiceName,
+    server: MachineId,
+) -> bool {
+    dropped_failovers(&seen_on(client, machines).await, namespace)
+        .get(service)
+        .is_some_and(|hold| hold.on_id == server)
+}
+
+pub(crate) fn dropped_failovers(
+    seen: &Seen,
+    namespace: &Namespace,
+) -> BTreeMap<ServiceName, crate::deploy::FailoverHold> {
+    let mut holds = BTreeMap::new();
+    for (holder, holder_name, kept) in seen
+        .iter()
+        .filter_map(|(id, (name, status))| Some((*id, name, status.as_ref()?)))
+        .flat_map(|(id, name, status)| status.batons.iter().map(move |kept| (id, name, kept)))
+        .filter(|(_, _, kept)| kept.birth.namespace == *namespace)
+    {
+        let Record::Passed(passed) = &kept.record else {
+            continue;
+        };
+        let Some(service) = &passed.service else {
+            continue;
+        };
+        if !passed.never_started || passed.successor.is_some() || passed.branch.is_none() {
+            continue;
+        }
+        for listed in &passed.skipped {
+            let writer = listed.machine;
+            let Some((writer_name, Some(there))) = seen.get(&writer) else {
+                continue;
+            };
+            let wrote = there.batons.iter().any(|old| {
+                old.birth == kept.birth
+                    && matches!(&old.record, Record::Held(old) if old.branch != passed.branch && (old.served || !old.started.is_empty()))
+            });
+            if wrote && ployz_decide::baton::last_writer(&passed.skipped, &writer) {
+                holds.insert(
+                    service.name.clone(),
+                    crate::deploy::FailoverHold {
+                        writer: writer_name.clone(),
+                        on: holder_name.clone(),
+                        on_id: holder,
+                        running: there.running.contains(&kept.birth),
+                        dropped: true,
+                    },
+                );
+            }
+        }
+    }
+    holds
 }
 
 pub(crate) fn failover_holds(
@@ -897,6 +966,7 @@ pub(crate) fn failover_holds(
             let DeployWarning::OldCopy {
                 service,
                 on,
+                machine_id,
                 old_writer:
                     Some(OldWriter {
                         on: writer,
@@ -914,6 +984,9 @@ pub(crate) fn failover_holds(
                 crate::deploy::FailoverHold {
                     writer: writer.clone(),
                     on: on.clone(),
+                    on_id: *machine_id,
+                    running: true,
+                    dropped: false,
                 },
             ))
         })
