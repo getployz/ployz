@@ -578,6 +578,7 @@ pub struct FailoverHold {
     pub on_id: MachineId,
     pub running: bool,
     pub dropped: bool,
+    pub origins: Vec<ployz_core::VolumeOrigin>,
 }
 
 /// A read of a Namespace on every Server that invites a call, made alongside a plan that

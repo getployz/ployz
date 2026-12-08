@@ -964,12 +964,15 @@ pub(in crate::handlers) fn retire(
         .cloned()
         .ok_or_else(|| Error::usage("name the Server with --on"))?;
     let (service, volume) = (&at.service, &at.volume);
-    let staged = staged_failover(&at.listed.volumes, volume);
     let runtime = crate::handlers::runtime()?;
     let found = runtime.block_on(async {
         let mut client = crate::handlers::route::connect(matches, context(matches)).await?;
         let machines = client.machines().await?;
         let server = named(&machines, &on)?;
+        let line = crate::failover::failover_line_on(&client, server, service, &at.namespace).await;
+        let staged = line
+            .as_ref()
+            .and_then(|line| staged_failover(&at.listed.volumes, volume, &line.origins));
         let warnings = crate::failover::old_copies_on(&client, &machines, &at.namespace).await;
         if let Some(refusal) = failover_beside(&warnings, server, service) {
             return Err(Error::coded(RpcErrorCode::Conflict, refusal));
@@ -982,17 +985,8 @@ pub(in crate::handlers) fn retire(
             old_writer,
         }) = old_copy(warnings, server, service)
         else {
-            if staged.is_some()
-                && crate::failover::dropped_failover_on(
-                    &client,
-                    &machines,
-                    &at.namespace,
-                    service,
-                    server,
-                )
-                .await
-            {
-                return Ok(None);
+            if let (Some(from), Some(true)) = (staged, line.map(|line| line.dropped)) {
+                return Ok(Err(from));
             }
             return Err(Error::not_found(format!(
                 "{on} has no old {service} a failover went past, so there's nothing to retire."
@@ -1004,22 +998,23 @@ pub(in crate::handlers) fn retire(
                 format!("{on} isn't answering. Retire its old {service} once it answers."),
             ));
         }
-        Ok::<_, Error>(Some((client, server, birth, number, branch, old_writer)))
+        Ok::<_, Error>(Ok((
+            client, server, birth, number, branch, old_writer, staged,
+        )))
     })?;
-    let Some((client, server, birth, number, branch, old_writer)) = found else {
-        let from = staged
-            .as_ref()
-            .map(|from| from.to_string())
-            .unwrap_or_default();
-        discard_failover(root, &at, staged.as_ref())?;
-        return out.reply(
-            &json!({ "volume": volume, "service": service, "server": on, "discarded": true }),
-            || {
-                crate::ui::stream(format!(
-                    "Discarded the failover on {on}, which was already dropped. {service} mounts {from} again."
-                ));
-            },
-        );
+    let (client, server, birth, number, branch, old_writer, staged) = match found {
+        Ok(found) => found,
+        Err(from) => {
+            discard_failover(root, &at, &from)?;
+            return out.reply(
+                &json!({ "volume": volume, "service": service, "server": on, "discarded": true }),
+                || {
+                    crate::ui::stream(format!(
+                        "Discarded the failover on {on}, which was already dropped. {service} mounts {from} again."
+                    ));
+                },
+            );
+        }
     };
     let discards = if staged.is_some() && old_writer.is_some() {
         " and discard it"
@@ -1078,11 +1073,12 @@ pub(in crate::handlers) fn retire(
         .map_err(Error::command)?;
         Ok::<_, Error>(crate::failover::retire(&client, step).await?)
     })?;
-    let discarded = if old_writer.is_some() && staged.is_some() {
-        discard_failover(root, &at, staged.as_ref())?;
-        " and discarded it"
-    } else {
-        ""
+    let discarded = match (&old_writer, &staged) {
+        (Some(_), Some(from)) => {
+            discard_failover(root, &at, from)?;
+            " and discarded it"
+        }
+        _ => "",
     };
     let rechecked = || {
         let mut said = String::new();
@@ -1133,36 +1129,47 @@ pub(in crate::handlers) fn retire(
 fn staged_failover(
     listed: &[ployz_store::VolumeListing],
     restored: &VolumeName,
+    origins: &[ployz_core::VolumeOrigin],
 ) -> Option<VolumeName> {
-    let restore = listed
+    let listing = listed
         .iter()
-        .find(|listing| listing.volume.name == *restored)?
-        .restore
-        .clone()?;
-    (restore.state == ployz_store::RestoreState::Pending && !restore.moved).then_some(restore.from?)
+        .find(|listing| listing.volume.name == *restored && !listing.deployed)?;
+    let restore = listing.restore.clone()?;
+    let origin = ployz_core::VolumeOrigin::of(restore.birth.as_ref()?).ok()?;
+    (!restore.moved && origins.contains(&origin)).then_some(restore.from?)
 }
 
-fn discard_failover(
-    root: &ArgMatches,
-    at: &Located,
-    from: Option<&VolumeName>,
-) -> Result<(), Error> {
-    let Some(from) = from else {
-        return Ok(());
-    };
-    let store = store::store(root)?;
-    for path in [
-        format!("volumes.{}", at.volume),
-        format!("{}.mounts.{from}", at.service),
-    ] {
-        store.write(&ployz_store::Discard {
-            environment: at.environment.clone(),
+fn discard_failover(root: &ArgMatches, at: &Located, from: &VolumeName) -> Result<(), Error> {
+    store::store(root)?.write(&failover_discard(
+        &at.environment,
+        &at.service,
+        (&at.volume, from),
+    )?)?;
+    Ok(())
+}
+
+fn failover_discard(
+    environment: &EnvironmentRef,
+    service: &ServiceName,
+    (restored, from): (&VolumeName, &VolumeName),
+) -> Result<ployz_store::Batch, Error> {
+    let discard = |path: String| -> Result<ployz_store::BatchCommand, Error> {
+        Ok(ployz_store::BatchCommand::Discard(ployz_store::Discard {
+            environment: environment.clone(),
             target: None,
             path: Some(ployz_store::SettingPath::parse(&path)?),
             version: None,
-        })?;
-    }
-    Ok(())
+        }))
+    };
+    Ok(ployz_store::Batch {
+        environment: environment.clone(),
+        commands: vec![
+            discard(format!("{service}.mounts.{restored}"))?,
+            discard(format!("{service}.mounts.{from}"))?,
+            discard(format!("volumes.{restored}"))?,
+        ],
+        expect: None,
+    })
 }
 
 #[cfg(test)]

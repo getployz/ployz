@@ -2711,42 +2711,52 @@ fn a_failover_that_never_started_waits_while_the_server_it_went_past_runs_its_se
         [&web, &db],
         PlanOptions::default(),
     );
-    let hold = |dropped, running| FailoverHold {
+    let staged = db
+        .volume_graph()
+        .mounted_volumes()
+        .find_map(|volume| {
+            let name = volume.source.managed_docker_volume_name()?;
+            ployz_core::VolumeOrigin::expected(volume.source.birth(), name).ok()
+        })
+        .unwrap();
+    let another = ployz_core::VolumeOrigin::legacy(
+        &ployz_core::DockerVolumeName::parse("app_other").unwrap(),
+    );
+    let hold = |dropped, running, origin| FailoverHold {
         writer: "first".to_owned(),
         on: "second".to_owned(),
         on_id: machine_id('2'),
         running,
         dropped,
+        origins: vec![origin],
     };
     let never_started = "db still runs on first, and its failover to second never started, so this deploy leaves db on first. Keep it there with ployz volume retire data --on second, which drops the failover and discards it; nothing is lost.";
     let dropped_running = "db still runs on first, and its dropped failover to second is still staged, so this deploy leaves db on first. Discard it with ployz volume retire data --on second; nothing is lost.";
     let dropped_stopped = "db's dropped failover to second is still staged, so this deploy doesn't start db there. Discard it with ployz volume retire data --on second, then deploy to start db on first again.";
-    for (case, writer_on, held, refusal) in [
+    for (case, held, refusal) in [
         (
             "never started",
-            '2',
-            Some(hold(false, true)),
+            Some(hold(false, true, staged)),
             Some(never_started),
         ),
         (
             "dropped, still staged",
-            '2',
-            Some(hold(true, true)),
+            Some(hold(true, true, staged)),
             Some(dropped_running),
         ),
         (
             "dropped, writer stopped",
-            '2',
-            Some(hold(true, false)),
+            Some(hold(true, false, staged)),
             Some(dropped_stopped),
         ),
-        ("dropped and discarded", '1', Some(hold(true, true)), None),
-        ("no failover", '2', None, None),
+        (
+            "dropped, mounts another volume",
+            Some(hold(true, true, another)),
+            None,
+        ),
+        ("no failover", None, None),
     ] {
-        let mut snapshot = copies_snapshot(
-            &[(writer_on, CopyRole::Writer)],
-            vec![provisioned_row(writer_on)],
-        );
+        let mut snapshot = copies_snapshot(&[('2', CopyRole::Writer)], vec![provisioned_row('2')]);
         snapshot.failover_holds = held
             .map(|hold| BTreeMap::from([(db.name.clone(), hold)]))
             .unwrap_or_default();

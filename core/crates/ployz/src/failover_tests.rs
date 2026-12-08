@@ -577,6 +577,7 @@ fn a_deploy_holds_a_failover_back_only_while_the_server_it_went_past_runs_its_se
                 on_id: machine('c'),
                 running: true,
                 dropped: false,
+                origins: Vec::new(),
             })
             .as_ref(),
             "{case}"
@@ -620,6 +621,7 @@ fn a_dropped_failover_holds_a_deploy_back_while_the_server_it_went_past_answers(
         on_id: machine('c'),
         running,
         dropped: true,
+        origins: Vec::new(),
     };
     for (case, writer, failover, held) in [
         (

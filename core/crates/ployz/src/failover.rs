@@ -899,16 +899,67 @@ async fn seen_on(client: &Client, machines: &[MachineObservation]) -> Seen {
     .collect()
 }
 
-pub(crate) async fn dropped_failover_on(
+pub(crate) struct FailoverLine {
+    pub(crate) dropped: bool,
+    pub(crate) origins: Vec<VolumeOrigin>,
+}
+
+pub(crate) async fn failover_line_on(
     client: &Client,
-    machines: &[MachineObservation],
-    namespace: &Namespace,
-    service: &ServiceName,
     server: MachineId,
-) -> bool {
-    dropped_failovers(&seen_on(client, machines).await, namespace)
-        .get(service)
-        .is_some_and(|hold| hold.on_id == server)
+    service: &ServiceName,
+    namespace: &Namespace,
+) -> Option<FailoverLine> {
+    let status = client
+        .call_shared::<op::BatonStatus>(
+            BatonStatusRequest::default(),
+            Call::once()
+                .to(&MachineTarget::from(&server))
+                .within(Deadline::Target(OLD_COPY_READ)),
+        )
+        .await
+        .ok()?;
+    status
+        .batons
+        .iter()
+        .filter(|kept| kept.birth.namespace == *namespace)
+        .find_map(|kept| failover_line(&kept.record, service))
+}
+
+pub(crate) fn failover_line(
+    record: &Record<ployz_core::baton::MachineIds>,
+    service: &ServiceName,
+) -> Option<FailoverLine> {
+    match record {
+        Record::Held(held)
+            if held.never_started
+                && held.branch.is_some()
+                && held
+                    .service
+                    .as_ref()
+                    .is_some_and(|named| named.name == *service) =>
+        {
+            Some(FailoverLine {
+                dropped: false,
+                origins: held.volumes.iter().map(|mount| mount.volume).collect(),
+            })
+        }
+        Record::Passed(passed)
+            if passed.never_started
+                && passed.successor.is_none()
+                && passed.branch.is_some()
+                && passed
+                    .service
+                    .as_ref()
+                    .is_some_and(|named| named.name == *service) =>
+        {
+            Some(FailoverLine {
+                dropped: true,
+                origins: passed.gave.clone(),
+            })
+        }
+        Record::Held(_) | Record::Passing(_) | Record::Passed(_) => None,
+    }
 }
 
 pub(crate) fn dropped_failovers(
@@ -949,6 +1000,7 @@ pub(crate) fn dropped_failovers(
                         on_id: holder,
                         running: there.running.contains(&kept.birth),
                         dropped: true,
+                        origins: passed.gave.clone(),
                     },
                 );
             }
@@ -987,6 +1039,7 @@ pub(crate) fn failover_holds(
                     on_id: *machine_id,
                     running: true,
                     dropped: false,
+                    origins: Vec::new(),
                 },
             ))
         })

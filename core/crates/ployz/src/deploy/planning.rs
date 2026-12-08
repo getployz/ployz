@@ -2134,14 +2134,14 @@ fn assemble_plan(
             );
             continue;
         }
-        if let Some(hold) = snapshot
+        if let Some((hold, volume)) = snapshot
             .failover_holds
             .get(&spec.name)
-            .filter(|hold| !hold.dropped || writes_on(snapshot, spec, hold.on_id))
+            .and_then(|hold| Some((hold, failover_volume(intent, spec, hold)?)))
         {
             let error = PlanError::FailoverNeverStarted {
                 service: spec.name.clone(),
-                volume: mounted_volume(intent, spec),
+                volume,
                 hold: Box::new(hold.clone()),
             };
             if !blocks_unmountable {
@@ -2728,32 +2728,26 @@ enum Reservation<'snapshot> {
     Restore(Box<ServiceBudget<'snapshot>>),
 }
 
-fn writes_on(snapshot: &DeploySnapshot, spec: &RequestedServiceSpec, machine: MachineId) -> bool {
-    let Some(Ok(capacity)) = snapshot.storage_capacity.get(&machine) else {
-        return false;
-    };
-    spec.volume_graph()
+fn failover_volume(
+    intent: &DeployIntent,
+    spec: &RequestedServiceSpec,
+    hold: &super::FailoverHold,
+) -> Option<String> {
+    let name = spec
+        .volume_graph()
         .mounted_volumes()
-        .filter_map(|volume| volume.source.managed_docker_volume_name())
-        .any(|name| {
-            capacity
-                .copies
-                .get(name)
-                .is_some_and(|copy| copy.place().role() == ployz_core::CopyRole::Writer)
-        })
-}
-
-fn mounted_volume(intent: &DeployIntent, spec: &RequestedServiceSpec) -> String {
-    spec.volume_graph()
-        .mounted_volumes()
-        .find_map(|volume| volume.source.managed_docker_volume_name())
-        .map_or_else(String::new, |name| {
-            intent.volume_names.get(name).cloned().unwrap_or_else(|| {
-                Namespace::declared_volume_name(name)
-                    .unwrap_or(name.as_str())
-                    .to_owned()
-            })
-        })
+        .filter_map(|volume| Some((volume.source.managed_docker_volume_name()?, volume)))
+        .find(|(name, volume)| {
+            !hold.dropped
+                || ployz_core::VolumeOrigin::expected(volume.source.birth(), name)
+                    .is_ok_and(|origin| hold.origins.contains(&origin))
+        })?
+        .0;
+    Some(intent.volume_names.get(name).cloned().unwrap_or_else(|| {
+        Namespace::declared_volume_name(name)
+            .unwrap_or(name.as_str())
+            .to_owned()
+    }))
 }
 
 /// Which of the blocked Services a Service is behind says how it is blocked: a
