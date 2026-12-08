@@ -35,7 +35,20 @@ The rows it must reach:
 cd core && cargo test --release -p ployz-verify baton_passed_over -- --nocapture --test-threads 1
 ```
 
-Green means about 39,200,000 states keep all four properties and reaches every row. It also means each cut leaves its rows unreached: without the gate (`GateIgnoresMark`) no deploy is refused by the holder's answer; with `MarkNeverClears` no Server gone past deploys again; with `AdmitSkipsReread` no admit refuses a mark that landed. Each mutation test must break its property:
+Each run caps how far the model goes: passes, Confirmations, aways, reboots and crashes. Green means three checks at three sizes:
+
+- `a_server_gone_past_deploys_again_only_once_the_line_that_listed_it_ended`, at 2 passes, 2 Confirmations, 2 aways, 1 reboot and no crash: about 735,000 states keep all four properties and reach every row. Each cut leaves its rows unreached: without the gate (`GateIgnoresMark`) no deploy is refused by the holder's answer; with `MarkNeverClears` no Server gone past deploys again; with `AdmitSkipsReread` no admit refuses a mark that landed.
+- `a_third_deploy_and_a_crash_keep_every_property`, at 3 passes, 2 Confirmations, 1 away, 1 reboot and 1 crash: about 829,000 states keep all four properties. One away never reaches a start anyway, so this size checks properties only.
+- `a_reboot_with_two_lines_marked_keeps_every_property`, at 2 passes, 2 Confirmations, 2 aways, 1 reboot and 1 crash: it first asserts a Server reaches a reboot holding marks from two lines that still list it, then about 3,810,000 states keep all four properties.
+- Each mutation test runs at 2 passes, 2 Confirmations, 2 aways, 1 reboot and 1 crash, and must break its property. `a_server_keeps_a_mark_for_each_line_that_listed_it` needs all of that and takes about 25 seconds; `the_mark_survives_a_reboot` needs the crash as well as the reboot.
+
+The full size (3 passes, 2 aways, 1 reboot, 1 crash) is about 39,200,000 states, with cuts up to 49,000,000, and peaks near 28 GB and 23 minutes, beyond the nightly runner. It sits behind `#[ignore]`. Run it by hand on a machine with 32 GB free:
+
+```
+cd core && cargo test --release -p ployz-verify baton_passed_over::tests::every_property_holds_and_every_row_is_reached_at_full_size -- --ignored --nocapture
+```
+
+Each mutation test must break its property:
 
 - `the_mark_clears_only_on_the_listing_holders_answer`: clearing the mark on any peer's answer with no listing lets a deploy start while the listing holder is away.
 - `the_admit_rereads_the_mark_under_the_records_lock`: a mark written after the gate passed lets the admit start a listed copy.
@@ -53,4 +66,4 @@ Green means about 39,200,000 states keep all four properties and reaches every r
 
 ## Bounds and blind spots
 
-3 passes, 2 Confirmations plus one more for a start anyway, 2 aways, 1 reboot, 1 crash, no Volumes and no data. Each peer answer is read atomically. The Failover target and KeepOld's newest line come from the model's global view; Report, Drop and Retire use the CLI's eligibility over answering Servers. Failover only goes from the newest holder, so a retired Server is never the last writer of a later failover's line, and retire, drop, start anyway is unreachable. A mark that lands after the admit, or that a crash kept from being written, is the unmarked case: the deploy proceeds as it would on a Server that never learned. `verify-baton-past` checks the listing, hold and start gate this model takes as given.
+At most 3 passes, 2 Confirmations plus one more for a start anyway, 2 aways, 1 reboot and 1 crash, in the sizes above, with no Volumes and no data. Each peer answer is read atomically. The Failover target and KeepOld's newest line come from the model's global view; Report, Drop and Retire use the CLI's eligibility over answering Servers. Failover only goes from the newest holder, so a retired Server is never the last writer of a later failover's line, and retire, drop, start anyway is unreachable. A mark that lands after the admit, or that a crash kept from being written, is the unmarked case: the deploy proceeds as it would on a Server that never learned. `verify-baton-past` checks the listing, hold and start gate this model takes as given.
