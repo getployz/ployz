@@ -9,6 +9,10 @@ use ployz_core::{
 use super::super::members::Member;
 use super::{Replaced, Swap, lineage, repoints, swaps};
 
+fn lineage_of(listed: &[ployz_store::VolumeListing], replaced: GrantVolume) -> Vec<GrantVolume> {
+    lineage(listed, &ServiceName::parse("files").unwrap(), replaced)
+}
+
 fn grant(seed: u8, volumes: Vec<GrantVolume>) -> Grant {
     Grant {
         key: Signer::from_seed(&[seed; 32]).public(),
@@ -182,7 +186,7 @@ fn made(
         from: None,
         at: 1,
         moved: false,
-        replaced,
+        took_over_mounts: replaced,
         state: ployz_store::RestoreState::Ready,
         source: Some(DockerVolumeName::parse(source).unwrap()),
         source_birth,
@@ -208,19 +212,32 @@ fn a_replaced_volume_reaches_back_only_through_volumes_it_replaced() {
         made(("app_vol-3", "app_vol-2"), true, None),
     ];
     assert_eq!(
-        lineage(&chain, newest.clone()),
+        lineage_of(&chain, newest.clone()),
         [newest.clone(), unborn("app_vol-2"), unborn("app_vol-1")]
     );
 
     let kept_beside = [made(("app_vol-3", "app_vol-1"), false, None)];
-    assert_eq!(lineage(&kept_beside, newest.clone()), vec![newest]);
+    assert_eq!(
+        lineage_of(&kept_beside, newest.clone()),
+        vec![newest.clone()]
+    );
+
+    let mut reused = chain;
+    reused[1].volume.name = ployz_store::VolumeName::parse("data-1").unwrap();
+    reused[1].mounts = vec![ployz_store::Mount {
+        service: ServiceName::parse("recovery").unwrap(),
+        path: "/data".to_owned(),
+    }];
+    reused[2].restore.as_mut().unwrap().from =
+        Some(ployz_store::VolumeName::parse("data-1").unwrap());
+    assert_eq!(lineage_of(&reused, newest.clone()), [newest]);
 
     let looped = [
         made(("app_vol-1", "app_vol-2"), true, None),
         made(("app_vol-2", "app_vol-1"), true, None),
     ];
     assert_eq!(
-        lineage(&looped, unborn("app_vol-1")),
+        lineage_of(&looped, unborn("app_vol-1")),
         [unborn("app_vol-1"), unborn("app_vol-2")]
     );
 }
@@ -255,6 +272,6 @@ fn a_volume_adopted_from_before_births_also_matches_its_old_origin() {
         if alias {
             expected.push(unborn("app_vol-1"));
         }
-        assert_eq!(lineage(&listed, moved.clone()), expected, "{case}");
+        assert_eq!(lineage_of(&listed, moved.clone()), expected, "{case}");
     }
 }

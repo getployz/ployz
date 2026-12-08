@@ -774,6 +774,7 @@ fn replaced(
                 service: at.service.clone(),
                 from: crate::handlers::key::lineage(
                     listed,
+                    &at.service,
                     ployz_core::authority::GrantVolume {
                         origin,
                         name: mirror.of.clone(),
@@ -819,7 +820,7 @@ fn remounted(
         })
         .map(|remounted| crate::handlers::key::Replaced {
             service: at.service.clone(),
-            from: crate::handlers::key::lineage(listed, remounted.from),
+            from: crate::handlers::key::lineage(listed, &at.service, remounted.from),
             to: remounted.to,
             from_name: remounted.from_name.to_string(),
             to_name: remounted.to_name.to_string(),

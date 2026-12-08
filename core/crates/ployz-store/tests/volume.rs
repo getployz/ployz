@@ -492,7 +492,7 @@ fn a_volume_restores_only_from_a_volume_in_its_environment() {
                     at: 1_790_000_000,
                     moved: None,
                     birth: None,
-                    replaces: false,
+                    took_over_mounts: false,
                 }),
                 storage: VolumeKind::Docker {},
                 id: VolumeId::parse("00000000-0000-4000-8000-000000000009").unwrap(),
@@ -2915,7 +2915,7 @@ fn a_restore_records_whether_it_took_over_its_volume() {
             .restore
             .unwrap();
         assert_eq!(
-            restored.replaced, !keep_as_new,
+            restored.took_over_mounts, !keep_as_new,
             "kept as new: {keep_as_new}"
         );
     }

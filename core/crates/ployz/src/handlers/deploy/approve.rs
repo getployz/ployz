@@ -325,8 +325,8 @@ pub(in crate::handlers) fn sign(
     let replaced = moves
         .into_iter()
         .map(|moved| crate::handlers::key::Replaced {
+            from: crate::handlers::key::lineage(&volumes, &moved.service, moved.from),
             service: moved.service,
-            from: crate::handlers::key::lineage(&volumes, moved.from),
             to: moved.to,
             from_name: moved.from_name,
             to_name: moved.to_name,

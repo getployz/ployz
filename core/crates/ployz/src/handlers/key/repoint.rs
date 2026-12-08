@@ -32,6 +32,7 @@ impl Replaced {
 
 pub(in crate::handlers) fn lineage(
     listed: &[VolumeListing],
+    service: &ServiceName,
     replaced: GrantVolume,
 ) -> Vec<GrantVolume> {
     let mut lineage = Vec::new();
@@ -40,7 +41,7 @@ pub(in crate::handlers) fn lineage(
         if lineage.contains(&volume) {
             break;
         }
-        next = replaced_by(listed, &volume.name);
+        next = replaced_by(listed, service, &volume.name);
         let adopted = listed
             .iter()
             .filter_map(|listing| listing.restore.as_ref())
@@ -59,12 +60,23 @@ pub(in crate::handlers) fn lineage(
     lineage
 }
 
-fn replaced_by(listed: &[VolumeListing], volume: &DockerVolumeName) -> Option<GrantVolume> {
+fn replaced_by(
+    listed: &[VolumeListing],
+    service: &ServiceName,
+    volume: &DockerVolumeName,
+) -> Option<GrantVolume> {
     let restore = listed
         .iter()
         .filter_map(|listing| listing.restore.as_ref())
-        .find(|restore| restore.replaced && restore.into.as_ref() == Some(volume))?;
+        .find(|restore| restore.took_over_mounts && restore.into.as_ref() == Some(volume))?;
     let source = restore.source.as_ref()?;
+    let elsewhere = |listing: &VolumeListing| {
+        Some(&listing.volume.name) == restore.from.as_ref()
+            && listing.mounts.iter().any(|mount| mount.service != *service)
+    };
+    if listed.iter().any(elsewhere) {
+        return None;
+    }
     Some(GrantVolume {
         origin: VolumeOrigin::expected(restore.source_birth.as_ref(), source).ok()?,
         name: source.clone(),
