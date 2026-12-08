@@ -189,6 +189,40 @@ pub async fn bind(
         .await
 }
 
+/// How long the home relay may stay unreachable before its name is looked up afresh.
+const RELAY_RERESOLVE: Duration = Duration::from_secs(30);
+
+/// Look the relay's name up afresh while the endpoint can't reach it. iroh redials the
+/// relay on its own, but its resolver keeps the hosts file, DNS settings and answers it
+/// read, so a relay that moved or a lookup that failed would stay unreachable until restart.
+pub async fn reresolve_relay(endpoint: Endpoint, shutdown: CancellationToken) {
+    use iroh::Watcher as _;
+
+    let mut status = endpoint.home_relay_status();
+    let mut checks = tokio::time::interval(RELAY_RERESOLVE);
+    checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut was_away = false;
+    loop {
+        tokio::select! {
+            () = shutdown.cancelled() => return,
+            _ = checks.tick() => {}
+        }
+        let away = !status
+            .get()
+            .iter()
+            .any(iroh::endpoint::RelayStatus::is_connected);
+        if was_away && away {
+            let Ok(resolver) = endpoint.dns_resolver() else {
+                return;
+            };
+            tracing::info!("the relay is still unreachable; looking its name up again");
+            resolver.reset();
+            resolver.clear_cache();
+        }
+        was_away = away;
+    }
+}
+
 /// Sends without segmentation offload. A NIC without UDP checksum offload refuses a
 /// segmented send, and the socket only learns that by dropping one: the first large
 /// reply a restarted daemon sends on a direct path, which stalled a read past its
@@ -538,6 +572,70 @@ impl http_body::Body for Drained {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Debug, Clone, Default)]
+    struct Unanswered(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl iroh::dns::Resolver for Unanswered {
+        fn lookup_ipv4(
+            &self,
+            _host: String,
+        ) -> futures_util::future::BoxFuture<
+            'static,
+            Result<iroh::dns::BoxIter<std::net::Ipv4Addr>, iroh::dns::DnsError>,
+        > {
+            Box::pin(async { Ok(Box::new(std::iter::empty()) as iroh::dns::BoxIter<_>) })
+        }
+
+        fn lookup_ipv6(
+            &self,
+            _host: String,
+        ) -> futures_util::future::BoxFuture<
+            'static,
+            Result<iroh::dns::BoxIter<std::net::Ipv6Addr>, iroh::dns::DnsError>,
+        > {
+            Box::pin(async { Ok(Box::new(std::iter::empty()) as iroh::dns::BoxIter<_>) })
+        }
+
+        fn lookup_txt(
+            &self,
+            _host: String,
+        ) -> futures_util::future::BoxFuture<
+            'static,
+            Result<iroh::dns::BoxIter<iroh::dns::TxtRecordData>, iroh::dns::DnsError>,
+        > {
+            Box::pin(async { Ok(Box::new(std::iter::empty()) as iroh::dns::BoxIter<_>) })
+        }
+
+        fn clear_cache(&self) {}
+
+        fn reset(&self) -> Box<dyn iroh::dns::Resolver> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::new(self.clone())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unreachable_relay_is_looked_up_again_until_it_answers() {
+        let resolver = Unanswered::default();
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::custom(["https://relay.invalid"
+                .parse::<RelayUrl>()
+                .unwrap()]))
+            .dns_resolver(iroh::dns::DnsResolver::custom(resolver.clone()))
+            .bind_addr("127.0.0.1:0")
+            .unwrap()
+            .bind()
+            .await
+            .unwrap();
+        let shutdown = CancellationToken::new();
+        let watching = tokio::spawn(reresolve_relay(endpoint.clone(), shutdown.clone()));
+        tokio::time::sleep(RELAY_RERESOLVE * 4).await;
+        shutdown.cancel();
+        watching.await.unwrap();
+        assert!(resolver.0.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+        endpoint.close().await;
+    }
 
     #[test]
     fn management_secret_is_redacted_and_its_public_key_is_stable() {

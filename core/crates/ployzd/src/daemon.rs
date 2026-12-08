@@ -421,6 +421,12 @@ impl Daemon {
                 .await
                 .map_err(io::Error::other)?;
         tracing::info!(relay = %config.management.relay, "management endpoint bound");
+        if config.management.relay != management::Relay::Disabled {
+            tokio::spawn(management::reresolve_relay(
+                management_endpoint.clone(),
+                shutdown.clone(),
+            ));
+        }
         let endpoint = management_endpoint.clone();
         let socket_path = config.socket.clone();
         let prepulled_ingest = Arc::clone(&ingest);
