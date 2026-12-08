@@ -11932,8 +11932,6 @@ fn a_restored_environment_moves_again_only_a_move_that_never_landed() {
     }
 }
 
-/// Take `production` off its Servers into Trash, its Volumes `volumes` found on no
-/// Server, then restore it.
 fn remove_and_restore(store: &ConfigStore, who: &Actor, volumes: &[&str]) {
     let shop = ProjectName::parse("shop").unwrap();
     let production = ployz_store::EnvironmentName::parse("production").unwrap();
@@ -12025,7 +12023,6 @@ fn remove_and_restore(store: &ConfigStore, who: &Actor, volumes: &[&str]) {
     default("production");
 }
 
-/// Deployment `n` of all of `production` claimed: the Deploy Intent it runs.
 fn claim_redeploy(store: &ConfigStore, who: &Actor, n: u8) -> ployz_core::DeployIntent {
     admit_signed(store, who, n, signed(store, who, false, &["web"]));
     store.claim(&id(n), &runner("runner-a")).unwrap().intent
