@@ -29,7 +29,11 @@ use crate::{
 use axum::{Json, extract::State};
 use ployz_core::{DepartureFailure, RpcError, StorageDeparture};
 
-use super::{Dataset, VolumeName, VolumeStorage, storage::Holds};
+use super::{
+    Dataset, VolumeName, VolumeStorage,
+    marks::{Mark, Write},
+    storage::Holds,
+};
 
 /// Prefix of the snapshot a departure takes on each root before demoting it.
 pub(super) const DEPARTURE_SNAPSHOT_PREFIX: &str = "dep-";
@@ -237,6 +241,13 @@ impl VolumeStorage {
         Ok(self.marks(fs).pulled_local().await? != Some(newest))
     }
 
+    pub(super) async fn departed_here(&self, fs: &str) -> super::Result<bool> {
+        let Some(newest) = self.newest_guid(fs).await? else {
+            return Ok(false);
+        };
+        Ok(self.marks(fs).local(Mark::Departed).await? == Some(newest))
+    }
+
     /// Whether a departure snapshot or a seed, promote, cut or epoch mark says the slot
     /// holds a point this Machine may alone hold.
     async fn marked_written_here(&self, fs: &str) -> super::Result<bool> {
@@ -270,14 +281,26 @@ impl VolumeStorage {
                 self.zfs(&["destroy", &snapshot]).await?;
             }
         }
-        self.zfs(&[
-            "snapshot",
-            &format!(
-                "{}@{DEPARTURE_SNAPSHOT_PREFIX}{now_unix_seconds}",
-                root.name
-            ),
-        ])
-        .await?;
+        let snapshot = format!(
+            "{}@{DEPARTURE_SNAPSHOT_PREFIX}{now_unix_seconds}",
+            root.name
+        );
+        self.zfs(&["snapshot", &snapshot]).await?;
+        if self.marks(&root.name).local(Mark::Arrived).await?.is_some() {
+            return Ok(());
+        }
+        let guid = self
+            .snapshot_listed(&root.name)
+            .await?
+            .into_iter()
+            .find(|(name, _, _)| format!("{}@{name}", root.name) == snapshot)
+            .map(|(_, guid, _)| guid.get().to_string())
+            .ok_or_else(|| {
+                super::PluginError::from(format!("{snapshot} is missing after its snapshot"))
+            })?;
+        self.marks(&root.name)
+            .apply(&[Write::Set(Mark::Departed, guid)])
+            .await?;
         Ok(())
     }
 

@@ -134,6 +134,7 @@ impl LocalMachine {
             None if governed.may_begin => self.genesis(containers, &governed, &run).await?,
             None => return Ok(()),
         };
+        let held_before = record.held().map(|held| held.volumes.clone());
         if let Some(held) = record.held() {
             let held_volumes: HashSet<VolumeOrigin> =
                 held.volumes.iter().map(|mount| mount.volume).collect();
@@ -190,6 +191,24 @@ impl LocalMachine {
         lifecycle
             .keep_baton(&birth, &Record::Held(admitted))
             .await?;
+        for name in settled(
+            held_before.as_deref().unwrap_or_default(),
+            &governed.volumes,
+        ) {
+            let answer: Result<bool, _> = self
+                .plugin
+                .call(
+                    crate::volume_copy::ARRIVED_ROUTE,
+                    &crate::volume_copy::ArrivedRequest {
+                        name: name.clone(),
+                        settle: true,
+                    },
+                )
+                .await;
+            if let Err(error) = answer {
+                tracing::warn!(volume = %name, ?error, "a started Volume still reads as arrived");
+            }
+        }
         Ok(())
     }
 
@@ -336,19 +355,7 @@ impl LocalMachine {
         };
         let mut volumes = Vec::new();
         for (origin, name) in &governed.volumes {
-            let arrived: bool = self
-                .plugin
-                .call(
-                    crate::volume_copy::ARRIVED_ROUTE,
-                    &crate::volume_copy::ArrivedRequest { name: name.clone() },
-                )
-                .await?;
-            if arrived {
-                return Err(refused(format!(
-                    "{service} doesn't start on {name}: its data was copied to this Server outside a move. To start it from a mirror, run ployz volume failover.",
-                    service = governed.service.name
-                )));
-            }
+            self.refuse_arrived(governed, name).await?;
             volumes.push((*origin, Fresh::Unnamed));
         }
         let held = take(
@@ -365,6 +372,30 @@ impl LocalMachine {
         containers.lifecycle().keep_baton(&birth, &record).await?;
         tracing::info!(service = %governed.service, ?birth, "took the Baton's genesis");
         Ok((birth, record))
+    }
+
+    async fn refuse_arrived(
+        &self,
+        governed: &Governed,
+        name: &ployz_core::DockerVolumeName,
+    ) -> Result<(), Error> {
+        let arrived: bool = self
+            .plugin
+            .call(
+                crate::volume_copy::ARRIVED_ROUTE,
+                &crate::volume_copy::ArrivedRequest {
+                    name: name.clone(),
+                    settle: false,
+                },
+            )
+            .await?;
+        if arrived {
+            return Err(refused(format!(
+                "{service} doesn't start on {name}: its data was copied to this Server outside a move. To start it from a mirror, run ployz volume failover.",
+                service = governed.service.name
+            )));
+        }
+        Ok(())
     }
 
     async fn pass_itself(
@@ -410,7 +441,7 @@ impl LocalMachine {
         Ok(ended)
     }
 
-    async fn swap_volumes(
+    pub(super) async fn swap_volumes(
         &self,
         containers: &ContainerRuntime,
         governed: &Governed,
@@ -432,6 +463,7 @@ impl LocalMachine {
         let ([old], [(new, new_name)]) = (leaving.as_slice(), arriving.as_slice()) else {
             return Err(refused(start_refusal(governed, &StartRefused::Volumes)));
         };
+        self.refuse_arrived(governed, new_name).await?;
         let lifecycle = containers.lifecycle();
         let old_name = lifecycle
             .every_governed()
@@ -1429,6 +1461,16 @@ impl LocalMachine {
     }
 }
 
+fn settled<'volumes>(
+    held: &[Mount<MachineIds>],
+    volumes: &'volumes [(VolumeOrigin, ployz_core::DockerVolumeName)],
+) -> impl Iterator<Item = &'volumes ployz_core::DockerVolumeName> {
+    volumes
+        .iter()
+        .filter(|(origin, _)| held.iter().any(|mount| mount.volume == *origin))
+        .map(|(_, name)| name)
+}
+
 enum MarkVerdict {
     Clear(PassedOverMark<MachineIds>),
     Refuse(Why),
@@ -1453,5 +1495,35 @@ impl Why {
                 "{service} failed over past this Server, and {server} doesn't answer, so it doesn't start here. Bring {server} back. If it's gone for good, see \"When the failover's server is gone for good\" in the volumes docs; it names the Server with ID {id}."
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod settle_tests {
+    use ployz_core::baton::{MachineIds, Mount};
+    use ployz_core::{DockerVolumeName, VolumeOrigin};
+
+    #[test]
+    fn a_start_settles_only_the_volumes_that_held_the_baton_before_it() {
+        let named = |name: &str| {
+            let name = DockerVolumeName::parse(name).unwrap();
+            (VolumeOrigin::legacy(&name), name)
+        };
+        let (kept, swapped) = (named("app_data"), named("app_imported"));
+        let held: Vec<Mount<MachineIds>> = vec![
+            Mount {
+                volume: kept.0,
+                point: None,
+            },
+            Mount {
+                volume: named("app_logs").0,
+                point: None,
+            },
+        ];
+        let volumes = [kept.clone(), swapped];
+        assert_eq!(
+            super::settled(&held, &volumes).collect::<Vec<_>>(),
+            [&kept.1]
+        );
     }
 }

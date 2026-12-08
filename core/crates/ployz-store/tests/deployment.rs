@@ -10762,7 +10762,7 @@ fn signed(
             spec.container.image = P1.to_owned();
             ployz_store::PostedVersion {
                 statement: statement(
-                    ("shop-production", service),
+                    (plan.namespace.as_str(), service),
                     PayloadDigest::of(&spec, &plan.namespace).unwrap(),
                     now,
                 ),
@@ -12075,4 +12075,83 @@ fn a_move_staged_with_no_forget_still_moves() {
         vec![signed_web_moving(&store, &who, false)],
     );
     assert_eq!(apply(&store, 2).moves.len(), 1);
+}
+
+fn web_data_birth(store: &ConfigStore, who: &Actor) -> Option<ployz_core::VolumeBirth> {
+    let web = plan_at(store, who, EnvironmentRef::default())
+        .target
+        .unwrap()
+        .into_iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    data_birth(&web)
+}
+
+fn restored(store: &ConfigStore, who: &Actor, birth: &ployz_core::VolumeBirth) {
+    store
+        .system(
+            &who.organization,
+            &ployz_store::SystemEvent::VolumeRestored(ployz_store::VolumeRestored {
+                environment: EnvironmentId::parse(ENVIRONMENT).unwrap(),
+                volume: ployz_store::VolumeId::parse(DATA).unwrap(),
+                origin: ployz_core::VolumeOrigin::of(birth).unwrap(),
+            }),
+            &Trusted::default(),
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_restore_after_a_forget_takes_back_the_birth_its_copy_carries() {
+    let (store, who) = shop();
+    data_volume(&store, &who);
+    let declared = ployz_core::DockerVolumeName::for_resource(DATA).unwrap();
+    let first = signed_web(&store, &who);
+    let old = first.births[&declared].clone();
+    admit_signed(&store, &who, 1, vec![first]);
+    apply(&store, 1);
+
+    forget(&store, &who);
+    let planned = || plan_at(&store, &who, EnvironmentRef::default()).volumes[&declared].clone();
+    assert!(planned().unborn, "{:?}", planned());
+    let again = signed_web(&store, &who);
+    let fresh = again.births[&declared].clone();
+    assert_ne!(fresh, old);
+    admit_signed(&store, &who, 2, vec![again]);
+    assert_eq!(web_data_birth(&store, &who), Some(fresh.clone()));
+
+    restored(&store, &who, &fresh);
+    assert_eq!(web_data_birth(&store, &who), Some(fresh));
+    restored(&store, &who, &old);
+    assert_eq!(web_data_birth(&store, &who), Some(old));
+    assert!(!planned().unborn, "{:?}", planned());
+}
+
+#[test]
+fn a_restore_after_a_forget_keeps_the_birth_of_a_renamed_environment() {
+    let (store, who) = shop();
+    data_volume(&store, &who);
+    let declared = ployz_core::DockerVolumeName::for_resource(DATA).unwrap();
+    let first = signed_web(&store, &who);
+    let old = first.births[&declared].clone();
+    admit_signed(&store, &who, 1, vec![first]);
+    apply(&store, 1);
+
+    forget(&store, &who);
+    store
+        .write(
+            &who,
+            &ployz_store::RenameProject {
+                project: ProjectName::parse("shop").unwrap(),
+                name: ProjectName::parse("store").unwrap(),
+            },
+        )
+        .unwrap();
+    let again = signed_web(&store, &who);
+    let fresh = again.births[&declared].clone();
+    assert_eq!(fresh.namespace.as_str(), "store-production");
+    admit_signed(&store, &who, 2, vec![again]);
+
+    restored(&store, &who, &old);
+    assert_eq!(web_data_birth(&store, &who), Some(fresh));
 }

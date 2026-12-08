@@ -121,6 +121,7 @@ async fn copy_writer_promotes_a_pulled_slot_in_this_order() {
             "zfs get -H -s local -o value ployz:mirror-home tank/ployz-mirror/data",
             "zfs get -H -o value receive_resume_token tank/ployz-mirror/data/fs",
             "zfs receive -A tank/ployz-mirror/data/fs",
+            "zfs get -H -s local -o value ployz:departed tank/ployz-mirror/data/fs",
             "zfs get -H -s local -o value ployz:generation tank/ployz-mirror/data/fs",
             "zfs inherit ployz:pulled tank/ployz-mirror/data/fs",
             "zfs set ployz:generation=1 tank/ployz-mirror/data/fs",
@@ -133,6 +134,7 @@ async fn copy_writer_promotes_a_pulled_slot_in_this_order() {
             "zfs set ployz:promote=on tank/ployz-mirror/data/fs",
             "zfs rename tank/ployz-mirror/data/fs tank/ployz/data",
             "zfs get -H -s local -o value ployz:copy-step tank/ployz-mirror/data",
+            "zfs get -H -s local -o value ployz:departed tank/ployz/data",
             "zfs get -H -o value ployz:cut tank/ployz/data",
             "zfs get -H -o value ployz:promote tank/ployz/data",
             "zfs get -H -o value ployz:seed tank/ployz/data",
@@ -161,6 +163,7 @@ async fn copy_writer_leaves_a_cut_slot_registered_and_drops_the_cut_after_the_re
         [
             "zfs get -H -s local -o value ployz:mirror-home tank/ployz-mirror/data",
             "zfs get -H -o value receive_resume_token tank/ployz-mirror/data/fs",
+            "zfs get -H -s local -o value ployz:departed tank/ployz-mirror/data/fs",
             "zfs get -H -s local -o value ployz:generation tank/ployz-mirror/data/fs",
             "zfs inherit ployz:pulled tank/ployz-mirror/data/fs",
             "zfs set ployz:generation=1 tank/ployz-mirror/data/fs",
@@ -171,6 +174,7 @@ async fn copy_writer_leaves_a_cut_slot_registered_and_drops_the_cut_after_the_re
             "zfs get -H -o value ployz:cut tank/ployz-mirror/data/fs",
             "zfs rename tank/ployz-mirror/data/fs tank/ployz/data",
             "zfs get -H -s local -o value ployz:copy-step tank/ployz-mirror/data",
+            "zfs get -H -s local -o value ployz:departed tank/ployz/data",
             "zfs get -H -o value ployz:cut tank/ployz/data",
             "zfs inherit ployz:cut tank/ployz/data",
             "zfs get -H -o value ployz:promote tank/ployz/data",
@@ -206,6 +210,7 @@ async fn copy_writer_raises_a_roots_epoch_before_it_reopens_it() {
             "zfs get -H -o value ployz:epoch tank/ployz/data",
             "zfs get -H -o value ployz:image tank/ployz/data",
             "zfs set ployz:epoch=2 tank/ployz/data",
+            "zfs get -H -s local -o value ployz:departed tank/ployz/data",
             "zfs get -H -o value ployz:cut tank/ployz/data",
             "zfs inherit ployz:cut tank/ployz/data",
             "zfs get -H -o value ployz:promote tank/ployz/data",
@@ -520,6 +525,8 @@ async fn a_departure_that_parks_a_root_sets_its_role_before_the_rename() {
     assert_eq!(
         trace(&commands(&test)),
         [
+            "zfs get -H -s local -o value ployz:arrived tank/ployz/data",
+            "zfs set ployz:departed=1001 tank/ployz/data",
             "zfs set ployz:role=old_copy tank/ployz-mirror/data",
             "zfs rename tank/ployz/data tank/ployz-mirror/data/fs",
         ]

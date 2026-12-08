@@ -601,24 +601,82 @@ async fn the_writer_route_promotes_a_pulled_slot() {
 
 #[tokio::test]
 async fn only_a_root_this_ployz_promoted_from_a_copy_is_arrived() {
-    let test = test_dir();
-    let (socket, server) = slot(&test, &[("f-1", 13)]);
-    let promoted = post(
-        &socket,
-        "/Volume.Copy.Writer",
-        json!({"name": "data", "at": "13", "epoch": 2}),
-    )
-    .await;
-    assert_eq!(
-        promoted.pointer("/Ok/kind"),
-        Some(&json!("root")),
-        "{promoted}"
-    );
-    assert_eq!(
-        post(&socket, "/Ployz.Volume.Arrived", json!({"name": "data"})).await,
-        json!({"Ok": true})
-    );
-    server.abort();
+    let departed = [("dep-100", 14), ("f-1", 13)];
+    for (snapshots, marks, interrupted, at, arrived) in [
+        (&[("f-1", 13)][..], &[][..], None, "13", true),
+        (
+            &departed[..],
+            &[("ployz:departed", "14")][..],
+            None,
+            "14",
+            false,
+        ),
+        (&departed[..], &[][..], None, "14", true),
+        (
+            &departed[..],
+            &[("ployz:pulled", "14")][..],
+            Some("inherit-fails"),
+            "14",
+            true,
+        ),
+        (
+            &departed[..],
+            &[("ployz:departed", "14"), ("ployz:arrived", "on")][..],
+            Some("inherit-fails"),
+            "14",
+            false,
+        ),
+        (
+            &departed[..],
+            &[("ployz:departed", "14")][..],
+            Some("rename-fails"),
+            "14",
+            false,
+        ),
+        (
+            &[("f-2", 15), ("dep-100", 14), ("f-1", 13)][..],
+            &[("ployz:departed", "14")][..],
+            None,
+            "15",
+            true,
+        ),
+    ] {
+        let test = test_dir();
+        let (socket, server) = slot(&test, snapshots);
+        for (mark, value) in marks {
+            set_property(&test, SLOT_FS, mark, value);
+        }
+        let promote = json!({"name": "data", "at": at, "epoch": 2});
+        if let Some(fails) = interrupted {
+            fs::write(test.0.join(fails), "").unwrap();
+            let failed = post(&socket, "/Volume.Copy.Writer", promote.clone()).await;
+            assert!(failed.get("Err").is_some(), "{failed}");
+            fs::remove_file(test.0.join(fails)).unwrap();
+        }
+        let promoted = post(&socket, "/Volume.Copy.Writer", promote).await;
+        assert_eq!(
+            promoted.pointer("/Ok/kind"),
+            Some(&json!("root")),
+            "{promoted}"
+        );
+        assert_eq!(
+            post(&socket, "/Ployz.Volume.Arrived", json!({"name": "data"})).await,
+            json!({"Ok": arrived}),
+            "{snapshots:?} {marks:?}"
+        );
+        if arrived {
+            let settle = json!({"name": "data", "settle": true});
+            assert_eq!(
+                post(&socket, "/Ployz.Volume.Arrived", settle).await,
+                json!({"Ok": false})
+            );
+            assert_eq!(
+                post(&socket, "/Ployz.Volume.Arrived", json!({"name": "data"})).await,
+                json!({"Ok": false})
+            );
+        }
+        server.abort();
+    }
 
     let test = test_dir();
     set_property(&test, ROOT, "ployz:generation", "3");

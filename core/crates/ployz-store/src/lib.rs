@@ -164,6 +164,7 @@ pub use trusted::{
     Signers, Trusted, VolumeObservation,
 };
 pub use variables::holds_secret_text;
+pub use volume::birth::VolumeRestored;
 pub use volume::size::{Unheld, VolumeResized};
 
 /// Who is asking, and in which Organization. Every read and write is scoped to it.

@@ -5070,6 +5070,45 @@ mod set_volume_copy {
     }
 
     #[tokio::test]
+    async fn a_start_the_baton_admits_settles_the_volume_it_runs_on() {
+        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-settled").await;
+        let plugin = FakePlugin::default();
+        plugin.reply(INSPECT_ROUTE, slot(Some(snapshot("f-1", 900))));
+        plugin.reply(WRITER_ROUTE, writer_root(1, Some(snapshot("f-1", 900))));
+        let replies = plugin.replies.clone();
+        plugin.on(WRITER_ROUTE, move || {
+            replies.lock().unwrap().insert(
+                INSPECT_ROUTE.into(),
+                writer_root(1, Some(snapshot("f-1", 900))),
+            );
+        });
+        let (socket, server) = plugin.serve(&data_dir);
+        let service = service.with_volume_plugin(socket);
+        reply(
+            &set_copy(
+                &service,
+                json!({"name":VOLUME,
+                    "expect":{"kind":"mirror", "newest":"900", "slot":"1"},
+                    "want":{"kind":"writer", "at":"900", "epoch":1, "start":{
+                        "kind":"create", "namespace":"app", "resolved_spec":spec(),
+                        "creation_key":"move-1", "gen":1, "rotation":"pending"}}}),
+            )
+            .await,
+        );
+        assert_eq!(holder_status(&fake), vec![json!("running")]);
+        let calls = plugin.calls.lock().unwrap().clone();
+        assert!(
+            calls.iter().any(
+                |(route, request)| route == crate::volume_copy::ARRIVED_ROUTE
+                    && request.get("settle") == Some(&json!(true))
+            ),
+            "{calls:?}"
+        );
+        server.abort();
+        std::fs::remove_dir_all(data_dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn a_cut_of_a_writer_a_baton_names_is_refused() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-baton-cut").await;
         let plugin = FakePlugin::default();

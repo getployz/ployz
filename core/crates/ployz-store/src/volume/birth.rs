@@ -7,12 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::authority::{Births, CopyStep, PlannedVolume, PlannedVolumes};
 use ployz_core::config::{RestoredFrom, SavedEnvironmentIntent};
-use ployz_core::{DockerVolumeName, MachineId, Namespace, RpcError, VolumeBirth};
+use ployz_core::{DockerVolumeName, MachineId, Namespace, RpcError, VolumeBirth, VolumeOrigin};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
+use ts_rs::TS;
 
-use crate::error;
-use crate::id::EnvironmentId;
+use crate::id::{EnvironmentId, VolumeId};
 use crate::storage::Tx;
+use crate::{Actor, error, scope};
 
 /// Each recorded birth of `environment`'s Volumes, by Volume ID.
 pub(crate) fn born(
@@ -266,6 +268,44 @@ pub(crate) fn record_copies(
             .insert(volume.resource_id.clone(), copy.birth.clone());
     }
     Ok(())
+}
+
+/// A copy of a Volume, carrying `origin`, that Cloud's restore run makes its writer.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct VolumeRestored {
+    pub environment: EnvironmentId,
+    pub volume: VolumeId,
+    pub origin: VolumeOrigin,
+}
+
+pub(crate) fn take_back_forgotten_birth(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    restored: &VolumeRestored,
+) -> Result<(), RpcError> {
+    let environment = scope::lock_id(tx, who, &restored.environment)?;
+    let namespace = crate::deployment::namespace(tx, who, &environment.summary)?;
+    let volume = restored.volume.as_str();
+    let forgotten = tx
+        .query(
+            "SELECT birth FROM config_volume_forgotten_birth \
+             WHERE environment_id = ?1 AND volume_id = ?2",
+            &[environment.summary.id.as_str().into(), volume.into()],
+        )?
+        .iter()
+        .map(|row| row.json::<VolumeBirth>(0, "Volume birth"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let Some(birth) = forgotten.into_iter().find(|birth| {
+        birth.namespace == namespace && VolumeOrigin::of(birth).ok() == Some(restored.origin)
+    }) else {
+        return Ok(());
+    };
+    tx.execute(
+        "DELETE FROM config_volume_birth WHERE environment_id = ?1 AND volume_id = ?2",
+        &[environment.summary.id.as_str().into(), volume.into()],
+    )?;
+    insert(tx, &environment.summary.id, volume, &birth)
 }
 
 pub(super) fn insert(

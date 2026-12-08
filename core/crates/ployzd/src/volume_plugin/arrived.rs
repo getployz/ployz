@@ -1,7 +1,10 @@
 use axum::{Json, extract::State};
 use ployz_core::RpcError;
 
-use super::{PluginError, Result, VolumeName, VolumeStorage, marks::Mark};
+use super::{
+    PluginError, Result, VolumeName, VolumeStorage,
+    marks::{Mark, Write},
+};
 use crate::volume_copy::ArrivedRequest;
 
 pub(super) async fn arrived(
@@ -21,6 +24,11 @@ impl VolumeStorage {
         let Some(root) = Self::dataset(&datasets, &pool, &name)? else {
             return Ok(false);
         };
-        Ok(self.marks(&root.name).local(Mark::Arrived).await?.is_some())
+        let marks = self.marks(&root.name);
+        if request.settle {
+            marks.apply(&[Write::Inherit(Mark::Arrived)]).await?;
+            return Ok(false);
+        }
+        Ok(marks.local(Mark::Arrived).await?.is_some())
     }
 }

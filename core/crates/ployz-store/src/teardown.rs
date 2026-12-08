@@ -522,6 +522,13 @@ pub(crate) fn forget_cluster(tx: &mut dyn Tx, who: &Actor) -> Result<Vec<Deploym
             &[environment.as_str().into(), now.into()],
         )?;
     }
+    tx.execute(
+        "INSERT INTO config_volume_forgotten_birth (environment_id, volume_id, birth) \
+         SELECT environment_id, volume_id, birth FROM config_volume_birth WHERE environment_id IN \
+         (SELECT id FROM config_environment WHERE organization_id = ?1) \
+         ON CONFLICT DO NOTHING",
+        &[organization.into()],
+    )?;
     for table in [
         "config_volume_storage",
         "config_volume_birth",
