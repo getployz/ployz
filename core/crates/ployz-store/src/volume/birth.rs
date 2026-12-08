@@ -74,7 +74,7 @@ pub(crate) fn drop_ended_moves(
         };
         if removed
             .get(&volume.resource_id)
-            .is_some_and(|on| on.contains(&moved.to))
+            .is_some_and(|on| on.len() == 1 && on.contains(&moved.to))
         {
             landed.insert(volume.resource_id.clone(), moved.to);
         } else if moves(from, forgotten) {

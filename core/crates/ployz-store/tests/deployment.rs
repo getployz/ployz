@@ -11900,9 +11900,21 @@ fn a_move_staged_before_a_forget_stays_forgotten_once_its_old_volume_deploys_aga
 #[test]
 fn a_restored_environment_moves_again_only_a_move_that_never_landed() {
     for (case, landed, deleted_on, moves) in [
-        ("landed", true, "b", 0),
-        ("landed, then deleted elsewhere", true, "c", 1),
-        ("only staged", false, "b", 1),
+        ("landed", true, &["b"][..], 0),
+        (
+            "landed beside a mirror on its source",
+            true,
+            &["a", "b"][..],
+            1,
+        ),
+        ("landed, then moved on with no mirror", true, &["c"][..], 1),
+        (
+            "landed, then moved on beside a mirror",
+            true,
+            &["b", "c"][..],
+            1,
+        ),
+        ("only staged", false, &["b"][..], 1),
     ] {
         let (store, who) = shop();
         data_volume(&store, &who);
@@ -11922,10 +11934,10 @@ fn a_restored_environment_moves_again_only_a_move_that_never_landed() {
             &store,
             &who,
             &[DATA, "00000000-0000-4000-8000-000000000019"],
-            &[(
-                "00000000-0000-4000-8000-000000000019",
-                deleted_on.repeat(32).as_str(),
-            )],
+            &deleted_on
+                .iter()
+                .map(|machine| ("00000000-0000-4000-8000-000000000019", machine.repeat(32)))
+                .collect::<Vec<_>>(),
         );
 
         let intent = claim_redeploy(&store, &who, 3);
@@ -11940,7 +11952,7 @@ fn a_restored_environment_moves_again_only_a_move_that_never_landed() {
     }
 }
 
-fn remove_and_restore(store: &ConfigStore, who: &Actor, volumes: &[&str], held: &[(&str, &str)]) {
+fn remove_and_restore(store: &ConfigStore, who: &Actor, volumes: &[&str], held: &[(&str, String)]) {
     let shop = ProjectName::parse("shop").unwrap();
     let production = ployz_store::EnvironmentName::parse("production").unwrap();
     store
