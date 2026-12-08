@@ -95,6 +95,10 @@ CREATE TABLE IF NOT EXISTS kept_volumes (
     kept_at   INTEGER NOT NULL,
     created   TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS restored_copies (
+    id  TEXT NOT NULL PRIMARY KEY,
+    old TEXT NOT NULL
+);
 ";
 /// The tables keyed by a Container's Docker ID, which move and are dropped with it.
 const ID_TABLES: [&str; 6] = [
@@ -1053,10 +1057,42 @@ impl MachineSpecStore {
                     "UPDATE creations SET id = ?2 WHERE slot = ?1",
                     params![restored.slot, restored.new.as_str()],
                 )?;
+                transaction.execute(
+                    "INSERT INTO restored_copies (id, old) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+                    params![restored.new.as_str(), restored.old],
+                )?;
                 moved.push((restored.old.clone(), restored.new));
                 Ok(())
             })?;
             Ok(moved)
+        })
+        .await
+    }
+
+    pub(crate) async fn restored_unjudged(
+        &self,
+        id: &ContainerId,
+    ) -> Result<Option<ContainerId>, Error> {
+        let id = id.to_string();
+        let old = self
+            .run(move |connection| {
+                Ok(connection
+                    .query_row(
+                        "SELECT old FROM restored_copies WHERE id = ?1",
+                        [id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?)
+            })
+            .await?;
+        Ok(old.and_then(|old| ContainerId::parse(&old).ok()))
+    }
+
+    pub(crate) async fn judged_restored(&self, id: &ContainerId) -> Result<(), Error> {
+        let id = id.to_string();
+        self.write(move |connection| {
+            connection.execute("DELETE FROM restored_copies WHERE id = ?1", [id])?;
+            Ok(())
         })
         .await
     }
@@ -2477,6 +2513,81 @@ mod tests {
                 .unwrap(),
             vec![(live.to_string(), restored)]
         );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_restored_copy_is_marked_with_the_id_it_replaced_and_leaves_the_record_to_its_judge()
+    {
+        use ployz_core::baton::{Held, Kind, Mount, Number, Record, ServiceBirth, Started};
+
+        let root = std::env::temp_dir().join(format!(
+            "ployzd-machine-db-{}",
+            ployz_core::MachineId::random()
+        ));
+        let store = MachineSpecStore::open(root.join("machine.db"))
+            .await
+            .unwrap();
+        let spec = crate::docker::test_support::spec_with_sources(Vec::new());
+        let slot = super::CreationSlot::new(
+            &ployz_core::Namespace::parse("app").unwrap(),
+            ployz_core::ContainerKind::ServiceContainer,
+            "restore-1",
+        );
+        let old = ContainerId::parse("a".repeat(64)).unwrap();
+        let other = ContainerId::parse("b".repeat(64)).unwrap();
+        let restored = ContainerId::parse("c".repeat(64)).unwrap();
+        store.put(&old, Some(&slot), &spec, None).await.unwrap();
+        let held = |nonce: char, container: ContainerId| {
+            (
+                ServiceBirth {
+                    namespace: ployz_core::Namespace::parse("app").unwrap(),
+                    made_at: ployz_core::authority::Timestamp::from_millis(1).unwrap(),
+                    nonce: ployz_core::BirthNonce::parse(&nonce.to_string().repeat(32)).unwrap(),
+                },
+                Record::Held(Held {
+                    number: Number::FIRST,
+                    branch: None,
+                    owner: ployz_core::DeploymentLogId::parse("run-1").unwrap(),
+                    volumes: vec![Mount {
+                        volume: ployz_core::VolumeOrigin::parse(&"d".repeat(64)).unwrap(),
+                        point: None,
+                    }],
+                    started: vec![Started {
+                        container,
+                        kind: Kind::Service,
+                    }],
+                    skipped: Vec::new(),
+                    fault: None,
+                    served: false,
+                    service: None,
+                    moved: false,
+                    never_started: false,
+                }),
+            )
+        };
+        let (named, record) = held('0', old);
+        let (beside, untouched) = held('1', other);
+        store.keep_baton(&named, &record).await.unwrap();
+        store.keep_baton(&beside, &untouched).await.unwrap();
+
+        store
+            .adopt_restored(vec![(restored, Some(slot))])
+            .await
+            .unwrap();
+
+        let records: Vec<_> = store
+            .batons()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|kept| (kept.birth, kept.record))
+            .collect();
+        assert_eq!(records, vec![(named, record), (beside, untouched)]);
+        assert_eq!(store.restored_unjudged(&restored).await.unwrap(), Some(old));
+        assert_eq!(store.restored_unjudged(&other).await.unwrap(), None);
+        store.judged_restored(&restored).await.unwrap();
+        assert_eq!(store.restored_unjudged(&restored).await.unwrap(), None);
         let _ = fs::remove_dir_all(root);
     }
 
