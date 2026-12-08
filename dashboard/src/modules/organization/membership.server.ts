@@ -5,6 +5,7 @@ import { oauthConsent } from "#/modules/identity/oauth-tables";
 import { organizationToken, session, user } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
 import { sendInngestEvent } from "#/modules/inngest/client";
+import { recordKeyRemoval } from "#/modules/key-removal/key-removal.server";
 import { serverAccessRetireRequested } from "#/modules/machines/machines.events";
 import { assignableRoles, can, type MemberRole, refusalFor as roleRefusal } from "#/modules/organization/permissions";
 import { afterDatabaseCommit, Database } from "#/server/database.server";
@@ -70,6 +71,7 @@ export const removeMembership = Effect.fn("Organization.removeMembership")(funct
       .where(and(eq(organizationToken.organizationId, organizationId), eq(organizationToken.userId, userId)));
     yield* drizzle.delete(oauthConsent).where(and(eq(oauthConsent.referenceId, organizationId), eq(oauthConsent.userId, userId)));
     yield* moveSessionsOutOf(organizationId, userId);
+    yield* recordKeyRemoval(organizationId, userId);
     yield* afterDatabaseCommit(sendInngestEvent(serverAccessRetireRequested.create({})).pipe(
       Effect.catch((error) => Effect.logWarning("Server access retirement was not requested; the sweep does it.", error)),
     ));

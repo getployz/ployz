@@ -20,6 +20,8 @@ export type {
   Passkey,
   KeyMember,
   PasskeyDeviceDraft,
+  PasskeyRemovalDraft,
+  KeyRef,
   PasskeyJoinDraft,
   PayloadDigest,
   PreviewSummary,
@@ -77,6 +79,8 @@ import type {
   Passkey,
   KeyMember,
   PasskeyDeviceDraft,
+  PasskeyRemovalDraft,
+  KeyRef,
   PasskeyJoinDraft,
   PasskeyPublicKey,
   PlatformPurpose,
@@ -231,6 +235,18 @@ export function passkeyPasskeyStep(asked: {
   issued_at: number;
   expires_at: number;
 }): PasskeyDeviceDraft;
+
+/**
+ * Removing each of `asked.keys` from every Server for good, as the steps of one bundle the person's passkey answers.
+ * Throws an Error for malformed input.
+ */
+export function passkeyRemovalSteps(asked: {
+  cluster: string;
+  keys: readonly KeyRef[];
+  operation: string;
+  issued_at: number;
+  expires_at: number;
+}): PasskeyRemovalDraft;
 
 /**
  * One version of each of `asked.services` a person's passkey signs in one prompt: the bundle to answer, each step body

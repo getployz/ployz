@@ -163,6 +163,7 @@ export interface PloyzSession {
   readonly confirmStart: (step: Signed) => Effect.Effect<ConfirmedStart, PloyzSdkError>;
   readonly retire: (step: Signed) => Effect.Effect<Retired, PloyzSdkError>;
   readonly trustKey: (step: Signed) => Effect.Effect<KeyTrustAnswer[], PloyzSdkError>;
+  readonly removeKey: (step: Signed, machine: MachineId) => Effect.Effect<KeyTrustAnswer, PloyzSdkError>;
   readonly endSession: (end: Signed) => Effect.Effect<SessionEndAnswer[], PloyzSdkError>;
   readonly snapshotVolume: (machine: MachineTarget, dockerVolume: string, request: string) => Effect.Effect<VolumeSnapshotTaken, PloyzSdkError>;
   readonly listSnapshots: (machine: MachineTarget, dockerVolume: string) => Effect.Effect<VolumeSnapshots, PloyzSdkError>;
@@ -465,6 +466,7 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     confirmStart: (step) => sdkPromise("confirm start", () => client.confirmStart(step)),
     retire: (step) => sdkPromise("retire", () => client.retire(step)),
     trustKey: (step) => sdkPromise("trust key", () => client.trustKey(step)),
+    removeKey: (step, machine) => sdkPromise("remove key", () => client.removeKey(step, machine)),
     endSession: (end) => sdkPromise("end session", () => client.endSession(end)),
     snapshotVolume: (machine, name, request) =>
       sdkPromise("snapshot volume", () => client.snapshotVolume(machine, { name, ask: { kind: "manual", request } })),

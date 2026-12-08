@@ -40,6 +40,7 @@ import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiBuildsCheckInRouteImport } from './routes/api/builds/check-in'
 import { Route as ApiCheckinIndexRouteImport } from './routes/api/checkin/index'
 import { Route as ApiCliSplatRouteImport } from './routes/api/cli/$'
+import { Route as ApiCliKeyRemovalsRouteImport } from './routes/api/cli/key-removals'
 import { Route as ApiCliManifestRouteImport } from './routes/api/cli/manifest'
 import { Route as ApiCliPasskeysRouteImport } from './routes/api/cli/passkeys'
 import { Route as ApiConfigSplatRouteImport } from './routes/api/config/$'
@@ -276,6 +277,11 @@ const ApiCheckinIndexRoute = ApiCheckinIndexRouteImport.update({
 const ApiCliSplatRoute = ApiCliSplatRouteImport.update({
   id: '/api/cli/$',
   path: '/api/cli/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCliKeyRemovalsRoute = ApiCliKeyRemovalsRouteImport.update({
+  id: '/api/cli/key-removals',
+  path: '/api/cli/key-removals',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiCliManifestRoute = ApiCliManifestRouteImport.update({
@@ -816,6 +822,7 @@ export interface FileRoutesByFullPath {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/builds/check-in': typeof ApiBuildsCheckInRoute
   '/api/cli/$': typeof ApiCliSplatRoute
+  '/api/cli/key-removals': typeof ApiCliKeyRemovalsRoute
   '/api/cli/manifest': typeof ApiCliManifestRoute
   '/api/cli/passkeys': typeof ApiCliPasskeysRoute
   '/api/config/$': typeof ApiConfigSplatRoute
@@ -921,6 +928,7 @@ export interface FileRoutesByTo {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/builds/check-in': typeof ApiBuildsCheckInRoute
   '/api/cli/$': typeof ApiCliSplatRoute
+  '/api/cli/key-removals': typeof ApiCliKeyRemovalsRoute
   '/api/cli/manifest': typeof ApiCliManifestRoute
   '/api/cli/passkeys': typeof ApiCliPasskeysRoute
   '/api/config/$': typeof ApiConfigSplatRoute
@@ -1027,6 +1035,7 @@ export interface FileRoutesById {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/builds/check-in': typeof ApiBuildsCheckInRoute
   '/api/cli/$': typeof ApiCliSplatRoute
+  '/api/cli/key-removals': typeof ApiCliKeyRemovalsRoute
   '/api/cli/manifest': typeof ApiCliManifestRoute
   '/api/cli/passkeys': typeof ApiCliPasskeysRoute
   '/api/config/$': typeof ApiConfigSplatRoute
@@ -1139,6 +1148,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/builds/check-in'
     | '/api/cli/$'
+    | '/api/cli/key-removals'
     | '/api/cli/manifest'
     | '/api/cli/passkeys'
     | '/api/config/$'
@@ -1244,6 +1254,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/builds/check-in'
     | '/api/cli/$'
+    | '/api/cli/key-removals'
     | '/api/cli/manifest'
     | '/api/cli/passkeys'
     | '/api/config/$'
@@ -1349,6 +1360,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/builds/check-in'
     | '/api/cli/$'
+    | '/api/cli/key-removals'
     | '/api/cli/manifest'
     | '/api/cli/passkeys'
     | '/api/config/$'
@@ -1456,6 +1468,7 @@ export interface RootRouteChildren {
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiBuildsCheckInRoute: typeof ApiBuildsCheckInRoute
   ApiCliSplatRoute: typeof ApiCliSplatRoute
+  ApiCliKeyRemovalsRoute: typeof ApiCliKeyRemovalsRoute
   ApiCliManifestRoute: typeof ApiCliManifestRoute
   ApiCliPasskeysRoute: typeof ApiCliPasskeysRoute
   ApiConfigSplatRoute: typeof ApiConfigSplatRoute
@@ -1714,6 +1727,13 @@ declare module '@tanstack/react-router' {
       path: '/api/cli/$'
       fullPath: '/api/cli/$'
       preLoaderRoute: typeof ApiCliSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/cli/key-removals': {
+      id: '/api/cli/key-removals'
+      path: '/api/cli/key-removals'
+      fullPath: '/api/cli/key-removals'
+      preLoaderRoute: typeof ApiCliKeyRemovalsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/cli/manifest': {
@@ -2563,6 +2583,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiBuildsCheckInRoute: ApiBuildsCheckInRoute,
   ApiCliSplatRoute: ApiCliSplatRoute,
+  ApiCliKeyRemovalsRoute: ApiCliKeyRemovalsRoute,
   ApiCliManifestRoute: ApiCliManifestRoute,
   ApiCliPasskeysRoute: ApiCliPasskeysRoute,
   ApiConfigSplatRoute: ApiConfigSplatRoute,

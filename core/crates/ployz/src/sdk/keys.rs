@@ -72,4 +72,44 @@ impl Session {
         })
         .await
     }
+
+    /// Hand `step`, a removal a person signed, to `machine`, which checks the signature
+    /// itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] when the session is closed or `step` isn't a removal.
+    pub async fn remove_key(
+        &self,
+        step: Signed<KeyStep>,
+        machine: MachineId,
+    ) -> Result<KeyTrustAnswer, RpcError> {
+        let body = step
+            .open()
+            .map_err(|refusal| RpcError::invalid_argument(refusal.to_string()))?;
+        if !matches!(body.change, KeyChange::Remove { .. }) {
+            return Err(RpcError::invalid_argument("This step trusts a key."));
+        }
+        let client = self.client()?;
+        self.until_closed(async {
+            let sent = client
+                .call_shared::<op::KeyStep>(
+                    KeyStepRequest { step },
+                    Call::once()
+                        .to(&MachineTarget::from(&machine))
+                        .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+                )
+                .await
+                .map_err(crate::connect::rpc_error);
+            Ok(match sent {
+                Ok(set) => KeyTrustAnswer::Set { machine, set },
+                Err(error) => KeyTrustAnswer::Refused {
+                    machine,
+                    code: error.code,
+                    reason: error.message,
+                },
+            })
+        })
+        .await
+    }
 }

@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { DEVICE_KEY } from "#/modules/devices/device-code";
 import { readDeviceRequest, requestDevice } from "#/modules/devices/device-request.server";
+import { bindUserDevice } from "#/modules/key-removal/key-removal.server";
 import { decodeBody, missingRefusal, personOnly, shellPersonOnly, type CliRoutes } from "#/modules/commands/cli-call.server";
 import { cliRefusalResponse } from "#/server/public-error";
 
@@ -27,6 +28,7 @@ export const deviceRequestCliRoutes = {
       if (requested === null) {
         return cliRefusalResponse({ code: "device_request_conflict", message: "Another Device's request holds this code. No changes made.", details: null });
       }
+      yield* bindUserDevice(caller.userId, requested.code);
       return { code: requested.code, expires_at: requested.expiresAt.toISOString() };
     }),
   "GET device-requests/:id": ({ caller, id }) =>

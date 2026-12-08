@@ -334,6 +334,62 @@ impl KeyStep {
     }
 }
 
+/// Removals of `keys` from every Machine of the Cluster a person's passkey answers in one
+/// bundle: each step body and the bundle, in canonical form.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct PasskeyRemovalDraft {
+    pub steps: Vec<String>,
+    pub bundle: String,
+}
+
+impl KeyStep {
+    /// Removing each of `keys` for good, as the steps of one bundle under `operation` that a
+    /// passkey answers.
+    ///
+    /// # Errors
+    /// Returns a body that has no canonical form.
+    pub fn passkey_removals(
+        cluster: SealingPublicKey,
+        keys: Vec<KeyRef>,
+        operation: crate::OperationId,
+        (issued_at, expires_at): (Timestamp, Timestamp),
+    ) -> Result<PasskeyRemovalDraft, super::canonical::CanonicalError> {
+        use super::proposal::{ProposalApproval, ProposalStep, StepDigest};
+        let signer = SignerKey::Passkey(super::OwnPrompt::Passkey);
+        let steps = (0u32..)
+            .zip(keys)
+            .map(|(index, key)| {
+                super::canonical::to_canonical(&Self {
+                    cluster,
+                    change: KeyChange::Remove { key },
+                    signer,
+                    proposal: Some(ProposalRef { operation, index }),
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let bundle = ProposalApproval {
+            cluster,
+            environment: Namespace::system(),
+            operation,
+            steps: (0u32..)
+                .zip(&steps)
+                .map(|(index, step)| ProposalStep {
+                    index,
+                    kind: StepKind::Key,
+                    digest: StepDigest::of(step),
+                })
+                .collect(),
+            issued_at,
+            expires_at,
+            signer,
+        };
+        Ok(PasskeyRemovalDraft {
+            steps,
+            bundle: super::canonical::to_canonical(&bundle)?,
+        })
+    }
+}
+
 /// What a Machine holds itself when a Key step reaches it.
 #[derive(Clone, Copy, Debug)]
 pub struct KeyFacts<'a> {

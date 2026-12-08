@@ -27,6 +27,7 @@ use crate::connect::Client;
 use crate::ui::{self, Cell, Gaps, Table, Tone};
 use ployz_core::Hint;
 
+mod left;
 pub(crate) mod passkey;
 mod pin;
 
@@ -73,11 +74,22 @@ pub(crate) fn list_command(command: Command) -> Command {
 
 pub(crate) fn remove_command(command: Command) -> Command {
     base(command, "Remove a device or a passkey from every server")
-        .after_help(concat!("Examples:\n", "  ployz device rm mmg42klgyq"))
+        .after_help(concat!(
+            "Examples:\n",
+            "  ployz device rm mmg42klgyq\n",
+            "  ployz device rm --left"
+        ))
         .arg(
-            positional("code", true).help(
+            positional("code", false).required_unless_present("left").help(
                 "The device's or passkey's code from ployz device ls, or the device's full code",
             ),
+        )
+        .arg(
+            Arg::new("left")
+                .long("left")
+                .action(ArgAction::SetTrue)
+                .conflicts_with("code")
+                .help("Remove the passkeys and devices of everyone removed from the Organization, on every server"),
         )
 }
 
@@ -289,6 +301,9 @@ async fn approve_waiting_join(
 
 pub(crate) fn remove(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
+    if leaf.get_flag("left") {
+        return remove_left(leaf, out);
+    }
     let code = typed_code(leaf).or_else(|named| {
         CheckCode::parse(typed(leaf))
             .map(|check| check.code())
@@ -314,6 +329,19 @@ pub(crate) fn remove(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
         .await?;
         settled.warn_approved_passkeys(code);
         settled.finish(out)
+    })
+}
+
+fn remove_left(leaf: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+    let config = config_path(leaf)?;
+    let signing = DeviceSigning::load(&key::path(&config))?.ok_or_else(|| {
+        Error::conflict("Removing their keys needs this computer's approved device.")
+            .hint(request_hint())
+    })?;
+    let store = CredentialStore::beside(&config);
+    runtime()?.block_on(async {
+        let credential = cloud::account::from_env(&store).await?;
+        left::remove(&credential, &signing, out).await
     })
 }
 
@@ -375,11 +403,24 @@ pub(crate) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
                 Cell::from(missing),
             ]);
         }
+        let store = CredentialStore::beside(&config_path(leaf)?);
+        let left = match cloud::account::from_env(&store).await {
+            Ok(credential) => tokio::time::timeout(LEFT_READ, left::under_way(&credential))
+                .await
+                .ok()
+                .flatten(),
+            Err(_) => None,
+        };
         out.fanout("devices", &roster, &reach.named(gaps), || {
             ui::rows(&table);
+            if let Some(left) = &left {
+                left::show(left);
+            }
         })
     })
 }
+
+const LEFT_READ: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn context(leaf: &ArgMatches) -> Option<&str> {
     leaf.get_one::<String>("context").map(String::as_str)

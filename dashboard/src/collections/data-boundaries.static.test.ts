@@ -31,6 +31,7 @@ const ROUTE_DATA_MODULE = /(^|[./])route-data$/;
 const SPINNER = /<Spinner\b|Loader2Icon|animate-spin/;
 /** Spinners mean a write is in flight or a runtime process is running, never a read. */
 const SPINNER_FILES = {
+  "routes/_protected/cloud/$organizationSlug/_org/-components/key-removals-section.tsx": "a former member's key removal waiting on the passkey prompt and the Servers",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/store-automatic-deploys.tsx": "a rule's passkey prompt and its save in flight",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/StoreVolumeCopies.tsx": "a Volume run under way or a requested Refresh now",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/previews/PreviewPage.tsx": "a preview's Deploy in flight",
@@ -154,6 +155,7 @@ const ON_DEMAND_READS = {
   installCodeProgressQueryOptions: "names the Install Code the card minted when it opened, known only once that mint answers",
   agentThreadsOptions: "read when the agent opens, which every Organization page can do; no page owns it",
   trustAsksQueryOptions: "read by the Security page's ask list only for owners and admins, who are a subset of its readers",
+  keyRemovalsQueryOptions: "read by the Members tab only for owners and admins, and asks every Server live for the keys to sign",
   pendingProposalsOptions: "polled by the agent sidebar, which every Organization page mounts; no page owns it",
   inboxNotificationsOptions: "polled by the top-bar Inbox button, which every Organization page mounts; no page owns it",
   proposalOptions: "a card's own proposal, named by the waiting list or this browser's Recent list",
@@ -210,6 +212,7 @@ const COMMAND_FILES = {
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/remove-server-section.tsx": "removing a server is destructive and waits on the runtime",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/sealing-alerts.tsx": "Start fresh forgets the Organization's Sealing Key and waits on the Servers making a new one, then lists what to re-enter",
   "routes/_protected/cloud/$organizationSlug/_org/-components/trust-asks-section.tsx": "trusting a passkey waits on the identity step and then on every Server, which each check the approval before they trust it",
+  "modules/key-removal/use-sign-key-removal.ts": "removing a former member's keys waits on the passkey and then on every Server, which each check the signature",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/stray-namespaces.tsx": "removing a Namespace no Project owns deletes its Volumes' data: it reads what goes before the user confirms, then waits on the Servers",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/store-teardown-section.tsx": "deleting an Environment or Project is destructive: it reads what goes before the user confirms, then shows what the Store still has to take off",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/StoreDeploymentPage.tsx": "retry starts runtime work and opens the new Deployment",

@@ -284,6 +284,51 @@ mod passkey_device {
     }
 
     #[test]
+    fn one_passkey_tap_removes_each_key_on_any_machine_long_after_its_window() {
+        let authenticator = authenticator();
+        let keys = vec![
+            KeyRef::Signing {
+                key: DeviceKey::from_bytes([3; 32]),
+            },
+            KeyRef::Passkey {
+                key: Authenticator::eddsa([5; 32]).passkey().public_key,
+            },
+        ];
+        let draft = KeyStep::passkey_removals(
+            cluster(),
+            keys.clone(),
+            operation(),
+            (at(ISSUED), at(ISSUED + WINDOW)),
+        )
+        .unwrap();
+        let elsewhere = KeyMember {
+            public_key: WireGuardPublicKey([8; 32]),
+            ..here()
+        };
+        let trusted = trusting(&authenticator);
+        for (step, key) in draft.steps.iter().zip(keys) {
+            let step = sent(step, &draft.bundle, &authenticator);
+            let later = KeyFacts {
+                member: elsewhere,
+                ..facts(&trusted, ISSUED + 30 * 24 * 3_600_000)
+            };
+            assert_eq!(
+                verify(&step, &later).unwrap().0,
+                KeyVerified::Remove { key }
+            );
+        }
+        let stranger = sent(
+            draft.steps.first().unwrap(),
+            &draft.bundle,
+            &Authenticator::eddsa([8; 32]),
+        );
+        assert_eq!(
+            verify(&stranger, &facts(&trusted, ISSUED)).unwrap_err(),
+            AuthorityRefusal::UnknownPasskey
+        );
+    }
+
+    #[test]
     fn a_step_naming_another_device_under_the_signed_bundle_is_refused() {
         let authenticator = authenticator();
         let draft = draft();

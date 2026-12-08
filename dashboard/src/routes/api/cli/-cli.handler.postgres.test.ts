@@ -37,6 +37,7 @@ import { resolveCaller } from "#/modules/identity/caller.server";
 import { organizationPairing } from "#/modules/runtime/tables";
 import { volumeRun } from "#/modules/volume-run/tables";
 import { deviceRequest } from "#/modules/devices/tables";
+import { userDevice } from "#/modules/key-removal/tables";
 import { makeSecretEncryption, SecretEncryption } from "#/utils/encrypted-secret.server";
 import { cliReply } from "#/routes/api/cli/-cli.handler";
 import { handleOrganizationCliRequest } from "#/routes/api/cli/-handlers";
@@ -2841,6 +2842,7 @@ it.live(
         const requested = yield* cli("POST", "device-requests", alice, { key: deviceKey });
         assert.strictEqual(requested.status, 200, requested.text);
         assert.strictEqual(requested.json.code, "mmg42klgyq");
+        assert.deepStrictEqual(yield* drizzle.select({ code: userDevice.code }).from(userDevice), [{ code: "mmg42klgyq" }]);
         const first = Date.parse(requested.json.expires_at ?? assert.fail("no expiry"));
         assert.closeTo(first - Date.now(), 24 * 60 * 60 * 1000, 60_000);
 
