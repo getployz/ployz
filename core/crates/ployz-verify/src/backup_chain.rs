@@ -1,21 +1,9 @@
-//! One Volume's backups in the Organization's bucket over time: its Server's ticks on the
-//! fixed schedule, uploads that put their objects then write a manifest and stall while time
-//! passes, writes to the Volume, and two Servers pruning the Volume's prefix, as around a
-//! move, one with its clock an hour ahead, each listing, deleting one object at a time and
-//! crashing mid-prune.
-//!
-//! The model runs the schedule in small units: an hour is 1, a day 3, a week 6 and a month
-//! 12, and a backup of each tier is kept 2, 3, 10 and 26 after its snapshot, tight enough
-//! that an hourly late in its day finds its daily ending first. The decisions are the
-//! production `ployz_decide::backup` functions with that schedule, so a rule that holds for
-//! any schedule holds for the fixed one.
-
 use std::fmt::Write as _;
 use std::time::{Duration, SystemTime};
 
 use ployz_decide::backup::{
-    Delete, Listed, Newest, Plan, Schedule, Tier, due, plan, plan_past_ending_base, prune,
-    worth_finishing,
+    Listed, Newest, Pending, Plan, Pruned, Schedule, Tier, due, plan, prune,
+    prune_ignoring_dependents, publishes, swept, swept_by_listing,
 };
 use stateright::{Model, Property};
 
@@ -30,99 +18,112 @@ const SCHEDULE: Schedule = Schedule {
     daily_kept: Duration::from_secs(3),
     weekly_kept: Duration::from_secs(10),
     monthly_kept: Duration::from_secs(26),
+    abandon_after: Duration::from_secs(4),
 };
 
 fn at(unit: u8) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(u64::from(unit))
 }
 
-fn unit(time: SystemTime) -> u8 {
-    let secs = time
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .expect("model time after the epoch")
-        .as_secs();
-    u8::try_from(secs).unwrap_or(u8::MAX)
-}
-
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-struct Backup {
+struct Upload {
     tier: Tier,
     snapped: u8,
     version: u8,
     base: Option<usize>,
     objects: bool,
-    manifest: bool,
+}
+
+#[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
+struct Catalog {
+    next: usize,
+    listed: Vec<usize>,
+    pending: Vec<usize>,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+enum Uploader {
+    Idle,
+    Reserved(usize),
+    Put(usize),
+    Publishing(usize, Catalog),
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+enum Phase {
+    Idle,
+    Read(Catalog),
+    Deleting { read: Catalog, swept: bool },
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct Pruner {
-    /// How far its clock runs ahead of the uploader's.
-    ahead: u8,
-    deletes: Vec<Delete<usize>>,
+    clock_ahead: u8,
+    phase: Phase,
+    deletes: Vec<usize>,
     runs: u8,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Event {
     Diff,
-    FullForEndingBase,
     QuietSkip,
     Monthly,
-    Abandoned,
+    Refused,
+    PublishRefused,
     Pruned,
-    CutShort,
-    OrphansTaken,
+    KeptForDependent,
+    Abandoned,
+    Swept,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct State {
     now: u8,
     version: u8,
-    backups: Vec<Backup>,
-    in_flight: Option<usize>,
+    catalog: Catalog,
+    uploads: Vec<Upload>,
+    uploader: Uploader,
     stalls: u8,
     pruners: Vec<Pruner>,
     crashes: u8,
+    skipped_at: Option<u8>,
+    ever_listed: bool,
     event: Option<Event>,
 }
 
 impl State {
-    fn chain(&self, backup: usize) -> Vec<usize> {
-        let mut chain = Vec::new();
-        let mut next = Some(backup);
-        while let Some(index) = next {
-            chain.push(index);
-            next = self.backups.get(index).and_then(|backup| backup.base);
-        }
-        chain
-    }
-
-    fn listed(&self) -> Vec<Listed<usize>> {
-        self.backups
+    fn listed(&self, catalog: &Catalog) -> Vec<Listed<usize>> {
+        catalog
+            .listed
             .iter()
-            .enumerate()
-            .filter(|(_, backup)| backup.manifest)
-            .map(|(index, backup)| Listed {
-                backup: index,
-                tier: backup.tier,
-                snapped: at(backup.snapped),
-                base: backup.base,
+            .filter_map(|&backup| {
+                self.uploads.get(backup).map(|upload| Listed {
+                    backup,
+                    tier: upload.tier,
+                    snapped: at(upload.snapped),
+                    base: upload.base,
+                })
             })
             .collect()
     }
 
-    fn orphans(&self) -> Vec<(usize, Tier, SystemTime)> {
-        self.backups
+    fn pending(&self, catalog: &Catalog) -> Vec<Pending<usize>> {
+        catalog
+            .pending
             .iter()
-            .enumerate()
-            .filter(|(_, backup)| backup.objects && !backup.manifest)
-            .map(|(index, backup)| (index, backup.tier, at(backup.snapped)))
+            .filter_map(|&upload| {
+                self.uploads.get(upload).map(|held| Pending {
+                    upload,
+                    started: at(held.snapped),
+                })
+            })
             .collect()
     }
 
-    fn newest(&self) -> Newest {
+    fn newest(&self, catalog: &Catalog) -> Newest {
         let mut newest = Newest::default();
-        for listed in self.listed() {
+        for listed in self.listed(catalog) {
             let slot = match listed.tier {
                 Tier::Hourly => &mut newest.hourly,
                 Tier::Daily => &mut newest.daily,
@@ -133,25 +134,40 @@ impl State {
         }
         newest
     }
+
+    fn chain(&self, backup: usize) -> Vec<usize> {
+        let mut chain = Vec::new();
+        let mut next = Some(backup);
+        while let Some(index) = next {
+            chain.push(index);
+            next = self.uploads.get(index).and_then(|upload| upload.base);
+        }
+        chain
+    }
+
+    fn delete_objects(&mut self, uploads: &[usize]) {
+        for &upload in uploads {
+            if let Some(upload) = self.uploads.get_mut(upload) {
+                upload.objects = false;
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Mutation {
-    /// A diff goes against its base however soon the base ends.
-    NoOutlive,
-    /// A prune takes a backup the moment its tier's time is up, with no hour's grace.
-    NoGrace,
-    /// A prune deletes a backup's objects before its manifest.
-    ObjectsFirst,
-    /// A weekly is skipped when nothing was written since the newest full.
+    PublishUnfenced,
+    SweepByListing,
+    BlindCatalogWrite,
+    DeletesBeforeCatalog,
+    IgnoreDependents,
     SkipQuietWeekly,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Scenario {
-    /// Writes, uploads that stall while time passes, and two pruners that may crash.
     Busy,
-    /// Nobody writes, every upload finishes within its tick, and one pruner.
+    Move,
     Quiet,
 }
 
@@ -159,11 +175,16 @@ enum Scenario {
 enum Action {
     Tick,
     Write,
+    Reserve,
     Put,
-    Manifest,
-    List(usize),
+    ReadToPublish,
+    Publish,
+    CrashUploader,
+    Read(usize),
+    Commit(usize),
+    Sweep(usize),
     Step(usize),
-    Crash(usize),
+    CrashPruner(usize),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -179,6 +200,12 @@ const BUSY: BackupChain = BackupChain {
     until: 9,
 };
 
+const MOVE: BackupChain = BackupChain {
+    scenario: Scenario::Move,
+    variant: Variant::Shipped,
+    until: 7,
+};
+
 const QUIET: BackupChain = BackupChain {
     scenario: Scenario::Quiet,
     variant: Variant::Shipped,
@@ -191,93 +218,171 @@ impl BackupChain {
     }
 
     const fn busy(self) -> bool {
-        matches!(self.scenario, Scenario::Busy)
+        matches!(self.scenario, Scenario::Busy | Scenario::Move)
     }
 
-    fn start(self, state: &mut State) {
-        let Some(tier) = due(&SCHEDULE, &state.newest(), at(state.now)) else {
-            return;
+    const fn writes(self) -> u8 {
+        match self.scenario {
+            Scenario::Busy => 2,
+            Scenario::Move => 1,
+            Scenario::Quiet => 0,
+        }
+    }
+
+    fn lands(self, state: &State, read: &Catalog) -> bool {
+        self.has(Mutation::BlindCatalogWrite) || state.catalog == *read
+    }
+
+    fn write(self, state: &mut State, catalog: Catalog) {
+        state.catalog = catalog;
+    }
+
+    fn reserve(self, state: &mut State, read: &Catalog) -> Uploader {
+        let Some(tier) = due(&SCHEDULE, &state.newest(read), at(state.now)) else {
+            return Uploader::Idle;
         };
-        let listed = state.listed();
+        let listed = state.listed(read);
         let written_since = |base: &usize| {
             state
-                .backups
+                .uploads
                 .get(*base)
                 .is_some_and(|base| state.version > base.version)
         };
-        let decided = if self.has(Mutation::NoOutlive) {
-            plan_past_ending_base(&SCHEDULE, tier, &listed, written_since, at(state.now))
-        } else {
-            plan(&SCHEDULE, tier, &listed, written_since, at(state.now))
-        };
+        let decided = plan(tier, &listed, written_since);
         let skipped = self.has(Mutation::SkipQuietWeekly)
             && decided == Plan::Full
             && tier.full()
             && listed.iter().any(|listed| {
                 listed.tier.full()
                     && state
-                        .backups
+                        .uploads
                         .get(listed.backup)
-                        .is_some_and(|backup| backup.version == state.version)
+                        .is_some_and(|upload| upload.version == state.version)
             });
-        let decided = if skipped { Plan::Skip } else { decided };
-        let base = match decided {
+        let base = match if skipped { Plan::Skip } else { decided } {
             Plan::Skip => {
                 state.event = Some(Event::QuietSkip);
-                return;
+                state.skipped_at = Some(state.now);
+                return Uploader::Idle;
             }
             Plan::Diff { base } => {
                 state.event = Some(Event::Diff);
                 Some(base)
             }
             Plan::Full => {
-                if tier
-                    .base()
-                    .is_some_and(|least| listed.iter().any(|candidate| candidate.tier >= least))
-                {
-                    state.event = Some(Event::FullForEndingBase);
-                }
                 if tier == Tier::Monthly {
                     state.event = Some(Event::Monthly);
                 }
                 None
             }
         };
-        state.backups.push(Backup {
+        if !self.lands(state, read) {
+            state.event = Some(Event::Refused);
+            return Uploader::Idle;
+        }
+        let upload = read.next;
+        let mut catalog = read.clone();
+        catalog.next += 1;
+        catalog.pending.push(upload);
+        self.write(state, catalog);
+        state.uploads.truncate(upload);
+        state.uploads.push(Upload {
             tier,
             snapped: state.now,
             version: state.version,
             base,
             objects: false,
-            manifest: false,
         });
-        state.in_flight = Some(state.backups.len() - 1);
+        Uploader::Reserved(upload)
     }
 
-    fn prune(self, state: &State, clock: u8) -> Vec<Delete<usize>> {
-        let schedule = if self.has(Mutation::NoGrace) {
-            Schedule {
-                hour: Duration::ZERO,
-                ..SCHEDULE
-            }
+    fn publish(self, state: &mut State, upload: usize, read: &Catalog) -> Uploader {
+        if !self.lands(state, read) {
+            state.event = Some(Event::Refused);
+            return Uploader::Put(upload);
+        }
+        let base = state.uploads.get(upload).and_then(|upload| upload.base);
+        if !self.has(Mutation::PublishUnfenced)
+            && !publishes(&state.listed(read), &state.pending(read), upload, base)
+        {
+            state.event = Some(Event::PublishRefused);
+            return Uploader::Idle;
+        }
+        let mut catalog = read.clone();
+        catalog.pending.retain(|held| *held != upload);
+        catalog.listed.push(upload);
+        self.write(state, catalog);
+        state.ever_listed = true;
+        Uploader::Idle
+    }
+
+    fn commit(self, state: &mut State, index: usize, read: &Catalog) -> Option<Phase> {
+        let clock = state.now + state.pruners.get(index)?.clock_ahead;
+        let listed = state.listed(read);
+        let pending = state.pending(read);
+        let pruned: Pruned<usize> = if self.has(Mutation::IgnoreDependents) {
+            prune_ignoring_dependents(&SCHEDULE, &listed, &pending, at(clock))
         } else {
-            SCHEDULE
+            prune(&SCHEDULE, &listed, &pending, at(clock))
         };
-        let deletes = prune(&schedule, &state.listed(), &state.orphans(), at(clock));
-        if !self.has(Mutation::ObjectsFirst) {
-            return deletes;
+        if pruned.is_empty() {
+            return Some(Phase::Deleting {
+                read: read.clone(),
+                swept: false,
+            });
         }
-        let mut reordered = Vec::new();
-        let mut rest = deletes.into_iter().peekable();
-        while let Some(delete) = rest.next() {
-            if let Delete::Manifest(backup) = delete
-                && rest.next_if_eq(&Delete::Objects(backup)).is_some()
-            {
-                reordered.push(Delete::Objects(backup));
-            }
-            reordered.push(delete);
+        let gone: Vec<usize> = pruned
+            .removed
+            .iter()
+            .chain(&pruned.abandoned)
+            .copied()
+            .collect();
+        if self.has(Mutation::DeletesBeforeCatalog) {
+            state.delete_objects(&gone);
         }
-        reordered
+        if !self.lands(state, read) {
+            state.event = Some(Event::Refused);
+            return Some(Phase::Idle);
+        }
+        let over = listed
+            .iter()
+            .filter(|backup| backup.snapped + SCHEDULE.kept(backup.tier) <= at(clock))
+            .count();
+        state.event = Some(if over > pruned.removed.len() {
+            Event::KeptForDependent
+        } else if pruned.removed.is_empty() {
+            Event::Abandoned
+        } else {
+            Event::Pruned
+        });
+        let mut catalog = read.clone();
+        catalog.listed.retain(|backup| !gone.contains(backup));
+        catalog.pending.retain(|upload| !gone.contains(upload));
+        self.write(state, catalog.clone());
+        state.pruners.get_mut(index)?.deletes = gone;
+        Some(Phase::Deleting {
+            read: catalog,
+            swept: false,
+        })
+    }
+
+    fn sweep(self, state: &State, read: &Catalog) -> Vec<usize> {
+        let listed = state.listed(read);
+        let pending = state.pending(read);
+        state
+            .uploads
+            .iter()
+            .enumerate()
+            .filter(|(_, upload)| upload.objects)
+            .map(|(upload, _)| upload)
+            .filter(|&upload| {
+                if self.has(Mutation::SweepByListing) {
+                    swept_by_listing(upload, &listed, &pending)
+                } else {
+                    swept(upload, read.next, &listed, &pending)
+                }
+            })
+            .collect()
     }
 }
 
@@ -286,68 +391,75 @@ impl Model for BackupChain {
     type Action = Action;
 
     fn init_states(&self) -> Vec<State> {
-        let pruners = if self.busy() {
-            vec![
-                Pruner {
-                    ahead: 0,
-                    deletes: Vec::new(),
-                    runs: 1,
-                },
-                Pruner {
-                    ahead: 1,
-                    deletes: Vec::new(),
-                    runs: 1,
-                },
-            ]
-        } else {
-            vec![Pruner {
-                ahead: 1,
-                deletes: Vec::new(),
-                runs: 3,
-            }]
+        let pruner = |clock_ahead, runs| Pruner {
+            clock_ahead,
+            phase: Phase::Idle,
+            deletes: Vec::new(),
+            runs,
         };
-        let mut state = State {
+        vec![State {
             now: 0,
             version: 0,
-            backups: Vec::new(),
-            in_flight: None,
-            stalls: if self.busy() { 2 } else { 0 },
-            pruners,
+            catalog: Catalog::default(),
+            uploads: Vec::new(),
+            uploader: Uploader::Idle,
+            stalls: 2,
+            pruners: match self.scenario {
+                Scenario::Busy => vec![pruner(1, 2)],
+                Scenario::Move => vec![pruner(0, 1), pruner(1, 1)],
+                Scenario::Quiet => vec![pruner(1, 3)],
+            },
             crashes: u8::from(self.busy()),
+            skipped_at: None,
+            ever_listed: false,
             event: None,
-        };
-        self.start(&mut state);
-        vec![state]
+        }]
     }
 
     fn actions(&self, state: &State, actions: &mut Vec<Action>) {
-        if state.now < self.until && (state.in_flight.is_none() || state.stalls > 0) {
+        let idle = state.uploader == Uploader::Idle;
+        let due_now = state.skipped_at != Some(state.now)
+            && due(&SCHEDULE, &state.newest(&state.catalog), at(state.now)).is_some();
+        let waits = if idle { !due_now } else { state.stalls > 0 };
+        if state.now < self.until && waits {
             actions.push(Action::Tick);
         }
-        if self.busy() && state.version < 2 {
+        if state.version < self.writes() {
             actions.push(Action::Write);
         }
-        if let Some(index) = state.in_flight {
-            if state
-                .backups
-                .get(index)
-                .is_some_and(|backup| backup.objects)
-            {
-                actions.push(Action::Manifest);
-            } else {
-                actions.push(Action::Put);
+        match state.uploader {
+            Uploader::Idle => {
+                if due_now {
+                    actions.push(Action::Reserve);
+                }
             }
+            Uploader::Reserved(_) => actions.push(Action::Put),
+            Uploader::Put(_) => actions.push(Action::ReadToPublish),
+            Uploader::Publishing(..) => actions.push(Action::Publish),
+        }
+        if !idle && state.crashes > 0 {
+            actions.push(Action::CrashUploader);
         }
         for (index, pruner) in state.pruners.iter().enumerate() {
-            if pruner.deletes.is_empty() {
-                if pruner.runs > 0 {
-                    actions.push(Action::List(index));
+            match &pruner.phase {
+                Phase::Idle => {
+                    if pruner.runs > 0 {
+                        actions.push(Action::Read(index));
+                    }
                 }
-            } else {
-                actions.push(Action::Step(index));
-                if state.crashes > 0 {
-                    actions.push(Action::Crash(index));
+                Phase::Read(_) => actions.push(Action::Commit(index)),
+                Phase::Deleting { swept, .. } => {
+                    if pruner.deletes.is_empty() {
+                        if !swept {
+                            actions.push(Action::Sweep(index));
+                        }
+                    } else {
+                        actions.push(Action::Step(index));
+                    }
                 }
+            }
+            if pruner.phase != Phase::Idle && state.crashes > 0 {
+                actions.push(Action::CrashPruner(index));
             }
         }
     }
@@ -357,60 +469,81 @@ impl Model for BackupChain {
         state.event = None;
         match action {
             Action::Tick => {
-                if state.in_flight.is_some() {
+                if state.uploader != Uploader::Idle {
                     state.stalls -= 1;
                 }
                 state.now += 1;
-                if state.in_flight.is_none() {
-                    self.start(&mut state);
-                }
             }
             Action::Write => state.version += 1,
+            Action::Reserve => {
+                let read = state.catalog.clone();
+                state.uploader = self.reserve(&mut state, &read);
+            }
             Action::Put => {
-                let index = state.in_flight?;
-                state.backups.get_mut(index)?.objects = true;
+                let Uploader::Reserved(upload) = state.uploader else {
+                    return None;
+                };
+                state.uploads.get_mut(upload)?.objects = true;
+                state.uploader = Uploader::Put(upload);
             }
-            Action::Manifest => {
-                let index = state.in_flight.take()?;
-                let now = state.now;
-                let backup = state.backups.get_mut(index)?;
-                if worth_finishing(&SCHEDULE, backup.tier, at(backup.snapped), at(now)) {
-                    backup.manifest = true;
-                } else {
-                    state.event = Some(Event::Abandoned);
-                }
+            Action::ReadToPublish => {
+                let Uploader::Put(upload) = state.uploader else {
+                    return None;
+                };
+                state.uploader = Uploader::Publishing(upload, state.catalog.clone());
             }
-            Action::List(index) => {
-                let clock = state.now + state.pruners.get(index)?.ahead;
-                let deletes = self.prune(&state, clock);
-                if deletes.iter().any(|delete| {
-                    matches!(delete, Delete::Objects(backup)
-                        if !deletes.contains(&Delete::Manifest(*backup)))
-                }) {
-                    state.event = Some(Event::OrphansTaken);
-                }
+            Action::Publish => {
+                let Uploader::Publishing(upload, read) = state.uploader.clone() else {
+                    return None;
+                };
+                state.uploader = self.publish(&mut state, upload, &read);
+            }
+            Action::CrashUploader => {
+                state.uploader = Uploader::Idle;
+                state.crashes -= 1;
+            }
+            Action::Read(index) => {
+                let read = state.catalog.clone();
                 let pruner = state.pruners.get_mut(index)?;
                 pruner.runs -= 1;
+                pruner.phase = Phase::Read(read);
+            }
+            Action::Commit(index) => {
+                let Phase::Read(read) = state.pruners.get(index)?.phase.clone() else {
+                    return None;
+                };
+                let phase = self.commit(&mut state, index, &read)?;
+                state.pruners.get_mut(index)?.phase = phase;
+            }
+            Action::Sweep(index) => {
+                let Phase::Deleting { read, .. } = state.pruners.get(index)?.phase.clone() else {
+                    return None;
+                };
+                let deletes = self.sweep(&state, &read);
+                if !deletes.is_empty() {
+                    state.event = Some(Event::Swept);
+                }
+                let pruner = state.pruners.get_mut(index)?;
+                pruner.phase = if deletes.is_empty() {
+                    Phase::Idle
+                } else {
+                    Phase::Deleting { read, swept: true }
+                };
                 pruner.deletes = deletes;
             }
             Action::Step(index) => {
-                let delete = state.pruners.get_mut(index)?.deletes.remove(0);
-                match delete {
-                    Delete::Manifest(backup) => {
-                        let backup = state.backups.get_mut(backup)?;
-                        if backup.manifest {
-                            state.event = Some(Event::Pruned);
-                        }
-                        backup.manifest = false;
-                    }
-                    Delete::Objects(backup) => state.backups.get_mut(backup)?.objects = false,
-                }
-            }
-            Action::Crash(index) => {
                 let pruner = state.pruners.get_mut(index)?;
-                if matches!(pruner.deletes.first(), Some(Delete::Objects(_))) {
-                    state.event = Some(Event::CutShort);
+                let upload = pruner.deletes.remove(0);
+                if pruner.deletes.is_empty()
+                    && matches!(pruner.phase, Phase::Deleting { swept: true, .. })
+                {
+                    pruner.phase = Phase::Idle;
                 }
+                state.delete_objects(&[upload]);
+            }
+            Action::CrashPruner(index) => {
+                let pruner = state.pruners.get_mut(index)?;
+                pruner.phase = Phase::Idle;
                 pruner.deletes.clear();
                 state.crashes -= 1;
             }
@@ -423,8 +556,8 @@ impl Model for BackupChain {
             listed_whole(state)
         })];
         if !self.busy() {
-            properties.push(Property::always(QUIET_HAS_A_WEEK, |_, state: &State| {
-                quiet_has_a_week(state)
+            properties.push(Property::always(RESTORABLE, |_, state: &State| {
+                !state.ever_listed || !state.catalog.listed.is_empty()
             }));
         }
         properties.extend(crate::harness::sometimes(COVERAGE, self));
@@ -433,33 +566,24 @@ impl Model for BackupChain {
 }
 
 fn listed_whole(state: &State) -> bool {
-    state.backups.iter().enumerate().all(|(index, backup)| {
-        !backup.manifest
-            || state.chain(index).into_iter().all(|link| {
-                state
-                    .backups
-                    .get(link)
-                    .is_some_and(|link| link.manifest && link.objects)
-            })
+    state.catalog.listed.iter().all(|&backup| {
+        state.chain(backup).into_iter().all(|link| {
+            state.catalog.listed.contains(&link)
+                && state.uploads.get(link).is_some_and(|upload| upload.objects)
+        })
     })
 }
 
-fn quiet_has_a_week(state: &State) -> bool {
-    let week = unit(at(0) + SCHEDULE.week);
-    state.now < week
-        || state
-            .listed()
-            .iter()
-            .any(|listed| state.now - unit(listed.snapped) <= week)
-}
-
 const LISTED_WHOLE: &str =
-    "every listed backup's manifest names only objects in the bucket, its chain's included";
-const QUIET_HAS_A_WEEK: &str =
-    "a Volume nobody writes always has a listed chain younger than a week";
+    "every backup the catalog lists has its objects in the bucket, its chain's included";
+const RESTORABLE: &str = "a Volume nobody writes, whose uploads finish within the weekly slack, always has a restorable chain";
 
 fn busy(model: &BackupChain) -> bool {
-    model.variant.is_shipped() && model.busy()
+    model.variant.is_shipped() && model.scenario == Scenario::Busy
+}
+
+fn moving(model: &BackupChain) -> bool {
+    model.variant.is_shipped() && model.scenario == Scenario::Move
 }
 
 fn quiet(model: &BackupChain) -> bool {
@@ -474,34 +598,50 @@ const COVERAGE: &[Coverage<BackupChain>] = &[
         reached: |_, state| state.event == Some(Event::Diff),
     },
     Coverage {
-        name: "an upload whose base ends first goes up as a full",
+        name: "a catalog write refused because another landed first",
         on: busy,
         omit: None,
-        reached: |_, state| state.event == Some(Event::FullForEndingBase),
+        reached: |_, state| state.event == Some(Event::Refused),
     },
     Coverage {
-        name: "an upload past its tier's time is abandoned before its manifest",
+        name: "a stalled upload's publish refused after a prune abandoned it",
         on: busy,
         omit: None,
-        reached: |_, state| state.event == Some(Event::Abandoned),
+        reached: |_, state| state.event == Some(Event::PublishRefused),
     },
     Coverage {
-        name: "a prune deletes a listed backup past its time",
+        name: "a prune removes a backup past its time",
         on: busy,
         omit: None,
         reached: |_, state| state.event == Some(Event::Pruned),
     },
     Coverage {
-        name: "a crash cuts a prune short between a manifest and its objects",
+        name: "a backup past its time is kept while a kept diff depends on it",
         on: busy,
         omit: None,
-        reached: |_, state| state.event == Some(Event::CutShort),
+        reached: |_, state| state.event == Some(Event::KeptForDependent),
     },
     Coverage {
-        name: "a prune takes objects no manifest names",
+        name: "a prune abandons an upload pending too long",
         on: busy,
         omit: None,
-        reached: |_, state| state.event == Some(Event::OrphansTaken),
+        reached: |_, state| state.event == Some(Event::Abandoned),
+    },
+    Coverage {
+        name: "a sweep deletes objects the catalog no longer names",
+        on: busy,
+        omit: None,
+        reached: |_, state| state.event == Some(Event::Swept),
+    },
+    Coverage {
+        name: "two Servers prune at once and one's catalog write is refused",
+        on: moving,
+        omit: None,
+        reached: |_, state| {
+            state.event == Some(Event::Refused)
+                && state.pruners.iter().all(|pruner| pruner.runs == 0)
+                && state.uploader == Uploader::Idle
+        },
     },
     Coverage {
         name: "a diff with nothing written since its base is skipped",
@@ -516,7 +656,7 @@ const COVERAGE: &[Coverage<BackupChain>] = &[
         reached: |_, state| state.event == Some(Event::Monthly),
     },
     Coverage {
-        name: "a prune deletes a backup a Volume nobody writes outgrew",
+        name: "a prune removes a backup a Volume nobody writes outgrew",
         on: quiet,
         omit: None,
         reached: |_, state| state.event == Some(Event::Pruned),
@@ -531,19 +671,23 @@ fn story(path: &[(State, Option<Action>)]) -> String {
         led_by = *action;
         let _ = writeln!(
             story,
-            "{n:2}. {what} now={} version={} event={:?}",
-            state.now, state.version, state.event
+            "{n:2}. {what} now={} version={} event={:?} catalog={:?} uploader={:?}",
+            state.now, state.version, state.event, state.catalog, state.uploader
         );
-        for (index, backup) in state.backups.iter().enumerate() {
+        for (index, upload) in state.uploads.iter().enumerate() {
             let _ = writeln!(
                 story,
-                "    #{index} {:?} snapped {} base {:?} objects {} manifest {}",
-                backup.tier, backup.snapped, backup.base, backup.objects, backup.manifest
+                "    #{index} {:?} snapped {} base {:?} objects {}",
+                upload.tier, upload.snapped, upload.base, upload.objects
             );
         }
         for (index, pruner) in state.pruners.iter().enumerate() {
-            if !pruner.deletes.is_empty() {
-                let _ = writeln!(story, "    pruner {index} next {:?}", pruner.deletes);
+            if pruner.phase != Phase::Idle {
+                let _ = writeln!(
+                    story,
+                    "    pruner {index} {:?} deletes {:?}",
+                    pruner.phase, pruner.deletes
+                );
             }
         }
     }
@@ -570,36 +714,53 @@ mod tests {
     }
 
     #[test]
-    fn nothing_a_listed_backup_depends_on_is_pruned() {
+    fn nothing_a_listed_backup_depends_on_is_deleted() {
         let checker = check(BUSY);
         println!("{} states", checker.unique_state_count());
         checker.assert_properties();
     }
 
     #[test]
-    fn a_volume_nobody_writes_keeps_a_chain_younger_than_a_week() {
+    fn two_servers_pruning_one_volume_delete_nothing_listed() {
+        let checker = check(MOVE);
+        println!("{} states", checker.unique_state_count());
+        checker.assert_properties();
+    }
+
+    #[test]
+    fn a_volume_nobody_writes_keeps_a_restorable_chain() {
         let checker = check(QUIET);
         println!("{} states", checker.unique_state_count());
         checker.assert_properties();
     }
 
     #[test]
-    fn a_diff_goes_only_against_a_base_that_outlives_it() {
-        breaks(changed(BUSY, Mutation::NoOutlive), LISTED_WHOLE);
+    fn a_publish_lands_only_while_its_upload_is_pending() {
+        breaks(changed(BUSY, Mutation::PublishUnfenced), LISTED_WHOLE);
     }
 
     #[test]
-    fn a_prune_waits_an_hour_past_a_backups_time() {
-        breaks(changed(BUSY, Mutation::NoGrace), LISTED_WHOLE);
+    fn a_sweep_spares_uploads_reserved_after_its_read() {
+        breaks(changed(BUSY, Mutation::SweepByListing), LISTED_WHOLE);
     }
 
     #[test]
-    fn a_prune_deletes_a_manifest_before_its_objects() {
-        breaks(changed(BUSY, Mutation::ObjectsFirst), LISTED_WHOLE);
+    fn every_catalog_write_is_conditional() {
+        breaks(changed(BUSY, Mutation::BlindCatalogWrite), LISTED_WHOLE);
+    }
+
+    #[test]
+    fn objects_go_only_after_the_catalog_lets_them_go() {
+        breaks(changed(BUSY, Mutation::DeletesBeforeCatalog), LISTED_WHOLE);
+    }
+
+    #[test]
+    fn a_base_stays_while_a_listed_diff_depends_on_it() {
+        breaks(changed(BUSY, Mutation::IgnoreDependents), LISTED_WHOLE);
     }
 
     #[test]
     fn a_weekly_full_is_never_skipped() {
-        breaks(changed(QUIET, Mutation::SkipQuietWeekly), QUIET_HAS_A_WEEK);
+        breaks(changed(QUIET, Mutation::SkipQuietWeekly), RESTORABLE);
     }
 }
