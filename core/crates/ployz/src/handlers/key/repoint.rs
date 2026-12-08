@@ -30,8 +30,6 @@ impl Replaced {
     }
 }
 
-/// `replaced`, then each Volume its data came from as `listed` records the restores and
-/// moves that made it, each also under the origin it had before it was born.
 pub(in crate::handlers) fn lineage(
     listed: &[VolumeListing],
     replaced: GrantVolume,
@@ -53,16 +51,20 @@ pub(in crate::handlers) fn lineage(
                 name: source.clone(),
             })
         });
-        let unborn = GrantVolume {
-            origin: VolumeOrigin::legacy(&volume.name),
-            name: volume.name.clone(),
-        };
+        let before_birth = before_birth(&volume);
         lineage.push(volume);
-        if !lineage.contains(&unborn) {
-            lineage.push(unborn);
+        if !lineage.contains(&before_birth) {
+            lineage.push(before_birth);
         }
     }
     lineage
+}
+
+fn before_birth(volume: &GrantVolume) -> GrantVolume {
+    GrantVolume {
+        origin: VolumeOrigin::legacy(&volume.name),
+        name: volume.name.clone(),
+    }
 }
 
 #[derive(Debug, PartialEq)]
