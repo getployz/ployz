@@ -5,11 +5,11 @@
 use ployz_core::OperationId;
 use ployz_core::authority::{
     AutoDeployRule, CommitApproval, ConfirmationStep, ConfirmationTerms, CopyStep, CopyTerms,
-    EndSession, GrantDigest, JoinApproval, KeyMember, KeyStep, MirrorStopStep, MirrorStopTerms,
-    OwnSession, Passkey, PasskeyPublicKey, PreviewBasis, PrivateAccessApproval, PrivateAccessTerms,
-    Recover, RecoveryDeclaration, RemovalApproval, RemovalTerms, RetireStep, RetireTerms,
-    RuleBasis, RuleTerms, SessionGrant, SessionTerms, Signed, SignerKey, Timestamp, TrashApproval,
-    TrashTerms, version_draft, version_draft::VersionsAsked,
+    EndSession, GrantDigest, JoinApproval, KeyMember, KeyRef, KeyStep, MirrorStopStep,
+    MirrorStopTerms, OwnSession, Passkey, PasskeyPublicKey, PreviewBasis, PrivateAccessApproval,
+    PrivateAccessTerms, Recover, RecoveryDeclaration, RemovalApproval, RemovalTerms, RetireStep,
+    RetireTerms, RuleBasis, RuleTerms, SessionGrant, SessionTerms, Signed, SignerKey, Timestamp,
+    TrashApproval, TrashTerms, version_draft, version_draft::VersionsAsked,
 };
 use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
@@ -408,6 +408,35 @@ pub fn passkey_passkey_step(input: &str) -> Result<String, JsError> {
         input.cluster,
         input.passkey,
         input.members,
+        input.operation,
+        (input.issued_at, input.expires_at),
+    )
+    .map_err(|error| JsError::new(&error.to_string()))?;
+    serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemovalsInput {
+    cluster: SealingPublicKey,
+    keys: Vec<KeyRef>,
+    operation: OperationId,
+    issued_at: Timestamp,
+    expires_at: Timestamp,
+}
+
+/// Removing each of `keys` from every Server for good, as the steps of one bundle a passkey
+/// answers, as [`KeyStep::passkey_removals`] builds it: each step body and the bundle.
+///
+/// # Errors
+/// Rejects malformed input.
+#[wasm_bindgen]
+pub fn passkey_removal_steps(input: &str) -> Result<String, JsError> {
+    let input: RemovalsInput =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    let draft = KeyStep::passkey_removals(
+        input.cluster,
+        input.keys,
         input.operation,
         (input.issued_at, input.expires_at),
     )

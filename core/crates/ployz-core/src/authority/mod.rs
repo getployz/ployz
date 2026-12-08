@@ -55,7 +55,7 @@ pub use deploy::{ApprovedChange, PayloadDigest};
 pub use join::{JoinApproval, Member, PasskeyJoinDraft};
 pub use key::{
     GRANT_MOVED, KeyChange, KeyFacts, KeyMember, KeyRef, KeyStep, KeyVerified, NewKey,
-    PasskeyDeviceDraft, Prior,
+    PasskeyDeviceDraft, PasskeyRemovalDraft, Prior,
 };
 pub use keys::{
     Approver, KeySignature, OwnPrompt, OwnSession, Purpose, Signed, Signer, SignerKey,

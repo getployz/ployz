@@ -5,6 +5,7 @@ import { oauthConsent } from "#/modules/identity/oauth-tables";
 import { organizationToken, session, user } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
 import { sendInngestEvent } from "#/modules/inngest/client";
+import { recordKeyRemoval } from "#/modules/key-removal/key-removal.server";
 import { serverAccessRetireRequested } from "#/modules/machines/machines.events";
 import { assignableRoles, can, type MemberRole, refusalFor as roleRefusal } from "#/modules/organization/permissions";
 import { afterDatabaseCommit, Database } from "#/server/database.server";
@@ -49,7 +50,7 @@ const refusalFor = (members: ReadonlyArray<{ userId: string; role: MemberRole }>
 /**
  * The one place a membership ends. The user's Organization Tokens and agent connections there go with it, their
  * sessions acting there move to their next Organization or none, and their devices' holders on its Servers are retired
- * once it commits. It refuses to remove the last owner. Locks the Organization's member rows, so a concurrent removal
+ * once it commits. Their passkeys and Devices stay trusted on its Servers until an owner or admin signs their removal. It refuses to remove the last owner. Locks the Organization's member rows, so a concurrent removal
  * or role change waits.
  */
 export const removeMembership = Effect.fn("Organization.removeMembership")(function* (organizationId: string, userId: string, askedBy: string) {
@@ -70,6 +71,7 @@ export const removeMembership = Effect.fn("Organization.removeMembership")(funct
       .where(and(eq(organizationToken.organizationId, organizationId), eq(organizationToken.userId, userId)));
     yield* drizzle.delete(oauthConsent).where(and(eq(oauthConsent.referenceId, organizationId), eq(oauthConsent.userId, userId)));
     yield* moveSessionsOutOf(organizationId, userId);
+    yield* recordKeyRemoval(organizationId, userId);
     yield* afterDatabaseCommit(sendInngestEvent(serverAccessRetireRequested.create({})).pipe(
       Effect.catch((error) => Effect.logWarning("Server access retirement was not requested; the sweep does it.", error)),
     ));

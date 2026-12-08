@@ -17,6 +17,7 @@ export * from "#/modules/support-access/tables";
 export * from "#/modules/policy/tables";
 export * from "#/modules/devices/tables";
 export * from "#/modules/passkeys/tables";
+export * from "#/modules/key-removal/tables";
 export * from "#/modules/volume-run/tables";
 export * from "#/modules/volume-copies/mirror-sync/tables";
 export * from "#/modules/volume-placement/tables";

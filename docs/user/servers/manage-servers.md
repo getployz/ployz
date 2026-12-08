@@ -298,8 +298,18 @@ terminal. `ployz device rm <code>` removes the device or passkey under the code 
 that answers, and shows which one each server removed, or `not present`. A server refuses a passkey and a device with the same key, so a code names one of
 them.
 
-When someone leaves the Organization, run `ployz device rm` on each of their passkeys as well as
-their devices.
+When someone leaves or is removed from the Organization, their passkeys, and the devices they
+signed in to Ployz Cloud with, stay trusted on your servers until a person with a trusted key
+removes them. Removing someone in the dashboard asks for your passkey to do it at once. Otherwise
+**Settings → Members** lists them under **Removing from servers**: click **Authenticate**, or run:
+
+```sh
+ployz device rm --left
+```
+
+Each server checks your signature itself, and a server that's offline removes the keys once it's
+back. Until every server has, `ployz device ls` and **Removing from servers** show the servers
+still waiting. Remove any other device of theirs with `ployz device rm <code>`.
 
 ### Add a CI or agent key
 

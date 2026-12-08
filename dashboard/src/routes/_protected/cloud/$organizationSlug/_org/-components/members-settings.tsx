@@ -25,6 +25,8 @@ import { distinctNames } from "#/lib/distinct-names";
 import { toErrorMessage } from "#/lib/error-message";
 import { inviteMemberServerFn } from "#/modules/organization/members.functions";
 import { organizationMembersQueryOptions, useMemberWrites } from "#/modules/organization/members.queries";
+import { useSignAfterRemoval } from "#/modules/key-removal/use-sign-key-removal";
+import { KeyRemovalsSection } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/key-removals-section";
 import { useOrganizationName } from "#/modules/organization/organization-state.queries";
 import { assignableRoles, can, type InviteRole, type MemberRole } from "#/modules/organization/permissions";
 import { calendarDay, useTimeZone } from "#/utils/time-zone";
@@ -41,6 +43,7 @@ export function MembersSettings({ organizationSlug }: { organizationSlug: string
   const [inviting, setInviting] = useState(false);
   const [confirming, setConfirming] = useState<Pending>(null);
   const { setRole, remove, revokeInvite: revoke, leave, refresh } = useMemberWrites(organizationSlug);
+  const signAfterRemoval = useSignAfterRemoval(organizationSlug);
 
   const yourRole = data.members.find((row) => row.you)?.role ?? null;
   const manager = yourRole !== null && can(yourRole, "members:manage");
@@ -93,6 +96,7 @@ export function MembersSettings({ organizationSlug }: { organizationSlug: string
           })}
         </SettingsList>
       </SettingsSection>
+      <KeyRemovalsSection organizationSlug={organizationSlug} />
       <PendingInvites invites={data.invites} timeZone={timeZone} manager={manager} onRevoke={(invite) => revoke.mutate(invite)} onInvite={() => setInviting(true)} />
       {inviting ? <InviteDialog organizationName={organizationName} mail={data.mail} invite={(input) => inviteMemberServerFn({ data: { organizationSlug, ...input } })} onInvited={refresh} onOpenChange={setInviting} /> : null}
       <AlertDialog
@@ -122,7 +126,8 @@ export function MembersSettings({ organizationSlug }: { organizationSlug: string
               disabled={leave.isPending}
               onClick={() => {
                 if (confirming?.kind !== "remove") return leave.mutate();
-                remove.mutate(confirming.email);
+                const { email } = confirming;
+                remove.mutate(email, { onSuccess: () => void signAfterRemoval(email).catch(() => undefined) });
                 setConfirming(null);
               }}
             >

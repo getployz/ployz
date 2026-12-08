@@ -402,6 +402,28 @@ impl Client {
         to_json(&self.inner.trust_key(step).await.map_err(rpc_to_napi)?)
     }
 
+    /// Hand a key removal a person signed to one Server, which checks it itself.
+    ///
+    /// # Errors
+    /// Returns a generated [`RpcError`] JSON payload when `step` is not a signed removal or
+    /// the session is closed.
+    #[napi(ts_return_type = "Promise<KeyTrustAnswer>")]
+    pub async fn remove_key(
+        &self,
+        #[napi(ts_arg_type = "Signed")] step: serde_json::Value,
+        machine: String,
+    ) -> Result<serde_json::Value> {
+        let step = from_js(step).map_err(invalid_argument)?;
+        let machine = from_js(serde_json::Value::String(machine)).map_err(invalid_argument)?;
+        to_json(
+            &self
+                .inner
+                .remove_key(step, machine)
+                .await
+                .map_err(rpc_to_napi)?,
+        )
+    }
+
     /// Hand a dashboard session's End, signed by the session's own key, to every Server;
     /// each checks it itself. One answer per Server, refused or not.
     ///

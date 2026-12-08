@@ -11,6 +11,7 @@ import { callerOrganizations } from "#/modules/identity/caller.server";
 import { emailInvite } from "#/modules/organization/invitation-mail.server";
 import { createInvite, INVITE_DAYS, listPendingInvites, revokeInvite } from "#/modules/organization/invitation.server";
 import { decide } from "#/modules/policy/decide";
+import { hasKeyRemoval } from "#/modules/key-removal/key-removal.server";
 import { isLastOwner, listMembers, OWN, OWNERLESS, removeMembership, setMemberRole } from "#/modules/organization/membership.server";
 import { InviteRole, MemberRole, refusalFor } from "#/modules/organization/permissions";
 import { AppConfig } from "#/server/config.server";
@@ -214,7 +215,7 @@ export const orgMemberRemove = defineCommand({
   name: "org_member_remove",
   requires: "members:manage",
   path: ["org", "member", "rm"],
-  about: "Remove a member from the Organization, or revoke a pending invite. Removing a member permanently deletes their Organization Tokens and agent connections there and ends their devices' access to its Servers. A revoked invite's link stops working at once; inviting again makes a new link.",
+  about: "Remove a member from the Organization, or revoke a pending invite. Removing a member permanently deletes their Organization Tokens and agent connections there and ends their devices' access to its Servers through Ployz Cloud. Their passkeys and devices stay trusted on its Servers until you remove them with ployz device rm --left. A revoked invite's link stops working at once; inviting again makes a new link.",
   title: "Remove a member or invite",
   examples: ["ployz org member rm bob@example.com", "ployz org member rm Bob", "ployz org member rm --invite bob@example.com"],
   kind: "write",
@@ -259,7 +260,8 @@ export const orgMemberRemove = defineCommand({
     if (target.member !== undefined) {
       const member = yield* rmTarget(caller, target.member);
       yield* removeMembership(caller.organization.id, member.userId, caller.userId);
-      return { ok: true, output: { email: member.email }, message: `${member.email} is no longer a member of ${caller.organization.slug}.` } as const;
+      const keys = (yield* hasKeyRemoval(caller.organization.id, member.userId)) ? " Remove their keys from your servers with ployz device rm --left." : "";
+      return { ok: true, output: { email: member.email }, message: `${member.email} is no longer a member of ${caller.organization.slug}.${keys}` } as const;
     }
     const invite = yield* pendingInvite(caller, target.invite);
     const revoked = yield* revokeInvite(caller.organization.id, invite.id);
