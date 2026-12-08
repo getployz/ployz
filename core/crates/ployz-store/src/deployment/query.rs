@@ -253,11 +253,6 @@ pub struct OwnedNamespace {
         as = "Option<BTreeMap<ServiceName, Vec<ployz_core::Region>>>"
     )]
     pub replica_regions: BTreeMap<ServiceName, Vec<ployz_core::Region>>,
-    /// Its Environment, or the Project holding it, waits in Trash: off its Servers, with
-    /// nothing of it Live there.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[ts(optional, as = "Option<bool>")]
-    pub trashed: bool,
 }
 
 /// One page of an Environment's Deployments, newest first.
@@ -642,7 +637,7 @@ pub(crate) fn saved_target(
 /// Every Namespace `who`'s Environments own.
 pub(crate) fn namespaces(tx: &mut dyn Tx, who: &Actor) -> Result<NamespacesView, RpcError> {
     let rows = tx.query(
-        "SELECT n.namespace, p.name, e.name, e.working, e.id FROM config_namespace n \
+        "SELECT n.namespace, p.name, e.name, e.working FROM config_namespace n \
          JOIN config_environment e ON e.id = n.environment_id \
          JOIN config_project p ON p.id = e.project_id \
          WHERE n.organization_id = ?1 ORDER BY n.namespace",
@@ -651,7 +646,6 @@ pub(crate) fn namespaces(tx: &mut dyn Tx, who: &Actor) -> Result<NamespacesView,
     let namespaces = rows
         .iter()
         .map(|row| {
-            let trashed = crate::removal::mark::trashed_naming(tx, &row.parse(4, "Environment")?)?;
             // Cloud reads this view to name the Environment whose Working State it can't read.
             let intent = row.intent(3, "Working State").ok();
             let mut replica_regions = BTreeMap::new();
@@ -673,7 +667,6 @@ pub(crate) fn namespaces(tx: &mut dyn Tx, who: &Actor) -> Result<NamespacesView,
                 unread: intent.is_none(),
                 region: intent.and_then(|intent| intent.region),
                 replica_regions,
-                trashed,
             })
         })
         .collect::<Result<_, RpcError>>()?;
