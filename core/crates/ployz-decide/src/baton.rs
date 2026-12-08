@@ -616,6 +616,45 @@ pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I
     }
 }
 
+/// `record` naming `new` wherever it named `old`, for a Container a restore re-created
+/// under a new ID, or `None` when it names no `old` or passed the number on.
+#[must_use]
+pub fn restored<I: Ids>(
+    record: &Record<I>,
+    old: &I::Container,
+    new: &I::Container,
+) -> Option<Record<I>> {
+    let mut record = record.clone();
+    let held = match &mut record {
+        Record::Held(held) => held,
+        Record::Passing(passing) => &mut passing.held,
+        Record::Passed(_) => return None,
+    };
+    let mut named = false;
+    for started in &mut held.started {
+        if started.container == *old {
+            started.container = new.clone();
+            named = true;
+        }
+    }
+    named.then_some(record)
+}
+
+#[must_use]
+pub fn keeps_restored<I: Ids>(
+    record: &Record<I>,
+    replaced: &I::Container,
+    mounted: &[I::Volume],
+) -> bool {
+    record.held().is_some_and(|held| {
+        held.names(replaced)
+            && same_set(
+                mounted.iter(),
+                held.volumes.iter().map(|mount| &mount.volume),
+            )
+    })
+}
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct Listing<I: Ids> {
     pub holder: I::Machine,
@@ -765,8 +804,39 @@ mod tests {
 
     use super::{
         MarkAnswer, PassedOverMark, Start, StartRefused, Starter, Steps, Take, TakeRefused,
-        admit_start, failed_steps, kept_point, mark_answer, take,
+        admit_start, failed_steps, keeps_restored, kept_point, mark_answer, take,
     };
+
+    #[test]
+    fn a_restored_copy_keeps_its_standing_only_on_exactly_its_records_volumes() {
+        let held_on = VolumeOrigin::parse(&"a".repeat(64)).unwrap();
+        let extra = VolumeOrigin::parse(&"b".repeat(64)).unwrap();
+        let replaced = ContainerId::parse("c".repeat(64)).unwrap();
+        let other = ContainerId::parse("d".repeat(64)).unwrap();
+        let record = Record::<MachineIds>::Held(ployz_core::baton::Held {
+            number: Number::FIRST,
+            branch: None,
+            owner: DeploymentLogId::parse("run-1").unwrap(),
+            volumes: vec![Mount {
+                volume: held_on,
+                point: None,
+            }],
+            started: vec![ployz_core::baton::Started {
+                container: replaced,
+                kind: Kind::Service,
+            }],
+            skipped: Vec::new(),
+            fault: None,
+            served: false,
+            service: None,
+            moved: false,
+            never_started: false,
+        });
+        assert!(keeps_restored(&record, &replaced, &[held_on]));
+        assert!(!keeps_restored(&record, &replaced, &[held_on, extra]));
+        assert!(!keeps_restored(&record, &replaced, &[extra]));
+        assert!(!keeps_restored(&record, &other, &[held_on]));
+    }
 
     #[test]
     fn a_mark_clears_only_once_its_holder_answers_that_the_listing_ended() {

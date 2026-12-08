@@ -26,14 +26,20 @@ enum Container {
     C1,
     C2,
     Hook,
+    Restored,
 }
 
-const CONTAINERS: [Container; 3] = [Container::C1, Container::C2, Container::Hook];
+const CONTAINERS: [Container; 4] = [
+    Container::C1,
+    Container::C2,
+    Container::Hook,
+    Container::Restored,
+];
 
 impl Container {
     const fn kind(self) -> Kind {
         match self {
-            Self::C1 | Self::C2 => Kind::Service,
+            Self::C1 | Self::C2 | Self::Restored => Kind::Service,
             Self::Hook => Kind::Hook,
         }
     }
@@ -98,11 +104,51 @@ struct Progress {
     kept: bool,
 }
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Vols {
+    Same,
+    Wider,
+    Disjoint,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct Restore {
+    of: Container,
+    vols: Vols,
+    passed_over: bool,
+    adopted: bool,
+    unchecked: bool,
+    judged: bool,
+    deployed: bool,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+struct Reading {
+    record: Record<Local>,
+    keeps: bool,
+    answered: bool,
+    heard: bool,
+}
+
+enum Read {
+    Skip,
+    Keep,
+    Ask(Record<Local>, bool),
+}
+
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct State {
     record: Record<Local>,
+    inflight: Option<std::boxed::Box<Reading>>,
     pass: Option<Progress>,
-    boxes: [Box; 3],
+    boxes: [Box; 4],
+    restore: Option<Restore>,
+    stopped_named_restore: bool,
+    misadopted: bool,
+    held_back: bool,
+    accepted_passed_over: bool,
+    kept_mismatched: bool,
+    kept_passed_over: bool,
     data: u8,
     newest: Option<Point>,
     readonly: bool,
@@ -126,6 +172,8 @@ struct Seen {
     finished_at_start: bool,
     retried: bool,
     may_run: bool,
+    stray_stopped: bool,
+    kept_unanswered: bool,
     repassed_at_start: bool,
 }
 
@@ -148,6 +196,24 @@ impl State {
         CONTAINERS
             .into_iter()
             .find(|other| *other != me && self.b(*other).runs())
+    }
+
+    fn volumes(&self, container: Container) -> Vec<Vol> {
+        match self.restore {
+            Some(restore) if container == Container::Restored => match restore.vols {
+                Vols::Same => vec![Vol::V],
+                Vols::Wider => vec![Vol::V, Vol::W],
+                Vols::Disjoint => vec![Vol::W],
+            },
+            _ => vec![Vol::V],
+        }
+    }
+
+    fn present(&self, container: Container) -> bool {
+        match self.restore {
+            None => container != Container::Restored,
+            Some(restore) => container != restore.of,
+        }
     }
 
     fn named(&self, container: Container) -> bool {
@@ -199,6 +265,20 @@ enum Action {
     Crash {
         reboot: bool,
         refused: bool,
+        answered: bool,
+    },
+    Restore {
+        of: Container,
+        vols: Vols,
+        passed_over: bool,
+    },
+    Adopt,
+    StrayCheck {
+        answered: bool,
+    },
+    StrayWrite,
+    Reconcile {
+        answered: bool,
     },
 }
 
@@ -212,6 +292,15 @@ enum Mutation {
     PolicyOn,
     OwnerUnchecked,
     NoBeside,
+    AdoptKeepsRecord,
+    StrayBeforeAdopt,
+    AdoptAnyCopy,
+    BootBeforeAdopt,
+    AcceptUnasked,
+    AcceptAnyVolumes,
+    JudgeByOverlap,
+    JudgeLate,
+    StopOnRenamed,
     KeepWrittenPoint,
     NoRepassAtStart,
 }
@@ -223,6 +312,255 @@ struct BatonLocal {
 }
 
 impl BatonLocal {
+    fn adopt(self, state: &mut State) {
+        let Some(restore) = state.restore.as_mut() else {
+            return;
+        };
+        if !self.has(Mutation::AdoptKeepsRecord) {
+            restore.adopted = true;
+        }
+    }
+
+    fn stray_check(self, state: &mut State, answered: bool) {
+        let Some(restore) = state.restore.as_mut() else {
+            return;
+        };
+        restore.unchecked = false;
+        let heard = !restore.judged && answered;
+        if !self.has(Mutation::StrayBeforeAdopt) {
+            self.adopt(state);
+        }
+        let read = if self.has(Mutation::JudgeLate) {
+            Read::Keep
+        } else {
+            self.judge_read(state)
+        };
+        if self.has(Mutation::StrayBeforeAdopt) {
+            self.adopt(state);
+        }
+        let verdict = match read {
+            Read::Skip => None,
+            Read::Keep => Some(true),
+            Read::Ask(record, keeps) => {
+                state.inflight = Some(std::boxed::Box::new(Reading {
+                    record,
+                    keeps,
+                    answered,
+                    heard,
+                }));
+                return;
+            }
+        };
+        self.stray_finish(state, verdict, heard);
+    }
+
+    fn stray_write(self, state: &mut State) {
+        let Some(reading) = state.inflight.take() else {
+            return;
+        };
+        let verdict = self.judge_write(state, &reading.record, reading.keeps, reading.answered);
+        self.stray_finish(state, Some(verdict), reading.heard);
+    }
+
+    fn stray_finish(self, state: &mut State, verdict: Option<bool>, heard: bool) {
+        if state.b(Container::Restored).docker == Docker::Running {
+            match verdict {
+                Some(true) => {}
+                Some(false) => self.stop_restored(state, Docker::Stopping, false),
+                None => {
+                    if Self::strays(state).contains(&Container::Restored) {
+                        self.stop_restored(state, Docker::Stopping, true);
+                    }
+                }
+            }
+        }
+        Self::checked(state, heard);
+    }
+
+    fn strays(state: &State) -> Vec<Container> {
+        let held: Vec<&Held<Local>> = state.record.held().into_iter().collect();
+        CONTAINERS
+            .into_iter()
+            .filter(|c| state.b(*c).runs())
+            .filter(|c| {
+                let volumes = state.volumes(*c);
+                let naming: Vec<&Held<Local>> = held
+                    .iter()
+                    .copied()
+                    .filter(|held| {
+                        held.volumes
+                            .iter()
+                            .any(|mount| volumes.contains(&mount.volume))
+                    })
+                    .collect();
+                !naming.is_empty() && baton::strays(naming, &[(*c, volumes)]).contains(c)
+            })
+            .collect()
+    }
+
+    fn judge(self, state: &mut State, answered: bool) -> Option<bool> {
+        match self.judge_read(state) {
+            Read::Skip => None,
+            Read::Keep => Some(true),
+            Read::Ask(record, keeps) => Some(self.judge_write(state, &record, keeps, answered)),
+        }
+    }
+
+    fn judge_read(self, state: &mut State) -> Read {
+        let Some(restore) = state.restore else {
+            return Read::Skip;
+        };
+        if !restore.adopted || restore.judged {
+            return Read::Skip;
+        }
+        let of = restore.of;
+        if state.named(Container::Restored) && !self.has(Mutation::StopOnRenamed) {
+            if let Some(restore) = state.restore.as_mut() {
+                restore.judged = true;
+            }
+            return Read::Keep;
+        }
+        let mounted = state.volumes(Container::Restored);
+        let found = if self.has(Mutation::AdoptAnyCopy) {
+            state.record.held().is_some()
+        } else if self.has(Mutation::JudgeByOverlap) {
+            state.record.held().is_some_and(|held| {
+                held.volumes
+                    .iter()
+                    .any(|mount| mounted.contains(&mount.volume))
+            })
+        } else {
+            state.named(of)
+        };
+        if !found {
+            if let Some(restore) = state.restore.as_mut() {
+                restore.judged = true;
+            }
+            return Read::Skip;
+        }
+        let keeps = baton::keeps_restored(&state.record, &of, &mounted)
+            || self.has(Mutation::AcceptAnyVolumes)
+            || self.has(Mutation::AdoptAnyCopy);
+        Read::Ask(state.record.clone(), keeps)
+    }
+
+    fn judge_write(
+        self,
+        state: &mut State,
+        read: &Record<Local>,
+        keeps: bool,
+        answered: bool,
+    ) -> bool {
+        let Some(restore) = state.restore.as_mut() else {
+            return false;
+        };
+        restore.judged = true;
+        let (of, passed_over) = (restore.of, restore.passed_over);
+        if !keeps {
+            return false;
+        }
+        if answered && passed_over && !self.has(Mutation::AcceptUnasked) {
+            state.held_back = true;
+            return false;
+        }
+        if state.record != *read {
+            return state.named(Container::Restored) && !self.has(Mutation::StopOnRenamed);
+        }
+        state.accepted_passed_over |= answered && passed_over;
+        state.seen.kept_unanswered |= !answered;
+        let named_before = state.named(of);
+        if self.has(Mutation::AdoptAnyCopy) {
+            if let Some(held) = state.record.held().cloned() {
+                let mut held = held;
+                for started in &mut held.started {
+                    if started.kind == Kind::Service {
+                        started.container = Container::Restored;
+                    }
+                }
+                state.record = Record::Held(held);
+            }
+        } else if let Some(record) = baton::restored(&state.record, &of, &Container::Restored) {
+            state.record = record;
+        }
+        state.misadopted |= !named_before && state.named(Container::Restored);
+        true
+    }
+
+    fn checked(state: &mut State, heard: bool) {
+        let Some(restore) = state.restore else {
+            return;
+        };
+        if !restore.deployed
+            && state.b(Container::Restored).docker == Docker::Running
+            && (state.named(restore.of) || state.named(Container::Restored))
+        {
+            state.kept_mismatched |= restore.vols != Vols::Same;
+            state.kept_passed_over |= heard && restore.passed_over;
+        }
+    }
+
+    fn stop_restored(self, state: &mut State, to: Docker, as_stray: bool) {
+        let restore = state.restore.expect("a restore");
+        let named = state.named(restore.of);
+        let running = state.b(Container::Restored).docker == Docker::Running;
+        let as_stray = as_stray && running;
+        state.stopped_named_restore |= (as_stray && named
+            || running && state.named(Container::Restored))
+            && restore.vols == Vols::Same
+            && !restore.passed_over;
+        state.seen.stray_stopped |= as_stray && !named && !state.named(Container::Restored);
+        let b = state.b_mut(Container::Restored);
+        b.policy = false;
+        b.docker = to;
+    }
+
+    fn reconcile(self, state: &mut State, refused: bool, answered: bool) {
+        if Self::passing(state).is_some() {
+            let stopped = state.running() == 0;
+            let Some(passing) = Self::passing(state).cloned() else {
+                return;
+            };
+            Self::end(state, &baton::failed_steps(&passing, stopped));
+            state.seen.finished_at_start = true;
+        }
+        if !self.has(Mutation::BootBeforeAdopt) {
+            self.adopt(state);
+        }
+        let unjudged = state.restore.is_some_and(|restore| !restore.judged);
+        if self.judge(state, answered) == Some(false) && state.b(Container::Restored).runs() {
+            self.stop_restored(state, Docker::Exited, false);
+        }
+        if self.has(Mutation::BootBeforeAdopt) {
+            self.adopt(state);
+        }
+        for stray in Self::strays(state) {
+            if stray == Container::Restored {
+                self.stop_restored(state, Docker::Exited, true);
+                continue;
+            }
+            let b = state.b_mut(stray);
+            b.policy = false;
+            if !(self.stuck && stray == Container::C1) {
+                b.docker = Docker::Exited;
+            }
+        }
+        if let Some(named) = state
+            .record
+            .held()
+            .and_then(Held::service_container)
+            .copied()
+            && !state.b(named).runs()
+            && state.present(named)
+        {
+            if refused {
+                state.b_mut(named).refused = true;
+            } else {
+                self.supervise(state, named);
+            }
+        }
+        Self::checked(state, unjudged && answered);
+    }
+
     fn has(self, mutation: Mutation) -> bool {
         self.variant.proposal() == Some(mutation)
     }
@@ -244,7 +582,16 @@ impl BatonLocal {
             service: (),
             container,
             kind: container.kind(),
-            volumes: vec![(Vol::V, state.newest_here())],
+            volumes: state
+                .volumes(container)
+                .into_iter()
+                .map(|volume| {
+                    (
+                        volume,
+                        (volume == Vol::V).then(|| state.newest_here()).flatten(),
+                    )
+                })
+                .collect(),
             beside: state
                 .beside(container)
                 .filter(|_| !self.has(Mutation::NoBeside)),
@@ -320,6 +667,10 @@ impl BatonLocal {
 
     fn supervise(self, state: &mut State, container: Container) {
         state.b_mut(container).died = false;
+        if state.held_back || state.restore.is_some_and(|restore| restore.passed_over) {
+            state.seen.supervisor_refused = true;
+            return;
+        }
         if self.has(Mutation::SupervisorAny) && container.kind() == Kind::Service {
             state.docker_start(container);
             state.seen.supervisor_started = true;
@@ -378,7 +729,16 @@ impl Model for BatonLocal {
                 boxed(Docker::Running),
                 boxed(Docker::Exited),
                 boxed(Docker::Exited),
+                boxed(Docker::Exited),
             ],
+            restore: None,
+            inflight: None,
+            stopped_named_restore: false,
+            misadopted: false,
+            held_back: false,
+            accepted_passed_over: false,
+            kept_mismatched: false,
+            kept_passed_over: false,
             data: 0,
             newest: None,
             readonly: false,
@@ -423,7 +783,9 @@ impl Model for BatonLocal {
                     }
                     if state.starts < MAX_STARTS {
                         for container in CONTAINERS {
-                            if state.b(container).docker == Docker::Exited {
+                            if state.b(container).docker == Docker::Exited
+                                && state.present(container)
+                            {
                                 actions.push(Action::Start {
                                     run,
                                     number,
@@ -435,8 +797,21 @@ impl Model for BatonLocal {
                 }
             }
             for container in CONTAINERS {
-                if state.b(container).died {
+                if state.b(container).died && state.present(container) {
                     actions.push(Action::Supervise(container));
+                }
+            }
+            if state.restore.is_none() {
+                for of in [Container::C1, Container::C2] {
+                    for vols in [Vols::Same, Vols::Wider, Vols::Disjoint] {
+                        for passed_over in [false, true] {
+                            actions.push(Action::Restore {
+                                of,
+                                vols,
+                                passed_over,
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -460,7 +835,7 @@ impl Model for BatonLocal {
             if b.docker == Docker::Running && container.kind() == Kind::Service && !state.died {
                 actions.push(Action::Die(container));
             }
-            if b.docker == Docker::Exited && b.died && b.policy {
+            if b.docker == Docker::Exited && b.died && b.policy && state.present(container) {
                 actions.push(Action::DockerRestart(container));
             }
             if b.refused {
@@ -470,10 +845,36 @@ impl Model for BatonLocal {
         if state.b(Container::Hook).docker == Docker::Running {
             actions.push(Action::HookDone);
         }
+        if let Some(restore) = state.restore {
+            if !restore.adopted {
+                actions.push(Action::Adopt);
+            }
+            if restore.unchecked && state.inflight.is_none() {
+                for answered in [false, true] {
+                    actions.push(Action::StrayCheck { answered });
+                }
+            }
+            if state.inflight.is_some() {
+                actions.push(Action::StrayWrite);
+            }
+            if state.inflight.is_some() && state.pass.is_none() {
+                for answered in [false, true] {
+                    actions.push(Action::Reconcile { answered });
+                }
+            }
+        }
         if !state.crashed {
             for reboot in [false, true] {
                 for refused in [false, true] {
-                    actions.push(Action::Crash { reboot, refused });
+                    for answered in [true, false] {
+                        if answered || state.restore.is_some() {
+                            actions.push(Action::Crash {
+                                reboot,
+                                refused,
+                                answered,
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -623,6 +1024,9 @@ impl Model for BatonLocal {
                         }
                         state.seen.repassed_at_start |= stale;
                         self.start(&mut state, admitted, container);
+                        if let Some(restore) = state.restore.as_mut() {
+                            restore.deployed |= container == Container::Restored;
+                        }
                     }
                     Err(StartRefused::Owner { .. } | StartRefused::Number { .. }) => {
                         state.seen.stale_refused = true;
@@ -650,52 +1054,62 @@ impl Model for BatonLocal {
                 self.supervise(&mut state, container);
                 state.seen.retried |= state.b(container).runs();
             }
-            Action::Crash { reboot, refused } => {
+            Action::Restore {
+                of,
+                vols,
+                passed_over,
+            } => {
+                let was = state.b(of);
+                state.restore = Some(Restore {
+                    of,
+                    vols,
+                    passed_over,
+                    adopted: false,
+                    unchecked: was.runs(),
+                    judged: false,
+                    deployed: false,
+                });
+                *state.b_mut(of) = Box {
+                    docker: Docker::Exited,
+                    policy: false,
+                    died: false,
+                    refused: false,
+                };
+                *state.b_mut(Container::Restored) = Box {
+                    docker: if was.runs() {
+                        Docker::Running
+                    } else {
+                        Docker::Exited
+                    },
+                    died: false,
+                    refused: false,
+                    ..was
+                };
+            }
+            Action::Adopt => self.adopt(&mut state),
+            Action::StrayCheck { answered } => self.stray_check(&mut state, answered),
+            Action::StrayWrite => self.stray_write(&mut state),
+            Action::Reconcile { answered } => self.reconcile(&mut state, false, answered),
+            Action::Crash {
+                reboot,
+                refused,
+                answered,
+            } => {
                 state.crashed = true;
                 state.pass = None;
+                state.inflight = None;
                 if reboot {
                     for b in &mut state.boxes {
                         b.docker = Docker::Exited;
                         b.died = false;
                     }
                     for container in CONTAINERS {
-                        if state.b(container).policy {
+                        if state.b(container).policy && state.present(container) {
                             state.docker_start(container);
                         }
                     }
                 }
-                if Self::passing(&state).is_some() {
-                    let stopped = state.running() == 0;
-                    let passing = Self::passing(&state)?.clone();
-                    Self::end(&mut state, &baton::failed_steps(&passing, stopped));
-                    state.seen.finished_at_start = true;
-                }
-                let held: Vec<Held<Local>> = state.record.held().cloned().into_iter().collect();
-                let running: Vec<(Container, Vec<Vol>)> = CONTAINERS
-                    .into_iter()
-                    .filter(|c| state.b(*c).runs())
-                    .map(|c| (c, vec![Vol::V]))
-                    .collect();
-                for stray in baton::strays(&held, &running) {
-                    let b = state.b_mut(stray);
-                    b.policy = false;
-                    if !(self.stuck && stray == Container::C1) {
-                        b.docker = Docker::Exited;
-                    }
-                }
-                if let Some(named) = state
-                    .record
-                    .held()
-                    .and_then(Held::service_container)
-                    .copied()
-                    && !state.b(named).runs()
-                {
-                    if refused {
-                        state.b_mut(named).refused = true;
-                    } else {
-                        self.supervise(&mut state, named);
-                    }
-                }
+                self.reconcile(&mut state, refused, answered);
             }
         }
         Some(state)
@@ -714,6 +1128,53 @@ impl Model for BatonLocal {
             Property::always(STALE_STARTS_NOTHING, |_, state: &State| {
                 !state.stale_started
             }),
+            Property::always(RESTORED_KEEPS_RUNNING, |_, state: &State| {
+                !state.stopped_named_restore
+            }),
+            Property::always(RESTORED_ONLY_IN_PLACE, |_, state: &State| !state.misadopted),
+            Property::always(RESTORED_ON_ITS_VOLUMES, |_, state: &State| {
+                !state.kept_mismatched
+                    && !(state.named(Container::Restored)
+                        && state
+                            .restore
+                            .is_some_and(|restore| restore.vols != Vols::Same))
+            }),
+            Property::always(RESTORED_NOT_PASSED_OVER, |_, state: &State| {
+                !state.accepted_passed_over && !state.kept_passed_over
+            }),
+            Property::sometimes(
+                "a restored copy of the named Container runs, named",
+                |_, state: &State| {
+                    state.named(Container::Restored) && state.b(Container::Restored).runs()
+                },
+            ),
+            Property::sometimes(
+                "a restored copy a peer says a newer line went past is held back",
+                |_, state: &State| state.held_back,
+            ),
+            Property::sometimes(
+                "a restored copy no peer answered for keeps running, named",
+                |_, state: &State| {
+                    state.seen.kept_unanswered
+                        && state.named(Container::Restored)
+                        && state.b(Container::Restored).runs()
+                },
+            ),
+            Property::sometimes(
+                "a restored copy on other Volumes than its record's is stopped",
+                |_, state: &State| {
+                    state.restore.is_some_and(|restore| {
+                        restore.vols == Vols::Disjoint
+                            && restore.judged
+                            && !restore.unchecked
+                            && state.named(restore.of)
+                    }) && !state.b(Container::Restored).runs()
+                },
+            ),
+            Property::sometimes(
+                "a restored copy the record didn't name is stopped",
+                |_, state: &State| state.seen.stray_stopped,
+            ),
             Property::sometimes(
                 "a pass to itself ends Held with its point",
                 |_, state: &State| {
@@ -781,6 +1242,13 @@ const PASSING_ENDS: &str = "L4: Passing always ends";
 const REPASSED: &str =
     "the run that holds the number passes again before it starts on data written while nothing ran";
 const STALE_STARTS_NOTHING: &str = "L5: a stale run starts no copy another run owns";
+const RESTORED_KEEPS_RUNNING: &str = "L6: a restore that brings back the copy the Held record names never has it stopped as a stray or once the record names it";
+const RESTORED_ON_ITS_VOLUMES: &str =
+    "L8: a restored copy keeps running only on exactly the Volumes its record holds";
+const RESTORED_NOT_PASSED_OVER: &str =
+    "L9: a restored copy keeps running only while no peer says a newer line went past this Server";
+const RESTORED_ONLY_IN_PLACE: &str =
+    "L7: a record names a restored copy only in place of the Container it named before the restore";
 
 fn story(path: &[(State, Option<Action>)]) -> String {
     let mut story = String::new();
@@ -868,6 +1336,10 @@ mod tests {
             POINT_HOLDS,
             PASSING_ENDS,
             STALE_STARTS_NOTHING,
+            RESTORED_KEEPS_RUNNING,
+            RESTORED_ONLY_IN_PLACE,
+            RESTORED_ON_ITS_VOLUMES,
+            RESTORED_NOT_PASSED_OVER,
         ] {
             assert!(
                 stuck.discovery(property).is_none(),
@@ -909,6 +1381,78 @@ mod tests {
     #[test]
     fn the_gate_starts_nothing_beside_a_running_container() {
         breaks(mutated(Mutation::NoBeside, false), ONE_RUNS);
+    }
+
+    #[test]
+    fn a_restored_copy_is_judged_against_the_record_naming_the_copy_it_replaced() {
+        breaks(
+            mutated(Mutation::JudgeByOverlap, false),
+            RESTORED_ON_ITS_VOLUMES,
+        );
+    }
+
+    #[test]
+    fn a_restored_copy_is_judged_before_its_start_check_lets_it_run() {
+        breaks(
+            mutated(Mutation::JudgeLate, false),
+            RESTORED_NOT_PASSED_OVER,
+        );
+    }
+
+    #[test]
+    fn a_second_judgment_keeps_a_restored_copy_the_first_named() {
+        breaks(
+            mutated(Mutation::StopOnRenamed, false),
+            RESTORED_KEEPS_RUNNING,
+        );
+    }
+
+    #[test]
+    fn a_restore_carries_the_record_to_the_restored_copy() {
+        breaks(
+            mutated(Mutation::AdoptKeepsRecord, false),
+            RESTORED_KEEPS_RUNNING,
+        );
+    }
+
+    #[test]
+    fn the_stray_check_adopts_a_restored_copy_before_it_judges() {
+        breaks(
+            mutated(Mutation::StrayBeforeAdopt, false),
+            RESTORED_KEEPS_RUNNING,
+        );
+    }
+
+    #[test]
+    fn the_boot_reconcile_adopts_a_restored_copy_before_it_judges() {
+        breaks(
+            mutated(Mutation::BootBeforeAdopt, false),
+            RESTORED_KEEPS_RUNNING,
+        );
+    }
+
+    #[test]
+    fn a_restored_copy_asks_its_peers_before_it_keeps_running() {
+        breaks(
+            mutated(Mutation::AcceptUnasked, false),
+            RESTORED_NOT_PASSED_OVER,
+        );
+    }
+
+    #[test]
+    fn a_restored_copy_keeps_running_only_on_its_records_volumes() {
+        breaks(
+            mutated(Mutation::AcceptAnyVolumes, false),
+            RESTORED_ON_ITS_VOLUMES,
+        );
+    }
+
+    #[test]
+    fn a_restore_names_only_the_copy_the_record_named() {
+        breaks(
+            mutated(Mutation::AdoptAnyCopy, false),
+            RESTORED_ONLY_IN_PLACE,
+        );
     }
 
     #[test]

@@ -1040,18 +1040,26 @@ impl LocalMachine {
     async fn stop_if_stray(&self, id: &ContainerId) {
         let stray = async {
             let containers = self.docker()?;
+            containers.observation().adopt_if_restored(id).await?;
             let lifecycle = containers.lifecycle();
             let Some(governed) = lifecycle.governed(id).await? else {
                 return Ok(false);
             };
-            let named = {
-                let _records = RECORDS.lock().await;
-                let batons = lifecycle.batons().await?;
-                naming(&batons, &governed.origins())
-                    .is_none_or(|kept| kept.record.held().is_some_and(|held| held.names(id)))
-            };
-            if named || !governed.running {
+            if !governed.running {
                 return Ok(false);
+            }
+            match self.judge_restored(containers, &governed).await? {
+                Some(true) => return Ok(false),
+                Some(false) => {}
+                None => {
+                    let _records = RECORDS.lock().await;
+                    let batons = lifecycle.batons().await?;
+                    if naming(&batons, &governed.origins())
+                        .is_none_or(|kept| kept.record.held().is_some_and(|held| held.names(id)))
+                    {
+                        return Ok(false);
+                    }
+                }
             }
             lifecycle.stop_stray(id).await?;
             Ok::<_, Error>(true)
@@ -1064,6 +1072,67 @@ impl LocalMachine {
             Err(error) => {
                 tracing::warn!(container = %id, error = %inline(&error), "couldn't check a start against the Baton")
             }
+        }
+    }
+
+    async fn judge_restored(
+        &self,
+        containers: &ContainerRuntime,
+        governed: &Governed,
+    ) -> Result<Option<bool>, Error> {
+        let observation = containers.observation();
+        let Some(old) = observation.restored_unjudged(&governed.container).await? else {
+            return Ok(None);
+        };
+        let new = &governed.container;
+        let lifecycle = containers.lifecycle();
+        let names = |kept: &KeptBaton, id: &ContainerId| {
+            kept.record.held().is_some_and(|held| held.names(id))
+        };
+        let kept = {
+            let _records = RECORDS.lock().await;
+            let batons = lifecycle.batons().await?;
+            if batons.iter().any(|kept| names(kept, new)) {
+                Self::judged(observation, new).await;
+                return Ok(Some(true));
+            }
+            batons.into_iter().find(|kept| names(kept, &old))
+        };
+        let Some(KeptBaton { birth, record }) = kept else {
+            Self::judged(observation, new).await;
+            return Ok(None);
+        };
+        let mut keeps = ployz_decide::baton::keeps_restored(&record, &old, &governed.origins())
+            && !Self::held_back(&birth, &record)
+            && match self.peers_marking(&birth, &record).await {
+                PeersSay::NotListed | PeersSay::NoAnswer => true,
+                PeersSay::Skipped(_) => {
+                    Self::hold_back(&birth, &record);
+                    false
+                }
+            };
+        if keeps {
+            let _records = RECORDS.lock().await;
+            let batons = lifecycle.batons().await?;
+            match batons.iter().find(|kept| kept.birth == birth) {
+                _ if Self::held_back(&birth, &record) => keeps = false,
+                Some(now) if now.record == record => {
+                    match ployz_decide::baton::restored(&now.record, &old, new) {
+                        Some(renamed) => lifecycle.keep_baton(&birth, &renamed).await?,
+                        None => keeps = false,
+                    }
+                }
+                Some(now) => keeps = names(now, new),
+                None => keeps = false,
+            }
+        }
+        Self::judged(observation, new).await;
+        Ok(Some(keeps))
+    }
+
+    async fn judged(observation: &crate::docker::Observation, id: &ContainerId) {
+        if let Err(error) = observation.judged_restored(id).await {
+            tracing::warn!(container = %id, error = %inline(&error), "couldn't clear a restored copy's mark");
         }
     }
 
@@ -1197,6 +1266,27 @@ impl LocalMachine {
             .is_some_and(|held| held.service_container() == Some(&governed.container)))
     }
 
+    async fn peers_marking(
+        &self,
+        birth: &ServiceBirth,
+        record: &Record<MachineIds>,
+    ) -> PeersSay<MachineIds> {
+        let said = self.peers_on(birth, record).await;
+        if let PeersSay::Skipped(listings) = &said {
+            for listing in listings {
+                let mark = PassedOverMark {
+                    branch: record.branch().cloned(),
+                    holder: listing.holder,
+                    line: listing.line,
+                };
+                if let Err(error) = self.mark_passed_over(birth, &mark).await {
+                    tracing::warn!(?birth, error = %inline(&error), "couldn't keep the mark that a newer branch went past this Server");
+                }
+            }
+        }
+        said
+    }
+
     async fn restart_named(
         &self,
         governed: &Governed,
@@ -1212,22 +1302,7 @@ impl LocalMachine {
             return Ok(Restart::Skipped);
         };
         if !gate
-            .clear_to_restart(&birth, &record, || async {
-                let said = self.peers_on(&birth, &record).await;
-                if let PeersSay::Skipped(listings) = &said {
-                    for listing in listings {
-                        let mark = PassedOverMark {
-                            branch: record.branch().cloned(),
-                            holder: listing.holder,
-                            line: listing.line,
-                        };
-                        if let Err(error) = self.mark_passed_over(&birth, &mark).await {
-                            tracing::warn!(?birth, error = %inline(&error), "couldn't keep the mark that a newer branch went past this Server");
-                        }
-                    }
-                }
-                said
-            })
+            .clear_to_restart(&birth, &record, || self.peers_marking(&birth, &record))
             .await
         {
             tracing::warn!(container = %governed.container, ?birth, "kept a Service Container stopped: a newer branch went past this Server");
@@ -1288,6 +1363,32 @@ impl LocalMachine {
     ) -> Result<(), Error> {
         let lifecycle = containers.lifecycle();
         let every = lifecycle.every_governed().await?;
+        futures_util::future::join_all(every.iter().map(|governed| async move {
+            let judged = async {
+                containers
+                    .observation()
+                    .adopt_if_restored(&governed.container)
+                    .await?;
+                self.judge_restored(containers, governed).await
+            };
+            match judged.await {
+                Ok(Some(false)) if governed.running => {
+                    match lifecycle.stop_stray(&governed.container).await {
+                        Ok(()) => {
+                            tracing::warn!(container = %governed.container, "stopped a restored copy the Baton can't keep running")
+                        }
+                        Err(error) => {
+                            tracing::warn!(container = %governed.container, error = %inline(&error), "couldn't stop a restored copy the Baton can't keep running")
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(container = %governed.container, error = %inline(&error), "couldn't judge a restored copy")
+                }
+            }
+        }))
+        .await;
         let named: Vec<(Governed, ServiceBirth)> = {
             let _records = RECORDS.lock().await;
             let batons = lifecycle.batons().await?;

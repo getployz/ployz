@@ -1061,25 +1061,45 @@ fn a_direct_preview_refuses_a_volume_without_a_writer_as_a_whole() {
 
 #[test]
 fn a_provisioned_volume_without_a_writer_refuses_and_names_the_way_back() {
-    let intent = automatic_provisioned_intent();
-    for (case, copies, rows, needle) in [
+    let placed = || {
+        automatic_provisioned_intent()
+            .with_first_copies([(app_volume("data"), machine_id('1'))].into())
+    };
+    for (case, intent, copies, rows, needle) in [
         (
             "a slot alone",
+            automatic_provisioned_intent(),
             vec![('2', CopyRole::Slot)],
             vec![],
             "Volume data has no writer; second holds its only copy. Make it the writer: ployz volume restore data --from second",
         ),
         (
             "a switching root",
+            automatic_provisioned_intent(),
             vec![('1', CopyRole::Switching)],
             vec![provisioned_row('1')],
             "Volume data is mid-Move; it is held as first (switching); ployz volume release data stops it",
         ),
         (
             "slots on both",
+            automatic_provisioned_intent(),
             vec![('1', CopyRole::Slot), ('2', CopyRole::Slot)],
             vec![],
             "Restore needs a single copy: keep the newest, delete each other one from the Volume's page in Ployz Cloud, which shows whether it is a mirror or an old copy, then run ployz volume restore data --from <server you kept>",
+        ),
+        (
+            "a deployed volume's slot",
+            placed().with_deployed_volumes([app_volume("data")].into()),
+            vec![('2', CopyRole::Slot)],
+            vec![],
+            "Volume data has no writer; second holds its only copy. Make it the writer: ployz volume restore data --from second",
+        ),
+        (
+            "a slot beside a restored volume's trash",
+            placed(),
+            vec![('2', CopyRole::Slot)],
+            vec![],
+            "Volume data has no writer; second holds its only copy. Its newest data may wait in first's Trash, which keeps it for 7 days after the delete; ployz volume trash ls --server first shows it and when it expires. Nothing is lost, but bringing it back into this Environment isn't supported yet",
         ),
     ] {
         let preview = runner_preview(&intent, &copies_snapshot(&copies, rows)).unwrap();

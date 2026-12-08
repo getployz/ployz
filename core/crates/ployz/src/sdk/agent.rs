@@ -237,36 +237,45 @@ async fn containers(
                 .observe_services(&machines)
                 .await
                 .map_err(RpcError::from)?;
-            let unanswered = unanswered_live(&machines, &live);
-            let names: BTreeMap<MachineId, &ServerName> = machines
-                .iter()
-                .map(|machine| (machine.machine.id, &machine.machine.name))
-                .collect();
-            let containers = live
-                .containers
-                .successes
-                .iter()
-                .flat_map(|success| &success.value)
-                .filter(|container| {
-                    container.kind == ContainerKind::ServiceContainer
-                        && &container.namespace == namespace
-                        && service.is_none_or(|service| container.service_name() == service)
-                })
-                .filter_map(|container| {
-                    let server = names.get(&container.machine_id)?;
-                    Some(report(container, server))
-                })
-                .collect();
-            Ok(ContainersAnswer {
-                containers,
-                servers: machines
-                    .iter()
-                    .map(|machine| machine.machine.name.clone())
-                    .collect(),
-                seen: seen(&machines, &unanswered),
-            })
+            Ok(containers_answer(&machines, &live, namespace, service))
         })
         .await
+}
+
+pub(crate) fn containers_answer<E>(
+    machines: &[MachineObservation],
+    live: &LiveServices<E>,
+    namespace: &Namespace,
+    service: Option<&ServiceName>,
+) -> ContainersAnswer {
+    let unanswered = unanswered_live(machines, live);
+    let names: BTreeMap<MachineId, &ServerName> = machines
+        .iter()
+        .map(|machine| (machine.machine.id, &machine.machine.name))
+        .collect();
+    let containers = live
+        .containers
+        .successes
+        .iter()
+        .flat_map(|success| &success.value)
+        .filter(|container| {
+            container.kind == ContainerKind::ServiceContainer
+                && &container.namespace == namespace
+                && service.is_none_or(|service| container.service_name() == service)
+        })
+        .filter_map(|container| {
+            let server = names.get(&container.machine_id)?;
+            Some(report(container, server))
+        })
+        .collect();
+    ContainersAnswer {
+        containers,
+        servers: machines
+            .iter()
+            .map(|machine| machine.machine.name.clone())
+            .collect(),
+        seen: seen(machines, &unanswered),
+    }
 }
 
 async fn logs(
@@ -696,9 +705,9 @@ fn health(observed: &HealthObservation) -> Option<Health> {
 
 /// The Servers a live Container read did not hear from: those that never invited it, and
 /// those that failed or were left out of it.
-fn unanswered_live(
+fn unanswered_live<E>(
     machines: &[MachineObservation],
-    live: &LiveServices<RpcError>,
+    live: &LiveServices<E>,
 ) -> BTreeSet<MachineId> {
     let mut unanswered = uninvited(machines);
     unanswered.extend(
