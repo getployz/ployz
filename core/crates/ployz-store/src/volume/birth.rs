@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::authority::{Births, CopyStep, PlannedVolume, PlannedVolumes};
-use ployz_core::config::SavedEnvironmentIntent;
+use ployz_core::config::{RestoredFrom, SavedEnvironmentIntent};
 use ployz_core::{DockerVolumeName, Namespace, RpcError, VolumeBirth};
 use serde_json::json;
 
@@ -37,6 +37,7 @@ pub(crate) fn planned(
     intent: &SavedEnvironmentIntent,
 ) -> Result<PlannedVolumes, RpcError> {
     let held = Held::read(tx, environment, intent)?;
+    let forgotten = forgotten_at(tx, environment)?;
     intent
         .volumes
         .iter()
@@ -49,11 +50,46 @@ pub(crate) fn planned(
                     moved: volume
                         .restored_from
                         .as_ref()
-                        .is_some_and(|from| from.moved.is_some()),
+                        .is_some_and(|from| moves(from, forgotten)),
                 },
             ))
         })
         .collect()
+}
+
+pub(crate) fn drop_forgotten_moves(
+    tx: &mut dyn Tx,
+    environment: &EnvironmentId,
+    intent: &mut SavedEnvironmentIntent,
+) -> Result<(), RpcError> {
+    let Some(forgotten) = forgotten_at(tx, environment)? else {
+        return Ok(());
+    };
+    for volume in &mut intent.volumes {
+        if volume
+            .restored_from
+            .as_ref()
+            .is_some_and(|from| from.moved.is_some() && !moves(from, Some(forgotten)))
+        {
+            volume.restored_from = None;
+        }
+    }
+    Ok(())
+}
+
+fn moves(from: &RestoredFrom, forgotten: Option<i64>) -> bool {
+    from.moved.is_some()
+        && forgotten.is_none_or(|forgotten| i64::try_from(from.at).is_ok_and(|at| at > forgotten))
+}
+
+fn forgotten_at(tx: &mut dyn Tx, environment: &EnvironmentId) -> Result<Option<i64>, RpcError> {
+    tx.query(
+        "SELECT MAX(cluster_forgotten_at) FROM config_environment WHERE organization_id = \
+         (SELECT organization_id FROM config_environment WHERE id = ?1)",
+        &[environment.as_str().into()],
+    )?
+    .first()
+    .map_or(Ok(None), |row| row.optional_int(0))
 }
 
 /// Record `births`, which an approval minted for Volumes of `intent` in `namespace`. A

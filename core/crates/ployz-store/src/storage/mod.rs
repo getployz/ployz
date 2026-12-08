@@ -459,6 +459,12 @@ const MIGRATIONS: &[(&str, Step)] = &[
         "0073_environment_asks_inherit",
         Step::Sql(include_str!("migrations/0073_environment_asks_inherit.sql")),
     ),
+    (
+        // When its Organization last forgot its Cluster: a move staged before then has
+        // nothing left to move.
+        "0074_cluster_forgotten_at",
+        Step::Sql(include_str!("migrations/0074_cluster_forgotten_at.sql")),
+    ),
 ];
 
 enum Step {
