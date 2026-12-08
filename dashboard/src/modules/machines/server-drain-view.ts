@@ -1,6 +1,5 @@
 import type { DrainReport, MachineRef, MoveFailure, OldCopyEnd, ServiceDrain, StayReason, Unconfirmed } from "@ployz/sdk";
 import type { LatestDrains } from "#/modules/machines/server-drain";
-import type { DataPlan, VolumeLine } from "#/modules/machines/server-drain-volumes";
 import { DRAIN_END_WORDS, type DrainEndCode } from "#/modules/machines/server-drain-states";
 import { splitQualifiedService } from "#/modules/machines/server-services";
 import { listNames } from "#/lib/plural";
@@ -31,14 +30,7 @@ export type DrainView =
   | { readonly kind: "queued"; readonly behind: string | null }
   /** Its turn came and the servers didn't answer: it tries again until they do, or its pending limit ends it. */
   | { readonly kind: "waiting" }
-  | {
-    readonly kind: "running";
-    readonly since: string;
-    /** The Server a Volume is moving to now, once the Engine's part is done; null otherwise. */
-    readonly moving: string | null;
-    /** Each Service moving, or about to move, with its data, once the Engine's part is done. */
-    readonly volumes: readonly DrainRow[];
-  }
+  | { readonly kind: "running"; readonly since: string }
   | {
     readonly kind: "finished";
     readonly at: string;
@@ -82,26 +74,20 @@ export function drainView(input: {
   switch (own.state) {
     case "pending": {
       if (own.serversSilent) return { kind: "waiting" };
-      // A Drain in the Organization holds the slot this one waits for, except while it waits on a Volume it moves.
+      // A Drain in the Organization holds the slot this one waits for.
       const behind = Object.entries(latest).find(([id, other]) => id !== server.id && other.state === "running");
       return { kind: "queued", behind: behind === undefined ? null : input.serverNames.get(behind[0]) ?? null };
     }
-    case "running": {
-      const lines = Object.values(own.lines);
-      const volumes = own.report?.services.flatMap((entry) => {
-        const line = own.lines[entry.service];
-        return line === undefined ? [] : [drainRow(entry, server.id, line)];
-      }) ?? [];
-      return { kind: "running", since: own.startedAt, moving: lines.find((line) => line.tone === "moving")?.to ?? null, volumes };
-    }
+    case "running":
+      return { kind: "running", since: own.startedAt };
     case "finished": {
       const { services, stopped } = own.report;
       return {
         kind: "finished",
         at: own.endedAt,
-        summary: drainSummary(own.report, server.name, own.lines),
+        summary: drainSummary(own.report, server.name),
         stoppedEarly: stopWords(stopped),
-        rows: services.map((entry) => drainRow(entry, server.id, own.lines[entry.service])),
+        rows: services.map((entry) => drainRow(entry, server.id)),
         again: !own.report.complete,
       };
     }
@@ -118,15 +104,10 @@ export function drainView(input: {
  * The counts line, in the order the page reads: moved, stopped, stayed, failed, not attempted, then what the Drain left
  * alone (no Project owns it, so it never chose it) and whether it couldn't check what's left.
  */
-export function drainSummary(report: DrainReport, serverName: string, lines: Readonly<Record<string, VolumeLine>> = {}): string {
+export function drainSummary(report: DrainReport, serverName: string): string {
   const { services, remaining } = report;
-  // A Volume's line, read from its move now, says what became of a Service the Engine left for its data.
-  const resultOf = (entry: ServiceDrain): ServiceDrain["result"] | "moving" => {
-    const tone = lines[entry.service]?.tone;
-    return tone === "moved" || tone === "failed" ? tone : tone === "moving" ? "moving" : entry.result;
-  };
-  const count = (...results: ReadonlyArray<ServiceDrain["result"] | "moving">) =>
-    services.filter((entry) => results.includes(resultOf(entry))).length;
+  const count = (...results: ReadonlyArray<ServiceDrain["result"]>) =>
+    services.filter((entry) => results.includes(entry.result)).length;
   const leftovers = (stopped: boolean) =>
     services.filter((entry) => entry.result === "old_copies" && leftoverStopped(entry.ends) === stopped).length;
   const stoppedCount = count("retired") + leftovers(true);
@@ -141,7 +122,6 @@ export function drainSummary(report: DrainReport, serverName: string, lines: Rea
   }
   const parts = [
     count("moved") > 0 ? `${count("moved")} moved` : null,
-    count("moving") > 0 ? `${count("moving")} moving` : null,
     stoppedCount > 0 ? `${stoppedCount} stopped` : null,
     stayedCount > 0 ? `${stayedCount} stayed` : null,
     count("failed", "not_retired") > 0 ? `${count("failed", "not_retired")} failed` : null,
@@ -161,34 +141,16 @@ const destinations = (moves: ReadonlyArray<{ readonly to: MachineRef }>) =>
 const movedBefore = (moves: ReadonlyArray<{ readonly to: MachineRef }>) =>
   moves.length > 0 ? ` Moved to ${destinations(moves)} before that.` : "";
 
-/** "moved to web-1" as a sentence: "Moved to web-1." */
+/** "it writes a volume here" as a sentence: "It writes a volume here." */
 const sentence = (text: string) => {
   const capital = `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
   return /[.!?]$/.test(capital) ? capital : `${capital}.`;
 };
 
-/**
- * One report entry as a row, with its Volume's line when the drain moved, or tried to move, its data. The line is read
- * now, so a move that finished after the drain ended still shows where it went.
- */
-export function drainRow(entry: ServiceDrain, drained: string, line?: VolumeLine): DrainRow {
+/** One report entry as a row; a stay Cloud named for the Service's data reads as Cloud named it. */
+export function drainRow(entry: ServiceDrain, drained: string): DrainRow {
   const row = engineRow(entry, drained);
-  if (line === undefined) return row;
-  const reason = sentence(line.text);
-  switch (line.tone) {
-    case "moved":
-      return entry.result === "moved"
-        ? { ...row, reason: row.reason ?? "Its data moved with it." }
-        : { ...row, tone: "moved", label: line.to === undefined ? "Moved with its data" : `Moved to ${line.to}`, reason, pinned: false };
-    case "moving":
-      return { ...row, tone: "neutral", label: line.to === undefined ? "Moving data" : `Moving data to ${line.to}`, reason, pinned: false };
-    case "waiting":
-      return { ...row, tone: "neutral", label: "Waiting", reason, pinned: false };
-    case "stayed":
-      return { ...row, tone: "stayed", label: "Stayed", reason, pinned: true };
-    case "failed":
-      return { ...row, tone: "failed", label: "Failed", reason, pinned: false };
-  }
+  return entry.detail === undefined ? row : { ...row, tone: "stayed", label: "Stayed", reason: sentence(entry.detail), pinned: true };
 }
 
 /** One report entry as the Engine left it. A `result` this page doesn't know (a newer Engine's) renders neutral. */
@@ -373,8 +335,6 @@ export type DrainDialogRow = {
   readonly stays: "global" | "data" | "unowned" | null;
   /** Why its data holds it here, when the forecast says; null otherwise. */
   readonly why: string | null;
-  /** The forecast says it moves with its data. */
-  readonly withData: boolean;
 };
 
 /**
@@ -385,15 +345,13 @@ export function drainDialogRows(
   view: DrainView,
   services: readonly RunningService[],
   strays: ReadonlySet<string>,
-  data: Readonly<Record<string, DataPlan>> = {},
+  data: Readonly<Record<string, string>> = {},
 ): DrainDialogRow[] {
   const pinned = new Set(view.kind === "finished" ? view.rows.filter((row) => row.pinned).map((row) => row.key) : []);
   const split = drainableServices(services, strays);
   const row = (service: RunningService, stays: DrainDialogRow["stays"]): DrainDialogRow => {
-    const plan = stays === null || stays === "data" ? data[service.identity] : undefined;
-    if (plan?.kind === "moves") return { key: service.identity, name: service.name, namespace: service.namespace, stays: null, why: null, withData: true };
-    const why = plan?.kind === "stays" ? plan.why : null;
-    return { key: service.identity, name: service.name, namespace: service.namespace, stays: why === null ? stays : "data", why, withData: false };
+    const why = stays === null || stays === "data" ? data[service.identity] ?? null : null;
+    return { key: service.identity, name: service.name, namespace: service.namespace, stays: why === null ? stays : "data", why };
   };
   const rows = [
     ...split.drainable.map((service) => row(service,

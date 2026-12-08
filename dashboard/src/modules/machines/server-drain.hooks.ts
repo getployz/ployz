@@ -2,7 +2,6 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { toErrorMessage } from "#/lib/error-message";
-import type { DataPlan } from "./server-drain-volumes";
 import { drainView, type DrainView } from "./server-drain-view";
 import { requestServerDrainServerFn } from "./server-drain.functions";
 import { serverDrainPreview, serverDrains } from "./server-drain.queries";
@@ -12,15 +11,15 @@ export type ServerDrain = {
   readonly view: DrainView;
   readonly ask: () => void;
   readonly dialog: { readonly open: boolean; readonly onOpenChange: (open: boolean) => void; readonly onConfirm: () => void };
-  /** What a Drain would do with each Service its data holds here, read while the dialog is open; empty until read. */
-  readonly data: Readonly<Record<string, DataPlan>>;
+  /** Why each Service its data holds here stays, read while the dialog is open; empty until read. */
+  readonly data: Readonly<Record<string, string>>;
 };
 
 /**
  * Drain on a Server page: the row reads as starting at once, asks Cloud in the background under a request id this tab
  * minted, and settles when that Drain's row arrives. Cloud answers with the Drain it admitted, which is another tab's
  * when one was already active on this Server; the row then waits on that one. Cloud refusing toasts its words.
- * While the dialog is open it reads which Services would move with their data.
+ * While the dialog is open it reads why each Service its data holds here stays.
  */
 export function useServerDrain(
   organizationSlug: string,

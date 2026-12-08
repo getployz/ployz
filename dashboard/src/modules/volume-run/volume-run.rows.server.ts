@@ -307,7 +307,7 @@ export const readRow = Effect.fn("VolumeRun.readRow")(function* (id: string) {
   return row;
 });
 
-export type ResolvedVolume = Omit<Effect.Success<ReturnType<typeof resolveVolume>>, "environment" | "born">;
+export type ResolvedVolume = Omit<Effect.Success<ReturnType<typeof resolveVolume>>, "environment" | "born" | "writer">;
 
 export const resolveVolume = Effect.fn("VolumeRun.resolveVolume")(function* (
   organizationId: string,
@@ -328,6 +328,7 @@ export const resolveVolume = Effect.fn("VolumeRun.resolveVolume")(function* (
     refquotaBytes: volume.storage.kind === "provisioned" ? volume.storage.maximumBytes : 0,
     recordedBytes: volume.recorded_storage ?? 0,
     born: volume.born === true,
+    writer: volume.mounts.length === 1 && !volume.shared_writes ? volume.mounts[0]?.service ?? null : null,
   };
 });
 
@@ -811,34 +812,6 @@ export const admitRun = Effect.fn("VolumeRun.admit")(function* (
   );
 });
 
-class GuardRefused extends Data.TaggedError("GuardRefused")<{ readonly refusal: StoreRefusal }> {}
-
-/**
- * A run admitted under `guard`, both in one transaction: `guard` reads and locks whatever the caller's own row needs.
- * It runs again once the insert holds the lane, since the insert may wait on another lane's commit, and a refusal
- * either time, or the lane's, rolls the insert and its event back. A drain admits its moves this way, under its own
- * row. Takes no lane.
- */
-export const admitGuardedRun = Effect.fn("VolumeRun.admitGuarded")(function* <E, R>(
-  caller: Caller,
-  input: { readonly volumeId: string } & VolumeRunInput,
-  volume: ResolvedVolume,
-  id: string,
-  guard: Effect.Effect<StoreRefusal | null, E, R>,
-) {
-  const database = yield* Database;
-  const guarded = guard.pipe(Effect.flatMap((refusal) => refusal === null ? Effect.void : Effect.fail(new GuardRefused({ refusal }))));
-  return yield* database.transaction(Effect.gen(function* () {
-    yield* guarded;
-    const { run } = yield* takeLane(caller, { input, volume, id }, null);
-    yield* guarded;
-    return { ok: true, run } as const;
-  })).pipe(
-    Effect.catchIf((error): error is LaneRefused | GuardRefused => error instanceof LaneRefused || error instanceof GuardRefused, (error) =>
-      Effect.succeed({ ok: false, refusal: error.refusal, owed: error instanceof LaneRefused ? error.owed ?? null : null } as const)),
-  );
-});
-
 /** Names the Server an owed refusal finishes on as the Cluster names it now. Call it with no row locked. */
 export const nameRefusal = Effect.fn("VolumeRun.nameRefusal")(function* (
   { refusal, busy, owed }: { readonly refusal: StoreRefusal; readonly busy: VolumeRunView; readonly owed: Owed | null },
@@ -1092,7 +1065,7 @@ export const requeueTakenMoves = Effect.fn("VolumeRun.requeueTakenMoves")(functi
 });
 
 /** The Release a Move's end queues, by the Move's id, so whoever started the Move finds it without a column. */
-export const releaseOfMove = (moveId: string) => uuidFrom(`ployz.move-release:${moveId}`);
+const releaseOfMove = (moveId: string) => uuidFrom(`ployz.move-release:${moveId}`);
 
 /**
  * Ends the running row `owned` picks. A Move it ended hands the Volume to a release run: back to A while warm, forward

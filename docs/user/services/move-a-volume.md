@@ -19,8 +19,12 @@ answering once `web-1` has handed the service on, the deploy can't tell whether 
 see
 [When a deploy handed it to a server that stopped answering](volumes.md#when-a-deploy-handed-it-to-a-server-that-stopped-answering).
 
-For such a service, `ployz volume move` is refused with
-`… is the writer here, and a stateful Service's data changes Server only with ployz service move SERVICE --to SERVER. Nothing changed.`
+For such a service, `ployz volume move` is refused before anything changes:
+
+```text
+db writes data. Move it with ployz service move db --to web-2, then ployz deploy.
+```
+
 For other volumes, `ployz volume move` takes the volume, and the service that mounts it, to
 another server:
 

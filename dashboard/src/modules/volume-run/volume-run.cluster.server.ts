@@ -34,7 +34,11 @@ export const planVolumeRun = Effect.fn("VolumeRun.plan")(function* (
   organizationId: string,
   input: PlanRequest,
 ) {
-  const { environment, born, ...volume } = yield* resolveVolume(organizationId, input.environment, input.volumeId);
+  const { environment, born, writer, ...volume } = yield* resolveVolume(organizationId, input.environment, input.volumeId);
+  if (input.kind === "move" && writer !== null) {
+    const message = `${writer} writes ${volume.volumeName}. Move it with ployz service move ${writer} --to ${input.args.to}, then ployz deploy.`;
+    return { ok: false, refusal: { code: "conflict", message, details: null } } satisfies VolumeRunPlan;
+  }
   if (input.kind === "seed") {
     const refusal = yield* seedLandingRefusal(organizationId, input.environment, input.volumeId, input.args.into.volumeId);
     if (refusal !== null) return { ok: false, refusal } satisfies VolumeRunPlan;
@@ -526,11 +530,9 @@ const holderOn = (
   return { ok: true, holder } as const;
 };
 
-/** The one Service container on `machine` that mounts this Volume, read without a run: a drain asks before it admits one. */
-export const readHolder = Effect.fn("VolumeRun.readHolder")(function* (
-  ctx: Pick<RunContext, "organizationId" | "dockerVolume" | "volumeName">,
-  machine: MachineRef,
-) {
+/** The one Service container on `machine` that mounts this Volume, whose image B needs before the cut. */
+export const findHolder = Effect.fn("VolumeRun.findHolder")(function* (ctx: RunContext, inngestRunId: string, machine: MachineRef) {
+  yield* requireOwner(ctx.id, inngestRunId);
   const found = holderOn(ctx, (yield* volumeFrame(ctx.organizationId, ctx.dockerVolume)).containers, machine);
   if (!found.ok) return found;
   const { holder } = found;
@@ -541,12 +543,6 @@ export const readHolder = Effect.fn("VolumeRun.readHolder")(function* (
     running: holder.runtime.state === "running",
   };
   return { ok: true, holder: holderOf } as const;
-});
-
-/** The one Service container on `machine` that mounts this Volume, whose image B needs before the cut. */
-export const findHolder = Effect.fn("VolumeRun.findHolder")(function* (ctx: RunContext, inngestRunId: string, machine: MachineRef) {
-  yield* requireOwner(ctx.id, inngestRunId);
-  return yield* readHolder(ctx, machine);
 });
 
 type CreateStart = Extract<CopyStart, { kind: "create" }>;
