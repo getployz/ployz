@@ -45,7 +45,6 @@ const ofRemoval = (removal: Pick<Removal, "organizationId" | "userId">) =>
 const answersOf = (removal: Pick<Removal, "organizationId" | "userId">) =>
   and(eq(memberKeyRemovalServer.organizationId, removal.organizationId), eq(memberKeyRemovalServer.userId, removal.userId));
 
-/** The full keys of `removal`: its passkeys, and each of its Devices a Server that answered lists. */
 const keysOf = (removal: Removal, listed: ReadonlyMap<string, string>): KeyRef[] => [
   ...removal.passkeys.map((key): KeyRef => ({ kind: "passkey", key })),
   ...removal.devices.flatMap((code): KeyRef[] => {
@@ -54,7 +53,6 @@ const keysOf = (removal: Removal, listed: ReadonlyMap<string, string>): KeyRef[]
   }),
 ];
 
-/** Every Device key the Organization's Servers list, by code, and whether every Server answered. */
 const listedDevices = Effect.fn("KeyRemoval.listedDevices")(function* (organizationId: string) {
   const loaded = yield* loadOrganizationConnections(organizationId);
   const listed = new Map<string, string>();
@@ -77,10 +75,6 @@ const listedDevices = Effect.fn("KeyRemoval.listedDevices")(function* (organizat
   return { listed, everyServer: answered === serversOf(loaded.connections).length };
 });
 
-/**
- * The Organization's people whose keys are still being removed from its Servers: what to sign, and for a signed
- * removal, the Servers that haven't removed them and the ones that refused.
- */
 export const keyRemovals = Effect.fn("KeyRemoval.list")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
   const rows = yield* drizzle.select().from(memberKeyRemoval).where(eq(memberKeyRemoval.organizationId, organizationId)).orderBy(memberKeyRemoval.createdAt);
@@ -129,8 +123,7 @@ const RemovalBody = Schema.fromJsonString(Schema.Struct({
   }),
 }));
 
-/** Whether each of `steps` removes a key of `removal` from `cluster`. */
-const namesOnly = (removal: Removal, cluster: string, steps: readonly Signed[]) => steps.every((step) => {
+const removesOnlyKeysOf = (removal: Removal, cluster: string, steps: readonly Signed[]) => steps.every((step) => {
   const body = Schema.decodeUnknownOption(RemovalBody)(step.body);
   if (body._tag === "None" || body.value.cluster !== cluster) return false;
   const key = body.value.change.key;
@@ -181,7 +174,6 @@ export const deliverKeyRemovals = Effect.fn("KeyRemoval.deliver")(function* (org
   }), { discard: true });
 });
 
-/** Keeps the removals an owner or admin signed of `userId`'s keys, then hands them to the Servers. */
 export const signKeyRemoval = Effect.fn("KeyRemoval.sign")(function* (
   organizationId: string,
   signedBy: string,
@@ -192,7 +184,7 @@ export const signKeyRemoval = Effect.fn("KeyRemoval.sign")(function* (
   if (removal === undefined) return yield* new KeyRemovalRefused({ message: "Their keys are already removed." });
   const loaded = yield* loadOrganizationConnections(organizationId);
   const cluster = loaded.kind === "ready" ? loaded.sealingPublicKey : null;
-  if (cluster === null || input.steps.length === 0 || !namesOnly(removal, cluster, input.steps)) {
+  if (cluster === null || input.steps.length === 0 || !removesOnlyKeysOf(removal, cluster, input.steps)) {
     return yield* new KeyRemovalRefused({ message: "That removal names other keys. Try again." });
   }
   yield* drizzle.delete(memberKeyRemovalServer).where(answersOf(removal));
@@ -219,7 +211,6 @@ export const CliKeyRemovalsInput = Schema.Struct({
   sign: Schema.optional(Schema.Struct({ userId: Schema.String, steps: Schema.Array(SignedStep).check(Schema.isMaxLength(64)) })),
 });
 
-/** `ployz device rm --left` and `ployz device ls`: the removals still under way, after keeping the one `sign` names. */
 export const cliKeyRemovals = Effect.fn("KeyRemoval.cli")(function* (
   caller: Caller,
   input: typeof CliKeyRemovalsInput.Type,

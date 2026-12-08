@@ -4,11 +4,6 @@ import { check, foreignKey, jsonb, pgTable, primaryKey, text, timestamp, uuid } 
 import { createdAt } from "#/db/tables";
 import { organization } from "#/modules/organization/tables";
 
-/**
- * The keys of a person who left an Organization, until every one of its Servers removed them. `steps` are the removals
- * an owner or admin signed, which Cloud only hands on; null until someone signs them. `userId` has no reference, so a
- * deleted account's removal still finishes.
- */
 export const memberKeyRemoval = pgTable("member_key_removal", {
   organizationId: uuid("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
   userId: uuid("user_id").notNull(),
@@ -24,7 +19,6 @@ export const memberKeyRemoval = pgTable("member_key_removal", {
   primaryKey({ columns: [table.organizationId, table.userId] }),
 ]);
 
-/** One Server's answer to a signed removal: when it removed every key, or why it refused. */
 export const memberKeyRemovalServer = pgTable("member_key_removal_server", {
   organizationId: uuid("organization_id").notNull(),
   userId: uuid("user_id").notNull(),

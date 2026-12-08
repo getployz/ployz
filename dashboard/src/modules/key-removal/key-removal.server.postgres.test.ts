@@ -78,6 +78,7 @@ it.live("a removed member's passkeys and Devices stay pending until every Server
     yield* provided(removeMembership(ORGANIZATION, mo, ownerId));
     yield* provided(removeMembership(ORGANIZATION, linus, ownerId));
     expect(yield* drizzle.select({ userId: memberKeyRemoval.userId }).from(memberKeyRemoval)).toEqual([{ userId: linus }]);
+    yield* drizzle.delete(user).where(eq(user.id, linus));
 
     const pending = yield* withServers(keyRemovals(ORGANIZATION));
     expect(pending).toEqual({

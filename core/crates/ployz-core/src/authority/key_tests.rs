@@ -318,7 +318,7 @@ mod passkey_device {
             );
         }
         let stranger = sent(
-            &draft.steps[0],
+            draft.steps.first().unwrap(),
             &draft.bundle,
             &Authenticator::eddsa([8; 32]),
         );

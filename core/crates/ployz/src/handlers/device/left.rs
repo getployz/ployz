@@ -1,7 +1,3 @@
-//! The keys of people who left the Organization, which Ployz Cloud holds until every
-//! Server removed them. This computer's Device signs each removal; Cloud only hands it on,
-//! and each Server checks the signature itself.
-
 use ployz_core::SealingPublicKey;
 use ployz_core::authority::{KeyChange, KeyRef, KeyStep, Signed};
 use reqwest::Method;
@@ -72,7 +68,6 @@ async fn read(
     cloud::account::call(credential, Method::POST, "key-removals", Some(&body)).await
 }
 
-/// The removals still under way, for `ployz device ls` to show. `None` when Cloud can't say.
 pub(super) async fn under_way(credential: &Credential) -> Option<Removals> {
     let organization = cloud::account::acting_in(credential).await.ok()?;
     read(credential, &organization.id, None).await.ok()
@@ -84,11 +79,6 @@ pub(super) fn show(removals: &Removals) {
     }
 }
 
-/// Sign the removal of every key Cloud holds for people who left, with `signing`, and
-/// hand each to Cloud, which delivers it to every Server.
-///
-/// # Errors
-/// Returns Cloud's refusal or a signing failure.
 pub(super) async fn remove(
     credential: &Credential,
     signing: &DeviceSigning,

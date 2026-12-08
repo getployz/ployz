@@ -50,7 +50,7 @@ const refusalFor = (members: ReadonlyArray<{ userId: string; role: MemberRole }>
 /**
  * The one place a membership ends. The user's Organization Tokens and agent connections there go with it, their
  * sessions acting there move to their next Organization or none, and their devices' holders on its Servers are retired
- * once it commits. Their passkeys and Devices stay trusted on its Servers until an owner or admin signs their removal. It refuses to remove the last owner. Locks the Organization's member rows, so a concurrent removal
+ * once it commits. It refuses to remove the last owner. Locks the Organization's member rows, so a concurrent removal
  * or role change waits.
  */
 export const removeMembership = Effect.fn("Organization.removeMembership")(function* (organizationId: string, userId: string, askedBy: string) {
