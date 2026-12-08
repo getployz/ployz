@@ -275,8 +275,9 @@ other internal logs. An install that ran the profile before this release still h
 ones. To free that space, drop them once after upgrading:
 
 ```sh
+docker compose --profile observe up -d --wait clickhouse
 docker compose --profile observe exec -T clickhouse clickhouse-client -q "SELECT 'DROP TABLE system.' || name || ' SYNC;' FROM system.tables WHERE database = 'system' AND match(name, '_log(_[0-9]+)?\$') AND engine LIKE '%MergeTree' FORMAT TSVRaw" \
-  | docker compose --profile observe exec -T clickhouse clickhouse-client --multiquery
+  | docker compose --profile observe exec -T clickhouse clickhouse-client --multiquery --max_table_size_to_drop=0
 ```
 
 Ployz masks the values it sealed from what a server sends, but only on a best-effort basis.
