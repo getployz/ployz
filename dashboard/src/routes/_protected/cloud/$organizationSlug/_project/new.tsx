@@ -40,7 +40,7 @@ function RouteComponent() {
       </div>
       <div className="relative flex w-full max-w-md flex-col gap-4">
         <h1 className="text-2xl font-semibold">New project</h1>
-        <ServiceCreateCommand organizationSlug={organizationSlug} template={template} />
+        <ServiceCreateCommand organizationSlug={organizationSlug} templateId={template} />
       </div>
     </div>
   );

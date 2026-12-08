@@ -91,8 +91,7 @@ type ProjectCommandProps = {
   mode?: "project";
   organizationSlug: string;
   initialPanel?: CreatePanel;
-  /** A template id to open ready to install, as `/new?template=n8n` links do. */
-  template?: string;
+  templateId?: string;
 };
 
 type ServiceCommandProps = {
@@ -510,7 +509,7 @@ function useServiceCreateActions({
 
 export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
   const mode: CreateMode = props.mode === "service" ? "service" : "project";
-  const [linkedTemplate, setLinkedTemplate] = useState(props.mode === "service" ? undefined : props.template);
+  const [linkedTemplate, setLinkedTemplate] = useState(props.mode === "service" ? undefined : props.templateId);
   const [panel, setPanel] = useState<Panel>({ kind: linkedTemplate ? "template" : props.initialPanel ?? "root" });
   const [query, setQuery] = useState("");
   const presentation = pickerPresentation(panel, mode);
