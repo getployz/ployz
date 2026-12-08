@@ -874,7 +874,7 @@ async fn pull(
     from: &str,
     mut sent: Option<Sent>,
 ) -> Result<(), Failed> {
-    let mut downloads = crate::docker_image::Downloads::proxied();
+    let mut downloads = crate::docker_image::Downloads::default();
     let output = docker
         .output_lines(&["pull", "--platform", platform, from], |line| {
             if let Some((id, status)) = line.split_once(": ") {
@@ -892,7 +892,6 @@ async fn pull(
             }
         })
         .await;
-    drop(downloads);
     crate::progress::moved();
     let output = output.map_err(Failed::Unpulled)?;
     match output.status.code() {
@@ -1039,8 +1038,6 @@ impl ImageProxy {
     }
 }
 
-/// How long a relayed connection may carry no byte either way before it closes. A source
-/// that stops answering then fails Docker's fetch instead of holding the pull open.
 const RELAY_IDLE: Duration = Duration::from_secs(30);
 
 async fn relay(inbound: TcpStream, source: SocketAddr) -> std::io::Result<()> {
@@ -1147,6 +1144,10 @@ mod tests {
             );
             let pulls = pulls_in(&root, script);
             let work = async move {
+                crate::progress::phase(ployz_core::ServerPhase::Pulling {
+                    layers_done: 0,
+                    layers: 0,
+                });
                 let _ = crate::progress::busy(pull(&pulls.cli, "linux/amd64", "app", None)).await;
                 never_answers()
             };
@@ -1161,7 +1162,10 @@ mod tests {
             let span = WINDOW * 6;
             let frames = frames_during(&mut stream, span).await;
             drop(stream);
-            assert!(longest_silence(&frames, span) < WINDOW, "{case}: {frames:?}");
+            assert!(
+                longest_silence(&frames, span) < WINDOW,
+                "{case}: {frames:?}"
+            );
             assert!(
                 frames
                     .iter()
@@ -1176,9 +1180,7 @@ mod tests {
     async fn a_relayed_connection_closes_once_its_source_stops_answering() {
         let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let destination = ImageIngestDestination {
-            management_address: ployz_core::ManagementAddress(
-                Ipv4Addr::LOCALHOST.to_ipv6_mapped(),
-            ),
+            management_address: ployz_core::ManagementAddress(Ipv4Addr::LOCALHOST.to_ipv6_mapped()),
             port: silent.local_addr().unwrap().port(),
         };
         let proxy = ImageProxy::open(destination).await.unwrap();
