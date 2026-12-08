@@ -847,6 +847,25 @@ async fn a_slot_a_backup_restore_owns_is_refused_to_every_other_copy_route() {
 }
 
 #[tokio::test]
+async fn only_its_restore_finishes_a_landing_a_backup_restore_began() {
+    let test = test_dir();
+    let (socket, server) = start(&test, USABLE_POOL, &["root", "volume", "mirror"]);
+    set_snapshots(&test, ROOT, &[("f-1", 13)]);
+    set_property(&test, ROOT, "ployz:seed", "13");
+    set_property(&test, SLOT, "ployz:backup-restore", &restore_step());
+
+    let seeded = post(
+        &socket,
+        "/Volume.Seed",
+        json!({"name": "sibling", "into": "data", "guid": "13"}),
+    )
+    .await;
+    assert!(seeded.get("Err").is_some(), "{seeded}");
+    assert!(effects(&commands(&test)).is_empty());
+    server.abort();
+}
+
+#[tokio::test]
 async fn a_backup_restore_starting_over_clears_what_it_received_into_its_slot() {
     let test = test_dir();
     let step = restore_step();

@@ -522,6 +522,15 @@ impl VolumeStorage {
         let root = DatasetLayout::of(pool).root(into);
         let parent = DatasetLayout::of(pool).slot_parent(into);
         let slot = Self::slot(datasets, pool, into).is_some();
+        if slot {
+            let restoring = self.marks(&parent).local(Mark::BackupRestore).await?;
+            let owner = copy
+                .filter(|copy| matches!(copy.from, CopySource::Backup { .. }))
+                .map(|copy| copy.step.to_string());
+            if restoring.is_some() && restoring != owner {
+                return Ok(SeedProgress::Taken);
+            }
+        }
         if Self::dataset(datasets, pool, into)?.is_some() {
             let seed = self.marks(&root).get(Mark::Seed).await?;
             if seed != Some(guid.to_string()) {
@@ -546,15 +555,6 @@ impl VolumeStorage {
             );
         }
         let fs = Self::slot_fs(datasets, pool, into).map(|fs| fs.name.clone());
-        if slot {
-            let restoring = self.marks(&parent).local(Mark::BackupRestore).await?;
-            let owner = copy
-                .filter(|copy| matches!(copy.from, CopySource::Backup { .. }))
-                .map(|copy| copy.step.to_string());
-            if restoring.is_some() && restoring != owner {
-                return Ok(SeedProgress::Taken);
-            }
-        }
         if let Some(copy) = copy
             && slot
         {
