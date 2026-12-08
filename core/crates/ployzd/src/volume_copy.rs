@@ -262,6 +262,12 @@ pub struct BackupSnapped {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct BackupKeepRequest {
     pub writing: Vec<BackupKept>,
+    pub absent_before: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct BackupReleased {
+    pub absent: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

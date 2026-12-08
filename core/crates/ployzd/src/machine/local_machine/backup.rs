@@ -17,11 +17,21 @@ use crate::backup_upload::{Upload, UploadError, Uploaded, kept, kept_volumes, re
 use crate::bucket::{Bucket, BucketError};
 use crate::filesystem::atomic_write;
 use crate::sealing_key::SealingKey;
-use crate::volume_copy::{BACKUP_KEEP_ROUTE, BackupKeep, BackupKeepRequest, BackupKept};
+use crate::volume_copy::{
+    BACKUP_KEEP_ROUTE, BackupKeep, BackupKeepRequest, BackupKept, BackupReleased,
+};
 
 const HELD_FILE: &str = "backup-bucket.json";
 
-static BACKING_UP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static BACKING_UP: tokio::sync::Mutex<Absent> = tokio::sync::Mutex::const_new(Absent {
+    datasets: Vec::new(),
+    volumes: Vec::new(),
+});
+
+struct Absent {
+    datasets: Vec<String>,
+    volumes: Vec<VolumeOrigin>,
+}
 
 fn schedule() -> Schedule {
     #[cfg(feature = "verify-faults")]
@@ -268,7 +278,7 @@ impl LocalMachine {
         &self,
         BackupNowRequest { volume }: BackupNowRequest,
     ) -> Result<BackupNowDone, Error> {
-        let Ok(alone) = BACKING_UP.try_lock() else {
+        let Ok(mut alone) = BACKING_UP.try_lock() else {
             return Ok(BackupNowDone::AlreadyRunning);
         };
         let (opened, key) = self.raise_held_bucket().await?;
@@ -293,7 +303,6 @@ impl LocalMachine {
         };
         let local = self.clone();
         tokio::spawn(async move {
-            let _alone = alone;
             let uploaded = local
                 .upload(&opened, &keys, volume, &name)
                 .finish(reserved)
@@ -301,6 +310,9 @@ impl LocalMachine {
             local
                 .after_upload(&opened, &keys, volume, SystemTime::now(), uploaded)
                 .await;
+            if let Err(error) = local.refresh_holds(&opened, &keys, &mut alone, false).await {
+                tracing::warn!(error = %ployz_core::error_chain::inline(&error), "the backup holds' refresh failed");
+            }
         });
         Ok(BackupNowDone::Started {
             upload: reserved.upload,
@@ -308,7 +320,7 @@ impl LocalMachine {
     }
 
     pub(crate) async fn back_up_hourly(&self) -> Result<(), Error> {
-        let _alone = BACKING_UP.lock().await;
+        let mut absent = BACKING_UP.lock().await;
         let (opened, key) = match self.raise_held_bucket().await {
             Ok(held) => held,
             Err(Error::Backup(BackupError::NoBucket | BackupError::NoSealingKey)) => {
@@ -335,7 +347,7 @@ impl LocalMachine {
             self.after_upload(&opened, &keys, *volume, now, uploaded)
                 .await;
         }
-        self.refresh_holds(&opened, &keys).await
+        self.refresh_holds(&opened, &keys, &mut absent, true).await
     }
 
     async fn after_upload(
@@ -357,16 +369,31 @@ impl LocalMachine {
         }
     }
 
-    async fn refresh_holds(&self, opened: &Opened, keys: &BackupKeys) -> Result<(), Error> {
+    async fn refresh_holds(
+        &self,
+        opened: &Opened,
+        keys: &BackupKeys,
+        absent: &mut Absent,
+        hourly: bool,
+    ) -> Result<(), Error> {
         if self.docker().is_err() {
             return Ok(());
         }
         let volumes = self.baton_volumes().await?;
         let data_dir = self.owner.data_dir();
-        for volume in kept_volumes(data_dir).map_err(BackupError::from)? {
-            if !volumes.iter().any(|(origin, _)| *origin == volume) {
-                retire(data_dir, volume).map_err(BackupError::from)?;
+        if hourly {
+            let mut gone = Vec::new();
+            for volume in kept_volumes(data_dir).map_err(BackupError::from)? {
+                if volumes.iter().any(|(origin, _)| *origin == volume) {
+                    continue;
+                }
+                if absent.volumes.contains(&volume) {
+                    retire(data_dir, volume).map_err(BackupError::from)?;
+                } else {
+                    gone.push(volume);
+                }
             }
+            absent.volumes = gone;
         }
         let mut writing = Vec::new();
         for (volume, name) in &volumes {
@@ -393,10 +420,25 @@ impl LocalMachine {
                 keep,
             });
         }
-        self.plugin
-            .call::<()>(BACKUP_KEEP_ROUTE, &BackupKeepRequest { writing })
+        let absent_before = if hourly {
+            absent.datasets.clone()
+        } else {
+            Vec::new()
+        };
+        let released: BackupReleased = self
+            .plugin
+            .call(
+                BACKUP_KEEP_ROUTE,
+                &BackupKeepRequest {
+                    writing,
+                    absent_before,
+                },
+            )
             .await
             .map_err(|error| BackupError::Upload(error.into()))?;
+        if hourly {
+            absent.datasets = released.absent;
+        }
         Ok(())
     }
 

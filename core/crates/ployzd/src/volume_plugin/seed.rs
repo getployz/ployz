@@ -805,7 +805,7 @@ impl VolumeStorage {
             .expect("zfs receive stdin is piped");
         let exits = {
             let pipe = async move {
-                stdin.write_all(&record).await?;
+                stdin.write_all(record.bytes()).await?;
                 tokio::io::copy(&mut stream, &mut stdin).await.map(drop)
             };
             let all = async { tokio::join!(pipe, exited(send.child()), exited(receive.child())) };

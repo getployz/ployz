@@ -1,6 +1,7 @@
 use std::{
     collections::BTreeMap,
     io,
+    num::NonZeroU64,
     path::{Path, PathBuf},
     process::Stdio,
     time::SystemTime,
@@ -334,18 +335,16 @@ pub(crate) async fn send(
         .spawn()
         .map_err(|error| UploadError::Send(format!("could not run zfs send: {error}")))?;
     let mut stdout = child.stdout.take().expect("zfs send stdout is piped");
-    let record = begin::read(&mut stdout, guid, begin::READ_BOUND)
+    let begun = begin::read(&mut stdout, guid, begin::READ_BOUND)
         .await
         .map_err(|error| UploadError::Send(error.to_string()))?;
-    let from = begin::from_guid(&record);
-    if from != base.as_ref().map_or(0, |base| base.guid) {
-        return Err(UploadError::OtherBase(from));
+    let from = begun.base_guid().map(NonZeroU64::get);
+    if from != base.as_ref().map(|base| base.guid) {
+        return Err(UploadError::OtherBase(from.unwrap_or(0)));
     }
-    let mut stream = record.as_slice().chain(stdout);
+    let mut stream = begun.bytes().as_slice().chain(stdout);
     let prefix = attempt_prefix(backups.volume, reserved.upload, reserved.attempt);
-    let landed = backups.bucket.sizes(&prefix).await?;
     let put = async |index: u64, plaintext: &[u8]| -> Result<(), UploadError> {
-        let key = prefix.clone().join(format!("{index:08}"));
         let sealed = backups.keys.seal_chunk(
             ChunkAt {
                 volume: backups.volume,
@@ -355,12 +354,10 @@ pub(crate) async fn send(
             },
             plaintext,
         );
-        let stored = landed
-            .iter()
-            .any(|(at, size)| *at == key && *size == sealed.len() as u64);
-        if !stored {
-            backups.bucket.put(&key, sealed).await?;
-        }
+        backups
+            .bucket
+            .put(&prefix.clone().join(format!("{index:08}")), sealed)
+            .await?;
         Ok(())
     };
     let mut chunks = Vec::new();

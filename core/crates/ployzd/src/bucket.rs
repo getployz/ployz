@@ -120,15 +120,6 @@ impl Bucket {
             .await?)
     }
 
-    pub(crate) async fn sizes(&self, prefix: &Path) -> Result<Vec<(Path, u64)>, BucketError> {
-        Ok(self
-            .store
-            .list(Some(prefix))
-            .map_ok(|meta| (meta.location, meta.size))
-            .try_collect()
-            .await?)
-    }
-
     pub(crate) async fn volumes(&self) -> Result<Vec<VolumeOrigin>, BucketError> {
         let listed = self
             .store

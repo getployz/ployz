@@ -71,7 +71,7 @@ fn at(reserved: &Reserved, volume: VolumeOrigin, index: u64) -> ChunkAt {
 }
 
 #[tokio::test]
-async fn a_failed_send_stores_no_short_chunk_and_its_retry_replaces_one_left_short() {
+async fn a_failed_send_stores_no_short_chunk_and_its_retry_rewrites_every_chunk() {
     let zfs = FakeZfs::new();
     let bucket = Bucket::in_memory();
     let keys = BackupKeys::derive(&[7; 32]);
@@ -92,9 +92,11 @@ async fn a_failed_send_stores_no_short_chunk_and_its_retry_replaces_one_left_sho
     assert!(matches!(failed, Err(UploadError::Send(_))), "{failed:?}");
     assert!(bucket.list(&prefix).await.unwrap().is_empty());
 
+    let mut earlier = record(TARGET, 0);
+    earlier.extend_from_slice(b"uvwxyz");
     let first = prefix.clone().join("00000000");
     bucket
-        .put(&first, keys.seal_chunk(at(&reserved, volume, 0), &short))
+        .put(&first, keys.seal_chunk(at(&reserved, volume, 0), &earlier))
         .await
         .unwrap();
     let mut whole = record(TARGET, 0);

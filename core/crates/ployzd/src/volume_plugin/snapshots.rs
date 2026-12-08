@@ -11,8 +11,9 @@ use crate::{
     dataset_layout::DatasetLayout,
     machine_pool::MachinePool,
     volume_copy::{
-        BackupKeep, BackupKeepRequest, BackupSince, BackupSinceRequest, BackupSnapRequest,
-        BackupSnapped, SnapshotTakeRequest, SnapshotTickRequest, SnapshotTicked, TakenSnapshot,
+        BackupKeep, BackupKeepRequest, BackupReleased, BackupSince, BackupSinceRequest,
+        BackupSnapRequest, BackupSnapped, SnapshotTakeRequest, SnapshotTickRequest, SnapshotTicked,
+        TakenSnapshot,
     },
 };
 
@@ -71,7 +72,7 @@ pub(super) async fn backup_since(
 pub(super) async fn backup_keep(
     State(storage): State<VolumeStorage>,
     Json(request): Json<BackupKeepRequest>,
-) -> Json<std::result::Result<(), RpcError>> {
+) -> Json<std::result::Result<BackupReleased, RpcError>> {
     Json(storage.backup_keep(&request).await.map_err(RpcError::from))
 }
 
@@ -213,10 +214,10 @@ impl VolumeStorage {
         Ok(BackupSince { since })
     }
 
-    async fn backup_keep(&self, request: &BackupKeepRequest) -> Result<()> {
+    async fn backup_keep(&self, request: &BackupKeepRequest) -> Result<BackupReleased> {
         let (_held, _installation) = self.admit_mutation().await?;
         let Some(pool) = self.pool.one_usable().await? else {
-            return Ok(());
+            return Ok(BackupReleased::default());
         };
         let datasets = self.datasets(&pool).await?;
         let mut writing = Vec::new();
@@ -232,13 +233,24 @@ impl VolumeStorage {
                 writing.push((dataset.name.clone(), keep));
             }
         }
+        let mut absent = Vec::new();
         for dataset in &datasets {
+            let listed = self.listed(&dataset.name).await?;
             let keeper = match writing.iter().find(|(name, _)| *name == dataset.name) {
                 Some((_, Some(keep))) => BackupKeeper::Keeps(keep),
                 Some((_, None)) => BackupKeeper::Unread,
-                None => BackupKeeper::NotWrittenHere,
+                None => {
+                    let held = BackupKeeper::NotWrittenHere {
+                        absent_last_pass: true,
+                    };
+                    if !backup_released(&listed, held).is_empty() {
+                        absent.push(dataset.name.clone());
+                    }
+                    BackupKeeper::NotWrittenHere {
+                        absent_last_pass: request.absent_before.contains(&dataset.name),
+                    }
+                }
             };
-            let listed = self.listed(&dataset.name).await?;
             for snapshot in backup_released(&listed, keeper) {
                 if self.backup_held(&dataset.name, snapshot).await? {
                     self.zfs(&[
@@ -250,7 +262,7 @@ impl VolumeStorage {
                 }
             }
         }
-        Ok(())
+        Ok(BackupReleased { absent })
     }
 
     async fn hold_backup(&self, dataset: &str, snapshot: &str) -> Result<()> {

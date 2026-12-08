@@ -6,7 +6,7 @@
 //! these bytes. Only a substream qualifies: `-R`, `-p` and `-I` wrap theirs in a compound
 //! BEGIN whose substreams this check never sees.
 
-use std::time::Duration;
+use std::{num::NonZeroU64, time::Duration};
 
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 
@@ -44,7 +44,7 @@ pub enum BeginError {
 /// # Errors
 /// Returns a [`BeginError`] unless `record` is a substream BEGIN whose `drr_toguid` is
 /// `guid`, in either byte order.
-pub fn check(record: &[u8; RECORD_BYTES], guid: u64) -> Result<(), BeginError> {
+pub fn check(record: &[u8; RECORD_BYTES], guid: u64) -> Result<Begin, BeginError> {
     let u32_at = |at: usize, swap: bool| {
         let raw = u32::from_le_bytes(field(record, at));
         if swap { raw.swap_bytes() } else { raw }
@@ -77,18 +77,27 @@ pub fn check(record: &[u8; RECORD_BYTES], guid: u64) -> Result<(), BeginError> {
             found,
         });
     }
-    Ok(())
+    Ok(Begin {
+        record: *record,
+        from: NonZeroU64::new(u64_at(48, swap)),
+    })
 }
 
-/// `drr_fromguid` of a record [`check`] passed: the snapshot an incremental stream builds
-/// on, 0 for a full one.
-#[must_use]
-pub fn from_guid(record: &[u8; RECORD_BYTES]) -> u64 {
-    let raw = u64::from_le_bytes(field(record, 48));
-    if u64::from_le_bytes(field(record, 8)) == DMU_BACKUP_MAGIC {
-        raw
-    } else {
-        raw.swap_bytes()
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Begin {
+    record: [u8; RECORD_BYTES],
+    from: Option<NonZeroU64>,
+}
+
+impl Begin {
+    #[must_use]
+    pub const fn bytes(&self) -> &[u8; RECORD_BYTES] {
+        &self.record
+    }
+
+    #[must_use]
+    pub const fn base_guid(&self) -> Option<NonZeroU64> {
+        self.from
     }
 }
 
@@ -109,7 +118,7 @@ pub async fn read(
     stream: &mut (impl AsyncRead + Unpin),
     guid: u64,
     bound: Duration,
-) -> Result<[u8; RECORD_BYTES], BeginError> {
+) -> Result<Begin, BeginError> {
     let mut record = [0; RECORD_BYTES];
     let mut filled = 0;
     let reading = async {
@@ -125,8 +134,7 @@ pub async fn read(
     tokio::time::timeout(bound, reading)
         .await
         .map_err(|_| BeginError::Slow(bound))??;
-    check(&record, guid)?;
-    Ok(record)
+    check(&record, guid)
 }
 
 #[cfg(test)]
@@ -145,7 +153,11 @@ mod tests {
     #[test]
     fn a_real_substream_begin_passes_only_for_the_snapshot_it_builds() {
         for record in [FULL, INCREMENTAL] {
-            assert_eq!(check(record, TO), Ok(()));
+            assert_eq!(check(record, TO).map(|begin| *begin.bytes()), Ok(*record));
+            assert_eq!(
+                check(record, TO).unwrap().base_guid().is_some(),
+                record == INCREMENTAL
+            );
             assert_eq!(
                 check(record, TO + 1),
                 Err(BeginError::OtherSnapshot {

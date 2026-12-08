@@ -194,7 +194,7 @@ pub fn prune<P: PartialEq>(
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BackupKeeper<'a> {
-    NotWrittenHere,
+    NotWrittenHere { absent_last_pass: bool },
     Unread,
     Keeps(&'a [String]),
 }
@@ -202,8 +202,13 @@ pub enum BackupKeeper<'a> {
 #[must_use]
 pub fn backup_released<'a, P>(listed: &'a [Listed<P>], keeper: BackupKeeper<'_>) -> Vec<&'a str> {
     let keep: &[String] = match keeper {
-        BackupKeeper::Unread => return Vec::new(),
-        BackupKeeper::NotWrittenHere => &[],
+        BackupKeeper::Unread
+        | BackupKeeper::NotWrittenHere {
+            absent_last_pass: false,
+        } => return Vec::new(),
+        BackupKeeper::NotWrittenHere {
+            absent_last_pass: true,
+        } => &[],
         BackupKeeper::Keeps(keep) => keep,
     };
     listed
@@ -236,8 +241,16 @@ mod tests {
         for (keeper, released) in [
             (BackupKeeper::Keeps(&listed), vec!["backup-4"]),
             (
-                BackupKeeper::NotWrittenHere,
+                BackupKeeper::NotWrittenHere {
+                    absent_last_pass: true,
+                },
                 vec!["backup-7", "backup-4", "backup-0"],
+            ),
+            (
+                BackupKeeper::NotWrittenHere {
+                    absent_last_pass: false,
+                },
+                vec![],
             ),
             (BackupKeeper::Unread, vec![]),
         ] {
