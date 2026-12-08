@@ -3086,9 +3086,29 @@ fn a_start_anyway_mounts_the_service_back_on_the_volume_its_move_left() {
         mounts_of(&store, &who, "data-2").is_empty(),
         "the move's volume stays, not in use"
     );
-    store
+    let moved = namespace.volume_name(
+        &ployz_core::DockerVolumeName::for_resource("00000000-0000-4000-8000-000000000010")
+            .unwrap(),
+    );
+    assert_eq!(
+        recorded.remounted,
+        [ployz_store::Remounted {
+            from: ployz_core::authority::GrantVolume {
+                origin: ployz_core::VolumeOrigin::legacy(&moved),
+                name: moved,
+            },
+            from_name: VolumeName::parse("data-3").unwrap(),
+            to: ployz_core::authority::GrantVolume {
+                origin: ployz_core::VolumeOrigin::legacy(&old),
+                name: old.clone(),
+            },
+            to_name: VolumeName::parse("data").unwrap(),
+        }]
+    );
+    let again = store
         .write(&who, &record(ployz_core::VolumeOrigin::legacy(&old)))
         .unwrap();
+    assert!(again.remounted.is_empty(), "{again:?}");
 }
 
 #[test]

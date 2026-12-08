@@ -1,6 +1,6 @@
 use ployz_core::{
     MachineId, RpcError, VolumeOrigin,
-    authority::{ConfirmationStep, Signed},
+    authority::{ConfirmationStep, GrantVolume, Signed},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -12,6 +12,7 @@ use crate::SettingPath;
 use crate::Trusted;
 use crate::error;
 use crate::id::EnvironmentId;
+use crate::id::VolumeName;
 use crate::scope::{self, EnvironmentRef, EnvironmentSummary};
 use crate::storage::Tx;
 
@@ -164,6 +165,17 @@ pub struct StartAnywayRecorded {
     pub environment: EnvironmentSummary,
     pub volumes: Vec<VolumeSummary>,
     pub staged: Vec<SettingPath>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<Remounted>>")]
+    pub remounted: Vec<Remounted>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct Remounted {
+    pub from: GrantVolume,
+    pub from_name: VolumeName,
+    pub to: GrantVolume,
+    pub to_name: VolumeName,
 }
 
 pub(crate) fn record_start_anyway(
@@ -199,6 +211,7 @@ pub(crate) fn record_start_anyway(
     let service = environment.service(&step.service)?;
     let mut changes = Vec::new();
     let mut kept = Vec::new();
+    let mut remounted = Vec::new();
     for confirmed in &step.volumes {
         let old = environment
             .working
@@ -238,19 +251,39 @@ pub(crate) fn record_start_anyway(
                 .is_some_and(|from| from.volume == old.resource_id && from.moved.is_some())
         });
         let mut back = None;
+        let mut displaced = Vec::new();
         for moved in moves {
             if let Some(path) = mounted(&moved.resource_id) {
                 changes.push(crate::settings::edit::Change::Unset {
                     path: SettingPath::parse(&format!("{}.mounts.{}", step.service, moved.name))?,
                 });
                 back = Some(path);
+                displaced.push(moved);
             }
         }
         match (back, mounted(&old.resource_id)) {
-            (Some(path), None) => changes.push(crate::settings::edit::Change::Set {
-                path: SettingPath::parse(&format!("{}.mounts.{}", step.service, old.name))?,
-                value: json!(path),
-            }),
+            (Some(path), None) => {
+                changes.push(crate::settings::edit::Change::Set {
+                    path: SettingPath::parse(&format!("{}.mounts.{}", step.service, old.name))?,
+                    value: json!(path),
+                });
+                for moved in displaced {
+                    let name = physical(&moved.resource_id)?;
+                    remounted.push(Remounted {
+                        from: GrantVolume {
+                            origin: VolumeOrigin::expected(born.get(&moved.resource_id), &name)
+                                .map_err(|error| error::internal(error.to_string()))?,
+                            name,
+                        },
+                        from_name: summary(moved)?.name,
+                        to: GrantVolume {
+                            origin: confirmed.origin,
+                            name: confirmed.name.clone(),
+                        },
+                        to_name: summary(old)?.name,
+                    });
+                }
+            }
             (_, Some(_)) => {}
             (None, None) => {
                 return Err(error::invalid(
@@ -289,6 +322,7 @@ pub(crate) fn record_start_anyway(
         environment: summary_of,
         volumes: kept.iter().map(summary).collect::<Result<_, _>>()?,
         staged,
+        remounted,
     })
 }
 
