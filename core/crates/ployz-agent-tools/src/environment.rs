@@ -101,19 +101,24 @@ impl Tool for EnvironmentShow {
         let diff = cx.view::<DiffQuery>(answers.next())?;
         let deployments = cx.view::<DeploymentsQuery>(answers.next())?;
         let projects = project_list(&projects);
-        let (statuses, note) = if cx.is_local() {
-            (None, None)
+        let reported = if cx.is_local() {
+            None
         } else {
-            running(cx, environment, &services.services)?
+            Some(reported_statuses(cx, environment, &services.services)?)
         };
         let mut services = services_with_domains(&services.services, &domains.domains);
-        if let Some(statuses) = statuses {
-            for (service, status) in services.iter_mut().zip(statuses) {
-                if let Some(service) = service.as_object_mut() {
-                    service.insert("status".into(), json!(status));
+        let note = match reported {
+            Some(Ok(statuses)) => {
+                for (service, status) in services.iter_mut().zip(statuses) {
+                    if let Some(service) = service.as_object_mut() {
+                        service.insert("status".into(), json!(status));
+                    }
                 }
+                None
             }
-        }
+            Some(Err(unread)) => Some(unread),
+            None => None,
+        };
         let latest = deployments.latest.as_ref().map(|deployment| {
             let mut latest = serde_json::Map::new();
             latest.insert("number".into(), json!(deployment.number));
@@ -140,12 +145,11 @@ impl Tool for EnvironmentShow {
     }
 }
 
-/// Each listed Service's status as the Servers report it, or why they couldn't be read.
-fn running(
+fn reported_statuses(
     cx: &mut Cx<'_>,
     environment: EnvironmentRef,
     listed: &[ployz_store::ServiceListing],
-) -> Result<(Option<Vec<ServiceStatus>>, Option<String>), Stop> {
+) -> Result<Result<Vec<ServiceStatus>, String>, Stop> {
     let mut answers = cx
         .read(vec![store(&NamespaceQuery { environment })?])?
         .into_iter();
@@ -164,7 +168,7 @@ fn running(
                 RpcErrorCode::Conflict | RpcErrorCode::Unavailable
             ) =>
         {
-            return Ok((None, Some(refusal.message)));
+            return Ok(Err(refusal.message));
         }
         Err(stop) => return Err(stop),
     };
@@ -172,11 +176,11 @@ fn running(
     let statuses = listed
         .iter()
         .map(|listing| {
-            let carried = namespace.services.get(&listing.service.name);
-            status_of(listing, carried, &seen, watch).0
+            let deployed_as = namespace.services.get(&listing.service.name);
+            status_of(listing, deployed_as, &seen, watch).0
         })
         .collect();
-    Ok((Some(statuses), None))
+    Ok(Ok(statuses))
 }
 
 fn project_list(projects: &ProjectsView) -> Vec<Value> {

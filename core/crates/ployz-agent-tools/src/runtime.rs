@@ -51,7 +51,6 @@ pub(super) fn deployed<'a>(
     })
 }
 
-/// What the Runtime Watch says of the Servers a containers read asked.
 pub(super) fn watch_of(seen: &ContainersAnswer) -> Watch {
     match (
         seen.servers.is_empty(),
@@ -65,25 +64,23 @@ pub(super) fn watch_of(seen: &ContainersAnswer) -> Watch {
     }
 }
 
-/// A listed Service's status and its containers in `seen`, by the runtime name its
-/// containers carry, `None` before a Deploy created it.
 pub(super) fn status_of<'a>(
     listing: &ServiceListing,
-    carried: Option<&ServiceName>,
+    deployed_as: Option<&ServiceName>,
     seen: &'a ContainersAnswer,
     watch: Watch,
 ) -> (ServiceStatus, Vec<&'a ContainerReport>) {
     let reports = seen
         .containers
         .iter()
-        .filter(|report| carried == Some(&report.service))
+        .filter(|report| deployed_as == Some(&report.service))
         .collect::<Vec<_>>();
     let counted = reports
         .iter()
         .map(|report| container(report))
         .collect::<Vec<_>>();
     let status = service_status(&ServiceFacts {
-        new: carried.is_none(),
+        new: deployed_as.is_none(),
         empty_source: listing.source == SourceKind::Empty,
         watch,
         containers: (!counted.is_empty()).then_some(counted.as_slice()),
