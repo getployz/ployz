@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use clap::ArgMatches;
 use ployz_core::authority::{Grant, GrantVolume, KeyChange, NamedVolume};
-use ployz_core::{DeviceCode, ServiceName};
+use ployz_core::{DeviceCode, ServiceName, VolumeOrigin};
+use ployz_store::VolumeListing;
 
 use super::members::{Bundle, Member, Roster};
 use super::wanted::Wanted;
@@ -13,7 +14,7 @@ use crate::ui;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::handlers) struct Replaced {
     pub(in crate::handlers) service: ServiceName,
-    pub(in crate::handlers) from: GrantVolume,
+    pub(in crate::handlers) from: Vec<GrantVolume>,
     pub(in crate::handlers) to: GrantVolume,
     pub(in crate::handlers) from_name: String,
     pub(in crate::handlers) to_name: String,
@@ -27,6 +28,41 @@ impl Replaced {
         }
         .scope_line(code)
     }
+}
+
+/// `replaced`, then each Volume its data came from as `listed` records the restores and
+/// moves that made it, each also under the origin it had before it was born.
+pub(in crate::handlers) fn lineage(
+    listed: &[VolumeListing],
+    replaced: GrantVolume,
+) -> Vec<GrantVolume> {
+    let mut lineage = Vec::new();
+    let mut next = Some(replaced);
+    while let Some(volume) = next.take() {
+        if lineage.contains(&volume) {
+            break;
+        }
+        next = listed.iter().find_map(|listing| {
+            let restore = listing.restore.as_ref()?;
+            let source = restore.source.as_ref()?;
+            if restore.into.as_ref() != Some(&volume.name) {
+                return None;
+            }
+            Some(GrantVolume {
+                origin: VolumeOrigin::expected(restore.source_birth.as_ref(), source).ok()?,
+                name: source.clone(),
+            })
+        });
+        let unborn = GrantVolume {
+            origin: VolumeOrigin::legacy(&volume.name),
+            name: volume.name.clone(),
+        };
+        lineage.push(volume);
+        if !lineage.contains(&unborn) {
+            lineage.push(unborn);
+        }
+    }
+    lineage
 }
 
 #[derive(Debug, PartialEq)]
@@ -43,7 +79,10 @@ fn swaps<'a>(grants: &[&'a Grant], replaced: &'a [Replaced]) -> Vec<Swap<'a>> {
             let mut hit = Vec::new();
             let mut volumes: Vec<GrantVolume> = Vec::new();
             for held in &grant.volumes {
-                let next = match replaced.iter().find(|replaced| replaced.from == *held) {
+                let next = match replaced
+                    .iter()
+                    .find(|replaced| replaced.from.contains(held))
+                {
                     Some(replaced) => {
                         hit.push(replaced);
                         &replaced.to

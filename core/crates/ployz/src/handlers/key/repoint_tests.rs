@@ -5,7 +5,7 @@ use ployz_core::authority::{
 use ployz_core::{DockerVolumeName, MachineId, ServiceName, VolumeOrigin, WireGuardPublicKey};
 
 use super::super::members::Member;
-use super::{Replaced, Swap, repoints, swaps};
+use super::{Replaced, Swap, lineage, repoints, swaps};
 
 fn grant(seed: u8, volumes: Vec<GrantVolume>) -> Grant {
     Grant {
@@ -31,7 +31,7 @@ fn volume(name: &str, origin: char) -> GrantVolume {
 fn moved(from: GrantVolume, to: GrantVolume) -> Replaced {
     Replaced {
         service: ServiceName::parse("files").unwrap(),
-        from,
+        from: vec![from],
         to,
         from_name: "fdata-3".to_owned(),
         to_name: "fdata-4".to_owned(),
@@ -124,13 +124,19 @@ fn each_server_swaps_only_the_grant_it_holds() {
     wider.issued_at = Timestamp::from_millis(200_000).unwrap();
     let narrower = grant(1, vec![old.clone(), cache.clone()]);
     let lacking = grant(1, vec![db.clone()]);
+    let older = volume("app_vol-older", 'f');
+    let missed = grant(1, vec![older.clone()]);
     let members = [
         member(1, vec![wider.clone()]),
         member(2, vec![narrower.clone()]),
         member(3, Vec::new()),
         member(4, vec![lacking]),
+        member(5, vec![missed.clone()]),
     ];
-    let replaced = [moved(old, new.clone())];
+    let replaced = [Replaced {
+        from: vec![old.clone(), older],
+        ..moved(old, new.clone())
+    }];
 
     let repoints = repoints(&members, &replaced);
 
@@ -141,7 +147,71 @@ fn each_server_swaps_only_the_grant_it_holds() {
         repoint.changes,
         [
             swapped(&members[0], &wider, vec![new.clone(), db]),
-            swapped(&members[1], &narrower, vec![new, cache]),
+            swapped(&members[1], &narrower, vec![new.clone(), cache]),
+            swapped(&members[4], &missed, vec![new]),
         ]
+    );
+}
+
+fn made(into: &str, source: &str) -> ployz_store::VolumeListing {
+    ployz_store::VolumeListing {
+        volume: ployz_store::VolumeSummary {
+            id: ployz_store::VolumeId::parse(uuid::Uuid::new_v4().to_string()).unwrap(),
+            name: ployz_store::VolumeName::parse("data").unwrap(),
+            storage: ployz_core::config::VolumeKind::provisioned_default(),
+            shared_writes: false,
+        },
+        mounts: Vec::new(),
+        deployed: true,
+        storage_locked: true,
+        born: true,
+        recorded_storage: None,
+        change: None,
+        restore: Some(ployz_store::RestoreListing {
+            from: None,
+            at: 1,
+            moved: true,
+            state: ployz_store::RestoreState::Ready,
+            source: Some(DockerVolumeName::parse(source).unwrap()),
+            source_birth: None,
+            into: Some(DockerVolumeName::parse(into).unwrap()),
+            birth: None,
+        }),
+    }
+}
+
+fn unborn(name: &str) -> GrantVolume {
+    let name = DockerVolumeName::parse(name).unwrap();
+    GrantVolume {
+        origin: VolumeOrigin::legacy(&name),
+        name,
+    }
+}
+
+#[test]
+fn a_replaced_volume_reaches_back_through_every_volume_its_data_came_from() {
+    let newest = volume("app_vol-3", 'c');
+    let chain = [
+        made("app_vol-3", "app_vol-2"),
+        made("app_vol-2", "app_vol-1"),
+    ];
+
+    assert_eq!(
+        lineage(&chain, newest.clone()),
+        [
+            newest,
+            unborn("app_vol-3"),
+            unborn("app_vol-2"),
+            unborn("app_vol-1")
+        ]
+    );
+
+    let looped = [
+        made("app_vol-1", "app_vol-2"),
+        made("app_vol-2", "app_vol-1"),
+    ];
+    assert_eq!(
+        lineage(&looped, unborn("app_vol-1")),
+        [unborn("app_vol-1"), unborn("app_vol-2")]
     );
 }

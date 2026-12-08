@@ -35,7 +35,7 @@ mod repoint;
 mod rotate;
 mod wanted;
 
-pub(in crate::handlers) use repoint::{Replaced, repoint};
+pub(in crate::handlers) use repoint::{Replaced, lineage, repoint};
 pub(crate) use rotate::{rotate, rotate_command};
 
 use members::{Bundle, Member, Roster};

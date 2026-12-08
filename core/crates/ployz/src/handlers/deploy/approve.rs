@@ -311,11 +311,22 @@ pub(in crate::handlers) fn sign(
             }
         })?;
     show(&approved, flag(matches, "show-signed"));
-    let replaced = birth::moves(&target, &namespace, &before)
+    let moves = birth::moves(&target, &namespace, &before);
+    let volumes = match moves.is_empty() {
+        true => Vec::new(),
+        false => {
+            store
+                .read(&ployz_store::VolumesQuery {
+                    environment: environment.clone(),
+                })?
+                .volumes
+        }
+    };
+    let replaced = moves
         .into_iter()
         .map(|moved| crate::handlers::key::Replaced {
             service: moved.service,
-            from: moved.from,
+            from: crate::handlers::key::lineage(&volumes, moved.from),
             to: moved.to,
             from_name: moved.from_name,
             to_name: moved.to_name,
