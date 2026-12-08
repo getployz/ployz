@@ -7,7 +7,7 @@ use std::{collections::BTreeSet, time::Duration};
 use chrono::Utc;
 use ployz_agent_tools::{
     CloudQuery, LineCap, LogText, LogsQuery, MetricsQuery, MetricsSince, MetricsSubject, Moment,
-    Timestamp, Withheld,
+    ServiceStatus, Timestamp, Withheld,
     cloud::{
         ContainerReport, ContainerState, ContainersAnswer, Health, LogsAnswer, MetricEvent,
         MetricRow, MetricsAnswer, ServersAnswer,
@@ -704,6 +704,7 @@ fn oom_lines(events: &[MetricEvent], of_service: bool) -> Vec<String> {
 }
 
 pub(super) fn processes(
+    root: &clap::ArgMatches,
     credential: &Credential,
     scoped: Option<Scoped>,
     sort: super::service::ProcessOrder,
@@ -747,8 +748,55 @@ pub(super) fn processes(
         chrono::Utc::now(),
     );
     let done = out.reply(&json!({ "containers": answer }), || ui::rows(&table))?;
+    say_not_running(root, &scoped, &answer, false);
     ui::unanswered(&answer.seen.unanswered)?;
     Ok(done)
+}
+
+pub(super) fn say_not_running(
+    root: &clap::ArgMatches,
+    scoped: &Scoped,
+    answer: &ContainersAnswer,
+    may_start: bool,
+) {
+    let then = |words: &[&str]| {
+        ployz_core::Hint::Next(
+            crate::cli::Rerun::then(root, words)
+                .carrying(root, &["project", "env"])
+                .line(),
+        )
+    };
+    for runtime in not_running(answer) {
+        let service = scoped.service_name(runtime);
+        if !scoped.services.values().any(|deployed| deployed == runtime) {
+            if may_start {
+                ui::warn(format!(
+                    "{service} isn't running: its first deploy didn't finish."
+                ));
+            } else {
+                ui::warn(format!(
+                    "{service} isn't running: its first deploy didn't finish. Deploying needs someone who can deploy."
+                ));
+            }
+            ui::hint(&then(&["deploy"]));
+        } else if may_start {
+            ui::warn(format!("{service} isn't running."));
+            ui::hint(&then(&["service", "start", service.as_str()]));
+        } else {
+            ui::warn(format!(
+                "{service} isn't running. Starting it needs an owner or admin."
+            ));
+            ui::hint(&then(&["service", "start", service.as_str()]));
+        }
+    }
+}
+
+fn not_running(answer: &ContainersAnswer) -> Vec<&ServiceName> {
+    ployz_agent_tools::service_statuses(answer)
+        .into_iter()
+        .filter(|(_, status)| matches!(status, ServiceStatus::Crashed | ServiceStatus::NotRunning))
+        .map(|(service, _)| service)
+        .collect()
 }
 
 /// A container's state in the words the Servers' `ps` uses: `running, unhealthy`,
@@ -786,6 +834,35 @@ fn word<T: Serialize>(value: &T) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ps_names_each_service_that_stopped_without_being_asked_and_how_to_start_it() {
+        let report = |service: &str, state: &str, exit_code: Option<i64>, stopped: bool| {
+            json!({
+                "server": "db-1", "service": service, "state": state, "exit_code": exit_code,
+                "stopped": stopped, "health": null, "restarts": null, "image": "postgres",
+                "deployment": null,
+            })
+        };
+        let answer: ContainersAnswer = serde_json::from_value(json!({
+            "containers": [
+                report("db", "exited", Some(130), false),
+                report("web", "running", None, false),
+                report("worker", "exited", Some(137), true),
+            ],
+            "servers": ["db-1"],
+            "seen": {
+                "seen_by": null, "observed_at": null, "read_at": 0, "age_seconds": null,
+                "from": "server", "unanswered": [],
+            },
+        }))
+        .unwrap();
+        let services: Vec<&str> = not_running(&answer)
+            .into_iter()
+            .map(ServiceName::as_str)
+            .collect();
+        assert_eq!(services, ["db"]);
+    }
 
     #[test]
     fn metrics_lists_each_oom_kill_with_its_server_and_time() {

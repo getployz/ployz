@@ -8,19 +8,21 @@ use serde_json::{Value, json};
 
 use super::ToolId;
 use super::act::new_environment_region;
-use super::cloud::{GithubAnswer, ServersAnswer};
+use super::cloud::{ContainersAnswer, GithubAnswer, ServersAnswer};
 use super::input::tool_input;
 use super::machine::{Cx, Effect, Stop, Tool, store};
 use super::refusal::{Call, Refusal, Writes, from_store};
+use super::runtime::{status_of, watch_of};
 use super::service::source;
+use super::status::{ServiceStatus, Watch};
 use super::step::{Ask, CloudQuery, DashboardPage};
 use ployz_core::{Region, RpcErrorCode};
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::{
     Change, ConfigsQuery, CreateEnvironment, DeploymentsQuery, DiffQuery, DomainName, DomainRow,
-    DomainsQuery, Edit, EnvironmentId, EnvironmentName, EnvironmentRef, ProjectsQuery,
-    ProjectsView, ServicesQuery, SettingPath, SourceKind, SyncChanges, SyncQuery, SyncRow,
-    TrashQuery, TrashView, VolumesQuery,
+    DomainsQuery, Edit, EnvironmentId, EnvironmentName, EnvironmentRef, NamespaceQuery,
+    ProjectsQuery, ProjectsView, ServicesQuery, SettingPath, SourceKind, SyncChanges, SyncQuery,
+    SyncRow, TrashQuery, TrashView, VolumesQuery,
 };
 
 tool_input! {
@@ -32,7 +34,7 @@ tool_input! {
 impl Tool for EnvironmentShow {
     const NAME: &'static str = "environment_show";
     const TITLE: &'static str = "Show an Environment";
-    const DESCRIPTION: &'static str = "Show an Environment: its Services with source and domains, Volumes, Configs, how many changes are staged, broken references, latest Deployment and what waits, and revision. Also lists every Project with its Environments, and Trash.";
+    const DESCRIPTION: &'static str = "Show an Environment: its Services with source, domains and a status read from the Servers' reports, Volumes, Configs, how many changes are staged, broken references, latest Deployment and what waits, and revision. Also lists every Project with its Environments, and Trash.";
     const EFFECT: Effect = Effect::Read;
 
     fn example() -> Value {
@@ -60,7 +62,7 @@ impl Tool for EnvironmentShow {
                 environment: environment.clone(),
             })?,
             store(&DeploymentsQuery {
-                environment,
+                environment: environment.clone(),
                 limit: Some(1),
                 cursor: None,
                 service: None,
@@ -99,7 +101,24 @@ impl Tool for EnvironmentShow {
         let diff = cx.view::<DiffQuery>(answers.next())?;
         let deployments = cx.view::<DeploymentsQuery>(answers.next())?;
         let projects = project_list(&projects);
-        let services = services_with_domains(&services.services, &domains.domains);
+        let reported = if cx.is_local() {
+            None
+        } else {
+            Some(reported_statuses(cx, environment, &services.services)?)
+        };
+        let mut services = services_with_domains(&services.services, &domains.domains);
+        let note = match reported {
+            Some(Ok(statuses)) => {
+                for (service, status) in services.iter_mut().zip(statuses) {
+                    if let Some(service) = service.as_object_mut() {
+                        service.insert("status".into(), json!(status));
+                    }
+                }
+                None
+            }
+            Some(Err(unread)) => Some(unread),
+            None => None,
+        };
         let latest = deployments.latest.as_ref().map(|deployment| {
             let mut latest = serde_json::Map::new();
             latest.insert("number".into(), json!(deployment.number));
@@ -107,7 +126,7 @@ impl Tool for EnvironmentShow {
             super::deployment::say_waiting(&mut latest, deployment);
             latest
         });
-        Ok(json!({
+        let mut shown = json!({
             "at": diff.environment.to_string(),
             "revision": diff.environment.revision.0,
             "projects": projects,
@@ -118,8 +137,50 @@ impl Tool for EnvironmentShow {
             "broken": diff.broken.iter().map(ToString::to_string).collect::<Vec<_>>(),
             "latest_deployment": latest,
             "trash": trash,
-        }))
+        });
+        if let (Some(note), Some(shown)) = (note, shown.as_object_mut()) {
+            shown.insert("note".into(), json!(note));
+        }
+        Ok(shown)
     }
+}
+
+fn reported_statuses(
+    cx: &mut Cx<'_>,
+    environment: EnvironmentRef,
+    listed: &[ployz_store::ServiceListing],
+) -> Result<Result<Vec<ServiceStatus>, String>, Stop> {
+    let mut answers = cx
+        .read(vec![store(&NamespaceQuery { environment })?])?
+        .into_iter();
+    let namespace = match cx.view::<NamespaceQuery>(answers.next()) {
+        Ok(namespace) => namespace,
+        Err(Stop::Refuse(refusal)) => return Ok(Err(refusal.message)),
+        Err(stop) => return Err(stop),
+    };
+    let mut answers = cx
+        .read(vec![Ask::Cloud(CloudQuery::Containers {
+            namespace: namespace.namespace.clone(),
+            service: None,
+        })])?
+        .into_iter();
+    let seen = match cx.cloud::<ContainersAnswer>(answers.next()) {
+        Ok(seen) => seen,
+        Err(Stop::Refuse(refusal)) => return Ok(Err(refusal.message)),
+        Err(stop) => return Err(stop),
+    };
+    let watch = watch_of(&seen);
+    if watch == Watch::Unreachable {
+        return Ok(Err("No Server answered.".to_owned()));
+    }
+    let statuses = listed
+        .iter()
+        .map(|listing| {
+            let applied = namespace.services.contains_key(&listing.service.name);
+            status_of(listing, applied, &seen, watch).0
+        })
+        .collect();
+    Ok(Ok(statuses))
 }
 
 fn project_list(projects: &ProjectsView) -> Vec<Value> {

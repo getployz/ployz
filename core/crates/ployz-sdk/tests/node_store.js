@@ -72,7 +72,11 @@ async function expectInvalid(what, fn) {
   let turn = sdk.agentStart("environment_show", {}, { project: "shop", environment: null, store: { at: "cloud", organization: "acme" } }, "call-1", []);
   while (turn.step.step !== "done") {
     const answers = [];
-    for (const { ask } of turn.step.asks) answers.push({ value: await store.read("acme", ask) });
+    for (const { at, ask } of turn.step.asks) {
+      answers.push(at === "cloud"
+        ? { error: { code: "unavailable", message: "No Server answered." } }
+        : { value: await store.read("acme", ask) });
+    }
     turn = sdk.agentResume(turn.state, answers);
   }
   if (!turn.step.result.ok || turn.step.result.value.volumes[0] !== "pgdata") {
