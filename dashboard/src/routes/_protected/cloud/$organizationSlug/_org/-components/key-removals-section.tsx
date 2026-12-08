@@ -8,7 +8,7 @@ import { Spinner } from "#/components/ui/spinner";
 import { toErrorMessage } from "#/lib/error-message";
 import { type KeyRemoval, keyRemovalsQueryOptions } from "#/modules/key-removal/key-removal.queries";
 import { useSignKeyRemoval } from "#/modules/key-removal/use-sign-key-removal";
-import { useMemberGate } from "#/modules/organization/members.queries";
+import { useRoleGate } from "#/modules/organization/members.queries";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { problemOf } from "#/modules/passkeys/passkey-statement";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
@@ -21,7 +21,7 @@ const status = (removal: KeyRemoval) => {
 };
 
 export function KeyRemovalsSection({ organizationSlug }: { organizationSlug: string }) {
-  const gate = useMemberGate(organizationSlug, "servers:shell");
+  const gate = useRoleGate(organizationSlug, "servers:shell");
   const { data } = useQuery({ ...keyRemovalsQueryOptions(organizationSlug), enabled: gate.allowed });
   if (!gate.allowed || data === undefined || data.removals.length === 0) return null;
   return (
