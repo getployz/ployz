@@ -640,16 +640,14 @@ pub fn restored<I: Ids>(
     named.then_some(record)
 }
 
-/// Whether a restored copy on `mounted` may take the place of `container`, the copy it
-/// replaced: the record holds the number, names `container`, and mounts exactly these Volumes.
 #[must_use]
 pub fn keeps_restored<I: Ids>(
     record: &Record<I>,
-    container: &I::Container,
+    replaced: &I::Container,
     mounted: &[I::Volume],
 ) -> bool {
     record.held().is_some_and(|held| {
-        held.names(container)
+        held.names(replaced)
             && same_set(
                 mounted.iter(),
                 held.volumes.iter().map(|mount| &mount.volume),
@@ -813,7 +811,7 @@ mod tests {
     fn a_restored_copy_keeps_its_standing_only_on_exactly_its_records_volumes() {
         let held_on = VolumeOrigin::parse(&"a".repeat(64)).unwrap();
         let extra = VolumeOrigin::parse(&"b".repeat(64)).unwrap();
-        let restored = ContainerId::parse("c".repeat(64)).unwrap();
+        let replaced = ContainerId::parse("c".repeat(64)).unwrap();
         let other = ContainerId::parse("d".repeat(64)).unwrap();
         let record = Record::<MachineIds>::Held(ployz_core::baton::Held {
             number: Number::FIRST,
@@ -824,7 +822,7 @@ mod tests {
                 point: None,
             }],
             started: vec![ployz_core::baton::Started {
-                container: restored,
+                container: replaced,
                 kind: Kind::Service,
             }],
             skipped: Vec::new(),
@@ -834,9 +832,9 @@ mod tests {
             moved: false,
             never_started: false,
         });
-        assert!(keeps_restored(&record, &restored, &[held_on]));
-        assert!(!keeps_restored(&record, &restored, &[held_on, extra]));
-        assert!(!keeps_restored(&record, &restored, &[extra]));
+        assert!(keeps_restored(&record, &replaced, &[held_on]));
+        assert!(!keeps_restored(&record, &replaced, &[held_on, extra]));
+        assert!(!keeps_restored(&record, &replaced, &[extra]));
         assert!(!keeps_restored(&record, &other, &[held_on]));
     }
 
