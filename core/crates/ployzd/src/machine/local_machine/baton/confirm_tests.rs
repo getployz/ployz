@@ -173,6 +173,7 @@ fn a_start_past_a_dead_server_names_exactly_what_its_stamp_holds() {
 
 fn passed_to(successor: MachineId, number: u64) -> Record<ployz_core::baton::MachineIds> {
     Record::Passed(Passed {
+        never_started: false,
         number: Number(number),
         branch: None,
         run: DeploymentLogId::parse("r1").unwrap(),
@@ -232,34 +233,195 @@ fn a_resent_start_anyway_answers_once_this_server_took_it() {
     let anyway = start_anyway();
     let digest = ployz_core::authority::StepDigest::of("anyway");
     let passed = passed_to(machine('b'), 7);
-    assert!(start_anyway_past(Some(&passed), &anyway, &digest, false).is_ok());
+    assert!(start_anyway_past(Some(&passed), &anyway, &digest, (false, None)).is_ok());
     let held = take(
         Some(&passed),
         &Take {
             proof: Proof::Confirmation(anyway.baton(digest)),
-            run: confirm_run(&digest),
+            run: ployz_core::baton::confirmation_run(&digest),
             me: machine('a'),
             service: None,
         },
     )
     .unwrap();
     let took = Record::Held(held);
-    assert!(start_anyway_past(Some(&took), &anyway, &digest, false).is_ok());
+    assert!(start_anyway_past(Some(&took), &anyway, &digest, (false, None)).is_ok());
     let other = ployz_core::authority::StepDigest::of("another");
-    assert!(start_anyway_past(Some(&took), &anyway, &other, false).is_err());
+    assert!(start_anyway_past(Some(&took), &anyway, &other, (false, None)).is_err());
 }
 
 #[test]
 fn start_anyway_refuses_while_the_server_it_goes_past_answers() {
-    let anyway = start_anyway();
+    let mut anyway = start_anyway();
+    anyway.before = vec![SkippedHolder {
+        machine: machine('a'),
+        number: 5,
+    }];
     let digest = ployz_core::authority::StepDigest::of("anyway");
     let passed = passed_to(machine('b'), 7);
-    assert!(start_anyway_past(Some(&passed), &anyway, &digest, true).is_err());
+    let retired = Record::Passed(Passed {
+        successor: None,
+        volumes: Vec::new(),
+        ..match passed_to(machine('b'), 7) {
+            Record::Passed(passed) => passed,
+            Record::Held(_) | Record::Passing(_) => unreachable!(),
+        }
+    });
+    let failover = |number: u64, successor: Option<MachineId>| {
+        Record::Passed(Passed {
+            number: Number(number),
+            branch: Some(ployz_core::authority::StepDigest::of("failover")),
+            successor,
+            never_started: true,
+            skipped: anyway
+                .before
+                .iter()
+                .map(|holder| Skipped {
+                    machine: holder.machine,
+                    number: Number(holder.number),
+                })
+                .collect(),
+            ..match passed_to(machine('b'), 7) {
+                Record::Passed(passed) => passed,
+                Record::Held(_) | Record::Passing(_) => unreachable!(),
+            }
+        })
+    };
+    let untouched = Record::Held(ployz_core::baton::Held {
+        never_started: true,
+        number: Number(8),
+        branch: Some(ployz_core::authority::StepDigest::of("failover")),
+        owner: ployz_core::baton::confirmation_run(&ployz_core::authority::StepDigest::of(
+            "failover",
+        )),
+        volumes: Vec::new(),
+        started: Vec::new(),
+        skipped: Vec::new(),
+        fault: None,
+        served: false,
+        service: None,
+        moved: false,
+    });
+    let retired_failover = failover(8, None);
+    let started_failover = match failover(8, None) {
+        Record::Passed(passed) => Record::Passed(Passed {
+            never_started: false,
+            ..passed
+        }),
+        Record::Held(_) | Record::Passing(_) => unreachable!(),
+    };
+    let mut later = anyway.clone();
+    later.before.push(SkippedHolder {
+        machine: machine('c'),
+        number: 6,
+    });
+    let after_another = match failover(8, None) {
+        Record::Passed(passed) => Record::Passed(Passed {
+            skipped: later
+                .before
+                .iter()
+                .map(|holder| Skipped {
+                    machine: holder.machine,
+                    number: Number(holder.number),
+                })
+                .collect(),
+            ..passed
+        }),
+        Record::Held(_) | Record::Passing(_) => unreachable!(),
+    };
+    assert!(
+        start_anyway_past(
+            Some(&retired),
+            &later,
+            &digest,
+            (true, Some(&after_another))
+        )
+        .is_err(),
+        "another Server ran it after this one"
+    );
+    let cases = [
+        ("handed on, the other answers", &passed, (true, None), false),
+        (
+            "handed on, the other answers with its failover retired",
+            &passed,
+            (true, Some(&retired_failover)),
+            false,
+        ),
+        (
+            "retired, the failover retired at the number skipped",
+            &retired,
+            (true, Some(&retired_failover)),
+            true,
+        ),
+        (
+            "retired, the failover started before it was retired",
+            &retired,
+            (true, Some(&started_failover)),
+            false,
+        ),
+        (
+            "retired, the failover answers and never started",
+            &retired,
+            (true, Some(&untouched)),
+            false,
+        ),
+        (
+            "retired, the failover retired at another number",
+            &retired,
+            (true, Some(&failover(9, None))),
+            false,
+        ),
+        (
+            "retired, the failover handed on",
+            &retired,
+            (true, Some(&failover(8, Some(machine('c'))))),
+            false,
+        ),
+        (
+            "retired, the failover isn't answering",
+            &retired,
+            (false, None),
+            false,
+        ),
+    ];
+    for (case, kept, said, starts) in cases {
+        assert_eq!(
+            start_anyway_past(Some(kept), &anyway, &digest, said).is_ok(),
+            starts,
+            "{case}"
+        );
+    }
+    let mut elsewhere = anyway.clone();
+    if let Some(volume) = elsewhere.volumes.first_mut() {
+        volume.origin = machine_volume();
+    }
+    assert!(
+        start_anyway_past(
+            Some(&retired),
+            &elsewhere,
+            &digest,
+            (true, Some(&retired_failover))
+        )
+        .is_err()
+    );
+    assert!(
+        take(
+            Some(&retired),
+            &Take {
+                proof: Proof::Confirmation(anyway.baton(digest)),
+                run: ployz_core::baton::confirmation_run(&digest),
+                me: machine('a'),
+                service: None,
+            },
+        )
+        .is_ok()
+    );
 }
 
 #[test]
 fn a_retired_baton_still_names_its_volumes_so_nothing_new_starts_on_them() {
     let held = ployz_core::baton::Held::<ployz_core::baton::MachineIds> {
+        never_started: false,
         number: Number(3),
         branch: None,
         owner: DeploymentLogId::parse("r3").unwrap(),
@@ -306,9 +468,11 @@ fn a_retire_sent_again_after_this_server_took_the_line_back_at_the_same_number_i
         birth: birth(),
         number: 3,
         branch: None,
+        never_started: false,
     };
     let at_three = |branch| {
         Record::Held(ployz_core::baton::Held::<ployz_core::baton::MachineIds> {
+            never_started: false,
             number: Number(3),
             branch,
             owner: DeploymentLogId::parse("r3").unwrap(),
@@ -329,6 +493,23 @@ fn a_retire_sent_again_after_this_server_took_the_line_back_at_the_same_number_i
     assert!(retire_on_line(&retired, &step).is_ok());
     let back = Some(ployz_core::authority::StepDigest::of("back to a"));
     assert!(retire_on_line(&at_three(back), &step).is_err());
+    let dropping = RetireStep {
+        never_started: true,
+        ..step
+    };
+    assert!(retire_on_line(&at_three(None), &dropping).is_err());
+    let unstarted = match at_three(None) {
+        Record::Held(held) => Record::Held(ployz_core::baton::Held {
+            never_started: true,
+            ..held
+        }),
+        Record::Passing(_) | Record::Passed(_) => unreachable!(),
+    };
+    assert!(retire_on_line(&unstarted, &dropping).is_ok());
+    if let Record::Passed(passed) = &mut retired {
+        passed.never_started = true;
+    }
+    assert!(retire_on_line(&retired, &dropping).is_ok());
 }
 
 #[test]

@@ -236,6 +236,30 @@ impl Lifecycle {
         Ok(self.specs.batons().await?)
     }
 
+    pub async fn passed_over(
+        &self,
+        birth: &ployz_core::baton::ServiceBirth,
+    ) -> Result<Vec<ployz_decide::baton::PassedOverMark<ployz_core::baton::MachineIds>>, Error>
+    {
+        Ok(self.specs.passed_over(birth).await?)
+    }
+
+    pub async fn mark_passed_over(
+        &self,
+        birth: &ployz_core::baton::ServiceBirth,
+        mark: &ployz_decide::baton::PassedOverMark<ployz_core::baton::MachineIds>,
+    ) -> Result<(), Error> {
+        Ok(self.specs.mark_passed_over(birth, mark).await?)
+    }
+
+    pub async fn clear_passed_over(
+        &self,
+        birth: &ployz_core::baton::ServiceBirth,
+        mark: &ployz_decide::baton::PassedOverMark<ployz_core::baton::MachineIds>,
+    ) -> Result<(), Error> {
+        Ok(self.specs.clear_passed_over(birth, mark).await?)
+    }
+
     /// Record that this Machine is forgetting its copy of `name`, which carries `origin`.
     pub async fn forgot(
         &self,

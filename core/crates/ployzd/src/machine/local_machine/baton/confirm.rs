@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use ployz_core::{
     DeploymentLogId, QualifiedService, VolumeOrigin,
     authority::{
@@ -25,7 +27,22 @@ impl LocalMachine {
         &self,
         request: BatonStatusRequest,
     ) -> Result<BatonStatus, Error> {
-        let batons = self.docker()?.lifecycle().batons().await?;
+        let lifecycle = self.docker()?.lifecycle();
+        let batons = lifecycle.batons().await?;
+        let mut running = Vec::new();
+        for kept in &batons {
+            if let Some(container) = kept
+                .record
+                .held()
+                .and_then(ployz_core::baton::Held::service_container)
+                && lifecycle
+                    .governed(container)
+                    .await?
+                    .is_some_and(|governed| governed.running)
+            {
+                running.push(kept.birth.clone());
+            }
+        }
         let key = self.held_sealing_key(self.record().phase());
         let mut mirrors = Vec::new();
         for name in request.mirrors {
@@ -47,6 +64,7 @@ impl LocalMachine {
             batons,
             mirrors,
             held_back: Self::every_held_back(),
+            running,
         })
     }
 
@@ -102,6 +120,11 @@ impl LocalMachine {
         let containers = self.docker()?;
         let lifecycle = containers.lifecycle();
         let answers = lands.is_empty() && self.answers(body.skipped.machine).await;
+        let failover = if answers {
+            self.record_on(body.skipped.machine, &body.birth).await
+        } else {
+            None
+        };
         let number = {
             let _records = RECORDS.lock().await;
             let batons = lifecycle.batons().await?;
@@ -125,7 +148,12 @@ impl LocalMachine {
                     .map_err(Error::ConfirmationRefused)?;
             }
             if lands.is_empty() {
-                start_anyway_past(kept.as_ref(), body, &verified.digest, answers)?;
+                start_anyway_past(
+                    kept.as_ref(),
+                    body,
+                    &verified.digest,
+                    (answers, failover.as_ref()),
+                )?;
                 if !taken {
                     for volume in &body.volumes {
                         self.still_at(volume).await?;
@@ -138,7 +166,7 @@ impl LocalMachine {
             }
             let asked = Take {
                 proof: Proof::Confirmation(body.baton(verified.digest)),
-                run: confirm_run(&verified.digest),
+                run: ployz_core::baton::confirmation_run(&verified.digest),
                 me,
                 service: Some(QualifiedService::new(
                     body.namespace.clone(),
@@ -500,10 +528,28 @@ fn start_anyway_past(
     kept: Option<&Record<ployz_core::baton::MachineIds>>,
     body: &ConfirmationStep,
     digest: &ployz_core::authority::StepDigest,
-    answers: bool,
+    (answers, failover): (bool, Option<&Record<ployz_core::baton::MachineIds>>),
 ) -> Result<(), Error> {
     if taken_by(kept, digest) {
         return Ok(());
+    }
+    if let Some(Record::Passed(retired)) = kept
+        && retired.successor.is_none()
+    {
+        if !failover.is_some_and(|failover| failover_retired(failover, body)) {
+            return Err(refused(format!(
+                "this Server's copy was retired, so it starts again only once the failover on {} is retired too. Retire it there, then start anyway again",
+                body.skipped.machine
+            )));
+        }
+        if let Some(Record::Passed(failover)) = failover
+            && !ployz_decide::baton::last_writer(&failover.skipped, &body.target)
+        {
+            return Err(refused(
+                "another Server ran the service after this one, so this Server's copy may be older than its last data; it doesn't start anyway".to_owned(),
+            ));
+        }
+        return retired_on(retired, body);
     }
     if answers {
         return Err(refused(format!(
@@ -512,6 +558,45 @@ fn start_anyway_past(
         )));
     }
     gave_to_skipped(kept, body)
+}
+
+fn failover_retired(
+    failover: &Record<ployz_core::baton::MachineIds>,
+    body: &ConfirmationStep,
+) -> bool {
+    let Record::Passed(passed) = failover else {
+        return false;
+    };
+    let before: Vec<_> = body
+        .before
+        .iter()
+        .map(|holder| (holder.machine, Number(holder.number)))
+        .collect();
+    let skipped: Vec<_> = passed
+        .skipped
+        .iter()
+        .map(|holder| (holder.machine, holder.number))
+        .collect();
+    passed.successor.is_none()
+        && passed.branch.is_some()
+        && passed.never_started
+        && passed.number == Number(body.skipped.number)
+        && skipped == before
+}
+
+fn retired_on(
+    retired: &Passed<ployz_core::baton::MachineIds>,
+    body: &ConfirmationStep,
+) -> Result<(), Error> {
+    let named: HashSet<VolumeOrigin> = body.volumes.iter().map(|volume| volume.origin).collect();
+    let held: HashSet<VolumeOrigin> = retired.gave.iter().copied().collect();
+    if retired.gave.is_empty() || named != held || named.len() != body.volumes.len() {
+        return Err(refused(
+            "this Server held the service on other volumes than the confirmation names; confirm again"
+                .to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 fn gave_to_skipped(
@@ -567,12 +652,12 @@ fn retire_on_line(
                 .to_owned(),
         ));
     }
+    if body.never_started && !ployz_decide::baton::never_started(kept) {
+        return Err(refused(
+            "the service started on this Server since you checked, so it holds the newest data; check again".to_owned(),
+        ));
+    }
     Ok(())
-}
-
-fn confirm_run(digest: &ployz_core::authority::StepDigest) -> DeploymentLogId {
-    let digest = digest.to_string();
-    DeploymentLogId::parse(format!("confirm-{}", &digest[..16])).expect("a hex run id is valid")
 }
 
 fn retire_run(number: Number) -> DeploymentLogId {

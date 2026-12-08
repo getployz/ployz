@@ -64,6 +64,7 @@ fn a_root_this_server_handed_on_names_the_server_it_went_to() {
     let theirs = VolumeOrigin::parse(&"d".repeat(64)).unwrap();
     let passed = |successor| {
         Record::<MachineIds>::Passed(Passed {
+            never_started: false,
             number: Number(3),
             branch: None,
             run: DeploymentLogId::parse("r3").unwrap(),

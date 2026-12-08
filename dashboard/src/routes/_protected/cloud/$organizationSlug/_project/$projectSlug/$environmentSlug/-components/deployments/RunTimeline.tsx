@@ -284,11 +284,11 @@ function OldCopyRetire({ old }: { old: OldCopy }) {
   const retire = useRetireOldCopy(organizationSlug);
   const approval = useKeptApproval<string>();
   const [state, setState] = useState<{ retired: boolean; busy: boolean; problem: Problem | null }>({ retired: false, busy: false, problem: null });
-  const { machine_id: machine, birth, number, branch } = old.copy;
+  const { machine_id: machine, birth, number, branch, old_writer } = old.copy;
   async function run() {
     setState({ retired: false, busy: true, problem: null });
     try {
-      await approval.run(`${machine}/${number}`, { approve: () => retire.approve({ machine, birth, number, branch }), send: retire.send });
+      await approval.run(`${machine}/${number}`, { approve: () => retire.approve({ machine, birth, number, branch, never_started: old_writer != null }), send: retire.send });
       setState({ retired: true, busy: false, problem: null });
     } catch (error) {
       setState({ retired: false, busy: false, problem: volumeProblem(error, "Couldn't retire it. Try again.") });

@@ -786,7 +786,15 @@ mod scoped {
         let machines = client.machines().await.unwrap();
         let census = super::CensusLane::start(&client, &machines, &intent.namespace);
         let rows = super::read_rows(&client).await;
-        super::plan_scoped(&mut client, &machines, intent, census, None, &rows).await
+        super::plan_scoped(
+            &mut client,
+            &machines,
+            (intent, &BTreeMap::new()),
+            census,
+            None,
+            &rows,
+        )
+        .await
     }
 
     async fn scoped_heard(
@@ -805,7 +813,15 @@ mod scoped {
             end.clone().wait_for(Option::is_some).await.unwrap();
         }
         let rows = super::read_rows(&client).await;
-        let scoped = super::plan_scoped(&mut client, &machines, intent, census, None, &rows).await;
+        let scoped = super::plan_scoped(
+            &mut client,
+            &machines,
+            (intent, &BTreeMap::new()),
+            census,
+            None,
+            &rows,
+        )
+        .await;
         (scoped, fleet.ledger().unwrap())
     }
 

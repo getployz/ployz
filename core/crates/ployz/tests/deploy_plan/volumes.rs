@@ -1,9 +1,10 @@
 use super::support::*;
 use ployz_core::{
-    ContainerKind, CopyRole, DependencyCondition, DockerVolume, DockerVolumeStorageObservation,
-    HttpProtocol, IngressHost, MachineFailure, MachineStorageObservation, PortPublication,
-    PreDeployHook, PreservedVolume, ProvisionedVolumeMaximumBytes, PruneRefusal, RpcError,
-    RpcErrorCode, ServiceAttempt, ServiceDependency, ServiceName, VolumeObservationFailure,
+    BlockedKind, ContainerKind, CopyRole, DependencyCondition, DockerVolume,
+    DockerVolumeStorageObservation, HttpProtocol, IngressHost, MachineFailure,
+    MachineStorageObservation, PortPublication, PreDeployHook, PreservedVolume,
+    ProvisionedVolumeMaximumBytes, PruneRefusal, RpcError, RpcErrorCode, ServiceAttempt,
+    ServiceDependency, ServiceName, VolumeObservationFailure,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -2700,6 +2701,85 @@ fn a_full_deploy_blocks_only_the_service_whose_volume_has_no_writer() {
     );
     assert_eq!(preview.depths.keys().collect::<Vec<_>>(), [&web.name]);
     assert_eq!(preview.placed_on.keys().collect::<Vec<_>>(), [&web.name]);
+}
+
+#[test]
+fn a_failover_that_never_started_waits_while_the_server_it_went_past_runs_its_service() {
+    let (web, db) = web_and_db();
+    let intent = DeployIntent::apply_all(
+        Namespace::parse("app").unwrap(),
+        [&web, &db],
+        PlanOptions::default(),
+    );
+    let staged =
+        ployz_core::VolumeOrigin::legacy(&ployz_core::DockerVolumeName::parse("app_data").unwrap());
+    let another = ployz_core::VolumeOrigin::legacy(
+        &ployz_core::DockerVolumeName::parse("app_other").unwrap(),
+    );
+    let hold = |dropped, running, origin| FailoverHold {
+        writer: "first".to_owned(),
+        on: "second".to_owned(),
+        on_id: machine_id('2'),
+        running,
+        dropped,
+        origins: vec![origin],
+    };
+    let never_started = "db still runs on first, and its failover to second never started, so this deploy leaves db on first. Keep it there with ployz volume retire data --on second, which drops the failover and discards it; nothing is lost.";
+    let dropped_running = "db still runs on first, and its dropped failover to second is still staged, so this deploy leaves db on first. Discard it with ployz volume retire data --on second; nothing is lost.";
+    let dropped_stopped = "db's dropped failover to second is still staged, so this deploy doesn't start db there. Discard it with ployz volume retire data --on second, then deploy to start db on first again.";
+    for (case, held, refusal) in [
+        (
+            "never started",
+            Some(hold(false, true, staged)),
+            Some(never_started),
+        ),
+        (
+            "dropped, still staged",
+            Some(hold(true, true, staged)),
+            Some(dropped_running),
+        ),
+        (
+            "dropped, writer stopped",
+            Some(hold(true, false, staged)),
+            Some(dropped_stopped),
+        ),
+        (
+            "dropped, mounts another volume",
+            Some(hold(true, true, another)),
+            None,
+        ),
+        ("no failover", None, None),
+    ] {
+        let mut snapshot = copies_snapshot(&[('2', CopyRole::Writer)], vec![provisioned_row('2')]);
+        snapshot.failover_holds = held
+            .map(|hold| BTreeMap::from([(db.name.clone(), hold)]))
+            .unwrap_or_default();
+        let preview = runner_preview(&intent, &snapshot).unwrap();
+        let planned: Vec<_> = operations(&preview)
+            .iter()
+            .filter_map(|operation| operation.service_name().cloned())
+            .collect();
+        match refusal {
+            Some(refusal) => {
+                assert_eq!(planned, std::slice::from_ref(&web.name), "{case}");
+                let [blocked] = preview.blocked.as_slice() else {
+                    panic!("{case}: {:?}", preview.blocked)
+                };
+                assert_eq!(blocked.service, db.name, "{case}");
+                assert_eq!(blocked.kind, BlockedKind::Wait, "{case}");
+                assert_eq!(
+                    blocked.error.details.get("reason").unwrap(),
+                    "failover_never_started",
+                    "{case}"
+                );
+                assert_eq!(blocked.error.message, refusal, "{case}");
+            }
+            None => {
+                assert!(preview.blocked.is_empty(), "{case}: {:?}", preview.blocked);
+                assert!(planned.contains(&db.name), "{case}: {planned:?}");
+            }
+        }
+    }
 }
 
 /// db runs on `second`, which holds its Volume and no longer accepts services, as after

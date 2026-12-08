@@ -355,6 +355,7 @@ impl Model for BatonLocal {
         };
         vec![State {
             record: Record::Held(Held {
+                never_started: false,
                 number: Number::FIRST,
                 branch: None,
                 owner: Run::R1,
