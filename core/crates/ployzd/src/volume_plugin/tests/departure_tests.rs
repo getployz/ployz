@@ -26,6 +26,7 @@ async fn departure_demotes_each_root_to_a_slot() {
         "zfs unmount tank/ployz/data\n",
         "zfs destroy tank/ployz/data@dep-100\n",
         "zfs snapshot tank/ployz/data@dep-",
+        "zfs set ployz:departed=",
         "zfs create -o canmount=off -o mountpoint=/var/lib/ployz-mirror -o readonly=on tank/ployz-mirror\n",
         "zfs create -o canmount=off -o readonly=on -o refquota=1073741824 tank/ployz-mirror/data\n",
         "zfs rename tank/ployz/data tank/ployz-mirror/data/fs\n",
@@ -94,6 +95,10 @@ async fn a_departed_root_without_run_snapshots_restores_from_its_departure_snaps
         "{reply}"
     );
     assert_eq!(reply.pointer("/Ok/newest"), Some(&newest), "{reply}");
+    assert_eq!(
+        post(&socket, "/Ployz.Volume.Arrived", json!({"name": "data"})).await,
+        json!({"Ok": false})
+    );
     server.abort();
 }
 

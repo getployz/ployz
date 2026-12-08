@@ -105,6 +105,10 @@ pub(super) enum Mark {
     /// On a root a Writer promote made of a copy: its data arrived outside a hand-over and
     /// a Copy step, so a Baton's first start refuses it.
     Arrived,
+    /// On a root a departure froze: the guid of the departure snapshot it took. A slot
+    /// whose newest snapshot has that guid holds this Machine's own data, so promoting it
+    /// back marks no arrival.
+    Departed,
     /// On a slot parent a Mirror start made, set as ZFS makes it: the request id that
     /// started it. It goes with the slot into the Trash, where a late start finds it and
     /// answers that the Mirror was stopped ([`super::mirror`]).
@@ -148,6 +152,7 @@ impl Mark {
             Self::Image => "ployz:image",
             Self::Generation => "ployz:generation",
             Self::Arrived => "ployz:arrived",
+            Self::Departed => "ployz:departed",
             Self::MirrorRequest => "ployz:mirror-request",
             Self::MirrorHome => "ployz:mirror-home",
             Self::MirrorLag => "ployz:mirror-lag",
@@ -430,8 +435,9 @@ impl Marks<'_> {
     /// The slot's `fs` takes a writer's marks before the rename that makes it the root:
     /// `ployz:pulled` goes, `ployz:seed` goes whenever the slot carries it, `ployz:image`
     /// becomes `image` ([`Self::record_image`]), `ployz:epoch` becomes `epoch`, and
-    /// `ployz:promote` is set unless the slot was cut, and `ployz:arrived` is set unless the
-    /// data is where this Machine's own departure left it. The reads sit between the writes,
+    /// `ployz:promote` is set unless the slot was cut. `ployz:arrived` is set unless the data
+    /// is where this Machine's own departure left it, and cleared if it is, before
+    /// `ployz:departed` goes. The reads sit between the writes,
     /// as the plugin ran them before this type, and each follows the write before it.
     pub(super) async fn promote_slot(
         &self,
@@ -440,14 +446,18 @@ impl Marks<'_> {
         departed_here: bool,
     ) -> Result<()> {
         let generation = self.next_generation().await?;
+        let arrival = if departed_here {
+            Write::Inherit(Mark::Arrived)
+        } else {
+            Write::on(Mark::Arrived)
+        };
         self.apply(&[
             Write::Inherit(Mark::Pulled),
             Write::Set(Mark::Generation, generation.to_string()),
+            arrival,
+            Write::Inherit(Mark::Departed),
         ])
         .await?;
-        if !departed_here {
-            self.apply(&[Write::on(Mark::Arrived)]).await?;
-        }
         if self.is_set(Mark::Seed).await? {
             self.apply(&[Write::Inherit(Mark::Seed)]).await?;
         }
