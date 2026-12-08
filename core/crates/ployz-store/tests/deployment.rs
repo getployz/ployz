@@ -10939,6 +10939,73 @@ fn a_volume_is_born_once_and_never_over_data_it_holds() {
         .find(|spec| spec.name.as_str() == "web")
         .unwrap();
     assert_eq!(data_birth(&web), None, "Legacy data stays Legacy");
+
+    let adopting = adopting_web(&store, &who);
+    let birth = adopting.births.values().next().unwrap().clone();
+    admit_signed(&store, &who, 2, vec![adopting]);
+    let web = plan_at(&store, &who, EnvironmentRef::default())
+        .target
+        .unwrap()
+        .into_iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    assert_eq!(
+        data_birth(&web),
+        Some(birth),
+        "adopted data keeps its birth"
+    );
+
+    let (store, who) = shop();
+    data_volume(&store, &who);
+    assert_eq!(
+        code(admit_with(
+            &store,
+            &who,
+            1,
+            vec![adopting_web(&store, &who)]
+        )),
+        RpcErrorCode::InvalidArgument,
+        "a Volume that holds no data has nothing to adopt"
+    );
+}
+
+fn adopting_web(store: &ConfigStore, who: &Actor) -> ployz_store::PostedVersion {
+    use ployz_core::authority::{PayloadDigest, Timestamp};
+    use ployz_core::{BirthNonce, MachineId, VolumeBirth};
+    let plan = plan_at(store, who, EnvironmentRef::default());
+    let now = Timestamp::now();
+    let mut spec = plan
+        .target
+        .unwrap()
+        .into_iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    let mut births = ployz_core::authority::Births::new();
+    spec.mount_graph = spec.mount_graph.with_births(|name| {
+        let birth = VolumeBirth {
+            namespace: plan.namespace.clone(),
+            name: plan.volumes.get(name)?.name.clone(),
+            made_at: now,
+            nonce: BirthNonce::from_bytes([6; 16]),
+            adopts: Some(MachineId::parse("6".repeat(32)).unwrap()),
+        };
+        births.insert(name.clone(), birth.clone());
+        Some(birth)
+    });
+    spec.container.image = P1.to_owned();
+    ployz_store::PostedVersion {
+        statement: statement(
+            ("shop-production", "web"),
+            PayloadDigest::of(&spec, &plan.namespace).unwrap(),
+            now,
+        ),
+        pin: Some(ployz_store::TagPin {
+            tag: "nginx:1".to_owned(),
+            image: P1.to_owned(),
+        }),
+        births,
+        source: None,
+    }
 }
 
 /// A Branch's Own Copy of a born Volume starts empty: its plan lists it unborn and lowers
@@ -11402,6 +11469,7 @@ fn copy_step(
             name: "restored".to_owned(),
             made_at: Timestamp::now(),
             nonce: BirthNonce::from_bytes([nonce; 16]),
+            adopts: None,
         },
     };
     (step, signer)

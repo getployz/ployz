@@ -140,7 +140,17 @@ pub(crate) fn record(
                     json!({ "volume": volume.name }),
                 ));
             }
-            None if !held.unborn(&volume.resource_id) => {
+            None if held.unborn(&volume.resource_id) && birth.adopts.is_some() => {
+                return Err(error::invalid(
+                    format!(
+                        "{} holds no data yet, so this approval can't record where it began. \
+                         Approve again.",
+                        volume.name
+                    ),
+                    json!({ "volume": volume.name }),
+                ));
+            }
+            None if !held.unborn(&volume.resource_id) && birth.adopts.is_none() => {
                 return Err(error::invalid(
                     format!(
                         "{} already holds data, so this approval can't make it a new volume. \
@@ -283,6 +293,7 @@ pub(crate) fn mint(
         name: name.to_string(),
         made_at: ployz_core::authority::Timestamp::now(),
         nonce: ployz_core::BirthNonce::from_bytes(nonce),
+        adopts: None,
     })
 }
 

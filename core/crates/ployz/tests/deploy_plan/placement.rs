@@ -3884,6 +3884,7 @@ fn born_volume_lands_only_on_a_server_that_checks_origins() {
             name: "data".to_owned(),
             made_at: ployz_core::authority::Timestamp::from_millis(1).unwrap(),
             nonce: ployz_core::BirthNonce::from_bytes([7; 16]),
+            adopts: None,
         }),
     }
     .admit()

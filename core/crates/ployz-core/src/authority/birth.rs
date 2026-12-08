@@ -18,8 +18,9 @@ use super::{
 };
 use crate::{
     BirthNonce, ContainerKind, ContainerObservation, ContainerRuntimeObservation, DockerVolumeName,
-    MountOrigins, Namespace, PreviewNamespace, RawVolumeSource, Region, RequestedServiceSpec,
-    SealingPublicKey, ServiceMount, ServiceName, VolumeBirth, VolumeDriver, VolumeOrigin,
+    MachineId, MountOrigins, Namespace, PreviewNamespace, RawVolumeSource, Region,
+    RequestedServiceSpec, SealingPublicKey, ServiceMount, ServiceName, VolumeBirth, VolumeDriver,
+    VolumeOrigin,
 };
 
 /// A Volume a plan's specs mount, as the Config Store names it.
@@ -148,6 +149,7 @@ pub fn mint<'a>(
                         name: planned.name.clone(),
                         made_at,
                         nonce: nonce(name),
+                        adopts: None,
                     },
                     |preview| preview.birth(name.as_str()),
                 )
@@ -156,6 +158,75 @@ pub fn mint<'a>(
         });
     }
     Ok(births)
+}
+
+/// Give each Provisioned Volume from before births that `target`'s specs mount a birth that
+/// adopts its data where it is: on the one Server whose Containers `held` lists mounting
+/// it, when every Server answered and no Container expects other data under its name.
+#[must_use]
+pub fn adopt<'a>(
+    target: impl IntoIterator<Item = &'a mut RequestedServiceSpec>,
+    (namespace, volumes, held): (&Namespace, &PlannedVolumes, Option<&Held>),
+    made_at: Timestamp,
+    mut nonce: impl FnMut(&DockerVolumeName) -> BirthNonce,
+) -> Births {
+    let mut births = Births::new();
+    let Some(held) = held.filter(|held| held.unlisted.is_empty()) else {
+        return births;
+    };
+    if PreviewNamespace::of(namespace).is_some() {
+        return births;
+    }
+    let home = |physical: &DockerVolumeName| {
+        let mut machines = std::collections::BTreeSet::new();
+        for (container, (_, origin)) in (held.containers.iter()).flat_map(|container| {
+            (container.mounts.values().flatten())
+                .filter(|(name, _)| name == physical)
+                .map(move |mount| (container, mount))
+        }) {
+            if *origin != VolumeOrigin::legacy(physical) {
+                return None;
+            }
+            machines.insert(container.machine?);
+        }
+        let mut machines = machines.into_iter();
+        match (machines.next(), machines.next()) {
+            (Some(machine), None) => Some(machine),
+            _ => None,
+        }
+    };
+    for spec in target {
+        let legacy: Vec<DockerVolumeName> = (spec.volume_graph().volumes().iter())
+            .filter(|volume| volume.source.birth().is_none())
+            .filter_map(|volume| match volume.source.kind() {
+                RawVolumeSource::Provisioned { name, .. } => Some(name.clone()),
+                RawVolumeSource::Ordinary { .. }
+                | RawVolumeSource::External { .. }
+                | RawVolumeSource::Bind { .. }
+                | RawVolumeSource::Tmpfs { .. } => None,
+            })
+            .collect();
+        spec.mount_graph = spec.mount_graph.with_births(|name| {
+            if !legacy.contains(name) {
+                return None;
+            }
+            if let Some(birth) = births.get(name) {
+                return Some(birth.clone());
+            }
+            let planned = volumes.get(name).filter(|planned| !planned.unborn)?;
+            let adopts = home(&namespace.volume_name(name))?;
+            let birth = VolumeBirth {
+                namespace: namespace.clone(),
+                name: planned.name.clone(),
+                made_at,
+                nonce: nonce(name),
+                adopts: Some(adopts),
+            };
+            births.insert(name.clone(), birth.clone());
+            Some(birth)
+        });
+    }
+    births
 }
 
 /// The data each Volume a move fills continues, by the name the specs declare it under:
@@ -418,6 +489,9 @@ pub struct HeldContainer {
     /// origin the Container's label expects of it. `None` for a bind mount, or a label that
     /// doesn't parse or leaves the name out.
     mounts: BTreeMap<String, Option<(DockerVolumeName, VolumeOrigin)>>,
+    #[serde(skip)]
+    #[ts(skip)]
+    machine: Option<MachineId>,
 }
 
 impl Held {
@@ -494,6 +568,7 @@ impl HeldContainer {
                             | ContainerRuntimeObservation::Restarting
                     ),
                     mounts: mounts.collect(),
+                    machine: Some(seen.machine_id),
                 }
             })
             .collect()
@@ -513,7 +588,8 @@ pub struct Mounts<'a> {
     /// The Namespace the approval signs for, which names each Volume on its Servers.
     pub namespace: &'a Namespace,
     pub volumes: &'a PlannedVolumes,
-    /// The births this approval minted, the only ones that read as new.
+    /// The births this approval minted, the only ones that read as new. One that adopts
+    /// data from before births reads as that data.
     pub minted: &'a Births,
     pub now: Timestamp,
     /// `None` shows every mount in full and asks nothing: a silent child's mounts are
@@ -656,7 +732,12 @@ impl Mounts<'_> {
     ) -> Result<MountLines, E> {
         let mut out = MountLines::default();
         let mut kept = Vec::new();
-        for mounted in mounts_of(self.namespace, spec) {
+        for mut mounted in mounts_of(self.namespace, spec) {
+            if mounted.volume.birth.is_some_and(|birth| {
+                birth.adopts.is_some() && self.minted.get(mounted.volume.name) == Some(birth)
+            }) {
+                mounted.volume.birth = None;
+            }
             out.targets.push(mounted.mount.target.as_str().to_owned());
             let said = say(&mounted)?;
             let line = |data| self.prefix(&mounted).and(data);
