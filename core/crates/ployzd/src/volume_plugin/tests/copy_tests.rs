@@ -579,7 +579,6 @@ async fn the_writer_route_promotes_a_pulled_slot() {
             "zfs inherit ployz:pulled tank/ployz-mirror/data/fs",
             "zfs set ployz:generation=1 tank/ployz-mirror/data/fs",
             "zfs set ployz:arrived=on tank/ployz-mirror/data/fs",
-            "zfs inherit ployz:departed tank/ployz-mirror/data/fs",
             "zfs set ployz:epoch=2 tank/ployz-mirror/data/fs",
             "zfs set ployz:promote=on tank/ployz-mirror/data/fs",
             "zfs rename tank/ployz-mirror/data/fs tank/ployz/data",
@@ -604,33 +603,40 @@ async fn the_writer_route_promotes_a_pulled_slot() {
 async fn only_a_root_this_ployz_promoted_from_a_copy_is_arrived() {
     let departed = [("dep-100", 14), ("f-1", 13)];
     for (snapshots, marks, interrupted, at, arrived) in [
-        (&[("f-1", 13)][..], &[][..], false, "13", true),
+        (&[("f-1", 13)][..], &[][..], None, "13", true),
         (
             &departed[..],
             &[("ployz:departed", "14")][..],
-            false,
+            None,
             "14",
             false,
         ),
-        (&departed[..], &[][..], false, "14", true),
+        (&departed[..], &[][..], None, "14", true),
         (
             &departed[..],
             &[("ployz:pulled", "14")][..],
-            true,
+            Some("inherit-fails"),
             "14",
             true,
         ),
         (
             &departed[..],
             &[("ployz:departed", "14"), ("ployz:arrived", "on")][..],
-            true,
+            Some("inherit-fails"),
+            "14",
+            false,
+        ),
+        (
+            &departed[..],
+            &[("ployz:departed", "14")][..],
+            Some("rename-fails"),
             "14",
             false,
         ),
         (
             &[("f-2", 15), ("dep-100", 14), ("f-1", 13)][..],
             &[("ployz:departed", "14")][..],
-            false,
+            None,
             "15",
             true,
         ),
@@ -641,11 +647,11 @@ async fn only_a_root_this_ployz_promoted_from_a_copy_is_arrived() {
             set_property(&test, SLOT_FS, mark, value);
         }
         let promote = json!({"name": "data", "at": at, "epoch": 2});
-        if interrupted {
-            fs::write(test.0.join("inherit-fails"), "").unwrap();
+        if let Some(fails) = interrupted {
+            fs::write(test.0.join(fails), "").unwrap();
             let failed = post(&socket, "/Volume.Copy.Writer", promote.clone()).await;
             assert!(failed.get("Err").is_some(), "{failed}");
-            fs::remove_file(test.0.join("inherit-fails")).unwrap();
+            fs::remove_file(test.0.join(fails)).unwrap();
         }
         let promoted = post(&socket, "/Volume.Copy.Writer", promote).await;
         assert_eq!(
@@ -658,6 +664,17 @@ async fn only_a_root_this_ployz_promoted_from_a_copy_is_arrived() {
             json!({"Ok": arrived}),
             "{snapshots:?} {marks:?}"
         );
+        if arrived {
+            let settle = json!({"name": "data", "settle": true});
+            assert_eq!(
+                post(&socket, "/Ployz.Volume.Arrived", settle).await,
+                json!({"Ok": false})
+            );
+            assert_eq!(
+                post(&socket, "/Ployz.Volume.Arrived", json!({"name": "data"})).await,
+                json!({"Ok": false})
+            );
+        }
         server.abort();
     }
 

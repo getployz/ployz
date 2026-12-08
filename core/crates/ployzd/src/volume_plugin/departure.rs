@@ -286,6 +286,9 @@ impl VolumeStorage {
             root.name
         );
         self.zfs(&["snapshot", &snapshot]).await?;
+        if self.marks(&root.name).local(Mark::Arrived).await?.is_some() {
+            return Ok(());
+        }
         let guid = self
             .snapshot_listed(&root.name)
             .await?

@@ -191,6 +191,8 @@ pub struct SnapshotTakeRequest {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ArrivedRequest {
     pub name: DockerVolumeName,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub settle: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

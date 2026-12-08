@@ -577,6 +577,7 @@ case "$*" in
     echo "$moved_readonly" > '{props}/tank/ployz-mirror/data/fs/readonly'
     ;;
   'rename tank/ployz-mirror/data/fs tank/ployz/data')
+    if [ -e '{rename_fails}' ]; then echo 'rename interrupted' >&2; exit 1; fi
     require tank/ployz-mirror/data/fs
     exists tank/ployz || {{ echo "cannot rename to 'tank/ployz/data': parent does not exist" >&2; exit 1; }}
     rm -rf '{props}/tank/ployz/data'

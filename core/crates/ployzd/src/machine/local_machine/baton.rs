@@ -171,6 +171,21 @@ impl LocalMachine {
         lifecycle
             .keep_baton(&birth, &Record::Held(admitted))
             .await?;
+        for (_, name) in &governed.volumes {
+            let settled: Result<bool, _> = self
+                .plugin
+                .call(
+                    crate::volume_copy::ARRIVED_ROUTE,
+                    &crate::volume_copy::ArrivedRequest {
+                        name: name.clone(),
+                        settle: true,
+                    },
+                )
+                .await;
+            if let Err(error) = settled {
+                tracing::warn!(volume = %name, ?error, "a started Volume still reads as arrived");
+            }
+        }
         Ok(())
     }
 
@@ -191,7 +206,10 @@ impl LocalMachine {
                 .plugin
                 .call(
                     crate::volume_copy::ARRIVED_ROUTE,
-                    &crate::volume_copy::ArrivedRequest { name: name.clone() },
+                    &crate::volume_copy::ArrivedRequest {
+                        name: name.clone(),
+                        settle: false,
+                    },
                 )
                 .await?;
             if arrived {

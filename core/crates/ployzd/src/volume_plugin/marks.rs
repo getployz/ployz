@@ -436,8 +436,8 @@ impl Marks<'_> {
     /// `ployz:pulled` goes, `ployz:seed` goes whenever the slot carries it, `ployz:image`
     /// becomes `image` ([`Self::record_image`]), `ployz:epoch` becomes `epoch`, and
     /// `ployz:promote` is set unless the slot was cut. `ployz:arrived` is set unless the data
-    /// is where this Machine's own departure left it, and cleared if it is, before
-    /// `ployz:departed` goes. The reads sit between the writes,
+    /// is where this Machine's own departure left it, and cleared if it is; `ployz:departed`
+    /// stays until the root is made writable. The reads sit between the writes,
     /// as the plugin ran them before this type, and each follows the write before it.
     pub(super) async fn promote_slot(
         &self,
@@ -455,7 +455,6 @@ impl Marks<'_> {
             Write::Inherit(Mark::Pulled),
             Write::Set(Mark::Generation, generation.to_string()),
             arrival,
-            Write::Inherit(Mark::Departed),
         ])
         .await?;
         if self.is_set(Mark::Seed).await? {

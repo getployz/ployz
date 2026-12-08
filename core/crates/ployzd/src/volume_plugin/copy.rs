@@ -24,7 +24,7 @@ use super::{
     Dataset, PluginError, VolumeName, VolumeStorage,
     holders::{Unheld, copy_held_for_other_data, copy_unlisted},
     inspect::answering,
-    marks::{Mark, Marks},
+    marks::{Mark, Marks, Write},
     pool::UnlabeledBacking,
     storage::Holds,
     transfer::{Busy, Proof, ReceiveFailure, Stop, pulling},
@@ -565,6 +565,10 @@ impl VolumeStorage {
     ) -> Result<(), RpcError> {
         if mountpoint != name.mountpoint() {
             self.z(&["inherit", "mountpoint", root]).await?;
+        }
+        let marks = self.marks(root);
+        if marks.local(Mark::Departed).await?.is_some() {
+            marks.apply(&[Write::Inherit(Mark::Departed)]).await?;
         }
         if readonly {
             self.z(&["set", "readonly=off", root]).await?;

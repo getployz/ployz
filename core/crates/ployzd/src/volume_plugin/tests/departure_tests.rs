@@ -63,43 +63,48 @@ async fn departure_demotes_each_root_to_a_slot() {
 
 #[tokio::test]
 async fn a_departed_root_without_run_snapshots_restores_from_its_departure_snapshot() {
-    let test = test_dir();
-    let (socket, server) = start(&test, USABLE_POOL, &["root", "volume", "mounted"]);
-    let response = post(&socket, "/Storage.Demote", json!(null)).await;
-    assert_eq!(
-        response,
-        json!({"Ok": {"demoted": ["data"], "stuck": [], "failed": []}})
-    );
+    for arrived in [false, true] {
+        let test = test_dir();
+        let (socket, server) = start(&test, USABLE_POOL, &["root", "volume", "mounted"]);
+        if arrived {
+            set_property(&test, "tank/ployz/data", "ployz:arrived", "on");
+        }
+        let response = post(&socket, "/Storage.Demote", json!(null)).await;
+        assert_eq!(
+            response,
+            json!({"Ok": {"demoted": ["data"], "stuck": [], "failed": []}})
+        );
 
-    let copy = post(&socket, "/Volume.Copy.Inspect", json!({"name": "data"})).await;
-    assert_eq!(copy.pointer("/Ok/kind"), Some(&json!("slot")), "{copy}");
-    let newest = copy.pointer("/Ok/newest").cloned().unwrap_or_default();
-    assert!(
-        newest
-            .get("name")
-            .and_then(Value::as_str)
-            .is_some_and(|name| name.starts_with("dep-")),
-        "{copy}"
-    );
+        let copy = post(&socket, "/Volume.Copy.Inspect", json!({"name": "data"})).await;
+        assert_eq!(copy.pointer("/Ok/kind"), Some(&json!("slot")), "{copy}");
+        let newest = copy.pointer("/Ok/newest").cloned().unwrap_or_default();
+        assert!(
+            newest
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|name| name.starts_with("dep-")),
+            "{copy}"
+        );
 
-    let reply = post(
-        &socket,
-        "/Volume.Copy.Writer",
-        json!({"name": "data", "at": newest.get("guid"), "epoch": 1}),
-    )
-    .await;
-    assert_eq!(reply.pointer("/Ok/kind"), Some(&json!("root")), "{reply}");
-    assert_eq!(
-        reply.pointer("/Ok/readonly"),
-        Some(&json!(false)),
-        "{reply}"
-    );
-    assert_eq!(reply.pointer("/Ok/newest"), Some(&newest), "{reply}");
-    assert_eq!(
-        post(&socket, "/Ployz.Volume.Arrived", json!({"name": "data"})).await,
-        json!({"Ok": false})
-    );
-    server.abort();
+        let reply = post(
+            &socket,
+            "/Volume.Copy.Writer",
+            json!({"name": "data", "at": newest.get("guid"), "epoch": 1}),
+        )
+        .await;
+        assert_eq!(reply.pointer("/Ok/kind"), Some(&json!("root")), "{reply}");
+        assert_eq!(
+            reply.pointer("/Ok/readonly"),
+            Some(&json!(false)),
+            "{reply}"
+        );
+        assert_eq!(reply.pointer("/Ok/newest"), Some(&newest), "{reply}");
+        assert_eq!(
+            post(&socket, "/Ployz.Volume.Arrived", json!({"name": "data"})).await,
+            json!({"Ok": arrived})
+        );
+        server.abort();
+    }
 }
 
 #[tokio::test]
