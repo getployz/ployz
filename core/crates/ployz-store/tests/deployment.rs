@@ -11370,6 +11370,7 @@ fn stage_restore(store: &ConfigStore, who: &Actor, at: u64) {
                     moved: None,
                     birth: None,
                     took_over_mounts: false,
+                    backup: None,
                 }),
                 mounts: Vec::new(),
             },
@@ -11472,6 +11473,7 @@ fn copy_step(
             nonce: BirthNonce::from_bytes([nonce; 16]),
             adopts: None,
         },
+        backup: None,
     };
     (step, signer)
 }

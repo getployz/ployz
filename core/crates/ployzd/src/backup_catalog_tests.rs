@@ -283,6 +283,7 @@ async fn a_resumed_upload_never_replaces_the_manifest_its_listed_attempt_names()
             guid: 1,
             base: None,
             record: ployz_core::authority::RecordDigest::of_body("{}"),
+            bound: 1 << 30,
             chunks,
         })
         .unwrap()

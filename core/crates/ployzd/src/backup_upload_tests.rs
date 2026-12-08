@@ -143,6 +143,7 @@ async fn a_retry_never_writes_to_an_attempt_whose_publish_lands_late() {
                     guid: TARGET,
                     base: None,
                     record: RecordDigest::of_body("{}"),
+                    bound: 1 << 30,
                     chunks,
                 })
                 .unwrap(),

@@ -181,6 +181,7 @@ impl VolumeStorage {
             dataset: dataset.name.clone(),
             guid,
             origin,
+            bound: dataset.refquota,
         })
     }
 

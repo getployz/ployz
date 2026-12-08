@@ -84,6 +84,12 @@ pub enum BackupError {
     Catalog(#[from] CatalogError),
     #[error(transparent)]
     Upload(#[from] UploadError),
+    #[error(
+        "This restore reads the bucket with a record this Server no longer holds. Approve the restore again."
+    )]
+    OtherRecord,
+    #[error("The restore from this backup failed: {0}")]
+    Restore(String),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -103,9 +109,15 @@ impl HeldBucket {
     }
 }
 
-struct Opened {
+pub(super) struct Opened {
     held: HeldBucket,
-    bucket: Bucket,
+    pub(super) bucket: Bucket,
+}
+
+impl Opened {
+    pub(super) const fn digest(&self) -> RecordDigest {
+        self.held.digest
+    }
 }
 
 fn take_offer(
@@ -209,7 +221,7 @@ pub(super) async fn bucket_known(local: &LocalMachine) -> Result<bool, Error> {
 }
 
 impl LocalMachine {
-    fn sealing_for_backups(&self) -> Result<SealingKey, BackupError> {
+    pub(super) fn sealing_for_backups(&self) -> Result<SealingKey, BackupError> {
         self.held_sealing_key(self.record().phase())
             .ok_or(BackupError::NoSealingKey)
     }
@@ -247,7 +259,7 @@ impl LocalMachine {
         .await
     }
 
-    async fn raise_held_bucket(&self) -> Result<(Opened, SealingKey), Error> {
+    pub(super) async fn raise_held_bucket(&self) -> Result<(Opened, SealingKey), Error> {
         let published = self.replicated()?.unverified_backup_buckets().await?;
         self.finish_mutation(move |local| async move {
             let key = local.sealing_for_backups()?;

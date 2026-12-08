@@ -1,6 +1,7 @@
 //! Linux daemon runtime for one Ployz Machine.
 
 pub(crate) mod backup_catalog;
+pub(crate) mod backup_restore;
 pub(crate) mod backup_upload;
 pub(crate) mod boot_pass;
 pub(crate) mod bucket;

@@ -851,6 +851,7 @@ fn unsigned_copy(machine: &Enforcing) -> Value {
             nonce: ployz_core::BirthNonce::from_bytes([3; 16]),
             adopts: None,
         },
+        backup: None,
     };
     let body = Signed::unsigned(&step).unwrap().body;
     let bundle = ProposalApproval {

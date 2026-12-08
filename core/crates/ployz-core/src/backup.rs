@@ -53,6 +53,8 @@ pub struct Manifest {
     pub guid: u64,
     pub base: Option<Base>,
     pub record: RecordDigest,
+    /// The Volume's size limit when it was backed up, which a restore of it takes.
+    pub bound: u64,
     pub chunks: Vec<u64>,
 }
 
@@ -399,6 +401,7 @@ mod keys {
                     guid: 10,
                 }),
                 record: RecordDigest::of_body("{}"),
+                bound: 1 << 30,
                 chunks: vec![64, 17],
             }
         }

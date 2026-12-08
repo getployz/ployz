@@ -409,6 +409,9 @@ impl VolumeStorage {
             // Under a Copy step, the step's own slot: the copy starts over in it, inside
             // the bound the slot was admitted with, whatever the window and the source's
             // bound now.
+            SeedProgress::Stale(_) if copy.is_some_and(|copy| copy.backup_bound.is_some()) => {
+                self.seeded(&pool, &into).await
+            }
             SeedProgress::Stale(stale) => {
                 let source = self
                     .seed_source(&pool, &datasets, (request, &name, &into), copy)
@@ -443,6 +446,22 @@ impl VolumeStorage {
                 }
                 if let Some(copy) = copy {
                     copy.may_start(&into, (self.now)())?;
+                }
+                if let Some((copy, bound)) =
+                    copy.and_then(|copy| Some((copy, copy.backup_bound?)))
+                {
+                    self.ensure_commitment(&pool, &datasets, bound).await?;
+                    self.ensure_mirror_root(&pool, &datasets).await?;
+                    copy.may_start(&into, (self.now)())?;
+                    self.create_marked_slot(
+                        &DatasetLayout::of(&pool).slot_parent(&into),
+                        bound,
+                        &copy.slot_marks(&format!("f-{}", copy.taken_at.as_millis() / 1000)),
+                    )
+                    .await?;
+                    return Ok(VolumeCopyView::of(
+                        self.receiving(&into, self.seeded(&pool, &into).await?.copy),
+                    ));
                 }
                 let source = self
                     .seed_source(&pool, &datasets, (request, &name, &into), copy)

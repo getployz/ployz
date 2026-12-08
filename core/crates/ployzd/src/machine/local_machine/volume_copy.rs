@@ -206,6 +206,32 @@ impl LocalMachine {
         &self,
         request: SeedCopyRequest,
     ) -> Result<VolumeCopyView, Error> {
+        let into = request.seed.into.clone();
+        match self.admit_copy(request, None).await? {
+            Admitted::Seeded(view) => Ok(*view),
+            Admitted::Backup(request, step) => {
+                self.restore_in_background(*request, step);
+                self.volume_verb(
+                    "InspectVolumeCopy",
+                    crate::volume_copy::VOLUME_INSPECT_ROUTE,
+                    &ployz_core::InspectVolumeCopyRequest {
+                        name: into,
+                        prove: false,
+                    },
+                )
+                .await
+            }
+        }
+    }
+
+    /// The admission of SeedCopy, and the plugin's seed under it. A step that copies from a
+    /// backup is kept on this Server for its restore, and reaches the plugin only from that
+    /// restore, which names the bound its slot takes.
+    pub(super) async fn admit_copy(
+        &self,
+        request: SeedCopyRequest,
+        backup_bound: Option<u64>,
+    ) -> Result<Admitted, Error> {
         self.admit_preview_arrival(&request.seed.into).await?;
         let switch = self.lock_switch().await?;
         switch.admit_preview_arrival(&request.seed.into).await?;
@@ -239,6 +265,14 @@ impl LocalMachine {
                 switch.open_preview_arrival(&request.seed.into).await?;
                 switch.approvals.take_copy(&verified).await?;
                 let step = &verified.step;
+                if step.backup.is_some() && backup_bound.is_none() {
+                    super::backup_restore::keep(
+                        switch.owner.data_dir(),
+                        &request,
+                        verified.digest,
+                    )?;
+                    return Ok(Admitted::Backup(Box::new(request), verified.digest));
+                }
                 let seed = SeedCopy {
                     seed: request.seed,
                     copy: CopyBinding {
@@ -252,11 +286,13 @@ impl LocalMachine {
                             },
                             CopyWindow::Closed => StartWindow::Closed,
                         },
+                        backup_bound,
                     },
                 };
                 switch
                     .volume_verb::<VolumeCopyView>("SeedCopy", VOLUME_SEED_COPY_ROUTE, &seed)
                     .await
+                    .map(|view| Admitted::Seeded(Box::new(view)))
             })
             .await
     }
@@ -1170,6 +1206,11 @@ fn not_routed(message: String) -> RpcError {
 
 /// When `verified`'s window closes on the plugin's clock, which reads the wall clock
 /// unfloored: earlier by as much as the floored `now` runs ahead of the wall clock `read`.
+pub(super) enum Admitted {
+    Seeded(Box<VolumeCopyView>),
+    Backup(Box<SeedCopyRequest>, ployz_core::authority::StepDigest),
+}
+
 fn plugin_closes(verified: &CopyVerified, (read, now): (Timestamp, Timestamp)) -> Timestamp {
     let ahead = now.as_millis().saturating_sub(read.as_millis());
     Timestamp::from_millis(verified.closes.as_millis().saturating_sub(ahead))

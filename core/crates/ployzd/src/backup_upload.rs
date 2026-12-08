@@ -217,6 +217,7 @@ impl Upload<'_> {
             guid,
             base: reserved.base,
             record: self.record,
+            bound: snapped.bound,
             chunks,
         };
         let digest = self
