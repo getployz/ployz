@@ -1186,8 +1186,6 @@ impl LocalMachine {
     }
 }
 
-/// The Volumes a start the Baton admitted settles: those it held before this start, never
-/// one a swap brought in beside them.
 fn settled<'volumes>(
     held: &[Mount<MachineIds>],
     volumes: &'volumes [(VolumeOrigin, ployz_core::DockerVolumeName)],
