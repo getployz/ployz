@@ -13,7 +13,8 @@ use ployz_core::{
 };
 
 use super::{
-    Readable, ServiceCopy, Started, ask, copies_of, logs, remove_one, report, start_one, stop_one,
+    Readable, ServiceCopy, Started, ask, containers_answer, copies_of, logs, remove_one, report,
+    start_one, stop_one,
 };
 use crate::global_fixtures::{container_id, machine, running_on};
 use crate::sdk::test_support as support;
@@ -66,6 +67,63 @@ fn a_copy_its_server_stopped_reads_stopped_and_one_that_exited_alone_reads_exite
     }
     assert!(!crashed.stopped);
     assert!(stopped.stopped);
+}
+
+#[test]
+fn a_direct_read_says_a_service_is_down_only_when_every_server_answered() {
+    use ployz_agent_tools::{ServiceStatus, service_statuses};
+    use ployz_core::{
+        LiveServices, MachineFailure, MachineObservation, MachineSuccess, MembershipObservation,
+        PartialResult,
+    };
+
+    let (alpha, beta) = (machine('a', "alpha"), machine('b', "beta"));
+    let machines = [&alpha, &beta]
+        .map(|machine| MachineObservation::new(machine.clone(), MembershipObservation::Up));
+    let mut exited = running_on(&alpha, '1');
+    exited
+        .try_update(|parts| parts.runtime = ContainerRuntimeObservation::Exited { code: 130 })
+        .unwrap();
+    let read = |beta_answers: bool| LiveServices::<RpcError> {
+        containers: PartialResult {
+            successes: std::iter::once(MachineSuccess {
+                machine_id: alpha.id,
+                value: vec![exited.clone()],
+            })
+            .chain(beta_answers.then(|| MachineSuccess {
+                machine_id: beta.id,
+                value: Vec::new(),
+            }))
+            .collect(),
+            failures: (!beta_answers)
+                .then(|| MachineFailure {
+                    machine_id: beta.id,
+                    error: RpcError::unavailable("connection refused".to_owned()),
+                })
+                .into_iter()
+                .collect(),
+            omissions: Vec::new(),
+        },
+    };
+    let statuses = |beta_answers| {
+        let answer = containers_answer(
+            &machines,
+            &read(beta_answers),
+            &Namespace::parse("app").unwrap(),
+            None,
+        );
+        service_statuses(&answer)
+            .into_iter()
+            .map(|(service, status)| (service.to_string(), status))
+            .collect::<Vec<_>>()
+    };
+
+    let service = exited.service_name().to_string();
+    assert_eq!(statuses(true), [(service.clone(), ServiceStatus::Crashed)]);
+    assert_eq!(
+        statuses(false),
+        [(service, ServiceStatus::CantReachServers)]
+    );
 }
 
 /// A containers answer as a reader from before the stop mark decodes it: the

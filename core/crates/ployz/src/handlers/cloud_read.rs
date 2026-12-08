@@ -748,6 +748,17 @@ pub(super) fn processes(
         chrono::Utc::now(),
     );
     let done = out.reply(&json!({ "containers": answer }), || ui::rows(&table))?;
+    say_not_running(root, &scoped, &answer, false);
+    ui::unanswered(&answer.seen.unanswered)?;
+    Ok(done)
+}
+
+pub(super) fn say_not_running(
+    root: &clap::ArgMatches,
+    scoped: &Scoped,
+    answer: &ContainersAnswer,
+    may_start: bool,
+) {
     let then = |words: &[&str]| {
         ployz_core::Hint::Next(
             crate::cli::Rerun::then(root, words)
@@ -755,22 +766,23 @@ pub(super) fn processes(
                 .line(),
         )
     };
-    for runtime in not_running(&answer) {
+    for runtime in not_running(answer) {
         let service = scoped.service_name(runtime);
-        if scoped.services.values().any(|deployed| deployed == runtime) {
-            ui::warn(format!(
-                "{service} isn't running. Starting it needs an owner or admin."
-            ));
-            ui::hint(&then(&["service", "start", service.as_str()]));
-        } else {
+        if !scoped.services.values().any(|deployed| deployed == runtime) {
             ui::warn(format!(
                 "{service} isn't running: its first deploy didn't finish."
             ));
             ui::hint(&then(&["deploy"]));
+        } else if may_start {
+            ui::warn(format!("{service} isn't running."));
+            ui::hint(&then(&["service", "start", service.as_str()]));
+        } else {
+            ui::warn(format!(
+                "{service} isn't running. Starting it needs an owner or admin."
+            ));
+            ui::hint(&then(&["service", "start", service.as_str()]));
         }
     }
-    ui::unanswered(&answer.seen.unanswered)?;
-    Ok(done)
 }
 
 fn not_running(answer: &ContainersAnswer) -> Vec<&ServiceName> {

@@ -31,6 +31,7 @@ pub fn processes(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
     let scoped = super::operator::scope(root)?;
     let namespace = scoped.as_ref().map(|scoped| scoped.namespace.clone());
     let labels = scoped.clone();
+    let then_root = root.clone();
     let asked = with_lister(root, out, no_processes, |client, out| {
         Box::pin(async move {
             let machines = client.machines().await?;
@@ -39,6 +40,9 @@ pub fn processes(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
                 client.down_with_full_disk(&machines)
             );
             let live = live?;
+            let answer = labels.as_ref().map(|scoped| {
+                crate::sdk::agent::containers_answer(&machines, &live, &scoped.namespace, None)
+            });
             let names: HashMap<MachineId, &MachineName> = machines
                 .iter()
                 .map(|observed| (observed.machine.id, &observed.machine.name))
@@ -97,6 +101,9 @@ pub fn processes(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
             );
             out.fanout("containers", &observations, &gaps, || {
                 crate::ui::rows(&table);
+                if let (Some(scoped), Some(answer)) = (labels.as_ref(), answer.as_ref()) {
+                    super::cloud_read::say_not_running(&then_root, scoped, answer, true);
+                }
             })
         })
     })?;
