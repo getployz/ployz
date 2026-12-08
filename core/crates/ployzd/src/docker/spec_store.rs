@@ -90,7 +90,8 @@ CREATE TABLE IF NOT EXISTS kept_volumes (
     created   TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS restored_copies (
-    id TEXT NOT NULL PRIMARY KEY
+    id  TEXT NOT NULL PRIMARY KEY,
+    old TEXT NOT NULL
 );
 ";
 /// The tables keyed by a Container's Docker ID, which move and are dropped with it.
@@ -1050,12 +1051,9 @@ impl MachineSpecStore {
                     "UPDATE creations SET id = ?2 WHERE slot = ?1",
                     params![restored.slot, restored.new.as_str()],
                 )?;
-                if let Ok(old) = ContainerId::parse(&restored.old) {
-                    restore_in_batons(transaction, &old, &restored.new)?;
-                }
                 transaction.execute(
-                    "INSERT INTO restored_copies (id) VALUES (?1) ON CONFLICT DO NOTHING",
-                    [restored.new.as_str()],
+                    "INSERT INTO restored_copies (id, old) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+                    params![restored.new.as_str(), restored.old],
                 )?;
                 moved.push((restored.old.clone(), restored.new));
                 Ok(())
@@ -1065,16 +1063,23 @@ impl MachineSpecStore {
         .await
     }
 
-    pub(crate) async fn restored_unjudged(&self, id: &ContainerId) -> Result<bool, Error> {
+    pub(crate) async fn restored_unjudged(
+        &self,
+        id: &ContainerId,
+    ) -> Result<Option<ContainerId>, Error> {
         let id = id.to_string();
-        self.run(move |connection| {
-            Ok(connection.query_row(
-                "SELECT EXISTS (SELECT 1 FROM restored_copies WHERE id = ?1)",
-                [id],
-                |row| row.get::<_, bool>(0),
-            )?)
-        })
-        .await
+        let old = self
+            .run(move |connection| {
+                Ok(connection
+                    .query_row(
+                        "SELECT old FROM restored_copies WHERE id = ?1",
+                        [id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?)
+            })
+            .await?;
+        Ok(old.and_then(|old| ContainerId::parse(&old).ok()))
     }
 
     pub(crate) async fn judged_restored(&self, id: &ContainerId) -> Result<(), Error> {
@@ -1647,30 +1652,6 @@ fn creation_change(
         return Ok(None);
     }
     Ok(Some(CreationChange::Restored(old)))
-}
-
-fn restore_in_batons(
-    connection: &Connection,
-    old: &ContainerId,
-    new: &ContainerId,
-) -> Result<(), Error> {
-    let mut statement = connection.prepare("SELECT birth, record FROM batons")?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    for (birth, record) in rows {
-        let record: ployz_core::baton::Record<ployz_core::baton::MachineIds> =
-            serde_json::from_str(&record)?;
-        if let Some(record) = ployz_decide::baton::restored(&record, old, new) {
-            connection.execute(
-                "UPDATE batons SET record = ?2 WHERE birth = ?1",
-                params![birth, serde_json::to_string(&record)?],
-            )?;
-        }
-    }
-    Ok(())
 }
 
 /// Point each listed slot that has no holder with a spec at the listed Container
@@ -2530,7 +2511,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_restored_copy_takes_its_old_id_s_place_in_the_baton_record() {
+    async fn a_restored_copy_is_marked_with_the_id_it_replaced_and_leaves_the_record_to_its_judge()
+    {
         use ployz_core::baton::{Held, Kind, Mount, Number, Record, ServiceBirth, Started};
 
         let root = std::env::temp_dir().join(format!(
@@ -2594,14 +2576,11 @@ mod tests {
             .into_iter()
             .map(|kept| (kept.birth, kept.record))
             .collect();
-        assert_eq!(
-            records,
-            vec![(named, held('0', restored).1), (beside, untouched)]
-        );
-        assert!(store.restored_unjudged(&restored).await.unwrap());
-        assert!(!store.restored_unjudged(&other).await.unwrap());
+        assert_eq!(records, vec![(named, record), (beside, untouched)]);
+        assert_eq!(store.restored_unjudged(&restored).await.unwrap(), Some(old));
+        assert_eq!(store.restored_unjudged(&other).await.unwrap(), None);
         store.judged_restored(&restored).await.unwrap();
-        assert!(!store.restored_unjudged(&restored).await.unwrap());
+        assert_eq!(store.restored_unjudged(&restored).await.unwrap(), None);
         let _ = fs::remove_dir_all(root);
     }
 

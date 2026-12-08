@@ -631,8 +631,8 @@ pub fn restored<I: Ids>(
     named.then_some(record)
 }
 
-/// Whether a restored copy running as `container` on `mounted` may keep the standing its
-/// record gives it: the record holds the number, names it, and mounts exactly these Volumes.
+/// Whether a restored copy on `mounted` may take the place of `container`, the copy it
+/// replaced: the record holds the number, names `container`, and mounts exactly these Volumes.
 #[must_use]
 pub fn keeps_restored<I: Ids>(
     record: &Record<I>,

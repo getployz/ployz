@@ -803,7 +803,10 @@ impl Observation {
         Ok(listed.into_iter().map(|(id, _)| id).collect())
     }
 
-    pub(crate) async fn restored_unjudged(&self, id: &ContainerId) -> Result<bool, Error> {
+    pub(crate) async fn restored_unjudged(
+        &self,
+        id: &ContainerId,
+    ) -> Result<Option<ContainerId>, Error> {
         Ok(self.specs.restored_unjudged(id).await?)
     }
 
