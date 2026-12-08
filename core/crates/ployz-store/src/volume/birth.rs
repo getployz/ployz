@@ -66,14 +66,19 @@ pub(crate) fn drop_ended_moves(
     let removed = crate::deployment::removed_volumes(tx, environment)?;
     let mut landed = BTreeMap::new();
     for volume in &mut intent.volumes {
-        let Some(moved) = volume.restored_from.as_ref().and_then(|from| {
-            from.moved
-                .filter(|_| !moves(from, forgotten) || removed.contains(&volume.resource_id))
-        }) else {
+        let Some(from) = &volume.restored_from else {
             continue;
         };
-        if removed.contains(&volume.resource_id) {
+        let Some(moved) = from.moved else {
+            continue;
+        };
+        if removed
+            .get(&volume.resource_id)
+            .is_some_and(|on| on.contains(&moved.to))
+        {
             landed.insert(volume.resource_id.clone(), moved.to);
+        } else if moves(from, forgotten) {
+            continue;
         }
         volume.restored_from = None;
     }

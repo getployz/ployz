@@ -28,8 +28,8 @@ pub(crate) fn history(
 pub(crate) fn removed_volumes(
     tx: &mut dyn Tx,
     environment: &EnvironmentId,
-) -> Result<BTreeSet<String>, RpcError> {
-    let mut removed = BTreeSet::new();
+) -> Result<BTreeMap<String, BTreeSet<MachineId>>, RpcError> {
+    let mut removed: BTreeMap<String, BTreeSet<MachineId>> = BTreeMap::new();
     for row in tx.query(
         &format!(
             "SELECT nodes FROM config_deployment WHERE environment_id = ?1 AND saved_revision = {}",
@@ -38,12 +38,14 @@ pub(crate) fn removed_volumes(
         &[environment.as_str().into()],
     )? {
         let nodes: Vec<TargetNode> = row.json(0, "Deployment")?;
-        removed.extend(nodes.into_iter().filter_map(|node| match node {
-            TargetNode::Volume { id, .. } => Some(id.as_str().to_owned()),
-            TargetNode::Service { .. } | TargetNode::Retire { .. } | TargetNode::Config { .. } => {
-                None
+        for node in nodes {
+            if let TargetNode::Volume { id, deletes, .. } = node {
+                removed
+                    .entry(id.as_str().to_owned())
+                    .or_default()
+                    .extend(deletes.into_iter().flatten().map(|copy| copy.machine_id));
             }
-        }));
+        }
     }
     Ok(removed)
 }

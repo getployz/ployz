@@ -11899,7 +11899,11 @@ fn a_move_staged_before_a_forget_stays_forgotten_once_its_old_volume_deploys_aga
 
 #[test]
 fn a_restored_environment_moves_again_only_a_move_that_never_landed() {
-    for (case, landed, moves) in [("landed", true, 0), ("only staged", false, 1)] {
+    for (case, landed, deleted_on, moves) in [
+        ("landed", true, "b", 0),
+        ("landed, then deleted elsewhere", true, "c", 1),
+        ("only staged", false, "b", 1),
+    ] {
         let (store, who) = shop();
         data_volume(&store, &who);
         admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
@@ -11918,6 +11922,10 @@ fn a_restored_environment_moves_again_only_a_move_that_never_landed() {
             &store,
             &who,
             &[DATA, "00000000-0000-4000-8000-000000000019"],
+            &[(
+                "00000000-0000-4000-8000-000000000019",
+                deleted_on.repeat(32).as_str(),
+            )],
         );
 
         let intent = claim_redeploy(&store, &who, 3);
@@ -11932,7 +11940,7 @@ fn a_restored_environment_moves_again_only_a_move_that_never_landed() {
     }
 }
 
-fn remove_and_restore(store: &ConfigStore, who: &Actor, volumes: &[&str]) {
+fn remove_and_restore(store: &ConfigStore, who: &Actor, volumes: &[&str], held: &[(&str, &str)]) {
     let shop = ProjectName::parse("shop").unwrap();
     let production = ployz_store::EnvironmentName::parse("production").unwrap();
     store
@@ -11973,7 +11981,16 @@ fn remove_and_restore(store: &ConfigStore, who: &Actor, volumes: &[&str]) {
                         .unwrap()
                 })
                 .collect(),
-            held: Vec::new(),
+            held: held
+                .iter()
+                .map(|(volume, machine)| ployz_core::DockerVolumeId {
+                    machine_id: machine.parse().unwrap(),
+                    name: ployz_core::DockerVolumeName::parse(format!(
+                        "shop-production_vol-{volume}"
+                    ))
+                    .unwrap(),
+                })
+                .collect(),
             unanswered: Vec::new(),
             failure: None,
         }),
@@ -11993,6 +12010,8 @@ fn remove_and_restore(store: &ConfigStore, who: &Actor, volumes: &[&str]) {
                 who,
                 &ployz_store::Remove {
                     version: Some(version),
+                    accept_volume_loss: serde_json::from_value(refused.details["accept"].clone())
+                        .unwrap(),
                     ..remove
                 },
                 &trusted,
