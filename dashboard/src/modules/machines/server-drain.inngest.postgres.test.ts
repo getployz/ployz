@@ -94,12 +94,6 @@ const partialReport = {
   remaining: { kind: "observed", services: ["shop/db", "shop/worker", "shop/web"] },
 } as DrainReport;
 
-/** The partial report as the drain keeps it: it stopped before planning, so the Volume it left reads not tried. */
-const keptReport: DrainReport = {
-  ...partialReport,
-  services: partialReport.services.map((entry) => entry.service === "shop/db" ? { ...entry, detail: "not tried" } : entry),
-};
-
 describe("drain-server", () => {
   let harness: PostgresTestHarness;
   /** The Namespaces the Config Store says the Organization's Environments own. */
@@ -322,8 +316,7 @@ describe("drain-server", () => {
         attemptId: requestId,
         state: "finished",
         endedAt: expect.any(String),
-        report: keptReport,
-        lines: { "shop/db": { tone: "stayed", text: "not tried" } },
+        report: partialReport,
       },
     });
 
@@ -529,7 +522,7 @@ describe("drain-server", () => {
     };
     await drain();
 
-    expect(seen).toEqual([{ kind: "waiting" }, { kind: "running", since: expect.any(String), moving: null, volumes: [] }]);
+    expect(seen).toEqual([{ kind: "waiting" }, { kind: "running", since: expect.any(String) }]);
   });
 
   it("stops reading waiting once its servers answer, even when a later step of that try fails and is retried", async () => {
@@ -732,7 +725,7 @@ describe("drain-server", () => {
     expect(await runEffect(executeDrainOnce(request0, runId, { waited: false })))
       .toEqual({ attemptId: requestId, state: "finished" });
     expect(drainCalls).toHaveLength(1);
-    expect((await rows())[0]?.report).toEqual(keptReport);
+    expect((await rows())[0]?.report).toEqual(partialReport);
   });
 
   it("a cancel while the Engine works keeps the row running, so the Server isn't drained twice, until the report finishes it", async () => {
@@ -748,12 +741,8 @@ describe("drain-server", () => {
 
     expect((await drain()).result).toEqual({ attemptId: requestId, state: "finished" });
     expect(await rows()).toMatchObject([{ state: "finished", end_code: null, refusal_message: null, report: partialReport }]);
-    // Catches a Volume the drain never got to try read as the Engine's stay.
-    const read = await runEffect(readCliServerDrain(organizationId, requestId));
-    expect(read?.state === "finished" && read.report.services.find((entry) => entry.service === "shop/db")?.detail).toBe("not tried");
   });
 
-  // Catches a drain cancelled, failed or swept while its Volumes move losing what the Engine already did.
   it.each([
     ["a cancel", async () => { await cancel("run-1"); }],
     ["a run that failed for good", async () => { await failRun("run-1"); }],

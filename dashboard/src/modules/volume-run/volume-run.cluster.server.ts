@@ -21,6 +21,8 @@ import { managementAddress } from "#/modules/runtime/naming";
 import { type VolumeRunKind } from "#/modules/volume-run/volume-run-states";
 import { Database } from "#/server/database.server";
 import { listNames } from "#/lib/plural";
+import { scopeFlags } from "#/modules/operations/scope-flags";
+import { handOverRefusal, otherMounts } from "#/modules/machines/server-drain-volumes";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { REGION_LABEL } from "#/modules/runtime/runtime-row-projection";
 import { type ClusterPlan, type LaneTaker, OBSERVE_TIMEOUT, type Owed, type PlanRequest, type ResolvedVolume, type RunContext, VERBS, type VolumeRunPlan, activeLane, answered, commitment, committedTo, deletesCopy, deploymentsSeen, ended, failRun, keepsLane, laneInputOf, laneRefusal, machineNamed, namedOwedRefusal, newestFirst, openSession, originRefusal, owedTarget, pastReturn, phaseEffects, planForward, readRow, recordRemoved, refusedWhileOwed, releasePlan, requestName, requestPreview, requireOwner, resolveVolume, seedLandingRefusal, shrinkWhileDeploying, storeRefusal, takeLane, unanswered, unreachable, withSlotMachine } from "#/modules/volume-run/volume-run.rows.server";
@@ -56,7 +58,17 @@ export const planVolumeRun = Effect.fn("VolumeRun.plan")(function* (
     if (refusal !== null) return { ok: false, refusal } satisfies VolumeRunPlan;
   }
   const planned = yield* planOnCluster(organizationId, volume, input, pending);
-  return planned.ok ? { ...planned, environment } : planned;
+  if (!planned.ok) return planned;
+  if (input.kind === "move") {
+    const scope = scopeFlags({ project: environment.project, environment: environment.name });
+    const refusal = yield* answered(serviceContainers(organizationId, volume.dockerVolume).pipe(
+      Effect.map((containers) => writerRefusal(containers, volume, input.args.to, scope)),
+    ));
+    if (Option.isSome(refusal) && refusal.value !== null) {
+      return { ok: false, refusal: { code: "conflict", message: refusal.value, details: null } } satisfies VolumeRunPlan;
+    }
+  }
+  return { ...planned, environment };
 });
 
 /**
@@ -237,7 +249,7 @@ export type SwitchReason = CopyRefusal | SwitchError["reason"];
 
 const SWITCH_REASONS = [
   "mismatch", "no_transition", "busy", "no_capacity", "behind", "written", "no_source",
-  "precondition", "volume_switching", "no_writer", "restore_point_gone", "stale", "foreign", "docker_unavailable", "held", "stopped",
+  "precondition", "volume_switching", "no_writer", "restore_point_gone", "stale", "foreign", "docker_unavailable", "held",
   "written_here", "followed",
 ] as const satisfies readonly SwitchReason[];
 
@@ -289,8 +301,6 @@ export function switchFailureMessage(
       return `Docker isn't answering on ${machine.name}`;
     case "held":
       return heldMessage(name, machine, null);
-    case "stopped":
-      return `${name}'s Service no longer runs on ${machine.name}, so the move stopped nothing`;
     case "written_here":
       return `${name}'s copy on ${machine.name} may hold writes no other Server has; only ployz volume mirror rm deletes it`;
     case "followed":
@@ -461,7 +471,7 @@ export const inspectCopy = (ctx: RunContext, inngestRunId: string, machine: Mach
     Effect.map((view) => view.copy),
   );
 
-export type Holder = ServiceSpec & { readonly containerId: ContainerId; readonly running?: boolean };
+export type Holder = ServiceSpec & { readonly containerId: ContainerId };
 
 /** Drain::DEFAULT: how long the cut lets requests in flight finish once the Container is out of ingress. */
 export const DRAIN_MS = 3_000;
@@ -482,6 +492,24 @@ const volumeFrame = Effect.fn("VolumeRun.volumeFrame")(function* (organizationId
 
 const serviceContainers = (organizationId: string, dockerVolume: string) =>
   volumeFrame(organizationId, dockerVolume).pipe(Effect.map(({ containers }) => containers.filter((container) => container.kind === "service_container")));
+
+const writerRefusal = (
+  containers: readonly ContainerObservation[],
+  { volumeName, dockerVolume }: Pick<ResolvedVolume, "volumeName" | "dockerVolume">,
+  to: string,
+  scope: string,
+) => {
+  const writes = containers.filter((container) => {
+    const mount = container.resolved_spec.volumes.find(({ source }) => source.kind === "provisioned" && source.name === dockerVolume);
+    return container.resolved_spec.mode.mode === "replicated" && mount !== undefined && !(container.resolved_spec.container.shared_writes ?? []).includes(mount.reference);
+  });
+  const [newest] = newestFirst(writes);
+  if (newest === undefined || writes.some((container) => container.resolved_spec.name !== newest.resolved_spec.name)) return null;
+  const writer = newest.resolved_spec.name;
+  const refusal = handOverRefusal(newest, dockerVolume);
+  if (refusal !== null) return `${writer} writes ${volumeName} and can't move: ${refusal}.`;
+  return `${writer} writes ${volumeName}. Move it with ployz service move ${writer} --to ${to} ${scope}, then ployz deploy ${scope}.`;
+};
 
 type Refused = { readonly ok: false; readonly refusal: { readonly code: "invalid"; readonly message: string } };
 
@@ -517,8 +545,7 @@ const holderOn = (
   if (holder.resolved_spec.mode.mode === "global") {
     return refused(`${holder.resolved_spec.name} runs on every server, and a move takes a Service with a replica count`);
   }
-  const others = holder.resolved_spec.volumes.filter(({ source }) =>
-    source.kind !== "tmpfs" && !(source.kind === "provisioned" && source.name === ctx.dockerVolume));
+  const others = otherMounts(holder, ctx.dockerVolume);
   if (others.length > 0) {
     const named = listNames(others.map((volume) => volume.reference));
     return refused(`${holder.resolved_spec.name} also mounts ${named}, which can't move with ${ctx.volumeName}`);
@@ -526,11 +553,9 @@ const holderOn = (
   return { ok: true, holder } as const;
 };
 
-/** The one Service container on `machine` that mounts this Volume, read without a run: a drain asks before it admits one. */
-export const readHolder = Effect.fn("VolumeRun.readHolder")(function* (
-  ctx: Pick<RunContext, "organizationId" | "dockerVolume" | "volumeName">,
-  machine: MachineRef,
-) {
+/** The one Service container on `machine` that mounts this Volume, whose image B needs before the cut. */
+export const findHolder = Effect.fn("VolumeRun.findHolder")(function* (ctx: RunContext, inngestRunId: string, machine: MachineRef) {
+  yield* requireOwner(ctx.id, inngestRunId);
   const found = holderOn(ctx, (yield* volumeFrame(ctx.organizationId, ctx.dockerVolume)).containers, machine);
   if (!found.ok) return found;
   const { holder } = found;
@@ -538,15 +563,8 @@ export const readHolder = Effect.fn("VolumeRun.readHolder")(function* (
     containerId: holder.container_id,
     namespace: holder.namespace,
     redactedSpec: holder.resolved_spec,
-    running: holder.runtime.state === "running",
   };
   return { ok: true, holder: holderOf } as const;
-});
-
-/** The one Service container on `machine` that mounts this Volume, whose image B needs before the cut. */
-export const findHolder = Effect.fn("VolumeRun.findHolder")(function* (ctx: RunContext, inngestRunId: string, machine: MachineRef) {
-  yield* requireOwner(ctx.id, inngestRunId);
-  return yield* readHolder(ctx, machine);
 });
 
 type CreateStart = Extract<CopyStart, { kind: "create" }>;

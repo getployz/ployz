@@ -502,10 +502,9 @@ next: ployz login
 ```
 
 To move everything off now, click **Drain** and confirm. The dialog lists what runs on the server and
-badges what won't move as planned: **Moves with data** when its volume moves with it, **Skipped**
-when no project owns it, which draining leaves where it is, **Stays** with the reason when its
-data can't move with it, and **Global** for a service that runs on every server, in a project or
-not, which stops the drain, as below.
+badges what won't move: **Skipped** when no project owns it, which draining leaves where it is,
+**Stays** with the reason when its data is on the server, and **Global** for a service that runs
+on every server, in a project or not, which stops the drain, as below.
 Draining turns services off for the server, then moves each replicated service's containers to
 your other servers one at a time. Each new container runs
 the same image, and each one starts, is healthy and is routed by every server's proxy before the
@@ -591,8 +590,13 @@ A service stays running where it is, and is reported with the reason, when:
 ### Services with a volume
 
 A drain doesn't move a service that writes a [volume](../services/volumes.md) on the server. It
-leaves the service where it is, and its line says so. Move each one yourself, before or
-after the drain:
+leaves the service where it is and says so:
+
+```text
+shop-production/db  stays on web-1 (it writes a volume here; move it with ployz service move db --to <another server> --project shop --env production, then ployz deploy --project shop --env production)
+```
+
+Move each one yourself, before or after the drain:
 
 ```sh
 ployz service move db --to web-3

@@ -7,7 +7,7 @@ import { readStore } from "#/modules/config-store/config-store.server";
 import { unreadable, unreadableEnvironment } from "#/modules/config-store/store-lookup.server";
 import { ownedNamespaces } from "#/modules/config-store/store-namespaces.server";
 import { machineUpdateForPolicyChange, type ServerPolicyChange } from "#/modules/machines/server-policy";
-import { dataCheck, type DataPlan, dataPlan } from "#/modules/machines/server-drain-volumes";
+import { dataCheck, dataWhy } from "#/modules/machines/server-drain-volumes";
 import { globalsStopDrain } from "#/modules/machines/server-drain-view";
 import { SYSTEM_NAMESPACE, splitQualifiedService } from "#/modules/machines/server-services";
 import { isBuilding, needsAttention, serverStatus } from "#/modules/machines/server-status";
@@ -81,25 +81,14 @@ export const drainSettle = (machineId: string): Settle => ({
   patienceMs: DRAIN_HEARD_MS,
 });
 
-/**
- * An operation as the gate weighs it, with the services a Drain of it acts on and those it moves to another Server.
- * `globals` and `heard` refuse it (see `drainRefusal`). `data` is what the frame says of each Service held by its data
- * here: whether it may move with its Volume. It is a forecast the drain checks again, so it stays out of the preview
- * the approval signs.
- */
 export type DrainPlan = OperationAsked & {
   readonly targets: QualifiedService[];
   readonly moves: QualifiedService[];
   readonly globals: QualifiedService[];
   readonly heard: Heard;
-  readonly data: Readonly<Record<string, DataPlan>>;
+  readonly staysWhy: Readonly<Record<string, string>>;
 };
 
-/**
- * What draining `machineId` does to the Services the Organization's Environments own there, from one frame: each moves,
- * or stays (a Volume holds it, which the drain may then move with it). Any user Service there with a Global copy
- * anywhere refuses the Drain, owned or not, as the Engine's does. Null when the frame has no such Server.
- */
 export function drainPlan(frame: RuntimeView, owned: ReadonlySet<string>, machineId: string): DrainPlan | null {
   const name = serverName(frame, machineId);
   if (name === undefined) return null;
@@ -127,7 +116,7 @@ export function drainPlan(frame: RuntimeView, owned: ReadonlySet<string>, machin
     }
   }
   [moves, stays, globals].forEach((list) => list.sort(byName));
-  const data = Object.fromEntries(stays.map((service) => [service, dataPlan(dataCheck(frame, service, machineId))]));
+  const staysWhy = Object.fromEntries(stays.map((service) => [service, dataWhy(dataCheck(frame, service, machineId))]));
   return {
     subject: `server:${machineId}`,
     action: "server.drain",
@@ -140,7 +129,7 @@ export function drainPlan(frame: RuntimeView, owned: ReadonlySet<string>, machin
     moves,
     globals,
     heard: heardFrom(frame, machineId),
-    data,
+    staysWhy,
   };
 }
 
