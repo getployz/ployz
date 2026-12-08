@@ -3,41 +3,7 @@ use std::time::{Duration, SystemTime};
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum Tier {
-    Hourly,
-    Daily,
-    Weekly,
-    Monthly,
-}
-
-impl Tier {
-    pub const ALL: [Self; 4] = [Self::Hourly, Self::Daily, Self::Weekly, Self::Monthly];
-
-    #[must_use]
-    pub const fn prefix(self) -> &'static str {
-        match self {
-            Self::Hourly => "hourly/",
-            Self::Daily => "daily/",
-            Self::Weekly => "weekly/",
-            Self::Monthly => "monthly/",
-        }
-    }
-
-    #[must_use]
-    pub const fn full(self) -> bool {
-        matches!(self, Self::Weekly | Self::Monthly)
-    }
-
-    #[must_use]
-    pub const fn least_base(self) -> Option<Self> {
-        match self {
-            Self::Hourly => Some(Self::Daily),
-            Self::Daily => Some(Self::Weekly),
-            Self::Weekly | Self::Monthly => None,
-        }
-    }
-}
+pub use ployz_core::backup::Tier;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Schedule {
