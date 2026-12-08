@@ -73,9 +73,13 @@ pub(super) struct Report<'a> {
     /// Copies on unobserved Machines a removal already left to the next full Deploy,
     /// so a Service losing several live copies names each one once.
     unreached: std::sync::Mutex<BTreeSet<ContainerId>>,
-    /// Services this run moved, by the Server they left: the Server that took their data
-    /// Volumes, and the Volume a Start anyway names.
-    moved: std::sync::Mutex<BTreeMap<(MachineId, QualifiedService), (MachineId, String)>>,
+    moved: std::sync::Mutex<BTreeMap<(MachineId, QualifiedService), Moved>>,
+}
+
+#[derive(Clone)]
+struct Moved {
+    to: MachineId,
+    volume: String,
 }
 
 impl<'a> Report<'a> {
@@ -100,7 +104,7 @@ impl<'a> Report<'a> {
         self.moved
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert((from, service), (to, volume));
+            .insert((from, service), Moved { to, volume });
     }
 
     /// What a rotation that did not finish leaves its copy as, and the Deploy's error
@@ -313,7 +317,7 @@ impl<'a> Report<'a> {
                     .get(&(copy.machine_id, copy.service.clone()))
                     .cloned();
                 match moved {
-                    Some((to, volume)) => {
+                    Some(Moved { to, volume }) => {
                         let (from, to) =
                             (self.machine_name(&copy.machine_id), self.machine_name(&to));
                         let service = &copy.service.name;

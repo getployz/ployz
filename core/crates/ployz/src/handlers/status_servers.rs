@@ -204,13 +204,11 @@ enum Copies {
         reads: Vec<(ServiceObservation, Result<RoutesRead, RpcError>)>,
         /// Each routed-address read, taken before the listing from every Machine it asks.
         routed: BTreeMap<MachineId, Result<RoutedAddresses, RpcError>>,
-        handed: Handed,
+        handed: SuccessorByGiver,
     },
 }
 
-/// The Server each Server passed a stateful Service's data Volumes to, by the giver and
-/// the Service, as the givers that keep a copy a deploy stopped report it.
-type Handed = BTreeMap<(MachineId, QualifiedService), MachineId>;
+type SuccessorByGiver = BTreeMap<(MachineId, QualifiedService), MachineId>;
 
 async fn observe(
     client: &crate::connect::Client,
@@ -339,7 +337,7 @@ async fn handed(
     client: &crate::connect::Client,
     live: &LiveServices<RpcError>,
     namespace: &Namespace,
-) -> Handed {
+) -> SuccessorByGiver {
     let givers: BTreeSet<MachineId> = (live.containers.successes.iter())
         .flat_map(|answered| &answered.value)
         .filter(|copy| {
@@ -1107,7 +1105,7 @@ impl Check {
         &self,
         service: &ServiceObservation,
         away: &BTreeSet<MachineId>,
-        handed: &Handed,
+        handed: &SuccessorByGiver,
         next: impl Fn(&[&str]) -> String,
     ) -> Option<Attention> {
         let copies = || {
