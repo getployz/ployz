@@ -123,8 +123,23 @@ struct Restore {
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
+struct Reading {
+    record: Record<Local>,
+    keeps: bool,
+    answered: bool,
+    heard: bool,
+}
+
+enum Read {
+    Skip,
+    Keep,
+    Ask(Record<Local>, bool),
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct State {
     record: Record<Local>,
+    inflight: Option<std::boxed::Box<Reading>>,
     pass: Option<Progress>,
     boxes: [Box; 4],
     restore: Option<Restore>,
@@ -261,6 +276,10 @@ enum Action {
     StrayCheck {
         answered: bool,
     },
+    StrayWrite,
+    Reconcile {
+        answered: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -281,6 +300,7 @@ enum Mutation {
     AcceptAnyVolumes,
     JudgeByOverlap,
     JudgeLate,
+    StopOnRenamed,
     KeepWrittenPoint,
     NoRepassAtStart,
 }
@@ -306,18 +326,43 @@ impl BatonLocal {
             return;
         };
         restore.unchecked = false;
-        let unjudged = !restore.judged;
+        let heard = !restore.judged && answered;
         if !self.has(Mutation::StrayBeforeAdopt) {
             self.adopt(state);
         }
-        let verdict = if self.has(Mutation::JudgeLate) {
-            Some(true)
+        let read = if self.has(Mutation::JudgeLate) {
+            Read::Keep
         } else {
-            self.judge(state, answered)
+            self.judge_read(state)
         };
         if self.has(Mutation::StrayBeforeAdopt) {
             self.adopt(state);
         }
+        let verdict = match read {
+            Read::Skip => None,
+            Read::Keep => Some(true),
+            Read::Ask(record, keeps) => {
+                state.inflight = Some(std::boxed::Box::new(Reading {
+                    record,
+                    keeps,
+                    answered,
+                    heard,
+                }));
+                return;
+            }
+        };
+        self.stray_finish(state, verdict, heard);
+    }
+
+    fn stray_write(self, state: &mut State) {
+        let Some(reading) = state.inflight.take() else {
+            return;
+        };
+        let verdict = self.judge_write(state, &reading.record, reading.keeps, reading.answered);
+        self.stray_finish(state, Some(verdict), reading.heard);
+    }
+
+    fn stray_finish(self, state: &mut State, verdict: Option<bool>, heard: bool) {
         if state.b(Container::Restored).docker == Docker::Running {
             match verdict {
                 Some(true) => {}
@@ -329,7 +374,7 @@ impl BatonLocal {
                 }
             }
         }
-        Self::checked(state, unjudged && answered);
+        Self::checked(state, heard);
     }
 
     fn strays(state: &State) -> Vec<Container> {
@@ -354,12 +399,27 @@ impl BatonLocal {
     }
 
     fn judge(self, state: &mut State, answered: bool) -> Option<bool> {
-        let restore = state.restore.as_mut()?;
-        if !restore.adopted || restore.judged {
-            return None;
+        match self.judge_read(state) {
+            Read::Skip => None,
+            Read::Keep => Some(true),
+            Read::Ask(record, keeps) => Some(self.judge_write(state, &record, keeps, answered)),
         }
-        restore.judged = true;
-        let (of, passed_over) = (restore.of, restore.passed_over);
+    }
+
+    fn judge_read(self, state: &mut State) -> Read {
+        let Some(restore) = state.restore else {
+            return Read::Skip;
+        };
+        if !restore.adopted || restore.judged {
+            return Read::Skip;
+        }
+        let of = restore.of;
+        if state.named(Container::Restored) && !self.has(Mutation::StopOnRenamed) {
+            if let Some(restore) = state.restore.as_mut() {
+                restore.judged = true;
+            }
+            return Read::Keep;
+        }
         let mounted = state.volumes(Container::Restored);
         let found = if self.has(Mutation::AdoptAnyCopy) {
             state.record.held().is_some()
@@ -373,17 +433,38 @@ impl BatonLocal {
             state.named(of)
         };
         if !found {
-            return None;
+            if let Some(restore) = state.restore.as_mut() {
+                restore.judged = true;
+            }
+            return Read::Skip;
         }
-        if !baton::keeps_restored(&state.record, &of, &mounted)
-            && !self.has(Mutation::AcceptAnyVolumes)
-            && !self.has(Mutation::AdoptAnyCopy)
-        {
-            return Some(false);
+        let keeps = baton::keeps_restored(&state.record, &of, &mounted)
+            || self.has(Mutation::AcceptAnyVolumes)
+            || self.has(Mutation::AdoptAnyCopy);
+        Read::Ask(state.record.clone(), keeps)
+    }
+
+    fn judge_write(
+        self,
+        state: &mut State,
+        read: &Record<Local>,
+        keeps: bool,
+        answered: bool,
+    ) -> bool {
+        let Some(restore) = state.restore.as_mut() else {
+            return false;
+        };
+        restore.judged = true;
+        let (of, passed_over) = (restore.of, restore.passed_over);
+        if !keeps {
+            return false;
         }
         if answered && passed_over && !self.has(Mutation::AcceptUnasked) {
             state.held_back = true;
-            return Some(false);
+            return false;
+        }
+        if state.record != *read {
+            return state.named(Container::Restored) && !self.has(Mutation::StopOnRenamed);
         }
         state.accepted_passed_over |= answered && passed_over;
         state.seen.kept_unanswered |= !answered;
@@ -402,7 +483,7 @@ impl BatonLocal {
             state.record = record;
         }
         state.misadopted |= !named_before && state.named(Container::Restored);
-        Some(true)
+        true
     }
 
     fn checked(state: &mut State, heard: bool) {
@@ -421,13 +502,63 @@ impl BatonLocal {
     fn stop_restored(self, state: &mut State, to: Docker, as_stray: bool) {
         let restore = state.restore.expect("a restore");
         let named = state.named(restore.of);
-        let as_stray = as_stray && state.b(Container::Restored).docker == Docker::Running;
-        state.stopped_named_restore |=
-            as_stray && named && restore.vols == Vols::Same && !restore.passed_over;
+        let running = state.b(Container::Restored).docker == Docker::Running;
+        let as_stray = as_stray && running;
+        state.stopped_named_restore |= (as_stray && named
+            || running && state.named(Container::Restored))
+            && restore.vols == Vols::Same
+            && !restore.passed_over;
         state.seen.stray_stopped |= as_stray && !named && !state.named(Container::Restored);
         let b = state.b_mut(Container::Restored);
         b.policy = false;
         b.docker = to;
+    }
+
+    fn reconcile(self, state: &mut State, refused: bool, answered: bool) {
+        if Self::passing(state).is_some() {
+            let stopped = state.running() == 0;
+            let Some(passing) = Self::passing(state).cloned() else {
+                return;
+            };
+            Self::end(state, &baton::failed_steps(&passing, stopped));
+            state.seen.finished_at_start = true;
+        }
+        if !self.has(Mutation::BootBeforeAdopt) {
+            self.adopt(state);
+        }
+        let unjudged = state.restore.is_some_and(|restore| !restore.judged);
+        if self.judge(state, answered) == Some(false) && state.b(Container::Restored).runs() {
+            self.stop_restored(state, Docker::Exited, false);
+        }
+        if self.has(Mutation::BootBeforeAdopt) {
+            self.adopt(state);
+        }
+        for stray in Self::strays(state) {
+            if stray == Container::Restored {
+                self.stop_restored(state, Docker::Exited, true);
+                continue;
+            }
+            let b = state.b_mut(stray);
+            b.policy = false;
+            if !(self.stuck && stray == Container::C1) {
+                b.docker = Docker::Exited;
+            }
+        }
+        if let Some(named) = state
+            .record
+            .held()
+            .and_then(Held::service_container)
+            .copied()
+            && !state.b(named).runs()
+            && state.present(named)
+        {
+            if refused {
+                state.b_mut(named).refused = true;
+            } else {
+                self.supervise(state, named);
+            }
+        }
+        Self::checked(state, unjudged && answered);
     }
 
     fn has(self, mutation: Mutation) -> bool {
@@ -600,6 +731,7 @@ impl Model for BatonLocal {
                 boxed(Docker::Exited),
             ],
             restore: None,
+            inflight: None,
             stopped_named_restore: false,
             misadopted: false,
             held_back: false,
@@ -716,9 +848,17 @@ impl Model for BatonLocal {
             if !restore.adopted {
                 actions.push(Action::Adopt);
             }
-            if restore.unchecked {
+            if restore.unchecked && state.inflight.is_none() {
                 for answered in [false, true] {
                     actions.push(Action::StrayCheck { answered });
+                }
+            }
+            if state.inflight.is_some() {
+                actions.push(Action::StrayWrite);
+            }
+            if state.inflight.is_some() && state.pass.is_none() {
+                for answered in [false, true] {
+                    actions.push(Action::Reconcile { answered });
                 }
             }
         }
@@ -947,6 +1087,8 @@ impl Model for BatonLocal {
             }
             Action::Adopt => self.adopt(&mut state),
             Action::StrayCheck { answered } => self.stray_check(&mut state, answered),
+            Action::StrayWrite => self.stray_write(&mut state),
+            Action::Reconcile { answered } => self.reconcile(&mut state, false, answered),
             Action::Crash {
                 reboot,
                 refused,
@@ -954,6 +1096,7 @@ impl Model for BatonLocal {
             } => {
                 state.crashed = true;
                 state.pass = None;
+                state.inflight = None;
                 if reboot {
                     for b in &mut state.boxes {
                         b.docker = Docker::Exited;
@@ -965,50 +1108,7 @@ impl Model for BatonLocal {
                         }
                     }
                 }
-                if Self::passing(&state).is_some() {
-                    let stopped = state.running() == 0;
-                    let passing = Self::passing(&state)?.clone();
-                    Self::end(&mut state, &baton::failed_steps(&passing, stopped));
-                    state.seen.finished_at_start = true;
-                }
-                if !self.has(Mutation::BootBeforeAdopt) {
-                    self.adopt(&mut state);
-                }
-                let unjudged = state.restore.is_some_and(|restore| !restore.judged);
-                if self.judge(&mut state, answered) == Some(false)
-                    && state.b(Container::Restored).runs()
-                {
-                    self.stop_restored(&mut state, Docker::Exited, false);
-                }
-                if self.has(Mutation::BootBeforeAdopt) {
-                    self.adopt(&mut state);
-                }
-                for stray in Self::strays(&state) {
-                    if stray == Container::Restored {
-                        self.stop_restored(&mut state, Docker::Exited, true);
-                        continue;
-                    }
-                    let b = state.b_mut(stray);
-                    b.policy = false;
-                    if !(self.stuck && stray == Container::C1) {
-                        b.docker = Docker::Exited;
-                    }
-                }
-                if let Some(named) = state
-                    .record
-                    .held()
-                    .and_then(Held::service_container)
-                    .copied()
-                    && !state.b(named).runs()
-                    && state.present(named)
-                {
-                    if refused {
-                        state.b_mut(named).refused = true;
-                    } else {
-                        self.supervise(&mut state, named);
-                    }
-                }
-                Self::checked(&mut state, unjudged && answered);
+                self.reconcile(&mut state, refused, answered);
             }
         }
         Some(state)
@@ -1141,8 +1241,7 @@ const PASSING_ENDS: &str = "L4: Passing always ends";
 const REPASSED: &str =
     "the run that holds the number passes again before it starts on data written while nothing ran";
 const STALE_STARTS_NOTHING: &str = "L5: a stale run starts no copy another run owns";
-const RESTORED_KEEPS_RUNNING: &str =
-    "L6: a restore that brings back the copy the Held record names never has it stopped as a stray";
+const RESTORED_KEEPS_RUNNING: &str = "L6: a restore that brings back the copy the Held record names never has it stopped as a stray or once the record names it";
 const RESTORED_ON_ITS_VOLUMES: &str =
     "L8: a restored copy keeps running only on exactly the Volumes its record holds";
 const RESTORED_NOT_PASSED_OVER: &str =
@@ -1296,6 +1395,14 @@ mod tests {
         breaks(
             mutated(Mutation::JudgeLate, false),
             RESTORED_NOT_PASSED_OVER,
+        );
+    }
+
+    #[test]
+    fn a_second_judgment_keeps_a_restored_copy_the_first_named() {
+        breaks(
+            mutated(Mutation::StopOnRenamed, false),
+            RESTORED_KEEPS_RUNNING,
         );
     }
 

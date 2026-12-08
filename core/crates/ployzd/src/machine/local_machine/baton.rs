@@ -903,17 +903,22 @@ impl LocalMachine {
         let Some(old) = observation.restored_unjudged(&governed.container).await? else {
             return Ok(None);
         };
+        let new = &governed.container;
         let lifecycle = containers.lifecycle();
+        let names = |kept: &KeptBaton, id: &ContainerId| {
+            kept.record.held().is_some_and(|held| held.names(id))
+        };
         let kept = {
             let _records = RECORDS.lock().await;
-            lifecycle
-                .batons()
-                .await?
-                .into_iter()
-                .find(|kept| kept.record.held().is_some_and(|held| held.names(&old)))
+            let batons = lifecycle.batons().await?;
+            if batons.iter().any(|kept| names(kept, new)) {
+                Self::judged(observation, new).await;
+                return Ok(Some(true));
+            }
+            batons.into_iter().find(|kept| names(kept, &old))
         };
         let Some(KeptBaton { birth, record }) = kept else {
-            observation.judged_restored(&governed.container).await?;
+            Self::judged(observation, new).await;
             return Ok(None);
         };
         let mut keeps = ployz_decide::baton::keeps_restored(&record, &old, &governed.origins())
@@ -928,19 +933,25 @@ impl LocalMachine {
         if keeps {
             let _records = RECORDS.lock().await;
             let batons = lifecycle.batons().await?;
-            let renamed = batons
-                .iter()
-                .find(|kept| kept.birth == birth && kept.record == record)
-                .and_then(|kept| {
-                    ployz_decide::baton::restored(&kept.record, &old, &governed.container)
-                });
-            match renamed {
-                Some(renamed) => lifecycle.keep_baton(&birth, &renamed).await?,
+            match batons.iter().find(|kept| kept.birth == birth) {
+                Some(now) if now.record == record => {
+                    match ployz_decide::baton::restored(&now.record, &old, new) {
+                        Some(renamed) => lifecycle.keep_baton(&birth, &renamed).await?,
+                        None => keeps = false,
+                    }
+                }
+                Some(now) => keeps = names(now, new),
                 None => keeps = false,
             }
         }
-        observation.judged_restored(&governed.container).await?;
+        Self::judged(observation, new).await;
         Ok(Some(keeps))
+    }
+
+    async fn judged(observation: &crate::docker::Observation, id: &ContainerId) {
+        if let Err(error) = observation.judged_restored(id).await {
+            tracing::warn!(container = %id, error = %inline(&error), "couldn't clear a restored copy's mark");
+        }
     }
 
     async fn supervise(
@@ -1149,7 +1160,7 @@ impl LocalMachine {
     ) -> Result<(), Error> {
         let lifecycle = containers.lifecycle();
         let every = lifecycle.every_governed().await?;
-        for governed in &every {
+        futures_util::future::join_all(every.iter().map(|governed| async move {
             let judged = async {
                 containers
                     .observation()
@@ -1173,7 +1184,8 @@ impl LocalMachine {
                     tracing::warn!(container = %governed.container, error = %inline(&error), "couldn't judge a restored copy")
                 }
             }
-        }
+        }))
+        .await;
         let named: Vec<(Governed, ServiceBirth)> = {
             let _records = RECORDS.lock().await;
             let batons = lifecycle.batons().await?;
