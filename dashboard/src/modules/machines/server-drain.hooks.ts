@@ -11,15 +11,13 @@ export type ServerDrain = {
   readonly view: DrainView;
   readonly ask: () => void;
   readonly dialog: { readonly open: boolean; readonly onOpenChange: (open: boolean) => void; readonly onConfirm: () => void };
-  /** Why each Service its data holds here stays, read while the dialog is open; empty until read. */
-  readonly data: Readonly<Record<string, string>>;
+  readonly staysWhy: Readonly<Record<string, string>>;
 };
 
 /**
  * Drain on a Server page: the row reads as starting at once, asks Cloud in the background under a request id this tab
  * minted, and settles when that Drain's row arrives. Cloud answers with the Drain it admitted, which is another tab's
  * when one was already active on this Server; the row then waits on that one. Cloud refusing toasts its words.
- * While the dialog is open it reads why each Service its data holds here stays.
  */
 export function useServerDrain(
   organizationSlug: string,
@@ -64,6 +62,6 @@ export function useServerDrain(
     }),
     ask: () => setOpen(true),
     dialog: { open, onOpenChange: setOpen, onConfirm: confirm },
-    data: preview.data?.data ?? {},
+    staysWhy: preview.data?.staysWhy ?? {},
   };
 }

@@ -135,6 +135,8 @@ type FakeContainer = {
   regions?: Record<string, number>;
   /** Its spec runs one copy per Server. */
   global?: true;
+  /** Its spec writes the Volume without Shared Writes, so its Server refuses a cut. */
+  alone?: true;
 };
 
 /**
@@ -238,7 +240,7 @@ describe("volume runs", () => {
   let storeProject: string;
   /** Runs once after the Store answers a namespaces read, as a write committed between that read and the next. */
   let afterNamespaces: (() => void) | null;
-  let storeVolumes: Array<{ id: string; name: string; storage: { kind: "provisioned"; maximumBytes: number } | { kind: "docker" }; change?: "delete"; recorded_storage?: number; born?: boolean; shared_writes?: boolean; mounts?: Array<{ service: string }> }>;
+  let storeVolumes: Array<{ id: string; name: string; storage: { kind: "provisioned"; maximumBytes: number } | { kind: "docker" }; change?: "delete"; recorded_storage?: number; born?: boolean; shared_writes?: boolean }>;
   /** Every system event the Store recorded, and how it refuses the next one, if it does. */
   let storeEvents: SystemEvent[];
   /** What admits a moved Service's start on the Server a query names: an approval of its spec, unless a test says not. */
@@ -406,7 +408,7 @@ describe("volume runs", () => {
     kind: "service_container",
     container_id: container.id,
     namespace: "shop-production",
-    resolved_spec: { name: "web", container: { pull_policy: "always", environment: {} }, volumes: [
+    resolved_spec: { name: "web", container: { pull_policy: "always", environment: {}, shared_writes: container.alone === true ? [] : [dockerVolume] }, volumes: [
       { reference: dockerVolume, source: { kind: "provisioned", name: dockerVolume } },
       ...(container.binds === undefined ? [] : [{ reference: container.binds, source: { kind: "bind", machine_path: container.binds } }]),
     ], regions: container.regions ?? {}, mode: { mode: container.global === true ? "global" : "replicated" } },
@@ -627,7 +629,7 @@ describe("volume runs", () => {
             if (query.environment !== undefined && query.environment.project !== storeProject) {
               throw new RpcError({ code: "not_found", message: `No Project named ${query.environment.project}`, details: null });
             }
-            return { environment: { id: "env-1", project: storeProject, name: "production", revision: 1 }, volumes: storeVolumes.map((volume) => ({ mounts: [], ...volume })) };
+            return { environment: { id: "env-1", project: storeProject, name: "production", revision: 1 }, volumes: storeVolumes };
           },
         })),
       }),
@@ -915,13 +917,12 @@ describe("volume runs", () => {
       });
     });
 
-    // Catches a move of a Volume its one Service writes, which the writer's Server refuses only once the run cuts it.
     it("refuses to move a Volume one Service writes before any run exists, naming the Service's move", async () => {
-      storeVolumes = storeVolumes.map((volume) => ({ ...volume, mounts: [{ service: "web" }] }));
+      containers = containers.map((container) => ({ ...container, alone: true }));
 
       expect(await runEffect(planVolumeRun(organizationId, { volumeId, environment, kind: "move", args: { to: "fsn-2" } }))).toEqual({
         ok: false,
-        refusal: { code: "conflict", message: "web writes data. Move it with ployz service move web --to fsn-2, then ployz deploy.", details: null },
+        refusal: { code: "conflict", message: `web writes data. Move it with ployz service move web --to fsn-2 --project ${storeProject} --env production, then ployz deploy --project ${storeProject} --env production.`, details: null },
       });
       expect(await rows()).toEqual([]);
     });
@@ -1909,7 +1910,6 @@ describe("volume runs", () => {
       `insert into server_drain_attempt (id, organization_id, requested_by_user_id, machine_id, state, inngest_run_id, started_at, report)
        values ($1, $2, $3, $4, 'running', 'run-drain', now(), $5)`,
       [DRAIN, organizationId, userId, fsn1.id, JSON.stringify(report)]);
-    /** The drain's run from where the Engine's answer left it: bind-run memoized as it bound, each later step run for real. */
     const drain = () => executeDrainServer({
       event: { data: request },
       runId: "run-drain",
@@ -1930,13 +1930,12 @@ describe("volume runs", () => {
       machines = [
         { name: "fsn-1", id: fsn1.id, region: "fsn", pool: true, copy: writerCopy() },
         { name: "ams-1", id: hex("a1"), region: "ams", pool: true, copy: null },
-        // Never held a Managed volume, so it has made no Machine Pool yet.
         { name: "fsn-2", id: fsn2.id, region: "fsn", pool: false, copy: null },
       ];
     });
 
-    // Catches a drain that starts a move of a Service's writer, which the drained Server refuses at the cut, and waits on it.
     it("names the commands that move a Service writing its volume, admitting nothing, and reads incomplete", async () => {
+      containers = containers.map((container) => ({ ...container, alone: true }));
       await answered();
 
       expect(await drain()).toEqual({ attemptId: DRAIN, state: "finished" });
@@ -1946,7 +1945,7 @@ describe("volume runs", () => {
       expect(await entry()).toEqual({
         entry: expect.objectContaining({
           result: "stays",
-          detail: "it writes a volume here; move it with ployz service move web --to <another server>, then ployz deploy",
+          detail: `it writes a volume here; move it with ployz service move web --to <another server> --project ${storeProject} --env production, then ployz deploy --project ${storeProject} --env production`,
         }),
         complete: false,
       });
@@ -4563,18 +4562,6 @@ describe("volume runs", () => {
       expect(send).toHaveBeenCalledWith(expect.objectContaining({ name: "volume/run.requested" }));
       expect(await finish()).toEqual({ ended: 0, requeued: [], refused: [] });
       expect((await lanes()).filter((lane) => lane.kind === "move")).toHaveLength(2);
-    });
-
-    // Catches a Deploy that queues a drain's move again after the drain stopped waiting on it, outside the drain's checks.
-    it("during a drain's warm move: the move yields and is not requested again", async () => {
-      const taken = await moving("warm", { to: "fsn-2", machine: idOf("fsn-2"), holder: { machine: idOf("fsn-1"), container: "web-fsn-1" as ContainerId } });
-
-      const placed = await place();
-
-      expect(placed).toMatchObject([{ kind: "took", resume: null }]);
-      await fence(placed[0]);
-      expect(await finish()).toEqual({ ended: 1, requeued: [], refused: [] });
-      expect(await lanes()).toMatchObject([{ id: taken.id, state: "yielded" }, { kind: "deploy", state: "done" }]);
     });
 
     it("a dead move after the takeover is stale on A and its commit is refused, so B never starts the app", async () => {

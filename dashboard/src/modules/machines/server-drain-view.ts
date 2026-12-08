@@ -74,7 +74,6 @@ export function drainView(input: {
   switch (own.state) {
     case "pending": {
       if (own.serversSilent) return { kind: "waiting" };
-      // A Drain in the Organization holds the slot this one waits for.
       const behind = Object.entries(latest).find(([id, other]) => id !== server.id && other.state === "running");
       return { kind: "queued", behind: behind === undefined ? null : input.serverNames.get(behind[0]) ?? null };
     }
@@ -141,13 +140,11 @@ const destinations = (moves: ReadonlyArray<{ readonly to: MachineRef }>) =>
 const movedBefore = (moves: ReadonlyArray<{ readonly to: MachineRef }>) =>
   moves.length > 0 ? ` Moved to ${destinations(moves)} before that.` : "";
 
-/** "it writes a volume here" as a sentence: "It writes a volume here." */
 const sentence = (text: string) => {
   const capital = `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
   return /[.!?]$/.test(capital) ? capital : `${capital}.`;
 };
 
-/** One report entry as a row; a stay Cloud named for the Service's data reads as Cloud named it. */
 export function drainRow(entry: ServiceDrain, drained: string): DrainRow {
   const row = engineRow(entry, drained);
   return entry.detail === undefined ? row : { ...row, tone: "stayed", label: "Stayed", reason: sentence(entry.detail), pinned: true };
@@ -338,19 +335,19 @@ export type DrainDialogRow = {
 };
 
 /**
- * The confirm dialog's rows: what runs here, the ones a Drain won't move last. `data` is the Drain's forecast for each
- * Service its data holds here; before it is read, the latest Drain's stays stand in.
+ * The confirm dialog's rows: what runs here, the ones a Drain won't move last. `staysWhy` is the Drain's forecast for
+ * each Service its data holds here; before it is read, the latest Drain's stays stand in.
  */
 export function drainDialogRows(
   view: DrainView,
   services: readonly RunningService[],
   strays: ReadonlySet<string>,
-  data: Readonly<Record<string, string>> = {},
+  staysWhy: Readonly<Record<string, string>> = {},
 ): DrainDialogRow[] {
   const pinned = new Set(view.kind === "finished" ? view.rows.filter((row) => row.pinned).map((row) => row.key) : []);
   const split = drainableServices(services, strays);
   const row = (service: RunningService, stays: DrainDialogRow["stays"]): DrainDialogRow => {
-    const why = stays === null || stays === "data" ? data[service.identity] ?? null : null;
+    const why = stays === null || stays === "data" ? staysWhy[service.identity] ?? null : null;
     return { key: service.identity, name: service.name, namespace: service.namespace, stays: why === null ? stays : "data", why };
   };
   const rows = [

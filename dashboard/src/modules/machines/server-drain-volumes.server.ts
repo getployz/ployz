@@ -3,7 +3,9 @@ import type { MachineId, QualifiedService } from "@ployz/sdk";
 import { and, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { attemptRows } from "#/modules/inngest/attempt-row.server";
+import { readStore } from "#/modules/config-store/config-store.server";
 import { dataCheck, writerStays } from "#/modules/machines/server-drain-volumes";
+import { splitQualifiedService } from "#/modules/machines/server-services";
 import { serverDrainAttempt } from "#/modules/machines/tables";
 import { firstRuntimeRows } from "#/modules/runtime/organization-runtime.server";
 import { volumeRun } from "#/modules/volume-run/tables";
@@ -15,22 +17,24 @@ type Request = { readonly attemptId: string; readonly organizationId: string; re
 
 const rows = attemptRows(serverDrainAttempt, "The drain request was not found.");
 
-/**
- * The drain's row while this run owns it running with the Engine's report; null once it ended or another run holds it.
- * With `lock`, it locks the row first.
- */
-const ownedReport = Effect.fn("ServerDrain.ownedReport")(function* (request: Request, runId: string, lock = false) {
+const runningWithReport = (request: Request, runId: string) =>
+  and(rows.owned(request.attemptId, runId), eq(serverDrainAttempt.state, "running"), isNotNull(serverDrainAttempt.report));
+
+const withReport = (row: typeof serverDrainAttempt.$inferSelect | undefined) =>
+  row === undefined || row.report === null ? null : { ...row, report: row.report };
+
+const ownedReport = Effect.fn("ServerDrain.ownedReport")(function* (request: Request, runId: string) {
   const { drizzle } = yield* Database;
-  const owned = and(rows.owned(request.attemptId, runId), eq(serverDrainAttempt.state, "running"), isNotNull(serverDrainAttempt.report));
-  const query = drizzle.select().from(serverDrainAttempt).where(owned);
-  const [row] = yield* (lock ? query.for("update") : query);
-  return row === undefined || row.report === null ? null : { ...row, report: row.report };
+  const [row] = yield* drizzle.select().from(serverDrainAttempt).where(runningWithReport(request, runId));
+  return withReport(row);
 });
 
-/**
- * Names why each Service the Engine left on the drained Server for a Volume there stays, as each entry's `detail`. A
- * folder or a Docker volume keeps the Engine's own words. A stopped Engine report names nothing.
- */
+const lockOwnedReport = Effect.fn("ServerDrain.lockOwnedReport")(function* (request: Request, runId: string) {
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.select().from(serverDrainAttempt).where(runningWithReport(request, runId)).for("update");
+  return withReport(row);
+});
+
 export const noteDrainStays = Effect.fn("ServerDrain.noteStays")(function* (request: Request, runId: string) {
   const row = yield* ownedReport(request, runId);
   if (row === null || row.report.stopped !== null) return;
@@ -39,17 +43,19 @@ export const noteDrainStays = Effect.fn("ServerDrain.noteStays")(function* (requ
   if (pinned.length === 0) return;
   const frame = yield* firstRuntimeRows(request.organizationId);
   if (frame === null) return yield* Effect.fail(new Error("Cloud couldn't read the cluster to name why the drain's services stay."));
+  const { namespaces } = yield* readStore(request.organizationId, { query: "namespaces" });
+  const ownerOf = (service: QualifiedService) => namespaces.find(({ namespace }) => namespace === splitQualifiedService(service).namespace);
   const notes = new Map<QualifiedService, string>();
   for (const entry of pinned) {
     const check = dataCheck(frame, entry.service, request.machineId);
-    if (check.kind === "stays") notes.set(entry.service, check.why);
-    if (check.kind === "writer") notes.set(entry.service, writerStays(entry.service));
+    if (check.kind === "named") notes.set(entry.service, check.why);
+    if (check.kind === "writes_alone") notes.set(entry.service, writerStays(entry.service, ownerOf(entry.service)));
   }
   if (notes.size === 0) return;
   const database = yield* Database;
   yield* database.transaction(Effect.gen(function* () {
     const { drizzle } = yield* Database;
-    const locked = yield* ownedReport(request, runId, true);
+    const locked = yield* lockOwnedReport(request, runId);
     if (locked === null) return;
     const services = locked.report.services.map((entry) => {
       const detail = notes.get(entry.service);
@@ -60,7 +66,6 @@ export const noteDrainStays = Effect.fn("ServerDrain.noteStays")(function* (requ
   }));
 });
 
-/** The drain's last step: ends the row finished with the report it holds. */
 export const finishDrain = Effect.fn("ServerDrain.finish")(function* (request: Request, runId: string) {
   const row = yield* ownedReport(request, runId);
   const state = row === null ? null : yield* rows.end(request.attemptId, runId, { state: "finished", endedAt: sql`now()` }, ["running"]);

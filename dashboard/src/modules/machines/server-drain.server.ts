@@ -246,17 +246,13 @@ export const listLatestServerDrains = Effect.fn("ServerDrain.listLatest")(functi
   return { servers: Object.fromEntries(latest) };
 });
 
-/**
- * What a Drain of the Server would now do with each Service its data holds there, for the confirm dialog: a forecast
- * from one frame, which the Drain checks again before it moves anything.
- */
 export const previewServerDrain = Effect.fn("ServerDrain.preview")(function* (
   actor: Actor,
   input: { readonly organizationSlug: string; readonly machineId: MachineId },
 ) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:read");
   const plan = yield* planDrain(organization.id, input.machineId);
-  return { data: plan?.data ?? {} };
+  return { staysWhy: plan?.staysWhy ?? {} };
 });
 
 /** Whether a Cloud Drain is pending or running on the Server: turning services back on would undo it. */
@@ -366,7 +362,6 @@ export const executeDrainOnce = Effect.fn("ServerDrain.execute")(function* (
   const { drizzle } = yield* Database;
   const id = request.attemptId;
   const owned = rows.owned(id, runId);
-  // A retry after the Engine answered resumes the Volume moves from the answer it kept, never asking again.
   const [answered] = yield* drizzle.select({ id: serverDrainAttempt.id }).from(serverDrainAttempt)
     .where(and(owned, eq(serverDrainAttempt.state, "running"), sql`${serverDrainAttempt.report} is not null`));
   if (answered !== undefined) return { attemptId: id, state: "running" } satisfies DrainRunReply;

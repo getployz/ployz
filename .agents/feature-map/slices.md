@@ -506,7 +506,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [SRV-35](servers.md#srv-35-turn-web-traffic-off-or-on-from-the-server-page) Turn web traffic off or on from the server page
 - [SRV-37](servers.md#srv-37-turn-builds-on-or-off-and-set-builds-at-once) Turn builds on or off and set builds at once
 - [SRV-38](servers.md#srv-38-drain-a-server-from-the-dashboard) Drain a server from the dashboard
-- [SRV-40](servers.md#srv-40-a-drain-moves-a-services-volume-with-it) A drain moves a service's volume with it
+- [SRV-40](servers.md#srv-40-a-drain-leaves-a-service-that-writes-its-volume) A drain leaves a service that writes its volume
 - [SRV-41](servers.md#srv-41-set-a-servers-region-from-its-page) Set a server's region from its page
 - [SRV-43](servers.md#srv-43-list-and-rename-regions) List and rename regions
 - [SRV-44](servers.md#srv-44-rename-a-region-in-the-dashboard) Rename a region in the dashboard
@@ -523,7 +523,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [SRV-64](servers.md#srv-64-get-and-rotate-the-recovery-code) Get and rotate the recovery code
 - [SRV-65](servers.md#srv-65-recover-the-sealing-key-on-a-server-that-needs-recovery) Recover the Sealing Key on a server that needs recovery
 - [SRV-66](servers.md#srv-66-a-stopped-or-powered-off-server-shows-offline) A stopped or powered-off server shows Offline
-- [VOL-44](volumes.md#vol-44-a-drain-moves-each-service-with-its-volume) A drain moves each Service with its Volume
+- [VOL-44](volumes.md#vol-44-volume-move-refuses-a-volume-its-one-service-writes) Volume move refuses a Volume its one Service writes
 - [VOL-46](volumes.md#vol-46-remove-a-namespace-no-environment-owns) Remove a Namespace no Environment owns
 
 ## C10

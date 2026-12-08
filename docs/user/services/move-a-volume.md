@@ -22,7 +22,7 @@ see
 For such a service, `ployz volume move` is refused before anything changes:
 
 ```text
-db writes data. Move it with ployz service move db --to web-2, then ployz deploy.
+db writes data. Move it with ployz service move db --to web-2 --project shop --env production, then ployz deploy --project shop --env production.
 ```
 
 For other volumes, `ployz volume move` takes the volume, and the service that mounts it, to

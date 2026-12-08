@@ -83,15 +83,14 @@ export const drainSettle = (machineId: string): Settle => ({
 
 /**
  * An operation as the gate weighs it, with the services a Drain of it acts on and those it moves to another Server.
- * `globals` and `heard` refuse it (see `drainRefusal`). `data` is what the frame says of each Service held by its data
- * here: why it stays. It is a forecast the drain checks again, so it stays out of the preview the approval signs.
+ * `globals` and `heard` refuse it (see `drainRefusal`).
  */
 export type DrainPlan = OperationAsked & {
   readonly targets: QualifiedService[];
   readonly moves: QualifiedService[];
   readonly globals: QualifiedService[];
   readonly heard: Heard;
-  readonly data: Readonly<Record<string, string>>;
+  readonly staysWhy: Readonly<Record<string, string>>;
 };
 
 /**
@@ -126,7 +125,7 @@ export function drainPlan(frame: RuntimeView, owned: ReadonlySet<string>, machin
     }
   }
   [moves, stays, globals].forEach((list) => list.sort(byName));
-  const data = Object.fromEntries(stays.map((service) => [service, dataWhy(dataCheck(frame, service, machineId))]));
+  const staysWhy = Object.fromEntries(stays.map((service) => [service, dataWhy(dataCheck(frame, service, machineId))]));
   return {
     subject: `server:${machineId}`,
     action: "server.drain",
@@ -139,7 +138,7 @@ export function drainPlan(frame: RuntimeView, owned: ReadonlySet<string>, machin
     moves,
     globals,
     heard: heardFrom(frame, machineId),
-    data,
+    staysWhy,
   };
 }
 

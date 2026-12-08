@@ -78,7 +78,7 @@ describe("drainPlan", () => {
       moves: ["shop/web"],
       globals: [],
       heard: "answered",
-      data: { "shop/db": "it uses a folder or a Docker volume here" },
+      staysWhy: { "shop/db": "it uses a folder or a Docker volume here" },
     });
     expect(plan === null ? "no plan" : drainRefusal(plan)).toBeNull();
   });

@@ -743,7 +743,6 @@ describe("drain-server", () => {
     expect(await rows()).toMatchObject([{ state: "finished", end_code: null, refusal_message: null, report: partialReport }]);
   });
 
-  // Catches a drain cancelled, failed or swept after the Engine answered losing what the Engine already did.
   it.each([
     ["a cancel", async () => { await cancel("run-1"); }],
     ["a run that failed for good", async () => { await failRun("run-1"); }],

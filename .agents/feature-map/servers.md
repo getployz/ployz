@@ -346,7 +346,7 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 ### SRV-38 Drain a server from the dashboard
 - **Surface:** dashboard
 - **Reach:** server page → **Services** → **Drain** → dialog → confirm
-- **Proof:** dialog badges **Moves with data**, **Skipped**, **Stays**, **Global**; the Drain row counts **Pending** then what moved, stopped, stayed, failed; `ployz ps` shows the replicas on other Servers and the new containers served before the old ones stopped (ack probe/curl loop sees no gap); a second drain reads **Queued · Waiting on web-1**; a Server that doesn't answer gives `web-2 isn't answering, so Cloud can't tell what draining it would stop…`; incomplete drains offer **Drain again**
+- **Proof:** dialog badges **Skipped**, **Stays**, **Global**, and says a service whose data can't move stays only when one does; the Drain row counts **Pending** then what moved, stopped, stayed, failed; `ployz ps` shows the replicas on other Servers and the new containers served before the old ones stopped (ack probe/curl loop sees no gap); a second drain reads **Queued · Waiting on web-1**; a Server that doesn't answer gives `web-2 isn't answering, so Cloud can't tell what draining it would stop…`; incomplete drains offer **Drain again**
 - **Needs:** 2–3 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=2; verify-drain-copy
 - **Compat:** Cloud→Server: Cloud refuses drains onto old Servers by capability (`Drains need a newer Ployz on web-1`)
@@ -361,13 +361,12 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 - **Compat:** CLI→daemon: a drain of a 0.2.4 Server turns services off then stops with `It cannot serve ployz.container.ensure.v1.`
 - **Docs:** servers/manage-servers.md#change-what-a-server-does
 
-### SRV-40 A drain moves a service's volume with it
+### SRV-40 A drain leaves a service that writes its volume
 - **Surface:** dashboard
 - **Reach:** drain a Server that holds a single-container Service's Managed Volume (dialog or `ployz server drain`)
-- **Proof:** Drain row reads **Draining · Moving data to web-3**; `ployz volume runs data` lists the run; afterwards the Service runs on web-3 with the same rows (md5 of a file via `ployz exec`); a Service with two volumes or shared writes stays with its reason; a failed move names the release run
-- **Needs:** 3 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
-- **Drive:** verify-server with the ack probe; verify-drain-copy, verify-volume-runs
-- **Compat:** Cloud→Server: volume routes changed (`cut.running.v1`, `start.v1` …); an older drained Server reads **Upgrade web-1 to move data with the drain**
+- **Proof:** the dialog's row reads **Stays** with `Stays: it writes a volume here. Use Move to… on its volume, then deploy`; the drain finishes in seconds, admits no Volume Run (`ployz volume runs data` lists none), and the CLI prints `shop-production/db  stays on web-1 (it writes a volume here; move it with ployz service move db --to <another server> --project shop --env production, then ployz deploy --project shop --env production)` and exits non-zero; `ployz volume move data --to web-2` is refused at once with `db writes data. Move it with ployz service move db --to web-2 --project shop --env production, then ployz deploy --project shop --env production.`
+- **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
+- **Drive:** verify-server; verify-dashboard
 - **Docs:** servers/manage-servers.md#services-with-a-volume
 
 ### SRV-41 Set a server's region from its page

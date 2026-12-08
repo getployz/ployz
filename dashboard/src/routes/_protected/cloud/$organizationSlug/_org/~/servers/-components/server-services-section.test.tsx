@@ -180,7 +180,8 @@ describe("Drain dialog", () => {
     expect(screen.getByText("Drain web-2")).toBeTruthy();
     const list = screen.getByLabelText("Running on web-2");
     expect(within(list).getByText("api")).toBeTruthy();
-    expect(inOrder(screen.getByText(LEAD), list, screen.getByText(VOLUMES))).toBe(true);
+    expect(inOrder(screen.getByText(LEAD), list)).toBe(true);
+    expect(screen.queryByText(VOLUMES)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Drain" }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
@@ -193,6 +194,7 @@ describe("Drain dialog", () => {
     expect(within(listed("shop/old")).getByText("Skipped")).toBeTruthy();
     expect(within(listed("shop/old")).getByText("No project owns it")).toBeTruthy();
     expect(screen.queryByText("Nothing to move.")).toBeNull();
+    expect(inOrder(screen.getByLabelText("Running on web-2"), screen.getByText(VOLUMES))).toBe(true);
   });
 
   it("refuses a Drain of a Server running a Global Service: badges it, says why, and offers no Drain", () => {

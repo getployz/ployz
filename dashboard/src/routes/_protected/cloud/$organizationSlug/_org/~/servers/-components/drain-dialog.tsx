@@ -23,6 +23,7 @@ export function DrainDialog({ serverName, rows, open, onOpenChange, onConfirm }:
 }) {
   const moves = rows.some((row) => row.stays === null);
   const globals = rows.filter((row) => row.stays === "global").map((row) => row.name);
+  const dataStays = rows.some((row) => row.stays === "data");
   return (
     <ConfirmDialog
       open={open}
@@ -55,9 +56,9 @@ export function DrainDialog({ serverName, rows, open, onOpenChange, onConfirm }:
           )}
           {globals.length > 0 ? (
             <p className="text-destructive">{globalsStopDrain(globals)}</p>
-          ) : (
+          ) : dataStays ? (
             <p>A service whose data can't move with it stays on {serverName}.</p>
-          )}
+          ) : null}
         </div>
       }
       actionLabel="Drain"

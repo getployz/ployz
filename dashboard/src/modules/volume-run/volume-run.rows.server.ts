@@ -307,7 +307,7 @@ export const readRow = Effect.fn("VolumeRun.readRow")(function* (id: string) {
   return row;
 });
 
-export type ResolvedVolume = Omit<Effect.Success<ReturnType<typeof resolveVolume>>, "environment" | "born" | "writer">;
+export type ResolvedVolume = Omit<Effect.Success<ReturnType<typeof resolveVolume>>, "environment" | "born">;
 
 export const resolveVolume = Effect.fn("VolumeRun.resolveVolume")(function* (
   organizationId: string,
@@ -328,7 +328,6 @@ export const resolveVolume = Effect.fn("VolumeRun.resolveVolume")(function* (
     refquotaBytes: volume.storage.kind === "provisioned" ? volume.storage.maximumBytes : 0,
     recordedBytes: volume.recorded_storage ?? 0,
     born: volume.born === true,
-    writer: volume.mounts.length === 1 && !volume.shared_writes ? volume.mounts[0]?.service ?? null : null,
   };
 });
 

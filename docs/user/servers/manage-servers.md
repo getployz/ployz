@@ -593,7 +593,7 @@ A drain doesn't move a service that writes a [volume](../services/volumes.md) on
 leaves the service where it is and says so:
 
 ```text
-shop-production/db  stays on web-1 (it writes a volume here; move it with ployz service move db --to <another server>, then ployz deploy)
+shop-production/db  stays on web-1 (it writes a volume here; move it with ployz service move db --to <another server> --project shop --env production, then ployz deploy --project shop --env production)
 ```
 
 Move each one yourself, before or after the drain:

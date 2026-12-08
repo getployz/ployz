@@ -21,12 +21,6 @@ import { eventData } from "#/modules/inngest/define-event";
  */
 const SERVER_WAIT = "20s";
 
-/**
- * One Drain: bind the run to its row → claim the row, ask the Engine once and keep its answer on the running row → name
- * why each Service the Engine left for its data stays → end the row with the report. Only `execute-once` touches the
- * Engine, and a retry of it never asks again (see `executeDrainOnce`). While the Cluster doesn't answer, that step
- * leaves the row pending, and the run waits and tries it again, until the request's pending limit ends it.
- */
 export async function executeDrainServer(
   { event, step, runId }: { event: { data: unknown }; step: Steps; runId: string },
   runEffect: EffectRunner,
@@ -46,7 +40,7 @@ export async function executeDrainServer(
     if (reply.state !== "running") return reply;
     break;
   }
-  await step.run("volumes-plan", () => runEffect(noteDrainStays(request, runId)));
+  await step.run("note-stays", () => runEffect(noteDrainStays(request, runId)));
   return step.run("finish", () => runEffect(finishDrain(request, runId)));
 }
 

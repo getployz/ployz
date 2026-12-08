@@ -21,6 +21,7 @@ import { managementAddress } from "#/modules/runtime/naming";
 import { type VolumeRunKind } from "#/modules/volume-run/volume-run-states";
 import { Database } from "#/server/database.server";
 import { listNames } from "#/lib/plural";
+import { scopeFlags } from "#/modules/operations/scope-flags";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { REGION_LABEL } from "#/modules/runtime/runtime-row-projection";
 import { type ClusterPlan, type LaneTaker, OBSERVE_TIMEOUT, type Owed, type PlanRequest, type ResolvedVolume, type RunContext, VERBS, type VolumeRunPlan, activeLane, answered, commitment, committedTo, deletesCopy, deploymentsSeen, ended, failRun, keepsLane, laneInputOf, laneRefusal, machineNamed, namedOwedRefusal, newestFirst, openSession, originRefusal, owedTarget, pastReturn, phaseEffects, planForward, readRow, recordRemoved, refusedWhileOwed, releasePlan, requestName, requestPreview, requireOwner, resolveVolume, seedLandingRefusal, shrinkWhileDeploying, storeRefusal, takeLane, unanswered, unreachable, withSlotMachine } from "#/modules/volume-run/volume-run.rows.server";
@@ -34,11 +35,7 @@ export const planVolumeRun = Effect.fn("VolumeRun.plan")(function* (
   organizationId: string,
   input: PlanRequest,
 ) {
-  const { environment, born, writer, ...volume } = yield* resolveVolume(organizationId, input.environment, input.volumeId);
-  if (input.kind === "move" && writer !== null) {
-    const message = `${writer} writes ${volume.volumeName}. Move it with ployz service move ${writer} --to ${input.args.to}, then ployz deploy.`;
-    return { ok: false, refusal: { code: "conflict", message, details: null } } satisfies VolumeRunPlan;
-  }
+  const { environment, born, ...volume } = yield* resolveVolume(organizationId, input.environment, input.volumeId);
   if (input.kind === "seed") {
     const refusal = yield* seedLandingRefusal(organizationId, input.environment, input.volumeId, input.args.into.volumeId);
     if (refusal !== null) return { ok: false, refusal } satisfies VolumeRunPlan;
@@ -58,6 +55,14 @@ export const planVolumeRun = Effect.fn("VolumeRun.plan")(function* (
   if (input.kind === "resize" && sizeDirection(volume.recordedBytes, input.args.maximum_bytes) === "shrink") {
     const refusal = yield* shrinkWhileDeploying(organizationId, input.environment, volume.volumeName, input.args.maximum_bytes);
     if (refusal !== null) return { ok: false, refusal } satisfies VolumeRunPlan;
+  }
+  if (input.kind === "move") {
+    const writer = yield* answered(serviceContainers(organizationId, volume.dockerVolume).pipe(Effect.map((running) => loneWriter(running, volume.dockerVolume))));
+    if (Option.isSome(writer) && writer.value !== null) {
+      const scope = scopeFlags({ project: environment.project, environment: environment.name });
+      const message = `${writer.value} writes ${volume.volumeName}. Move it with ployz service move ${writer.value} --to ${input.args.to} ${scope}, then ployz deploy ${scope}.`;
+      return { ok: false, refusal: { code: "conflict", message, details: null } } satisfies VolumeRunPlan;
+    }
   }
   const planned = yield* planOnCluster(organizationId, volume, input, pending);
   return planned.ok ? { ...planned, environment } : planned;
@@ -486,6 +491,15 @@ const volumeFrame = Effect.fn("VolumeRun.volumeFrame")(function* (organizationId
 
 const serviceContainers = (organizationId: string, dockerVolume: string) =>
   volumeFrame(organizationId, dockerVolume).pipe(Effect.map(({ containers }) => containers.filter((container) => container.kind === "service_container")));
+
+/** The Service whose one running Replicated Container writes `dockerVolume` without sharing it: its Server refuses a cut. */
+const loneWriter = (containers: Effect.Success<ReturnType<typeof serviceContainers>>, dockerVolume: string) => {
+  const [only, ...more] = containers.filter((container) => container.runtime.state === "running");
+  if (only === undefined || more.length > 0 || only.resolved_spec.mode.mode !== "replicated") return null;
+  const mount = only.resolved_spec.volumes.find(({ source }) => source.kind === "provisioned" && source.name === dockerVolume);
+  if (mount === undefined || (only.resolved_spec.container.shared_writes ?? []).includes(mount.reference)) return null;
+  return only.resolved_spec.name;
+};
 
 type Refused = { readonly ok: false; readonly refusal: { readonly code: "invalid"; readonly message: string } };
 
