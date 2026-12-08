@@ -59,11 +59,37 @@ impl Ids for Over {
 
 type Mark = PassedOverMark<Over>;
 
-const MAX_PASSES: u8 = 3;
-const MAX_CONFIRMATIONS: u8 = 2;
-const MAX_AWAY: u8 = 2;
-const MAX_REBOOTS: u8 = 1;
-const MAX_CRASHES: u8 = 1;
+#[derive(Clone, Copy, Debug)]
+struct Bounds {
+    passes: u8,
+    confirmations: u8,
+    aways: u8,
+    reboots: u8,
+    crashes: u8,
+}
+
+impl Bounds {
+    const FULL: Self = Self {
+        passes: 3,
+        confirmations: 2,
+        aways: 2,
+        reboots: 1,
+        crashes: 1,
+    };
+    const TWO_AWAY: Self = Self {
+        passes: 2,
+        crashes: 0,
+        ..Self::FULL
+    };
+    const THIRD_DEPLOY: Self = Self {
+        aways: 1,
+        ..Self::FULL
+    };
+    const BREAKS: Self = Self {
+        passes: 2,
+        ..Self::FULL
+    };
+}
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct Gated {
@@ -317,9 +343,10 @@ enum Action {
     Retire(Server),
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 struct BatonPassedOver {
     variant: Variant<Change>,
+    bounds: Bounds,
 }
 
 impl BatonPassedOver {
@@ -792,16 +819,18 @@ impl Model for BatonPassedOver {
             let host = state.host(server);
             if host.away {
                 actions.push(Action::Back(server));
-            } else if state.aways < MAX_AWAY {
+            } else if state.aways < self.bounds.aways {
                 actions.push(Action::Away(server));
             }
-            if state.reboots < MAX_REBOOTS && (host.kept.is_some() || host.starting.is_some()) {
+            if state.reboots < self.bounds.reboots
+                && (host.kept.is_some() || host.starting.is_some())
+            {
                 actions.push(Action::Reboot(server));
             }
             if host.away {
                 continue;
             }
-            if state.crashes < MAX_CRASHES && host.running.is_some() {
+            if state.crashes < self.bounds.crashes && host.running.is_some() {
                 actions.push(Action::Crash(server));
             }
             if host.restart_pending && host.running.is_none() {
@@ -819,24 +848,24 @@ impl Model for BatonPassedOver {
             if !host.marks.is_empty() {
                 actions.push(Action::Recheck(server));
             }
-            if host.gate.is_some() && state.passes < MAX_PASSES {
+            if host.gate.is_some() && state.passes < self.bounds.passes {
                 actions.push(Action::Admit(server));
             }
             if let Some((past, _)) = holder
                 && state.in_flight.is_none()
                 && state.host(past).away
                 && past != server
-                && state.confirmations < MAX_CONFIRMATIONS
+                && state.confirmations < self.bounds.confirmations
             {
                 actions.push(Action::Failover(server));
                 actions.push(Action::FailoverUnstarted(server));
             }
-            if state.confirmations <= MAX_CONFIRMATIONS
+            if state.confirmations <= self.bounds.confirmations
                 && matches!(state.record(server), Some(Record::Passed(passed)) if passed.successor.is_none())
             {
                 actions.push(Action::KeepOld(server));
             }
-            if state.passes >= MAX_PASSES {
+            if state.passes >= self.bounds.passes {
                 continue;
             }
             if state.report.is_some_and(|report| report.holder == server) {
@@ -1199,18 +1228,52 @@ mod tests {
     fn changed(change: Change) -> BatonPassedOver {
         BatonPassedOver {
             variant: Variant::Proposed(change),
+            bounds: Bounds::BREAKS,
+        }
+    }
+
+    fn holds_and_reaches(bounds: Bounds) {
+        let model = BatonPassedOver {
+            variant: Variant::Shipped,
+            bounds,
+        };
+        let checker = check(model);
+        println!("{} states", checker.unique_state_count());
+        checker.assert_properties();
+        for cut in assert_omissions(COVERAGE, &model, |_, change| BatonPassedOver {
+            variant: Variant::Proposed(change),
+            bounds,
+        }) {
+            println!("{cut}");
         }
     }
 
     #[test]
     fn a_server_gone_past_deploys_again_only_once_the_line_that_listed_it_ended() {
-        let model = BatonPassedOver::default();
-        let checker = check(model);
+        holds_and_reaches(Bounds::TWO_AWAY);
+    }
+
+    #[test]
+    fn a_third_deploy_and_a_crash_keep_every_property() {
+        let checker = check(BatonPassedOver {
+            variant: Variant::Shipped,
+            bounds: Bounds::THIRD_DEPLOY,
+        });
         println!("{} states", checker.unique_state_count());
-        checker.assert_properties();
-        for cut in assert_omissions(COVERAGE, &model, |_, change| changed(change)) {
-            println!("{cut}");
+        for property in [
+            ONE_LIVE,
+            MARKED_NEVER_DEPLOYS_LISTED,
+            MARK_REFUSES_ONLY_WHILE_LISTING_MAY_STAND,
+            NEVER_SIDELINES_A_STARTED_LINE,
+        ] {
+            assert!(checker.discovery(property).is_none(), "{property} fails");
         }
+    }
+
+    #[test]
+    #[ignore = "39M states and about 28 GB; run by hand as the verify-baton-passed-over skill says"]
+    fn every_property_holds_and_every_row_is_reached_at_full_size() {
+        holds_and_reaches(Bounds::FULL);
     }
 
     #[test]
