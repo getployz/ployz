@@ -882,10 +882,17 @@ impl Failure {
         Self {
             reason,
             cause,
-            same_again: matches!(error, ExecutionError::Machine { error, .. }
-                if error.gate().and_then(|gate| gate.reason) == Some(crate::GateReason::VolumeNotGranted)),
+            same_again: same_again(error),
         }
     }
+}
+
+fn same_again(error: &ExecutionError) -> bool {
+    if let ExecutionError::TakenBack { cause, .. } = error {
+        return same_again(cause);
+    }
+    matches!(error, ExecutionError::Machine { error, .. }
+        if error.gate().and_then(|gate| gate.reason) == Some(crate::GateReason::VolumeNotGranted))
 }
 
 type Key = (ServiceName, MachineId);

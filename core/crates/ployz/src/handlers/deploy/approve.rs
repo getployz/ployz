@@ -304,7 +304,7 @@ pub(in crate::handlers) fn sign(
         .into_iter()
         .map(|moved| crate::handlers::key::Replaced {
             service: moved.service,
-            from: moved.from.name,
+            from: moved.from,
             to: moved.to,
             from_name: moved.from_name,
             to_name: moved.to_name,

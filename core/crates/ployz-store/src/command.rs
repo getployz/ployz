@@ -32,9 +32,9 @@ pub use crate::settings::edit::{
 pub use crate::typed_address::Instead;
 pub use crate::volume::{
     CreateVolume, DEFAULT_MOVE_DOWNTIME_SECS, FailoverRecorded, Mount, RecordFailover,
-    RecordRestore, RecordStartAnyway, RemoveVolume, RenameVolume, RestoreStaged, RestoreVolume,
-    SetVolumeSharedWrites, SetVolumeStorage, StageMove, StartAnywayRecorded, VolumeStaged,
-    VolumeSummary,
+    RecordRestore, RecordStartAnyway, Remounted, RemoveVolume, RenameVolume, RestoreStaged,
+    RestoreVolume, SetVolumeSharedWrites, SetVolumeStorage, StageMove, StartAnywayRecorded,
+    VolumeStaged, VolumeSummary,
 };
 
 use crate::error;

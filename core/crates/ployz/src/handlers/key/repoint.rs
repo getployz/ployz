@@ -1,17 +1,19 @@
-use clap::ArgMatches;
-use ployz_core::authority::{Grant, GrantVolume, NamedVolume};
-use ployz_core::{DeviceCode, DockerVolumeName, ServiceName};
+use std::collections::BTreeMap;
 
-use super::members::{Bundle, Roster};
+use clap::ArgMatches;
+use ployz_core::authority::{Grant, GrantVolume, KeyChange, NamedVolume};
+use ployz_core::{DeviceCode, ServiceName};
+
+use super::members::{Bundle, Member, Roster};
 use super::wanted::Wanted;
-use super::{Error, edits, newest_grant, own_signing};
+use super::{Error, edits, own_signing};
 use crate::handlers::{route, runtime};
 use crate::ui;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::handlers) struct Replaced {
     pub(in crate::handlers) service: ServiceName,
-    pub(in crate::handlers) from: DockerVolumeName,
+    pub(in crate::handlers) from: GrantVolume,
     pub(in crate::handlers) to: GrantVolume,
     pub(in crate::handlers) from_name: String,
     pub(in crate::handlers) to_name: String,
@@ -41,7 +43,7 @@ fn swaps<'a>(grants: &[&'a Grant], replaced: &'a [Replaced]) -> Vec<Swap<'a>> {
             let mut hit = Vec::new();
             let mut volumes: Vec<GrantVolume> = Vec::new();
             for held in &grant.volumes {
-                let next = match replaced.iter().find(|replaced| replaced.from == held.name) {
+                let next = match replaced.iter().find(|replaced| replaced.from == *held) {
                     Some(replaced) => {
                         hit.push(replaced);
                         &replaced.to
@@ -59,6 +61,43 @@ fn swaps<'a>(grants: &[&'a Grant], replaced: &'a [Replaced]) -> Vec<Swap<'a>> {
             })
         })
         .collect()
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct Repoint<'a> {
+    changes: Vec<KeyChange>,
+    replaced: Vec<&'a Replaced>,
+}
+
+fn repoints<'a>(
+    members: &'a [Member],
+    replaced: &'a [Replaced],
+) -> BTreeMap<DeviceCode, Repoint<'a>> {
+    let mut repoints: BTreeMap<DeviceCode, Repoint<'a>> = BTreeMap::new();
+    for member in members {
+        let grants: Vec<&Grant> = member.trusted.grants().map(|held| &held.grant).collect();
+        for swap in swaps(&grants, replaced) {
+            let wanted = Wanted {
+                scope: swap.grant.scope.clone(),
+                volumes: swap.volumes,
+                name: swap.grant.name.clone(),
+                shown: Vec::new(),
+            };
+            let repoint = repoints.entry(swap.grant.key.code()).or_default();
+            repoint.changes.extend(edits(
+                swap.grant.kind,
+                swap.grant.key,
+                &wanted,
+                &[(member, Some(swap.grant))],
+            ));
+            for hit in swap.replaced {
+                if !repoint.replaced.contains(&hit) {
+                    repoint.replaced.push(hit);
+                }
+            }
+        }
+    }
+    repoints
 }
 
 pub(in crate::handlers) fn repoint(leaf: &ArgMatches, replaced: &[Replaced]) {
@@ -91,46 +130,23 @@ fn moved(leaf: &ArgMatches, replaced: &[Replaced]) -> Result<(), Error> {
         .map(String::as_str);
     let mut client = runtime.block_on(route::connect_full(leaf, context))?;
     let roster = runtime.block_on(Roster::read(&mut client))?;
-    let mut codes: Vec<DeviceCode> = roster
-        .members
-        .iter()
-        .flat_map(|member| member.trusted.grants().map(|held| held.grant.key.code()))
-        .collect();
-    codes.sort_unstable();
-    codes.dedup();
-    let grants = codes
-        .iter()
-        .map(|code| newest_grant(&roster.members, *code))
-        .collect::<Result<Vec<_>, _>>()?;
-    let swaps = swaps(&grants, replaced);
-    if swaps.is_empty() {
+    let repoints = repoints(&roster.members, replaced);
+    if repoints.is_empty() {
         return Ok(());
     }
     let signing = own_signing(leaf);
-    for swap in swaps {
-        let (grant, code) = (swap.grant, swap.grant.key.code());
-        let send = |signing: &crate::device::DeviceSigning| -> Result<bool, Error> {
-            let wanted = Wanted {
-                scope: grant.scope.clone(),
-                volumes: swap.volumes.clone(),
-                name: grant.name.clone(),
-                shown: Vec::new(),
-            };
-            let held: Vec<_> = roster
-                .members
-                .iter()
-                .map(|member| (member, member.grant(code).map(|held| &held.grant)))
-                .collect();
-            let changes = edits(grant.kind, grant.key, &wanted, &held);
+    let send =
+        |signing: &crate::device::DeviceSigning, changes: Vec<KeyChange>| -> Result<bool, Error> {
             let bundle = Bundle::sign(signing, roster.cluster()?, changes)?;
             let (_, gaps) = runtime.block_on(bundle.send(&client, &roster.reach));
             Ok(gaps.is_complete() && roster.gaps.is_complete())
         };
+    for (code, repoint) in repoints {
         let sent = match &signing {
             Err(error) => Err(error.report().message),
-            Ok(signing) => send(signing).map_err(|error| error.report().message),
+            Ok(signing) => send(signing, repoint.changes).map_err(|error| error.report().message),
         };
-        for replaced in &swap.replaced {
+        for replaced in repoint.replaced {
             let (from, to) = (&replaced.from_name, &replaced.to_name);
             match &sent {
                 Ok(true) => ui::note(format_args!(

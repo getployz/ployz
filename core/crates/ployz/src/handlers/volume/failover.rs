@@ -677,13 +677,12 @@ pub(in crate::handlers) fn start_anyway(
             .first()
             .map(|confirmed| when(confirmed.taken_at))
             .unwrap_or_default();
+        let mut remounted = Vec::new();
         let started = pending.finish(&runtime, &client, step, |step| {
-            record_start_anyway(&store, &at.environment, step)
+            remounted = record_start_anyway(&store, &at.environment, step)?;
+            Ok(())
         })?;
-        let listed = store.read(&ployz_store::VolumesQuery {
-            environment: at.environment.clone(),
-        })?;
-        crate::handlers::key::repoint(matches, &replaced(&at, &listed.volumes, &body.volumes));
+        crate::handlers::key::repoint(matches, &self::remounted(&at, remounted));
         return started_anyway(
             out,
             &at,
@@ -725,13 +724,12 @@ pub(in crate::handlers) fn start_anyway(
     )?;
     let signer = device_signer(root)?;
     let step = signed_confirmation(&signer, &terms)?;
+    let mut remounted = Vec::new();
     let started = pending.finish(&runtime, &client, step, |step| {
-        record_start_anyway(&store, &at.environment, step)
+        remounted = record_start_anyway(&store, &at.environment, step)?;
+        Ok(())
     })?;
-    let listed = store.read(&ployz_store::VolumesQuery {
-        environment: at.environment.clone(),
-    })?;
-    crate::handlers::key::repoint(matches, &replaced(&at, &listed.volumes, &terms.volumes));
+    crate::handlers::key::repoint(matches, &self::remounted(&at, remounted));
     started_anyway(out, &at, (&on, &silent), &point, started.number)
 }
 
@@ -740,31 +738,34 @@ fn replaced(
     listed: &[ployz_store::VolumeListing],
     volumes: &[ployz_core::authority::ConfirmedVolume],
 ) -> Vec<crate::handlers::key::Replaced> {
-    let named = |physical: &DockerVolumeName| {
-        listed
-            .iter()
-            .find(|listing| {
-                DockerVolumeName::for_resource(listing.volume.id.as_str())
-                    .is_ok_and(|declared| at.namespace.volume_name(&declared) == *physical)
-            })
-            .map_or_else(
-                || physical.to_string(),
-                |listing| listing.volume.name.to_string(),
-            )
-    };
     volumes
         .iter()
         .filter_map(|confirmed| {
             let mirror = confirmed.mirror.as_ref()?;
-            (mirror.of != confirmed.name).then(|| crate::handlers::key::Replaced {
+            let (listing, restore) = listed.iter().find_map(|listing| {
+                let restore = listing.restore.as_ref()?;
+                (restore.into.as_ref() == Some(&confirmed.name)
+                    && restore.source.as_ref() == Some(&mirror.of))
+                .then_some((listing, restore))
+            })?;
+            let origin =
+                ployz_core::VolumeOrigin::expected(restore.source_birth.as_ref(), &mirror.of)
+                    .ok()?;
+            Some(crate::handlers::key::Replaced {
                 service: at.service.clone(),
-                from: mirror.of.clone(),
+                from: ployz_core::authority::GrantVolume {
+                    origin,
+                    name: mirror.of.clone(),
+                },
                 to: ployz_core::authority::GrantVolume {
                     origin: confirmed.origin,
                     name: confirmed.name.clone(),
                 },
-                from_name: named(&mirror.of),
-                to_name: named(&confirmed.name),
+                from_name: restore
+                    .from
+                    .as_ref()
+                    .map_or_else(|| mirror.of.to_string(), ToString::to_string),
+                to_name: listing.volume.name.to_string(),
             })
         })
         .collect()
@@ -774,12 +775,28 @@ fn record_start_anyway(
     store: &store::Store<'_>,
     environment: &EnvironmentRef,
     step: Signed<ConfirmationStep>,
-) -> Result<(), Error> {
-    store.write(&ployz_store::RecordStartAnyway {
+) -> Result<Vec<ployz_store::Remounted>, Error> {
+    let recorded = store.write(&ployz_store::RecordStartAnyway {
         environment: environment.clone(),
         step,
     })?;
-    Ok(())
+    Ok(recorded.remounted)
+}
+
+fn remounted(
+    at: &Located,
+    remounted: Vec<ployz_store::Remounted>,
+) -> Vec<crate::handlers::key::Replaced> {
+    remounted
+        .into_iter()
+        .map(|remounted| crate::handlers::key::Replaced {
+            service: at.service.clone(),
+            from: remounted.from,
+            to: remounted.to,
+            from_name: remounted.from_name.to_string(),
+            to_name: remounted.to_name.to_string(),
+        })
+        .collect()
 }
 
 fn started_anyway(

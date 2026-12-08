@@ -289,24 +289,34 @@ pub(in crate::handlers) fn rollback(
         step: step.clone(),
     };
     runtime.block_on(send_until_landed(&writer, &request, &volume))?;
+    let copied = step.open().map_err(Error::command)?;
     store.write(&ployz_store::RecordRestore {
         environment: environment.clone(),
         step,
     })?;
     let listed = store.read(&ployz_store::VolumesQuery { environment })?;
-    let service = crate::failover::mounting(&volume, &listed.volumes).next();
-    if let (Some(service), Ok(origin)) = (service, ployz_core::VolumeOrigin::of(&staged.birth)) {
+    let into = listed.volumes.iter().find(|listing| {
+        ployz_core::DockerVolumeName::for_resource(listing.volume.id.as_str())
+            .is_ok_and(|declared| copied.namespace.volume_name(&declared) == copied.into)
+    });
+    if let Some((listing, mount)) =
+        into.and_then(|listing| Some((listing, listing.mounts.first()?)))
+        && let Ok(origin) = ployz_core::VolumeOrigin::of(&copied.birth)
+    {
         crate::handlers::key::repoint(
             matches,
             &[crate::handlers::key::Replaced {
-                service: service.clone(),
-                from: staged.source.clone(),
+                service: mount.service.clone(),
+                from: ployz_core::authority::GrantVolume {
+                    origin: copied.origin,
+                    name: copied.source,
+                },
                 to: ployz_core::authority::GrantVolume {
                     origin,
-                    name: staged.into.clone(),
+                    name: copied.into,
                 },
                 from_name: volume.to_string(),
-                to_name: staged.name.to_string(),
+                to_name: listing.volume.name.to_string(),
             }],
         );
     }
