@@ -14,11 +14,11 @@ pub(crate) fn no_writer_message(
     let observed = no_writer_observation(name, copies);
     match (NoWriterCase::of(copies), operator, trashed_on) {
         (NoWriterCase::OneCopy(only), _, Some(trashed)) => format!(
-            "{observed}. Its newest data may wait in {trashed}'s Trash; check with ployz volume trash ls --server {trashed}. If it's there, run ployz volume mirror rm {name} --on {only} --confirm {name}, then deploy again. If not, make the copy the writer: ployz volume restore {name} --from {only}",
+            "{observed}. Its newest data may wait in a Server's Trash; check {trashed} first with ployz volume trash ls --server {trashed}, then each other Server. If one holds it, run ployz volume mirror rm {name} --on {only} --env <environment> --confirm {name}, then deploy again. Only if no Trash holds it, make the copy the writer: ployz volume restore {name} --from {only} --env <environment>",
             only = only.machine
         ),
         (NoWriterCase::SeveralCopies, _, Some(trashed)) => format!(
-            "{observed}. Its newest data may wait in {trashed}'s Trash; check with ployz volume trash ls --server {trashed}. If it's there, run ployz volume mirror rm {name} --on <server> --confirm {name} for each copy, then deploy again. If not, keep the newest copy, remove the others the same way, then run ployz volume restore {name} --from <server you kept>"
+            "{observed}. Its newest data may wait in a Server's Trash; check {trashed} first with ployz volume trash ls --server {trashed}, then each other Server. If one holds it, run ployz volume mirror rm {name} --on <server> --env <environment> --confirm {name} for each copy, then deploy again. Only if no Trash holds it, keep the newest copy, remove the others the same way, then run ployz volume restore {name} --from <server you kept> --env <environment>"
         ),
         (NoWriterCase::WriterElsewhere(_), _, _) => observed,
         (NoWriterCase::MidMove, Operator::Cloud, _) => {

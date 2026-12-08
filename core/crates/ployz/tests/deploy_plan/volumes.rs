@@ -1098,7 +1098,7 @@ fn a_provisioned_volume_without_a_writer_refuses_and_names_the_way_back() {
             placed(),
             vec![('2', CopyRole::Slot)],
             vec![],
-            "Volume data has no writer; second holds its only copy. Its newest data may wait in first's Trash; check with ployz volume trash ls --server first. If it's there, run ployz volume mirror rm data --on second --confirm data, then deploy again. If not, make the copy the writer: ployz volume restore data --from second",
+            "Volume data has no writer; second holds its only copy. Its newest data may wait in a Server's Trash; check first first with ployz volume trash ls --server first, then each other Server. If one holds it, run ployz volume mirror rm data --on second --env <environment> --confirm data, then deploy again. Only if no Trash holds it, make the copy the writer: ployz volume restore data --from second --env <environment>",
         ),
     ] {
         let preview = runner_preview(&intent, &copies_snapshot(&copies, rows)).unwrap();
