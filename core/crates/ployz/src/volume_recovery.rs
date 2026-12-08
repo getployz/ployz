@@ -13,12 +13,8 @@ pub(crate) fn no_writer_message(
 ) -> String {
     let observed = no_writer_observation(name, copies);
     match (NoWriterCase::of(copies), operator, trashed_on) {
-        (NoWriterCase::OneCopy(only), _, Some(trashed)) => format!(
-            "{observed}. Its newest data may wait in a Server's Trash; check {trashed} first with ployz volume trash ls --server {trashed}, then each other Server. If {trashed}'s holds it, run ployz volume mirror rm {name} --on {only} --project <project> --env <environment> --confirm {name}, then deploy again. If another Server's holds it, restore it there with ployz volume trash restore ID --server <server>, then deploy again. Only if no Trash holds it, make the copy the writer: ployz volume restore {name} --from {only} --project <project> --env <environment>",
-            only = only.machine
-        ),
-        (NoWriterCase::SeveralCopies, _, Some(trashed)) => format!(
-            "{observed}. Its newest data may wait in a Server's Trash; check {trashed} first with ployz volume trash ls --server {trashed}, then each other Server. If {trashed}'s holds it, run ployz volume mirror rm {name} --on <server> --project <project> --env <environment> --confirm {name} for each copy, then deploy again. If another Server's holds it, restore it there with ployz volume trash restore ID --server <server>, then deploy again. Only if no Trash holds it, keep the newest copy, remove the others the same way, then run ployz volume restore {name} --from <server you kept> --project <project> --env <environment>"
+        (NoWriterCase::OneCopy(_) | NoWriterCase::SeveralCopies, _, Some(trashed)) => format!(
+            "{observed}. Its newest data may wait in {trashed}'s Trash, which keeps it for 7 days after the delete; ployz volume trash ls --server {trashed} shows it and when it expires. Nothing is lost, but bringing it back into this Environment isn't supported yet"
         ),
         (NoWriterCase::WriterElsewhere(_), _, _) => observed,
         (NoWriterCase::MidMove, Operator::Cloud, _) => {
