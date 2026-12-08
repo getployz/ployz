@@ -57,8 +57,8 @@ pub enum SystemEvent {
     /// direction: the Store records it in the Volume's fixed storage, Applied State
     /// and, where it still says the old size, Working State, at once.
     VolumeResized(VolumeResized),
-    /// Cloud's restore run made a copy of a Volume its writer: the Volume takes back the
-    /// birth it had before a Forget when the copy carries that birth's origin.
+    /// Cloud's restore run is about to make a copy of a Volume its writer: the Volume takes
+    /// back the birth it had before a Forget when the copy carries that birth's origin.
     VolumeRestored(crate::volume::birth::VolumeRestored),
     /// The digest a followed image tag points at now, or that Cloud couldn't read it: a
     /// moved digest deploys the Services that follow the tag.

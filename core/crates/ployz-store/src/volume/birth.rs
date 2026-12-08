@@ -252,7 +252,7 @@ pub(crate) fn record_copies(
     Ok(())
 }
 
-/// A copy of a Volume became its writer in Cloud's restore run, carrying `origin`.
+/// A copy of a Volume, carrying `origin`, that Cloud's restore run makes its writer.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct VolumeRestored {
