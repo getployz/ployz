@@ -1152,6 +1152,15 @@ fn refuse_pending(
 /// Deployment rather than leave it queued.
 fn awaiting_reseal(service: &str, key: &str) -> RpcError {
     let variable = format!("{service}.{key}");
+    if key == "PORT" {
+        return error::invalid(
+            format!(
+                "{variable} was sealed before Ployz 0.4, and PORT can't be sealed now: Ployz reads it to route traffic. \
+                 Set {variable} again as plain text, then deploy"
+            ),
+            json!({ "variable": variable, "reseal": "never" }),
+        );
+    }
     error::invalid(
         format!(
             "{variable} is waiting for Ployz Cloud to reseal it for the Cluster, and this Deploy would leave it out. \
