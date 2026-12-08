@@ -1216,7 +1216,14 @@ fn story(path: &[(State, Option<Action>)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness::{Narrated, assert_omissions, breaks, check};
+    use crate::harness::{Narrated, assert_omissions, breaks, check, reaches};
+
+    const PROPERTIES: [&str; 4] = [
+        ONE_LIVE,
+        MARKED_NEVER_DEPLOYS_LISTED,
+        MARK_REFUSES_ONLY_WHILE_LISTING_MAY_STAND,
+        NEVER_SIDELINES_A_STARTED_LINE,
+    ];
     use stateright::Checker;
 
     impl Narrated for BatonPassedOver {
@@ -1260,12 +1267,25 @@ mod tests {
             bounds: Bounds::THIRD_DEPLOY,
         });
         println!("{} states", checker.unique_state_count());
-        for property in [
-            ONE_LIVE,
-            MARKED_NEVER_DEPLOYS_LISTED,
-            MARK_REFUSES_ONLY_WHILE_LISTING_MAY_STAND,
-            NEVER_SIDELINES_A_STARTED_LINE,
-        ] {
+        for property in PROPERTIES {
+            assert!(checker.discovery(property).is_none(), "{property} fails");
+        }
+    }
+
+    #[test]
+    fn a_reboot_with_two_lines_marked_keeps_every_property() {
+        let model = BatonPassedOver {
+            variant: Variant::Shipped,
+            bounds: Bounds::BREAKS,
+        };
+        assert!(reaches(model, |state| state.reboots == 1
+            && state
+                .hosts
+                .iter()
+                .any(|host| host.marks.len() >= 2 && !host.asked)));
+        let checker = check(model);
+        println!("{} states", checker.unique_state_count());
+        for property in PROPERTIES {
             assert!(checker.discovery(property).is_none(), "{property} fails");
         }
     }
