@@ -189,12 +189,10 @@ pub async fn bind(
         .await
 }
 
-/// How long the home relay may stay unreachable before its name is looked up afresh.
 const RELAY_RERESOLVE: Duration = Duration::from_secs(30);
 
-/// Look the relay's name up afresh while the endpoint can't reach it. iroh redials the
-/// relay on its own, but its resolver keeps the hosts file, DNS settings and answers it
-/// read, so a relay that moved or a lookup that failed would stay unreachable until restart.
+/// iroh redials the relay on its own, but its resolver keeps the hosts file and DNS
+/// settings it read at start, so a relay it first resolved wrong stays unreachable.
 pub async fn reresolve_relay(endpoint: Endpoint, shutdown: CancellationToken) {
     use iroh::Watcher as _;
 
