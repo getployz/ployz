@@ -934,6 +934,7 @@ impl LocalMachine {
             let _records = RECORDS.lock().await;
             let batons = lifecycle.batons().await?;
             match batons.iter().find(|kept| kept.birth == birth) {
+                _ if Self::held_back(&birth, &record) => keeps = false,
                 Some(now) if now.record == record => {
                     match ployz_decide::baton::restored(&now.record, &old, new) {
                         Some(renamed) => lifecycle.keep_baton(&birth, &renamed).await?,
