@@ -2941,6 +2941,7 @@ fn start_anyway_names_the_mounted_volume_the_last_move_made() {
             from: Some(VolumeName::parse(from).unwrap()),
             at: 1,
             moved: true,
+            took_over_mounts: false,
             state: ployz_store::RestoreState::Ready,
             source: None,
             source_birth: None,

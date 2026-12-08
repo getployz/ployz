@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
 use clap::ArgMatches;
-use ployz_core::authority::{Grant, GrantVolume, KeyChange, NamedVolume};
-use ployz_core::{DeviceCode, ServiceName};
+use ployz_core::authority::{Grant, GrantVolume, KeyChange, KeyPlaces, NamedVolume};
+use ployz_core::{DeviceCode, DockerVolumeName, ServiceName, VolumeOrigin};
+use ployz_store::VolumeListing;
 
 use super::members::{Bundle, Member, Roster};
 use super::wanted::Wanted;
@@ -13,7 +14,7 @@ use crate::ui;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::handlers) struct Replaced {
     pub(in crate::handlers) service: ServiceName,
-    pub(in crate::handlers) from: GrantVolume,
+    pub(in crate::handlers) from: Vec<GrantVolume>,
     pub(in crate::handlers) to: GrantVolume,
     pub(in crate::handlers) from_name: String,
     pub(in crate::handlers) to_name: String,
@@ -27,6 +28,71 @@ impl Replaced {
         }
         .scope_line(code)
     }
+}
+
+pub(in crate::handlers) fn lineage(
+    listed: &[VolumeListing],
+    service: &ServiceName,
+    replaced: GrantVolume,
+) -> Vec<GrantVolume> {
+    let mut lineage = Vec::new();
+    let mut next = Some(replaced);
+    while let Some(volume) = next.take() {
+        if lineage.contains(&volume) {
+            break;
+        }
+        next = replaced_by(listed, service, &volume.name);
+        let adopted = listed
+            .iter()
+            .filter_map(|listing| listing.restore.as_ref())
+            .find(|restore| restore.source.as_ref() == Some(&volume.name))
+            .and_then(|restore| restore.source_birth.as_ref())
+            .is_some_and(|birth| birth.adopts.is_some());
+        let before_birth = GrantVolume {
+            origin: VolumeOrigin::legacy(&volume.name),
+            name: volume.name.clone(),
+        };
+        lineage.push(volume);
+        if adopted {
+            lineage.push(before_birth);
+        }
+    }
+    lineage
+}
+
+fn replaced_by(
+    listed: &[VolumeListing],
+    service: &ServiceName,
+    volume: &DockerVolumeName,
+) -> Option<GrantVolume> {
+    let restore = listed
+        .iter()
+        .filter_map(|listing| listing.restore.as_ref())
+        .find(|restore| restore.took_over_mounts && restore.into.as_ref() == Some(volume))?;
+    let source = restore.source.as_ref()?;
+    let elsewhere = |listing: &VolumeListing| {
+        Some(&listing.volume.name) == restore.from.as_ref()
+            && listing.mounts.iter().any(|mount| mount.service != *service)
+    };
+    if listed.iter().any(elsewhere) {
+        return None;
+    }
+    Some(GrantVolume {
+        origin: VolumeOrigin::expected(restore.source_birth.as_ref(), source).ok()?,
+        name: source.clone(),
+    })
+}
+
+fn serves(grant: &Grant, service: &ServiceName) -> bool {
+    let KeyPlaces::Only(places) = &grant.scope.places else {
+        return false;
+    };
+    places.iter().any(|place| {
+        place
+            .service
+            .as_ref()
+            .is_none_or(|placed| placed.name == *service)
+    })
 }
 
 #[derive(Debug, PartialEq)]
@@ -43,13 +109,22 @@ fn swaps<'a>(grants: &[&'a Grant], replaced: &'a [Replaced]) -> Vec<Swap<'a>> {
             let mut hit = Vec::new();
             let mut volumes: Vec<GrantVolume> = Vec::new();
             for held in &grant.volumes {
-                let next = match replaced.iter().find(|replaced| replaced.from == *held) {
-                    Some(replaced) => {
-                        hit.push(replaced);
-                        &replaced.to
-                    }
-                    None => held,
-                };
+                let next =
+                    match replaced
+                        .iter()
+                        .find(|replaced| match replaced.from.split_first() {
+                            Some((last, _)) if last == held => true,
+                            Some((_, earlier)) => {
+                                earlier.contains(held) && serves(grant, &replaced.service)
+                            }
+                            None => false,
+                        }) {
+                        Some(replaced) => {
+                            hit.push(replaced);
+                            &replaced.to
+                        }
+                        None => held,
+                    };
                 if !volumes.contains(next) {
                     volumes.push(next.clone());
                 }

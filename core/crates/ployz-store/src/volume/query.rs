@@ -80,6 +80,9 @@ pub struct RestoreListing {
     /// A move's: the Deploy that starts its Service copies it, so a Deploy is never
     /// refused for it.
     pub moved: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub took_over_mounts: bool,
     pub state: RestoreState,
     /// The source Volume's physical name, which a pending restore's step names again
     /// when it is retried.
@@ -318,6 +321,7 @@ fn listed(
                             .and_then(|source| VolumeName::parse(&source.name).ok()),
                         at: from.at,
                         moved: from.moved.is_some(),
+                        took_over_mounts: from.moved.is_some() || from.took_over_mounts,
                         state: match listing.born || listing.deployed {
                             true => RestoreState::Ready,
                             false => RestoreState::Pending,

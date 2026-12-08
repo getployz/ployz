@@ -307,10 +307,14 @@ pub(in crate::handlers) fn rollback(
             matches,
             &[crate::handlers::key::Replaced {
                 service: mount.service.clone(),
-                from: ployz_core::authority::GrantVolume {
-                    origin: copied.origin,
-                    name: copied.source,
-                },
+                from: crate::handlers::key::lineage(
+                    &listed.volumes,
+                    &mount.service,
+                    ployz_core::authority::GrantVolume {
+                        origin: copied.origin,
+                        name: copied.source,
+                    },
+                ),
                 to: ployz_core::authority::GrantVolume {
                     origin,
                     name: copied.into,

@@ -680,7 +680,16 @@ pub(in crate::handlers) fn start_anyway(
             remounted = record_start_anyway(&store, &at.environment, step)?;
             Ok(())
         })?;
-        crate::handlers::key::repoint(matches, &self::remounted(&at, remounted, &body.volumes));
+        let listed = store
+            .read(&ployz_store::VolumesQuery {
+                environment: at.environment.clone(),
+            })
+            .map(|listed| listed.volumes)
+            .unwrap_or_default();
+        crate::handlers::key::repoint(
+            matches,
+            &self::remounted(&at, (remounted, &listed), &body.volumes),
+        );
         return started_anyway(
             out,
             &at,
@@ -730,7 +739,16 @@ pub(in crate::handlers) fn start_anyway(
         remounted = record_start_anyway(&store, &at.environment, step)?;
         Ok(())
     })?;
-    crate::handlers::key::repoint(matches, &self::remounted(&at, remounted, &terms.volumes));
+    let listed = store
+        .read(&ployz_store::VolumesQuery {
+            environment: at.environment.clone(),
+        })
+        .map(|listed| listed.volumes)
+        .unwrap_or_default();
+    crate::handlers::key::repoint(
+        matches,
+        &self::remounted(&at, (remounted, &listed), &terms.volumes),
+    );
     started_anyway(out, &at, (&on, &silent), &point, started.number)
 }
 
@@ -754,10 +772,14 @@ fn replaced(
                     .ok()?;
             Some(crate::handlers::key::Replaced {
                 service: at.service.clone(),
-                from: ployz_core::authority::GrantVolume {
-                    origin,
-                    name: mirror.of.clone(),
-                },
+                from: crate::handlers::key::lineage(
+                    listed,
+                    &at.service,
+                    ployz_core::authority::GrantVolume {
+                        origin,
+                        name: mirror.of.clone(),
+                    },
+                ),
                 to: ployz_core::authority::GrantVolume {
                     origin: confirmed.origin,
                     name: confirmed.name.clone(),
@@ -786,7 +808,7 @@ fn record_start_anyway(
 
 fn remounted(
     at: &Located,
-    remounted: Vec<ployz_store::Remounted>,
+    (remounted, listed): (Vec<ployz_store::Remounted>, &[ployz_store::VolumeListing]),
     signed: &[ployz_core::authority::ConfirmedVolume],
 ) -> Vec<crate::handlers::key::Replaced> {
     remounted
@@ -798,7 +820,7 @@ fn remounted(
         })
         .map(|remounted| crate::handlers::key::Replaced {
             service: at.service.clone(),
-            from: remounted.from,
+            from: crate::handlers::key::lineage(listed, &at.service, remounted.from),
             to: remounted.to,
             from_name: remounted.from_name.to_string(),
             to_name: remounted.to_name.to_string(),
