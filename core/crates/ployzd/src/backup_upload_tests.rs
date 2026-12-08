@@ -1,9 +1,11 @@
 use std::os::unix::fs::PermissionsExt as _;
 
+use ployz_core::authority::RecordDigest;
 use ployz_core::backup::{BackupKeys, Tier};
 use uuid::Uuid;
 
 use super::*;
+use crate::backup_catalog::Settled;
 use crate::bucket::Bucket;
 
 const TARGET: u64 = 9;
@@ -57,21 +59,11 @@ fn reserved(base: Option<ployz_core::backup::Base>) -> Reserved {
         tier: Tier::Hourly,
         snapped: 1_765_000_000,
         base,
-        guid: Some(TARGET),
-    }
-}
-
-fn at(reserved: &Reserved, volume: VolumeOrigin, index: u64) -> ChunkAt {
-    ChunkAt {
-        volume,
-        upload: reserved.upload,
-        attempt: reserved.attempt,
-        index,
     }
 }
 
 #[tokio::test]
-async fn a_failed_send_stores_no_short_chunk_and_its_retry_rewrites_every_chunk() {
+async fn a_failed_send_stores_no_short_chunk() {
     let zfs = FakeZfs::new();
     let bucket = Bucket::in_memory();
     let keys = BackupKeys::derive(&[7; 32]);
@@ -82,7 +74,6 @@ async fn a_failed_send_stores_no_short_chunk_and_its_retry_rewrites_every_chunk(
         volume,
     };
     let reserved = reserved(None);
-    let prefix = attempt_prefix(volume, reserved.upload, reserved.attempt);
     let mut short = record(TARGET, 0);
     short.extend_from_slice(b"abc");
     zfs.sends(&short, 1);
@@ -90,30 +81,102 @@ async fn a_failed_send_stores_no_short_chunk_and_its_retry_rewrites_every_chunk(
     let failed = send(&zfs.path(), &backups, &reserved, "tank/v", TARGET, None).await;
 
     assert!(matches!(failed, Err(UploadError::Send(_))), "{failed:?}");
-    assert!(bucket.list(&prefix).await.unwrap().is_empty());
-
-    let mut earlier = record(TARGET, 0);
-    earlier.extend_from_slice(b"uvwxyz");
-    let first = prefix.clone().join("00000000");
-    bucket
-        .put(&first, keys.seal_chunk(at(&reserved, volume, 0), &earlier))
-        .await
-        .unwrap();
-    let mut whole = record(TARGET, 0);
-    whole.extend_from_slice(b"abcdef");
-    zfs.sends(&whole, 0);
-
-    let chunks = send(&zfs.path(), &backups, &reserved, "tank/v", TARGET, None)
-        .await
-        .unwrap();
-
-    assert_eq!(chunks, vec![whole.len() as u64]);
-    let stored = bucket.read(&first).await.unwrap().unwrap();
-    assert_eq!(
-        keys.open_chunk(at(&reserved, volume, 0), &stored.bytes)
-            .unwrap(),
-        whole
+    assert!(
+        bucket
+            .list(&attempt_prefix(volume, reserved.upload, reserved.attempt))
+            .await
+            .unwrap()
+            .is_empty()
     );
+}
+
+async fn objects(bucket: &Bucket, prefix: &object_store::path::Path) -> Vec<(String, Vec<u8>)> {
+    let mut objects = Vec::new();
+    for key in bucket.list(prefix).await.unwrap() {
+        let bytes = bucket.read(&key).await.unwrap().unwrap().bytes.to_vec();
+        objects.push((key.to_string(), bytes));
+    }
+    objects.sort();
+    objects
+}
+
+#[tokio::test]
+async fn a_retry_never_writes_to_an_attempt_whose_publish_lands_late() {
+    for publish_lands_first in [true, false] {
+        let zfs = FakeZfs::new();
+        let bucket = Bucket::in_memory();
+        let keys = BackupKeys::derive(&[7; 32]);
+        let volume = VolumeOrigin::from_bytes([1; 32]);
+        let backups = VolumeBackups {
+            bucket: &bucket,
+            keys: &keys,
+            volume,
+        };
+        let schedule = Schedule::FIXED;
+        let start = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_765_000_000);
+        let reserve = async |when: When| match backups
+            .reserve(&schedule, start, when, |_| Since::Written)
+            .await
+            .unwrap()
+        {
+            Reservation::Reserved(reserved) => reserved,
+            other @ (Reservation::NothingDue | Reservation::Skipped { .. }) => {
+                panic!("expected a reservation, got {other:?}")
+            }
+        };
+        let first = reserve(When::Due).await;
+        let mut stream = record(TARGET, 0);
+        stream.extend_from_slice(b"first");
+        zfs.sends(&stream, 0);
+        let chunks = send(&zfs.path(), &backups, &first, "tank/v", TARGET, None)
+            .await
+            .unwrap();
+        let digest = backups
+            .put_manifest(
+                &first,
+                keys.seal(&Manifest {
+                    volume,
+                    upload: first.upload,
+                    tier: first.tier,
+                    snapped: first.snapped,
+                    attempt: first.attempt,
+                    guid: TARGET,
+                    base: None,
+                    record: RecordDigest::of_body("{}"),
+                    chunks,
+                })
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let first_prefix = attempt_prefix(volume, first.upload, first.attempt);
+        let stored = objects(&bucket, &first_prefix).await;
+
+        if publish_lands_first {
+            backups.publish(&first, TARGET, digest).await.unwrap();
+        }
+        let settled = backups.retire(first.attempt).await.unwrap();
+        let late = backups.publish(&first, TARGET, digest).await.unwrap();
+        let second = reserve(When::Now).await;
+        let mut stream = record(TARGET + 1, 0);
+        stream.extend_from_slice(b"second");
+        zfs.sends(&stream, 0);
+        send(&zfs.path(), &backups, &second, "tank/v", TARGET + 1, None)
+            .await
+            .unwrap();
+
+        assert_ne!(second.attempt, first.attempt);
+        assert_eq!(objects(&bucket, &first_prefix).await, stored);
+        let listed = backups.listed().await.unwrap();
+        if publish_lands_first {
+            assert_eq!(settled, Settled::Listed);
+            assert!(listed.iter().any(|entry| entry.attempt == first.attempt));
+        } else {
+            assert_eq!(settled, Settled::Retired);
+            assert_eq!(late, Published::Abandoned);
+            assert!(listed.is_empty());
+        }
+    }
 }
 
 #[tokio::test]

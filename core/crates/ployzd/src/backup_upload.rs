@@ -18,9 +18,7 @@ use tokio::{
     process::Command,
 };
 
-use crate::backup_catalog::{
-    CatalogError, Published, Reservation, Reserved, Standing, VolumeBackups, When,
-};
+use crate::backup_catalog::{CatalogError, Published, Reservation, Reserved, VolumeBackups, When};
 use crate::bucket::{BucketError, attempt_prefix};
 use crate::filesystem::atomic_write;
 use crate::storage::Plugin;
@@ -58,16 +56,8 @@ pub(crate) enum Uploaded {
     NothingDue,
     Quiet,
     PoolFull,
-    Retired(Retired),
-    Published(Published),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Retired {
-    Listed,
-    Gone,
     BaseElsewhere,
-    TargetChanged,
+    Published(Published),
 }
 
 pub(crate) struct Upload<'a> {
@@ -94,21 +84,23 @@ impl Upload<'_> {
         schedule: &Schedule,
         now: SystemTime,
     ) -> Result<Uploaded, UploadError> {
-        match self.resume_or_reserve(schedule, now, When::Due).await? {
+        match self.settle_and_reserve(schedule, now, When::Due).await? {
             Reservation::NothingDue => Ok(Uploaded::NothingDue),
             Reservation::Skipped { .. } => Ok(Uploaded::Quiet),
             Reservation::Reserved(reserved) => self.finish(reserved).await,
         }
     }
 
-    pub(crate) async fn resume_or_reserve(
+    pub(crate) async fn settle_and_reserve(
         &self,
         schedule: &Schedule,
         now: SystemTime,
         when: When,
     ) -> Result<Reservation, UploadError> {
-        if let Some(reserved) = self.kept()? {
-            return Ok(Reservation::Reserved(reserved));
+        if let Some(earlier) = self.kept()? {
+            let settled = self.backups.retire(earlier.attempt).await?;
+            tracing::info!(volume = %self.backups.volume, upload = earlier.upload, ?settled, "settled an interrupted backup");
+            self.forget()?;
         }
         let reservation = self.reserve(schedule, now, when).await?;
         if let Reservation::Reserved(reserved) = &reservation {
@@ -119,15 +111,11 @@ impl Upload<'_> {
 
     pub(crate) async fn finish(&self, reserved: Reserved) -> Result<Uploaded, UploadError> {
         let uploaded = self.upload(reserved).await;
-        match &uploaded {
-            Ok(Uploaded::PoolFull)
-            | Err(
-                UploadError::Catalog(CatalogError::Bucket(_))
-                | UploadError::Bucket(_)
-                | UploadError::Plugin(_)
-                | UploadError::Kept(_),
-            ) => {}
-            Ok(_) | Err(_) => self.forget()?,
+        if matches!(
+            uploaded,
+            Ok(Uploaded::BaseElsewhere | Uploaded::Published(_))
+        ) {
+            self.forget()?;
         }
         uploaded
     }
@@ -180,12 +168,7 @@ impl Upload<'_> {
             .await?)
     }
 
-    async fn upload(&self, mut reserved: Reserved) -> Result<Uploaded, UploadError> {
-        match self.backups.standing(reserved.attempt).await? {
-            Standing::Listed(_) => return Ok(Uploaded::Retired(Retired::Listed)),
-            Standing::Gone => return Ok(Uploaded::Retired(Retired::Gone)),
-            Standing::Pending => {}
-        }
+    async fn upload(&self, reserved: Reserved) -> Result<Uploaded, UploadError> {
         if let Some(base) = reserved.base {
             let since = self
                 .since(vec![BackupPoint {
@@ -194,7 +177,7 @@ impl Upload<'_> {
                 }])
                 .await?;
             if since.first().is_none_or(|since| *since == Since::Elsewhere) {
-                return Ok(Uploaded::Retired(Retired::BaseElsewhere));
+                return Ok(Uploaded::BaseElsewhere);
             }
         }
         let snapped: BackupSnapped = self
@@ -212,16 +195,6 @@ impl Upload<'_> {
         };
         if snapped.origin != Some(self.backups.volume) {
             return Err(UploadError::Misplaced);
-        }
-        match reserved.guid {
-            Some(recorded) if recorded != guid => {
-                return Ok(Uploaded::Retired(Retired::TargetChanged));
-            }
-            Some(_) => {}
-            None => {
-                reserved.guid = Some(guid);
-                self.keep(&reserved)?;
-            }
         }
         let chunks = send(
             self.zfs,

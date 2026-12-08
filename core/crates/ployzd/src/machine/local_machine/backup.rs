@@ -291,7 +291,7 @@ impl LocalMachine {
             .ok_or(BackupError::NotWritten)?;
         let reservation = self
             .upload(&opened, &keys, volume, &name)
-            .resume_or_reserve(&schedule(), SystemTime::now(), When::Now)
+            .settle_and_reserve(&schedule(), SystemTime::now(), When::Now)
             .await
             .map_err(BackupError::from)?;
         let reserved = match reservation {

@@ -42,7 +42,6 @@ pub(crate) struct Reserved {
     pub(crate) tier: Tier,
     pub(crate) snapped: u64,
     pub(crate) base: Option<Base>,
-    pub(crate) guid: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -56,6 +55,12 @@ pub(crate) enum Reservation {
 pub(crate) enum When {
     Due,
     Now,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Settled {
+    Listed,
+    Retired,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -128,7 +133,6 @@ impl VolumeBackups<'_> {
                 tier,
                 snapped: seconds(now),
                 base,
-                guid: None,
             };
             let mut catalog = held.catalog.clone();
             catalog.next += 1;
@@ -238,6 +242,35 @@ impl VolumeBackups<'_> {
                 Standing::Gone
             },
         )
+    }
+
+    pub(crate) async fn retire(&self, attempt: Uuid) -> Result<Settled, CatalogError> {
+        loop {
+            let held = self.read().await?;
+            if held
+                .catalog
+                .listed
+                .iter()
+                .any(|entry| entry.attempt == attempt)
+            {
+                return Ok(Settled::Listed);
+            }
+            if !held
+                .catalog
+                .pending
+                .iter()
+                .any(|entry| entry.attempt == attempt)
+            {
+                return Ok(Settled::Retired);
+            }
+            let mut catalog = held.catalog.clone();
+            catalog.pending.retain(|entry| entry.attempt != attempt);
+            match self.write(&held, &catalog).await {
+                Ok(()) => return Ok(Settled::Retired),
+                Err(CatalogError::Bucket(BucketError::Conflict(_))) => {}
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     pub(crate) async fn put_manifest(
