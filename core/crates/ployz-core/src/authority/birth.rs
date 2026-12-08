@@ -194,7 +194,6 @@ fn continued<'a>(
     continued
 }
 
-/// One Volume a move fills, beside the one whose data it continues.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Moved {
     pub service: ServiceName,

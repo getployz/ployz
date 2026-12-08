@@ -65,8 +65,6 @@ pub enum AuthorityRefusal {
     Forgotten { floor: Timestamp },
 }
 
-/// A Volume as `ployz key scope --add-volume` names it: the Service that mounts it and the
-/// name its birth gave it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NamedVolume {
     pub service: ServiceName,
@@ -74,7 +72,6 @@ pub struct NamedVolume {
 }
 
 impl NamedVolume {
-    /// The command a person runs to let key `code` mount this Volume too.
     #[must_use]
     pub fn scope_line(&self, code: DeviceCode) -> String {
         format!(
@@ -85,8 +82,6 @@ impl NamedVolume {
 }
 
 impl AuthorityRefusal {
-    /// A [`Self::VolumeNotGranted`] naming its Volume as `spec` mounts it; any other
-    /// refusal as it is.
     #[must_use]
     pub fn naming_volume(self, spec: &ResolvedServiceSpec) -> Self {
         let Self::VolumeNotGranted {

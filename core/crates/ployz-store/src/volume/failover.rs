@@ -165,8 +165,6 @@ pub struct StartAnywayRecorded {
     pub environment: EnvironmentSummary,
     pub volumes: Vec<VolumeSummary>,
     pub staged: Vec<SettingPath>,
-    /// Each move's Volume it took the Service's mount back from; none for a Volume the
-    /// Service already mounted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<Remounted>>")]
     pub remounted: Vec<Remounted>,
