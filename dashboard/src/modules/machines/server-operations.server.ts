@@ -81,10 +81,6 @@ export const drainSettle = (machineId: string): Settle => ({
   patienceMs: DRAIN_HEARD_MS,
 });
 
-/**
- * An operation as the gate weighs it, with the services a Drain of it acts on and those it moves to another Server.
- * `globals` and `heard` refuse it (see `drainRefusal`).
- */
 export type DrainPlan = OperationAsked & {
   readonly targets: QualifiedService[];
   readonly moves: QualifiedService[];
@@ -93,11 +89,6 @@ export type DrainPlan = OperationAsked & {
   readonly staysWhy: Readonly<Record<string, string>>;
 };
 
-/**
- * What draining `machineId` does to the Services the Organization's Environments own there, from one frame: each moves,
- * or stays (a Volume holds it). Any user Service there with a Global copy
- * anywhere refuses the Drain, owned or not, as the Engine's does. Null when the frame has no such Server.
- */
 export function drainPlan(frame: RuntimeView, owned: ReadonlySet<string>, machineId: string): DrainPlan | null {
   const name = serverName(frame, machineId);
   if (name === undefined) return null;

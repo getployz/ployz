@@ -245,20 +245,21 @@ describe("Drain hints", () => {
 
   it("lists what runs here for the dialog, warning on what the latest Drain left for its volume and what no Project owns", () => {
     const api = { identity: "shop/api", name: "api", namespace: "shop" };
-    const rows = drainDialogRows(view({ [web2.id]: finished([moved, volume]) }), [postgres, stray, api], strays);
+    const rows = drainDialogRows(view({ [web2.id]: finished([moved, volume]) }), [postgres, stray, api], strays, null);
     expect(rows).toEqual([
       { key: "shop/api", name: "api", namespace: "shop", stays: null, why: null },
       { key: "shop/postgres", name: "postgres", namespace: "shop", stays: "data", why: null },
       { key: "left-behind/old", name: "old", namespace: "left-behind", stays: "unowned", why: null },
     ]);
-    expect(drainDialogRows(view({}), [postgres], none).map((row) => row.stays)).toEqual([null]);
+    expect(drainDialogRows(view({}), [postgres], none, null).map((row) => row.stays)).toEqual([null]);
+    expect(drainDialogRows(view({ [web2.id]: finished([moved, volume]) }), [postgres], none, {}).map((row) => row.stays)).toEqual([null]);
   });
 
   it("marks every Service with a Global copy as refusing the Drain, however many Servers run it, owned or not", () => {
     const api = { identity: "shop/api", name: "api", namespace: "shop", global: false };
     const global = (name: string) => ({ identity: `shop/${name}`, name, namespace: "shop", global: true });
     const strayGlobal = { ...stray, global: true };
-    const rows = drainDialogRows(view({}), [api, global("agent"), global("spread"), strayGlobal], strays);
+    const rows = drainDialogRows(view({}), [api, global("agent"), global("spread"), strayGlobal], strays, null);
     expect(rows.map((row) => [row.name, row.stays])).toEqual([["api", null], ["agent", "global"], ["spread", "global"], ["old", "global"]]);
   });
 

@@ -135,8 +135,7 @@ type FakeContainer = {
   regions?: Record<string, number>;
   /** Its spec runs one copy per Server. */
   global?: true;
-  /** Its spec writes the Volume without Shared Writes, so its Server refuses a cut. */
-  alone?: true;
+  exclusive?: true;
 };
 
 /**
@@ -408,7 +407,7 @@ describe("volume runs", () => {
     kind: "service_container",
     container_id: container.id,
     namespace: "shop-production",
-    resolved_spec: { name: "web", container: { pull_policy: "always", environment: {}, shared_writes: container.alone === true ? [] : [dockerVolume] }, volumes: [
+    resolved_spec: { name: "web", container: { pull_policy: "always", environment: {}, shared_writes: container.exclusive === true ? [] : [dockerVolume] }, volumes: [
       { reference: dockerVolume, source: { kind: "provisioned", name: dockerVolume } },
       ...(container.binds === undefined ? [] : [{ reference: container.binds, source: { kind: "bind", machine_path: container.binds } }]),
     ], regions: container.regions ?? {}, mode: { mode: container.global === true ? "global" : "replicated" } },
@@ -551,11 +550,6 @@ describe("volume runs", () => {
         : undefined;
       if (beside !== undefined) {
         return fail(new RawFault({ code: "conflict", message: `${beside.id} also runs on Volume ${dockerVolume}`, details: { reason: "held", copy: fake.copy, holder: beside.id } }));
-      }
-      // A cut whose holder must run refuses, stopping nothing, once it no longer does.
-      if (want.kind === "mirror" && want.running === true && fake.copy?.kind === "root"
-        && !containers.some((container) => container.id === want.holder && container.running)) {
-        return fail(new RawFault({ code: "conflict", message: `${want.holder} no longer runs on Volume ${dockerVolume}`, details: { reason: "stopped", copy: fake.copy } }));
       }
       if (want.kind === "floor" && fake.capabilities?.includes(requirements.volumeFloor.capability) === false) {
         return Effect.fail(new ServerLacks({ machineId: target, capability: requirements.volumeFloor.capability }));
@@ -911,19 +905,29 @@ describe("volume runs", () => {
     });
 
     it("a move onto the Server holding the writer is settled, so nothing offers it again", async () => {
+      containers = containers.map((container) => ({ ...container, exclusive: true }));
       expect(await runEffect(planVolumeRun(organizationId, { volumeId, environment, kind: "move", args: { to: "fsn-1" } }))).toEqual({
         ok: false,
         refusal: { code: "conflict", message: "data's writer is already on fsn-1", details: { settled: true } },
       });
     });
 
-    it("refuses to move a Volume one Service writes before any run exists, naming the Service's move", async () => {
-      containers = containers.map((container) => ({ ...container, alone: true }));
+    it("refuses to move a Volume one Service writes before any run exists, naming the Service's move when Deploy can make it", async () => {
+      const move = `web writes data. Move it with ployz service move web --to fsn-2 --project ${storeProject} --env production, then ployz deploy --project ${storeProject} --env production.`;
+      const cases: Array<[Partial<FakeContainer>, string]> = [
+        [{ running: true }, move],
+        [{ running: false }, move],
+        [{ running: true, binds: "/srv/cache" }, "web writes data and mounts other volumes too, so it can't move."],
+      ];
+      const writer = containers;
+      for (const [change, message] of cases) {
+        containers = writer.map((container) => ({ ...container, ...change, exclusive: true }));
 
-      expect(await runEffect(planVolumeRun(organizationId, { volumeId, environment, kind: "move", args: { to: "fsn-2" } }))).toEqual({
-        ok: false,
-        refusal: { code: "conflict", message: `web writes data. Move it with ployz service move web --to fsn-2 --project ${storeProject} --env production, then ployz deploy --project ${storeProject} --env production.`, details: null },
-      });
+        expect(await runEffect(planVolumeRun(organizationId, { volumeId, environment, kind: "move", args: { to: "fsn-2" } }))).toEqual({
+          ok: false,
+          refusal: { code: "conflict", message, details: null },
+        });
+      }
       expect(await rows()).toEqual([]);
     });
 
@@ -1935,7 +1939,7 @@ describe("volume runs", () => {
     });
 
     it("names the commands that move a Service writing its volume, admitting nothing, and reads incomplete", async () => {
-      containers = containers.map((container) => ({ ...container, alone: true }));
+      containers = containers.map((container) => ({ ...container, exclusive: true }));
       await answered();
 
       expect(await drain()).toEqual({ attemptId: DRAIN, state: "finished" });

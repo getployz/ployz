@@ -144,10 +144,6 @@ export const serverDrainAttempt = pgTable(
     machineId: text("machine_id").notNull().$type<MachineId>(),
     /** The name the run's caller showed for the Server, kept after a rename or removal; null when it showed none, and on older rows. */
     serverName: text("server_name").$type<MachineName>(),
-    /**
-     * The Engine's DrainReport, partial or not, with Cloud's note on why each Service its data holds stays. `finished` has
-     * one, and so does a `running` Drain whose Engine call returned.
-     */
     report: jsonb("report").$type<DrainReport | null>(),
     /** How it ended without a report; null until then, and for `finished`. */
     endCode: text("end_code").$type<DrainEndCode | null>(),

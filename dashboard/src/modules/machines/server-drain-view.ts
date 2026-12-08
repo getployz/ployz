@@ -334,20 +334,16 @@ export type DrainDialogRow = {
   readonly why: string | null;
 };
 
-/**
- * The confirm dialog's rows: what runs here, the ones a Drain won't move last. `staysWhy` is the Drain's forecast for
- * each Service its data holds here; before it is read, the latest Drain's stays stand in.
- */
 export function drainDialogRows(
   view: DrainView,
   services: readonly RunningService[],
   strays: ReadonlySet<string>,
-  staysWhy: Readonly<Record<string, string>> = {},
+  staysWhy: Readonly<Record<string, string>> | null,
 ): DrainDialogRow[] {
-  const pinned = new Set(view.kind === "finished" ? view.rows.filter((row) => row.pinned).map((row) => row.key) : []);
+  const pinned = new Set(staysWhy === null && view.kind === "finished" ? view.rows.filter((row) => row.pinned).map((row) => row.key) : []);
   const split = drainableServices(services, strays);
   const row = (service: RunningService, stays: DrainDialogRow["stays"]): DrainDialogRow => {
-    const why = stays === null || stays === "data" ? staysWhy[service.identity] ?? null : null;
+    const why = stays === null || stays === "data" ? staysWhy?.[service.identity] ?? null : null;
     return { key: service.identity, name: service.name, namespace: service.namespace, stays: why === null ? stays : "data", why };
   };
   const rows = [

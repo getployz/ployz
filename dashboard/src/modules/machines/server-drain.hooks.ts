@@ -11,7 +11,7 @@ export type ServerDrain = {
   readonly view: DrainView;
   readonly ask: () => void;
   readonly dialog: { readonly open: boolean; readonly onOpenChange: (open: boolean) => void; readonly onConfirm: () => void };
-  readonly staysWhy: Readonly<Record<string, string>>;
+  readonly staysWhy: Readonly<Record<string, string>> | null;
 };
 
 /**
@@ -62,6 +62,6 @@ export function useServerDrain(
     }),
     ask: () => setOpen(true),
     dialog: { open, onOpenChange: setOpen, onConfirm: confirm },
-    staysWhy: preview.data?.staysWhy ?? {},
+    staysWhy: preview.data?.staysWhy ?? null,
   };
 }

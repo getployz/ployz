@@ -252,7 +252,7 @@ export const previewServerDrain = Effect.fn("ServerDrain.preview")(function* (
 ) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:read");
   const plan = yield* planDrain(organization.id, input.machineId);
-  return { staysWhy: plan?.staysWhy ?? {} };
+  return { staysWhy: plan?.staysWhy ?? null };
 });
 
 /** Whether a Cloud Drain is pending or running on the Server: turning services back on would undo it. */
@@ -475,11 +475,6 @@ export const cancelDrainRun = Effect.fn("ServerDrain.cancelRun")(function* (runI
   return pending.length + running.length;
 });
 
-/**
- * The hourly sweep: a request no run picked up in time never starts; a Drain running for a day lost its run, and ends
- * finished when it kept the Engine's answer. A request waits its turn while a Drain runs in its Organization or an
- * earlier request is ahead of it, and its time runs from when the Drain before it ended.
- */
 export const closeStaleDrains = Effect.fn("ServerDrain.closeStale")(function* () {
   const { running, pending } = yield* rows.closeStale({
     running: {

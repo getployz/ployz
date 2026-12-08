@@ -745,10 +745,6 @@ async function landVolume(steps: RunSteps, phase: PhaseOf<"landed">) {
   return moveVolume(steps, { kind: "move", writer, target: phase.target, start: "start" }, epochOf(phase.target));
 }
 
-/**
- * Why a cut that stopped nothing ends the Move with A's Service as it was, or null when the cut may have stopped it:
- * another Container runs beside it, on this step's first send, before any earlier send could have stopped the holder.
- */
 const untouchedCut = (answer: Awaited<ReturnType<typeof settle>>) =>
   !answer.ok && answer.reason === "held" && answer.first ? answer.message : null;
 
@@ -801,7 +797,6 @@ async function moveVolume(steps: RunSteps, phase: PhaseOf<"move">, epoch: number
       if (!imaged.ok) throw new NonRetriableError(imaged.refusal.message);
       service = imaged.holder.redactedSpec.name;
       holder = imaged.holder.containerId;
-      // A stops only this Container, and refuses before it stops anything if another runs on the Volume.
       const stopped = await setCopy(steps, "05-cut", A, { kind: "writer", epoch: epochOf(phase.writer) }, {
         kind: "mirror",
         from: null,

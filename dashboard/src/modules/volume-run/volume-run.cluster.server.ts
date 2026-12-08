@@ -56,16 +56,18 @@ export const planVolumeRun = Effect.fn("VolumeRun.plan")(function* (
     const refusal = yield* shrinkWhileDeploying(organizationId, input.environment, volume.volumeName, input.args.maximum_bytes);
     if (refusal !== null) return { ok: false, refusal } satisfies VolumeRunPlan;
   }
+  const planned = yield* planOnCluster(organizationId, volume, input, pending);
+  if (!planned.ok) return planned;
   if (input.kind === "move") {
-    const writer = yield* answered(serviceContainers(organizationId, volume.dockerVolume).pipe(Effect.map((running) => loneWriter(running, volume.dockerVolume))));
-    if (Option.isSome(writer) && writer.value !== null) {
-      const scope = scopeFlags({ project: environment.project, environment: environment.name });
-      const message = `${writer.value} writes ${volume.volumeName}. Move it with ployz service move ${writer.value} --to ${input.args.to} ${scope}, then ployz deploy ${scope}.`;
-      return { ok: false, refusal: { code: "conflict", message, details: null } } satisfies VolumeRunPlan;
+    const scope = scopeFlags({ project: environment.project, environment: environment.name });
+    const refusal = yield* answered(serviceContainers(organizationId, volume.dockerVolume).pipe(
+      Effect.map((containers) => writerRefusal(containers, volume, input.args.to, scope)),
+    ));
+    if (Option.isSome(refusal) && refusal.value !== null) {
+      return { ok: false, refusal: { code: "conflict", message: refusal.value, details: null } } satisfies VolumeRunPlan;
     }
   }
-  const planned = yield* planOnCluster(organizationId, volume, input, pending);
-  return planned.ok ? { ...planned, environment } : planned;
+  return { ...planned, environment };
 });
 
 /**
@@ -246,7 +248,7 @@ export type SwitchReason = CopyRefusal | SwitchError["reason"];
 
 const SWITCH_REASONS = [
   "mismatch", "no_transition", "busy", "no_capacity", "behind", "written", "no_source",
-  "precondition", "volume_switching", "no_writer", "restore_point_gone", "stale", "foreign", "docker_unavailable", "held", "stopped",
+  "precondition", "volume_switching", "no_writer", "restore_point_gone", "stale", "foreign", "docker_unavailable", "held",
   "written_here", "followed",
 ] as const satisfies readonly SwitchReason[];
 
@@ -298,8 +300,6 @@ export function switchFailureMessage(
       return `Docker isn't answering on ${machine.name}`;
     case "held":
       return heldMessage(name, machine, null);
-    case "stopped":
-      return `${name}'s Service no longer runs on ${machine.name}, so the move stopped nothing`;
     case "written_here":
       return `${name}'s copy on ${machine.name} may hold writes no other Server has; only ployz volume mirror rm deletes it`;
     case "followed":
@@ -470,7 +470,7 @@ export const inspectCopy = (ctx: RunContext, inngestRunId: string, machine: Mach
     Effect.map((view) => view.copy),
   );
 
-export type Holder = ServiceSpec & { readonly containerId: ContainerId; readonly running?: boolean };
+export type Holder = ServiceSpec & { readonly containerId: ContainerId };
 
 /** Drain::DEFAULT: how long the cut lets requests in flight finish once the Container is out of ingress. */
 export const DRAIN_MS = 3_000;
@@ -492,13 +492,24 @@ const volumeFrame = Effect.fn("VolumeRun.volumeFrame")(function* (organizationId
 const serviceContainers = (organizationId: string, dockerVolume: string) =>
   volumeFrame(organizationId, dockerVolume).pipe(Effect.map(({ containers }) => containers.filter((container) => container.kind === "service_container")));
 
-/** The Service whose one running Replicated Container writes `dockerVolume` without sharing it: its Server refuses a cut. */
-const loneWriter = (containers: Effect.Success<ReturnType<typeof serviceContainers>>, dockerVolume: string) => {
-  const [only, ...more] = containers.filter((container) => container.runtime.state === "running");
-  if (only === undefined || more.length > 0 || only.resolved_spec.mode.mode !== "replicated") return null;
-  const mount = only.resolved_spec.volumes.find(({ source }) => source.kind === "provisioned" && source.name === dockerVolume);
-  if (mount === undefined || (only.resolved_spec.container.shared_writes ?? []).includes(mount.reference)) return null;
-  return only.resolved_spec.name;
+const otherMounts = (container: ContainerObservation, dockerVolume: string) =>
+  container.resolved_spec.volumes.filter(({ source }) => source.kind !== "tmpfs" && !(source.kind === "provisioned" && source.name === dockerVolume));
+
+const writerRefusal = (
+  containers: readonly ContainerObservation[],
+  { volumeName, dockerVolume }: Pick<ResolvedVolume, "volumeName" | "dockerVolume">,
+  to: string,
+  scope: string,
+) => {
+  const writes = containers.filter((container) => {
+    const mount = container.resolved_spec.volumes.find(({ source }) => source.kind === "provisioned" && source.name === dockerVolume);
+    return container.resolved_spec.mode.mode === "replicated" && mount !== undefined && !(container.resolved_spec.container.shared_writes ?? []).includes(mount.reference);
+  });
+  const [newest] = newestFirst(writes);
+  if (newest === undefined || writes.some((container) => container.resolved_spec.name !== newest.resolved_spec.name)) return null;
+  const writer = newest.resolved_spec.name;
+  if (otherMounts(newest, dockerVolume).length > 0) return `${writer} writes ${volumeName} and mounts other volumes too, so it can't move.`;
+  return `${writer} writes ${volumeName}. Move it with ployz service move ${writer} --to ${to} ${scope}, then ployz deploy ${scope}.`;
 };
 
 type Refused = { readonly ok: false; readonly refusal: { readonly code: "invalid"; readonly message: string } };
@@ -535,8 +546,7 @@ const holderOn = (
   if (holder.resolved_spec.mode.mode === "global") {
     return refused(`${holder.resolved_spec.name} runs on every server, and a move takes a Service with a replica count`);
   }
-  const others = holder.resolved_spec.volumes.filter(({ source }) =>
-    source.kind !== "tmpfs" && !(source.kind === "provisioned" && source.name === ctx.dockerVolume));
+  const others = otherMounts(holder, ctx.dockerVolume);
   if (others.length > 0) {
     const named = listNames(others.map((volume) => volume.reference));
     return refused(`${holder.resolved_spec.name} also mounts ${named}, which can't move with ${ctx.volumeName}`);
@@ -554,7 +564,6 @@ export const findHolder = Effect.fn("VolumeRun.findHolder")(function* (ctx: RunC
     containerId: holder.container_id,
     namespace: holder.namespace,
     redactedSpec: holder.resolved_spec,
-    running: holder.runtime.state === "running",
   };
   return { ok: true, holder: holderOf } as const;
 });

@@ -32,12 +32,6 @@
 //!   (`Action::Revoke`): a Full caller's `set_device` removes the Device and its slot under
 //!   `finish_keys`: the switch, the create lock and the gate exclusive
 //!   (`machine/local_machine/management_client.rs`, `switch.rs`).
-//! - **The executor** sends the request (`Action::Send`), and where the code splits it, takes
-//!   its later steps: Cloud's second Store call before f06d2a6351 (`Action::Resend`), a
-//!   Drain's compare and Inngest's retry of it (`Action::Run`, `Action::Crash`), then its
-//!   Engine call: the first read and services off (`Action::Engine`), the second read
-//!   (`Action::Reread`), after which the Engine drains and answers; and a Machine's
-//!   admitted turn (`Action::Run`).
 //!
 //! Each gate is restated by hand from the function it copies, with each shortcut that once
 //! skipped the digest comparison as a `Broken` flag that restores it:
@@ -48,18 +42,6 @@
 //! - The Store weighs the yes inside that write, under the Environment's lock, so the
 //!   editor's write lands before or after it and never inside (`Write`, each naming its
 //!   gate in `ployz-store`).
-//! - Cloud's `gateOperation` (`dashboard/src/modules/operations/gate.server.ts`) weighs a
-//!   Drain's yes when it is asked, and `stillCovered`
-//!   (`dashboard/src/modules/machines/server-drain.server.ts`) plans again each time
-//!   `executeDrainOnce` runs. Both refuse, through `drainRefusal`
-//!   (`server-operations.server.ts`), a Server the frame lists `unanswered` or one running a
-//!   user Global, and `stillCovered` refuses one the frame lost. It hands the Engine only
-//!   the Services in scope: `drain_machine` (`ployz/src/drain.rs`, `preflight`) lists the
-//!   Server before and after it turns services off, and `chosen_on` refuses at either read
-//!   a Server that didn't answer or that runs a user Global, chosen or not
-//!   (`Command::Drain`). The Drain moves no Volume: a stateful Service stays on the drained
-//!   Server, and `noteDrainStays` (`machines/server-drain-volumes.server.ts`) only words
-//!   why on the report, so the Drain's effect ends with the Engine's answer.
 //! - A Machine checks the caller's management access, `require_management_access`
 //!   (`ployzd/src/machine/local_machine.rs`), in `admit_installation`
 //!   (`ployzd/src/machine/local_machine/turns.rs`). `finish_mutation`, `finish_shared`,
@@ -211,8 +193,6 @@ enum Plan {
     /// Head's token counts only Deployments that ended (`history::head`), so the review
     /// version, and with it the digest, stays the asked one's.
     Started,
-    /// A user Global runs on the drained Server. Only an effect: the Drain turned services
-    /// off around a copy that may be the Global's last that works.
     Global,
 }
 
@@ -521,8 +501,6 @@ impl ApprovalBinding {
     const fn edits(&self, state: &State) -> &'static [Plan] {
         match (self.command, state.exec) {
             (Command::Store(Write::Cancel), _) if self.open_paths => &[Plan::Other, Plan::Started],
-            // After Cloud's last compare, what changes is the drained Server
-            // (`server_changes`).
             (Command::Drain, _) if state.compared() => &[],
             (command, _) => command.edits(),
         }
