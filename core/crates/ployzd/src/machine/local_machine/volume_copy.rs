@@ -22,7 +22,7 @@ use crate::{
     faults::{Identity, Point, Want},
     machine::has_cluster_identity,
     volume_copy::{
-        CUT_ROUTE, CopyBinding, CopyRequest, CutRequest, DESTROY_ROUTE, DestroyRequest,
+        CUT_ROUTE, CopyBinding, CopyRequest, CopySource, CutRequest, DESTROY_ROUTE, DestroyRequest,
         FORGET_ROUTE, ForgetRequest, INSPECT_ROUTE, PULL_ROUTE, PullRequest, SNAPSHOT_ROUTE,
         SeedCopy, SnapshotRequest, StartWindow, VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE,
         VOLUME_SIZE_SET_ROUTE, WRITER_ROUTE, WriterRequest,
@@ -207,7 +207,7 @@ impl LocalMachine {
         request: SeedCopyRequest,
     ) -> Result<VolumeCopyView, Error> {
         let into = request.seed.into.clone();
-        match self.admit_copy(request, None).await? {
+        match self.admit_copy(request, CopySource::Point).await? {
             Admitted::Seeded(view) => Ok(*view),
             Admitted::Backup(request, step) => {
                 self.restore_in_background(*request, step);
@@ -224,13 +224,10 @@ impl LocalMachine {
         }
     }
 
-    /// The admission of SeedCopy, and the plugin's seed under it. A step that copies from a
-    /// backup is kept on this Server for its restore, and reaches the plugin only from that
-    /// restore, which names the bound its slot takes.
     pub(super) async fn admit_copy(
         &self,
         request: SeedCopyRequest,
-        backup_bound: Option<u64>,
+        from: CopySource,
     ) -> Result<Admitted, Error> {
         self.admit_preview_arrival(&request.seed.into).await?;
         let switch = self.lock_switch().await?;
@@ -265,7 +262,7 @@ impl LocalMachine {
                 switch.open_preview_arrival(&request.seed.into).await?;
                 switch.approvals.take_copy(&verified).await?;
                 let step = &verified.step;
-                if step.backup.is_some() && backup_bound.is_none() {
+                if step.backup.is_some() && from == CopySource::Point {
                     super::backup_restore::keep(
                         switch.owner.data_dir(),
                         &request,
@@ -286,7 +283,7 @@ impl LocalMachine {
                             },
                             CopyWindow::Closed => StartWindow::Closed,
                         },
-                        backup_bound,
+                        from,
                     },
                 };
                 switch

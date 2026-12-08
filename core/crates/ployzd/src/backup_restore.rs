@@ -27,8 +27,7 @@ pub enum RestoreError {
 }
 
 impl RestoreError {
-    /// Whether reading the bucket again may go better.
-    pub(crate) const fn passes(&self) -> bool {
+    pub(crate) const fn retryable(&self) -> bool {
         matches!(
             self,
             Self::Bucket(_) | Self::Catalog(CatalogError::Bucket(_))
@@ -36,9 +35,6 @@ impl RestoreError {
     }
 }
 
-/// The chain the listed backup whose manifest is `target` restores from, its full backup
-/// first. Each parent manifest is opened only as the base its child names, digest and
-/// snapshot GUID both, before anything of the parent is read.
 pub(crate) async fn chain(
     backups: &VolumeBackups<'_>,
     target: ManifestDigest,
@@ -96,8 +92,6 @@ async fn sealed_manifest(
         .bytes)
 }
 
-/// The plaintext send stream of `manifest`'s backup, each chunk opened as the one the
-/// manifest lists at its place.
 pub(crate) fn stream(
     bucket: Bucket,
     keys: Arc<BackupKeys>,

@@ -27,7 +27,7 @@ use std::{fs, io, path::PathBuf, process::Stdio};
 use crate::{
     dataset_layout::DatasetLayout,
     machine_pool::MachinePool,
-    volume_copy::{CopyBinding, SeedCopy, StartWindow},
+    volume_copy::{CopyBinding, CopySource, SeedCopy, StartWindow},
     volume_send::begin::{self, READ_BOUND},
 };
 use axum::{Json, extract::State};
@@ -128,6 +128,7 @@ struct Copied {
     parent: String,
     root: String,
     snapshot: String,
+    missing_root_parent: Option<String>,
 }
 
 impl Copied {
@@ -158,6 +159,9 @@ impl Copied {
             .marks(fs)
             .land(guid, copy.map(|copy| &copy.step))
             .await?;
+        if let Some(root_parent) = &self.missing_root_parent {
+            storage.create_root(root_parent).await?;
+        }
         storage.zfs(&["rename", fs, &self.root]).await?;
         Renamed {
             root: self.root,
@@ -371,7 +375,10 @@ impl VolumeStorage {
                 "a later seed of Volume {into} reached this Machine, at lane {newest}"
             )));
         }
-        let pool = self.one_pool().await?;
+        let pool = match copy.map(|copy| copy.from) {
+            Some(CopySource::Backup { bound }) => self.first_pool(bound, &into).await?,
+            Some(CopySource::Point) | None => self.one_pool().await?,
+        };
         let datasets = self.datasets(&pool).await?;
         // A reply records a run only for a failure its decision answered. A receive ends
         // outside the mutation, so a failure the decision found still running is not shown.
@@ -409,7 +416,9 @@ impl VolumeStorage {
             // Under a Copy step, the step's own slot: the copy starts over in it, inside
             // the bound the slot was admitted with, whatever the window and the source's
             // bound now.
-            SeedProgress::Stale(_) if copy.is_some_and(|copy| copy.backup_bound.is_some()) => {
+            SeedProgress::Stale(_)
+                if copy.is_some_and(|copy| matches!(copy.from, CopySource::Backup { .. })) =>
+            {
                 self.seeded(&pool, &into).await
             }
             SeedProgress::Stale(stale) => {
@@ -447,8 +456,8 @@ impl VolumeStorage {
                 if let Some(copy) = copy {
                     copy.may_start(&into, (self.now)())?;
                 }
-                if let Some((copy, bound)) =
-                    copy.and_then(|copy| Some((copy, copy.backup_bound?)))
+                if let Some((copy, CopySource::Backup { bound })) =
+                    copy.map(|copy| (copy, copy.from))
                 {
                     self.ensure_commitment(&pool, &datasets, bound).await?;
                     self.ensure_mirror_root(&pool, &datasets).await?;
@@ -456,7 +465,12 @@ impl VolumeStorage {
                     self.create_marked_slot(
                         &DatasetLayout::of(&pool).slot_parent(&into),
                         bound,
-                        &copy.slot_marks(&format!("f-{}", copy.taken_at.as_millis() / 1000)),
+                        &[
+                            copy.slot_marks(&format!("f-{}", copy.taken_at.as_millis() / 1000))
+                                .as_slice(),
+                            &[(Mark::BackupRestore, "on".to_owned())],
+                        ]
+                        .concat(),
                     )
                     .await?;
                     return Ok(VolumeCopyView::of(
@@ -566,6 +580,9 @@ impl VolumeStorage {
                     parent,
                     root,
                     snapshot: newest.name.to_string(),
+                    missing_root_parent: Some(DatasetLayout::of(pool).root_parent()).filter(
+                        |root_parent| !datasets.iter().any(|dataset| dataset.name == *root_parent),
+                    ),
                 }));
             }
         }

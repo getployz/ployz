@@ -50,8 +50,6 @@ impl Plugin {
         })?
     }
 
-    /// Hand the plugin's `route` the stream `body`, with `request` in `header`, and wait
-    /// for its answer however long the stream takes.
     pub(crate) async fn stream<T: DeserializeOwned>(
         &self,
         route: &str,

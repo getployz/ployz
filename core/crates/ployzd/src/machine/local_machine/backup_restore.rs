@@ -17,7 +17,9 @@ use super::{Error, LocalMachine, backup::BackupError, volume_copy::Admitted};
 use crate::backup_catalog::VolumeBackups;
 use crate::backup_restore::{RestoreError, chain, stream};
 use crate::filesystem::atomic_write;
-use crate::volume_copy::{BACKUP_RECEIVE_HEADER, BACKUP_RECEIVE_ROUTE, BackupReceiveRequest};
+use crate::volume_copy::{
+    BACKUP_RECEIVE_HEADER, BACKUP_RECEIVE_ROUTE, BackupReceiveRequest, CopySource,
+};
 
 const RESTORES_DIR: &str = "backup-restores";
 const RETRY_FIRST: Duration = Duration::from_secs(5);
@@ -25,11 +27,9 @@ const RETRY_MOST: Duration = Duration::from_secs(300);
 
 static RESTORING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
-/// A restore from a backup this Server took, kept until it lands or fails for good so a
-/// restart of the daemon goes on with it.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Kept {
+struct PendingRestore {
     request: SeedCopyRequest,
     step: StepDigest,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -40,7 +40,7 @@ fn path(data_dir: &Path, into: &DockerVolumeName) -> PathBuf {
     data_dir.join(RESTORES_DIR).join(format!("{into}.json"))
 }
 
-fn read(path: &Path) -> Result<Option<Kept>, Error> {
+fn read(path: &Path) -> Result<Option<PendingRestore>, Error> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -48,7 +48,7 @@ fn read(path: &Path) -> Result<Option<Kept>, Error> {
     }
 }
 
-fn write(data_dir: &Path, kept: &Kept) -> Result<(), Error> {
+fn write(data_dir: &Path, kept: &PendingRestore) -> Result<(), Error> {
     let path = path(data_dir, &kept.request.seed.into);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(BackupError::File)?;
@@ -59,14 +59,12 @@ fn write(data_dir: &Path, kept: &Kept) -> Result<(), Error> {
     Ok(())
 }
 
-/// Keep `request` for its restore, unless the same step already failed here, whose failure
-/// is the answer.
 pub(super) fn keep(
     data_dir: &Path,
     request: &SeedCopyRequest,
     step: StepDigest,
 ) -> Result<(), Error> {
-    if let Some(Kept {
+    if let Some(PendingRestore {
         step: kept,
         failed: Some(failure),
         ..
@@ -77,7 +75,7 @@ pub(super) fn keep(
     }
     write(
         data_dir,
-        &Kept {
+        &PendingRestore {
             request: request.clone(),
             step,
             failed: None,
@@ -91,14 +89,13 @@ enum Ended {
 }
 
 impl LocalMachine {
-    /// Every restore from a backup kept here and not failed goes on, as after a reboot.
     pub(super) fn resume_backup_restores(&self) {
         let Ok(entries) = std::fs::read_dir(self.owner.data_dir().join(RESTORES_DIR)) else {
             return;
         };
         for entry in entries.flatten() {
             match read(&entry.path()) {
-                Ok(Some(Kept {
+                Ok(Some(PendingRestore {
                     request,
                     step,
                     failed: None,
@@ -111,7 +108,6 @@ impl LocalMachine {
         }
     }
 
-    /// Run the restore `request` names, unless one of the same Volume already runs here.
     pub(super) fn restore_in_background(&self, request: SeedCopyRequest, step: StepDigest) {
         let into = request.seed.into.to_string();
         if !RESTORING
@@ -147,7 +143,7 @@ impl LocalMachine {
                     match read(&kept) {
                         Ok(Some(held)) => write(
                             data_dir,
-                            &Kept {
+                            &PendingRestore {
                                 failed: Some(failure),
                                 ..held
                             },
@@ -166,8 +162,6 @@ impl LocalMachine {
         });
     }
 
-    /// One try of the restore: the chain read from the bucket, the slot made, each backup
-    /// of the chain received into it oldest first, and the copy landed.
     async fn restore(&self, request: &SeedCopyRequest, digest: StepDigest) -> Result<(), Retry> {
         let step = &ployz_core::authority::copy::open_listed(&request.step)
             .map_err(|refusal| Retry::Never(refusal.to_string()))?;
@@ -216,7 +210,7 @@ impl LocalMachine {
             let body = reqwest::Body::wrap_stream(
                 stream(opened.bucket.clone(), Arc::clone(&keys), volume, manifest).inspect_err(
                     move |error| {
-                        let retry = match error.passes() {
+                        let retry = match error.retryable() {
                             true => Retry::Again(error.to_string()),
                             false => Retry::Never(error.to_string()),
                         };
@@ -252,7 +246,10 @@ impl LocalMachine {
         request: &SeedCopyRequest,
         bound: u64,
     ) -> Result<VolumeCopyView, Retry> {
-        match self.admit_copy(request.clone(), Some(bound)).await {
+        match self
+            .admit_copy(request.clone(), CopySource::Backup { bound })
+            .await
+        {
             Ok(Admitted::Seeded(view)) => Ok(*view),
             Ok(Admitted::Backup(..)) => {
                 Err(Retry::Never("the restore admitted no seed".to_owned()))
@@ -273,7 +270,7 @@ enum Retry {
 
 impl From<RestoreError> for Retry {
     fn from(error: RestoreError) -> Self {
-        match error.passes() {
+        match error.retryable() {
             true => Self::Again(error.to_string()),
             false => Self::Never(error.to_string()),
         }

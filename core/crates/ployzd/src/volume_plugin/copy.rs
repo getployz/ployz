@@ -475,6 +475,20 @@ impl VolumeStorage {
                 )
                 .await);
         }
+        if self
+            .marks(&parent)
+            .local(Mark::BackupRestore)
+            .await?
+            .is_some()
+        {
+            return Err(self
+                .refuse_found(
+                    &scope,
+                    CopyRefusal::NoTransition,
+                    format!("Volume {name} is still being restored from a backup"),
+                )
+                .await);
+        }
         self.require_at(&scope, &fs_name, request).await?;
         if self.receives.status(name).busy() {
             return Err(self

@@ -62,7 +62,6 @@ pub struct CopyStep {
 pub struct BackupSource {
     #[ts(type = "string")]
     pub manifest: ManifestDigest,
-    /// The bucket record the backup is read with.
     #[ts(type = "string")]
     pub record: RecordDigest,
 }

@@ -22,7 +22,6 @@ struct Written {
     sealed: Vec<u8>,
 }
 
-/// Backup `upload` of `chunks`, sealed and stored, built on `base` when it is a diff.
 async fn write(
     bucket: &Bucket,
     keys: &BackupKeys,

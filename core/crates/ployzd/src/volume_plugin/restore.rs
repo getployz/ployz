@@ -1,7 +1,3 @@
-//! A backup chain received into the slot a Copy step made for it. The daemon reads each
-//! backup from the bucket and streams it here, oldest first; the seed of the step lands
-//! the slot once its newest snapshot is the backup the step names.
-
 use std::{io, process::Stdio};
 
 use axum::{Json, body::Body, extract::State, http::HeaderMap};
@@ -13,6 +9,7 @@ use tokio_util::io::StreamReader;
 use super::{
     VolumeName, VolumeStorage,
     marks::Mark,
+    storage::Holds,
     transfer::{Busy, Stop, exited},
 };
 use crate::{
@@ -58,7 +55,9 @@ impl VolumeStorage {
         };
         let (parent, bound) = (slot.name.clone(), slot.refquota);
         let marks = self.marks(&parent);
-        if marks.get(Mark::CopyStep).await? != Some(request.step.to_string()) {
+        if marks.get(Mark::CopyStep).await? != Some(request.step.to_string())
+            || marks.local(Mark::BackupRestore).await?.is_none()
+        {
             return Err(refused(format!(
                 "Volume {into} holds another copy, so this restore can't land on it"
             )));
@@ -70,12 +69,12 @@ impl VolumeStorage {
         let present = Self::slot_fs(&datasets, &pool, &into).is_some();
         match request.base {
             None if present => {
-                if self.written_here(&fs).await? {
-                    return Err(refused(format!(
-                        "Volume {into} is held in slot {parent}; promote or restore it before seeding it"
-                    )));
+                if self.marks(&fs).is_set(Mark::ResumeToken).await? {
+                    self.zfs(&["receive", "-A", &fs]).await?;
                 }
-                self.discard_copy(&parent, &fs, &into, None).await?;
+                if Self::slot_fs(&self.datasets(&pool).await?, &pool, &into).is_some() {
+                    self.destroy(&fs, Holds::Restoring).await?;
+                }
             }
             None => {}
             Some(base) => {
@@ -115,8 +114,6 @@ impl VolumeStorage {
             .map_err(|failure| SwitchError::Precondition.rpc_error(failure))
     }
 
-    /// The backup stream `body` received into `target`, refused before ZFS reads it unless
-    /// its BEGIN record builds `guid` on `base`.
     async fn receive_stream(
         &self,
         body: Body,

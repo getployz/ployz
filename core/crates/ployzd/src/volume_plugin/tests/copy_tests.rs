@@ -790,6 +790,59 @@ async fn the_writer_route_aborts_a_partial_receive_before_promoting_the_slot() {
 }
 
 #[tokio::test]
+async fn the_writer_route_refuses_a_slot_a_backup_restore_has_not_landed() {
+    let test = test_dir();
+    let (socket, server) = slot(&test, &[("f-1", 13)]);
+    set_property(&test, SLOT, "ployz:backup-restore", "on");
+
+    let reply = post(
+        &socket,
+        "/Volume.Copy.Writer",
+        json!({"name": "data", "at": "13", "epoch": 2}),
+    )
+    .await;
+    assert_eq!(reason(&reply), "no_transition", "{reply}");
+    assert!(effects(&commands(&test)).is_empty());
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_backup_restore_starting_over_clears_what_it_received_into_its_slot() {
+    let test = test_dir();
+    let (socket, server) = slot(&test, &[("f-1", 13)]);
+    let step = ployz_core::authority::StepDigest::of("restore").to_string();
+    set_property(&test, SLOT, "ployz:copy-step", &step);
+    set_property(&test, SLOT, "ployz:backup-restore", "on");
+    set_property(&test, SLOT, "ployz:pull", "f-2");
+    set_property(&test, SLOT_FS, "receive_resume_token", "token-1");
+    let link = json!({"into": "data", "step": step, "guid": "14", "base": null, "snapshot": "f-2"});
+    let body = b"not a send stream";
+    let mut stream = tokio::net::UnixStream::connect(&socket).await.unwrap();
+    stream
+        .write_all(
+            format!(
+                "POST /Ployz.Backup.Receive HTTP/1.1\r\nHost: localhost\r\nx-ployz-backup-receive: {link}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    stream.write_all(body).await.unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    assert!(response.contains("refused"), "{response}");
+    assert_eq!(
+        effects(&commands(&test)),
+        [
+            "zfs receive -A tank/ployz-mirror/data/fs",
+            "zfs destroy -r tank/ployz-mirror/data/fs",
+        ]
+    );
+    server.abort();
+}
+
+#[tokio::test]
 async fn the_writer_route_restores_a_cut_root_without_hiding_it_from_docker() {
     let test = test_dir();
     let (socket, server) = slot(&test, &[("f-1", 13)]);
