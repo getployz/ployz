@@ -601,24 +601,40 @@ async fn the_writer_route_promotes_a_pulled_slot() {
 
 #[tokio::test]
 async fn only_a_root_this_ployz_promoted_from_a_copy_is_arrived() {
-    let test = test_dir();
-    let (socket, server) = slot(&test, &[("f-1", 13)]);
-    let promoted = post(
-        &socket,
-        "/Volume.Copy.Writer",
-        json!({"name": "data", "at": "13", "epoch": 2}),
-    )
-    .await;
-    assert_eq!(
-        promoted.pointer("/Ok/kind"),
-        Some(&json!("root")),
-        "{promoted}"
-    );
-    assert_eq!(
-        post(&socket, "/Ployz.Volume.Arrived", json!({"name": "data"})).await,
-        json!({"Ok": true})
-    );
-    server.abort();
+    for (snapshots, pulled, at, arrived) in [
+        (&[("f-1", 13)][..], None, "13", true),
+        (&[("dep-100", 14), ("f-1", 13)][..], None, "14", false),
+        (&[("dep-100", 14), ("f-1", 13)][..], Some("14"), "14", true),
+        (
+            &[("f-2", 15), ("dep-100", 14), ("f-1", 13)][..],
+            None,
+            "15",
+            true,
+        ),
+    ] {
+        let test = test_dir();
+        let (socket, server) = slot(&test, snapshots);
+        if let Some(pulled) = pulled {
+            set_property(&test, SLOT_FS, "ployz:pulled", pulled);
+        }
+        let promoted = post(
+            &socket,
+            "/Volume.Copy.Writer",
+            json!({"name": "data", "at": at, "epoch": 2}),
+        )
+        .await;
+        assert_eq!(
+            promoted.pointer("/Ok/kind"),
+            Some(&json!("root")),
+            "{promoted}"
+        );
+        assert_eq!(
+            post(&socket, "/Ployz.Volume.Arrived", json!({"name": "data"})).await,
+            json!({"Ok": arrived}),
+            "{snapshots:?} pulled {pulled:?}"
+        );
+        server.abort();
+    }
 
     let test = test_dir();
     set_property(&test, ROOT, "ployz:generation", "3");

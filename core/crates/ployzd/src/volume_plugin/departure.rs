@@ -237,6 +237,16 @@ impl VolumeStorage {
         Ok(self.marks(fs).pulled_local().await? != Some(newest))
     }
 
+    /// Whether the slot's newest point is the one this Machine's departure froze its own
+    /// root at, so the data ends where this Machine last wrote it.
+    pub(super) async fn departed_here(&self, fs: &str) -> super::Result<bool> {
+        let Some((name, guid, _)) = self.snapshot_listed(fs).await?.into_iter().next() else {
+            return Ok(false);
+        };
+        Ok(name.starts_with(DEPARTURE_SNAPSHOT_PREFIX)
+            && self.marks(fs).pulled_local().await? != Some(guid.get().to_string()))
+    }
+
     /// Whether a departure snapshot or a seed, promote, cut or epoch mark says the slot
     /// holds a point this Machine may alone hold.
     async fn marked_written_here(&self, fs: &str) -> super::Result<bool> {

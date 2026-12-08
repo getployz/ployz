@@ -520,8 +520,9 @@ impl VolumeStorage {
                     .await);
             }
         }
+        let departed_here = self.departed_here(&fs_name).await?;
         marks
-            .promote_slot(request.epoch, request.image.as_ref())
+            .promote_slot(request.epoch, request.image.as_ref(), departed_here)
             .await?;
         // A Machine that only ever mirrored has no managed parent for the root yet.
         let parent = DatasetLayout::of(&scope.pool).root_parent();

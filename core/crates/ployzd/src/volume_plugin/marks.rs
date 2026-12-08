@@ -430,20 +430,24 @@ impl Marks<'_> {
     /// The slot's `fs` takes a writer's marks before the rename that makes it the root:
     /// `ployz:pulled` goes, `ployz:seed` goes whenever the slot carries it, `ployz:image`
     /// becomes `image` ([`Self::record_image`]), `ployz:epoch` becomes `epoch`, and
-    /// `ployz:promote` is set unless the slot was cut, and `ployz:arrived` is set. The reads sit between the writes,
+    /// `ployz:promote` is set unless the slot was cut, and `ployz:arrived` is set unless the
+    /// data is where this Machine's own departure left it. The reads sit between the writes,
     /// as the plugin ran them before this type, and each follows the write before it.
     pub(super) async fn promote_slot(
         &self,
         epoch: impl fmt::Display,
         image: Option<&PlacedImage>,
+        departed_here: bool,
     ) -> Result<()> {
         let generation = self.next_generation().await?;
         self.apply(&[
             Write::Inherit(Mark::Pulled),
             Write::Set(Mark::Generation, generation.to_string()),
-            Write::on(Mark::Arrived),
         ])
         .await?;
+        if !departed_here {
+            self.apply(&[Write::on(Mark::Arrived)]).await?;
+        }
         if self.is_set(Mark::Seed).await? {
             self.apply(&[Write::Inherit(Mark::Seed)]).await?;
         }
