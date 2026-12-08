@@ -88,7 +88,6 @@ pub(super) fn status_of<'a>(
     (status, reports)
 }
 
-/// Each Service with containers in `seen`, by the runtime name they carry, and its status.
 #[must_use]
 pub fn service_statuses(seen: &ContainersAnswer) -> Vec<(&ServiceName, ServiceStatus)> {
     let watch = watch_of(seen);
