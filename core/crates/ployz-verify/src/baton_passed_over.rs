@@ -1279,10 +1279,16 @@ mod tests {
             bounds: Bounds::BREAKS,
         };
         assert!(reaches(model, |state| state.reboots == 1
-            && state
-                .hosts
-                .iter()
-                .any(|host| host.marks.len() >= 2 && !host.asked)));
+            && SERVERS.into_iter().any(|server| {
+                let host = state.host(server);
+                !host.asked
+                    && host
+                        .marks
+                        .iter()
+                        .filter(|mark| state.line_lists(mark.line, server))
+                        .count()
+                        >= 2
+            })));
         let checker = check(model);
         println!("{} states", checker.unique_state_count());
         for property in PROPERTIES {
