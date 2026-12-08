@@ -15,7 +15,10 @@ pub struct SetBackupBucketRequest {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "from", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KeyCopy {
-    Wrapped { backup: SealingKeyBackup },
+    Wrapped {
+        backup: SealingKeyBackup,
+        generation: Option<u64>,
+    },
     InBucket,
 }
 

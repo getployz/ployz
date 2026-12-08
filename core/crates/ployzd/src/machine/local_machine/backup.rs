@@ -221,28 +221,14 @@ fn invalid_data(error: serde_json::Error) -> BackupError {
     BackupError::File(io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-fn now_millis() -> u64 {
-    SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |since| {
-            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-        })
-}
-
 async fn keep_key_copy_in(
     bucket: &Bucket,
     public_key: SealingPublicKey,
     copy: &KeyCopy,
 ) -> Result<(), BackupError> {
     match copy {
-        KeyCopy::Wrapped { backup } => {
-            let copy = BucketKeyCopy {
-                public_key,
-                backup: backup.clone(),
-                generation: now_millis(),
-            };
-            let bytes = serde_json::to_vec(&copy).map_err(invalid_data)?;
-            Ok(bucket.put(&key_copy_key(), bytes).await?)
+        KeyCopy::Wrapped { backup, generation } => {
+            replace_key_copy(bucket, public_key, backup.clone(), *generation).await
         }
         KeyCopy::InBucket => match read_key_copy(bucket).await? {
             Some(copy) if copy.public_key == public_key => Ok(()),
@@ -251,24 +237,37 @@ async fn keep_key_copy_in(
     }
 }
 
-async fn replace_key_copy(bucket: &Bucket, copy: BucketKeyCopy) -> Result<(), BackupError> {
-    let bytes = serde_json::to_vec(&copy).map_err(invalid_data)?;
-    let Some(held) = bucket.read(&key_copy_key()).await? else {
-        return match bucket.create(&key_copy_key(), bytes).await {
-            Ok(_) => Ok(()),
-            Err(BucketError::Conflict(_)) => Err(BackupError::KeyCopyNewer),
-            Err(error) => Err(error.into()),
-        };
-    };
-    let current: Option<BucketKeyCopy> = serde_json::from_slice(&held.bytes).ok();
-    match current {
-        Some(current) if current.backup == copy.backup => return Ok(()),
-        Some(current) if current.generation >= copy.generation => {
+async fn replace_key_copy(
+    bucket: &Bucket,
+    public_key: SealingPublicKey,
+    backup: ployz_core::SealingKeyBackup,
+    generation: Option<u64>,
+) -> Result<(), BackupError> {
+    let held = bucket.read(&key_copy_key()).await?;
+    let current = held
+        .as_ref()
+        .and_then(|held| serde_json::from_slice::<BucketKeyCopy>(&held.bytes).ok())
+        .filter(|current| current.public_key == public_key);
+    if let Some(current) = &current {
+        if current.backup == backup {
+            return Ok(());
+        }
+        if generation.is_some_and(|generation| generation <= current.generation) {
             return Err(BackupError::KeyCopyNewer);
         }
-        _ => {}
     }
-    match bucket.replace(&key_copy_key(), bytes, &held.etag).await {
+    let copy = BucketKeyCopy {
+        public_key,
+        backup,
+        generation: generation
+            .unwrap_or_else(|| current.map_or(1, |current| current.generation.saturating_add(1))),
+    };
+    let bytes = serde_json::to_vec(&copy).map_err(invalid_data)?;
+    let written = match held {
+        Some(held) => bucket.replace(&key_copy_key(), bytes, &held.etag).await,
+        None => bucket.create(&key_copy_key(), bytes).await,
+    };
+    match written {
         Ok(_) => Ok(()),
         Err(BucketError::Conflict(_)) => Err(BackupError::KeyCopyNewer),
         Err(error) => Err(error.into()),
@@ -391,15 +390,7 @@ impl LocalMachine {
             Err(Error::Backup(BackupError::NoBucket)) => return Ok(KeyCopyKept::NoBucket),
             Err(error) => return Err(error),
         };
-        replace_key_copy(
-            &opened.bucket,
-            BucketKeyCopy {
-                public_key: key.public_key(),
-                backup,
-                generation,
-            },
-        )
-        .await?;
+        replace_key_copy(&opened.bucket, key.public_key(), backup, Some(generation)).await?;
         tracing::info!("rewrote the bucket's copy of the Sealing Key");
         Ok(KeyCopyKept::Written)
     }

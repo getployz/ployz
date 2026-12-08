@@ -296,7 +296,7 @@ fn rotate_for(
             .call::<op::KeepKeyCopy>(
                 KeepKeyCopyRequest {
                     backup: wrapped.backup.clone(),
-                    generation: u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0),
+                    generation: rotated.generation,
                 },
                 Call::keyed().waiting(Wait::standard()),
             )
@@ -490,11 +490,13 @@ pub(super) struct RecoveryRow {
     pub(super) public_key: SealingPublicKey,
     pub(super) backup: Option<SealingKeyBackup>,
     digest: Option<String>,
+    pub(super) generation: u64,
 }
 
 #[derive(Deserialize)]
 struct Rotated {
     digest: String,
+    generation: u64,
 }
 
 pub(super) async fn recovery_row(
@@ -623,7 +625,7 @@ mod tests {
     }
 
     fn recovery_row(public_key: SealingPublicKey, backup: Option<SealingKeyBackup>) -> Value {
-        json!({ "publicKey": public_key, "backup": backup, "digest": "current-digest" })
+        json!({ "publicKey": public_key, "backup": backup, "digest": "current-digest", "generation": 1 })
     }
 
     fn digest_of(rotate_body: &Value) -> String {
@@ -816,7 +818,9 @@ mod tests {
     fn rotate_prints_one_code_once_cloud_confirms_the_digest() {
         let cloud = cloud(|route, body| match route {
             "POST /api/cli/sealing/recovery" => (200, recovery_row(key(1), None)),
-            "POST /api/cli/sealing/rotate" => (200, json!({ "digest": digest_of(body) })),
+            "POST /api/cli/sealing/rotate" => {
+                (200, json!({ "digest": digest_of(body), "generation": 2 }))
+            }
             other => panic!("unexpected {other}"),
         });
         let dir = config_dir(Some(&cloud.url), "");
@@ -915,7 +919,9 @@ mod tests {
     fn rotate_prints_no_code_when_cloud_stored_another_backup() {
         let cloud = cloud(|route, _| match route {
             "POST /api/cli/sealing/recovery" => (200, recovery_row(key(1), None)),
-            "POST /api/cli/sealing/rotate" => (200, json!({ "digest": "someone else's" })),
+            "POST /api/cli/sealing/rotate" => {
+                (200, json!({ "digest": "someone else's", "generation": 2 }))
+            }
             other => panic!("unexpected {other}"),
         });
         let dir = config_dir(Some(&cloud.url), "");
@@ -1319,7 +1325,9 @@ mod tests {
         if std::env::var_os(CHILD).is_some() {
             let cloud = cloud(|route, body| match route {
                 "POST /api/cli/sealing/recovery" => (200, recovery_row(key(1), None)),
-                "POST /api/cli/sealing/rotate" => (200, json!({ "digest": digest_of(body) })),
+                "POST /api/cli/sealing/rotate" => {
+                    (200, json!({ "digest": digest_of(body), "generation": 2 }))
+                }
                 other => panic!("unexpected {other}"),
             });
             let dir = config_dir(Some(&cloud.url), "");

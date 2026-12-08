@@ -1,0 +1,1 @@
+ALTER TABLE "organization_sealing_key" ADD COLUMN "recovery_generation" integer DEFAULT 0 NOT NULL;

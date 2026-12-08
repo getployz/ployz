@@ -96,8 +96,8 @@ fn add_from(
             Some(credential) => cloud_copy(credential, cluster).await?,
             None => None,
         };
-        let (backup, made) = match from_cloud {
-            Some(backup) => (backup, None),
+        let (backup, generation, made) = match from_cloud {
+            Some((backup, generation)) => (backup, Some(generation), None),
             None => {
                 if !shows_code(
                     matches.get_flag("show-recovery-code"),
@@ -115,7 +115,7 @@ fn add_from(
                         "The Server wrapped a Sealing Key other than its Cluster's; no bucket was added.",
                     ));
                 }
-                (wrapped.backup, Some(code))
+                (wrapped.backup, None, Some(code))
             }
         };
         let sealed = serde_json::to_vec(&access.credentials).map_err(Error::command)?;
@@ -134,7 +134,7 @@ fn add_from(
             issued_at: Timestamp::now(),
             signer: SignerKey::Device(signer.public().into()),
         };
-        let set = set_bucket(&mut client, &signer, &record, KeyCopy::Wrapped { backup }).await?;
+        let set = set_bucket(&mut client, &signer, &record, KeyCopy::Wrapped { backup, generation }).await?;
         Ok::<_, Error>((set, made))
     })?;
     let url = url(matches);
@@ -286,7 +286,7 @@ async fn cluster_key(client: &mut Client) -> Result<SealingPublicKey, Error> {
 async fn cloud_copy(
     credential: &Credential,
     cluster: SealingPublicKey,
-) -> Result<Option<SealingKeyBackup>, Error> {
+) -> Result<Option<(SealingKeyBackup, u64)>, Error> {
     let organization = crate::cloud::account::acting_in(credential).await?;
     let Some(row) = recovery::recovery_row(credential, &organization.id).await? else {
         return Ok(None);
@@ -296,7 +296,7 @@ async fn cloud_copy(
             "Cloud backs up a Sealing Key other than this Server's; no bucket was added.",
         ));
     }
-    Ok(row.backup)
+    Ok(row.backup.map(|backup| (backup, row.generation)))
 }
 
 fn device_signer(root: &ArgMatches) -> Result<Signer, Error> {

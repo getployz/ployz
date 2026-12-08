@@ -196,9 +196,16 @@ async fn a_bucket_takes_only_a_copy_of_its_own_sealing_key() {
     let other = SealingKey::generate();
     let backup =
         super::super::sealing_recovery::back_up(&other, &ployz_core::RecoveryCode::generate());
-    keep_key_copy_in(&bucket, other.public_key(), &KeyCopy::Wrapped { backup })
-        .await
-        .unwrap();
+    keep_key_copy_in(
+        &bucket,
+        other.public_key(),
+        &KeyCopy::Wrapped {
+            backup,
+            generation: Some(1),
+        },
+    )
+    .await
+    .unwrap();
     assert!(matches!(
         keep_key_copy_in(&bucket, key.public_key(), &KeyCopy::InBucket).await,
         Err(BackupError::NoKeyCopyInBucket)
@@ -213,28 +220,37 @@ async fn a_bucket_takes_only_a_copy_of_its_own_sealing_key() {
 }
 
 #[tokio::test]
-async fn a_rotation_that_finishes_late_leaves_the_newer_copy_in_the_bucket() {
+async fn a_rotation_whose_reply_arrives_late_leaves_the_newer_copy_in_the_bucket() {
     let bucket = Bucket::in_memory();
     let key = SealingKey::generate();
-    let copy = |generation| BucketKeyCopy {
-        public_key: key.public_key(),
-        backup: super::super::sealing_recovery::back_up(
-            &key,
-            &ployz_core::RecoveryCode::generate(),
-        ),
-        generation,
-    };
-    let newer = copy(20);
-    replace_key_copy(&bucket, newer.clone()).await.unwrap();
+    let wrapped =
+        || super::super::sealing_recovery::back_up(&key, &ployz_core::RecoveryCode::generate());
+    let (first, second) = (wrapped(), wrapped());
+    replace_key_copy(&bucket, key.public_key(), second.clone(), Some(2))
+        .await
+        .unwrap();
     assert!(matches!(
-        replace_key_copy(&bucket, copy(10)).await,
+        replace_key_copy(&bucket, key.public_key(), first, Some(1)).await,
         Err(BackupError::KeyCopyNewer)
     ));
-    replace_key_copy(&bucket, newer.clone()).await.unwrap();
-    assert_eq!(read_key_copy(&bucket).await.unwrap(), Some(newer));
-    let newest = copy(30);
-    replace_key_copy(&bucket, newest.clone()).await.unwrap();
-    assert_eq!(read_key_copy(&bucket).await.unwrap(), Some(newest));
+    replace_key_copy(&bucket, key.public_key(), second.clone(), Some(2))
+        .await
+        .unwrap();
+    let kept = read_key_copy(&bucket).await.unwrap().unwrap();
+    assert_eq!((kept.backup, kept.generation), (second, 2));
+    let made_here = wrapped();
+    keep_key_copy_in(
+        &bucket,
+        key.public_key(),
+        &KeyCopy::Wrapped {
+            backup: made_here.clone(),
+            generation: None,
+        },
+    )
+    .await
+    .unwrap();
+    let kept = read_key_copy(&bucket).await.unwrap().unwrap();
+    assert_eq!((kept.backup, kept.generation), (made_here, 3));
 }
 
 #[tokio::test]
