@@ -1579,7 +1579,7 @@ impl Display for DeployWarning {
                 }
             }
             Self::OldCopy { service, on, old_writer: Some(OldWriter { on: writer, retired: true, .. }), .. } => write!(f, "{service}'s failover to {on} never started, and its copy on {writer} was retired. Retire the failover on {on}, then start {service} on {writer} with ployz volume start-anyway."),
-            Self::OldCopy { service, on, old_writer: Some(OldWriter { on: writer, running: true, .. }), .. } => write!(f, "{service} still runs on {writer}, and its failover to {on} never started. Retire the failover on {on} to keep {service} on {writer}; nothing is lost."),
+            Self::OldCopy { service, on, old_writer: Some(OldWriter { on: writer, running: true, .. }), .. } => write!(f, "{service} still runs on {writer}, and its failover to {on} never started. Retire the failover on {on} to keep {service} on {writer}."),
             Self::OldCopy { service, on, old_writer: Some(OldWriter { on: writer, .. }), .. } => write!(f, "{service}'s failover to {on} never started, and {service} isn't running on {writer}. Retire the failover on {on}, then deploy to start {service} on {writer} again."),
             Self::OldCopy { service, on, unanswered: true, .. } => write!(f, "An old {service} may still be running on {on}. Retire it there once {on} answers."),
             Self::OldCopy { service, on, held_back: true, .. } => write!(f, "An old {service} on {on} is kept stopped. Retire it there so it never starts again."),

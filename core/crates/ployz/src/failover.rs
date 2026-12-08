@@ -888,6 +888,38 @@ pub(crate) async fn old_copies_on(
     old_copies_in(&seen, namespace)
 }
 
+pub(crate) fn failover_holds(
+    warnings: &[DeployWarning],
+) -> BTreeMap<ServiceName, crate::deploy::FailoverHold> {
+    warnings
+        .iter()
+        .filter_map(|warning| {
+            let DeployWarning::OldCopy {
+                service,
+                on,
+                old_writer:
+                    Some(OldWriter {
+                        on: writer,
+                        running: true,
+                        retired: false,
+                        ..
+                    }),
+                ..
+            } = warning
+            else {
+                return None;
+            };
+            Some((
+                service.clone(),
+                crate::deploy::FailoverHold {
+                    writer: writer.clone(),
+                    on: on.clone(),
+                },
+            ))
+        })
+        .collect()
+}
+
 pub(crate) fn old_copies_in(
     seen: &BTreeMap<MachineId, (String, Option<BatonStatus>)>,
     namespace: &Namespace,

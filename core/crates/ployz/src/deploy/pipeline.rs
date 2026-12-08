@@ -543,7 +543,8 @@ async fn plan_gathered(
 ) -> Result<(DeployPlan, CensusTail), DeployError> {
     let old = crate::failover::old_copies(client, &machines, intent);
     let old = Box::pin(old).await;
-    let (mut plan, tail) = Box::pin(planned(client, machines, intent)).await?;
+    let holds = crate::failover::failover_holds(&old);
+    let (mut plan, tail) = Box::pin(planned(client, machines, intent, &holds)).await?;
     plan.prepend_warnings(old);
     Ok((plan.with_chosen_ssh(client.ssh_named()), tail))
 }
@@ -552,6 +553,7 @@ async fn planned(
     client: &mut Client,
     machines: Vec<MachineObservation>,
     intent: &DeployIntent,
+    holds: &BTreeMap<ployz_core::ServiceName, super::FailoverHold>,
 ) -> Result<(DeployPlan, CensusTail), DeployError> {
     let widened = |widen: &planning::Widen| {
         tracing::debug!(namespace = %intent.namespace, reason = %widen, "planning from every Server's listing");
@@ -568,7 +570,14 @@ async fn planned(
             let census = CensusLane::start(client, &machines, &intent.namespace);
             let rows = Box::pin(read_rows(client)).await;
             let pruning_through = intent.prune_refusal(true).is_none().then_some(entry);
-            let scoped = plan_scoped(client, &machines, intent, census, pruning_through, &rows);
+            let scoped = plan_scoped(
+                client,
+                &machines,
+                (intent, holds),
+                census,
+                pruning_through,
+                &rows,
+            );
             match Box::pin(scoped).await {
                 Ok(plan) => {
                     tracing::debug!(namespace = %intent.namespace, "planned from the Servers the Deploy touches");
@@ -585,7 +594,7 @@ async fn planned(
         Some(Rows::Read(view)) => crate::image::ImageHints::of(view),
         Some(Rows::Unsupported | Rows::Unread(_)) | None => crate::image::ImageHints::Unread,
     };
-    let snapshot = Box::pin(gather_deploy_snapshot(
+    let mut snapshot = Box::pin(gather_deploy_snapshot(
         client,
         machines,
         intent,
@@ -593,6 +602,7 @@ async fn planned(
         pruning_through,
     ))
     .await?;
+    snapshot.failover_holds.clone_from(holds);
     let mut plan = Box::pin(preview_gathered(&snapshot, intent)).await?;
     plan.hint_images(hints);
     Ok((plan, CensusTail::default()))
@@ -601,7 +611,10 @@ async fn planned(
 async fn plan_scoped(
     client: &mut Client,
     machines: &[MachineObservation],
-    intent: &DeployIntent,
+    (intent, holds): (
+        &DeployIntent,
+        &BTreeMap<ployz_core::ServiceName, super::FailoverHold>,
+    ),
     census: CensusLane,
     pruning_through: Option<MachineId>,
     rows: &Rows,
@@ -613,6 +626,7 @@ async fn plan_scoped(
     };
     let scope = planning::scope(intent, view, machines)?;
     let mut snapshot = read_scope(client, machines, &scope, intent).await?;
+    snapshot.failover_holds.clone_from(holds);
     let read = |machines| {
         let client = client.clone();
         async move { client.deploy_snapshot(machines).await }

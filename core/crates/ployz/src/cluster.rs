@@ -1450,6 +1450,7 @@ pub(crate) fn snapshot_from_partial(
         census: None,
         prune_unread: BTreeMap::new(),
         down_with_full_disk: BTreeSet::new(),
+        failover_holds: BTreeMap::new(),
     })
 }
 

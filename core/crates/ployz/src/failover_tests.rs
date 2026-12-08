@@ -540,3 +540,43 @@ fn a_mirror_on_a_server_an_earlier_start_went_past_waits_until_that_server_close
         );
     }
 }
+
+#[test]
+fn a_deploy_holds_a_failover_back_only_while_the_server_it_went_past_runs_its_service() {
+    let old_copy = |old_writer: Option<OldWriter>, unanswered| DeployWarning::OldCopy {
+        service: ServiceName::parse("db").unwrap(),
+        on: "c".to_owned(),
+        machine_id: machine('c'),
+        birth: birth(),
+        number: 2,
+        branch: None,
+        unanswered,
+        held_back: false,
+        old_writer,
+    };
+    let writer = |running, retired| {
+        Some(OldWriter {
+            on: "a".to_owned(),
+            machine_id: machine('a'),
+            running,
+            retired,
+        })
+    };
+    for (case, warning, held) in [
+        ("runs", old_copy(writer(true, false), false), true),
+        ("stopped", old_copy(writer(false, false), false), false),
+        ("retired", old_copy(writer(false, true), false), false),
+        ("silent", old_copy(None, true), false),
+    ] {
+        let holds = failover_holds(&[warning]);
+        assert_eq!(
+            holds.get(&ServiceName::parse("db").unwrap()),
+            held.then(|| crate::deploy::FailoverHold {
+                writer: "a".to_owned(),
+                on: "c".to_owned(),
+            })
+            .as_ref(),
+            "{case}"
+        );
+    }
+}

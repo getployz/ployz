@@ -215,12 +215,15 @@ it answers.
 ### When the failover never started
 
 If the failover's copy on web-3 never started and web-1 came back, web-1 holds the newest data and
-nothing was lost. A deploy says so. While `db` runs on web-1, it says `db still runs on web-1, and
-its failover to web-3 never started.` Keep it there by retiring the failover:
+nothing was lost. While `db` runs on web-1, a deploy doesn't start the failover: it leaves `db` on
+web-1, deploys your other services and says `db still runs on web-1, and its failover to web-3
+never started, so this deploy leaves db on web-1.` Keep it there by retiring the failover:
 
 ```sh
 ployz volume retire data-2 --on web-3
 ```
+
+To run `db` on web-3 after that, [move it](move-a-volume.md) there.
 
 If `db` isn't running on web-1, the deploy says that instead. Retire the failover the same way,
 then deploy to start `db` on web-1 again.

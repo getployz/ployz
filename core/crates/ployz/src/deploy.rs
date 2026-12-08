@@ -546,6 +546,13 @@ pub struct DeploySnapshot {
     /// cover, or the entry when those rows are unread. A prune skips on any.
     pub prune_unread: BTreeMap<MachineId, RpcError>,
     pub down_with_full_disk: BTreeSet<MachineId>,
+    pub failover_holds: BTreeMap<ServiceName, FailoverHold>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FailoverHold {
+    pub writer: String,
+    pub on: String,
 }
 
 /// A read of a Namespace on every Server that invites a call, made alongside a plan that
@@ -1277,6 +1284,15 @@ pub enum PlanError {
         machine: MachineName,
         unread: Unread,
     },
+    #[error(
+        "{service} still runs on {writer}, and its failover to {on} never started, so this deploy leaves {service} on {writer}. Keep it there by retiring the failover with ployz volume retire {volume} --on {on}; nothing is lost."
+    )]
+    FailoverNeverStarted {
+        service: ServiceName,
+        writer: String,
+        on: String,
+        volume: String,
+    },
     /// A Docker Volume this Deploy would create, which a Machine that did not answer
     /// its listing may already hold.
     #[error("{}", holder_unknown(.name, .machine, *.unheard))]
@@ -1658,6 +1674,7 @@ impl PlanError {
             | Self::StatefulVolumeCount { .. }
             | Self::CannotMove { .. }
             | Self::FirstCopyUnfit { .. }
+            | Self::FailoverNeverStarted { .. }
             | Self::VolumeOriginsUnchecked { .. } => row(Conflict, Conflict, Internal, false),
             Self::RegionUnmatched { .. }
             | Self::VolumeOutsideRegion { .. }
@@ -1724,6 +1741,7 @@ impl PlanError {
             | Self::StatefulVolumeCount { .. }
             | Self::CannotMove { .. }
             | Self::FirstCopyUnfit { .. }
+            | Self::FailoverNeverStarted { .. }
             | Self::VolumeOriginsUnchecked { .. }
             | Self::RegionUnmatched { .. }
             | Self::VolumeOutsideRegion { .. }
@@ -1753,6 +1771,14 @@ impl PlanError {
                 serde_json::json!({ "reason": "stateful_volume_count" })
             }
             Self::CannotMove { .. } => serde_json::json!({ "reason": "cannot_move" }),
+            Self::FailoverNeverStarted {
+                writer, on, volume, ..
+            } => serde_json::json!({
+                "reason": "failover_never_started",
+                "server": writer,
+                "failover": on,
+                "volume": volume,
+            }),
             Self::VolumeOriginsUnchecked { names, .. } => serde_json::json!({
                 "reason": "upgrade_required",
                 "servers": names,
