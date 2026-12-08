@@ -919,12 +919,11 @@ impl LocalMachine {
         let mut keeps = ployz_decide::baton::keeps_restored(&record, &old, &governed.origins())
             && !Self::held_back(&birth, &record)
             && match self.peers_on(&birth, &record).await {
-                held_back::PeersSay::NotListed => true,
+                held_back::PeersSay::NotListed | held_back::PeersSay::NoAnswer => true,
                 held_back::PeersSay::Skipped => {
                     Self::hold_back(&birth, &record);
                     false
                 }
-                held_back::PeersSay::NoAnswer => false,
             };
         if keeps {
             let _records = RECORDS.lock().await;

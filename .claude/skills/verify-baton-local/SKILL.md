@@ -19,7 +19,7 @@ The properties, in one sentence each:
 - L8: a restored copy keeps running only on exactly the Volumes its record holds.
 - L9: a restored copy keeps running only while no peer says a newer line went past this Server.
 
-Each `sometimes` is reached. A pass to itself ends Held with its point, a pass to B ends Passed with a receipt, and a resent pass is answered from disk. A stale run's start is refused, and so is a pass to B after a start under its number. The supervisor's restart of an unnamed Container is refused, while it does restart the named one. Daemon start finishes a Passing. On data written while nothing ran, the run that holds the number passes again before it starts. A restored copy of the named Container runs, named, one a peer says a newer line went past is held back, one on other Volumes than its record's is stopped, and a restored copy the record didn't name is stopped.
+Each `sometimes` is reached. A pass to itself ends Held with its point, a pass to B ends Passed with a receipt, and a resent pass is answered from disk. A stale run's start is refused, and so is a pass to B after a start under its number. The supervisor's restart of an unnamed Container is refused, while it does restart the named one. Daemon start finishes a Passing. On data written while nothing ran, the run that holds the number passes again before it starts. A restored copy of the named Container runs, named, one a peer says a newer line went past is held back, one no peer answered for keeps running, named, one on other Volumes than its record's is stopped, and a restored copy the record didn't name is stopped.
 
 ## Run it
 
@@ -27,7 +27,7 @@ Each `sometimes` is reached. A pass to itself ends Held with its point, a pass t
 cd core && cargo test -p ployz-verify baton_local -- --nocapture
 ```
 
-Green means the shipped model keeps L1 to L9 twice, once with C1 stopping (about 19,800,000 states) and once with C1 stuck (about 14,500,000), under an 8 GB cap, reaches every `sometimes`, and each mutation test breaks its property:
+Green means the shipped model keeps L1 to L9 twice, once with C1 stopping (about 21,100,000 states) and once with C1 stuck (about 15,600,000), under an 8 GB cap, reaches every `sometimes`, and each mutation test breaks its property:
 
 - `the_supervisor_restarts_only_the_named_container` (L2): the supervisor restarts whatever died, so the old copy starts after a pass to itself.
 - `the_gate_names_the_container_before_docker_starts_it` (L2): the record names the Container after Docker starts it.
@@ -44,7 +44,6 @@ Green means the shipped model keeps L1 to L9 twice, once with C1 stopping (about
 - `the_boot_reconcile_adopts_a_restored_copy_before_it_judges` (L6): daemon start judges a restored copy while another listing holds its slot mid-adoption.
 - `a_restored_copy_asks_its_peers_before_it_keeps_running` (L9): a restored copy keeps running without the peer check a restart makes.
 - `a_restored_copy_is_judged_before_its_start_check_lets_it_run` (L9): the stray check lets a marked copy run and leaves its judge to later.
-- `a_restored_copy_no_peer_answered_for_is_stopped` (L9): a restored copy keeps running when no peer answered.
 - `a_restored_copy_is_judged_against_the_record_naming_the_copy_it_replaced` (L8): the judge looks for the record by the Volumes the copy mounts, so a copy on another Volume finds none and keeps running.
 - `a_restored_copy_keeps_running_only_on_its_records_volumes` (L8): a restored copy keeps the record's standing on a wider set of Volumes.
 - `a_restore_names_only_the_copy_the_record_named` (L7): the judge names the restored copy in place of whatever Service Container the record named.

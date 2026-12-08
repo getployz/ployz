@@ -158,6 +158,7 @@ struct Seen {
     retried: bool,
     may_run: bool,
     stray_stopped: bool,
+    kept_unanswered: bool,
     repassed_at_start: bool,
 }
 
@@ -280,7 +281,6 @@ enum Mutation {
     AcceptAnyVolumes,
     JudgeByOverlap,
     JudgeLate,
-    KeepUnanswered,
     KeepWrittenPoint,
     NoRepassAtStart,
 }
@@ -306,6 +306,7 @@ impl BatonLocal {
             return;
         };
         restore.unchecked = false;
+        let unjudged = !restore.judged;
         if !self.has(Mutation::StrayBeforeAdopt) {
             self.adopt(state);
         }
@@ -328,7 +329,7 @@ impl BatonLocal {
                 }
             }
         }
-        Self::checked(state);
+        Self::checked(state, unjudged && answered);
     }
 
     fn strays(state: &State) -> Vec<Container> {
@@ -380,16 +381,12 @@ impl BatonLocal {
         {
             return Some(false);
         }
-        if !self.has(Mutation::AcceptUnasked) {
-            if answered && passed_over {
-                state.held_back = true;
-                return Some(false);
-            }
-            if !answered && !self.has(Mutation::KeepUnanswered) {
-                return Some(false);
-            }
+        if answered && passed_over && !self.has(Mutation::AcceptUnasked) {
+            state.held_back = true;
+            return Some(false);
         }
-        state.accepted_passed_over |= passed_over;
+        state.accepted_passed_over |= answered && passed_over;
+        state.seen.kept_unanswered |= !answered;
         let named_before = state.named(of);
         if self.has(Mutation::AdoptAnyCopy) {
             if let Some(held) = state.record.held().cloned() {
@@ -408,7 +405,7 @@ impl BatonLocal {
         Some(true)
     }
 
-    fn checked(state: &mut State) {
+    fn checked(state: &mut State, heard: bool) {
         let Some(restore) = state.restore else {
             return;
         };
@@ -417,7 +414,7 @@ impl BatonLocal {
             && (state.named(restore.of) || state.named(Container::Restored))
         {
             state.kept_mismatched |= restore.vols != Vols::Same;
-            state.kept_passed_over |= restore.passed_over;
+            state.kept_passed_over |= heard && restore.passed_over;
         }
     }
 
@@ -977,6 +974,7 @@ impl Model for BatonLocal {
                 if !self.has(Mutation::BootBeforeAdopt) {
                     self.adopt(&mut state);
                 }
+                let unjudged = state.restore.is_some_and(|restore| !restore.judged);
                 if self.judge(&mut state, answered) == Some(false)
                     && state.b(Container::Restored).runs()
                 {
@@ -1010,7 +1008,7 @@ impl Model for BatonLocal {
                         self.supervise(&mut state, named);
                     }
                 }
-                Self::checked(&mut state);
+                Self::checked(&mut state, unjudged && answered);
             }
         }
         Some(state)
@@ -1052,6 +1050,14 @@ impl Model for BatonLocal {
             Property::sometimes(
                 "a restored copy a peer says a newer line went past is held back",
                 |_, state: &State| state.held_back,
+            ),
+            Property::sometimes(
+                "a restored copy no peer answered for keeps running, named",
+                |_, state: &State| {
+                    state.seen.kept_unanswered
+                        && state.named(Container::Restored)
+                        && state.b(Container::Restored).runs()
+                },
             ),
             Property::sometimes(
                 "a restored copy on other Volumes than its record's is stopped",
@@ -1289,14 +1295,6 @@ mod tests {
     fn a_restored_copy_is_judged_before_its_start_check_lets_it_run() {
         breaks(
             mutated(Mutation::JudgeLate, false),
-            RESTORED_NOT_PASSED_OVER,
-        );
-    }
-
-    #[test]
-    fn a_restored_copy_no_peer_answered_for_is_stopped() {
-        breaks(
-            mutated(Mutation::KeepUnanswered, false),
             RESTORED_NOT_PASSED_OVER,
         );
     }
