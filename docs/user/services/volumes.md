@@ -228,8 +228,9 @@ running on web-1. If the failover was dropped another way and is still staged, d
 leaving `db` on web-1 until you run the same command, which then only discards it. To run `db` on
 web-3 after that, [move it](move-a-volume.md) there.
 
-If `db` isn't running on web-1, the deploy says that instead. Retire the failover the same way,
-then deploy to start `db` on web-1 again.
+If `db` isn't running on web-1, a deploy finishes the failover: it starts `db` on web-3 from the
+mirror's point and keeps the copy on web-1 stopped. To keep web-1's newer data instead, retire the
+failover the same way before you deploy, then deploy to start `db` on web-1 again.
 
 Retiring the copy on web-1 instead is refused, since web-1 holds the newest data. If web-1's copy
 was already retired and web-1 was the last server to run `db` before the failover, retire the
