@@ -347,6 +347,20 @@ The flags name the whole new grant. A volume or a name the key holds that you le
 dropped, so name them again to keep them. `ployz key scope` always prints what the key holds now
 on each server and what it becomes.
 
+To let a key mount one more volume and keep everything else it holds, use `--add-volume`:
+
+```sh
+ployz key scope mmg42klgyq --add-volume db/data-2
+```
+
+A key's volume is one particular volume, so a service that moves to a new one leaves the key
+behind. When you run `ployz service move` and deploy it, `ployz volume failover`,
+`ployz volume start-anyway` or `ployz volume rollback` from the CLI, each key that could mount
+the old volume moves to the new one, signed by your device, and the command prints
+`Key <code> now mounts <new> in place of <old>.` The same operation from the dashboard leaves the
+key on the old volume. Its next deploy then refuses with the `ployz key scope --add-volume` line
+that lets it, and deploying again without running that line fails the same way.
+
 A change that only narrows the key goes through without asking. One that widens it, drops a
 volume or the name, or that a server doesn't answer for, asks first, and `--yes` makes it fail
 instead of asking. If a server's copy of the key changed while the command ran, it reads the key

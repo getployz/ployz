@@ -131,6 +131,7 @@ fn checked_routing(
                 .into_iter()
                 .map(|(machine, routed)| (machine, Ok(routed)))
                 .collect(),
+            handed: BTreeMap::new(),
         },
     })
 }
@@ -187,6 +188,7 @@ fn judged_authoring(observed: Observed, deployed: &[(&str, &str)], authored: &[&
         now(),
         &deployed,
         Some(&authored),
+        BTreeMap::new(),
         |words| format!("ployz {}", words.join(" ")),
     )
 }
@@ -251,6 +253,7 @@ fn judged(machines: Vec<MachineObservation>, live: LiveServices<RpcError>) -> Ch
             live,
             reads: Vec::new(),
             routed: BTreeMap::new(),
+            handed: BTreeMap::new(),
         },
     })
 }
@@ -613,6 +616,7 @@ fn status_names_a_copy_a_failed_deploy_left_running_beside_the_serving_one() {
                 ]),
                 reads: Vec::new(),
                 routed: BTreeMap::new(),
+                handed: BTreeMap::new(),
             },
         },
         &[("web", "web")],
@@ -678,6 +682,7 @@ fn judged_web(copies: Vec<ContainerObservation>) -> Check {
                 live: listed_copies(copies),
                 reads: Vec::new(),
                 routed: BTreeMap::new(),
+                handed: BTreeMap::new(),
             },
         },
         &[("web", "web")],
@@ -712,6 +717,86 @@ fn a_copy_a_deploy_stopped_to_replace_names_its_server_and_service_start() {
                 "runtime": {"state": "exited", "code": 0},
             }],
         }])
+    );
+}
+
+#[test]
+fn a_copy_handed_to_a_server_that_went_away_names_start_anyway() {
+    let [one, two, three] = machines();
+    let run = DeploymentLogId::parse("dead-run").unwrap();
+    let namespace = qualified("app", "web").namespace;
+    let docker = ployz_store::docker_volume(&namespace, "d36cf060").unwrap();
+    let stopped = edited(stopped_by(&one, '1', &run, 1, '2'), |parts| {
+        let mut spec = serde_json::to_value(&parts.resolved_spec).unwrap();
+        let fields = spec.as_object_mut().unwrap();
+        fields.insert(
+            "volumes".into(),
+            json!([{"reference": "data", "source": {"kind": "provisioned",
+            "name": docker, "maximum_bytes": 1_073_741_824_u64,
+            "scope": {"namespace": "app", "logical_name": "vol-d36cf060"}}}]),
+        );
+        fields.insert(
+            "mounts".into(),
+            json!([{"volume": "data", "target": "/data"}]),
+        );
+        parts.resolved_spec = serde_json::from_value(spec).unwrap();
+    });
+    let web = ServiceName::parse("web").unwrap();
+    let deployed = BTreeMap::from([(web.clone(), web.clone())]);
+    let authored = BTreeSet::from([web]);
+    let judged = |successor: &Machine, down: &[&Machine], volumes| {
+        let up: Vec<&Machine> = [&one, &two, &three]
+            .into_iter()
+            .filter(|machine| !down.iter().any(|down| down.id == machine.id))
+            .collect();
+        judge(
+            Observed {
+                down_with_full_disk: BTreeSet::new(),
+                machines: listed(&up, down),
+                copies: Copies::Listed {
+                    live: listed_copies(vec![stopped.clone()]),
+                    reads: Vec::new(),
+                    routed: BTreeMap::new(),
+                    handed: BTreeMap::from([((one.id, qualified("app", "web")), successor.id)]),
+                },
+            },
+            &namespace,
+            now(),
+            &deployed,
+            Some(&authored),
+            volumes,
+            |words| format!("ployz {}", words.join(" ")),
+        )
+    };
+    let stopped_for_deploy = |check: &Check| {
+        check
+            .attention
+            .iter()
+            .find(|attention| attention.reason() == "stopped_for_deploy")
+            .map(|attention| serde_json::to_value(attention).unwrap())
+            .unwrap_or_else(|| panic!("{:?}", messages(check)))
+    };
+    let named = || BTreeMap::from([(docker.clone(), VolumeName::parse("fdata-7").unwrap())]);
+
+    let silent = stopped_for_deploy(&judged(&three, &[&three], named()));
+    assert_eq!(
+        silent.get("next"),
+        Some(&json!("ployz volume start-anyway fdata-7 --on machine-1")),
+    );
+    assert_eq!(
+        silent.get("message"),
+        Some(&json!(
+            "It was handed to machine-3, which isn't answering, so Ployz can't tell if it runs there. Deploy again once machine-3 answers, or run `ployz volume start-anyway fdata-7 --on machine-1` to start it on machine-1 now."
+        )),
+    );
+
+    let unnamed = stopped_for_deploy(&judged(&three, &[&three], BTreeMap::new()));
+    assert_eq!(unnamed.get("next"), Some(&json!("ployz service start web")));
+
+    let answering = stopped_for_deploy(&judged(&three, &[], named()));
+    assert_eq!(
+        answering.get("next"),
+        Some(&json!("ployz service start web"))
     );
 }
 
@@ -772,6 +857,7 @@ fn left_pending_hint(deployed: &[(&str, &str)], authored: &[&str]) -> Vec<Option
                 ]),
                 reads: Vec::new(),
                 routed: BTreeMap::new(),
+                handed: BTreeMap::new(),
             },
         },
         deployed,
@@ -820,12 +906,14 @@ fn a_left_pending_copy_when_the_store_does_not_say_what_is_authored_names_the_se
                 ]),
                 reads: Vec::new(),
                 routed: BTreeMap::new(),
+                handed: BTreeMap::new(),
             },
         },
         &qualified("app", "web").namespace,
         now(),
         &deployed,
         None,
+        BTreeMap::new(),
         |words| format!("ployz {}", words.join(" ")),
     );
     let hints: Vec<_> = check
@@ -958,6 +1046,7 @@ fn web_running_beside_deployed(
                 live,
                 reads: Vec::new(),
                 routed: BTreeMap::new(),
+                handed: BTreeMap::new(),
             },
         },
         deployed,
@@ -1002,6 +1091,7 @@ fn a_service_removed_from_config_with_no_copies_points_at_a_plain_deploy() {
                 live: listed_copies(vec![web_copy(&one, '1', CopyRotation::In, healthy(), 1, 1)]),
                 reads: Vec::new(),
                 routed: BTreeMap::new(),
+                handed: BTreeMap::new(),
             },
         },
         &[("web", "web"), ("api", "api")],
@@ -1648,6 +1738,7 @@ fn status_names_a_crashing_copy_before_a_machine_that_lacks_a_route() {
             live,
             reads,
             routed: BTreeMap::new(),
+            handed: BTreeMap::new(),
         },
     });
 
@@ -1801,6 +1892,7 @@ fn routing_a_removed_copy(
                 two.id,
                 Ok(web_routed_at(&[('1', [10, 210, 0, 1]), ('0', removed_at)])),
             )]),
+            handed: BTreeMap::new(),
         },
     })
 }
@@ -1900,6 +1992,7 @@ fn status_names_no_machine_for_a_removed_copy_whose_owner_the_reader_calls_down(
                     ('0', [10, 210, 12, 5]),
                 ])),
             )]),
+            handed: BTreeMap::new(),
         },
     });
 
@@ -1996,6 +2089,7 @@ fn status_warns_that_it_skips_a_machine_whose_routed_addresses_it_could_not_read
                 (two.id, Err(unavailable("deadline exceeded"))),
                 (three.id, Err(unsupported)),
             ]),
+            handed: BTreeMap::new(),
         },
     });
 
@@ -2376,6 +2470,7 @@ fn status_says_the_check_is_partial_when_a_live_machine_did_not_list_its_copies(
             live: listing(&[&two, &three]),
             reads: Vec::new(),
             routed: BTreeMap::new(),
+            handed: BTreeMap::new(),
         },
     });
 
@@ -2546,7 +2641,14 @@ fn status_warnings(config: &std::path::Path, flags: &[&str]) -> (Vec<String>, bo
     args.extend(flags);
     let root = crate::cli::command().try_get_matches_from(args).unwrap();
     let namespace = qualified("app", "web").namespace;
-    let check = attention(&root, &namespace, &BTreeMap::new(), None, &[]);
+    let check = attention(
+        &root,
+        &namespace,
+        &BTreeMap::new(),
+        None,
+        BTreeMap::new(),
+        &[],
+    );
     assert!(check.attention.is_empty());
     let (_, json) = crate::ui::captured(|| crate::ui::Answer::granted().show(&json!({})));
     let warnings = json
@@ -2810,5 +2912,57 @@ fn a_copy_that_cannot_start_because_its_storage_pool_is_missing_says_so() {
             .attention
             .iter()
             .all(|attention| attention.command().is_none())
+    );
+}
+
+#[test]
+fn start_anyway_names_the_mounted_volume_the_last_move_made() {
+    let namespace = Namespace::parse("app").unwrap();
+    let listing = |name: &str, mounts: &[&str], from: Option<&str>| ployz_store::VolumeListing {
+        volume: ployz_store::VolumeSummary {
+            id: ployz_store::VolumeId::parse(uuid::Uuid::new_v4().to_string()).unwrap(),
+            name: VolumeName::parse(name).unwrap(),
+            storage: ployz_core::config::VolumeKind::provisioned_default(),
+            shared_writes: false,
+        },
+        mounts: mounts
+            .iter()
+            .map(|service| ployz_store::Mount {
+                service: ServiceName::parse(*service).unwrap(),
+                path: "/data".to_owned(),
+            })
+            .collect(),
+        deployed: true,
+        storage_locked: true,
+        born: false,
+        recorded_storage: None,
+        change: None,
+        restore: from.map(|from| ployz_store::RestoreListing {
+            from: Some(VolumeName::parse(from).unwrap()),
+            at: 1,
+            moved: true,
+            state: ployz_store::RestoreState::Ready,
+            source: None,
+            source_birth: None,
+            into: None,
+            birth: None,
+        }),
+    };
+    let listings = [
+        listing("data", &[], None),
+        listing("data-2", &[], Some("data")),
+        listing("data-3", &["web"], Some("data-2")),
+    ];
+    let docker = |name: &str| {
+        let listed = listings
+            .iter()
+            .find(|l| l.volume.name.as_str() == name)
+            .unwrap();
+        ployz_store::docker_volume(&namespace, listed.volume.id.as_str()).unwrap()
+    };
+
+    assert_eq!(
+        start_anyway_volumes(&namespace, &listings),
+        BTreeMap::from([(docker("data-2"), VolumeName::parse("data-3").unwrap())]),
     );
 }

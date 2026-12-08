@@ -853,6 +853,7 @@ fn not_granted(name: &str) -> AuthorityRefusal {
         code: ci().public().code(),
         kind: KeyKind::Ci,
         volume: namespace("app").volume_name(&crate::DockerVolumeName::parse(name).unwrap()),
+        named: None,
     }
 }
 

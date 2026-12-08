@@ -10,7 +10,7 @@ use clap::{ArgMatches, Command};
 use ployz_core::{RpcErrorCode, error_chain};
 use ployz_store::{
     DeploymentStatus, DeploymentSummary, DeploymentsQuery, DiffQuery, EnvironmentSummary,
-    NamespaceQuery, SourcesQuery,
+    NamespaceQuery, SourcesQuery, VolumesQuery,
 };
 use serde::Serialize;
 
@@ -166,11 +166,23 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
             environment: scope.at(),
         }) {
             Ok(view) => {
+                let volumes = store
+                    .try_read(&VolumesQuery {
+                        environment: scope.at(),
+                    })
+                    .map(|volumes| {
+                        super::status_servers::start_anyway_volumes(
+                            &view.namespace,
+                            &volumes.volumes,
+                        )
+                    })
+                    .unwrap_or_default();
                 let servers = super::status_servers::attention(
                     root,
                     &view.namespace,
                     &view.services,
                     view.authored.as_ref(),
+                    volumes,
                     &deploying,
                 );
                 attention.extend(servers.attention);

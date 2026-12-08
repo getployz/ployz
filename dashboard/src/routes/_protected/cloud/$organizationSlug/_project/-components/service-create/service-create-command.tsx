@@ -91,6 +91,7 @@ type ProjectCommandProps = {
   mode?: "project";
   organizationSlug: string;
   initialPanel?: CreatePanel;
+  templateId?: string;
 };
 
 type ServiceCommandProps = {
@@ -410,7 +411,7 @@ function useServiceCreateActions({
         projectSlug: target.projectSlug,
         environmentSlug: target.environmentSlug,
       },
-      search: (prev) => prev,
+      search: {},
     });
   }
 
@@ -454,7 +455,7 @@ function useServiceCreateActions({
         to: ENVIRONMENT_SERVICE_ROUTE_TO,
         params: { organizationSlug: props.organizationSlug, projectSlug: target.projectSlug, environmentSlug: target.environmentSlug,
           serviceId: created.service.id },
-        search: (prev) => prev,
+        search: {},
       });
     });
 
@@ -508,7 +509,8 @@ function useServiceCreateActions({
 
 export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
   const mode: CreateMode = props.mode === "service" ? "service" : "project";
-  const [panel, setPanel] = useState<Panel>({ kind: props.initialPanel ?? "root" });
+  const [linkedTemplate, setLinkedTemplate] = useState(props.mode === "service" ? undefined : props.templateId);
+  const [panel, setPanel] = useState<Panel>({ kind: linkedTemplate ? "template" : props.initialPanel ?? "root" });
   const [query, setQuery] = useState("");
   const presentation = pickerPresentation(panel, mode);
   const sealingBlocked = useSealingBlock(props.organizationSlug);
@@ -521,6 +523,17 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
     createServiceFromSource,
     createTemplate,
   } = useServiceCreateActions({ props, setPanel, setQuery });
+  const scope = useCollectionScope();
+  const { data: templates } = useQuery({
+    ...storeViewOptions(props.organizationSlug, scope, templatesQuery()),
+    enabled: linkedTemplate !== undefined,
+  });
+  useEffect(() => {
+    if (linkedTemplate === undefined || !templates?.ok) return;
+    setLinkedTemplate(undefined);
+    const template = templates.value.templates.find(({ id }) => id === linkedTemplate);
+    if (template) openTemplateConfigure(template);
+  }, [linkedTemplate, templates, openTemplateConfigure]);
 
   return (
     <div

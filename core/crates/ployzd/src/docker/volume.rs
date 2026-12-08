@@ -217,6 +217,19 @@ impl Volumes {
                 ployz_core::VolumeOrigin::expected(source.birth(), name).map_err(|error| {
                     Error::InvalidContainerConfig(format!("mount origins: {error}"))
                 })?;
+            let carried = match carried {
+                None if matches!(
+                    source.kind(),
+                    ployz_core::RawVolumeSource::Provisioned { .. }
+                ) && source
+                    .birth()
+                    .is_some_and(|birth| birth.adopts == Some(*machine_id)) =>
+                {
+                    adopt(plugin, name, expected).await?;
+                    Some(expected)
+                }
+                carried => carried,
+            };
             let carried = carried.unwrap_or_else(|| ployz_core::VolumeOrigin::legacy(name));
             if carried != expected {
                 return Err(other_data(name));
@@ -732,6 +745,29 @@ fn volume_in_use(holders: Vec<Option<QualifiedService>>) -> Error {
         message,
         services: named,
     }
+}
+
+async fn adopt(
+    plugin: &crate::storage::Plugin,
+    name: &DockerVolumeName,
+    origin: ployz_core::VolumeOrigin,
+) -> Result<(), Error> {
+    plugin
+        .call::<()>(
+            crate::volume_copy::ADOPT_ROUTE,
+            &crate::volume_copy::AdoptRequest {
+                name: name.clone(),
+                origin,
+            },
+        )
+        .await
+        .map_err(|refusal| Error::ForeignVolume {
+            name: name.clone(),
+            found: format!(
+                "holds data from before births that this deploy can't record where it began: {}",
+                refusal.message
+            ),
+        })
 }
 
 /// The origin a Provisioned Volume's writable root carries, `None` for Legacy. A name with

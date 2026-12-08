@@ -212,8 +212,12 @@ can't tell where the service is, it says:
 db is stopped on web-1: web-2 stopped answering during the move, so Ployz can't tell if db is there. Deploy again once web-2 answers, or start db on web-1 by running ployz volume start-anyway data-2 --on web-1 in this deploy's Project and Environment.
 ```
 
-If the deploy printed that, deploy again once web-2 answers, or start it again where it was, on its
-own data:
+When web-2 stops answering after the service started there, the deploy names the same command in
+the line about the old copy it couldn't bring back, and `ployz status` names it for the stopped
+copy on web-1 instead of `ployz service start`.
+
+If the deploy or `ployz status` printed that, deploy again once web-2 answers, or start it again
+where it was, on its own data:
 
 ```sh
 ployz volume start-anyway data-2 --on web-1
