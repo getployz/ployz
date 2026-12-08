@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "10",
   "dialect": "postgres",
-  "id": "94ecff4d-664f-49b1-8233-b81778a658d3",
+  "id": "6ee7e3b2-9eaa-4c3c-903c-a90af51e4f7e",
   "prevIds": [
     "e4a03f65-16ba-40fb-a02c-4a9cecb9bcf0"
   ],
@@ -40,6 +40,25 @@
         "n|rel|public.member_key_removal_server",
         "n|type|public.member_key_removal_server",
         "n|rel|public.member_key_removal_server_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "user_device"
+      ],
+      "writes": [
+        "s|tbl|public.user_device",
+        "n|tbl|public.user_device",
+        "e|tbl|public.user_device",
+        "n|rel|public.user_device",
+        "n|type|public.user_device",
+        "n|rel|public.user_device_pkey"
       ],
       "reads": [
         "n|sch|public"
@@ -92,6 +111,29 @@
         "n|col|public.member_key_removal.user_id",
         "e|uniqueness|public.member_key_removal.organization_id.user_id"
       ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "user_device"
+      ],
+      "writes": [
+        "s|fk|public.user_device.user_device_user_id_user_id_fkey",
+        "n|fk|public.user_device.user_device_user_id_user_id_fkey",
+        "e|fk|public.user_device.user_device_user_id_user_id_fkey",
+        "n|con|public.user_device.user_device_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.user_device",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.user_device.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
     }
   ],
   "deltas": [
@@ -109,6 +151,15 @@
       "row": {
         "schema": "public",
         "name": "member_key_removal_server",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "user_device",
         "isRlsEnabled": false,
         "entityType": "tables"
       }
@@ -373,6 +424,54 @@
       "op": "create",
       "row": {
         "schema": "public",
+        "table": "user_device",
+        "name": "user_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_device",
+        "name": "code",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_device",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
         "table": "member_key_removal",
         "name": "member_key_removal_organization_id_organization_id_fkey",
         "nameExplicit": false,
@@ -415,6 +514,26 @@
       "op": "create",
       "row": {
         "schema": "public",
+        "table": "user_device",
+        "name": "user_device_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "user_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
         "table": "member_key_removal",
         "name": "member_key_removal_pkey",
         "columns": [
@@ -444,9 +563,33 @@
       "op": "create",
       "row": {
         "schema": "public",
+        "table": "user_device",
+        "name": "user_device_pkey",
+        "columns": [
+          "user_id",
+          "code"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
         "table": "member_key_removal_server",
         "name": "member_key_removal_server_answer",
         "value": "(\"removed_at\" is null) <> (\"refusal\" is null)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "user_device",
+        "name": "user_device_code_shape",
+        "value": "\"code\" ~ '^[a-z2-7]{10}$'",
         "entityType": "checks"
       }
     }

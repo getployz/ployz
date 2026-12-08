@@ -23,5 +23,14 @@ CREATE TABLE "member_key_removal_server" (
 	CONSTRAINT "member_key_removal_server_answer" CHECK (("removed_at" is null) <> ("refusal" is null))
 );
 --> statement-breakpoint
+CREATE TABLE "user_device" (
+	"user_id" uuid,
+	"code" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "user_device_pkey" PRIMARY KEY("user_id","code"),
+	CONSTRAINT "user_device_code_shape" CHECK ("code" ~ '^[a-z2-7]{10}$')
+);
+--> statement-breakpoint
 ALTER TABLE "member_key_removal" ADD CONSTRAINT "member_key_removal_organization_id_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organization"("id") ON DELETE CASCADE;--> statement-breakpoint
-ALTER TABLE "member_key_removal_server" ADD CONSTRAINT "member_key_removal_server_gU6d3Dcu2WnD_fkey" FOREIGN KEY ("organization_id","user_id") REFERENCES "member_key_removal"("organization_id","user_id") ON DELETE CASCADE;
+ALTER TABLE "member_key_removal_server" ADD CONSTRAINT "member_key_removal_server_gU6d3Dcu2WnD_fkey" FOREIGN KEY ("organization_id","user_id") REFERENCES "member_key_removal"("organization_id","user_id") ON DELETE CASCADE;--> statement-breakpoint
+ALTER TABLE "user_device" ADD CONSTRAINT "user_device_user_id_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "user"("id") ON DELETE CASCADE;

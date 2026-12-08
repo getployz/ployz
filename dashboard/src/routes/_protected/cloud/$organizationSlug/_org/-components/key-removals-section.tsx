@@ -14,7 +14,7 @@ import { problemOf } from "#/modules/passkeys/passkey-statement";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 
 const status = (removal: KeyRemoval) => {
-  if (!removal.signed) return "Still trusted on your servers";
+  if (!removal.signed || removal.keys.length > 0) return "Still trusted on your servers";
   const [refused] = removal.refused;
   if (refused !== undefined) return `${refused.server} refused: ${refused.reason}`;
   return `Waiting on ${removal.waiting.join(", ")}`;
@@ -39,7 +39,7 @@ function KeyRemovalRow({ organizationSlug, removal, cluster }: { organizationSlu
   const sign = useSignKeyRemoval(organizationSlug);
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
-  const signable = cluster !== null && removal.keys.length > 0 && (!removal.signed || removal.refused.length > 0);
+  const signable = cluster !== null && removal.keys.length > 0;
 
   async function authenticate() {
     if (cluster === null) return;

@@ -2,7 +2,17 @@ import type { PasskeyPublicKey, Signed } from "@ployz/sdk";
 import { sql } from "drizzle-orm";
 import { check, foreignKey, jsonb, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { createdAt } from "#/db/tables";
+import { user } from "#/modules/identity/tables";
 import { organization } from "#/modules/organization/tables";
+
+export const userDevice = pgTable("user_device", {
+  userId: uuid("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  code: text("code").notNull(),
+  createdAt,
+}, (table) => [
+  primaryKey({ columns: [table.userId, table.code] }),
+  check("user_device_code_shape", sql`${table.code} ~ '^[a-z2-7]{10}$'`),
+]);
 
 export const memberKeyRemoval = pgTable("member_key_removal", {
   organizationId: uuid("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),

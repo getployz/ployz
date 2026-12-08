@@ -5,7 +5,7 @@ import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { Data, Effect, Schema } from "effect";
 import type { Actor, Caller } from "#/modules/identity/actor";
 import { session, user } from "#/modules/identity/tables";
-import { memberKeyRemoval, memberKeyRemovalServer } from "#/modules/key-removal/tables";
+import { memberKeyRemoval, memberKeyRemovalServer, userDevice } from "#/modules/key-removal/tables";
 import { requireAccess, requireAccessById } from "#/modules/organization/access.server";
 import { passkey } from "#/modules/passkeys/tables";
 import { clusterRead } from "#/modules/runtime/organization-runtime.server";
@@ -26,9 +26,12 @@ export const recordKeyRemoval = Effect.fn("KeyRemoval.record")(function* (organi
   if (person === undefined) return;
   const passkeys = (yield* drizzle.select({ algorithm: passkey.algorithm, key: passkey.publicKey }).from(passkey).where(eq(passkey.userId, userId)))
     .map(({ algorithm, key }) => ({ algorithm, key }));
-  const devices = (yield* drizzle.selectDistinct({ code: session.deviceCode }).from(session)
-    .where(and(eq(session.userId, userId), isNotNull(session.deviceCode))))
-    .flatMap(({ code }) => code === null ? [] : [code]);
+  const bound = [
+    ...(yield* drizzle.select({ userId: session.userId, code: session.deviceCode }).from(session).where(isNotNull(session.deviceCode))),
+    ...(yield* drizzle.select({ userId: userDevice.userId, code: userDevice.code }).from(userDevice)),
+  ];
+  const elsewhere = new Set(bound.flatMap((row) => row.userId === userId || row.code === null ? [] : [row.code]));
+  const devices = [...new Set(bound.flatMap((row) => row.userId !== userId || row.code === null || elsewhere.has(row.code) ? [] : [row.code]))];
   if (passkeys.length === 0 && devices.length === 0) return;
   yield* drizzle.delete(memberKeyRemoval).where(and(eq(memberKeyRemoval.organizationId, organizationId), eq(memberKeyRemoval.userId, userId)));
   yield* drizzle.insert(memberKeyRemoval).values({ organizationId, userId, name: person.name, email: person.email, passkeys, devices });
@@ -45,13 +48,39 @@ const ofRemoval = (removal: Pick<Removal, "organizationId" | "userId">) =>
 const answersOf = (removal: Pick<Removal, "organizationId" | "userId">) =>
   and(eq(memberKeyRemovalServer.organizationId, removal.organizationId), eq(memberKeyRemovalServer.userId, removal.userId));
 
-const keysOf = (removal: Removal, listed: ReadonlyMap<string, string>): KeyRef[] => [
-  ...removal.passkeys.map((key): KeyRef => ({ kind: "passkey", key })),
-  ...removal.devices.flatMap((code): KeyRef[] => {
-    const key = listed.get(code);
-    return key === undefined ? [] : [{ kind: "device", key }];
+const RemovalBody = Schema.fromJsonString(Schema.Struct({
+  cluster: Schema.String,
+  change: Schema.Struct({
+    kind: Schema.Literal("remove"),
+    key: Schema.Union([
+      Schema.Struct({ kind: Schema.Literal("device"), key: Schema.String }),
+      Schema.Struct({ kind: Schema.Literal("passkey"), key: Schema.Struct({ algorithm: Schema.String, key: Schema.String }) }),
+    ]),
   }),
-];
+}));
+
+const removedBy = (steps: readonly Signed[]) => steps.flatMap((step) => {
+  const body = Schema.decodeUnknownOption(RemovalBody)(step.body);
+  return body._tag === "None" ? [] : [body.value];
+});
+
+const unresolvedOf = (removal: Removal) => {
+  const covered = new Set(removedBy(removal.steps ?? []).flatMap(({ change: { key } }) => key.kind === "device" ? [deviceCode(key.key)] : []));
+  return removal.devices.filter((code) => !covered.has(code));
+};
+
+const keysOf = (removal: Removal, listed: ReadonlyMap<string, string>, refused: boolean): KeyRef[] => {
+  const removed = removedBy(refused ? [] : removal.steps ?? []).map(({ change: { key } }) => key);
+  const passkeys = removal.passkeys.filter(({ key }) => !removed.some((done) => done.kind === "passkey" && done.key.key === key));
+  const devices = refused || removal.steps === null ? removal.devices : unresolvedOf(removal);
+  return [
+    ...passkeys.map((key): KeyRef => ({ kind: "passkey", key })),
+    ...devices.flatMap((code): KeyRef[] => {
+      const key = listed.get(code);
+      return key === undefined ? [] : [{ kind: "device", key }];
+    }),
+  ];
+};
 
 const listedDevices = Effect.fn("KeyRemoval.listedDevices")(function* (organizationId: string) {
   const loaded = yield* loadOrganizationConnections(organizationId);
@@ -75,7 +104,7 @@ const listedDevices = Effect.fn("KeyRemoval.listedDevices")(function* (organizat
   return { listed, everyServer: answered === serversOf(loaded.connections).length };
 });
 
-export const keyRemovals = Effect.fn("KeyRemoval.list")(function* (organizationId: string) {
+export const keyRemovals = Effect.fn("KeyRemoval.list")(function* (organizationId: string, { discover = true }: { readonly discover?: boolean } = {}) {
   const { drizzle } = yield* Database;
   const rows = yield* drizzle.select().from(memberKeyRemoval).where(eq(memberKeyRemoval.organizationId, organizationId)).orderBy(memberKeyRemoval.createdAt);
   if (rows.length === 0) return { cluster: null, removals: [] };
@@ -86,12 +115,13 @@ export const keyRemovals = Effect.fn("KeyRemoval.list")(function* (organizationI
     return { cluster: null, removals: [] };
   }
   const answers = yield* drizzle.select().from(memberKeyRemovalServer).where(eq(memberKeyRemovalServer.organizationId, organizationId));
-  const signable = (row: Removal) => row.steps === null || answers.some((answer) => answer.userId === row.userId && answer.refusal !== null);
-  const { listed, everyServer } = rows.some(signable) ? yield* listedDevices(organizationId) : { listed: new Map<string, string>(), everyServer: false };
-  const removals: Array<{ userId: string; name: string; email: string; signed: boolean; keys: KeyRef[]; waiting: string[]; refused: Array<{ server: string; reason: string }> }> = [];
+  const refused = (row: Removal) => answers.some((answer) => answer.userId === row.userId && answer.refusal !== null);
+  const signable = (row: Removal) => row.steps === null || unresolvedOf(row).length > 0 || refused(row);
+  const { listed, everyServer } = discover && rows.some(signable) ? yield* listedDevices(organizationId) : { listed: new Map<string, string>(), everyServer: false };
+  const removals: Array<{ userId: string; name: string; email: string; signed: boolean; needsSignature: boolean; keys: KeyRef[]; waiting: string[]; refused: Array<{ server: string; reason: string }> }> = [];
   for (const row of rows) {
-    const keys = signable(row) ? keysOf(row, listed) : [];
-    if (row.steps === null && keys.length === 0 && everyServer) {
+    const keys = discover && signable(row) ? keysOf(row, listed, refused(row)) : [];
+    if (discover && row.steps === null && keys.length === 0 && everyServer) {
       yield* drizzle.delete(memberKeyRemoval).where(ofRemoval(row));
       continue;
     }
@@ -101,6 +131,7 @@ export const keyRemovals = Effect.fn("KeyRemoval.list")(function* (organizationI
       name: row.name,
       email: row.email,
       signed: row.steps !== null,
+      needsSignature: signable(row),
       keys,
       waiting: servers.filter(({ id }) => !answered.some((answer) => answer.machineId === id && answer.removedAt !== null)).map(({ name }) => name),
       refused: answered.flatMap((answer) => answer.refusal === null ? [] : [{
@@ -112,21 +143,10 @@ export const keyRemovals = Effect.fn("KeyRemoval.list")(function* (organizationI
   return { cluster: loaded.kind === "ready" ? loaded.sealingPublicKey : null, removals };
 });
 
-const RemovalBody = Schema.fromJsonString(Schema.Struct({
-  cluster: Schema.String,
-  change: Schema.Struct({
-    kind: Schema.Literal("remove"),
-    key: Schema.Union([
-      Schema.Struct({ kind: Schema.Literal("device"), key: Schema.String }),
-      Schema.Struct({ kind: Schema.Literal("passkey"), key: Schema.Struct({ algorithm: Schema.String, key: Schema.String }) }),
-    ]),
-  }),
-}));
-
 const removesOnlyKeysOf = (removal: Removal, cluster: string, steps: readonly Signed[]) => steps.every((step) => {
-  const body = Schema.decodeUnknownOption(RemovalBody)(step.body);
-  if (body._tag === "None" || body.value.cluster !== cluster) return false;
-  const key = body.value.change.key;
+  const [body] = removedBy([step]);
+  if (body === undefined || body.cluster !== cluster) return false;
+  const key = body.change.key;
   return key.kind === "device"
     ? removal.devices.includes(deviceCode(key.key))
     : removal.passkeys.some((held) => held.algorithm === key.key.algorithm && held.key === key.key.key);
@@ -170,7 +190,13 @@ export const deliverKeyRemovals = Effect.fn("KeyRemoval.deliver")(function* (org
     if (loaded.kind !== "ready") return;
     const removedOn = new Set((yield* drizzle.select({ machineId: memberKeyRemovalServer.machineId }).from(memberKeyRemovalServer)
       .where(and(answersOf(row), isNotNull(memberKeyRemovalServer.removedAt)))).map(({ machineId }) => machineId));
-    if (servers.every(({ id }) => removedOn.has(id))) yield* drizzle.delete(memberKeyRemoval).where(ofRemoval(row));
+    if (!servers.every(({ id }) => removedOn.has(id))) return;
+    const unresolved = unresolvedOf(row);
+    if (unresolved.length > 0) {
+      const { listed, everyServer } = yield* listedDevices(row.organizationId);
+      if (!everyServer || unresolved.some((code) => listed.has(code))) return;
+    }
+    yield* drizzle.delete(memberKeyRemoval).where(ofRemoval(row));
   }), { discard: true });
 });
 
@@ -187,8 +213,16 @@ export const signKeyRemoval = Effect.fn("KeyRemoval.sign")(function* (
   if (cluster === null || input.steps.length === 0 || !removesOnlyKeysOf(removal, cluster, input.steps)) {
     return yield* new KeyRemovalRefused({ message: "That removal names other keys. Try again." });
   }
+  const refused = yield* drizzle.select({ machineId: memberKeyRemovalServer.machineId }).from(memberKeyRemovalServer)
+    .where(and(answersOf(removal), isNotNull(memberKeyRemovalServer.refusal))).limit(1);
+  const kept = refused.length > 0 ? [] : (removal.steps ?? []).filter((step) => !input.steps.some(({ body }) => body === step.body));
+  const steps = [...kept, ...input.steps];
+  const passkeys = removedBy(steps).flatMap(({ change: { key } }) => key.kind === "passkey" ? [key.key.key] : []);
+  if (!removal.passkeys.every(({ key }) => passkeys.includes(key))) {
+    return yield* new KeyRemovalRefused({ message: "That removal leaves some of their keys. Try again." });
+  }
   yield* drizzle.delete(memberKeyRemovalServer).where(answersOf(removal));
-  yield* drizzle.update(memberKeyRemoval).set({ steps: input.steps, signedBy, signedAt: sql`now()` }).where(ofRemoval(removal));
+  yield* drizzle.update(memberKeyRemoval).set({ steps, signedBy, signedAt: sql`now()` }).where(ofRemoval(removal));
   yield* deliverKeyRemovals(organizationId);
 });
 
@@ -208,6 +242,7 @@ export const signKeyRemovalFor = Effect.fn("KeyRemoval.signFor")(function* (
 
 export const CliKeyRemovalsInput = Schema.Struct({
   organizationId: Schema.String,
+  keys: Schema.optional(Schema.Boolean),
   sign: Schema.optional(Schema.Struct({ userId: Schema.String, steps: Schema.Array(SignedStep).check(Schema.isMaxLength(64)) })),
 });
 
@@ -217,7 +252,7 @@ export const cliKeyRemovals = Effect.fn("KeyRemoval.cli")(function* (
 ) {
   const { organization } = yield* requireAccessById(caller, input.organizationId, "servers:shell");
   if (input.sign !== undefined) yield* signKeyRemoval(organization.id, caller.userId, input.sign);
-  return yield* keyRemovals(organization.id);
+  return yield* keyRemovals(organization.id, { discover: input.keys !== false });
 });
 
 export const hasKeyRemoval = Effect.fn("KeyRemoval.has")(function* (organizationId: string, userId: string) {

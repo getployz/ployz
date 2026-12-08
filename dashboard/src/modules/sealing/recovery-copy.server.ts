@@ -15,6 +15,7 @@ import { currentFounder } from "#/modules/runtime/connections.server";
 import { type ClusterOutOfTime, clusterRead, firstRuntimeRows, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSdkError } from "#/modules/runtime/ployz.server";
 import { awaitedSealingKey, heldSealingKey } from "#/modules/sealing/awaited-key";
+import { userDevice } from "#/modules/key-removal/tables";
 import { Database } from "#/server/database.server";
 import { Conflict, Unavailable, Validation } from "#/server/public-error";
 
@@ -188,6 +189,7 @@ const bindSessionDevice = Effect.fn("RecoveryCopy.bindSessionDevice")(function* 
       or(isNull(signInSession.deviceCode), eq(signInSession.deviceCode, code)),
     ))
     .returning({ id: signInSession.id });
+  if (bound !== undefined) yield* drizzle.insert(userDevice).values({ userId: caller.userId, code }).onConflictDoNothing();
   return bound === undefined ? null : { organizationId: access.organization.id, sessionId: bound.id, code };
 });
 
