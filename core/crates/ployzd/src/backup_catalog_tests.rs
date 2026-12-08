@@ -8,6 +8,15 @@ fn keys() -> BackupKeys {
     BackupKeys::derive(&[7; 32])
 }
 
+fn reserved(reservation: Reservation) -> Reserved {
+    match reservation {
+        Reservation::Reserved(reserved) => reserved,
+        other @ (Reservation::NothingDue | Reservation::Skipped(_)) => {
+            panic!("expected a reservation, got {other:?}")
+        }
+    }
+}
+
 async fn put_chunk(bucket: &Bucket, volume: VolumeOrigin, upload: u64, attempt: Uuid) {
     bucket
         .create(
@@ -117,4 +126,82 @@ async fn a_sweep_takes_only_objects_the_catalog_cannot_name_again() {
     backups.sweep().await.unwrap();
 
     assert_eq!(left(&bucket, volume).await, vec![(0, live), (1, ahead)]);
+}
+
+#[tokio::test]
+async fn a_publish_after_a_prune_abandoned_its_reservation_is_refused_and_its_objects_go() {
+    let bucket = Bucket::in_memory();
+    let keys = keys();
+    let volume = VolumeOrigin::from_bytes([1; 32]);
+    let backups = VolumeBackups {
+        bucket: &bucket,
+        keys: &keys,
+        volume,
+    };
+    let schedule = Schedule::FIXED;
+    let upload = reserved(
+        backups
+            .reserve(&schedule, at(START), |_| Since::Written)
+            .await
+            .unwrap(),
+    );
+    put_chunk(&bucket, volume, upload.upload, upload.attempt).await;
+
+    backups
+        .prune(&schedule, at(START) + schedule.abandon_after)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        backups
+            .publish(&upload, ManifestDigest::of(b"manifest"))
+            .await
+            .unwrap(),
+        Published::Abandoned
+    );
+    assert!(bucket.list(&volume_prefix(volume)).await.unwrap().len() == 1);
+    assert!(backups.read().await.unwrap().catalog.listed.is_empty());
+}
+
+#[tokio::test]
+async fn a_published_backup_is_listed_once_and_its_diff_names_its_manifest() {
+    let bucket = Bucket::in_memory();
+    let keys = keys();
+    let volume = VolumeOrigin::from_bytes([1; 32]);
+    let backups = VolumeBackups {
+        bucket: &bucket,
+        keys: &keys,
+        volume,
+    };
+    let schedule = Schedule::FIXED;
+    let full = reserved(
+        backups
+            .reserve(&schedule, at(START), |_| Since::Written)
+            .await
+            .unwrap(),
+    );
+    let manifest = ManifestDigest::of(b"full");
+    assert_eq!(
+        backups.publish(&full, manifest).await.unwrap(),
+        Published::Listed
+    );
+    assert_eq!(
+        backups.publish(&full, manifest).await.unwrap(),
+        Published::Listed
+    );
+    let hourly = reserved(
+        backups
+            .reserve(&schedule, at(START) + schedule.hour, |_| Since::Written)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(hourly.tier, Tier::Hourly);
+    assert_eq!(
+        hourly.base,
+        Some(Base {
+            upload: full.upload,
+            manifest
+        })
+    );
+    assert_eq!(backups.read().await.unwrap().catalog.listed.len(), 1);
 }

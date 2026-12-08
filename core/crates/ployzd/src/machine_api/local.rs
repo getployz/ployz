@@ -1640,7 +1640,9 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             | BackupError::NoSealingKey
             | BackupError::NoBucket,
         ) => Ok(RpcError::caused(RpcErrorCode::Conflict, &error)),
-        LocalMachineError::Backup(BackupError::Bucket(_) | BackupError::Catalog(_)) => {
+        LocalMachineError::Backup(
+            BackupError::Bucket(_) | BackupError::Catalog(_) | BackupError::Upload(_),
+        ) => {
             Ok(RpcError::caused(RpcErrorCode::Unavailable, &error))
         }
         LocalMachineError::Backup(BackupError::File(_)) => {

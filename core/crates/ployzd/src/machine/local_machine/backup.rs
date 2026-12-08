@@ -1,22 +1,49 @@
 use std::{io, path::Path, time::SystemTime};
 
 use ployz_core::{
-    BackupBucketSet, BackupNowDone, BackupNowRequest, PlatformPurpose, SetBackupBucketRequest,
+    BackupBucketSet, BackupNowDone, BackupNowRequest, DockerVolumeName, PlatformPurpose,
+    SetBackupBucketRequest, VolumeOrigin,
     authority::{
         AuthorityRefusal, BucketApproval, BucketFacts, InstalledBucket, RecordDigest, bucket,
     },
-    backup::BucketCredentials,
+    backup::{BackupKeys, BucketCredentials},
 };
 use ployz_decide::backup::{self as decide, Accept, Record, Schedule};
 use serde::{Deserialize, Serialize};
 
 use super::{Error, LocalMachine};
 use crate::backup_catalog::{CatalogError, VolumeBackups};
+use crate::backup_upload::{Upload, UploadError};
 use crate::bucket::{Bucket, BucketError};
 use crate::filesystem::atomic_write;
 use crate::sealing_key::SealingKey;
 
 const HELD_FILE: &str = "backup-bucket.json";
+
+static BACKING_UP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn schedule() -> Schedule {
+    #[cfg(feature = "verify-faults")]
+    if let Some(scale) = std::env::var("PLOYZ_VERIFY_BACKUP_SCALE")
+        .ok()
+        .and_then(|scale| scale.parse::<u32>().ok())
+        .filter(|scale| *scale > 0)
+    {
+        let fixed = Schedule::FIXED;
+        return Schedule {
+            hour: fixed.hour / scale,
+            day: fixed.day / scale,
+            week: fixed.week / scale,
+            month: fixed.month / scale,
+            hourly_kept: fixed.hourly_kept / scale,
+            daily_kept: fixed.daily_kept / scale,
+            weekly_kept: fixed.weekly_kept / scale,
+            monthly_kept: fixed.monthly_kept / scale,
+            abandon_after: fixed.abandon_after / scale,
+        };
+    }
+    Schedule::FIXED
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum BackupError {
@@ -42,6 +69,8 @@ pub enum BackupError {
     Bucket(#[from] BucketError),
     #[error(transparent)]
     Catalog(#[from] CatalogError),
+    #[error(transparent)]
+    Upload(#[from] UploadError),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -224,8 +253,10 @@ impl LocalMachine {
                 }
             }
             let held = held.ok_or(BackupError::NoBucket)?;
-            let (_, opened) = take_installed(&held.approval, &key, Some(&held))?;
-            Ok((opened, key))
+            match take_installed(&held.approval, &key, Some(&held))? {
+                (Accept::Same, opened) => Ok((opened, key)),
+                (Accept::Take, _) => Err(BackupError::Forked(held.generation).into()),
+            }
         })
         .await
     }
@@ -236,17 +267,98 @@ impl LocalMachine {
     ) -> Result<BackupNowDone, Error> {
         let (opened, key) = self.raise_held_bucket().await?;
         let keys = key.backup_keys();
-        let backups = VolumeBackups {
+        let name = self
+            .writing()
+            .await?
+            .into_iter()
+            .find_map(|(origin, name)| (origin == volume).then_some(name));
+        self.back_up(&opened, &keys, volume, name.as_ref()).await?;
+        Ok(BackupNowDone {})
+    }
+
+    pub(crate) async fn back_up_hourly(&self) -> Result<(), Error> {
+        let (opened, key) = match self.raise_held_bucket().await {
+            Ok(held) => held,
+            Err(Error::Backup(BackupError::NoBucket | BackupError::NoSealingKey)) => {
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        let keys = key.backup_keys();
+        let writing = self.writing().await?;
+        for volume in opened.bucket.volumes().await.map_err(BackupError::Bucket)? {
+            if writing.iter().any(|(origin, _)| *origin == volume) {
+                continue;
+            }
+            if let Err(error) = self.back_up(&opened, &keys, volume, None).await {
+                tracing::warn!(%volume, error = %ployz_core::error_chain::inline(&error), "a Volume's backup failed");
+            }
+        }
+        for (volume, name) in &writing {
+            if let Err(error) = self.back_up(&opened, &keys, *volume, Some(name)).await {
+                tracing::warn!(%volume, error = %ployz_core::error_chain::inline(&error), "a Volume's backup failed");
+            }
+        }
+        Ok(())
+    }
+
+    /// The Volumes a Baton held here names, with their Docker names.
+    async fn writing(&self) -> Result<Vec<(VolumeOrigin, DockerVolumeName)>, Error> {
+        let Ok(containers) = self.docker() else {
+            return Ok(Vec::new());
+        };
+        let lifecycle = containers.lifecycle();
+        let held: Vec<VolumeOrigin> = lifecycle
+            .batons()
+            .await?
+            .iter()
+            .filter_map(|kept| kept.record.held())
+            .flat_map(|held| held.volumes.iter().map(|mount| mount.volume))
+            .collect();
+        let mut writing: Vec<(VolumeOrigin, DockerVolumeName)> = Vec::new();
+        for volume in lifecycle
+            .every_governed()
+            .await?
+            .into_iter()
+            .flat_map(|governed| governed.volumes)
+        {
+            if held.contains(&volume.0) && !writing.contains(&volume) {
+                writing.push(volume);
+            }
+        }
+        Ok(writing)
+    }
+
+    async fn back_up(
+        &self,
+        opened: &Opened,
+        keys: &BackupKeys,
+        volume: VolumeOrigin,
+        name: Option<&DockerVolumeName>,
+    ) -> Result<(), BackupError> {
+        let _alone = BACKING_UP.lock().await;
+        let backups = || VolumeBackups {
             bucket: &opened.bucket,
-            keys: &keys,
+            keys,
             volume,
         };
-        backups
-            .prune(&Schedule::FIXED, SystemTime::now())
-            .await
-            .map_err(BackupError::Catalog)?;
-        backups.sweep().await.map_err(BackupError::Catalog)?;
-        Ok(BackupNowDone {})
+        let now = SystemTime::now();
+        if let Some(name) = name {
+            let upload = Upload {
+                backups: backups(),
+                plugin: &self.plugin,
+                zfs: Path::new("zfs"),
+                data_dir: self.owner.data_dir(),
+                name,
+                record: opened.held.digest,
+            };
+            let uploaded = upload.run(&schedule(), now).await?;
+            tracing::info!(%volume, ?uploaded, "a Volume's backup ran");
+        }
+        let backups = backups();
+        backups.prune(&schedule(), now).await?;
+        backups.sweep().await?;
+        Ok(())
     }
 }
 

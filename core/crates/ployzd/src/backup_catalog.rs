@@ -2,9 +2,11 @@ use std::time::{Duration, SystemTime};
 
 use ployz_core::{
     VolumeOrigin,
-    backup::{BackupKeys, Catalog, OpenFailed},
+    backup::{
+        BackupKeys, Base, Catalog, CatalogEntry, ManifestDigest, OpenFailed, PendingUpload, Tier,
+    },
 };
-use ployz_decide::backup::{self as decide, Listed, Pending, Schedule};
+use ployz_decide::backup::{self as decide, Listed, Newest, Pending, Plan, Schedule, Since};
 use uuid::Uuid;
 
 use crate::bucket::{Bucket, BucketError, attempt_prefix, catalog_key, upload_of, volume_prefix};
@@ -30,7 +32,167 @@ struct Held {
     etag: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Reserved {
+    pub(crate) upload: u64,
+    pub(crate) attempt: Uuid,
+    pub(crate) tier: Tier,
+    pub(crate) snapped: u64,
+    pub(crate) base: Option<Base>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Reservation {
+    NothingDue,
+    Skipped(Tier),
+    Reserved(Reserved),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Published {
+    Listed,
+    Abandoned,
+    BaseGone,
+}
+
 impl VolumeBackups<'_> {
+    pub(crate) async fn reserve(
+        &self,
+        schedule: &Schedule,
+        now: SystemTime,
+        since: impl Fn(&CatalogEntry) -> Since,
+    ) -> Result<Reservation, CatalogError> {
+        let attempt = Uuid::new_v4();
+        let mut tried: Option<Reserved> = None;
+        loop {
+            let held = self.read().await?;
+            if let Some(tried) = tried
+                && held
+                    .catalog
+                    .pending
+                    .iter()
+                    .any(|entry| entry.attempt == attempt)
+            {
+                return Ok(Reservation::Reserved(tried));
+            }
+            let Some(tier) = decide::due(schedule, &newest(&held.catalog), now) else {
+                return Ok(Reservation::NothingDue);
+            };
+            let entry = |upload: &u64| {
+                held.catalog
+                    .listed
+                    .iter()
+                    .find(|entry| entry.upload == *upload)
+            };
+            let decided = decide::plan(tier, &listed(&held.catalog), |upload| {
+                entry(upload).map_or(Since::Elsewhere, &since)
+            });
+            let base = match decided {
+                Plan::Skip => return Ok(Reservation::Skipped(tier)),
+                Plan::Full => None,
+                Plan::Diff { base } => entry(&base).map(|entry| Base {
+                    upload: entry.upload,
+                    manifest: entry.manifest,
+                }),
+            };
+            let reserved = Reserved {
+                upload: held.catalog.next,
+                attempt,
+                tier,
+                snapped: seconds(now),
+                base,
+            };
+            let mut catalog = held.catalog.clone();
+            catalog.next += 1;
+            catalog.pending.push(PendingUpload {
+                upload: reserved.upload,
+                started: reserved.snapped,
+                attempt,
+            });
+            tried = Some(reserved);
+            match self.write(&held, &catalog).await {
+                Ok(()) => return Ok(Reservation::Reserved(reserved)),
+                Err(CatalogError::Bucket(BucketError::Conflict(_))) => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    pub(crate) async fn publish(
+        &self,
+        reserved: &Reserved,
+        manifest: ManifestDigest,
+    ) -> Result<Published, CatalogError> {
+        loop {
+            let held = self.read().await?;
+            if held
+                .catalog
+                .listed
+                .iter()
+                .any(|entry| entry.attempt == reserved.attempt)
+            {
+                return Ok(Published::Listed);
+            }
+            let ours: Vec<Pending<u64>> = held
+                .catalog
+                .pending
+                .iter()
+                .filter(|entry| entry.attempt == reserved.attempt)
+                .map(|entry| Pending {
+                    upload: entry.upload,
+                    started: at(entry.started),
+                })
+                .collect();
+            if ours.is_empty() {
+                return Ok(Published::Abandoned);
+            }
+            let base_listed = reserved.base.is_none_or(|base| {
+                held.catalog
+                    .listed
+                    .iter()
+                    .any(|entry| entry.upload == base.upload && entry.manifest == base.manifest)
+            });
+            if !base_listed
+                || !decide::publishes(
+                    &listed(&held.catalog),
+                    &ours,
+                    reserved.upload,
+                    reserved.base.map(|base| base.upload),
+                )
+            {
+                return Ok(Published::BaseGone);
+            }
+            let mut catalog = held.catalog.clone();
+            catalog
+                .pending
+                .retain(|entry| entry.attempt != reserved.attempt);
+            catalog.listed.push(CatalogEntry {
+                upload: reserved.upload,
+                attempt: reserved.attempt,
+                manifest,
+                tier: reserved.tier,
+                snapped: reserved.snapped,
+                base: reserved.base.map(|base| base.upload),
+            });
+            match self.write(&held, &catalog).await {
+                Ok(()) => return Ok(Published::Listed),
+                Err(CatalogError::Bucket(BucketError::Conflict(_))) => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    pub(crate) async fn listed_uploads(&self) -> Result<Vec<u64>, CatalogError> {
+        Ok(self
+            .read()
+            .await?
+            .catalog
+            .listed
+            .iter()
+            .map(|entry| entry.upload)
+            .collect())
+    }
+
     pub(crate) async fn prune(
         &self,
         schedule: &Schedule,
@@ -142,6 +304,11 @@ fn at(seconds: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
 }
 
+fn seconds(time: SystemTime) -> u64 {
+    time.duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
 fn listed(catalog: &Catalog) -> Vec<Listed<u64>> {
     catalog
         .listed
@@ -164,6 +331,20 @@ fn pending(catalog: &Catalog) -> Vec<Pending<u64>> {
             started: at(entry.started),
         })
         .collect()
+}
+
+fn newest(catalog: &Catalog) -> Newest {
+    let mut newest = Newest::default();
+    for entry in &catalog.listed {
+        let slot = match entry.tier {
+            Tier::Hourly => &mut newest.hourly,
+            Tier::Daily => &mut newest.daily,
+            Tier::Weekly => &mut newest.weekly,
+            Tier::Monthly => &mut newest.monthly,
+        };
+        *slot = (*slot).max(Some(at(entry.snapped)));
+    }
+    newest
 }
 
 #[cfg(test)]

@@ -81,6 +81,9 @@ pub const SNAPSHOT_TICK_ROUTE: &str = "Ployz.Snapshot.Tick";
 /// The dataset a send of `target` reads, with the snapshot's GUID and origin, observed in
 /// one answer under the plugin's mutation, so no receive replaces the copy between them.
 pub const SEND_POINT_ROUTE: &str = "Volume.SendPoint";
+pub const BACKUP_SNAP_ROUTE: &str = "Ployz.Backup.Snap";
+pub const BACKUP_SINCE_ROUTE: &str = "Ployz.Backup.Since";
+pub const BACKUP_KEEP_ROUTE: &str = "Ployz.Backup.Keep";
 
 /// A seed the daemon admitted under a Copy step, and what the step binds it to.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -237,6 +240,42 @@ pub struct SnapshotTicked {
     /// The Volumes whose data is past 90% of their size limit.
     #[serde(default)]
     pub nearly_full: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct BackupSnapRequest {
+    pub name: DockerVolumeName,
+    /// `backup-<key>`.
+    pub snapshot: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct BackupSnapped {
+    pub dataset: String,
+    /// `None` when the Pool is too full to take it.
+    pub guid: Option<SnapshotGuid>,
+    #[serde(default)]
+    pub origin: Option<ployz_core::VolumeOrigin>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct BackupKeepRequest {
+    pub name: DockerVolumeName,
+    /// The backup snapshots still held; every other loses its backup hold.
+    pub keep: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct BackupSinceRequest {
+    pub name: DockerVolumeName,
+    pub snapshots: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct BackupSince {
+    /// For each asked snapshot: whether the Volume was written since it, `None` when it
+    /// isn't on this Server.
+    pub written: Vec<Option<bool>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

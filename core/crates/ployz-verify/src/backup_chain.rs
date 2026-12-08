@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 use std::time::{Duration, SystemTime};
 
 use ployz_decide::backup::{
-    Listed, Newest, Pending, Plan, Pruned, Schedule, Tier, due, plan, prune,
+    Listed, Newest, Pending, Plan, Pruned, Schedule, Since, Tier, due, plan, prune,
     prune_ignoring_dependents, publishes, swept, swept_by_listing,
 };
 use stateright::{Model, Property};
@@ -261,13 +261,18 @@ impl BackupChain {
             return Uploader::Idle;
         };
         let listed = state.listed(read);
-        let written_since = |base: &usize| {
-            state
+        let since = |base: &usize| {
+            if state
                 .uploads
                 .get(*base)
                 .is_some_and(|base| state.version > base.version)
+            {
+                Since::Written
+            } else {
+                Since::Quiet
+            }
         };
-        let decided = plan(tier, &listed, written_since);
+        let decided = plan(tier, &listed, since);
         let skipped = self.has(Mutation::SkipQuietWeekly)
             && decided == Plan::Full
             && tier.full()

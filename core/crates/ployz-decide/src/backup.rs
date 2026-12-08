@@ -115,12 +115,17 @@ pub enum Plan<B> {
     Full,
 }
 
+/// What a Server knows of a Volume since a listed backup's snapshot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Since {
+    Written,
+    Quiet,
+    /// The snapshot isn't on this Server, so nothing can diff from it here.
+    Elsewhere,
+}
+
 #[must_use]
-pub fn plan<B: Copy>(
-    tier: Tier,
-    listed: &[Listed<B>],
-    written_since: impl Fn(&B) -> bool,
-) -> Plan<B> {
+pub fn plan<B: Copy>(tier: Tier, listed: &[Listed<B>], since: impl Fn(&B) -> Since) -> Plan<B> {
     let Some(least) = tier.least_base() else {
         return Plan::Full;
     };
@@ -131,10 +136,10 @@ pub fn plan<B: Copy>(
     else {
         return Plan::Full;
     };
-    if written_since(&base.backup) {
-        Plan::Diff { base: base.backup }
-    } else {
-        Plan::Skip
+    match since(&base.backup) {
+        Since::Written => Plan::Diff { base: base.backup },
+        Since::Quiet => Plan::Skip,
+        Since::Elsewhere => Plan::Full,
     }
 }
 

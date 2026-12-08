@@ -14,6 +14,8 @@ pub enum Kind {
     /// Asked for by a Service before its new Containers start in a Deploy.
     Asked,
     Manual,
+    /// The Volume loop's backup of one upload, held while a later backup diffs from it.
+    Backup,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -27,7 +29,13 @@ pub enum Pressure {
     Full,
 }
 
-const KINDS: [Kind; 4] = [Kind::Hourly, Kind::Pass, Kind::Asked, Kind::Manual];
+const KINDS: [Kind; 5] = [
+    Kind::Hourly,
+    Kind::Pass,
+    Kind::Asked,
+    Kind::Manual,
+    Kind::Backup,
+];
 
 impl Kind {
     #[must_use]
@@ -37,6 +45,7 @@ impl Kind {
             Self::Pass => "pass",
             Self::Asked => "asked",
             Self::Manual => "manual",
+            Self::Backup => "backup",
         }
     }
 
@@ -49,7 +58,8 @@ impl Kind {
             (Self::Hourly, false) => Some(24),
             (Self::Pass | Self::Asked, false) => Some(10),
             (Self::Pass, true) => Some(3),
-            (Self::Hourly | Self::Asked, true) => Some(0),
+            (Self::Hourly | Self::Asked | Self::Backup, true) => Some(0),
+            (Self::Backup, false) => Some(1),
             (Self::Manual, _) => None,
         }
     }
@@ -65,7 +75,7 @@ impl Kind {
 
     const fn room_rank(self) -> Option<u8> {
         match self {
-            Self::Hourly => Some(0),
+            Self::Hourly | Self::Backup => Some(0),
             Self::Pass => Some(1),
             Self::Asked => Some(2),
             Self::Manual => None,

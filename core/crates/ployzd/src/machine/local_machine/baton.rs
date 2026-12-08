@@ -934,6 +934,9 @@ impl LocalMachine {
                     tracing::warn!(error = %inline(&error), "the Volume loop's hour failed")
                 }
             }
+            if let Err(error) = self.back_up_hourly().await {
+                tracing::warn!(error = %inline(&error), "the Volume loop's backups failed");
+            }
         }
     }
 

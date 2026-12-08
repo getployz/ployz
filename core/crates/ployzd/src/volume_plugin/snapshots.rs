@@ -8,8 +8,13 @@ use super::{Dataset, PluginError, Result, VolumeName, VolumeStorage};
 use crate::{
     dataset_layout::DatasetLayout,
     machine_pool::MachinePool,
-    volume_copy::{SnapshotTakeRequest, SnapshotTickRequest, SnapshotTicked, TakenSnapshot},
+    volume_copy::{
+        BackupKeepRequest, BackupSince, BackupSinceRequest, BackupSnapRequest, BackupSnapped,
+        SnapshotTakeRequest, SnapshotTickRequest, SnapshotTicked, TakenSnapshot,
+    },
 };
+
+const BACKUP_HOLD: &str = "ployz-backup";
 
 pub(super) async fn take(
     State(storage): State<VolumeStorage>,
@@ -45,6 +50,27 @@ pub(super) async fn tick(
             .await
             .map_err(RpcError::from),
     )
+}
+
+pub(super) async fn backup_snap(
+    State(storage): State<VolumeStorage>,
+    Json(request): Json<BackupSnapRequest>,
+) -> Json<std::result::Result<BackupSnapped, RpcError>> {
+    Json(storage.backup_snap(&request).await.map_err(RpcError::from))
+}
+
+pub(super) async fn backup_since(
+    State(storage): State<VolumeStorage>,
+    Json(request): Json<BackupSinceRequest>,
+) -> Json<std::result::Result<BackupSince, RpcError>> {
+    Json(storage.backup_since(&request).await.map_err(RpcError::from))
+}
+
+pub(super) async fn backup_keep(
+    State(storage): State<VolumeStorage>,
+    Json(request): Json<BackupKeepRequest>,
+) -> Json<std::result::Result<(), RpcError>> {
+    Json(storage.backup_keep(&request).await.map_err(RpcError::from))
 }
 
 fn sync_filesystem(mountpoint: &str) -> Result<()> {
@@ -122,6 +148,116 @@ impl VolumeStorage {
         })
     }
 
+    async fn backup_snap(&self, request: &BackupSnapRequest) -> Result<BackupSnapped> {
+        backup_name(&request.snapshot)?;
+        let name = VolumeName::try_from(&request.name).map_err(PluginError::from)?;
+        let (_held, _installation) = self.admit_mutation().await?;
+        let pool = self
+            .pool
+            .one_usable()
+            .await?
+            .ok_or_else(|| PluginError::from("this Server has no Machine Pool".to_owned()))?;
+        let datasets = self.datasets(&pool).await?;
+        let dataset = VolumeStorage::dataset(&datasets, &pool, &name)?.ok_or_else(|| {
+            PluginError::from(format!("Volume {name} has no writer root on this Server"))
+        })?;
+        let root = Root {
+            dataset,
+            pressure: pool_pressure(pool_used(&pool), pool.size_bytes().get()),
+            name,
+        };
+        let guid = self
+            .take_named(&root, Kind::Backup, &request.snapshot)
+            .await?;
+        let origin = match guid {
+            Some(_) => {
+                self.hold_backup(&dataset.name, &request.snapshot).await?;
+                self.point(&dataset.name, &request.snapshot).await?.origin
+            }
+            None => None,
+        };
+        Ok(BackupSnapped {
+            dataset: dataset.name.clone(),
+            guid,
+            origin,
+        })
+    }
+
+    async fn backup_since(&self, request: &BackupSinceRequest) -> Result<BackupSince> {
+        let name = VolumeName::try_from(&request.name).map_err(PluginError::from)?;
+        let elsewhere = || BackupSince {
+            written: vec![None; request.snapshots.len()],
+        };
+        let Some(pool) = self.pool.one_usable().await? else {
+            return Ok(elsewhere());
+        };
+        let datasets = self.datasets(&pool).await?;
+        let Some(dataset) = VolumeStorage::dataset(&datasets, &pool, &name)? else {
+            return Ok(elsewhere());
+        };
+        let listed = self.listed(&dataset.name).await?;
+        let mut written = Vec::with_capacity(request.snapshots.len());
+        for snapshot in &request.snapshots {
+            written.push(if listed.iter().any(|listed| listed.name == *snapshot) {
+                Some(self.written_since_name(&dataset.name, snapshot).await?)
+            } else {
+                None
+            });
+        }
+        Ok(BackupSince { written })
+    }
+
+    async fn backup_keep(&self, request: &BackupKeepRequest) -> Result<()> {
+        let name = VolumeName::try_from(&request.name).map_err(PluginError::from)?;
+        let (_held, _installation) = self.admit_mutation().await?;
+        let Some(pool) = self.pool.one_usable().await? else {
+            return Ok(());
+        };
+        let datasets = self.datasets(&pool).await?;
+        let Some(dataset) = VolumeStorage::dataset(&datasets, &pool, &name)? else {
+            return Ok(());
+        };
+        for listed in self.listed(&dataset.name).await? {
+            if Kind::of(&listed.name) == Some(Kind::Backup)
+                && !request.keep.contains(&listed.name)
+                && self.backup_held(&dataset.name, &listed.name).await?
+            {
+                self.zfs(&[
+                    "release",
+                    BACKUP_HOLD,
+                    &format!("{}@{}", dataset.name, listed.name),
+                ])
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn hold_backup(&self, dataset: &str, snapshot: &str) -> Result<()> {
+        if !self.backup_held(dataset, snapshot).await? {
+            self.zfs(&["hold", BACKUP_HOLD, &format!("{dataset}@{snapshot}")])
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn backup_held(&self, dataset: &str, snapshot: &str) -> Result<bool> {
+        if !self
+            .listed(dataset)
+            .await?
+            .iter()
+            .any(|listed| listed.name == snapshot)
+        {
+            return Ok(false);
+        }
+        let holds = self
+            .zfs(&["holds", "-H", &format!("{dataset}@{snapshot}")])
+            .await?;
+        Ok(holds
+            .lines()
+            .any(|line| line.split('\t').nth(1) == Some(BACKUP_HOLD)))
+    }
+
     async fn snapshot_list(
         &self,
         request: &ployz_core::baton::ListSnapshotsRequest,
@@ -173,7 +309,7 @@ impl VolumeStorage {
                 Some(Kind::Pass) => SnapshotKind::BeforeDeploy,
                 Some(Kind::Asked) => SnapshotKind::Asked,
                 Some(Kind::Manual) => SnapshotKind::Manual,
-                None => continue,
+                Some(Kind::Backup) | None => continue,
             };
             snapshots.push(ListedSnapshot {
                 snapshot: snapshot.to_owned(),
@@ -357,6 +493,16 @@ impl VolumeStorage {
             ])
             .await?;
         Ok(written.trim() != "0")
+    }
+}
+
+fn backup_name(snapshot: &str) -> Result<()> {
+    if Kind::of(snapshot) == Some(Kind::Backup) {
+        Ok(())
+    } else {
+        Err(PluginError::from(format!(
+            "{snapshot:?} isn't a backup snapshot name"
+        )))
     }
 }
 
