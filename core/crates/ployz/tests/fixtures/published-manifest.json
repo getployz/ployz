@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "48c8051e015a",
+  "revision": "971cf7c10edc",
   "permissions": [
     "org:read",
     "org:settings",
@@ -817,7 +817,7 @@
         "member",
         "rm"
       ],
-      "about": "Remove a member from the Organization, or revoke a pending invite. Removing a member permanently deletes their Organization Tokens and agent connections there and ends their devices' access to its Servers. A revoked invite's link stops working at once; inviting again makes a new link.",
+      "about": "Remove a member from the Organization, or revoke a pending invite. Removing a member permanently deletes their Organization Tokens and agent connections there and ends their devices' access to its Servers through Ployz Cloud. Their passkeys and devices stay trusted on its Servers until you remove them with ployz device rm --left. A revoked invite's link stops working at once; inviting again makes a new link.",
       "title": "Remove a member or invite",
       "examples": [
         "ployz org member rm bob@example.com",
