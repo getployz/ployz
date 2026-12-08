@@ -130,9 +130,34 @@ impl LocalMachine {
                     }),
                     _ => HandoffWrite::None,
                 };
+                if let HandoffWrite::Mark(_) = &handoff
+                    && let Some(refusal) = self.unrestartable_mark(observed).await?
+                {
+                    return Ok(refused(now, refusal));
+                }
                 self.write(copy, (want, None), expect, None, handoff).await
             }
         }
+    }
+
+    async fn unrestartable_mark(
+        &self,
+        observed: &ployz_core::ContainerObservation,
+    ) -> Result<Option<ployz_core::ContainerRefusal>, Error> {
+        if super::is_running(&observed.runtime)
+            || !matches!(self.scope_now()?, super::Scope::Operator)
+        {
+            return Ok(None);
+        }
+        let refusal = self
+            .operator_start_refusal(self.docker()?, &observed.container_id, None)
+            .await?;
+        Ok(refusal.map(|refusal| {
+            refuse(
+                ployz_core::ContainerRefusalReason::RotationMismatch,
+                super::super::admission::refusal_text(&refusal),
+            )
+        }))
     }
 
     /// Writes In only once the copy is healthy. An unhealthy copy keeps its rotation,

@@ -1184,7 +1184,7 @@ impl Checked {
 }
 
 impl LocalMachine {
-    async fn operator_start_refusal(
+    pub(super) async fn operator_start_refusal(
         &self,
         containers: &ContainerRuntime,
         id: &ContainerId,
@@ -1197,15 +1197,15 @@ impl LocalMachine {
                 .await?
                 .err());
         }
-        let observed = containers
-            .observation()
-            .inspect_managed(id, &self.record().id())
-            .await?;
-        let stopped_by_run = run.is_some_and(|run| {
-            observed.handed_off.as_ref() == Some(run)
-                || *observed.rotation() == ployz_core::CopyRotation::Held(run.clone())
-        });
-        Ok((!stopped_by_run).then_some(AuthorityRefusal::Mismatch {
+        let handed_off = match run {
+            Some(run) => containers
+                .observation()
+                .handoff(id)
+                .await?
+                .is_some_and(|handoff| handoff.run == *run),
+            None => false,
+        };
+        Ok((!handed_off).then_some(AuthorityRefusal::Mismatch {
             field: MismatchField::KeptAdmission,
         }))
     }

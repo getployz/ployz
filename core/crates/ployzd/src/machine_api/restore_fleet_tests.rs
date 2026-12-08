@@ -181,21 +181,13 @@ async fn a_restore_starts_a_copy_with_no_kept_admission_its_run_stopped() {
     assert!(node.running(old));
 }
 
-#[tokio::test]
-async fn an_operator_starts_no_copy_with_no_kept_admission_its_run_did_not_stop() {
-    let fleet = Fleet::start().await;
-    let node = fleet.node(0);
-    let old = routed(&fleet, "api-old", "api").await;
-    ensured(&ask(node, out(old, true, None)).await);
-    ensured(&ask(node, stopped(old)).await);
-    forget_admission(node, old);
+fn operator(
+    node: &Node,
+    want: ContainerWant,
+) -> LocalBoxFuture<'_, Result<EnsuredContainer, tonic::Status>> {
     let mut request = Request::new(
         op::EnsureContainer::into_request(EnsureContainerRequest {
-            want: ContainerWant::Running {
-                container: RunTarget::Existing(id(old)),
-                rotation: RunRotation::Pending,
-                run: Some(run(RUN)),
-            },
+            want,
             rule: None,
             versions: Vec::new(),
         })
@@ -205,19 +197,53 @@ async fn an_operator_starts_no_copy_with_no_kept_admission_its_run_did_not_stop(
     request
         .metadata_mut()
         .insert(ployz_core::OPERATOR_SCOPE_HEADER, "1".parse().unwrap());
+    Box::pin(async move {
+        node.service
+            .ensure_container(request)
+            .answered()
+            .await
+            .map(|answer| {
+                answer
+                    .into_inner()
+                    .decode_response()
+                    .unwrap()
+                    .decode::<op::EnsureContainer>()
+                    .unwrap()
+            })
+    })
+}
 
-    let refused = node
-        .service
-        .ensure_container(request)
-        .answered()
+#[tokio::test]
+async fn an_operator_starts_no_copy_with_no_kept_admission_its_run_did_not_stop() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    let old = routed(&fleet, "api-old", "api").await;
+    node.set_state(old, json!({"Status": "exited", "ExitCode": 0}));
+    forget_admission(node, old);
+
+    let marked = operator(node, handed_off(old, RUN, slot("api-new", "api")))
         .await
-        .unwrap_err();
+        .unwrap();
+    assert!(
+        matches!(marked, EnsuredContainer::Refused { .. }),
+        "{marked:?}"
+    );
+    let started = operator(
+        node,
+        ContainerWant::Running {
+            container: RunTarget::Existing(id(old)),
+            rotation: RunRotation::Pending,
+            run: Some(run(RUN)),
+        },
+    )
+    .await
+    .unwrap_err();
 
     assert!(
-        refused
+        started
             .message()
             .contains("made before this server's upgrade"),
-        "{refused:?}"
+        "{started:?}"
     );
     assert!(!node.running(old));
 }
