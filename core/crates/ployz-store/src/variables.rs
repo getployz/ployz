@@ -13,10 +13,11 @@ use std::fmt;
 
 use ployz_core::config::{
     Characters, ClientSealedValue, CompiledEnvironmentIntent, CompiledNodeConfig, Generator,
-    PlainText, ResolveVariablesInput, ResolveVariablesResult, ResolvedConfigFile, ResolverValue,
-    SavedServiceIntent, SavedVariableIntent, SavedVariableValue, SecretCiphertext, ServiceEnvValue,
-    ValueFingerprint, ValuePart, ValuePartOwner, VariableProducer, VariableValue, is_deleted_owner,
-    parse_variable_template, render_variable_parts, resolve_config_file, resolve_variables,
+    Keypair, PlainText, ResolveVariablesInput, ResolveVariablesResult, ResolvedConfigFile,
+    ResolverValue, SavedServiceIntent, SavedVariableIntent, SavedVariableValue, SecretCiphertext,
+    ServiceEnvValue, ValueFingerprint, ValuePart, ValuePartOwner, VariableProducer, VariableValue,
+    is_deleted_owner, parse_variable_template, render_variable_parts, resolve_config_file,
+    resolve_variables,
 };
 use ployz_core::{ConfigFileName, EnvPart, EnvValue, RpcError, SealedScope, ServiceName, Template};
 use ring::rand::{SecureRandom as _, SystemRandom};
@@ -187,6 +188,22 @@ pub(crate) fn set(
         .variables
         .iter()
         .find(|variable| key.names(&variable.key));
+    let asked_keypair = match &input {
+        Some(
+            Input::Generate(Generator::Keypair(keypair))
+            | Input::ClientSealed(
+                _,
+                Some(GeneratedWrite {
+                    generator: Generator::Keypair(keypair),
+                    ..
+                }),
+            ),
+        ) => Some(keypair),
+        _ => None,
+    };
+    if let Some(keypair) = asked_keypair {
+        refuse_shared_public(environment.service(service)?, key, keypair)?;
+    }
     let kept = |current: &SavedVariableIntent| (current.value.clone(), None);
     let mut public_half = None;
     let (value, typed) = match (input, current) {
@@ -349,6 +366,29 @@ pub(crate) fn set(
         put_public(environment, service, &public, value)?;
     }
     Ok((true, typed))
+}
+
+fn refuse_shared_public(
+    service: &SavedServiceIntent,
+    key: &VariableKey,
+    keypair: &Keypair,
+) -> Result<(), RpcError> {
+    let public = VariableKey::parse(keypair.public_variable())?;
+    refuse_reserved(&public)?;
+    let shared = service.variables.iter().find(|other| {
+        !key.names(&other.key)
+            && matches!(
+                other.generator(),
+                Some(Generator::Keypair(theirs)) if public.names(theirs.public_variable())
+            )
+    });
+    match shared {
+        Some(other) => Err(error::conflict(
+            format!("{public} already holds the public key of {}", other.key),
+            json!({ "variable": key.as_str(), "public": public.as_str() }),
+        )),
+        None => Ok(()),
+    }
 }
 
 fn put_public(

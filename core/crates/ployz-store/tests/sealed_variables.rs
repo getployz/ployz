@@ -118,13 +118,20 @@ fn claim(store: &ConfigStore) -> ployz_store::Claimed {
 
 /// [`claim`], with what the admit or the claim refuses.
 fn try_deploy(store: &ConfigStore) -> Result<ployz_store::Claimed, RpcError> {
+    try_deploy_services(store, Vec::new())
+}
+
+fn try_deploy_services(
+    store: &ConfigStore,
+    services: Vec<ServiceName>,
+) -> Result<ployz_store::Claimed, RpcError> {
     let id = DeploymentId::parse("00000000-0000-4000-8000-000000000101").unwrap();
     store.write_trusted(
         &who(),
         &Admit::Deploy(Deploy {
             id: id.clone(),
             environment: EnvironmentRef::default(),
-            services: Vec::new(),
+            services,
             version: None,
             upload: None,
             accept_volume_loss: Vec::new(),
@@ -472,6 +479,23 @@ fn a_keypair_s_private_key_is_only_ever_sealed_and_its_public_key_lands_beside_i
         value(&store, "web.env.RELAY_PUBLIC_KEY"),
         json!(public_key(1))
     );
+
+    let error = edit(
+        &store,
+        "web.env.OTHER_KEY",
+        private_key("OTHER_KEY", RELAY_KEYPAIR, 3, Some(&public_key(3)), true),
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("already holds the public key of RELAY_SECRET_KEY"),
+        "{error:?}"
+    );
+    assert_eq!(
+        value(&store, "web.env.RELAY_PUBLIC_KEY"),
+        json!(public_key(1))
+    );
 }
 
 #[test]
@@ -494,6 +518,28 @@ fn a_keypair_the_store_is_asked_to_generate_waits_for_the_browser() {
     let error = try_deploy(&store).unwrap_err();
     assert!(
         error.message.contains("Deploy from the dashboard"),
+        "{error:?}"
+    );
+    store
+        .write(
+            &who(),
+            &CreateService {
+                id: ServiceLineageId::parse(uuid(4)).unwrap(),
+                environment: EnvironmentRef::default(),
+                name: ServiceName::parse("api").unwrap(),
+                image: Some("nginx:1".into()),
+                template: None,
+            },
+        )
+        .unwrap();
+    set(
+        &store,
+        "api.env.TRUSTED",
+        json!("${{ web.SIGNING_PUBLIC }}"),
+    );
+    let error = try_deploy_services(&store, vec![ServiceName::parse("api").unwrap()]).unwrap_err();
+    assert!(
+        error.message.contains("web.SIGNING_KEY has no value yet"),
         "{error:?}"
     );
 
