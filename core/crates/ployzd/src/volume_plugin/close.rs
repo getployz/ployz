@@ -23,7 +23,7 @@ use crate::dataset_layout::DatasetLayout;
 
 impl VolumeStorage {
     async fn close_preview(&self, preview: &PreviewNamespace) -> Result<PreviewClosed> {
-        let (_held, _installation) = self.admit_mutation().await?;
+        let _held = self.admit_mutation().await?;
         let (_pool_guard, pool) = self.imported_pool().await?;
         let mut closed = PreviewClosed::default();
         let Some(pool) = pool else {

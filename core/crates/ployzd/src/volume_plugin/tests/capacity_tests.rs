@@ -585,3 +585,35 @@ async fn a_hung_zfs_answers_not_responding_and_frees_the_installation() {
     );
     server.abort();
 }
+
+#[tokio::test]
+async fn only_creating_the_first_pool_waits_for_an_installation() {
+    let test = test_dir();
+    let storage = fake_first_pool(&test.0, 4096);
+    let installation = storage.installation.clone();
+    let socket = test.0.join("plugin.sock");
+    let server = tokio::spawn(serve(UnixListener::bind(&socket).unwrap(), storage));
+    let created = || {
+        fs::read_to_string(test.0.join("commands"))
+            .unwrap_or_default()
+            .contains("zpool create")
+    };
+
+    let installing = installation.try_installation().unwrap();
+    let refused = post(&socket, "/Storage.Prepare", json!({"data":1073741824u64})).await;
+    assert!(refused.get("Err").is_some(), "{refused}");
+    assert!(!created(), "a Pool was created beside an installation");
+    drop(installing);
+
+    let prepared = post(&socket, "/Storage.Prepare", json!({"data":1073741824u64})).await;
+    assert!(prepared.get("Ok").is_some(), "{prepared}");
+    assert!(created());
+
+    let _installing = installation.try_installation().unwrap();
+    let prepared = post(&socket, "/Storage.Prepare", json!({"data":1073741824u64})).await;
+    assert!(
+        prepared.get("Ok").is_some(),
+        "an installation held up storage on an existing Pool: {prepared}"
+    );
+    server.abort();
+}

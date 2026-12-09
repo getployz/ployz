@@ -1,6 +1,6 @@
 ---
 name: verify-upgrade-attempt
-description: Model-check one Machine upgrade attempt (request_locked's Accepted receipt, the .upgrade-active marker and the worker launch, the worker's work, and the settling readers settle, reconcile_locked and reconcile_for_install) and what MutationGate::try_mutation answers around it to daemon RPCs and the volume plugin, against the daemon, the worker and ployzd install being killed between two steps, ployzd install or a late worker holding the lock while daemon start settles, and clear_active returning Io before or after it removes the marker, using the Stateright model in core/crates/ployz-verify. Use when a change touches core/crates/ployzd/src/installer/upgrade.rs (request, request_locked, replay, latest, settle, work, reconcile, reconcile_for_install, reconcile_locked, launch_worker, worker_state), core/crates/ployzd/src/mutation.rs (MutationGate, try_mutation, try_installation, lock_installation, active, mark_active, clear_active), core/crates/ployzd/src/machine/local_machine.rs (inspect, admit_installation, finish_mutation, finish_installed, update's fast path, depart), core/crates/ployzd/src/machine/local_machine/upgrade.rs (request_machine_upgrade), core/crates/ployzd/src/daemon.rs (the start-up reconcile), core/crates/ployzd/src/installer/mod.rs (install_at), core/crates/ployzd/src/installer/host.rs (the daemon and volume plugin units), core/crates/ployzd/src/volume_plugin/storage.rs (admit_mutation), or MachineUpgradeOutcome::is_terminal (which MachineUpgradeAttempt::is_terminal delegates to) in core/crates/ployz-core/src/rpc/upgrade.rs.
+description: Model-check one Machine upgrade attempt (request_locked's Accepted receipt, the .upgrade-active marker and the worker launch, the worker's work, and the settling readers settle, reconcile_locked and reconcile_for_install) and what MutationGate::try_mutation answers around it to daemon RPCs and the volume plugin, against the daemon, the worker and ployzd install being killed between two steps, ployzd install or a late worker holding the lock while daemon start settles, and clear_active returning Io before or after it removes the marker, using the Stateright model in core/crates/ployz-verify. Use when a change touches core/crates/ployzd/src/installer/upgrade.rs (request, request_locked, replay, latest, settle, work, reconcile, reconcile_for_install, reconcile_locked, launch_worker, worker_state), core/crates/ployzd/src/mutation.rs (MutationGate, try_mutation, try_installation, lock_installation, active, mark_active, clear_active), core/crates/ployzd/src/machine/local_machine.rs (inspect, admit_installation, finish_mutation, finish_installed, update's fast path, depart), core/crates/ployzd/src/machine/local_machine/upgrade.rs (request_machine_upgrade), core/crates/ployzd/src/daemon.rs (the start-up reconcile), core/crates/ployzd/src/installer/mod.rs (install_at), core/crates/ployzd/src/installer/host.rs (the daemon and volume plugin units), core/crates/ployzd/src/volume_plugin/storage.rs (admit_mutation, creation_gate), or MachineUpgradeOutcome::is_terminal (which MachineUpgradeAttempt::is_terminal delegates to) in core/crates/ployz-core/src/rpc/upgrade.rs.
 ---
 
 # Verify the Machine upgrade attempt
@@ -24,7 +24,7 @@ Paths below are under `core/crates/ployzd/src/` unless they say otherwise, and a
   - A daemon start whose `clear_active` returns Io fails, and the daemon exits again (in `Daemon::start`).
 - **The worker** is its own transient unit (`installer/upgrade.rs:459-521`).
 - **`ployzd install`** is its own process, with its own reader slot (`State::install`). It runs beside the daemon's reader, including daemon start.
-- **The volume plugin** is its own unit (`write_units`, `activate_units`, `volume_plugin_socket_unit` and `volume_plugin_service_unit` in `installer/host.rs`). Its `admit_mutation` runs `try_mutation` (`volume_plugin/storage.rs:144-153`) whether or not the daemon is up.
+- **The volume plugin** is its own unit (`write_units`, `activate_units`, `volume_plugin_socket_unit` and `volume_plugin_service_unit` in `installer/host.rs`). Its `creation_gate` runs `try_mutation` (`volume_plugin/storage.rs`) whether or not the daemon is up, and only before it creates the first Machine Pool.
 
 The lock is an `flock` on an open file, so a kill releases it (`mutation.rs:37`).
 
@@ -61,11 +61,7 @@ The model has three askers:
     - image ingest (`ensure_image_ingest` in `machine/local_machine/container.rs`);
     - a Build's admission (`build.rs:196-201`).
   - The Update fast path (`LocalMachine::update` in `machine/local_machine.rs`, which calls `try_mutation` itself). It takes every update that leaves the name, the public IP and the advertised endpoints unchanged. That includes labels and the policy fields: `accepts_builds`, `accepts_services`, `accepts_ingress` and build concurrency (`MachineUpdate::is_policy_edit` in `core/crates/ployz-core/src/domain/machine.rs`). Other updates go through `finish_mutation`.
-- **`Asker::Plugin`**, for the volume plugin, at any time. Its `admit_mutation` gates:
-  - create (`volume_plugin/pool.rs:102`) and mount (`volume_plugin/storage.rs:269`);
-  - remove (`volume_plugin/removal.rs:40`) and resize (`volume_plugin/size.rs:27`);
-  - seed (`volume_plugin/seed.rs:165`), copy (`volume_plugin/copy.rs:145`) and departure (`volume_plugin/departure.rs:62`);
-  - the capacity reads (`volume_plugin/capacity.rs:112`, `:127`).
+- **`Asker::Plugin`**, for the volume plugin, at any time. Its `creation_gate` gates only the first Machine Pool's creation: a Volume create (`pool_or_gate` in `VolumeStorage::create`, `volume_plugin/pool.rs`), a copy's `first_pool` (`volume_plugin/copy.rs`) and capacity's prepare (`volume_plugin/capacity.rs`). Every other plugin route takes only the plugin's own mutation lock (`admit_mutation`), so an upgrade never waits on storage; the upgrade restarts the plugin, and each of those routes is crash-ordered.
 - **`Asker::Older`**, under the fix only. It stands for a release before the fix.
 
 **The settling readers.** `settle` (`installer/upgrade.rs:313-338`) repairs what a stopped writer left:
@@ -412,7 +408,7 @@ Each model step is a copy of code at the sync commit. Reread these when a diff t
 - `core/crates/ployzd/src/daemon.rs`: the start-up `reconcile`, and serving after it.
 - `core/crates/ployzd/src/installer/mod.rs`: `install_at`.
 - `core/crates/ployzd/src/installer/host.rs`: `ployz.service`'s `Restart=always` and `RestartSec=2`, and the volume plugin's own unit.
-- `core/crates/ployzd/src/volume_plugin/storage.rs`: `admit_mutation`.
+- `core/crates/ployzd/src/volume_plugin/storage.rs`: `creation_gate`.
 - `core/crates/ployz-core/src/rpc/upgrade.rs`: `MachineUpgradeOutcome::is_terminal`, which the model calls on one outcome per variant.
 
 Sync commit: `48582970f957293b4e37d63c7620a5d620b4a24b`. Every function in the list above was reread at it, and every line cited in `ployzd`, `ployz-core` and `ployz-verify` points at it. The CLI-side citations (`core/crates/ployz/...`) and the dashboard ones were not rechecked. Code in the list above that changed after it has not been rechecked.
