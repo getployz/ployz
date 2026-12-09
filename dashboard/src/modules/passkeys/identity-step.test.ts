@@ -1,5 +1,6 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { hostIdentityStep, identityAsk, identityStep } from "./identity-step";
+import { signWithPasskey } from "./passkey-statement";
 
 let unhost = () => {};
 afterEach(() => unhost());
@@ -39,4 +40,21 @@ it("rejects with a failure no second try can pass", async () => {
   await identityAsk.current()?.attempt();
   await expect(answer).rejects.toThrow("unsupported");
   expect(identityAsk.current()).toBeNull();
+});
+
+it("opens a direct prompt from the press itself, with no card in front of it", async () => {
+  unhost = hostIdentityStep();
+  const rawId = new Uint8Array([1, 2, 3]).buffer;
+  const bytes = new Uint8Array([4]).buffer;
+  const get = vi.fn(async () => ({ rawId, response: { authenticatorData: bytes, clientDataJSON: bytes, signature: bytes } }));
+  vi.stubGlobal("navigator", { credentials: { get } });
+  vi.stubGlobal("location", { hostname: "localhost" });
+  try {
+    const signed = await signWithPasskey("{}", "workflow", undefined, "skipped");
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(identityAsk.current()).toBeNull();
+    expect(signed.assertions).toHaveLength(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

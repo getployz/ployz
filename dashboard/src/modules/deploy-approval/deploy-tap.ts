@@ -11,7 +11,7 @@ import { StoreRefused } from "#/lib/refusal";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { type SessionOwner, sessionFor, signInSession } from "#/modules/passkeys/browser-session";
-import { type OnlyPasskey, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { type IdentityCard, type OnlyPasskey, signWithPasskey } from "#/modules/passkeys/passkey-statement";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { LOSS_MARK } from "#/modules/volume-placement/volume-placement.review";
 import type { DeployPlan, DeploySource, DeployTap } from "./deploy-tap.server";
@@ -79,7 +79,7 @@ type RuleGeneration = "kept" | "new";
 export const picksToSign = (picks: readonly PlannedPick[], covered: ReadonlySet<string | null>, generation: RuleGeneration = "kept") =>
   picks.filter((pick) => (generation === "new" || pick.signs || pick.refresh) && !covered.has(pick.builder_service));
 
-export const pickedAt = ({ at }: AdmitDeploy): { at?: Record<string, string> } => {
+export const pickedAt = ({ at }: Pick<AdmitDeploy, "at">): { at?: Record<string, string> } => {
   const picked = Object.entries(at ?? {}).flatMap(([service, commit]) => commit === undefined ? [] : [[service, commit] as const]);
   return picked.length === 0 ? {} : { at: Object.fromEntries(picked) };
 };
@@ -290,10 +290,10 @@ export type Answer = { readonly versions: PostedVersion[]; readonly rule?: Saved
 
 type Signing = Pick<Ask, "draft" | "inSession" | "passkeys" | "prior">;
 
-async function answerBundle(ask: Signing & { readonly draft: VersionsDraft }, owner: SessionOwner | null) {
+async function answerBundle(ask: Signing & { readonly draft: VersionsDraft }, owner: SessionOwner | null, card: IdentityCard) {
   const place = owner === null || ask.inSession === null ? null : { ...owner, cluster: ask.inSession.cluster };
-  const session = place === null ? null : await sessionFor(place, ask.passkeys);
-  if (session === null || ask.inSession === null) return { draft: ask.draft, proposal: await signWithPasskey(ask.draft.bundle, "workflow", ask.passkeys) };
+  const session = place === null ? null : await sessionFor(place, ask.passkeys, Date.now(), card);
+  if (session === null || ask.inSession === null) return { draft: ask.draft, proposal: await signWithPasskey(ask.draft.bundle, "workflow", ask.passkeys, card) };
   const { versionSteps } = await import("@ployz/sdk/authority");
   const now = Date.now();
   const draft = versionSteps({ ...ask.inSession, issued_at: now, expires_at: now + WINDOW_MS, signer: "session" });
@@ -301,9 +301,9 @@ async function answerBundle(ask: Signing & { readonly draft: VersionsDraft }, ow
   return { draft, proposal: await signInSession(session, draft.bundle, "workflow") };
 }
 
-export async function signVersions(ask: Signing, owner: SessionOwner | null = null): Promise<Answer> {
+export async function signVersions(ask: Signing, owner: SessionOwner | null = null, card: IdentityCard = "shown"): Promise<Answer> {
   if (ask.draft === null) return { versions: [] };
-  const { draft, proposal } = await answerBundle({ ...ask, draft: ask.draft }, owner);
+  const { draft, proposal } = await answerBundle({ ...ask, draft: ask.draft }, owner, card);
   const versions = draft.steps.map((step) => {
     const posted: PostedVersion = { statement: { body: step.body, signatures: [], proposal }, births: step.births };
     if (step.tag !== undefined) posted.pin = { tag: step.tag, image: step.image };

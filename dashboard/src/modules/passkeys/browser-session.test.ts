@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { removeInSession } from "#/modules/machines/removal-approval";
 import {
   answerInSession, endSession, forgetIfSessionOver, keepSessionsIn, liveSession, liveSessionIn, onSessionChange, SERVER_CLOCK_AHEAD_MARGIN_MS, sessionFor,
+  warmCloudClock,
 } from "./browser-session";
 import { memorySessions } from "./browser-session.test-fixture";
 import * as passkeys from "./passkey-statement";
@@ -33,6 +34,17 @@ describe("a browser session", () => {
     restore = keepSessionsIn(memorySessions(() => Promise.reject(new Error("offline"))));
     expect(await sessionFor(place)).toBeNull();
     expect(prompt.mock.calls).toEqual([]);
+  });
+
+  it("starts its grant on Cloud's clock read ahead of the press, never ahead of it", async () => {
+    const cloud = vi.fn(async () => Date.now() - 5_000);
+    restore();
+    restore = keepSessionsIn(memorySessions(cloud));
+    warmCloudClock();
+    await vi.waitFor(() => expect(cloud).toHaveBeenCalledTimes(1));
+    const started = await sessionFor(place);
+    expect(cloud).toHaveBeenCalledTimes(1);
+    expect(started?.issuedAt).toBeLessThanOrEqual(Date.now() - 4_000);
   });
 
   it("asks the passkey again once its grant reaches its end", async () => {
