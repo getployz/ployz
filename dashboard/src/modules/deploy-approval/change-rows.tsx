@@ -134,29 +134,26 @@ function ChangeRow({ row, summary, names }: { row: Row; summary: Summary; names:
   }
 }
 
-/** A risky line the signed draft doesn't hold, such as a Service the Deploy removes. */
-export type ExtraLine = { key: string; subject: string; label: string; risk: Exclude<Risk, "none">; detail?: string | undefined };
+export type RiskLine = { key: string; subject: string; label: string; risk: Exclude<Risk, "none">; detail?: string | undefined };
 
 const riskyRows = (draft: VersionsDraft | null) =>
   (draft?.summaries ?? []).flatMap((summary) => summary.rows.filter((row) => row.risk !== "none").map((row) => ({ summary, row })));
 
-/** Whether a Deploy holds anything `RiskyLines` lists. */
-export const hasRisk = (draft: VersionsDraft | null, picks: readonly PlannedPick[], extra: readonly ExtraLine[]) =>
+export const hasRisk = (draft: VersionsDraft | null, picks: readonly PlannedPick[], extra: readonly RiskLine[]) =>
   extra.length > 0 || picks.length > 0 || draft?.source !== undefined || riskyRows(draft).length > 0;
 
-/** Only the risky lines, each naming what it changes: data loss first. */
-export function RiskyLines({ draft, names, picks, extra }: { draft: VersionsDraft | null; names: ServiceNames; picks: readonly PlannedPick[]; extra: readonly ExtraLine[] }) {
+export function RiskyLines({ draft, names, picks, extra }: { draft: VersionsDraft | null; names: ServiceNames; picks: readonly PlannedPick[]; extra: readonly RiskLine[] }) {
   const rows = riskyRows(draft).sort((a, b) => Number(b.row.risk === "loss") - Number(a.row.risk === "loss"));
   const rule = draft?.source?.summary;
   return (
     <ul aria-label="Risky changes" className="flex flex-col text-sm">
-      {extra.filter((line) => line.risk === "loss").map((line) => <ExtraRow key={line.key} line={line} />)}
+      {extra.filter((line) => line.risk === "loss").map((line) => <RiskRow key={line.key} line={line} />)}
       {rows.map(({ summary, row }, index) => (
         <li key={`${summary.service}:${index}`}>
           <ChangeRow row={{ ...row, subject: row.subject ?? summary.service }} summary={summary} names={names} />
         </li>
       ))}
-      {extra.filter((line) => line.risk !== "loss").map((line) => <ExtraRow key={line.key} line={line} />)}
+      {extra.filter((line) => line.risk !== "loss").map((line) => <RiskRow key={line.key} line={line} />)}
       {picks.map((pick) => (
         <li key={`pick:${pick.builder_service}`}>
           <Line row={{ risk: "warning", subject: pick.builder_service, label: "Commit" }}>
@@ -183,7 +180,7 @@ export function RiskyLines({ draft, names, picks, extra }: { draft: VersionsDraf
   );
 }
 
-function ExtraRow({ line }: { line: ExtraLine }) {
+function RiskRow({ line }: { line: RiskLine }) {
   return (
     <li>
       <Line row={line}>{line.detail === undefined ? undefined : <span className="font-mono text-xs text-muted-foreground">{line.detail}</span>}</Line>

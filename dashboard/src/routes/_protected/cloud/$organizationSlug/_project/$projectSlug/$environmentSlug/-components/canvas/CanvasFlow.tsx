@@ -908,7 +908,6 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
 
 const changes = (groups: readonly ChangeGroup[]) => groups.reduce((count, group) => count + group.changeCount, 0);
 
-/** Which Service a running Deployment is on, and how far through them: "Deploying web · 1 of 2". */
 function useServiceProgress(organizationSlug: string, deploymentId: string | null) {
   const view = useCachedStoreView(organizationSlug, deploymentId === null ? null : deploymentQuery(deploymentId));
   return (id: string) => {

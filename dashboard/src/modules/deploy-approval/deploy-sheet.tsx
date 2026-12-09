@@ -24,24 +24,17 @@ class DeployNotSent extends Error {}
 
 const NOTHING_DEPLOYED = " Nothing deployed.";
 
+const nothingDeployed = (message: string) =>
+  message.endsWith(NOTHING_DEPLOYED.trim()) ? "" : /[.!?]$/u.test(message) ? NOTHING_DEPLOYED : `.${NOTHING_DEPLOYED}`;
+
 /** Tells the person their Deploy went without the automatic deploy rule, and why. */
 export function warnHeld(held: Held | null) {
   if (held === null) return;
   toast.warning(held.unchecked ? "Deployed. Pushes may wait for approval." : "Deployed. Pushes wait for approval.", { description: held.reason });
 }
 
-/**
- * Asked before a Deploy signs or goes, with what it signs (null when nothing): resolves false when the person cancels.
- * A caller whose press already was the approval passes none.
- */
 export type Confirm = (ask: Ask | null) => Promise<boolean>;
 
-/**
- * Admits a person's Deploy from this tab. When its Servers run a Service only signed, the press signs it straight away:
- * in the browser session when one is open, else with the browser's passkey sheet. When the Store asks the caller to
- * confirm a Volume loss, the caller's accepted retry of the same plan takes the same answer with no second tap. `drop`
- * forgets that answer when the caller cancels.
- */
 export function useDeployTap(organizationSlug: string) {
   const writer = useStoreWriter(organizationSlug);
   const owner = useSessionOwner(organizationSlug);
@@ -83,7 +76,7 @@ export function useDeployTap(organizationSlug: string) {
 
   function notSent<T>(error: T) {
     if (isUnauthorized(error)) return new DeployNotSent();
-    if (error instanceof StoreRefused) toastProblem(refusalProblem(error), error.message.endsWith(NOTHING_DEPLOYED.trim()) ? "" : NOTHING_DEPLOYED);
+    if (error instanceof StoreRefused) toastProblem(refusalProblem(error), nothingDeployed(error.message));
     else toast.error("Couldn't reach Ployz Cloud. Try again.");
     return new DeployNotSent();
   }
@@ -105,7 +98,8 @@ export function useDeployTap(organizationSlug: string) {
     try {
       return await signVersions(ask, signer, "skipped");
     } catch (error) {
-      toastProblem(passkeyDeclined(error).problem, NOTHING_DEPLOYED);
+      const { problem } = passkeyDeclined(error);
+      toastProblem(problem, nothingDeployed(problem.message));
       throw new DeployNotSent();
     } finally {
       setSigning(false);
@@ -147,21 +141,16 @@ export function useDeployTap(organizationSlug: string) {
       return new DeployNotSent();
     },
     refused: (problem) => {
-      toastProblem(problem, NOTHING_DEPLOYED);
+      toastProblem(problem, nothingDeployed(problem.message));
       return new DeployNotSent();
     },
     held: warnHeld,
   });
 
-  /** Deploys `command`, first asking `confirm` when given; rejects when it wasn't sent, after saying why. */
   const admit = (command: AdmitDeploy, handles: readonly string[] = [], confirm: Confirm | null = null) =>
     deployWith(stepsFor(confirm), command, handles);
 
-  /**
-   * Plans and signs `command` without sending it, for a caller that asks one more question first: its retry of the
-   * same plan carries the answer. Resolves false when it wasn't signed, after saying why.
-   */
-  async function approve(command: AdmitDeploy, confirm: Confirm | null = null): Promise<boolean> {
+    async function approve(command: AdmitDeploy, confirm: Confirm | null = null): Promise<boolean> {
     try {
       const steps = stepsFor(confirm);
       const prepared = await steps.prepare(command);

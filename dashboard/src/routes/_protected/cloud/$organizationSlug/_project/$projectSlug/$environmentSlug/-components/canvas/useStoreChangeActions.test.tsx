@@ -212,7 +212,7 @@ it("leaves a Deploy the Store refused for a review that moved elsewhere unadmitt
   const test = setup();
   test.write.mockResolvedValueOnce(refusal("conflict", { revision: 5 }));
   act(() => { fireEvent.click(screen.getByText("Deploy now")); });
-  await waitFor(() => expect(toast.error).toHaveBeenCalledWith("refused: conflict Nothing deployed."));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith("refused: conflict. Nothing deployed."));
   expect(test.admits()).toMatchObject([{ command: "admit", version: "2:1:0" }]);
   expect(admittedIds).toEqual([]);
 });
@@ -362,7 +362,7 @@ it("fails closed when the Servers can't be checked: nothing to accept, and the S
   test.write.mockResolvedValueOnce(refusal("unavailable", { volumes: ["pg-data"] }));
 
   act(() => { fireEvent.click(screen.getByText("Deploy now")); });
-  await waitFor(() => expect(toast.error).toHaveBeenCalledWith("refused: unavailable Nothing deployed."));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith("refused: unavailable. Nothing deployed."));
   expect(screen.queryByPlaceholderText("shop/production")).toBeNull();
   expect(test.write).toHaveBeenCalledTimes(1);
   expect(admittedIds).toEqual([]);

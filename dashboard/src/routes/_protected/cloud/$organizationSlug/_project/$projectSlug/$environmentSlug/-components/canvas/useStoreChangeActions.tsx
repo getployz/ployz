@@ -9,7 +9,7 @@ import { useVolumeLossCheck, type VolumeLossCheck } from "#/modules/config-store
 import type { PlacementLoss } from "#/modules/volume-placement/volume-placement.review";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { admitDeploy } from "#/modules/config-store/admit-deploy";
-import type { ExtraLine } from "#/modules/deploy-approval/change-rows";
+import type { RiskLine } from "#/modules/deploy-approval/change-rows";
 import { hasRisk } from "#/modules/deploy-approval/change-rows";
 import { type Confirm, useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
 import type { Ask } from "#/modules/deploy-approval/deploy-tap";
@@ -19,12 +19,11 @@ const NO_PLACEMENT_LOSS: PlacementLoss = { items: [], losesWrites: false, accept
 /** A Deploy's own words: what it ships (optional; the Store trims it). */
 type Message = string | null;
 /** Whether a Deploy keeps the Services the Environment runs but doesn't hold; by default it removes them. */
-export type DeployChoice = { noPrune: boolean; /** The press was the approval itself, as Deploy in Details is. */ approved?: boolean };
+export type DeployChoice = { noPrune: boolean; approved?: boolean };
 const PRUNES: DeployChoice = { noPrune: false };
 /** What a Deploy or Save would delete, waiting on the user. */
 type Loss = { action: Action; check: VolumeLossCheck; message: Message; choice: DeployChoice };
-/** A Deploy's risky lines, waiting on the person's Confirm. */
-export type DeployReview = { ask: Ask | null; extra: readonly ExtraLine[]; confirm: () => void; cancel: () => void };
+export type DeployReview = { ask: Ask | null; extra: readonly RiskLine[]; confirm: () => void; cancel: () => void };
 /** How a Deploy or Save went: done, failed (the writer toasted why), asking first, or not sent while a field still stages. */
 type Outcome = { status: "done" } | { status: "failed" } | { status: "asks"; loss: Loss } | { status: "staging" };
 
@@ -47,7 +46,6 @@ type Outcome = { status: "done" } | { status: "failed" } | { status: "asks"; los
 export function useStoreChangeActions(organizationSlug: string, environment: EnvironmentRef,
   /** The version of the review the user sees: every action acts on exactly it, and a newer one is refused. */
   version: string, onAdmitted: (deploymentId: string) => void, placementLoss: PlacementLoss = NO_PLACEMENT_LOSS,
-  /** What the Store's review removes, listed with the risky lines a Deploy from the bar asks to confirm. */
   removed: readonly string[] = []) {
   const writer = useStoreWriter(organizationSlug);
   const tap = useDeployTap(organizationSlug);
@@ -81,9 +79,9 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
   }, [queryClient, organizationSlug, environment]);
 
   /** Deploys or saves; resolves with how it went, holding what it would delete when the Store asks first. */
-  const extra: ExtraLine[] = [
-    ...placementLoss.items.map((item): ExtraLine => ({ key: `loss:${item.name}`, subject: item.name, label: "Deletes data", risk: "loss", detail: item.detail })),
-    ...removed.map((name): ExtraLine => ({ key: `removed:${name}`, subject: name, label: "Removed", risk: "loss" })),
+  const extra: RiskLine[] = [
+    ...placementLoss.items.map((item): RiskLine => ({ key: `loss:${item.name}`, subject: item.name, label: "Deletes data", risk: "loss", detail: item.detail })),
+    ...removed.map((name): RiskLine => ({ key: `removed:${name}`, subject: name, label: "Removed", risk: "loss" })),
   ];
   const confirm: Confirm = (ask) => {
     if (!hasRisk(ask?.draft ?? null, ask?.picks ?? [], extra)) return Promise.resolve(true);
@@ -121,7 +119,6 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
 
   function deployCommand(id: string, { accept, version }: { accept: readonly string[]; version: string }, message: Message, choice: DeployChoice) {
     const command = admitDeploy(environment, id, { version, acceptVolumeLoss: accept, message: message?.trim() || null });
-    // A Store from before no_prune refuses a Deploy carrying it, so only a Deploy that keeps other services sends it.
     if (choice.noPrune) command.no_prune = true;
     return command;
   }
@@ -145,10 +142,6 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
     savePending.current = null;
   }
 
-  /**
-   * Deploys from the bar, which first lists the risky lines and waits for Confirm, or from a press that already was the
-   * approval (`approved`). A Deploy that deletes Volume data asks to type where only after it is approved and signed.
-   */
   function deploy(message: Message, choice = PRUNES) {
     if (inFlight.current) return;
     inFlight.current = true;

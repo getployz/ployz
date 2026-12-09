@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Spinner } from "#/components/ui/spinner";
 import { useDeployApproval } from "#/modules/deploy-approval/approve-deploy";
 import { keptAnswer } from "#/modules/deploy-approval/kept-answer";
+import { destroyedLine } from "#/modules/deploy-approval/review";
 import { ProposalChanges } from "#/modules/deploy-approval/proposal-changes";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { askPasskey } from "#/modules/passkeys/passkey-statement";
@@ -111,11 +112,14 @@ function PendingProposal({ organizationSlug, proposal, listed }: { organizationS
   const [approvals] = useState(() => keptAnswer<Approval>());
   const [unanswered, setUnanswered] = useState(false);
   const call = onlyCall(proposal);
-  const losses = proposal.steps.flatMap((step, index) => stepLosses(step).map((loss, at) => ({ key: `${index}-${at}`, ...loss })));
-  const destroys = losses.length > 0;
   const [first] = proposal.steps;
   const deploy = first !== undefined && isDeploy(first) ? first : null;
   const deploying = useDeployApproval(organizationSlug, deploy === null ? null : proposal, false);
+  const losses = [
+    ...proposal.steps.flatMap((step, index) => stepLosses(step).map((loss, at) => ({ key: `${index}-${at}`, ...loss }))),
+    ...(deploying.review?.effects ?? []).map((effect) => ({ key: `deploy:${effect.kind}:${effect.path}`, ...destroyedLine(effect) })),
+  ];
+  const destroys = losses.length > 0;
   const deployBusy = deploying.busy !== null && deploying.busy !== "denying";
 
   const land = (answer: Awaited<ReturnType<typeof decideProposal>>) => {

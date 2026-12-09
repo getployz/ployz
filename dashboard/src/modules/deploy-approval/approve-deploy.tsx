@@ -43,18 +43,11 @@ const waitingDeploy = (proposal: ProposalView | null | undefined): Waiting | nul
   return proposal?.status === "presented" && step !== undefined && isDeploy(step) ? { id: proposal.id, steps: proposal.steps, command: step.deploy.command } : null;
 };
 
-/**
- * Plans `waiting` again as it is now with this person's own passkeys. A copied password with no value yet is made
- * here first, then the proposal is read again and planned. A plan that moved since it was asked for is denied, so the
- * one who asked asks again.
- */
-async function planDeploy(organizationSlug: string, queryClient: QueryClient, sealer: () => Promise<Sealer>, waiting: Waiting): Promise<Page | null> {
+async function planDeploy(organizationSlug: string, queryClient: QueryClient, sealer: () => Promise<Sealer>, waiting: Waiting): Promise<Page> {
   const { id, steps, command } = waiting;
   const planned = await prepareDeployTapServerFn({
     data: { organizationSlug, environment: command.environment, services: [...command.services ?? []], rule: true, ...pickedAt(command) },
   });
-  // Each Pending value is made and sealed here, and lands only on the revision this Deploy was asked at. Cloud binds
-  // the filled Deploy to the Store's review then, so the proposal is read again and that is planned.
   const filled = await fillPending(command, planned, sealer, async (changes) => {
     const made = await fillDeployServerFn({ data: { organizationSlug, id, version: command.version ?? null, changes } });
     if (!made.ok) throw new Error(made.message);
@@ -62,7 +55,7 @@ async function planDeploy(organizationSlug: string, queryClient: QueryClient, se
   });
   if (filled !== null) {
     await queryClient.invalidateQueries({ queryKey: proposalOptions(organizationSlug, id).queryKey });
-    return null;
+    return { kind: "reading" };
   }
   const operation = await statementOperation(await proposalStatement({ id, steps }));
   const prepared = await prepareDeploy(command, async () => planned, ownerLookup(queryClient, organizationSlug), Date.now(), operation);
@@ -80,18 +73,11 @@ const stopped = <T,>(error: T): Page =>
 const lostKind = (kind: DestructiveKind) =>
   kind === "removes_service" ? "service" as const : kind === "deletes_volume" || kind === "restores_volume" ? "volume" as const : null;
 
-/** What a Deploy deletes for good, which its approver types the Environment's name to confirm. */
 const lossItems = (review: StoreReview | undefined): DeletionItem[] => (review?.effects ?? []).flatMap((effect) => {
   const kind = lostKind(effect.kind);
   return kind === null || effect.name === undefined ? [] : [{ kind, name: effect.name, detail: destroyedLine(effect).verb }];
 });
 
-/**
- * One proposal's Deploy, approved by one press: it plans (ahead with `eager`, else on the press), signs with this
- * person's passkey, and approves. A tap that signs versions binds the proposal's statement as their bundle's operation,
- * so Cloud checks the same answer; a Deploy with nothing for Servers to check signs the statement itself. A Deploy that
- * deletes data asks to type where only after it is signed, and approves with that same answer.
- */
 export function useDeployApproval(organizationSlug: string, proposal: ProposalView | null | undefined, eager: boolean) {
   const queryClient = useQueryClient();
   const sealer = useRef(useSealing(organizationSlug).sealer);
@@ -113,7 +99,7 @@ export function useDeployApproval(organizationSlug: string, proposal: ProposalVi
     if (!eager || command === null || steps === null || id === null) return;
     let live = true;
     planDeploy(organizationSlug, queryClient, sealer.current, { id, steps, command })
-      .then((planned) => { if (live && planned !== null) setPage(planned); }, (error) => { if (live) setPage(stopped(error)); });
+      .then((planned) => { if (live) setPage(planned); }, (error) => { if (live) setPage(stopped(error)); });
     return () => { live = false; };
   }, [eager, organizationSlug, id, command, steps, queryClient, round]);
 
@@ -153,12 +139,12 @@ export function useDeployApproval(organizationSlug: string, proposal: ProposalVi
     if (current.kind !== "ready") {
       setBusy("planning");
       const planned = await planDeploy(organizationSlug, queryClient, sealer.current, waiting).then(async (first) => {
-        if (first !== null) return first;
+        if (first.kind !== "reading") return first;
         const filled = waitingDeploy(await queryClient.fetchQuery(proposalOptions(organizationSlug, waiting.id)));
-        return filled === null ? null : await planDeploy(organizationSlug, queryClient, sealer.current, filled);
+        return filled === null ? first : await planDeploy(organizationSlug, queryClient, sealer.current, filled);
       }).catch(stopped);
       setBusy(null);
-      if (planned === null) return setProblem({ message: "Couldn't plan this deploy. Try again." });
+      if (planned.kind === "reading") return setProblem({ message: "Couldn't plan this deploy. Try again." });
       setPage(planned);
       if (planned.kind === "stopped") return setProblem(planned);
       if (planned.kind !== "ready") return;
@@ -168,7 +154,7 @@ export function useDeployApproval(organizationSlug: string, proposal: ProposalVi
     let approval = kept?.prepared === prepared ? kept.approval : null;
     if (approval === null) {
       setBusy("passkey");
-      const answer = await askPasskey<Approval>(() => prepared.kind === "ask" ? signVersions(prepared.ask) : signProposal(proposal));
+      const answer = await askPasskey<Approval>(() => prepared.kind === "ask" ? signVersions(prepared.ask, null, "skipped") : signProposal(proposal));
       setBusy(null);
       if (!answer.ok) return setProblem(answer.problem);
       approval = answer.value;
@@ -201,11 +187,6 @@ export function useDeployApproval(organizationSlug: string, proposal: ProposalVi
   return { page, problem, busy, approve, deny, retrying: kept !== null && page.kind === "ready" && kept.prepared === page.prepared, dialog, review };
 }
 
-/**
- * The page a link opens: one proposal's Deploy, planned again as it is now, with what it destroys, what the passkey
- * signs and the automatic deploy rule included when a Service builds from source and no rule covers it. One press
- * signs and approves it.
- */
 export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: string; id: string }) {
   const { data: proposal, isPending } = useQuery(proposalOptions(organizationSlug, id));
   const { page, problem, busy, approve, deny, retrying, dialog, review } = useDeployApproval(organizationSlug, proposal, true);

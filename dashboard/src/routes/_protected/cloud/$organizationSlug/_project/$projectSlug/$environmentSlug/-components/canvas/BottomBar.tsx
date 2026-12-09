@@ -73,7 +73,6 @@ type BottomBarProps = {
   latest?: DeploymentSummary | null;
   /** A running Deploy's storage step, in words, while it moves or copies a Volume before its Services. */
   storage?: (deploymentId: string) => string | null;
-  /** A running Deploy's Service in words, and how far through them it is: "Deploying web · 1 of 2". */
   progress?: (deploymentId: string) => string | null;
   /** Listed in Details after the changes: the broken references. */
   after?: ReactNode;
@@ -84,10 +83,8 @@ type BottomBarProps = {
   /** A write the Store hasn't answered for yet, in words (Discarding…). */
   busy?: ReadonlySet<Busy>;
   preparingDeploy?: boolean;
-  /** A Deploy was approved and goes: the bar shows it queued until its Deployment lists. */
   queued?: boolean;
   signing?: boolean;
-  /** A Deploy's risky lines, which grow the bar until Confirm or Cancel. */
   review?: DeployReview | null;
   discarding?: ReadonlySet<string>;
 };
