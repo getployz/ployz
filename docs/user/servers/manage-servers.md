@@ -18,6 +18,7 @@ status only when someone should look.
 | --- | --- |
 | Green dot, no word | The server is up and in touch with your other servers. |
 | **Building** | Online, and running builds right now. |
+| **Degraded** | Online, but its storage stopped answering. Hover it to see since when. |
 | **Offline** | Your other servers can't reach it. See [A server shows Offline](../troubleshooting/servers.md#a-server-shows-offline). |
 | **Unknown** | Ployz can't tell whether it's up. Check it as you would an offline one. |
 | **Upgrading** | Ployz is upgrading it. See [Upgrade Ployz on a server](#upgrade-ployz-on-a-server). |

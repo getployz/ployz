@@ -18,7 +18,7 @@ afterEach(() => {
 const machine: RuntimeMachineRecord = {
   id: "1".repeat(32), name: "web-1", subnet: null, joinedAt: null, publicIp: null, acceptsIngress: true, endpoints: [], acceptsBuilds: false, acceptsServices: true,
   storage: "pool", buildConcurrency: null, region: null, labels: {}, effectiveBuildConcurrency: 1, building: false, daemonVersion: "0.3.0-beta.2", capabilities: [],
-  sealing: null, membership: "down", heard: "answered", unanswered: false, observedContainerCount: 0, observedAt: "2026-10-14T00:00:00Z",
+  sealing: null, degraded: null, membership: "down", heard: "answered", unanswered: false, observedContainerCount: 0, observedAt: "2026-10-14T00:00:00Z",
 };
 
 async function renderOffline(last = false) {
