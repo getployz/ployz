@@ -100,7 +100,8 @@ pub use scope::{
     KeyScope, PlaceService, Reach, TrustedGrant, ValueReach,
 };
 pub use session::{
-    EndSession, Ending, GrantDigest, InSession, SessionClock, SessionGrant, SessionTerms,
+    EndSession, Ending, GrantDigest, InSession, SessionAdmission, SessionClock, SessionGrant,
+    SessionTerms, VersionBodyDigest,
 };
 pub use source::{
     ReviewedSource, SOURCE_IMAGE_PREFIX, SignedSource, SourceBuildMac, SourceBuilt, SourceError,

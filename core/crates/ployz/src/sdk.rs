@@ -774,6 +774,36 @@ impl Session {
             .await
     }
 
+    /// When a Server admitted each of `versions` while its session was live, in order: none
+    /// for one no session signed or none admitted.
+    ///
+    /// # Errors
+    /// Returns cancellation or transport errors.
+    pub async fn admitted_at(
+        &self,
+        versions: &[ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>],
+    ) -> Result<Vec<Option<ployz_core::authority::Timestamp>>, RpcError> {
+        let asked: Vec<_> = (versions.iter())
+            .map(ployz_core::authority::SessionAdmission::of)
+            .collect();
+        let sent: Vec<_> = asked.iter().flatten().copied().collect();
+        let mut answered = match sent.is_empty() {
+            true => Vec::new(),
+            false => {
+                self.unary::<op::AdmittedVersions>(
+                    ployz_core::AdmittedVersionsRequest { versions: sent },
+                    Call::read(),
+                )
+                .await?
+                .admitted_at
+            }
+        }
+        .into_iter();
+        Ok((asked.iter())
+            .map(|admission| admission.and_then(|_| answered.next().flatten()))
+            .collect())
+    }
+
     /// Hand the entry Machine a signed approval of a join waiting there.
     ///
     /// # Errors

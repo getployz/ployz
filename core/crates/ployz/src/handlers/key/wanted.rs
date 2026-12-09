@@ -6,7 +6,7 @@
 use clap::ArgMatches;
 use ployz_core::authority::{
     Approved, Cap, CapSet, GrantVolume, KeyName, KeyPlace, KeyPlaces, KeyScope, PlaceService,
-    TrustedKeys,
+    SessionAdmission, Timestamp, TrustedKeys,
 };
 use ployz_core::{
     DockerVolumeName, Namespace, SealingPublicKey, ServiceName, ServiceVolumeReference,
@@ -178,6 +178,9 @@ fn place_service(
     })
 }
 
+/// When a Server admitted a session-signed version while its session was live.
+pub(super) type Admitted<'a> = dyn FnMut(SessionAdmission) -> Option<Timestamp> + 'a;
+
 fn uuid(id: &str) -> Result<Uuid, Error> {
     Uuid::parse_str(id).map_err(|_| {
         Error::conflict(format!(
@@ -198,12 +201,19 @@ pub(super) fn wanted(
     typed: &Typed,
     places: Vec<Resolved>,
     (trusted, cluster): (&TrustedKeys, SealingPublicKey),
+    admitted: &mut Admitted<'_>,
 ) -> Result<Wanted, Error> {
     let mut volumes = Vec::new();
     let mut shown: Vec<String> = places.iter().map(|place| place.label.clone()).collect();
     for resolved in &places {
         for (service, reference) in &typed.volumes {
-            let entry = root_volume(store, resolved, (service, reference), (trusted, cluster))?;
+            let entry = root_volume(
+                store,
+                resolved,
+                (service, reference),
+                (trusted, cluster),
+                admitted,
+            )?;
             shown.push(format!(
                 "volume {service}/{reference} in {} ({})",
                 resolved.place.namespace, entry.name
@@ -230,6 +240,7 @@ pub(super) fn added(
     grant: &ployz_core::authority::Grant,
     asked: &[(ServiceName, ServiceVolumeReference)],
     (trusted, cluster): (&TrustedKeys, SealingPublicKey),
+    admitted: &mut Admitted<'_>,
 ) -> Result<Wanted, Error> {
     let KeyPlaces::Only(places) = &grant.scope.places else {
         return Err(Error::conflict(format!(
@@ -259,7 +270,13 @@ pub(super) fn added(
         let mut refused = None;
         let mut found = false;
         for place in &resolved {
-            match root_volume(store, place, (service, reference), (trusted, cluster)) {
+            match root_volume(
+                store,
+                place,
+                (service, reference),
+                (trusted, cluster),
+                admitted,
+            ) {
                 Ok(entry) => {
                     found = true;
                     shown.push(format!(
@@ -296,6 +313,7 @@ fn root_volume(
     resolved: &Resolved,
     (service, reference): (&ServiceName, &ServiceVolumeReference),
     (trusted, cluster): (&TrustedKeys, SealingPublicKey),
+    admitted: &mut Admitted<'_>,
 ) -> Result<GrantVolume, Error> {
     let namespace = &resolved.place.namespace;
     let runtime = store
@@ -331,6 +349,7 @@ fn root_volume(
         (**spec).clone(),
         (trusted, cluster),
         (namespace, &runtime),
+        SessionAdmission::of(statement).and_then(|asked| admitted(asked)),
     )
     .ok_or_else(forged)?;
     let spec = approved.spec();

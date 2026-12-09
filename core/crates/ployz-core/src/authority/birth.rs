@@ -13,6 +13,7 @@ use super::{
     canonical::Timestamp,
     deploy::PayloadDigest,
     keys::Signed,
+    session::SessionClock,
     shown::Shown,
     version::{self, ServiceVersion},
 };
@@ -376,13 +377,30 @@ pub struct Approved {
 impl Approved {
     /// `spec` as `statement` approved it, when `statement` opens as a root under `trusted`
     /// for `cluster`, names `service` in `namespace`, and `spec` comes to its digest.
+    ///
+    /// `admitted` is when a Server admitted this exact statement. A session-signed one
+    /// opens only with it, judged at that time, so a session that has since lapsed or
+    /// ended still vouches for what it got admitted and for nothing else.
     #[must_use]
     pub fn verify(
         statement: &Signed<ServiceVersion>,
         spec: RequestedServiceSpec,
         (trusted, cluster): (&TrustedKeys, SealingPublicKey),
         (namespace, service): (&Namespace, &ServiceName),
+        admitted: Option<Timestamp>,
     ) -> Option<Self> {
+        let then;
+        let trusted = match admitted {
+            Some(now) => {
+                then = trusted.clone().with_session_clock(SessionClock {
+                    cluster,
+                    now,
+                    ended: Vec::new(),
+                });
+                &then
+            }
+            None => trusted,
+        };
         let version = version::open_root(statement, trusted, cluster).ok()?;
         let digest = PayloadDigest::of(&spec, namespace).ok();
         (version.service == *service

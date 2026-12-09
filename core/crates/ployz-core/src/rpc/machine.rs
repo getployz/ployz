@@ -13,7 +13,7 @@ use crate::{
     AdvertisedEndpoint, CapabilityName, Machine, MachineId, MachineName, MachineObservation,
     MachineRuntime, MachineUpdate, PinnedAddresses, SelectedEndpoint, StorageChoice,
     WireGuardPublicKey,
-    authority::{EndSession, RemovalApproval, Signed},
+    authority::{EndSession, RemovalApproval, SessionAdmission, Signed, Timestamp},
 };
 
 /// The empty payload of the capability-description command.
@@ -156,6 +156,18 @@ pub enum SessionEnded {
     Ended,
     /// The session's window had already closed here.
     Over,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct AdmittedVersionsRequest {
+    pub versions: Vec<SessionAdmission>,
+}
+
+/// When a Server admitted each version asked while its session was live, in order, or none.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct VersionsAdmitted {
+    pub admitted_at: Vec<Option<Timestamp>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

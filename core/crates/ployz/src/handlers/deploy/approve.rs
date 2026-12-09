@@ -10,7 +10,7 @@ use clap::ArgMatches;
 use ployz_core::authority::{
     Against, Approved, ApprovedChange, AutoDeployRule, Before, Births, Held, Mounts,
     ReviewedSource, RuleBodyDigest, RuleId, RuleSummary, RuleTerms, SelectedCommit, ServiceVersion,
-    Signed, SignedSource, SignerKey, Timestamp, Unknown, birth,
+    SessionAdmission, Signed, SignedSource, SignerKey, Timestamp, Unknown, birth,
     deploy::{ChangeError, content_addressed},
     rule::Builder,
     rule_draft::{RuleSourceView, renewed_platform},
@@ -240,7 +240,16 @@ pub(in crate::handlers) fn sign(
     let pins = pin_tags(matches, &target)?;
     let namespace = plan.namespace;
     let mounts = target.iter().any(named_mounts);
-    let _ = decide.send(mounts);
+    let parents = parents(store, environment, &target);
+    let _ = decide.send(Asked {
+        mounts,
+        admissions: (parents.values())
+            .filter_map(|parent| match parent {
+                Parent::Signed { statement, .. } => SessionAdmission::of(statement),
+                Parent::Missing { .. } => None,
+            })
+            .collect(),
+    });
     let evidence = (evidence.join().ok().flatten())
         .filter(|evidence| evidence.entry.cluster == Some(enforcing.cluster))
         .filter(|evidence| evidence.answers_for_itself || decided.is_none());
@@ -250,13 +259,7 @@ pub(in crate::handlers) fn sign(
              so every volume shows in full and asks for your yes. Try again when they answer.",
         );
     }
-    let before = bases(
-        store,
-        environment,
-        (&target, &namespace),
-        &evidence,
-        enforcing.cluster,
-    );
+    let before = bases(parents, &namespace, &evidence, enforcing.cluster);
     let minted = birth::mint(
         &mut target,
         (&namespace, &plan.volumes, Some(&before)),
@@ -1373,8 +1376,16 @@ pub(in crate::handlers) fn ask_data(
     confirm("Use the data marked above?", refusal, declined)
 }
 
+/// What the evidence thread reads once the target is known.
+struct Asked {
+    mounts: bool,
+    admissions: Vec<SessionAdmission>,
+}
+
 struct Evidence {
     entry: Member,
+    /// When a Server admitted each session-signed parent while its session was live.
+    admitted: Vec<(SessionAdmission, Timestamp)>,
     answers_for_itself: bool,
     /// Each Server this route knew of, by the name it reports.
     names: BTreeMap<MachineId, String>,
@@ -1388,14 +1399,14 @@ struct Listing {
     containers: Vec<ContainerObservation>,
 }
 
-fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> Option<Evidence> {
+fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<Asked>) -> Option<Evidence> {
     let context = matches
         .try_get_one::<String>("context")
         .ok()
         .flatten()
         .map(String::as_str);
     let runtime = super::super::runtime().ok()?;
-    let (client, machines, details, answers_for_itself) = runtime.block_on(async {
+    let (mut client, machines, details, answers_for_itself) = runtime.block_on(async {
         tokio::time::timeout(PROBE_TIMEOUT, async {
             let mut client = route::connect_full(matches, context).await.ok()?;
             // The entry the dial confirmed, which every read below goes through.
@@ -1424,7 +1435,17 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
         .filter(|seen| (seen.machine.runtime.docker_disk()).is_some_and(|disk| disk.nearly_full))
         .map(|seen| seen.machine.id)
         .collect();
-    let listing = if decided.recv().unwrap_or(false) {
+    let asked = decided.recv().ok();
+    let admitted = match &asked {
+        Some(asked) if !asked.admissions.is_empty() => {
+            let at = runtime.block_on(client.admitted_at(asked.admissions.clone()));
+            (asked.admissions.iter().copied().zip(at))
+                .filter_map(|(admission, at)| Some((admission, at?)))
+                .collect()
+        }
+        Some(_) | None => Vec::new(),
+    };
+    let listing = if asked.is_some_and(|asked| asked.mounts) {
         let (live, down_with_full_disk) = runtime.block_on(async {
             tokio::join!(
                 client.live_services_from(&machines, EnvironmentValues::Redacted),
@@ -1459,30 +1480,37 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
     };
     Some(Evidence {
         entry: Member::of(details),
+        admitted,
         answers_for_itself,
         names,
         listing,
     })
 }
 
-/// Each Service of `target`'s last approved version, checked against `evidence`'s keys
-/// for `cluster`. Without evidence every one is unknown, whatever Cloud says.
-fn bases(
+/// Each Service of `target`'s last approved version as Ployz Cloud keeps it. A Config
+/// Store too old to answer leaves every Service unknown.
+fn parents(
     store: &Store,
     environment: &EnvironmentRef,
-    (target, namespace): (&[RequestedServiceSpec], &Namespace),
+    target: &[RequestedServiceSpec],
+) -> BTreeMap<ServiceName, Parent> {
+    store
+        .read(&ParentQuery {
+            environment: environment.clone(),
+            services: target.iter().map(|spec| spec.name.clone()).collect(),
+        })
+        .map(|parents| parents.services)
+        .unwrap_or_default()
+}
+
+/// Each of `parents` checked against `evidence`'s keys for `cluster`. Without evidence
+/// every one is unknown, whatever Cloud says.
+fn bases(
+    parents: BTreeMap<ServiceName, Parent>,
+    namespace: &Namespace,
     evidence: &Option<Evidence>,
     cluster: SealingPublicKey,
 ) -> BTreeMap<ServiceName, Before> {
-    let services: Vec<ServiceName> = target.iter().map(|spec| spec.name.clone()).collect();
-    // A Config Store too old to answer leaves every Service unknown.
-    let parents = store
-        .read(&ParentQuery {
-            environment: environment.clone(),
-            services,
-        })
-        .map(|parents| parents.services)
-        .unwrap_or_default();
     parents
         .into_iter()
         .map(|(service, parent)| {
@@ -1493,13 +1521,21 @@ fn bases(
                     statement, spec, ..
                 } => match evidence {
                     None => Before::Claimed(Unknown::Unread, spec),
-                    Some(evidence) => Approved::verify(
-                        &statement,
-                        (*spec).clone(),
-                        (&evidence.entry.trusted, cluster),
-                        (namespace, &service),
-                    )
-                    .map_or(Before::Claimed(Unknown::Unchecked, spec), Before::Approved),
+                    Some(evidence) => {
+                        let admitted = SessionAdmission::of(&statement).and_then(|asked| {
+                            (evidence.admitted.iter())
+                                .find(|(admission, _)| *admission == asked)
+                                .map(|(_, at)| *at)
+                        });
+                        Approved::verify(
+                            &statement,
+                            (*spec).clone(),
+                            (&evidence.entry.trusted, cluster),
+                            (namespace, &service),
+                            admitted,
+                        )
+                        .map_or(Before::Claimed(Unknown::Unchecked, spec), Before::Approved)
+                    }
                 },
             };
             (service, before)

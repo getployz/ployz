@@ -804,3 +804,86 @@ fn a_pick_for_a_service_its_producer_doesnt_build_signs_nothing() {
         .insert(ServiceName::parse("elsewhere").unwrap());
     assert!(matches!(asked.draft(), Err(DraftError::Unbuilt(_))));
 }
+
+mod session_parent {
+    use super::*;
+    use crate::authority::{
+        OwnSession, PayloadDigest, SessionGrant, SessionTerms,
+        trusted_key::{PasskeyApprover, TrustedPasskey},
+    };
+
+    const ISSUED: u64 = 10_000;
+
+    fn web() -> RequestedServiceSpec {
+        spec("web", &format!("ghcr.io/acme/web@{DIGEST}"))
+    }
+
+    fn signed_in_session(passkey: &Authenticator) -> Signed<ServiceVersion> {
+        let browser = Signer::from_seed(&[21; 32]);
+        let grant = Signed::unsigned(&SessionGrant::drafted(&SessionTerms {
+            cluster: SealingPublicKey::from_bytes(CLUSTER),
+            key: browser.public(),
+            issued_at: Timestamp::from_millis(ISSUED).unwrap(),
+        }))
+        .unwrap();
+        let assertion = passkey.answer(&Answer {
+            challenge: &grant.challenge(),
+            ..HONEST
+        });
+        let namespace = Namespace::parse("shop").unwrap();
+        let version = ServiceVersion {
+            cluster: SealingPublicKey::from_bytes(CLUSTER),
+            digest: PayloadDigest::of(&web(), &namespace).unwrap(),
+            namespace,
+            service: ServiceName::parse("web").unwrap(),
+            signed_at: Timestamp::from_millis(ISSUED + 1_000).unwrap(),
+            signer: SignerKey::Session(OwnSession::Session),
+            proposal: None,
+            forget_older: false,
+            parent: None,
+        };
+        Signed::in_session(&version, &browser, grant.answered(assertion)).unwrap()
+    }
+
+    fn web_summary(admitted_at: Option<u64>) -> ChangeSummary {
+        let passkey = Authenticator::es256(4);
+        let mut asked = asked(pinned(&format!("postgres:17@{DIGEST}")));
+        asked.against.trusted.passkeys = vec![TrustedPasskey {
+            passkey: passkey.passkey(),
+            approved_by: PasskeyApprover::Server,
+        }];
+        asked.against.parents = BTreeMap::from([(
+            ServiceName::parse("web").unwrap(),
+            serde_json::from_value(json!({
+                "parent": "signed",
+                "statement": signed_in_session(&passkey),
+                "spec": web(),
+                "admitted_at": admitted_at,
+            }))
+            .unwrap(),
+        )]);
+        let draft = asked.draft().unwrap().unwrap();
+        (draft.summaries.into_iter())
+            .find(|summary| summary.service.as_str() == "web")
+            .unwrap()
+    }
+
+    #[test]
+    fn a_parent_a_server_admitted_in_its_session_reviews_as_the_approved_version() {
+        let summary = web_summary(Some(ISSUED + 2_000));
+        assert!(summary.is_unchanged(), "{:?}", summary.changes);
+    }
+
+    #[test]
+    fn a_session_signed_parent_no_server_admitted_reviews_as_unchecked() {
+        let summary = web_summary(None);
+        assert!(
+            summary
+                .changes
+                .iter()
+                .any(|change| change == "against an unchecked version"),
+            "{:?}",
+            summary.changes
+        );
+    }
+}

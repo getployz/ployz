@@ -966,6 +966,24 @@ impl Client {
             .await
     }
 
+    /// When a Server admitted each of `versions` while its session was live, in order:
+    /// none for one never admitted, and for every one when the entry can't say.
+    pub async fn admitted_at(
+        &mut self,
+        versions: Vec<ployz_core::authority::SessionAdmission>,
+    ) -> Vec<Option<ployz_core::authority::Timestamp>> {
+        let asked = versions.len();
+        let request = ployz_core::AdmittedVersionsRequest { versions };
+        let called = self.call::<op::AdmittedVersions>(request, Call::read());
+        let answered = match tokio::time::timeout(TARGET_RPC_TIMEOUT, called).await {
+            Ok(Ok(admitted)) => admitted.admitted_at,
+            Ok(Err(_)) | Err(_) => Vec::new(),
+        };
+        (answered.into_iter().chain(std::iter::repeat(None)))
+            .take(asked)
+            .collect()
+    }
+
     async fn capped_list(
         &mut self,
         request: ListMachinesRequest,

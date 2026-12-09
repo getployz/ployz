@@ -54,6 +54,7 @@ import type {
   RuntimeChange,
   RuntimeView,
   Signed,
+  Timestamp,
   TrashEmptied,
   TrashList,
   TrashRestores,
@@ -169,6 +170,8 @@ export interface PloyzSession {
   readonly trustKey: (step: Signed) => Effect.Effect<KeyTrustAnswer[], PloyzSdkError>;
   readonly removeKey: (step: Signed, machine: MachineId) => Effect.Effect<KeyTrustAnswer, PloyzSdkError>;
   readonly endSession: (end: Signed) => Effect.Effect<SessionEndAnswer[], PloyzSdkError>;
+  /** When a Server admitted each of `versions` while its session was live, in order, or null. */
+  readonly admittedAt: (versions: readonly Signed[]) => Effect.Effect<(Timestamp | null)[], PloyzSdkError>;
   readonly snapshotVolume: (machine: MachineTarget, dockerVolume: string, request: string) => Effect.Effect<VolumeSnapshotTaken, PloyzSdkError>;
   readonly listSnapshots: (machine: MachineTarget, dockerVolume: string) => Effect.Effect<VolumeSnapshots, PloyzSdkError>;
   readonly listBucketBackups: (machine: MachineTarget) => Effect.Effect<BucketBackups, PloyzSdkError>;
@@ -475,6 +478,7 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     trustKey: (step) => sdkPromise("trust key", () => client.trustKey(step)),
     removeKey: (step, machine) => sdkPromise("remove key", () => client.removeKey(step, machine)),
     endSession: (end) => sdkPromise("end session", () => client.endSession(end)),
+    admittedAt: (versions) => sdkPromise("read admitted versions", () => client.admittedAt([...versions])),
     snapshotVolume: (machine, name, request) =>
       sdkPromise("snapshot volume", () => client.snapshotVolume(machine, { name, ask: { kind: "manual", request } })),
     listSnapshots: (machine, dockerVolume) => sdkPromise("list snapshots", () => client.listSnapshots(machine, dockerVolume)),

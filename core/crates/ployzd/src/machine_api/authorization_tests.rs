@@ -518,6 +518,9 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         (ployz_core::END_SESSION_CAPABILITY, _) => {
             unary::<op::EndSession>(json!({"end": {"body": "{}", "signatures": []}}))
         }
+        (ployz_core::ADMITTED_VERSIONS_CAPABILITY, _) => {
+            unary::<op::AdmittedVersions>(json!({"versions": []}))
+        }
         (ployz_core::ENSURE_CONTAINER_CAPABILITY, "create, reaches data") => {
             unary::<op::EnsureContainer>(json!({"want": mounting_want()}))
         }

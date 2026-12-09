@@ -90,6 +90,7 @@ macro_rules! rpc_catalog {
                 Leave: (leave, LeaveRequest, Left, LEAVE_MACHINE_CAPABILITY, "ployz.machine.leave.v1", Always, Full),
                 Forget: (forget, ForgetRequest, Forgotten, FORGET_MACHINE_CAPABILITY, "ployz.machine.forget.v1", Always, Operator),
                 EndSession: (end_session, EndSessionRequest, SessionEnded, END_SESSION_CAPABILITY, "ployz.machine.end-session.v1", Always, Operator),
+                AdmittedVersions: (admitted_versions, AdmittedVersionsRequest, VersionsAdmitted, ADMITTED_VERSIONS_CAPABILITY, "ployz.authority.admitted-versions.v1", Cluster, Operator),
                 ListContainers: (list_containers, ListContainersRequest, ContainerList, LIST_CONTAINERS_CAPABILITY, "ployz.container.list.v1", Container, Operator),
                 InspectContainer: (inspect_container, InspectContainerRequest, ContainerDetails, INSPECT_CONTAINER_CAPABILITY, "ployz.container.inspect.v1", Container, Operator),
                 UpdateContainerLimits: (update_container_limits, UpdateContainerLimitsRequest, ContainerLimitsUpdated, UPDATE_CONTAINER_LIMITS_CAPABILITY, "ployz.container.limits.update.v1", Container, Operator),
