@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import * as statement from "#/modules/proposals/proposal-statement";
@@ -74,7 +74,7 @@ it("asks to type the environment after signing a Deploy that accepts a Volume lo
   expect(sign).toHaveBeenCalledTimes(1);
   expect(decide).not.toHaveBeenCalled();
   fireEvent.change(screen.getByPlaceholderText("shop/production"), { target: { value: "shop/production" } });
-  fireEvent.click(screen.getAllByRole("button", { name: "Deploy" }).at(-1)!);
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Deploy" }));
   await vi.waitFor(() => expect(decide).toHaveBeenCalledTimes(1));
   expect(sign).toHaveBeenCalledTimes(1);
 });
