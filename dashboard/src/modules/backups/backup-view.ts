@@ -31,14 +31,12 @@ export const lastBackupText = (backups: readonly Backup[], now: Date) => {
   return latest === undefined ? null : `Last backup ${formatRelativeTime(new Date(latest.snappedAt), now)}`;
 };
 
-/** `https://<endpoint>/<bucket>` as a person names it: the bucket, then the host it lives on. */
 export function bucketName(bucket: BackupBucket) {
   const url = new URL(bucket.url);
   const name = url.pathname.replace(/^\/+|\/+$/g, "");
   return { name: name === "" ? url.host : name, host: url.host };
 }
 
-/** Tiers in schedule order, each newest first; an empty tier is left out. */
 export function byTier(backups: readonly Backup[]) {
   return TIERS.map((tier) => ({
     tier,
@@ -56,7 +54,6 @@ export function volumeStatus(volume: BackedUpVolume): VolumeStatus {
   return volume.backups.length === 0 ? { label: "Not protected yet", tone: "warning" } : { label: "Backed up", tone: "success" };
 }
 
-/** The name a restored backup lands under: the Volume's own and the backup's day, made unique among `taken`. */
 export function restoredName(volume: string, backup: Backup, taken: ReadonlySet<string>) {
   const date = new Date(backup.snappedAt);
   const base = `${volume}-${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}`;

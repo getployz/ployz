@@ -24,7 +24,6 @@ import type { Backup } from "./backups";
 
 export type RestoreServer = { readonly id: MachineId; readonly name: string; readonly offline: boolean };
 
-/** The Servers a backup can land on: every one with a Machine Pool. */
 export function useRestoreServers(organizationSlug: string): readonly RestoreServer[] {
   const { machines, offline } = useRuntimeLens(organizationSlug);
   return machines.filter((machine) => machine.storage === "ready" || machine.storage === "pool")
@@ -33,18 +32,15 @@ export function useRestoreServers(organizationSlug: string): readonly RestoreSer
 
 export type RestoreTarget = {
   readonly organizationSlug: string;
-  /** null: the Volume's Environment is gone too, so the restore asks for one. */
   readonly environment: EnvironmentRef | null;
   readonly origin: string;
   readonly record: string;
   readonly volumeName: string;
-  /** Where the Volume is mounted now: those mounts move to the restored Volume on the next deploy. */
   readonly mounts: readonly { readonly service: string; readonly path: string }[];
   readonly servers: readonly RestoreServer[];
   readonly taken: ReadonlySet<string>;
 };
 
-/** A Volume's backups by tier, newest first; `restore` is null for a role that can't restore. */
 export function BackupList({ backups, restore }: { backups: readonly Backup[]; restore: RestoreTarget | null }) {
   const [restoring, setRestoring] = useState<Backup | null>(null);
   return <>
@@ -86,7 +82,7 @@ function RestoreBackupDialog({ target, backup, onClose }: { target: RestoreTarge
     setPending(true);
     setProblem(null);
     restore({ environment, origin: target.origin, record: target.record, backup, server, name: name.trim(),
-      moves: target.mounts.length === 0 ? null : { volume: target.volumeName, mounts: target.mounts } })
+      moves: target.mounts.length === 0 ? null : { from: target.volumeName, mounts: target.mounts } })
       .then((volume) => {
         toast(`Restoring into ${volume.name}`);
         onClose();

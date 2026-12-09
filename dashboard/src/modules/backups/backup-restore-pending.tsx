@@ -12,7 +12,6 @@ import { useRestoreProgress } from "#/modules/volumes/volumes.queries";
 import { useRestoreServers } from "./backup-list";
 import { useBackupRestoreRetry } from "./backups.queries";
 
-/** A restore from a backup that hasn't landed: its copy running, or a way to run it again on a Server. */
 export function BackupRestorePending({ organizationSlug, environment, volumeId, restore, from, namespace, gate }: {
   organizationSlug: string;
   environment: EnvironmentRef;
