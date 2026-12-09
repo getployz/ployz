@@ -232,6 +232,8 @@ macro_rules! rpc_catalog {
                 RETIRED_FENCE_CAPABILITY: ("ployz.container.retired-fence.v1", Always),
                 /// The Ingress Proxy reads a Service's `ingress_login` publications and serves those domains behind Ployz login.
                 INGRESS_LOGIN_CAPABILITY: ("ployz.ingress.login.v1", Always),
+                /// A source Build reads a Service's `after`, `replaceEntrypoint`, and commands given as a list of arguments.
+                SERVICE_COMMAND_MODES_CAPABILITY: ("ployz.service.command-modes.v1", Always),
             }
         }
     };

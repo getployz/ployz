@@ -52,7 +52,7 @@ pub struct ConfigError {
 }
 
 impl ConfigError {
-    pub(super) fn at(path: &str, message: &str) -> Self {
+    pub(super) fn at(path: &str, message: impl Into<String>) -> Self {
         Self {
             path: path.into(),
             message: message.into(),
@@ -73,9 +73,11 @@ pub enum ServiceSettingInput {
     Source(ServiceSource),
     RootDir(String),
     Command(String),
-    PreDeployCommand(Option<String>),
+    PreDeployCommand(Option<ServiceCommand>),
     PreDeployTimeout(Option<u16>),
-    StartCommand(Option<String>),
+    StartCommand(Option<ServiceCommand>),
+    ReplaceEntrypoint(Option<bool>),
+    After(Vec<ServiceName>),
     Healthcheck(ServiceHealthcheck),
     HealthcheckPath(String),
     HealthcheckTimeoutSeconds(u16),
@@ -171,6 +173,7 @@ impl AuthoredServiceConfig {
             pre_deploy_command,
             pre_deploy_timeout,
             start_command,
+            replace_entrypoint,
             healthcheck,
             restart_policy,
             max_retries,
@@ -178,6 +181,7 @@ impl AuthoredServiceConfig {
             stop_signal,
             stop_grace_period,
             snapshot_before_start,
+            after,
             replicas,
             placement,
             cpu_limit,
@@ -188,6 +192,16 @@ impl AuthoredServiceConfig {
             build,
             template,
         } = self;
+        let ServiceSettingInput::After(after) = ServiceSettingInput::After(after).normalized()?
+        else {
+            variant_changed()
+        };
+        if after.contains(&private_dns) {
+            return Err(ConfigError::at(
+                "after",
+                "A Service can't start after itself.",
+            ));
+        }
         let ServiceSettingInput::Build(build) = ServiceSettingInput::Build(build).normalized()?
         else {
             variant_changed()
@@ -288,6 +302,7 @@ impl AuthoredServiceConfig {
             pre_deploy_command,
             pre_deploy_timeout,
             start_command,
+            replace_entrypoint,
             healthcheck,
             restart_policy,
             max_retries,
@@ -295,6 +310,7 @@ impl AuthoredServiceConfig {
             stop_signal,
             stop_grace_period,
             snapshot_before_start,
+            after,
             replicas,
             placement,
             cpu_limit,
@@ -324,9 +340,11 @@ impl ServiceSettingInput {
             Self::Source(value) => normalize_source(value),
             Self::RootDir(value) => root_dir(value),
             Self::Command(value) => trimmed(value, "command", COMMAND_MAX),
-            Self::PreDeployCommand(value) | Self::StartCommand(value) => {
-                optional_trimmed(value, "command", COMMAND_MAX)
-            }
+            Self::PreDeployCommand(value) | Self::StartCommand(value) => match value {
+                Some(command) => service_command(command, "command"),
+                None => Ok(()),
+            },
+            Self::ReplaceEntrypoint(_) => Ok(()),
             Self::Healthcheck(ServiceHealthcheck::Http {
                 path,
                 timeout_seconds,
@@ -338,7 +356,7 @@ impl ServiceSettingInput {
                 command,
                 timeout_seconds,
             }) => {
-                trimmed(command, "healthcheck.command", COMMAND_MAX)?;
+                service_command(command, "healthcheck.command")?;
                 timeout(*timeout_seconds)
             }
             Self::Healthcheck(ServiceHealthcheck::None)
@@ -347,7 +365,7 @@ impl ServiceSettingInput {
             | Self::StopSignal(_)
             | Self::Placement(_)
             | Self::PrivateDns(_) => Ok(()),
-            Self::SnapshotBeforeStart(names) => {
+            Self::SnapshotBeforeStart(names) | Self::After(names) => {
                 names.sort();
                 names.dedup();
                 Ok(())
@@ -518,6 +536,30 @@ pub(super) fn trimmed(value: &mut String, path: &str, max: usize) -> Result<(), 
     )
 }
 
+fn service_command(command: &mut ServiceCommand, path: &str) -> Result<(), ConfigError> {
+    match command {
+        ServiceCommand::Line(line) => trimmed(line, path, COMMAND_MAX),
+        ServiceCommand::Args(args) => {
+            range(
+                args.iter().all(|arg| !arg.contains('\0')),
+                path,
+                "Null characters are not allowed",
+            )?;
+            range(
+                args.first()
+                    .is_some_and(|program| !program.trim().is_empty())
+                    && args
+                        .iter()
+                        .map(|arg| arg.chars().count() + 1)
+                        .sum::<usize>()
+                        <= COMMAND_MAX,
+                path,
+                "Expected a program, then its arguments, within the length limit",
+            )
+        }
+    }
+}
+
 fn optional_trimmed(value: &mut Option<String>, path: &str, max: usize) -> Result<(), ConfigError> {
     if let Some(value) = value {
         trimmed(value, path, max)?;
@@ -571,7 +613,7 @@ fn managed_hostname(value: &mut ServiceManagedHostname) -> Result<(), ConfigErro
 
 fn route_login(login: Option<&super::ServiceRouteLogin>, path: &str) -> Result<(), ConfigError> {
     match login.map(super::ServiceRouteLogin::lowered) {
-        Some(Err(error)) => Err(ConfigError::at(path, &error.to_string())),
+        Some(Err(error)) => Err(ConfigError::at(path, error.to_string())),
         _ => Ok(()),
     }
 }
@@ -608,6 +650,7 @@ fn expected(field: &str) -> &'static str {
         "stopGracePeriod" => "Use 1 to 600 seconds.",
         "preDeployTimeout" => "Use 1 to 3600 seconds.",
         "snapshotBeforeStart" => "Use a list of Service names in this Environment.",
+        "after" => "Use a list of Service names in this Environment.",
         _ => "Invalid setting value",
     }
 }

@@ -36,6 +36,8 @@ pub enum Setting {
     Placement,
     SnapshotBeforeStart,
     PreDeployTimeout,
+    ReplaceEntrypoint,
+    After,
 }
 
 type Write = fn(&mut AuthoredServiceConfig, &str, Value) -> Result<(), serde_json::Error>;
@@ -60,7 +62,7 @@ struct Def {
     write: Option<Write>,
 }
 
-const TABLE: &[Def; 22] = &[
+const TABLE: &[Def; 24] = &[
     Def {
         setting: Setting::Source,
         path: "source",
@@ -163,7 +165,10 @@ const TABLE: &[Def; 22] = &[
         default: || Value::Null,
         read: |config, _| json!(config.start_command),
         write: Some(|config, _, value| {
+            let replaces = (config.replace_entrypoint).unwrap_or(config.start_command.is_some());
             config.start_command = serde_json::from_value(value)?;
+            config.replace_entrypoint =
+                (replaces != config.start_command.is_some()).then_some(replaces);
             Ok(())
         }),
     },
@@ -351,6 +356,41 @@ const TABLE: &[Def; 22] = &[
             Ok(())
         }),
     },
+    Def {
+        setting: Setting::ReplaceEntrypoint,
+        path: "replaceEntrypoint",
+        carried: false,
+        owner: None,
+        default: || json!(false),
+        read: |config, _| {
+            json!(
+                config
+                    .replace_entrypoint
+                    .unwrap_or(config.start_command.is_some())
+            )
+        },
+        write: Some(|config, _, value| {
+            let replaces: bool = serde_json::from_value(value)?;
+            config.replace_entrypoint =
+                (replaces != config.start_command.is_some()).then_some(replaces);
+            Ok(())
+        }),
+    },
+    Def {
+        setting: Setting::After,
+        path: "after",
+        carried: false,
+        owner: None,
+        default: || Value::Null,
+        read: |config, _| match config.after.as_slice() {
+            [] => Value::Null,
+            names => json!(names),
+        },
+        write: Some(|config, _, value| {
+            config.after = serde_json::from_value::<Option<_>>(value)?.unwrap_or_default();
+            Ok(())
+        }),
+    },
 ];
 
 impl Setting {
@@ -360,8 +400,8 @@ impl Setting {
         clippy::indexing_slicing,
         reason = "A const loop bounded by the table's length; the assertion is the check."
     )]
-    pub const ALL: [Self; 22] = {
-        let mut all = [Self::Source; 22];
+    pub const ALL: [Self; 24] = {
+        let mut all = [Self::Source; 24];
         let mut row = 0;
         while row < all.len() {
             assert!(
@@ -502,7 +542,7 @@ mod tests {
     use crate::config::{At, RowId, parse_service_config};
 
     /// The paths a row id and a Never sync mark have stored; they never change.
-    const PATHS: [&str; 22] = [
+    const PATHS: [&str; 24] = [
         "source",
         "source.branch",
         "privateDns",
@@ -525,6 +565,8 @@ mod tests {
         "placement",
         "snapshotBeforeStart",
         "preDeployTimeout",
+        "replaceEntrypoint",
+        "after",
     ];
 
     #[test]
@@ -551,6 +593,7 @@ mod tests {
             (Setting::MaxRetries, "10"),
             (Setting::Replicas, "1"),
             (Setting::BuildMethod, r#""railpack""#),
+            (Setting::ReplaceEntrypoint, "false"),
         ];
         for setting in Setting::ALL {
             let literal = expected
@@ -584,7 +627,12 @@ mod tests {
     fn a_cell_is_the_setting_as_authored_but_for_the_three_that_project() {
         let config = authored();
         let serialized = json!(config);
-        let projected = [Setting::Source, Setting::ManagedHostnames, Setting::Routes];
+        let projected = [
+            Setting::Source,
+            Setting::ManagedHostnames,
+            Setting::Routes,
+            Setting::ReplaceEntrypoint,
+        ];
         for setting in Setting::ALL.into_iter().filter(|s| !projected.contains(s)) {
             let authored = setting.path().split('.').fold(&serialized, |value, key| {
                 value.get(key).unwrap_or(&Value::Null)

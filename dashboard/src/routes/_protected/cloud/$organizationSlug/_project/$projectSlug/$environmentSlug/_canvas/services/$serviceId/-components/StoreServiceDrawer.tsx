@@ -47,6 +47,7 @@ import { SealError } from "#/modules/sealing/seal-error";
 import { useSealing } from "#/modules/sealing/use-sealing";
 import { ServiceSettingInput } from "#/components/settings/ServiceSettingInput";
 import { ServiceCommandField } from "./ServiceCommandField";
+import { StorePreDeployCommand, StoreStartAfter, StoreStartCommand } from "./StoreCommandFields";
 import { HealthcheckSettings } from "./HealthcheckField";
 import { StoreSourceRunning, StoreSourceStrip } from "./StoreSourceStrip";
 import { DeployVersionDialog, StoreBranchField, StoreDockerfileField, StorePreferredBuilderField, useRepositoryRef } from "./StoreGitFields";
@@ -217,9 +218,10 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
         onSet={(builder) => state.set("preferredBuilder", builder)} />
     </> : null,
     deploy: <>
-      {field("startCommand")}
+      <StoreStartCommand state={state} railpack={state.source === "git" && buildMethod !== "dockerfile"} />
       <StorePreDeploy state={state} />
       <HealthcheckSettings {...healthcheck} />
+      <StoreStartAfter state={state} services={services} />
       <SettingsGroup label="Restarts" commit="none">
         <StoreSettingField state={state} name="restartPolicy" groupLabel="Policy" />
         {(restartPolicy?.value ?? restartPolicy?.default) === "on-failure" ? <StoreSettingField state={state} name="maxRetries" groupLabel="Max retries" /> : null}
@@ -311,8 +313,6 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
 /** Optional Settings a blank input leaves unset: commands, and the root directory (whose `/` is the default). */
 const COMMANDS = new Map<ServiceSettingName, { placeholder: string; unset?: string }>([
   // Placeholders say what happens while unset, never a guess at this Service's stack.
-  ["startCommand", { placeholder: "Image default" }],
-  ["preDeployCommand", { placeholder: "None" }],
   ["buildCommand", { placeholder: "Detected by Railpack" }],
   ["rootDir", { placeholder: "/apps/api", unset: "/" }],
 ]);
@@ -322,8 +322,6 @@ const COMMANDS = new Map<ServiceSettingName, { placeholder: string; unset?: stri
 const HINTS = new Map<ServiceSettingName, string | undefined>([
   ["cpuLimit", undefined],
   ["memLimit", undefined],
-  ["startCommand", undefined],
-  ["preDeployCommand", undefined],
   ["restartPolicy", undefined],
   ["updateOrder", undefined],
   ["stopGracePeriod", undefined],
@@ -524,7 +522,7 @@ function StorePreDeploy({ state }: { state: StoreService }) {
             <XIcon />
           </Button>
         }>
-          <StoreSettingField state={state} name="preDeployCommand" groupLabel="Command" />
+          <StorePreDeployCommand state={state} groupLabel="Command" />
           <StoreSettingField state={state} name="preDeployTimeout" groupLabel="Timeout" />
         </SettingsGroup>
       )}

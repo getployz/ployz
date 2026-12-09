@@ -34,6 +34,8 @@ export type ReplicaRows = Array<ReplicaRow>;
 
 export type Replicas = number | RegionReplicas | ReplicaRows;
 
+export type ServiceCommand = string | Array<string>;
+
 export type ServiceRestartPolicy = 'unless-stopped' | 'always' | 'on-failure' | 'no';
 
 export type ServiceRouteLogin = {
@@ -60,7 +62,7 @@ version: number, };
 
 export type ServiceTemplateId = string;
 
-export type TemplateCommandHealthcheck = { command: string, timeoutSeconds?: number, };
+export type TemplateCommandHealthcheck = { command: ServiceCommand, timeoutSeconds?: number, };
 
 export type TemplateConfig = { key: string, files: Array<TemplateConfigFile>, mounts: Array<TemplateMount>, };
 
@@ -109,7 +111,11 @@ export type TemplateMount = { service: string, path: string, };
 
 export type TemplatePublic = { port?: number, login?: TemplateLogin, };
 
-export type TemplateService = { key: string, source: TemplateSource, template?: ServiceTemplate, startCommand?: string, preDeployCommand?: string, preDeployTimeout?: number, healthcheck?: TemplateHealthcheck, replicas?: Replicas, stopGracePeriod?: number, stopSignal?: ServiceStopSignal, restartPolicy?: ServiceRestartPolicy, public?: TemplatePublic, env: { [key in string]: TemplateEnvEntry }, };
+export type TemplateService = { key: string, source: TemplateSource, template?: ServiceTemplate, startCommand?: ServiceCommand, replaceEntrypoint?: boolean, preDeployCommand?: ServiceCommand, preDeployTimeout?: number, healthcheck?: TemplateHealthcheck, replicas?: Replicas, stopGracePeriod?: number, stopSignal?: ServiceStopSignal, restartPolicy?: ServiceRestartPolicy, public?: TemplatePublic,
+/**
+ * Keys of the template's services this one starts after.
+ */
+after?: Array<string>, env: { [key in string]: TemplateEnvEntry }, };
 
 export type TemplateSource = { "kind": "image", image: string, };
 

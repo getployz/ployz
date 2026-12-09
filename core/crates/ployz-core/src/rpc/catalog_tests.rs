@@ -750,6 +750,7 @@ const EXTRAS: &[(&str, &str)] = &[
     ("ployz.placement.rows.v1", "Container"),
     ("ployz.container.retired-fence.v1", "Always"),
     ("ployz.ingress.login.v1", "Always"),
+    ("ployz.service.command-modes.v1", "Always"),
 ];
 
 #[test]

@@ -168,6 +168,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: a Deploy of a Service with a Ployz login domain is refused while any ingress Server lacks it, naming those Servers to upgrade, since an older Ingress Proxy can't read the publication and keeps serving its last config",
     ),
     (
+        "ployz.service.command-modes.v1",
+        "gated: Builder selection for a source Build of a Service that sets `after`, `replaceEntrypoint` or a command as a list considers only Machines advertising it, and refuses naming each Machine that lacks it with its version, since an older daemon refuses those settings mid-build",
+    ),
+    (
         "ployz.volume.remove-exact.v1",
         "falls back: a Volume delete names the copy only when the Server listed that copy, which a Server lists only beside this route. A Volume read from an older Server is deleted by name, as before; a Server that listed the copy and then refuses the route keeps the Volume and is named to upgrade",
     ),
