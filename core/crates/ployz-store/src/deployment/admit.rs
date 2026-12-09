@@ -204,7 +204,8 @@ pub struct ShutDown {
 
 /// Ship Services again as Applied State holds them, with their generated domains
 /// under the Cluster Domain now: how a Door switch moves them. It saves nothing,
-/// so what Working and Saved State stage stays staged.
+/// so what Working and Saved State stage stays staged. Only an Actor without a
+/// principal admits one: the Store's own automation or the hidden local Store.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct Reapply {
@@ -894,6 +895,12 @@ fn reapply(
     admit: &Reapply,
     trusted: &Trusted,
 ) -> Result<DeploymentSummary, RpcError> {
+    if who.principal.is_some() {
+        return Err(error::forbidden(
+            "Only Ployz Cloud redeploys services unchanged. Deploy them instead.",
+            json!({}),
+        ));
+    }
     trusted.runnable()?;
     let environment = scope::lock(tx, who, &admit.environment)?;
     trusted.writes(&environment.summary.id)?;

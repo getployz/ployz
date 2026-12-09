@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 import { hasFirstServer } from "#/modules/organization-setup/organization-setup.server";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, exists, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import type { ConfigTrusted, PlanView, PublishedHostname, RuntimeView } from "@ployz/sdk";
+import type { ConfigTrusted, PlanView, PostedVersion, PublishedHostname, RuntimeView } from "@ployz/sdk";
 import { Effect, Schedule } from "effect";
 import type { OperationAsked } from "#/modules/operations/asked";
 import { loadClusterDomain } from "#/modules/cluster-domain/cluster-domain.server";
@@ -341,22 +341,30 @@ const switchScope = Effect.fn("IngressDoors.switchScope")(function* (
 
 export const switchSigns = Effect.fn("IngressDoors.signs")(function* (organizationId: string, want: DoorsWant) {
   const planned = yield* switchScope(organizationId, null, want);
-  if (planned.kind === "gap") return { kind: "signs", signs: [] } as const;
+  if (planned.kind === "gap") return { kind: "signs", signs: [], sends: [] } as const;
   if (planned.kind === "refused") return planned;
   const needed: { readonly place: string; readonly namespace: string; readonly service: string; readonly digest: string | undefined }[] = [];
+  const sends = planned.plans.flatMap(({ place, plan }) =>
+    Object.entries(plan.sends ?? {}).map(([service, digest]) => ({ place, namespace: plan.namespace, service, digest })));
   for (const { place, plan } of planned.plans) {
     const stops = unsignable(place, plan);
     if (stops !== null) return { kind: "refused", message: stops } as const;
     for (const { needs, service } of plan.unsigned ?? []) if (needs === "version") needed.push({ place, namespace: plan.namespace, service, digest: plan.sends?.[service] });
   }
-  return { kind: "signs", signs: needed } as const;
+  return { kind: "signs", signs: needed, sends } as const;
 });
 
+/** The refusal when something the switch redeploys has no live signature, else what of `signed` still signs what it sends. */
 const unsignedNow = Effect.fn("IngressDoors.unsignedNow")(function* (organizationId: string, want: DoorsWant, signed: SwitchSigned) {
   const read = yield* switchSigns(organizationId, want);
-  if (read.kind === "refused") return read.message;
+  if (read.kind === "refused") return { kind: "refused", message: read.message } as const;
   const missing = read.signs.find((needed) => !(signed[needed.place] ?? []).some((version) => signs(version, needed)));
-  return missing === undefined ? null : `Nothing signed ${missing.service} in ${missing.place} under its new address, or your approval ran out, so the switch didn't start. Switch again.`;
+  if (missing !== undefined) return { kind: "refused", message: `Nothing signed ${missing.service} in ${missing.place} under its new address, or your approval ran out, so the switch didn't start. Switch again.` } as const;
+  const current: Record<string, PostedVersion[]> = {};
+  for (const [place, versions] of Object.entries(signed)) {
+    current[place] = versions.filter((version) => read.sends.some((sent) => sent.place === place && signs(version, sent)));
+  }
+  return { kind: "current", current } as const;
 });
 
 const enqueueSwitch = (row: AttemptRow, delivery: "await" | "detach") =>
@@ -504,6 +512,7 @@ const applySwitch = Effect.fn("IngressDoors.apply")(function* (session: PloyzSes
   const owned = and(eq(ingressDoorsAttempt.id, request.attemptId), eq(ingressDoorsAttempt.inngestRunId, runId));
   const founding = want === "tunnel" ? yield* closedFounding(request.organizationId) : { kind: "open" } as const;
   if (founding.kind === "unknown") return { ok: false, failure: "Some servers didn't answer. Switch again once they all do." } as const;
+  let posted: SwitchSigned = {};
   return yield* runSwitch(want, {
     open: (doors) => session.setIngressDoors(doors),
     at: (stage) => drizzle.update(ingressDoorsAttempt).set({ stage }).where(owned).pipe(Effect.asVoid),
@@ -520,10 +529,15 @@ const applySwitch = Effect.fn("IngressDoors.apply")(function* (session: PloyzSes
       return flipped === undefined ? "The Cluster was removed." : null;
     })).pipe(Effect.orDie),
     blocked: () => Effect.gen(function* () {
-      return (yield* blockedNow(request.organizationId, want)) ?? (yield* unsignedNow(request.organizationId, want, signed));
+      const blocking = yield* blockedNow(request.organizationId, want);
+      if (blocking !== null) return blocking;
+      const read = yield* unsignedNow(request.organizationId, want, signed);
+      if (read.kind === "refused") return read.message;
+      posted = read.current;
+      return null;
     }),
     moving: () => movingNow(request.organizationId, want),
-    redeploy: (moves) => redeployMoving(request.organizationId, moves, signed),
+    redeploy: (moves) => redeployMoving(request.organizationId, moves, posted),
   }, founding.kind === "closed");
 });
 
