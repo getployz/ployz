@@ -16,6 +16,7 @@ export const Route = createFileRoute("/auth/github")({
 
 const SIGN_IN_FAILED = "/auth?error=github_unavailable";
 const STATE_MISMATCH = "state_mismatch";
+const RETRY_ONCE = "/auth/github";
 
 class GithubSignInRefused extends Data.TaggedError("GithubSignInRefused")<{
   readonly status: number;
@@ -30,7 +31,7 @@ const githubSignIn = Effect.fn("Auth.githubSignIn")(function* (request: Request)
   if (session !== null && session.user.isAnonymous !== true) return seeOther(callbackURL);
 
   // better-auth's OAuth state cookie reaches the browser through tanstackStartCookies, not this response.
-  const response = yield* Effect.flatMap(Auth, (auth) => auth.signInGithub(request.headers, callbackURL, retryOnceURL(callbackURL, failed)));
+  const response = yield* Effect.flatMap(Auth, (auth) => auth.signInGithub(request.headers, callbackURL, failed === null ? RETRY_ONCE : undefined));
   const location = response.headers.get("location");
   if (!response.ok || location === null) return yield* new GithubSignInRefused({ status: response.status });
   const redirect = seeOther(location);
@@ -64,6 +65,3 @@ const isSpeculative = (request: Request) =>
   [request.headers.get("sec-purpose"), request.headers.get("purpose")].some((purpose) => purpose?.includes("prefetch") === true);
 
 const refuseSpeculativeStart = () => new Response(null, { status: 503, headers: { "cache-control": "no-store" } });
-
-const retryOnceURL = (callbackURL: string, failed: string | null) =>
-  failed === null ? `/auth/github?${new URLSearchParams({ callbackURL })}` : undefined;
