@@ -256,28 +256,43 @@ struct Members {
 }
 
 impl Members {
-    /// The unreaped leader pins the group id, so a zombie leader counts as gone.
+    /// Every thread of every process in `group`. A zombie thread-group leader can still
+    /// have threads blocked in the kernel, so each thread counts on its own; the unreaped
+    /// leader pins the group id, so a group of zombie threads counts as gone.
     fn of(group: Pid) -> Self {
-        let Ok(entries) = std::fs::read_dir("/proc") else {
+        let Ok(processes) = std::fs::read_dir("/proc") else {
             return Self {
                 alive: true,
                 stuck_in_kernel: false,
             };
         };
-        entries
+        processes
             .flatten()
-            .filter_map(|entry| {
-                let stat = std::fs::read_to_string(entry.path().join("stat")).ok()?;
-                let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
-                let state = fields.next()?.to_owned();
-                let process_group = fields.nth(1)?.parse::<i32>().ok()?;
-                (process_group == group.as_raw_nonzero().get()).then_some(state)
+            .filter(|process| {
+                stat_fields(&process.path().join("stat"))
+                    .is_some_and(|(_, process_group)| process_group == group.as_raw_nonzero().get())
             })
-            .fold(Self::default(), |members, state| Self {
+            .flat_map(|process| {
+                std::fs::read_dir(process.path().join("task"))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter_map(|task| stat_fields(&task.path().join("stat")))
+            })
+            .fold(Self::default(), |members, (state, _)| Self {
                 alive: members.alive || !matches!(state.as_str(), "Z" | "X"),
                 stuck_in_kernel: members.stuck_in_kernel || state == "D",
             })
     }
+}
+
+/// The state and process group in a `/proc` stat file.
+fn stat_fields(path: &Path) -> Option<(String, i32)> {
+    let stat = std::fs::read_to_string(path).ok()?;
+    let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
+    let state = fields.next()?.to_owned();
+    let process_group = fields.nth(1)?.parse().ok()?;
+    Some((state, process_group))
 }
 
 fn stuck_calls() -> MutexGuard<'static, Vec<Stuck>> {
@@ -424,7 +439,10 @@ mod tests {
             let zfs = zfs.clone();
             async move { run(&zfs, &["create", "tank/data"], Deadline::Within300s).await }
         });
-        while fs::read_to_string(&pids).map_or(true, |pid| pid.trim().is_empty()) {
+        for _ in 0..500 {
+            if fs::read_to_string(&pids).is_ok_and(|pid| !pid.trim().is_empty()) {
+                break;
+            }
             // real-wait: the fake writes its helper's pid on the OS's clock.
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
