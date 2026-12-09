@@ -25,9 +25,6 @@ const tabs = [
   { tab: "variables", label: "View variables", icon: BracesIcon },
 ] as const;
 
-/**
- * One right-click menu for every card inside it: the menu of the card the click landed on, else `fallback`, else none.
- */
 export function NodeContextMenu({ nodes, fallback = null, className, children }: {
   nodes: Nodes;
   fallback?: Shown | null;
