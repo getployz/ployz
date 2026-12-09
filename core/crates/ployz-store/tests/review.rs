@@ -2309,6 +2309,7 @@ fn route(store: &ConfigStore, who: &Actor, at: EnvironmentRef, service: &str, ho
                 hostname: Some(Hostname::parse(hostname).unwrap()),
                 prefix: None,
                 port: None,
+                login: None,
             },
             &Trusted::default(),
         )
@@ -2454,6 +2455,7 @@ fn history_refuses_a_generated_domain_another_service_took_since() {
                     hostname: None,
                     prefix: Some(ployz_core::DomainPrefix::parse("shop").unwrap()),
                     port: None,
+                    login: None,
                 },
                 &Trusted::default(),
             )
@@ -3045,6 +3047,7 @@ fn history_undo_custom_and_generated_domains_uses_typed_settings() {
                     hostname,
                     prefix: None,
                     port: None,
+                    login: None,
                 },
                 &Trusted::default(),
             )
@@ -3120,6 +3123,7 @@ fn undo_domain_revision_preserves_later_unrelated_route_without_confirmation() {
                     hostname: Some(ployz_store::Hostname::parse(hostname).unwrap()),
                     prefix: None,
                     port: None,
+                    login: None,
                 },
                 &Trusted::default(),
             )
@@ -3181,6 +3185,7 @@ fn review_discard_restores_custom_and_generated_domain_changes() {
                     hostname,
                     prefix: None,
                     port: None,
+                    login: None,
                 },
                 &Trusted::default(),
             )
@@ -3996,6 +4001,7 @@ fn add_domain(store: &ConfigStore, who: &Actor, hostname: &str) {
                 hostname: Some(ployz_store::Hostname::parse(hostname).unwrap()),
                 prefix: None,
                 port: None,
+                login: None,
             },
             &Trusted::default(),
         )
@@ -4379,6 +4385,7 @@ fn removing_a_deployed_domain_is_destructive() {
                 hostname: Some(Hostname::parse("app.example.com").unwrap()),
                 prefix: None,
                 port: None,
+                login: None,
             },
             &Trusted::default(),
         )

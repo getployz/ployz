@@ -141,6 +141,8 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::SealingKeyRecovered>();
     declarations.add::<ployz_core::authority::RemovalApproval>();
     declarations.add::<ployz_core::authority::RemovalTerms>();
+    declarations.add::<ployz_core::authority::LoginApproval>();
+    declarations.add::<ployz_core::authority::LoginTerms>();
     declarations.add::<ployz_core::authority::SessionGrant>();
     declarations.add::<ployz_core::authority::SessionTerms>();
     declarations.add::<ployz_core::EndSessionRequest>();

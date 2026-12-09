@@ -145,6 +145,38 @@ DNS records point at the tunnel rather than at your servers. Switching from **Se
 also moves your generated addresses from your organization's domain to your Cloudflare zone, one
 level below it, like `web-prod.example.com`.
 
+## Require a Ployz login
+
+Put a domain behind your organization's sign-in, for an admin tool like Grafana or an internal
+dashboard that shouldn't be open to the internet.
+
+1. Click the edit icon on the domain.
+2. Turn on **Require Ployz login**.
+3. Optionally, open **Login options** to set **Open paths** or a **User header**.
+4. Click **Save**, then **Deploy**.
+
+Visitors who aren't signed in see a sign-in page. **Sign in with Ployz** takes them to Ployz
+Cloud, where they **Authenticate**, and back to the page they asked for. Members of your
+organization whose keys your servers trust get in, and stay signed in for 24 hours. Removing a
+member's keys locks them out on their next request.
+
+- **Open paths** stay reachable without signing in, like `/webhook/*` for a service that calls
+  your app. A path ending in `/*` covers everything under it. Turn on **Only** to flip it:
+  only those paths ask for the login, like `/ghost/*` for a blog's admin.
+- **User header** sends the email of who signed in to your app in a header you name, like
+  `X-WEBAUTH-USER` for Grafana's auth proxy. Your app also always gets it as `Ployz-User`.
+  With a user header set, the app's port answers only your servers' https proxy, so nothing
+  else on your network can reach it and pretend to be someone.
+
+It works the same behind a [Cloudflare Tunnel](cloudflare-tunnel.md).
+
+To sign in from a computer you approved with `ployz login`, without a browser session:
+
+```sh
+# CLI-only: opens grafana.example.com signed in with this computer's key
+ployz open grafana.example.com
+```
+
 ## Check a domain's status
 
 Each domain's row shows its status after the port, like **→ Uses PORT · Issuing certificate**.

@@ -2673,6 +2673,7 @@ fn a_standalone_deploy_names_the_generated_domains_to_remove() {
                     hostname: None,
                     prefix: Some(ployz_core::DomainPrefix::parse(prefix).unwrap()),
                     port: None,
+                    login: None,
                 },
                 &Trusted::default(),
             )

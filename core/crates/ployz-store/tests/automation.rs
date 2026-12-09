@@ -1356,6 +1356,7 @@ fn a_push_deploy_refuses_a_hostname_another_namespace_publishes() {
                 hostname: Some(hostname.clone()),
                 prefix: None,
                 port: None,
+                login: None,
             },
             &trusted,
         )

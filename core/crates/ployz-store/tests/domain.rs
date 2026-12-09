@@ -90,7 +90,12 @@ fn add(hostname: Option<&str>, port: Option<u16>) -> AddDomain {
         hostname: hostname.map(host),
         prefix: None,
         port,
+        login: None,
     }
+}
+
+fn login(value: Value) -> ployz_core::config::ServiceRouteLogin {
+    serde_json::from_value(value).unwrap()
 }
 
 fn add_prefix(prefix: &str) -> AddDomain {
@@ -320,6 +325,75 @@ fn a_custom_domain_is_added_retargeted_and_held_by_one_service() {
         .write_trusted(&who, &add(Some("app.example.com"), Some(3000)), &cloud())
         .unwrap();
     assert_eq!(retarget.written.domain.port, Some(3000));
+
+    // A login goes on with the edit that names it, stays through one that leaves it
+    // out, and comes off with null.
+    let gated = login(json!({ "open": ["/webhook/*"], "userHeader": "X-WEBAUTH-USER" }));
+    let with_login = |value: Option<Option<ployz_core::config::ServiceRouteLogin>>| AddDomain {
+        login: value,
+        ..add(Some("app.example.com"), Some(3000))
+    };
+    let required = store
+        .write_trusted(&who, &with_login(Some(Some(gated.clone()))), &cloud())
+        .unwrap();
+    assert_eq!(required.written.domain.login, Some(gated.clone()));
+    assert_eq!(required.written.staged.len(), 1);
+    let kept = store
+        .write_trusted(&who, &with_login(None), &cloud())
+        .unwrap();
+    assert_eq!(
+        (kept.written.domain.login, kept.written.staged.len()),
+        (Some(gated), 0)
+    );
+    let diff: DiffView = store
+        .read_trusted(&who, &DiffQuery::default(), &cloud())
+        .unwrap();
+    let lines: Vec<String> = diff
+        .changes
+        .iter()
+        .flat_map(|change| &change.settings)
+        .filter_map(DomainChange::of)
+        .flatten()
+        .map(|domain| domain.to_string())
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "added app.example.com on port 3000",
+            "app.example.com requires Ployz login, except /webhook/*, and sends who signed in as X-WEBAUTH-USER"
+        ]
+    );
+    for refused in [
+        json!({ "open": ["/a"], "only": ["/b"] }),
+        json!({ "open": ["webhook"] }),
+        json!({ "userHeader": "X WEBAUTH" }),
+    ] {
+        let error = store
+            .write_trusted(
+                &who,
+                &with_login(Some(Some(login(refused.clone())))),
+                &cloud(),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, RpcErrorCode::InvalidArgument, "{refused}");
+    }
+    let removed = store
+        .write_trusted(&who, &with_login(Some(None)), &cloud())
+        .unwrap();
+    assert_eq!(removed.written.domain.login, None);
+    let rows = rows(&store, &who, &cloud());
+    assert_eq!(rows[0].domain.login, None);
+    let wire = serde_json::to_value(AddDomain {
+        login: Some(None),
+        ..add(Some("app.example.com"), None)
+    })
+    .unwrap();
+    assert_eq!(wire["login"], Value::Null);
+    let omitted: AddDomain = serde_json::from_value(json!({
+        "service": "web", "hostname": "app.example.com"
+    }))
+    .unwrap();
+    assert_eq!(omitted.login, None);
 
     // Another Service, in any Environment, can't take it.
     let taken = store
@@ -1060,6 +1134,7 @@ fn set_prefix(environment: Option<&str>, prefix: &str) -> SetGeneratedDomain {
         prefix: ployz_core::DomainPrefix::parse(prefix).unwrap(),
         domain: None,
         port: None,
+        login: None,
     }
 }
 
@@ -1129,6 +1204,34 @@ fn a_generated_prefix_changes_to_a_free_dns_label() {
     assert_eq!(cleared.staged.len(), 1);
     assert_eq!(cleared.domain.port, None);
     assert_eq!(cleared.domain.shown(), "shop.acme.ployz.app");
+    // A login rides the same edit: leaving it out keeps it, null removes it.
+    let gated = login(json!({ "only": ["/ghost/*"] }));
+    let set_login = |value| SetGeneratedDomain {
+        login: Some(value),
+        ..set_prefix(None, "shop")
+    };
+    let required = store
+        .write_trusted(&who, &set_login(Some(gated.clone())), &trusted)
+        .unwrap();
+    assert_eq!(
+        (required.domain.login.clone(), required.staged.len()),
+        (Some(gated.clone()), 1)
+    );
+    let kept = store
+        .write_trusted(&who, &set_prefix(None, "shop"), &trusted)
+        .unwrap();
+    assert_eq!(
+        (kept.domain.login, kept.staged.len()),
+        (Some(gated.clone()), 0)
+    );
+    let readded = store
+        .write_trusted(&who, &add(None, Some(8080)), &trusted)
+        .unwrap();
+    assert_eq!(readded.written.domain.login, Some(gated));
+    let removed = store
+        .write_trusted(&who, &set_login(None), &trusted)
+        .unwrap();
+    assert_eq!((removed.domain.login, removed.staged.len()), (None, 1));
 }
 
 #[test]

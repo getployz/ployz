@@ -96,8 +96,8 @@ pub use deployment::{
 pub use domain::{
     AddDomain, ClusterDomain, ClusterDomainStatus, DnsLookup, Domain, DomainAction, DomainAdded,
     DomainChange, DomainEvidence, DomainName, DomainQuery, DomainRow, DomainStaged, DomainStatus,
-    DomainView, DomainsQuery, DomainsView, PublishedHostname, RemoveDomain, SetGeneratedDomain,
-    TunnelEvidence,
+    DomainView, DomainsQuery, DomainsView, LoginShown, PublishedHostname, RemoveDomain,
+    SetGeneratedDomain, TunnelEvidence,
 };
 pub use error::{Accept, Confirmation, did_you_mean};
 pub use git::{AuthorizedRepository, CreateGitService};
@@ -148,11 +148,12 @@ pub use teardown::{
     SetEnvironmentAsks,
 };
 pub use template::{
-    MissingTemplateSecret, PlannedTemplateGroup, TemplateCommandHealthcheck, TemplateConfig,
-    TemplateConfigFile, TemplateDomainChoice, TemplateEnvEntry, TemplateGroup, TemplateHealthcheck,
-    TemplateHttpHealthcheck, TemplateInput, TemplateInputKind, TemplateMount, TemplatePlanQuery,
-    TemplatePlanView, TemplatePublic, TemplateSecretKind, TemplateSecretSlot, TemplateService,
-    TemplateSource, TemplateSpec, TemplateVolume, created, validate_template_spec,
+    EveryPath, MissingTemplateSecret, PlannedTemplateGroup, TemplateCommandHealthcheck,
+    TemplateConfig, TemplateConfigFile, TemplateDomainChoice, TemplateEnvEntry, TemplateGroup,
+    TemplateHealthcheck, TemplateHttpHealthcheck, TemplateInput, TemplateInputKind, TemplateLogin,
+    TemplateMount, TemplatePlanQuery, TemplatePlanView, TemplatePublic, TemplateSecretKind,
+    TemplateSecretSlot, TemplateService, TemplateSource, TemplateSpec, TemplateVolume, created,
+    validate_template_spec,
 };
 pub use template_catalog::{TEMPLATE_SCHEMA, TemplateIndex, TemplateIndexEntry};
 pub use trusted::{

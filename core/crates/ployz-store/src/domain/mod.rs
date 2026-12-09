@@ -9,7 +9,7 @@
 
 use ployz_core::config::{
     SavedEnvironmentIntent, SavedServiceIntent, ServiceManagedHostname, ServiceRoute,
-    ServiceSettingChange,
+    ServiceRouteLogin, ServiceSettingChange,
 };
 use ployz_core::{
     CertificateAvailability, CertificateFailureKind, CertificateHost, CertificateObservation,
@@ -30,7 +30,7 @@ use crate::{Actor, Trusted};
 mod change;
 mod status;
 
-pub use change::DomainChange;
+pub use change::{DomainChange, LoginShown};
 use status::row;
 
 /// What Cloud or the Standalone CLI observed of the public traffic, passed in-process with
@@ -189,6 +189,14 @@ pub struct AddDomain {
     /// The container port it reaches; none follows the container's `PORT`.
     #[serde(default)]
     pub port: Option<u16>,
+    /// The Ployz login it asks for: omitted keeps a domain's own, `null` removes it.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    pub login: Option<Option<ServiceRouteLogin>>,
 }
 
 /// Take a public domain off its Service.
@@ -225,6 +233,14 @@ pub struct SetGeneratedDomain {
     )]
     #[ts(type = "number | null", optional)]
     pub port: Option<Option<u16>>,
+    /// The Ployz login it asks for: omitted keeps it, `null` removes it.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional)]
+    pub login: Option<Option<ServiceRouteLogin>>,
 }
 
 /// A field that is present, even as `null`.
@@ -267,6 +283,10 @@ pub struct Domain {
     pub name: DomainName,
     /// The container port it reaches; none follows the container's `PORT`.
     pub port: Option<u16>,
+    /// The Ployz login visitors pass first; none serves it open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub login: Option<ServiceRouteLogin>,
 }
 
 /// Which kind of domain, and its hostname.
@@ -500,29 +520,36 @@ pub(crate) fn add_domain(
     }
     let service = environment.service_mut(&add.service)?;
     let mut free = None;
-    let (name, port, added, changed) = match &add.hostname {
+    let (name, port, login, added, changed) = match &add.hostname {
         Some(hostname) => {
             let routes = &mut service.config.routes;
             let existing = routes
                 .iter_mut()
                 .find(|route| route.hostname == hostname.as_str());
             let added = existing.is_none();
+            let login = add
+                .login
+                .clone()
+                .unwrap_or_else(|| existing.as_ref().and_then(|route| route.login.clone()));
             let changed = existing
                 .as_ref()
-                .is_none_or(|route| route.target_port != add.port);
+                .is_none_or(|route| route.target_port != add.port || route.login != login);
             match existing {
-                Some(route) => route.target_port = add.port,
+                Some(route) => {
+                    route.target_port = add.port;
+                    route.login.clone_from(&login);
+                }
                 None => routes.push(ServiceRoute {
                     id: route_id(hostname.as_str()),
                     hostname: hostname.to_string(),
                     target_port: add.port,
-                    login: None,
+                    login: login.clone(),
                 }),
             }
             let name = DomainName::Custom {
                 hostname: hostname.clone(),
             };
-            (name, add.port, added, changed)
+            (name, add.port, login, added, changed)
         }
         None => {
             let base = service.config.private_dns.as_str().to_owned();
@@ -538,18 +565,14 @@ pub(crate) fn add_domain(
                     .find(|managed| managed.prefix == prefix.as_str()),
                 None => managed.first_mut(),
             };
-            let (prefix, port, added, changed) = match existing {
+            let (prefix, port, login, added, changed) = match existing {
                 Some(existing) => {
-                    let changed = add.port.is_some() && existing.target_port != add.port;
-                    if changed {
-                        existing.target_port = add.port;
-                    }
-                    (
-                        existing.prefix.clone(),
-                        existing.target_port,
-                        false,
-                        changed,
-                    )
+                    let port = add.port.or(existing.target_port);
+                    let login = add.login.clone().unwrap_or_else(|| existing.login.clone());
+                    let changed = existing.target_port != port || existing.login != login;
+                    existing.target_port = port;
+                    existing.login.clone_from(&login);
+                    (existing.prefix.clone(), port, login, false, changed)
                 }
                 None => {
                     let prefix = match &add.prefix {
@@ -557,19 +580,20 @@ pub(crate) fn add_domain(
                         None => free_prefix(&base, &taken),
                     };
                     refuse_too_long(&prefix, cluster, "prefix")?;
+                    let login = add.login.clone().flatten();
                     managed.push(ServiceManagedHostname {
                         prefix: prefix.clone(),
                         target_port: add.port,
-                        login: None,
+                        login: login.clone(),
                     });
-                    (prefix, add.port, true, true)
+                    (prefix, add.port, login, true, true)
                 }
             };
             if add.prefix.is_none() && !added {
                 taken.extend(own_prefixes.iter().map(String::as_str));
                 free = DomainPrefix::parse(free_prefix(&base, &taken)).ok();
             }
-            (generated(prefix, trusted), port, added, changed)
+            (generated(prefix, trusted), port, login, added, changed)
         }
     };
     if changed {
@@ -582,6 +606,7 @@ pub(crate) fn add_domain(
                 service: add.service.clone(),
                 name,
                 port,
+                login,
             },
             staged: changed
                 .then(|| SettingPath::whole(&add.service))
@@ -671,9 +696,11 @@ pub(crate) fn set_generated_domain(
             )
         })?;
     let port = set.port.unwrap_or(managed.target_port);
-    let changed = managed.prefix != prefix || managed.target_port != port;
+    let login = set.login.clone().unwrap_or_else(|| managed.login.clone());
+    let changed = managed.prefix != prefix || managed.target_port != port || managed.login != login;
     prefix.clone_into(&mut managed.prefix);
     managed.target_port = port;
+    managed.login.clone_from(&login);
     if changed {
         scope::save_working(tx, &mut environment, trusted)?;
     }
@@ -683,6 +710,7 @@ pub(crate) fn set_generated_domain(
             service: set.service.clone(),
             name: generated(prefix.to_owned(), trusted),
             port,
+            login,
         },
         staged: changed
             .then(|| SettingPath::whole(&set.service))
@@ -1270,6 +1298,7 @@ fn domains_of(intent: &SavedEnvironmentIntent, trusted: &Trusted) -> Vec<Domain>
                     service: name.clone(),
                     name: DomainName::Custom { hostname },
                     port: route.target_port,
+                    login: route.login.clone(),
                 });
             }
         }
@@ -1278,6 +1307,7 @@ fn domains_of(intent: &SavedEnvironmentIntent, trusted: &Trusted) -> Vec<Domain>
                 service: name.clone(),
                 name: generated(managed.prefix.clone(), trusted),
                 port: managed.target_port,
+                login: managed.login.clone(),
             });
         }
     }

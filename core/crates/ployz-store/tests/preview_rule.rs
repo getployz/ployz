@@ -178,6 +178,7 @@ fn shop_running(db_image: &str) -> (ConfigStore, Actor) {
                 hostname: None,
                 prefix: None,
                 port: None,
+                login: None,
             },
             &trusted,
         )
@@ -834,6 +835,7 @@ fn a_preview_resolves_public_domain_from_generated_domain_and_omits_it_for_custo
                 hostname: Some(Hostname::parse("app.example.com").unwrap()),
                 prefix: None,
                 port: None,
+                login: None,
             },
             &cloud(),
         )
@@ -983,6 +985,7 @@ fn a_preview_resolves_public_domain_from_generated_domain_and_omits_it_for_custo
                 hostname: Some(Hostname::parse("app.example.com").unwrap()),
                 prefix: None,
                 port: None,
+                login: None,
             },
             &cloud(),
         )
