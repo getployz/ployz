@@ -7,10 +7,6 @@ const overlap = (startA: number, lengthA: number, startB: number, lengthB: numbe
   return from < to ? (from + to) / 2 : null;
 };
 
-/**
- * The line from `source` to `target`, Railway style: straight across where the cards face each other, otherwise out of
- * the side of `source` that faces `target` and into the top or bottom of `target` with one turn. It ignores other cards.
- */
 export function elbowPoints(source: Box, target: Box): Point[] {
   const sourceCentre = { x: source.x + source.width / 2, y: source.y + source.height / 2 };
   const targetCentre = { x: target.x + target.width / 2, y: target.y + target.height / 2 };
