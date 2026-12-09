@@ -42,9 +42,7 @@ pub const STOP_GRACE_PERIOD_DEFAULT: u16 = 30;
 pub const STOP_GRACE_PERIOD_MAX: u16 = 600;
 /// Seconds the pre-deploy command may run when `preDeployTimeout` is unset.
 pub const PRE_DEPLOY_TIMEOUT_DEFAULT: u16 = 300;
-/// The longest `preDeployTimeout`, in seconds. A Deploy holds every later step behind the
-/// command, so an hour fits a first migration of a large app without letting a hung one
-/// hold a Deploy indefinitely.
+/// The longest `preDeployTimeout`, in seconds.
 pub const PRE_DEPLOY_TIMEOUT_MAX: u16 = 3600;
 
 /// Validation errors identify the setting, never echo credentials or authored values.

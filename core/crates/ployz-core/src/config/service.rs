@@ -18,7 +18,7 @@ pub struct AuthoredServiceConfig {
     pub source: ServiceSource,
     pub pre_deploy_command: Option<String>,
     /// Seconds the pre-deploy command may run. None is
-    /// [`PRE_DEPLOY_TIMEOUT_DEFAULT`](super::PRE_DEPLOY_TIMEOUT_DEFAULT). Skipped when unset.
+    /// [`PRE_DEPLOY_TIMEOUT_DEFAULT`](super::PRE_DEPLOY_TIMEOUT_DEFAULT).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub pre_deploy_timeout: Option<u16>,
