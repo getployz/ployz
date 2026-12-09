@@ -1,6 +1,6 @@
 import type { Signed } from "@ployz/sdk";
 import { passkeyDeviceStep } from "@ployz/sdk/authority";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef } from "react";
 import { toErrorMessage } from "#/lib/error-message";
 import { Button } from "#/components/ui/button";
@@ -44,6 +44,7 @@ export function DeviceTrust({ organizationSlug, code }: { organizationSlug: stri
     [pending?.key, pending?.terms],
   );
   const approved = useRef<Kept<string> | null>(null);
+  const queryClient = useQueryClient();
   const approve = useMutation({
     mutationFn: async () => {
       const terms = pending?.terms;
@@ -51,6 +52,8 @@ export function DeviceTrust({ organizationSlug, code }: { organizationSlug: stri
       approved.current = await keptAnswer(approved.current, JSON.stringify([pending.key, terms]),
         async () => JSON.stringify(await approveDevice(pending.key, terms).catch((error) => { throw passkeyDeclined(error); })));
       await approveDeviceServerFn({ data: { organizationSlug, code, key: pending.key, approval: approved.current.answer } });
+      approved.current = null;
+      await queryClient.invalidateQueries({ queryKey: deviceApprovalQueryOptions(organizationSlug, code).queryKey });
     },
     onError: (error) => {
       if (error instanceof PasskeyDeclined) approved.current = null;
@@ -69,7 +72,8 @@ export function DeviceTrust({ organizationSlug, code }: { organizationSlug: stri
   }
   if (pending.terms === null) return <Done title="Your terminal is signed in" detail="You have no servers yet, so there's nothing to approve." />;
   if (pending.terms.members.length === 0) return <Done title="Your terminal is signed in" detail="This computer is already approved on your servers." />;
-  if (approve.isSuccess || pending.approved) return <Done title="Computer approved" detail="Return to your terminal to finish." />;
+  if (pending.approved) return <Done title="Computer approved" detail="Return to your terminal to finish." />;
+  const refusal = pending.refusal;
 
   return (
     <div className="flex flex-col items-center gap-6 text-center">
@@ -86,12 +90,16 @@ export function DeviceTrust({ organizationSlug, code }: { organizationSlug: stri
       </Button>
       {approve.isError
         ? <ProblemAlert problem={problemOf(approve.error, (error) => toErrorMessage(error, "Something went wrong. Try again."))} organizationSlug={organizationSlug} from="device" />
-        : untrusted
-          ? <ProblemAlert problem={{ message: "Your servers don't trust your passkey yet.", passkey: "untrusted" }} organizationSlug={organizationSlug} from="device" />
-          : null}
+        : refusal !== null && !approve.isPending
+          ? <ProblemAlert problem={{ message: `${serversOf(refusal.servers)} didn't trust the passkey you used. Use another, or trust this one.`, passkey: "untrusted" }} untrustedPasskey={refusal.passkey} organizationSlug={organizationSlug} from="device" />
+          : untrusted
+            ? <ProblemAlert problem={{ message: "Your servers don't trust your passkey yet.", passkey: "untrusted" }} organizationSlug={organizationSlug} from="device" />
+            : null}
     </div>
   );
 }
+
+const serversOf = (servers: readonly string[]) => servers.length === 1 ? servers[0] : `${servers.length} of your servers`;
 
 function Done({ title, detail }: { title: string; detail: string }) {
   return (

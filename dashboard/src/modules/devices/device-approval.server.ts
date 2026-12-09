@@ -22,6 +22,8 @@ export const deviceApproval = Effect.fn("Devices.approval")(function* (actor: Ac
     key: pending.key,
     terms: pending.cluster === null ? null : { cluster: pending.cluster, members: pending.members ?? [] },
     approved: pending.approval !== null,
+    approvedAt: pending.approvedAt?.toISOString() ?? null,
+    refusal: pending.refusal === null ? null : { servers: pending.refusal.servers, passkey: pending.refusal.passkey },
   };
 });
 

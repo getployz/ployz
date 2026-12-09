@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use ployz_core::authority::{KeyChange, KeyMember, KeyStep, NewKey, Signed};
-use ployz_core::{CheckCode, DeviceKey, RpcErrorCode, SealingPublicKey};
+use ployz_core::authority::{AuthorityRefusal, KeyChange, KeyMember, KeyStep, NewKey, Signed};
+use ployz_core::{CheckCode, DeviceKey, RpcError, RpcErrorCode, SealingPublicKey};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -18,7 +18,7 @@ use crate::cloud;
 use crate::cloud::account::Credential;
 use crate::cloud::login::SignedIn;
 use crate::device::key;
-use crate::ui::{self, Gaps};
+use crate::ui::{self, Gaps, Tone};
 
 /// How long `ployz login` waits for a passkey on the sign-in page.
 const PATIENCE: Duration = Duration::from_secs(15 * 60);
@@ -111,8 +111,87 @@ pub(in crate::handlers) struct DeviceStep {
     url: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     servers: Vec<Answer>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refusal: Option<Refusal>,
     #[serde(flatten)]
     gaps: Gaps,
+}
+
+/// The Servers that refused the approval because they don't trust the passkey that gave
+/// it, and what trusts this computer instead.
+#[derive(Serialize)]
+pub(in crate::handlers) struct Refusal {
+    servers: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    passkey: Option<String>,
+    next: Vec<Next>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "on", rename_all = "snake_case")]
+enum Next {
+    TrustedDevice {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
+        run: String,
+    },
+    EachServer {
+        servers: Vec<String>,
+        run: String,
+    },
+    ThisComputer {
+        run: String,
+    },
+}
+
+impl Refusal {
+    fn say(&self) {
+        ui::warn(self.warning());
+        for line in self.next_lines() {
+            ui::note(format_args!("  {} {line}", Tone::Label.paint("next:")));
+        }
+    }
+
+    fn warning(&self) -> String {
+        let they = if self.servers.len() == 1 {
+            "it doesn't"
+        } else {
+            "they don't"
+        };
+        let passkey = self.passkey.as_ref().map_or_else(
+            || "the passkey you used".to_owned(),
+            |code| format!("passkey {code}"),
+        );
+        format!(
+            "{} refused this computer: {they} trust {passkey}.",
+            self.servers.join(", ")
+        )
+    }
+
+    fn next_lines(&self) -> Vec<String> {
+        self.next
+            .iter()
+            .enumerate()
+            .map(|(index, next)| {
+                let or = if index == 0 { "" } else { "or " };
+                match next {
+                    Next::TrustedDevice {
+                        device: Some(device),
+                        run,
+                    } => format!("{or}trust it from device {device}: {run}"),
+                    Next::TrustedDevice { device: None, run } => {
+                        format!("{or}trust it from a device your servers trust: {run}")
+                    }
+                    Next::EachServer { servers, run } => {
+                        format!("{or}on {}: {run}", servers.join(", "))
+                    }
+                    Next::ThisComputer { run } => {
+                        format!("{or}run {run} and approve with a passkey your servers trust")
+                    }
+                }
+            })
+            .collect()
+    }
 }
 
 impl DeviceStep {
@@ -133,8 +212,14 @@ impl DeviceStep {
     /// # Errors
     /// Returns [`crate::Failure::partial`] when any Server didn't confirm.
     pub(in crate::handlers) fn outcome(&self) -> Result<(), Error> {
+        if let Some(refusal) = &self.refusal {
+            refusal.say();
+        }
         self.gaps
             .warn_that("it may not trust this computer yet; run ployz login again once it's back");
+        if self.refusal.is_some() {
+            return Err(crate::handlers::Failure::partial());
+        }
         self.gaps.outcome()
     }
 }
@@ -168,6 +253,7 @@ pub(in crate::handlers) async fn trust_this_device(
         status,
         url: None,
         servers,
+        refusal: None,
         gaps,
     };
     let client = match route::connect_or_none(leaf, None).await {
@@ -245,27 +331,128 @@ pub(in crate::handlers) async fn trust_this_device(
         "approval",
         json!({ "state": "waiting", "url": url, "device": code }),
     );
-    ui::note(format_args!(
+    ui::note_inline(format_args!(
         "Check the page shows device {code}. Waiting for approval... "
     ));
     let approval = approval(credential, key, cluster, &missing).await?;
     let (answers, sent) = Bundle::of(vec![approval])
         .send(&client, &roster.reach)
         .await;
+    let (distrusting, failures): (Vec<_>, Vec<_>) = sent
+        .failures
+        .into_iter()
+        .partition(|failure| distrusts_passkey(&failure.error));
     let gaps = roster.reach.named(Gaps::from_parts(
-        unread.failures.into_iter().chain(sent.failures).collect(),
+        unread.failures.into_iter().chain(failures).collect(),
         unread.omitted.into_iter().chain(sent.omitted).collect(),
     ));
-    let status = if gaps.is_complete() {
-        "approved"
+    let refusal = if distrusting.is_empty() {
+        None
     } else {
-        "partial"
+        let servers = distrusting
+            .iter()
+            .map(|failure| roster.reach.name(&failure.machine_id))
+            .collect();
+        Some(report_refusal(credential, key, servers, &roster.members, leaf).await)
     };
+    let status = match (&refusal, answers.is_empty()) {
+        (Some(_), true) => "refused",
+        (None, _) if gaps.is_complete() => "approved",
+        _ => "partial",
+    };
+    if !ui::json() {
+        ui::note(match status {
+            "refused" => "refused.",
+            "approved" => "approved.",
+            _ => "partly approved.",
+        });
+    }
     let some_server_trusted = !answers.is_empty();
     if some_server_trusted {
         login.keep()?;
     }
-    Ok(step(status, answered(&roster.reach, answers), gaps))
+    Ok(DeviceStep {
+        refusal,
+        ..step(status, answered(&roster.reach, answers), gaps)
+    })
+}
+
+/// Whether a Server refused the approval because it doesn't trust the passkey that gave it.
+fn distrusts_passkey(error: &RpcError) -> bool {
+    error.code.as_str() == ployz_core::FORBIDDEN_CODE
+        && error
+            .message
+            .ends_with(&AuthorityRefusal::UnknownPasskey.to_string())
+}
+
+/// Tell Cloud the Servers refused its approval, so the next `ployz login` waits for a new
+/// one, and learn the passkey it was and how to trust it.
+async fn report_refusal(
+    credential: &Credential,
+    key: DeviceKey,
+    servers: Vec<String>,
+    members: &[super::members::Member],
+    leaf: &clap::ArgMatches,
+) -> Refusal {
+    let mut devices: Option<Vec<String>> = None;
+    for member in members {
+        let held: Vec<String> = member
+            .trusted
+            .devices()
+            .map(|device| device.code().to_string())
+            .collect();
+        devices = Some(match devices {
+            None => held,
+            Some(kept) => kept
+                .into_iter()
+                .filter(|code| held.contains(code))
+                .collect(),
+        });
+    }
+    let body = json!({ "key": key.to_string(), "servers": servers, "devices": devices.unwrap_or_default() });
+    let path = format!("device-requests/{}/refusal", key.code());
+    let cloud: Refused = match cloud::account::call(credential, Method::POST, &path, Some(&body))
+        .await
+    {
+        Ok(cloud) => cloud,
+        Err(error) => {
+            ui::warn(format!(
+                "Ployz Cloud didn't take the refusal ({error}); the next ployz login may hand it out again."
+            ));
+            Refused::default()
+        }
+    };
+    let mut next = Vec::new();
+    if let Some(passkey) = &cloud.passkey {
+        next.push(Next::TrustedDevice {
+            device: cloud.approve_from,
+            run: format!("ployz device approve {}", passkey.check_code),
+        });
+        next.push(Next::EachServer {
+            servers: servers.clone(),
+            run: format!("sudo ployz key add {}", passkey.install_line),
+        });
+    }
+    next.push(Next::ThisComputer {
+        run: crate::cli::rerun(leaf, &["login"]),
+    });
+    Refusal {
+        servers,
+        passkey: cloud.passkey.map(|passkey| passkey.check_code),
+        next,
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct Refused {
+    passkey: Option<RefusedPasskey>,
+    approve_from: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RefusedPasskey {
+    check_code: String,
+    install_line: String,
 }
 
 async fn file(

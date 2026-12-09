@@ -1,0 +1,1 @@
+ALTER TABLE "device_request" ADD COLUMN "refusal" jsonb;

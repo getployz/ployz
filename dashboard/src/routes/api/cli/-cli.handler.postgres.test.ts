@@ -12,7 +12,10 @@ import { GithubAuthority } from "#/modules/github/github-authority.server";
 import { GithubApi } from "#/modules/github/github-observation.api";
 import { githubInstallation, githubRepositoryCache, organizationGithubInstallation } from "#/modules/github/tables";
 import { InngestClient } from "#/modules/inngest/client";
-import { organizationToken, session } from "#/modules/identity/tables";
+import { organizationToken, session, user } from "#/modules/identity/tables";
+import { passkeyOf } from "#/test/passkey-approval";
+import { filedPasskey, relyingPartyOf } from "#/modules/passkeys/passkeys.server";
+import { installKey, passkeyCheckCode } from "@ployz/sdk/authority";
 import { member, organization } from "#/modules/organization/tables";
 import { asTestDouble } from "#/lib/test-double";
 import type { JsonObject } from "#/db/tables";
@@ -2889,6 +2892,48 @@ it.live(
           assert.notStrictEqual((yield* cli("POST", "device-requests", alice, body)).status, 200);
         }
         assert.lengthOf(yield* drizzle.select().from(deviceRequest), 1);
+      }).pipe(Effect.provide(layer));
+    }),
+  60_000,
+);
+
+it.live(
+  "a refused approval is never handed out again, and names the passkey the Servers refused with its fixes",
+  () =>
+    Effect.gen(function* () {
+      const layer = yield* cliLayer();
+      yield* Effect.gen(function* () {
+        const { drizzle } = yield* Database;
+        const alice = yield* signUp("alice");
+        const bob = yield* signUp("bob");
+        const [aliceRow] = yield* drizzle.select({ id: user.id }).from(user).where(eq(user.email, "alice@example.test"));
+        const passkey = yield* passkeyOf(aliceRow?.id ?? assert.fail("no alice"));
+        const terms = { key: deviceKey, cluster: "c".repeat(43) + "=", members: [{ id: "a".repeat(32), public_key: Array.from({ length: 32 }, () => 7) }] };
+        const approval = JSON.stringify({
+          body: "{}", signatures: [],
+          proposal: { body: "{}", signatures: [], assertions: [{ credential_id: passkey.credentialId, authenticator_data: "", client_data_json: "", signature: "" }] },
+        });
+        assert.strictEqual((yield* cli("POST", "device-requests", alice, terms)).status, 200);
+        yield* drizzle.update(deviceRequest).set({ approval, approvedAt: new Date() }).where(eq(deviceRequest.organizationId, alice.organization.id));
+
+        const refusal = { key: deviceKey, servers: ["np1-vm-1"], devices: [] };
+        assert.strictEqual((yield* cli("POST", "device-requests/mmg42klgyq/refusal", bob, refusal)).status, 404);
+        const refused = yield* cli("POST", "device-requests/mmg42klgyq/refusal", alice, refusal);
+        assert.strictEqual(refused.status, 200, refused.text);
+        assert.deepStrictEqual(JSON.parse(refused.text), {
+          passkey: { check_code: passkeyCheckCode({ algorithm: "es256", key: passkey.key }), install_line: installKey(filedPasskey({ credentialId: passkey.credentialId, algorithm: "es256", publicKey: passkey.key, account: `${aliceRow?.id}@example.com` }, relyingPartyOf((yield* AppConfig).app.url))) },
+          approve_from: null,
+        });
+
+        assert.strictEqual((yield* cli("POST", "device-requests", alice, terms)).status, 200);
+        assert.isUndefined(JSON.parse((yield* cli("GET", "device-requests/mmg42klgyq", alice)).text).key_step);
+        const [row] = yield* drizzle.select({ refusal: deviceRequest.refusal }).from(deviceRequest);
+        assert.deepInclude(row?.refusal, { servers: ["np1-vm-1"], passkey: passkey.code });
+
+        const another = JSON.stringify({ body: "{}", signatures: [] });
+        yield* drizzle.update(deviceRequest).set({ approval: another, approvedAt: new Date() }).where(eq(deviceRequest.organizationId, alice.organization.id));
+        const unnamed = yield* cli("POST", "device-requests/mmg42klgyq/refusal", alice, refusal);
+        assert.deepStrictEqual(JSON.parse(unnamed.text), { passkey: null, approve_from: null });
       }).pipe(Effect.provide(layer));
     }),
   60_000,

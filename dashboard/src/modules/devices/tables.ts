@@ -7,6 +7,9 @@ import { organization } from "#/modules/organization/tables";
 /** A Server a Device trust names, by the Machine ID and WireGuard key its own Inspect reported. */
 export type DeviceMember = KeyMember;
 
+/** The Servers that refused a passkey's approval of the Device because they don't trust that passkey, and which one it was. */
+export type DeviceRefusal = { readonly servers: readonly string[]; readonly passkey: string | null };
+
 /**
  * A pending Device request: the public key a `ployz` device asked to be admitted with, under the code its holder reads
  * out. Cloud only relays it; a Machine admits the Device. It reads as gone once expired.
@@ -24,6 +27,7 @@ export const deviceRequest = pgTable("device_request", {
   members: jsonb("members").$type<readonly DeviceMember[]>(),
   approval: text("approval"),
   approvedAt: timestamp("approved_at", { mode: "date", withTimezone: true }),
+  refusal: jsonb("refusal").$type<DeviceRefusal>(),
   expiresAt: timestamp("expires_at", { mode: "date", withTimezone: true }).notNull(),
   createdAt,
 }, (table) => [
