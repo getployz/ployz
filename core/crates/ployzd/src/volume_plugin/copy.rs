@@ -91,13 +91,11 @@ pub(super) async fn destroy(
     Json(storage.copy_destroy(&request).await)
 }
 
-/// The plugin's mutation, held before the route looks for the Pool.
 pub(super) struct Admitted {
     held: super::storage::HeldMutation,
     pub(super) name: VolumeName,
 }
 
-/// What a route sees once it holds the plugin's mutation.
 pub(super) struct Scope {
     held: super::storage::HeldMutation,
     pub(super) pool: MachinePool,

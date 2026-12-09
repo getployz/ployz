@@ -1342,10 +1342,6 @@ mod tests {
         assert!(refused.disk.imported && refused.disk.label && refused.host.intent);
     }
 
-    /// On a fresh host the plugin arrives only with a completed install, after
-    /// `remember_device_pool`, so no path from it builds `ployz` beside a labelled disk.
-    /// The model starts from the fresh host alone, and a Volume create still runs there:
-    /// `Probe` follows only `Request`, since a List runs its own `one_usable`.
     #[test]
     fn a_fresh_host_never_builds_a_root_pool_beside_the_disk() {
         let fresh = PoolOwnership {

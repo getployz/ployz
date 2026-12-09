@@ -15,8 +15,7 @@
 //! reconciles before it serves (`Daemon::start`, before it serves). The worker is its own unit (`ployzd::installer::upgrade::launch_worker`),
 //! `ployzd install` its own process, and the volume plugin its own unit
 //! (`volume_plugin_service_unit` in installer/host.rs), which asks only to create the first Pool,
-//! through `creation_gate` (`ployzd::volume_plugin::storage::VolumeStorage::creation_gate`). Its other storage work takes no
-//! installation lock: an upgrade restarts the plugin, and each such step is crash-ordered.
+//! through `creation_gate` (`ployzd::volume_plugin::storage::VolumeStorage::creation_gate`).
 //!
 //! Daemon start clears the marker only if its `settle` wins `try_installation` (`ployzd::installer::upgrade::settle`).
 //! Otherwise `settle` returns Ok, `reconcile` drops it and the daemon
