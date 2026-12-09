@@ -348,7 +348,7 @@ fn root_volume(
         (**spec).clone(),
         (trusted, cluster),
         (namespace, &runtime),
-        SessionAdmission::of(statement).and_then(|asked| admitted(asked)),
+        SessionAdmission::of(statement).and_then(&mut *admitted),
     )
     .ok_or_else(forged)?;
     let spec = approved.spec();
