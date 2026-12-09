@@ -1532,8 +1532,6 @@ async fn a_copy_never_makes_its_deleted_volume_again() {
     }
 }
 
-/// A call that fails before any effect, here a dataset listing ZFS refuses, leaves the step
-/// free: the same Copy resent begins the copy.
 #[tokio::test]
 async fn a_copy_refused_before_any_effect_begins_on_resend() {
     let test = fixture(&[]);

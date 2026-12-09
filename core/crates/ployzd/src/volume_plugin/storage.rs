@@ -188,13 +188,14 @@ impl VolumeStorage {
         Ok(local)
     }
 
-    /// The installer creates a device Pool under the installation gate's exclusive guard,
-    /// so the first Pool is made only under its shared guard, after a recheck that holds it.
     pub(super) async fn pool_or_gate(&self, unlabeled: UnlabeledBacking) -> Result<FirstPool> {
         if let Some(pool) = self.pool.one_usable().await? {
             return Ok(FirstPool::Exists(pool));
         }
         let gate = self.creation_gate()?;
+        if let Some(pool) = self.pool.one_usable().await? {
+            return Ok(FirstPool::Exists(pool));
+        }
         Ok(match self.pool.recover(unlabeled).await? {
             Some(pool) => FirstPool::Exists(pool),
             None => FirstPool::Absent(gate),
