@@ -28,8 +28,8 @@ use crate::{
     live_routes::Heard,
     logs::{RpcStream, open_journal_logs, serve_logs},
     machine::{
-        AdmittedSpec, Caller, LocalMachine, LocalMachineError, LocalMachineRecord, RecoveryError,
-        Scope, SealingError, StoreError,
+        AdmittedSpec, BackupError, Caller, LocalMachine, LocalMachineError, LocalMachineRecord,
+        RecoveryError, Scope, SealingError, StoreError,
     },
     management::build_grant::Minter,
     network::{ChoiceRefused, EndpointChoice, MACHINE_API_PORT},
@@ -365,6 +365,12 @@ impl MachineRpc for MachineService {
         baton_hand,
         set_ingress_doors,
         set_private_access,
+        set_backup_bucket,
+        backup_now,
+        keep_key_copy,
+        read_bucket_key_copy,
+        read_bucket_record,
+        list_bucket_backups,
     }
 
     async fn describe_contract(&self, request: Request<OpaquePayload>) -> Answer {
@@ -1623,6 +1629,38 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
                 serde_json::json!({ "capability": ployz_core::SET_PRIVATE_ACCESS_CAPABILITY }),
             ))
         }
+        LocalMachineError::Backup(BackupError::Refused(_)) => Err(gated(
+            tonic::Code::PermissionDenied,
+            &error,
+            &Gate::new(ployz_core::SET_BACKUP_BUCKET_CAPABILITY)
+                .next("add the backup bucket in the dashboard as an owner or admin"),
+        )),
+        LocalMachineError::Backup(BackupError::Insecure(_) | BackupError::Credentials) => {
+            Ok(RpcError::invalid_argument(error.to_string()))
+        }
+        LocalMachineError::Backup(
+            BackupError::Older { .. }
+            | BackupError::Forked(_)
+            | BackupError::NoSealingKey
+            | BackupError::NoBucket
+            | BackupError::NotWritten
+            | BackupError::OtherRecord
+            | BackupError::Restore(_)
+            | BackupError::KeyCopyNewer
+            | BackupError::NoKeyCopyInBucket
+            | BackupError::NotThisCluster,
+        ) => Ok(RpcError::caused(RpcErrorCode::Conflict, &error)),
+        LocalMachineError::Backup(BackupError::CloudRouted) => {
+            Ok(RpcError::caused(RpcErrorCode::Unsupported, &error))
+        }
+        LocalMachineError::Backup(
+            BackupError::Bucket(_) | BackupError::Catalog(_) | BackupError::Upload(_),
+        ) => {
+            Ok(RpcError::caused(RpcErrorCode::Unavailable, &error))
+        }
+        LocalMachineError::Backup(BackupError::File(_)) => {
+            Ok(RpcError::caused(RpcErrorCode::Internal, &error))
+        }
         LocalMachineError::PrivateAccessKeyFile(_)
         | LocalMachineError::PrivateAccessState(_)
         | LocalMachineError::PrivateAccessRouterStays { .. } => {
@@ -1689,6 +1727,7 @@ fn sealing_error(error: SealingError) -> RpcError {
         SealingError::SealedAnother { .. } => {
             (RpcErrorCode::InvalidArgument, Refusal::SealedAnother)
         }
+        SealingError::BackupsHeld => (RpcErrorCode::Conflict, Refusal::BackupsHeld),
     };
     RpcError::caused(code, &error).with_evidence(&refusal)
 }

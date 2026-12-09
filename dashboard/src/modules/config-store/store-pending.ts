@@ -76,6 +76,7 @@ export function marksOf(command: ConfigCommand | BatchCommand): Mark[] {
     case "set_volume_shared_writes":
     case "stage_move":
     case "restore_volume":
+    case "restore_backup":
     case "record_restore":
     case "record_failover":
     case "record_start_anyway":
@@ -130,6 +131,7 @@ const KEEPS_REVIEW = {
   create_volume: false,
   stage_move: false,
   restore_volume: false,
+  restore_backup: false,
   record_restore: false,
   record_failover: false,
   record_start_anyway: false,

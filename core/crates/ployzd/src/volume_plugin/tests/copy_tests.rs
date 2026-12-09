@@ -789,6 +789,118 @@ async fn the_writer_route_aborts_a_partial_receive_before_promoting_the_slot() {
     server.abort();
 }
 
+/// A slot a backup restore of `step` made, holding what it received so far.
+fn restoring(test: &TestDir, step: &str) -> (PathBuf, Server) {
+    let started = slot(test, &[("f-1", 13)]);
+    set_property(test, SLOT, "ployz:copy-step", step);
+    set_property(test, SLOT, "ployz:backup-restore", step);
+    set_property(test, SLOT, "ployz:pull", "f-2");
+    started
+}
+
+fn restore_step() -> String {
+    ployz_core::authority::StepDigest::of("restore").to_string()
+}
+
+async fn receive_backup(socket: &Path, step: &str, body: &[u8]) -> String {
+    let link = json!({"into": "data", "step": step, "guid": "14", "base": null, "snapshot": "f-2"});
+    let mut stream = tokio::net::UnixStream::connect(socket).await.unwrap();
+    stream
+        .write_all(
+            format!(
+                "POST /Ployz.Backup.Receive HTTP/1.1\r\nHost: localhost\r\nx-ployz-backup-receive: {link}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    stream.write_all(body).await.unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    response
+}
+
+#[tokio::test]
+async fn a_slot_a_backup_restore_owns_is_refused_to_every_other_copy_route() {
+    let test = test_dir();
+    let (socket, server) = restoring(&test, &restore_step());
+
+    let writer = post(
+        &socket,
+        "/Volume.Copy.Writer",
+        json!({"name": "data", "at": "13", "epoch": 2}),
+    )
+    .await;
+    assert_eq!(reason(&writer), "no_transition", "{writer}");
+    let pulled = post(&socket, "/Volume.Copy.Pull", pull("f-1")).await;
+    assert_eq!(reason(&pulled), "no_transition", "{pulled}");
+    let seeded = post(
+        &socket,
+        "/Volume.Seed",
+        json!({"name": "sibling", "into": "data", "guid": "13"}),
+    )
+    .await;
+    assert!(seeded.get("Err").is_some(), "{seeded}");
+    assert!(effects(&commands(&test)).is_empty());
+    server.abort();
+}
+
+#[tokio::test]
+async fn only_its_restore_finishes_a_landing_a_backup_restore_began() {
+    let test = test_dir();
+    let (socket, server) = start(&test, USABLE_POOL, &["root", "volume", "mirror"]);
+    set_snapshots(&test, ROOT, &[("f-1", 13)]);
+    set_property(&test, ROOT, "ployz:seed", "13");
+    set_property(&test, SLOT, "ployz:backup-restore", &restore_step());
+
+    let seeded = post(
+        &socket,
+        "/Volume.Seed",
+        json!({"name": "sibling", "into": "data", "guid": "13"}),
+    )
+    .await;
+    assert!(seeded.get("Err").is_some(), "{seeded}");
+    assert!(effects(&commands(&test)).is_empty());
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_backup_restore_starting_over_clears_what_it_received_into_its_slot() {
+    let test = test_dir();
+    let step = restore_step();
+    let (socket, server) = restoring(&test, &step);
+    set_property(&test, SLOT_FS, "receive_resume_token", "token-1");
+
+    let response = receive_backup(&socket, &step, b"not a send stream").await;
+    assert!(response.contains("refused"), "{response}");
+    assert_eq!(
+        effects(&commands(&test)),
+        [
+            "zfs receive -A tank/ployz-mirror/data/fs",
+            "zfs destroy -r tank/ployz-mirror/data/fs",
+        ]
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_backup_restore_leaves_a_slot_that_is_also_a_mirror_untouched() {
+    let test = test_dir();
+    let step = restore_step();
+    let (socket, server) = restoring(&test, &step);
+    set_property(&test, SLOT, "ployz:mirror-home", "::1");
+    set_property(&test, SLOT_FS, "receive_resume_token", "token-1");
+
+    let response = receive_backup(&socket, &step, b"not a send stream").await;
+    assert!(response.contains("Mirror"), "{response}");
+    let other = ployz_core::authority::StepDigest::of("other").to_string();
+    let response = receive_backup(&socket, &other, b"").await;
+    assert!(response.contains("another copy"), "{response}");
+    assert!(effects(&commands(&test)).is_empty());
+    server.abort();
+}
+
 #[tokio::test]
 async fn the_writer_route_restores_a_cut_root_without_hiding_it_from_docker() {
     let test = test_dir();

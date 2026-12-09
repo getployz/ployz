@@ -209,8 +209,10 @@ export const recordFirstRecoveryBackup = Effect.fn("SealingKey.recordFirstRecove
   organizationId: string, publicKey: SealingPublicKey, backup: string,
 ) {
   const { drizzle } = yield* Database;
-  yield* drizzle.insert(organizationSealingKey).values({ organizationId, publicKey, recoveryBlob: backup }).onConflictDoNothing();
-  yield* drizzle.update(organizationSealingKey).set({ recoveryBlob: backup, updatedAt: sql`now()` })
+  yield* drizzle.insert(organizationSealingKey).values({ organizationId, publicKey, recoveryBlob: backup, recoveryGeneration: 1 })
+    .onConflictDoNothing();
+  yield* drizzle.update(organizationSealingKey)
+    .set({ recoveryBlob: backup, recoveryGeneration: sql`${organizationSealingKey.recoveryGeneration} + 1`, updatedAt: sql`now()` })
     .where(and(organizationKeyOf(organizationId), eq(organizationSealingKey.publicKey, publicKey), isNull(organizationSealingKey.recoveryBlob)));
   const stored = yield* readOrganizationSealingKey(organizationId);
   if (stored?.publicKey !== publicKey || stored.recoveryBlob !== backup) return yield* backupConflict();
@@ -226,12 +228,18 @@ const recordCurrentSealingKey = Effect.fn("SealingKey.recordCurrent")(function* 
 
 export const readSealingRecovery = Effect.fn("SealingKey.readRecovery")(function* (organizationId: string) {
   yield* recordCurrentSealingKey(organizationId);
-  const stored = yield* readOrganizationSealingKey(organizationId);
+  const { drizzle } = yield* Database;
+  const [stored] = yield* drizzle.select({
+    publicKey: organizationSealingKey.publicKey,
+    recoveryBlob: organizationSealingKey.recoveryBlob,
+    recoveryGeneration: organizationSealingKey.recoveryGeneration,
+  }).from(organizationSealingKey).where(organizationKeyOf(organizationId));
   if (stored === undefined) return yield* new NotFound({ message: "This Organization has no Sealing Key." });
   return {
     publicKey: stored.publicKey,
     backup: stored.recoveryBlob,
     digest: stored.recoveryBlob === null ? null : recoveryDigest(stored.recoveryBlob),
+    generation: stored.recoveryGeneration,
   };
 });
 
@@ -241,17 +249,21 @@ export const rotateRecoveryBackup = Effect.fn("SealingKey.rotateRecoveryBackup")
   const database = yield* Database;
   return yield* database.transaction(Effect.gen(function* () {
     const { drizzle } = yield* Database;
-    const [stored] = yield* drizzle.select({ publicKey: organizationSealingKey.publicKey, recoveryBlob: organizationSealingKey.recoveryBlob })
-      .from(organizationSealingKey).where(organizationKeyOf(organizationId)).for("update");
+    const [stored] = yield* drizzle.select({
+      publicKey: organizationSealingKey.publicKey,
+      recoveryBlob: organizationSealingKey.recoveryBlob,
+      recoveryGeneration: organizationSealingKey.recoveryGeneration,
+    }).from(organizationSealingKey).where(organizationKeyOf(organizationId)).for("update");
     if (stored === undefined) return yield* new NotFound({ message: "This Organization has no Sealing Key." });
     if (stored.publicKey !== publicKey) return yield* backupConflict();
     const digest = recoveryDigest(backup);
     const storedDigest = stored.recoveryBlob === null ? null : recoveryDigest(stored.recoveryBlob);
-    if (storedDigest === digest) return { digest };
+    if (storedDigest === digest) return { digest, generation: stored.recoveryGeneration };
     if (storedDigest !== currentDigest) return yield* backupConflict();
-    yield* drizzle.update(organizationSealingKey).set({ recoveryBlob: backup, updatedAt: sql`now()` })
+    const generation = stored.recoveryGeneration + 1;
+    yield* drizzle.update(organizationSealingKey).set({ recoveryBlob: backup, recoveryGeneration: generation, updatedAt: sql`now()` })
       .where(organizationKeyOf(organizationId));
-    return { digest };
+    return { digest, generation };
   }));
 });
 

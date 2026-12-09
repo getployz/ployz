@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, environmentManager, hashKey } from "@tanstack/react-query";
-import { createMemoryHistory, createRootRouteWithContext, createRouter } from "@tanstack/react-router";
+import { createMemoryHistory, createRootRouteWithContext, createRoute, createRouter } from "@tanstack/react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { orgStoreOptions } from "#/collections/org-store";
 import { getDbClient } from "#/collections/scope";
@@ -22,8 +22,8 @@ function setup(server: boolean) {
   const request = queryClient.fetchQuery({ ...options, queryFn: () => promise });
   const context = { queryClient, session: { session: { id: "session" }, user: { id: "user" } } };
   const root = createRootRouteWithContext<typeof context>()();
-  Object.assign(Route.options, { path: "/$organizationSlug", getParentRoute: () => root });
-  const router = createRouter({ routeTree: root.addChildren([Route]), context,
+  const route = createRoute({ ...(Route.options as object), id: undefined, path: "/$organizationSlug", getParentRoute: () => root });
+  const router = createRouter({ routeTree: root.addChildren([route]), context,
     history: createMemoryHistory({ initialEntries: ["/acme"] }), isServer: server });
   return { resolve, reject, request, router, queryClient, options, async dispose() {
     await getDbClient(queryClient).cleanup();

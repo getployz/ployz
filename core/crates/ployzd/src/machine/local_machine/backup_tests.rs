@@ -1,0 +1,296 @@
+use ployz_core::{
+    Ciphertext, DeviceKey, SealingPublicKey,
+    authority::{BucketRecord, Signed, Signer, SignerKey, Timestamp, TrustedKeys},
+};
+
+use super::*;
+use crate::test_dir::TestDir;
+
+fn device() -> Signer {
+    Signer::from_seed(&[7; 32])
+}
+
+fn trusted() -> TrustedKeys {
+    TrustedKeys::new(vec![DeviceKey::from(device().public())], vec![], [])
+}
+
+fn credentials(cluster: SealingPublicKey, purpose: PlatformPurpose) -> Ciphertext {
+    ployz_core::seal_platform(
+        &cluster,
+        purpose,
+        br#"{"access_key_id":"id","secret_access_key":"secret"}"#,
+    )
+    .unwrap()
+}
+
+fn record(cluster: SealingPublicKey, generation: u64) -> BucketRecord {
+    BucketRecord {
+        cluster,
+        generation,
+        endpoint: "https://account.r2.cloudflarestorage.com".parse().unwrap(),
+        bucket: "backups".into(),
+        region: "auto".into(),
+        credentials: credentials(cluster, PlatformPurpose::BackupBucket),
+        issued_at: Timestamp::now(),
+        signer: SignerKey::Device(device().public().into()),
+    }
+}
+
+fn signed(record: &BucketRecord, by: &Signer) -> BucketApproval {
+    BucketApproval::Signed(Signed::sign(record, by).unwrap())
+}
+
+fn offer(
+    key: &SealingKey,
+    approval: &BucketApproval,
+    held: Option<&HeldBucket>,
+) -> Result<(Accept, Opened), BackupError> {
+    take_offer(
+        approval,
+        &BucketFacts {
+            cluster: Some(key.public_key()),
+            trusted: &trusted(),
+        },
+        key,
+        held,
+    )
+}
+
+#[test]
+fn a_server_takes_a_bucket_its_own_key_approved_and_opens_its_credentials() {
+    let key = SealingKey::generate();
+    let (accept, opened) =
+        offer(&key, &signed(&record(key.public_key(), 1), &device()), None).unwrap();
+    assert_eq!(accept, Accept::Take);
+    assert_eq!(opened.held.generation, 1);
+}
+
+#[test]
+fn a_bucket_stays_in_use_after_its_signer_is_removed() {
+    let key = SealingKey::generate();
+    let approval = signed(&record(key.public_key(), 1), &device());
+    let (_, opened) = offer(&key, &approval, None).unwrap();
+    let held = opened.held;
+
+    assert!(matches!(
+        take_installed(&held.approval, &key, Some(&held)),
+        Ok((Accept::Same, _))
+    ));
+    assert!(matches!(
+        take_offer(
+            &signed(&record(key.public_key(), 2), &device()),
+            &BucketFacts {
+                cluster: Some(key.public_key()),
+                trusted: &TrustedKeys::new(vec![], vec![], []),
+            },
+            &key,
+            Some(&held),
+        ),
+        Err(BackupError::Refused(_))
+    ));
+}
+
+#[test]
+fn a_bucket_record_no_trusted_key_signed_is_refused() {
+    let key = SealingKey::generate();
+    let stranger = Signer::from_seed(&[42; 32]);
+    let mut record = record(key.public_key(), 1);
+    record.signer = SignerKey::Device(stranger.public().into());
+    assert!(matches!(
+        offer(&key, &signed(&record, &stranger), None),
+        Err(BackupError::Refused(_))
+    ));
+}
+
+#[test]
+fn a_bucket_record_for_another_cluster_is_refused() {
+    let key = SealingKey::generate();
+    let other = SealingKey::generate().public_key();
+    let mut record = record(key.public_key(), 1);
+    record.cluster = other;
+    assert!(matches!(
+        offer(&key, &signed(&record, &device()), None),
+        Err(BackupError::Refused(_))
+    ));
+}
+
+#[test]
+fn a_bucket_whose_credentials_dont_open_here_is_refused() {
+    let key = SealingKey::generate();
+    for credentials in [
+        credentials(
+            SealingKey::generate().public_key(),
+            PlatformPurpose::BackupBucket,
+        ),
+        credentials(key.public_key(), PlatformPurpose::PrivateAccess),
+        ployz_core::seal_platform(
+            &key.public_key(),
+            PlatformPurpose::BackupBucket,
+            b"not credentials",
+        )
+        .unwrap(),
+        ployz_core::seal_platform(
+            &key.public_key(),
+            PlatformPurpose::BackupBucket,
+            br#"{"access_key_id":"","secret_access_key":"secret"}"#,
+        )
+        .unwrap(),
+    ] {
+        let mut record = record(key.public_key(), 1);
+        record.credentials = credentials;
+        assert!(matches!(
+            offer(&key, &signed(&record, &device()), None),
+            Err(BackupError::Credentials)
+        ));
+    }
+}
+
+#[test]
+fn a_bucket_at_a_plain_http_endpoint_is_refused() {
+    let key = SealingKey::generate();
+    let mut record = record(key.public_key(), 1);
+    record.endpoint = "http://account.r2.cloudflarestorage.com".parse().unwrap();
+    assert!(matches!(
+        offer(&key, &signed(&record, &device()), None),
+        Err(BackupError::Insecure(_))
+    ));
+}
+
+#[test]
+fn the_held_generation_survives_a_restart_and_refuses_an_older_or_forked_record() {
+    let key = SealingKey::generate();
+    let dir = TestDir::new("backup-bucket");
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let (_, newer) = offer(&key, &signed(&record(key.public_key(), 3), &device()), None).unwrap();
+    keep_held(&dir.0, &newer.held).unwrap();
+
+    let held = read_held(&dir.0).unwrap().unwrap();
+    let older = signed(&record(key.public_key(), 2), &device());
+    assert!(matches!(
+        offer(&key, &older, Some(&held)),
+        Err(BackupError::Older {
+            held: 3,
+            offered: 2
+        })
+    ));
+    let mut fork = record(key.public_key(), 3);
+    fork.bucket = "elsewhere".into();
+    assert!(matches!(
+        offer(&key, &signed(&fork, &device()), Some(&held)),
+        Err(BackupError::Forked(3))
+    ));
+    assert!(matches!(
+        offer(&key, &held.approval, Some(&held)),
+        Ok((Accept::Same, _))
+    ));
+}
+
+#[tokio::test]
+async fn a_bucket_takes_only_a_copy_of_its_own_sealing_key() {
+    let bucket = Bucket::in_memory();
+    let key = SealingKey::generate();
+    assert!(matches!(
+        keep_key_copy_in(&bucket, key.public_key(), &KeyCopy::InBucket).await,
+        Err(BackupError::NoKeyCopyInBucket)
+    ));
+    let other = SealingKey::generate();
+    let backup =
+        super::super::sealing_recovery::back_up(&other, &ployz_core::RecoveryCode::generate());
+    keep_key_copy_in(
+        &bucket,
+        other.public_key(),
+        &KeyCopy::Wrapped {
+            backup,
+            generation: Some(1),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        keep_key_copy_in(&bucket, key.public_key(), &KeyCopy::InBucket).await,
+        Err(BackupError::NoKeyCopyInBucket)
+    ));
+    keep_key_copy_in(&bucket, other.public_key(), &KeyCopy::InBucket)
+        .await
+        .unwrap();
+    assert_eq!(
+        read_key_copy(&bucket).await.unwrap().unwrap().public_key,
+        other.public_key()
+    );
+}
+
+#[tokio::test]
+async fn a_rotation_whose_reply_arrives_late_leaves_the_newer_copy_in_the_bucket() {
+    let bucket = Bucket::in_memory();
+    let key = SealingKey::generate();
+    let wrapped =
+        || super::super::sealing_recovery::back_up(&key, &ployz_core::RecoveryCode::generate());
+    let (first, second) = (wrapped(), wrapped());
+    replace_key_copy(&bucket, key.public_key(), second.clone(), Some(2))
+        .await
+        .unwrap();
+    assert!(matches!(
+        replace_key_copy(&bucket, key.public_key(), first, Some(1)).await,
+        Err(BackupError::KeyCopyNewer)
+    ));
+    replace_key_copy(&bucket, key.public_key(), second.clone(), Some(2))
+        .await
+        .unwrap();
+    let kept = read_key_copy(&bucket).await.unwrap().unwrap();
+    assert_eq!((kept.backup, kept.generation), (second, 2));
+    let made_here = wrapped();
+    keep_key_copy_in(
+        &bucket,
+        key.public_key(),
+        &KeyCopy::Wrapped {
+            backup: made_here.clone(),
+            generation: None,
+        },
+    )
+    .await
+    .unwrap();
+    let kept = read_key_copy(&bucket).await.unwrap().unwrap();
+    assert_eq!((kept.backup, kept.generation), (made_here, 3));
+}
+
+#[tokio::test]
+async fn only_a_record_this_cluster_stored_is_adopted_from_the_bucket() {
+    let bucket = Bucket::in_memory();
+    let key = SealingKey::generate();
+    assert!(matches!(
+        stored_record(&bucket, &key).await,
+        Err(BackupError::NotThisCluster)
+    ));
+    let theirs = signed(&record(key.public_key(), 3), &Signer::from_seed(&[9; 32]));
+    let unsealed = serde_json::to_vec(&theirs).unwrap();
+    bucket.put(&record_key(), unsealed.clone()).await.unwrap();
+    assert!(matches!(
+        stored_record(&bucket, &key).await,
+        Err(BackupError::NotThisCluster)
+    ));
+    let other = SealingKey::generate();
+    bucket
+        .put(&record_key(), other.backup_keys().seal_record(&unsealed))
+        .await
+        .unwrap();
+    assert!(matches!(
+        stored_record(&bucket, &key).await,
+        Err(BackupError::NotThisCluster)
+    ));
+    let mut sealed_elsewhere = record(key.public_key(), 3);
+    sealed_elsewhere.credentials = credentials(other.public_key(), PlatformPurpose::BackupBucket);
+    let elsewhere = serde_json::to_vec(&signed(&sealed_elsewhere, &device())).unwrap();
+    bucket
+        .put(&record_key(), key.backup_keys().seal_record(&elsewhere))
+        .await
+        .unwrap();
+    assert!(matches!(
+        stored_record(&bucket, &key).await,
+        Err(BackupError::NotThisCluster)
+    ));
+    bucket
+        .put(&record_key(), key.backup_keys().seal_record(&unsealed))
+        .await
+        .unwrap();
+    assert_eq!(stored_record(&bucket, &key).await.unwrap(), theirs);
+}

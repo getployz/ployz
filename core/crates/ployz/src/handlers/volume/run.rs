@@ -475,15 +475,20 @@ pub(crate) fn restore_command(command: Command) -> Command {
     store::scoped(
         command.about("Make a Server's copy of a Volume its writer when no Server holds one"),
     )
-    .arg(positional("volume", true).help("Volume name"))
+    .arg(
+        positional("volume", false)
+            .required_unless_present("backup")
+            .help("Volume name"),
+    )
     .arg(
         value("from", None)
             .value_name("SERVER")
-            .required(true)
+            .required_unless_present("backup")
             .help("The Server whose copy becomes the writer; it must hold the Volume's only copy"),
     )
     .arg(crate::cli::yes("Restore without asking"))
     .arg(wait_flag())
+    .args(super::backup::restore_args())
 }
 
 pub(crate) fn runs_command(command: Command) -> Command {
@@ -626,6 +631,9 @@ pub(crate) fn release(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
 
 pub(crate) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
+    if matches.get_one::<String>("backup").is_some() {
+        return super::backup::restore(root, out);
+    }
     let volume = store::volume_name(matches, "volume")?;
     let from = server_name(matches, "from")?;
     let store = store::store(root)?;

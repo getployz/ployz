@@ -17,6 +17,7 @@ pub enum PlatformPurpose {
     IngressTunnel,
     /// The Tailscale auth key the Private Access router joins the tailnet with.
     PrivateAccess,
+    BackupBucket,
 }
 
 impl PlatformPurpose {
@@ -25,6 +26,7 @@ impl PlatformPurpose {
         match self {
             Self::IngressTunnel => "ingress-tunnel",
             Self::PrivateAccess => "private-access",
+            Self::BackupBucket => "backup-bucket",
         }
     }
 
