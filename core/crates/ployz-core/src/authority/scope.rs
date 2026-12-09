@@ -242,6 +242,7 @@ pub enum Ask<'a> {
     Key,
     Join,
     PrivateAccess,
+    Backups,
     /// A new Volume made from a restore point of another.
     Copy,
     /// A restore or empty of named entries in one Machine's Trash.
@@ -269,6 +270,7 @@ impl Ask<'_> {
             Self::Key => "a key change",
             Self::Join => "a join",
             Self::PrivateAccess => "Private Access",
+            Self::Backups => "a backup bucket",
             Self::Copy => "a copy of a Volume",
             Self::Trash => "a restore or empty of the Trash",
             Self::Recovery => "the Sealing Key's recovery",
@@ -300,7 +302,7 @@ impl Ask<'_> {
             | Self::Confirmation
             | Self::Retire => CapSet::bit(Cap::Spec),
             Self::Key | Self::Recovery => CapSet::bit(Cap::Key),
-            Self::Join | Self::PrivateAccess => CapSet::bit(Cap::Join),
+            Self::Join | Self::PrivateAccess | Self::Backups => CapSet::bit(Cap::Join),
             Self::Removal => CapSet::bit(Cap::Remove),
         })
     }

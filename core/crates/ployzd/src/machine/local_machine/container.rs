@@ -3353,6 +3353,7 @@ fn create_refusal(error: Error) -> Result<ContainerRefusal, Error> {
             | OpenError::Unopenable(_)
             | OpenError::TunnelToken
             | OpenError::PrivateAccessKey
+            | OpenError::BucketCredentials
             | OpenError::RegistryLogin(_)
             | OpenError::ShortLine(_)
             | OpenError::Unsigned(_)

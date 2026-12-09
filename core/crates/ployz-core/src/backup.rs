@@ -1,0 +1,485 @@
+use serde::{Deserialize, Serialize};
+use sha2::Digest as _;
+use uuid::Uuid;
+
+use crate::authority::RecordDigest;
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Tier {
+    Hourly,
+    Daily,
+    Weekly,
+    Monthly,
+}
+
+impl Tier {
+    pub const ALL: [Self; 4] = [Self::Hourly, Self::Daily, Self::Weekly, Self::Monthly];
+
+    #[must_use]
+    pub const fn prefix(self) -> &'static str {
+        match self {
+            Self::Hourly => "hourly/",
+            Self::Daily => "daily/",
+            Self::Weekly => "weekly/",
+            Self::Monthly => "monthly/",
+        }
+    }
+
+    #[must_use]
+    pub const fn full(self) -> bool {
+        matches!(self, Self::Weekly | Self::Monthly)
+    }
+
+    #[must_use]
+    pub const fn least_base(self) -> Option<Self> {
+        match self {
+            Self::Hourly => Some(Self::Daily),
+            Self::Daily => Some(Self::Weekly),
+            Self::Weekly | Self::Monthly => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    pub volume: Uuid,
+    pub upload: u64,
+    pub tier: Tier,
+    pub snapped: u64,
+    pub attempt: Uuid,
+    pub base: Option<Base>,
+    pub record: RecordDigest,
+    pub chunks: Vec<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Base {
+    pub upload: u64,
+    pub manifest: ManifestDigest,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ManifestDigest([u8; 32]);
+
+impl ManifestDigest {
+    #[must_use]
+    pub fn of(sealed: &[u8]) -> Self {
+        Self(sha2::Sha256::digest(sealed).into())
+    }
+}
+
+impl TryFrom<String> for ManifestDigest {
+    type Error = crate::ValueError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        crate::hex::decode(&value).map(Self).ok_or_else(|| {
+            crate::ValueError::new("manifest digest", &value, "64 lowercase hex digits")
+        })
+    }
+}
+
+impl From<ManifestDigest> for String {
+    fn from(digest: ManifestDigest) -> Self {
+        crate::hex::encode(&digest.0)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Catalog {
+    pub volume: Uuid,
+    pub next: u64,
+    pub listed: Vec<CatalogEntry>,
+    pub pending: Vec<PendingUpload>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogEntry {
+    pub upload: u64,
+    pub tier: Tier,
+    pub snapped: u64,
+    pub base: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PendingUpload {
+    pub upload: u64,
+    pub started: u64,
+    pub attempt: Uuid,
+}
+
+pub trait Maced: Serialize + serde::de::DeserializeOwned {
+    const KIND: &'static [u8];
+    fn volume(&self) -> Uuid;
+}
+
+impl Maced for Manifest {
+    const KIND: &'static [u8] = crate::separation::BACKUP_MANIFEST;
+    fn volume(&self) -> Uuid {
+        self.volume
+    }
+}
+
+impl Maced for Catalog {
+    const KIND: &'static [u8] = crate::separation::BACKUP_CATALOG;
+    fn volume(&self) -> Uuid {
+        self.volume
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChunkAt {
+    pub volume: Uuid,
+    pub upload: u64,
+    pub attempt: Uuid,
+    pub index: u64,
+}
+
+#[derive(Debug, Eq, thiserror::Error, PartialEq)]
+pub enum OpenFailed {
+    #[error("the backup object is malformed")]
+    Malformed,
+    #[error("the backup object was not written with this Cluster's keys, or was changed")]
+    Forged,
+    #[error("the backup object belongs to another Volume")]
+    Misplaced,
+    #[error("the manifest is not the base its diff was written against")]
+    NotTheBase,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use keys::BackupKeys;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod keys {
+    use chacha20poly1305::{
+        KeyInit as _, XChaCha20Poly1305, XNonce,
+        aead::{Aead as _, Payload},
+    };
+    use hkdf::{
+        Hkdf,
+        hmac::{Hmac, Mac as _},
+    };
+    use rand_core::{OsRng, RngCore as _, TryRngCore as _};
+    use sha2_0_10::Sha256;
+    use zeroize::Zeroizing;
+
+    use super::{ChunkAt, Maced, Manifest, ManifestDigest, OpenFailed};
+    use crate::separation;
+
+    const CHUNK_VERSION: u8 = 1;
+    const NONCE_LEN: usize = 24;
+    const MAC_HEX_LEN: usize = 64;
+
+    pub struct BackupKeys {
+        chunk: Zeroizing<[u8; 32]>,
+        mac: Zeroizing<[u8; 32]>,
+    }
+
+    impl std::fmt::Debug for BackupKeys {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("BackupKeys(..)")
+        }
+    }
+
+    impl BackupKeys {
+        #[must_use]
+        pub fn derive(sealing_secret: &[u8; 32]) -> Self {
+            let expand = |label: &[u8]| {
+                let mut key = Zeroizing::new([0; 32]);
+                Hkdf::<Sha256>::new(None, sealing_secret)
+                    .expand(label, key.as_mut_slice())
+                    .expect("32 bytes is a valid HKDF-SHA256 output length");
+                key
+            };
+            Self {
+                chunk: expand(separation::BACKUP_CHUNK_KEY),
+                mac: expand(separation::BACKUP_MAC_KEY),
+            }
+        }
+
+        #[must_use]
+        pub fn seal_chunk(&self, at: ChunkAt, plaintext: &[u8]) -> Vec<u8> {
+            let mut nonce = [0; NONCE_LEN];
+            OsRng.unwrap_err().fill_bytes(&mut nonce);
+            self.seal_chunk_with(at, nonce, plaintext)
+        }
+
+        fn seal_chunk_with(
+            &self,
+            at: ChunkAt,
+            nonce: [u8; NONCE_LEN],
+            plaintext: &[u8],
+        ) -> Vec<u8> {
+            let sealed = self
+                .cipher()
+                .encrypt(
+                    &XNonce::from(nonce),
+                    Payload {
+                        msg: plaintext,
+                        aad: &chunk_aad(at),
+                    },
+                )
+                .expect("XChaCha20-Poly1305 seals any chunk that fits in memory");
+            let mut chunk = Vec::with_capacity(1 + NONCE_LEN + sealed.len());
+            chunk.push(CHUNK_VERSION);
+            chunk.extend_from_slice(&nonce);
+            chunk.extend(sealed);
+            chunk
+        }
+
+        /// # Errors
+        /// [`OpenFailed::Malformed`] for a chunk this version can't read, and
+        /// [`OpenFailed::Forged`] for one sealed under other keys, at another place, or
+        /// changed since.
+        pub fn open_chunk(&self, at: ChunkAt, chunk: &[u8]) -> Result<Vec<u8>, OpenFailed> {
+            let Some((&CHUNK_VERSION, rest)) = chunk.split_first() else {
+                return Err(OpenFailed::Malformed);
+            };
+            let (nonce, sealed) = rest
+                .split_at_checked(NONCE_LEN)
+                .ok_or(OpenFailed::Malformed)?;
+            let nonce = <[u8; NONCE_LEN]>::try_from(nonce).map_err(|_| OpenFailed::Malformed)?;
+            self.cipher()
+                .decrypt(
+                    &XNonce::from(nonce),
+                    Payload {
+                        msg: sealed,
+                        aad: &chunk_aad(at),
+                    },
+                )
+                .map_err(|_| OpenFailed::Forged)
+        }
+
+        /// # Errors
+        /// The serializer's error, which a manifest or catalog never meets.
+        pub fn seal<T: Maced>(&self, value: &T) -> Result<Vec<u8>, serde_json::Error> {
+            let body = serde_json::to_vec(value)?;
+            let mut sealed = crate::hex::encode(&self.tag::<T>(&body)).into_bytes();
+            sealed.push(b'\n');
+            sealed.extend(body);
+            Ok(sealed)
+        }
+
+        /// # Errors
+        /// [`OpenFailed::Malformed`] for bytes that aren't a sealed object of this kind,
+        /// [`OpenFailed::Forged`] for one whose MAC doesn't hold under these keys, and
+        /// [`OpenFailed::Misplaced`] for one naming another Volume than `volume`.
+        pub fn open<T: Maced>(&self, volume: uuid::Uuid, sealed: &[u8]) -> Result<T, OpenFailed> {
+            let (tag, body) = sealed
+                .split_at_checked(MAC_HEX_LEN)
+                .and_then(|(tag, rest)| Some((tag, rest.strip_prefix(b"\n")?)))
+                .ok_or(OpenFailed::Malformed)?;
+            let tag = std::str::from_utf8(tag)
+                .ok()
+                .and_then(crate::hex::decode::<32>)
+                .ok_or(OpenFailed::Malformed)?;
+            self.mac::<T>(body)
+                .verify_slice(&tag)
+                .map_err(|_| OpenFailed::Forged)?;
+            let value: T = serde_json::from_slice(body).map_err(|_| OpenFailed::Malformed)?;
+            if value.volume() != volume {
+                return Err(OpenFailed::Misplaced);
+            }
+            Ok(value)
+        }
+
+        /// # Errors
+        /// As [`Self::open`], and [`OpenFailed::NotTheBase`] when `sealed` isn't the exact
+        /// manifest `diff` names as its base.
+        pub fn open_base(&self, diff: &Manifest, sealed: &[u8]) -> Result<Manifest, OpenFailed> {
+            if diff
+                .base
+                .is_none_or(|base| base.manifest != ManifestDigest::of(sealed))
+            {
+                return Err(OpenFailed::NotTheBase);
+            }
+            self.open(diff.volume, sealed)
+        }
+
+        fn cipher(&self) -> XChaCha20Poly1305 {
+            XChaCha20Poly1305::new_from_slice(self.chunk.as_slice())
+                .expect("HKDF gives XChaCha20-Poly1305 its 32-byte key")
+        }
+
+        fn mac<T: Maced>(&self, body: &[u8]) -> Hmac<Sha256> {
+            let mut mac = <Hmac<Sha256> as hkdf::hmac::Mac>::new_from_slice(self.mac.as_slice())
+                .expect("HMAC takes a key of any length");
+            mac.update(T::KIND);
+            mac.update(body);
+            mac
+        }
+
+        fn tag<T: Maced>(&self, body: &[u8]) -> [u8; 32] {
+            self.mac::<T>(body).finalize().into_bytes().into()
+        }
+    }
+
+    fn chunk_aad(at: ChunkAt) -> Vec<u8> {
+        let mut aad = separation::BACKUP_CHUNK.to_vec();
+        aad.extend_from_slice(at.volume.as_bytes());
+        aad.extend_from_slice(&at.upload.to_be_bytes());
+        aad.extend_from_slice(at.attempt.as_bytes());
+        aad.extend_from_slice(&at.index.to_be_bytes());
+        aad
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use uuid::Uuid;
+
+        use super::*;
+        use crate::authority::RecordDigest;
+        use crate::backup::{Base, Catalog, Tier};
+
+        fn keys() -> BackupKeys {
+            BackupKeys::derive(&[7; 32])
+        }
+
+        fn at(index: u64) -> ChunkAt {
+            ChunkAt {
+                volume: Uuid::from_u128(1),
+                upload: 3,
+                attempt: Uuid::from_u128(5),
+                index,
+            }
+        }
+
+        fn manifest() -> Manifest {
+            Manifest {
+                volume: Uuid::from_u128(1),
+                upload: 3,
+                tier: Tier::Hourly,
+                snapped: 1_765_000_000,
+                attempt: Uuid::from_u128(5),
+                base: Some(Base {
+                    upload: 2,
+                    manifest: ManifestDigest::of(b"base"),
+                }),
+                record: RecordDigest::of_body("{}"),
+                chunks: vec![64, 17],
+            }
+        }
+
+        #[test]
+        fn a_chunk_opens_only_under_its_keys_at_its_place_in_its_attempt() {
+            let sealed = keys().seal_chunk(at(0), b"volume bytes");
+            assert_eq!(
+                keys().open_chunk(at(0), &sealed),
+                Ok(b"volume bytes".to_vec())
+            );
+            for (opener, place) in [
+                (keys(), at(1)),
+                (keys(), ChunkAt { upload: 4, ..at(0) }),
+                (
+                    keys(),
+                    ChunkAt {
+                        volume: Uuid::from_u128(2),
+                        ..at(0)
+                    },
+                ),
+                (
+                    keys(),
+                    ChunkAt {
+                        attempt: Uuid::from_u128(6),
+                        ..at(0)
+                    },
+                ),
+                (BackupKeys::derive(&[8; 32]), at(0)),
+            ] {
+                assert_eq!(opener.open_chunk(place, &sealed), Err(OpenFailed::Forged));
+            }
+            let mut changed = sealed.clone();
+            if let Some(last) = changed.last_mut() {
+                *last ^= 1;
+            }
+            assert_eq!(keys().open_chunk(at(0), &changed), Err(OpenFailed::Forged));
+            assert_eq!(
+                keys().open_chunk(at(0), sealed.get(..20).unwrap_or_default()),
+                Err(OpenFailed::Malformed)
+            );
+        }
+
+        #[test]
+        fn a_manifest_or_catalog_opens_only_as_itself_under_its_keys_for_its_volume() {
+            let sealed = keys().seal(&manifest()).unwrap();
+            let volume = Uuid::from_u128(1);
+            assert_eq!(keys().open::<Manifest>(volume, &sealed), Ok(manifest()));
+            assert_eq!(
+                keys().open::<Catalog>(volume, &sealed),
+                Err(OpenFailed::Forged)
+            );
+            assert_eq!(
+                BackupKeys::derive(&[8; 32]).open::<Manifest>(volume, &sealed),
+                Err(OpenFailed::Forged)
+            );
+            assert_eq!(
+                keys().open::<Manifest>(Uuid::from_u128(2), &sealed),
+                Err(OpenFailed::Misplaced)
+            );
+            let edited = String::from_utf8(sealed)
+                .unwrap()
+                .replace("\"upload\":3", "\"upload\":4")
+                .into_bytes();
+            assert_eq!(
+                keys().open::<Manifest>(volume, &edited),
+                Err(OpenFailed::Forged)
+            );
+        }
+
+        #[test]
+        fn a_diff_opens_only_the_exact_base_manifest_it_names() {
+            let full = |attempt| Manifest {
+                upload: 2,
+                tier: Tier::Weekly,
+                attempt: Uuid::from_u128(attempt),
+                base: None,
+                ..manifest()
+            };
+            let named = keys().seal(&full(7)).unwrap();
+            let other = keys().seal(&full(8)).unwrap();
+            let diff = Manifest {
+                base: Some(Base {
+                    upload: 2,
+                    manifest: ManifestDigest::of(&named),
+                }),
+                ..manifest()
+            };
+            assert_eq!(keys().open_base(&diff, &named), Ok(full(7)));
+            assert_eq!(keys().open_base(&diff, &other), Err(OpenFailed::NotTheBase));
+            assert_eq!(
+                keys().open_base(&full(7), &named),
+                Err(OpenFailed::NotTheBase)
+            );
+        }
+
+        #[test]
+        fn backup_formats_stay_readable() {
+            let chunk = keys().seal_chunk_with(at(0), [5; NONCE_LEN], b"volume bytes");
+            assert_eq!(
+                crate::hex::encode(&chunk),
+                "01050505050505050505050505050505050505050505050505de95ee099b20defd02b99dabce6556ed27a36865e172192718c5c565"
+            );
+            assert_eq!(
+                keys().open_chunk(at(0), &chunk),
+                Ok(b"volume bytes".to_vec())
+            );
+            let sealed = keys().seal(&manifest()).unwrap();
+            assert_eq!(
+                String::from_utf8(sealed.clone()).unwrap(),
+                r#"dc4beb1ac149ccf275da7ecc6268076dcb71cc61ab4e1c0cb4fd77ccbbe785b7
+{"volume":"00000000-0000-0000-0000-000000000001","upload":3,"tier":"hourly","snapped":1765000000,"attempt":"00000000-0000-0000-0000-000000000005","base":{"upload":2,"manifest":"cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2"},"record":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","chunks":[64,17]}"#
+            );
+            assert_eq!(
+                keys().open::<Manifest>(Uuid::from_u128(1), &sealed),
+                Ok(manifest())
+            );
+        }
+    }
+}

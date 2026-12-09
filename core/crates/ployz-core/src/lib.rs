@@ -6,6 +6,7 @@
 )]
 
 pub mod authority;
+pub mod backup;
 pub mod cloud_contract;
 pub mod config;
 mod container_metadata;

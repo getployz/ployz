@@ -306,6 +306,7 @@ fn a_session_signs_versions_and_removals_and_nothing_that_asks_the_passkey() {
         Ask::Key,
         Ask::Join,
         Ask::PrivateAccess,
+        Ask::Backups,
         Ask::Copy,
         Ask::Trash,
         Ask::Recovery,
