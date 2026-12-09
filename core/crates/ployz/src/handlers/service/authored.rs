@@ -113,7 +113,7 @@ fn database(
         );
     }
     let mut plan = store.read(&TemplatePlanQuery {
-        environment: environment.clone(),
+        environment,
         spec: Some(Box::new(spec)),
         name: Some(name.to_string()),
         ..TemplatePlanQuery::default()

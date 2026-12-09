@@ -267,11 +267,18 @@ fn a_catalog_template_on_an_unknown_schema_is_hidden() {
         &std::fs::read(ployz_store::testing::catalog::dir().join("index.json")).unwrap(),
     )
     .unwrap();
-    let templates = index["templates"].as_array_mut().unwrap();
-    templates[0]["schema"] = json!(2);
-    templates[0]["services"] = json!("a shape schema 1 never had");
-    let hidden = templates[0]["id"].as_str().unwrap().to_owned();
+    let templates = index
+        .get_mut("templates")
+        .and_then(Value::as_array_mut)
+        .unwrap();
     let shown = templates.len() - 1;
+    let first = templates
+        .first_mut()
+        .and_then(Value::as_object_mut)
+        .unwrap();
+    first.insert("schema".to_owned(), json!(2));
+    first.insert("services".to_owned(), json!("a shape schema 1 never had"));
+    let hidden = first.get("id").and_then(Value::as_str).unwrap().to_owned();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/index.json", listener.local_addr().unwrap());
     let body = index.to_string();
@@ -297,11 +304,12 @@ fn a_catalog_template_on_an_unknown_schema_is_hidden() {
         String::from_utf8_lossy(&ls.stderr)
     );
     let listed: Value = serde_json::from_slice(&ls.stdout).unwrap();
-    let ids: Vec<&str> = listed["templates"]
-        .as_array()
+    let ids: Vec<&str> = listed
+        .get("templates")
+        .and_then(Value::as_array)
         .unwrap()
         .iter()
-        .map(|entry| entry["id"].as_str().unwrap())
+        .map(|entry| entry.get("id").and_then(Value::as_str).unwrap())
         .collect();
     assert_eq!(ids.len(), shown, "{ids:?}");
     assert!(!ids.contains(&hidden.as_str()), "{ids:?}");
