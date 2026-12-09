@@ -225,10 +225,14 @@ pub(crate) fn record_copies(
         }
         let restores = volume.restored_from.as_ref().is_some_and(|from| {
             from.at.checked_mul(1000) == Some(copy.taken_at.as_millis())
-                && intent.volumes.iter().any(|source| {
-                    source.resource_id == from.volume
-                        && physical(&source.resource_id).ok().as_ref() == Some(&copy.source)
-                })
+                && from.backup == copy.backup.map(|backup| backup.manifest)
+                && match copy.backup {
+                    Some(_) => physical(&from.volume).ok().as_ref() == Some(&copy.source),
+                    None => intent.volumes.iter().any(|source| {
+                        source.resource_id == from.volume
+                            && physical(&source.resource_id).ok().as_ref() == Some(&copy.source)
+                    }),
+                }
         });
         if !restores {
             return Err(error::invalid(

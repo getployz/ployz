@@ -44,6 +44,8 @@ pub enum OpenError {
     TunnelToken,
     #[error("the Tailscale auth key does not open with this Cluster's Sealing Key")]
     PrivateAccessKey,
+    #[error("the backup bucket's credentials do not open with this Cluster's Sealing Key")]
+    BucketCredentials,
     #[error("the registry login for {0} does not open with this Cluster's Sealing Key")]
     RegistryLogin(String),
     #[error("env {0} holds a multiline Sealed value with a line too short to scrub from logs")]
@@ -186,6 +188,7 @@ impl SealingKeyStore {
             .ok_or(match purpose {
                 PlatformPurpose::IngressTunnel => OpenError::TunnelToken,
                 PlatformPurpose::PrivateAccess => OpenError::PrivateAccessKey,
+                PlatformPurpose::BackupBucket => OpenError::BucketCredentials,
             })
     }
 

@@ -2215,11 +2215,11 @@ it.live(
         const read = () => sealing("recovery", alice, { organizationId });
         const rotate = (publicKey: string, currentDigest: string | null, backup: string) =>
           sealing("rotate", alice, { organizationId, publicKey, currentDigest, backup });
-        const rotated = (backup: string) => ({ status: 200, json: { digest: recoveryDigest(backup) } });
+        const rotated = (backup: string) => ({ status: 200, json: { digest: recoveryDigest(backup), generation: 1 } });
 
         assert.strictEqual((yield* read()).status, 404);
         yield* drizzle.insert(organizationSealingKey).values({ organizationId, publicKey: sealingKey("A") });
-        assert.deepStrictEqual(yield* read(), { status: 200, json: { publicKey: sealingKey("A"), backup: null, digest: null } });
+        assert.deepStrictEqual(yield* read(), { status: 200, json: { publicKey: sealingKey("A"), backup: null, digest: null, generation: 0 } });
 
         assert.deepStrictEqual(yield* rotate(sealingKey("A"), null, recoveryBackup(2)), rotated(recoveryBackup(2)));
         assert.deepStrictEqual(yield* rotate(sealingKey("A"), null, recoveryBackup(2)), rotated(recoveryBackup(2)));
@@ -2228,7 +2228,7 @@ it.live(
         assert.strictEqual((yield* rotate(sealingKey("A"), recoveryDigest(recoveryBackup(2)), "AAAA")).status, 422);
         assert.deepStrictEqual(yield* read(), {
           status: 200,
-          json: { publicKey: sealingKey("A"), backup: recoveryBackup(2), digest: recoveryDigest(recoveryBackup(2)) },
+          json: { publicKey: sealingKey("A"), backup: recoveryBackup(2), digest: recoveryDigest(recoveryBackup(2)), generation: 1 },
         });
 
         assert.strictEqual((yield* sealing("recovery", bob, { organizationId })).status, 404);

@@ -86,6 +86,8 @@ pub(crate) type PeerInspect = std::sync::Arc<
 >;
 
 mod admission;
+mod backup;
+mod backup_restore;
 mod baton;
 mod bound;
 mod call;
@@ -107,6 +109,7 @@ mod register;
 mod reserved;
 mod session_end;
 pub(crate) use admission::{Admit, AdmittedBy, AdmittedSpec, KeptSelected};
+pub(crate) use backup::BackupError;
 #[cfg(test)]
 pub(crate) use bound::STOP_WITHIN;
 pub use bound::{Bound, Cause, Recheck, Seen, Tie, Work};
@@ -283,6 +286,8 @@ pub enum Error {
     IngressProxyServiceSpec(#[from] ployz_core::IngressProxyServiceSpecError),
     #[error("This isn't a router spec Ployz builds.")]
     PrivateAccessRouterSpec,
+    #[error(transparent)]
+    Backup(#[from] BackupError),
     #[error("Private Access needs a Tailscale auth key.")]
     PrivateAccessKeyMissing,
     #[error(transparent)]

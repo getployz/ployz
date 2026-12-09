@@ -65,7 +65,6 @@
   "src/modules/billing/polar-events.test.ts": 0,
   "src/modules/billing/polar.server.test.ts": 0,
   "src/modules/canvas/canvas-positions.server.postgres.test.ts": 0.2,
-  "src/modules/canvas/edge-routes.test.ts": 0.7,
   "src/modules/cluster-domain/cluster-domain.server.postgres.test.ts": 0.7,
   "src/modules/cluster-domain/cluster-domain.test.ts": 0,
   "src/modules/cluster-domain/ingress-probe.server.test.ts": 0.1,

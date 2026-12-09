@@ -491,7 +491,7 @@ impl VolumeStorage {
     pub(super) async fn destroy(&self, dataset: &str, holds: Holds) -> Result<()> {
         let recursive = match holds {
             Holds::Nothing => false,
-            Holds::Unreceived | Holds::Expired => true,
+            Holds::Unreceived | Holds::Expired | Holds::Restoring => true,
         };
         self.bury(dataset, recursive).await?;
         let mut args = vec!["destroy"];
@@ -739,6 +739,8 @@ pub(super) enum Holds {
     Unreceived,
     /// A Trash entry the sweep or an Empty destroys.
     Expired,
+    /// The copy a backup restore received into its slot and never landed.
+    Restoring,
 }
 
 /// What Docker's Create asks of a Provisioned Volume: its bound, and its origin when born.

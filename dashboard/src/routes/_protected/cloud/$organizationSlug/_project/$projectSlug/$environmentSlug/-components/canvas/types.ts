@@ -1,7 +1,6 @@
 import type { ConfigListing, DiffView, JsonValue, ServiceListing, VolumeListing } from "@ployz/sdk";
 import type { MountedConfig } from "#/modules/config-store/store-configs";
 import type { Edge, Node } from "@xyflow/react";
-import type { RoutedData } from "#/modules/canvas/routed-edges";
 import type { CanvasGroup, CanvasGroupColor } from "#/modules/canvas/canvas-groups";
 
 export type CanvasResourceType = "service" | "volume" | "config";
@@ -103,7 +102,7 @@ export type CanvasResourceNode =
   | PendingNode;
 
 /** `reader` reads `keys` of `read`, by their names; `shown` while it is hovered or picked. */
-export type ServiceEdgeData = RoutedData & { reader: string; read: string; keys: string[]; shown?: boolean };
+export type ServiceEdgeData = { reader: string; read: string; keys: string[]; shown?: boolean };
 
 /** A link from a Service to one it reads. */
 export type ServiceEdge = Edge<ServiceEdgeData, "service">;

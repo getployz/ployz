@@ -78,8 +78,29 @@ export function createServiceCommand(id: string, environment: EnvironmentRef, na
 
 /** One Service's Setting rows from an Environment view, by Setting name. */
 export function serviceSettingRows(view: EnvironmentView, service: string) {
-  const prefix = `${service}.`;
-  return new Map(view.settings.flatMap((row) => row.path.startsWith(prefix) ? [[row.path.slice(prefix.length), row] as const] : []));
+  if (service.includes(".")) {
+    const prefix = `${service}.`;
+    return new Map(view.settings.flatMap((row) => row.path.startsWith(prefix) ? [[row.path.slice(prefix.length), row] as const] : []));
+  }
+  return new Map(settingRowsByService(view).get(service));
+}
+
+const rowsByService = new WeakMap<EnvironmentView, Map<string, [string, SettingRow][]>>();
+
+function settingRowsByService(view: EnvironmentView) {
+  const known = rowsByService.get(view);
+  if (known) return known;
+  const index = new Map<string, [string, SettingRow][]>();
+  for (const row of view.settings) {
+    const dot = row.path.indexOf(".");
+    if (dot < 0) continue;
+    const service = row.path.slice(0, dot);
+    const rows = index.get(service) ?? [];
+    rows.push([row.path.slice(dot + 1), row]);
+    index.set(service, rows);
+  }
+  rowsByService.set(view, index);
+  return index;
 }
 
 const serviceNode = (diff: DiffView, id: string) => diff.changes.find((change) => change.type === "service" && change.id === id);

@@ -3,7 +3,13 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::{TemplateIndex, TemplateSpec, template_catalog};
+use super::backend;
+use crate::{
+    Actor, ClusterDomain, ClusterDomainStatus, CreateProject, DiffQuery, DomainEvidence,
+    EnvironmentId, EnvironmentRef, Hostname, MissingTemplateSecret, OrganizationId, ProjectId,
+    ProjectName, SealingRecipient, TemplateIndex, TemplateIndexEntry, TemplatePlanQuery,
+    TemplateSpec, Trusted, template_catalog,
+};
 
 /// The fixture's directory, which holds `index.json`.
 pub fn dir() -> PathBuf {
@@ -12,54 +18,113 @@ pub fn dir() -> PathBuf {
 
 /// The fixture's `index.json`.
 pub fn index() -> TemplateIndex {
-    index_in(&dir())
+    let bytes = std::fs::read(dir().join("index.json")).expect("the fixture has index.json");
+    template_catalog::parse_index(&bytes).expect("the fixture's index parses")
 }
 
 /// Template `id`'s latest spec in the fixture.
 pub fn spec(id: &str) -> TemplateSpec {
-    spec_in(&dir(), &index(), id)
+    let index = index();
+    let entry = template_catalog::find(&index, id).expect("the fixture has the template");
+    let bytes = std::fs::read(dir().join(entry.spec_path())).expect("the fixture has the spec");
+    template_catalog::parse_spec(entry, &bytes).expect("the fixture's spec parses")
 }
 
 /// Every template's latest spec in the fixture.
 pub fn specs() -> Vec<TemplateSpec> {
-    specs_in(&dir())
-}
-
-/// Every template's latest spec in the catalog at `dir`, failing on an entry this release would
-/// leave out of its picker.
-pub fn specs_in(dir: &Path) -> Vec<TemplateSpec> {
-    #[derive(serde::Deserialize)]
-    struct Listed {
-        templates: Vec<serde_json::Value>,
-    }
-    let bytes = std::fs::read(dir.join("index.json"))
-        .unwrap_or_else(|err| panic!("{} has no index.json: {err}", dir.display()));
-    let listed: Listed = serde_json::from_slice(&bytes).expect("index.json lists templates");
-    let index = index_in(dir);
-    assert_eq!(
-        index.templates.len(),
-        listed.templates.len(),
-        "this release hides catalog entries: {:?}",
-        listed.templates
-    );
-    index
+    index()
         .templates
         .iter()
-        .map(|entry| spec_in(dir, &index, entry.id.as_str()))
+        .map(|entry| spec(entry.id.as_str()))
         .collect()
 }
 
-fn index_in(dir: &Path) -> TemplateIndex {
-    let bytes = std::fs::read(dir.join("index.json"))
-        .unwrap_or_else(|err| panic!("{} has no index.json: {err}", dir.display()));
-    template_catalog::parse_index(&bytes).expect("the index parses")
+/// Install every template `dir`'s `index.json` lists the way `ployz template install` and the
+/// dashboard do: read its index entry and spec, plan it into a fresh Project, commit the Batch
+/// and look for broken references. Each template's ID with ployz's refusal, or the secrets
+/// the person installing it must set.
+pub fn check(dir: &Path) -> Vec<(String, Result<Vec<MissingTemplateSecret>, String>)> {
+    #[derive(serde::Deserialize)]
+    struct Raw {
+        templates: Vec<serde_json::Value>,
+    }
+    let index = std::fs::read(dir.join("index.json"))
+        .map_err(|err| format!("can't read index.json: {err}"))
+        .and_then(|bytes| {
+            serde_json::from_slice::<Raw>(&bytes)
+                .map_err(|err| format!("The template catalog's index doesn't parse: {err}"))
+        });
+    match index {
+        Ok(raw) => raw
+            .templates
+            .into_iter()
+            .map(|entry| {
+                let id = entry
+                    .get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("?")
+                    .to_owned();
+                (id, install(dir, entry))
+            })
+            .collect(),
+        Err(err) => vec![("index.json".to_owned(), Err(err))],
+    }
 }
 
-fn spec_in(dir: &Path, index: &TemplateIndex, id: &str) -> TemplateSpec {
-    let entry = template_catalog::find(index, id).expect("the catalog has the template");
+fn install(dir: &Path, entry: serde_json::Value) -> Result<Vec<MissingTemplateSecret>, String> {
+    let entry: TemplateIndexEntry = serde_json::from_value(entry)
+        .map_err(|err| format!("its index entry doesn't parse: {err}"))?;
     let bytes = std::fs::read(dir.join(entry.spec_path()))
-        .unwrap_or_else(|err| panic!("{id}'s spec is missing: {err}"));
-    template_catalog::parse_spec(entry, &bytes).unwrap_or_else(|err| panic!("{err:?}"))
+        .map_err(|err| format!("can't read {}: {err}", entry.spec_path()))?;
+    let spec = template_catalog::parse_spec(&entry, &bytes).map_err(|err| err.message)?;
+    let store = backend::open();
+    let who = Actor::system(OrganizationId::parse("org").expect("a valid Organization ID"));
+    store
+        .write(
+            &who,
+            &CreateProject {
+                id: ProjectId::parse("00000000-0000-4000-8000-000000000001")
+                    .expect("a valid Project ID"),
+                name: ProjectName::parse("shop").expect("a valid Project name"),
+                default_environment: EnvironmentId::parse("00000000-0000-4000-8000-000000000002")
+                    .expect("a valid Environment ID"),
+                region: None,
+            },
+        )
+        .map_err(|err| err.message)?;
+    let trusted = Trusted {
+        domains: DomainEvidence {
+            cluster_domain: Some(ClusterDomain {
+                name: Hostname::parse("org.ployz.app").expect("a valid hostname"),
+                status: ClusterDomainStatus::Ready,
+            }),
+            ..DomainEvidence::default()
+        },
+        sealing: Some(SealingRecipient {
+            public_key: ployz_core::SealingPublicKey::from_bytes([3; 32]),
+        }),
+        ..Trusted::default()
+    };
+    let planned = store
+        .read(&who, &TemplatePlanQuery::of(spec))
+        .map_err(|err| err.message)?;
+    store
+        .write_trusted(&who, &planned.batch, &trusted)
+        .map_err(|err| err.message)?;
+    let diff = store
+        .read_trusted(
+            &who,
+            &DiffQuery {
+                environment: EnvironmentRef::default(),
+            },
+            &trusted,
+        )
+        .map_err(|err| err.message)?;
+    if diff.broken.is_empty() {
+        Ok(planned.missing_secrets)
+    } else {
+        Err(format!("it has broken references: {:?}", diff.broken))
+    }
 }
 
 /// The URL of the fixture's `index.json`, served over HTTP on this machine for as long as the

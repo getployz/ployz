@@ -446,6 +446,8 @@ fn restore_step(
         taken_at: Timestamp::from_millis(at.saturating_mul(1000)).map_err(Error::command)?,
         into: staged.into.clone(),
         birth: staged.birth.clone(),
+        backup: None,
+        origin: None,
         operation: ployz_core::OperationId::parse(uuid::Uuid::new_v4().simple().to_string())
             .map_err(Error::command)?,
         issued_at: now,

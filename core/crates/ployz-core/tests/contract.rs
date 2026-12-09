@@ -1953,10 +1953,15 @@ fn sealing_key_recovery_rpcs_have_one_typed_wire_contract() {
             .body,
         RpcRequestBody::WrapSealingKey(wrap)
     );
-    for backup in [None, Some(backup.clone())] {
+    for from in [
+        ployz_core::CopyFrom::Seed,
+        ployz_core::CopyFrom::Sent {
+            backup: backup.clone(),
+        },
+    ] {
         let recover = ployz_core::RecoverSealingKeyRequest {
             code: code.clone(),
-            backup,
+            from,
         };
         assert_eq!(
             op::RecoverSealingKey::into_request(recover.clone())
