@@ -283,14 +283,7 @@ function TemplatePanel({
 
   return (
     <>
-      {blocked?.needsServer ? (
-        <Alert>
-          <AlertTitle>You need a server to deploy a template</AlertTitle>
-          <AlertAction>
-            <AddServerDialog organizationSlug={organizationSlug} size="sm" firstServer />
-          </AlertAction>
-        </Alert>
-      ) : blocked ? (
+      {blocked && !blocked.needsServer ? (
         <p className="px-2 py-1 text-xs text-muted-foreground">{blocked.message}</p>
       ) : null}
       <CommandEmpty>No matching templates.</CommandEmpty>
@@ -554,7 +547,7 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
     <div
       className="flex w-full min-w-0 flex-col gap-2"
       onKeyDownCapture={(event) => {
-        if (panel.kind === "root" || event.key !== "Escape") {
+        if (panel.kind === "root" || event.key !== "Escape" || !(event.target instanceof Node && event.currentTarget.contains(event.target))) {
           return;
         }
         if (panel.kind === "template-configure" && document.querySelector('[role="listbox"]')) {
@@ -599,6 +592,14 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
         />
       ) : (
       <SourcePickerLayout title={presentation.title}>
+      {panel.kind === "template" && sealingBlocked?.needsServer ? (
+        <Alert>
+          <AlertTitle>You need a server to deploy a template</AlertTitle>
+          <AlertAction>
+            <AddServerDialog organizationSlug={props.organizationSlug} size="sm" firstServer />
+          </AlertAction>
+        </Alert>
+      ) : null}
       <Command key={panel.kind} shouldFilter={panel.kind === "root" || panel.kind === "template"} className="gap-3 p-0">
         <SourcePickerInput
             onBack={
