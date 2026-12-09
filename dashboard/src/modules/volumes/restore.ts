@@ -38,7 +38,7 @@ export async function approvedRestore(queryClient: QueryClient, organizationSlug
 export function restoreBackupCommand(
   environment: EnvironmentRef,
   name: string,
-  backup: { readonly origin: string; readonly manifest: string; readonly snappedAt: number },
+  backup: { readonly origin: string; readonly manifest: string; readonly sizeLimit: number; readonly snappedAt: number },
   mounts?: { readonly replaces: string; readonly reviewed: number },
   now = Date.now(),
 ): ConfigCommand {
@@ -50,6 +50,7 @@ export function restoreBackupCommand(
     name,
     origin: backup.origin,
     manifest: backup.manifest,
+    bound: backup.sizeLimit,
     at: backup.snappedAt,
     made_at: now,
     nonce,

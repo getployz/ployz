@@ -215,6 +215,8 @@ pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
         name: name.clone(),
         origin,
         manifest,
+        bound: ployz_core::ProvisionedVolumeMaximumBytes::try_from(backup.bound)
+            .map_err(Error::command)?,
         at: taken_at,
         made_at,
         nonce,
