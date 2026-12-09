@@ -165,7 +165,10 @@ const TABLE: &[Def; 24] = &[
         default: || Value::Null,
         read: |config, _| json!(config.start_command),
         write: Some(|config, _, value| {
+            let replaces = (config.replace_entrypoint).unwrap_or(config.start_command.is_some());
             config.start_command = serde_json::from_value(value)?;
+            config.replace_entrypoint =
+                (replaces != config.start_command.is_some()).then_some(replaces);
             Ok(())
         }),
     },

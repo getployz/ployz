@@ -522,12 +522,6 @@
                   {
                     "command": "pg_isready -h 127.0.0.1",
                     "timeoutSeconds": 60
-                  },
-                  {
-                    "command": [
-                      "snuba",
-                      "health"
-                    ]
                   }
                 ],
                 "properties": {
@@ -541,7 +535,6 @@
                       },
                       {
                         "items": {
-                          "pattern": "^[^\\u0000]*$",
                           "type": "string"
                         },
                         "minItems": 1,
@@ -727,7 +720,6 @@
                   },
                   {
                     "items": {
-                      "pattern": "^[^\\u0000]*$",
                       "type": "string"
                     },
                     "minItems": 1,
@@ -915,21 +907,15 @@
                   },
                   {
                     "items": {
-                      "pattern": "^[^\\u0000]*$",
                       "type": "string"
                     },
                     "minItems": 1,
                     "type": "array"
                   }
                 ],
-                "description": "Arguments to the image's ENTRYPOINT, or its replacement with replaceEntrypoint. Unset runs the image's own.",
+                "description": "Arguments to the image's ENTRYPOINT, or its replacement with replaceEntrypoint.",
                 "examples": [
-                  "npm start",
-                  [
-                    "postgres",
-                    "-c",
-                    "shared_buffers=256MB"
-                  ]
+                  "npm start"
                 ],
                 "title": "Start command"
               },
@@ -945,7 +931,7 @@
                 "type": "integer"
               },
               "stopSignal": {
-                "description": "Auto: SIGTERM when the start command replaces the ENTRYPOINT, otherwise the image's. Any case, with or without SIG.",
+                "description": "Auto: SIGTERM when a start command runs in place of the image's, else the image's. Any case, with or without SIG.",
                 "enum": [
                   "SIGTERM",
                   "SIGINT",

@@ -120,7 +120,7 @@ pub(crate) fn command() -> Value {
     json!({
         "anyOf": [
             command_line(),
-            { "type": "array", "items": { "type": "string", "pattern": "^[^\\u0000]*$" }, "minItems": 1 },
+            { "type": "array", "items": { "type": "string" }, "minItems": 1 },
         ],
     })
 }
@@ -260,7 +260,6 @@ impl ServiceSetting {
                     json!([
                         { "path": "/health", "timeoutSeconds": 30 },
                         { "command": "pg_isready -h 127.0.0.1", "timeoutSeconds": 60 },
-                        { "command": ["snuba", "health"] },
                     ])
                 },
             },
@@ -540,7 +539,7 @@ impl ServiceSetting {
             Self::StartCommand => Spec {
                 name: "startCommand",
                 label: "Start command",
-                description: "Arguments to the image's ENTRYPOINT, or its replacement with replaceEntrypoint. Unset runs the image's own.",
+                description: "Arguments to the image's ENTRYPOINT, or its replacement with replaceEntrypoint.",
                 field: "startCommand",
                 access: Some(access!(start_command)),
                 core: Some(Setting::StartCommand),
@@ -549,7 +548,7 @@ impl ServiceSetting {
                 default: |_| Value::Null,
                 unset: None,
                 expected: command,
-                examples: || json!(["npm start", ["postgres", "-c", "shared_buffers=256MB"]]),
+                examples: || json!(["npm start"]),
             },
             Self::Template => Spec {
                 name: "template",
@@ -617,7 +616,7 @@ impl ServiceSetting {
             Self::StopSignal => Spec {
                 name: "stopSignal",
                 label: "Stop signal",
-                description: "Auto: SIGTERM when the start command replaces the ENTRYPOINT, otherwise the image's. Any case, with or without SIG.",
+                description: "Auto: SIGTERM when a start command runs in place of the image's, else the image's. Any case, with or without SIG.",
                 field: "stopSignal",
                 access: Some(access!(stop_signal)),
                 core: Some(Setting::StopSignal),

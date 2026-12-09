@@ -408,6 +408,7 @@ fn the_policy_table_per_way() {
     let mut from = parent();
     let api = svc(&mut from, API);
     api["config"]["startCommand"] = json!("start");
+    api["config"]["replaceEntrypoint"] = json!(false);
     api["variables"]
         .as_array_mut()
         .unwrap()

@@ -43,7 +43,13 @@ fn service_comparison_keeps_the_git_branch_with_its_source() {
         rows.iter()
             .map(|(_, place)| place.clone())
             .collect::<Vec<_>>(),
-        [Setting::Source, Setting::Branch, Setting::StartCommand].map(Place::Setting)
+        [
+            Setting::Source,
+            Setting::Branch,
+            Setting::StartCommand,
+            Setting::ReplaceEntrypoint
+        ]
+        .map(Place::Setting)
     );
 
     let mut image = config();
