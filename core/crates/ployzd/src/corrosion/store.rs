@@ -749,28 +749,20 @@ impl ReplicatedStore {
     pub(crate) async fn session_admitted_at(
         &self,
         grant: &GrantDigest,
-        versions: &[String],
+        version: &str,
     ) -> Result<Option<Timestamp>, Error> {
-        let mut earliest: Option<Timestamp> = None;
-        for version in versions {
-            let query = self
-                .api
-                .query(Statement::new(
-                    "SELECT value AS at FROM cluster WHERE key = ?",
-                    [json!(session_admission_key(grant, version))],
-                ))
-                .await?;
-            let Some(at) = query
-                .rows(["at"])?
-                .first()
-                .and_then(|[at]| at.as_u64())
-                .and_then(|at| Timestamp::from_millis(at).ok())
-            else {
-                return Ok(None);
-            };
-            earliest = Some(earliest.map_or(at, |earliest| earliest.min(at)));
-        }
-        Ok(earliest)
+        let query = self
+            .api
+            .query(Statement::new(
+                "SELECT value AS at FROM cluster WHERE key = ?",
+                [json!(session_admission_key(grant, version))],
+            ))
+            .await?;
+        Ok(query
+            .rows(["at"])?
+            .first()
+            .and_then(|[at]| at.as_u64())
+            .and_then(|at| Timestamp::from_millis(at).ok()))
     }
 
     /// Every name this replica holds signed.

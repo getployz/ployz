@@ -733,29 +733,24 @@ impl LocalMachine {
         let (versions, clock, window) = match clock {
             Some(live) => match session_over(versions, &live) {
                 None => (versions, Some(live), Window::Live),
-                Some(over) => match self.admitted_while_live(versions).await {
-                    Some(at) => {
-                        let then = SessionClock {
-                            now: at,
-                            ended: Vec::new(),
-                            cluster: live.cluster,
-                        };
-                        (versions, Some(then), Window::Over)
+                Some(over) => {
+                    let lapsed;
+                    (standing, lapsed) = self.standing_versions(versions, &live).await;
+                    if standing.is_empty() {
+                        return Ok(Err(over));
                     }
-                    None => {
-                        standing = versions
-                            .iter()
-                            .filter(|version| {
-                                session_over(std::slice::from_ref(version), &live).is_none()
-                            })
-                            .cloned()
-                            .collect();
-                        if standing.is_empty() {
-                            return Ok(Err(over));
+                    match lapsed {
+                        Some(at) => {
+                            let then = SessionClock {
+                                now: at,
+                                ended: Vec::new(),
+                                cluster: live.cluster,
+                            };
+                            (standing.as_slice(), Some(then), Window::Over)
                         }
-                        (standing.as_slice(), Some(live), Window::Live)
+                        None => (standing.as_slice(), Some(live), Window::Live),
                     }
-                },
+                }
             },
             None => (versions, None, Window::Live),
         };
@@ -835,20 +830,44 @@ impl LocalMachine {
         }))
     }
 
-    async fn admitted_while_live(&self, versions: &[Signed<ServiceVersion>]) -> Option<Timestamp> {
-        let admissions = session_admissions(versions);
-        let (grant, _) = admissions.first()?;
-        if admissions.iter().any(|(other, _)| other != grant) {
-            return None;
+    async fn standing_versions(
+        &self,
+        versions: &[Signed<ServiceVersion>],
+        live: &SessionClock,
+    ) -> (Vec<Signed<ServiceVersion>>, Option<Timestamp>) {
+        let mut standing = Vec::new();
+        let mut lapsed: Option<(GrantDigest, Timestamp)> = None;
+        for version in versions {
+            let Some(grant) = session_of(version) else {
+                standing.push(version.clone());
+                continue;
+            };
+            if session_over(std::slice::from_ref(version), live).is_none() {
+                standing.push(version.clone());
+                continue;
+            }
+            let grant = GrantDigest::of(grant);
+            if lapsed.as_ref().is_some_and(|(kept, _)| *kept != grant) {
+                continue;
+            }
+            if let Some(at) = self.admitted_at(&grant, version).await {
+                lapsed = Some((grant, lapsed.map_or(at, |(_, earliest)| earliest.min(at))));
+                standing.push(version.clone());
+            }
         }
-        let digests: Vec<String> = admissions
-            .iter()
-            .map(|(_, version)| version.clone())
-            .collect();
+        (standing, lapsed.map(|(_, at)| at))
+    }
+
+    async fn admitted_at(
+        &self,
+        grant: &GrantDigest,
+        version: &Signed<ServiceVersion>,
+    ) -> Option<Timestamp> {
+        let digest = hex::encode(Sha256::digest(version.body.as_bytes()));
         match self
             .replicated()
             .ok()?
-            .session_admitted_at(grant, &digests)
+            .session_admitted_at(grant, &digest)
             .await
         {
             Ok(at) => at,
@@ -1300,19 +1319,6 @@ fn session_of(
         .session
         .as_deref()
         .or_else(|| version.proposal.as_deref()?.session.as_deref())
-}
-
-fn session_admissions(versions: &[Signed<ServiceVersion>]) -> Vec<(GrantDigest, String)> {
-    versions
-        .iter()
-        .filter_map(|version| {
-            let grant = session_of(version)?;
-            Some((
-                GrantDigest::of(grant),
-                hex::encode(Sha256::digest(version.body.as_bytes())),
-            ))
-        })
-        .collect()
 }
 
 pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {

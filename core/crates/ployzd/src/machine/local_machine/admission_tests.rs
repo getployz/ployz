@@ -1353,8 +1353,16 @@ async fn a_deploy_signed_again_after_a_session_lapsed_admits_beside_the_lapsed_v
         retried.is_ok(),
         "never admitted before it lapsed: {retried:?}"
     );
-    let retried = admit(vec![again, admitted, first]).await;
+    let retried = admit(vec![again.clone(), admitted, first.clone()]).await;
     assert!(retried.is_ok(), "admitted before it lapsed: {retried:?}");
+
+    floor_clock(&fixture, later.plus(16 * 60 * 1000)).await;
+    let placed = admit(vec![again, first.clone()]).await;
+    assert!(
+        placed.is_ok(),
+        "the retry's own session lapsed too: {placed:?}"
+    );
+    assert!(admit(vec![first]).await.is_err());
 }
 
 #[tokio::test]
