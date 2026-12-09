@@ -63,7 +63,6 @@ export const verifyRuntimeMachineRows = () => [
   wedged(machine(FOURS, "ams-1", "up", "0.3.0", [requirements.liveLogs.capability])),
 ];
 
-/** The browser rows `FAKE_SERVERS` shows: four Servers, one down, one on an older Ployz and one whose storage hangs, and six Services. */
 export const verifyRuntimeRows = (): RuntimeRow[] => {
   const ops: RowOp[] = verifyRuntimeMachineRows().map((row) => ({ op: "put", kind: "machine", row }));
   for (const container of [
