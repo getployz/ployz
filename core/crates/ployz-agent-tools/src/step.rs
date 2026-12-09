@@ -148,7 +148,6 @@ pub enum CloudQuery {
         namespace: Namespace,
         volume: VolumeName,
     },
-    /// One Volume's backups in the Cluster's bucket, newest first.
     Backups {
         namespace: Namespace,
         volume: VolumeName,
@@ -417,7 +416,6 @@ pub enum VolumeRun {
     Rollback {
         snapshot: String,
     },
-    /// Back the Volume up to the Cluster's bucket now.
     BackUp,
 }
 

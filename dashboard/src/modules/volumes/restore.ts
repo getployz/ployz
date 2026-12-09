@@ -35,7 +35,6 @@ export async function approvedRestore(queryClient: QueryClient, organizationSlug
   return { approval: await signStep(copyStep(copy)), expiresAt: copy.expires_at };
 }
 
-/** The Store command that stages `backup` as a new Volume named `name`; a retry writes the same command again. */
 export function restoreBackupCommand(
   environment: EnvironmentRef,
   name: string,
@@ -56,7 +55,6 @@ export function restoreBackupCommand(
   };
 }
 
-/** The Copy step of a restore from the bucket, signed by the person's passkey. */
 export async function approvedBackupRestore(
   queryClient: QueryClient,
   organizationSlug: string,

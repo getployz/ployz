@@ -155,12 +155,9 @@ const copies = Effect.fn("CallCloud.copies")(function* (caller: Caller, namespac
 });
 
 const backups = Effect.fn("CallCloud.backups")(function* (caller: Caller, namespace: string, volume: string) {
-  const organizationId = caller.organization.id;
-  const owned = (yield* owners(organizationId)).find((row) => row.namespace === namespace);
-  const lacking = refusedFor(caller, "volumes:read", landsIn((yield* namespaceEnvironments(organizationId)).get(namespace) ?? null));
-  if (lacking !== null) return lacking;
-  if (owned === undefined) return noSuch("Namespace");
-  const read = yield* backupsOfVolume(organizationId, { project: owned.project, environment: owned.environment }, volume);
+  const read = yield* backupsOfVolume(caller, namespace, volume);
+  if (read.state === "refused") return read.refusal;
+  if (read.state === "no_namespace") return noSuch("Namespace");
   if (read.state === "unreachable") return unreachable();
   return answer<BackupsAnswer>(read.state === "no_bucket" ? { bucket: null, backups: [] } : {
     bucket: read.bucket.url,

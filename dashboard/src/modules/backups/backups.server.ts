@@ -2,8 +2,10 @@ import "@tanstack/react-start/server-only";
 import type { BucketBackups, EnvironmentRef, MachineId } from "@ployz/sdk";
 import { Effect } from "effect";
 import { readStore } from "#/modules/config-store/config-store.server";
-import { owners } from "#/modules/config-store/store-lookup.server";
-import type { Actor } from "#/modules/identity/actor";
+import { namespaceEnvironments, owners } from "#/modules/config-store/store-lookup.server";
+import type { Actor, Caller } from "#/modules/identity/actor";
+import { refusedFor } from "#/modules/operations/operations.server";
+import { landsIn } from "#/modules/policy/decide";
 import { refusalWords } from "#/modules/machines/server-web-traffic.server";
 import { requireAccess } from "#/modules/organization/access.server";
 import { OPERATIONS } from "#/modules/operations/operations";
@@ -53,8 +55,8 @@ const labels = Effect.fn("Backups.labels")(function* (organizationId: string) {
   const named = new Map<string, Label>();
   for (const owned of yield* owners(organizationId)) {
     const environment = { project: owned.project, environment: owned.environment };
-    const { volumes, born } = yield* readStore(organizationId, { query: "volumes", environment });
-    for (const volume of born) named.set(volume.origin, { name: volume.name, environment, live: null });
+    const { volumes, ever_born: everBorn } = yield* readStore(organizationId, { query: "volumes", environment });
+    for (const volume of everBorn) named.set(volume.origin, { name: volume.name, environment, live: null });
     for (const volume of volumes) {
       if (volume.origin !== undefined) named.set(volume.origin, { name: volume.name, environment, live: { id: volume.id, name: volume.name } });
     }
@@ -143,7 +145,6 @@ export const setBackupBucket = Effect.fn("Backups.setBucket")(function* (
   return { generation: set.generation, record: set.digest };
 }, Effect.scoped);
 
-/** Back up the Volume `volumeId` now, on the Server that writes it. */
 export const backUpVolume = Effect.fn("Backups.backUpVolume")(function* (organizationId: string, environment: EnvironmentRef, volumeId: string) {
   const volume = yield* storedVolume(organizationId, environment, volumeId);
   if (volume.origin === undefined || !volume.deployed) return yield* refuse("Deploy this volume before backing it up.");
@@ -168,8 +169,13 @@ export const backUpNow = Effect.fn("Backups.now")(function* (
   return (yield* backUpVolume(organization.id, input.environment, input.volumeId)).done;
 });
 
-/** One Volume's backups by its name, for a caller already let read it. */
-export const backupsOfVolume = Effect.fn("Backups.ofVolume")(function* (organizationId: string, environment: EnvironmentRef, name: string) {
+export const backupsOfVolume = Effect.fn("Backups.ofVolume")(function* (caller: Caller, namespace: string, name: string) {
+  const organizationId = caller.organization.id;
+  const lacking = refusedFor(caller, "volumes:read", landsIn((yield* namespaceEnvironments(organizationId)).get(namespace) ?? null));
+  if (lacking !== null) return { state: "refused", refusal: lacking } as const;
+  const owned = (yield* owners(organizationId)).find((row) => row.namespace === namespace);
+  if (owned === undefined) return { state: "no_namespace" } as const;
+  const environment = { project: owned.project, environment: owned.environment };
   const { volumes } = yield* readStore(organizationId, { query: "volumes", environment });
   const volume = volumes.find((candidate) => candidate.name === name);
   if (volume === undefined) return yield* new NotFound({ message: "That volume doesn't exist.", userFacing: true });

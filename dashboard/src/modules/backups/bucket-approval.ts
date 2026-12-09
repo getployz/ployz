@@ -23,7 +23,6 @@ const place = (url: string) => {
   return { endpoint: `${parsed.origin}/`, bucket: parts[0] };
 };
 
-/** The bucket record for `input`, its credentials sealed to the Cluster here, with the person's passkey approval. */
 export async function approvedBucket(terms: BucketTerms, input: BucketInput, now = Date.now()): Promise<PasskeyBucketApproval> {
   const { bucketRecordBody, sealPlatform } = await import("@ployz/sdk/authority");
   const { endpoint, bucket } = place(input.url);

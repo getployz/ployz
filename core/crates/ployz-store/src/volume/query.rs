@@ -35,10 +35,8 @@ pub struct VolumesView {
     pub environment: EnvironmentSummary,
     /// Its Volumes, by name.
     pub volumes: Vec<VolumeListing>,
-    /// Every Volume it ever gave data a birth to, removed ones included: what names a
-    /// backup of a Volume that is gone.
     #[serde(default)]
-    pub born: Vec<BornVolume>,
+    pub ever_born: Vec<BornVolume>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -65,8 +63,6 @@ pub struct VolumeListing {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub born: bool,
-    /// The origin its birth gives every copy, which its backups are listed under. Written
-    /// only when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "string")]
     pub origin: Option<ployz_core::VolumeOrigin>,
@@ -188,7 +184,7 @@ pub(crate) fn volumes(
         .into_iter()
         .map(|(listing, _)| listing)
         .collect();
-    let born = crate::volume::birth::born(tx, &environment.summary.id)?
+    let ever_born = crate::volume::birth::born(tx, &environment.summary.id)?
         .into_iter()
         .map(|(id, birth)| {
             Ok(BornVolume {
@@ -202,7 +198,7 @@ pub(crate) fn volumes(
     Ok(VolumesView {
         environment: environment.summary,
         volumes,
-        born,
+        ever_born,
     })
 }
 

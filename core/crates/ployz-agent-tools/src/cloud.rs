@@ -364,7 +364,6 @@ pub struct BackupsAnswer {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct BackupEntry {
-    /// The digest a restore names.
     pub digest: String,
     #[ts(type = "'hourly' | 'daily' | 'weekly' | 'monthly'")]
     pub tier: String,

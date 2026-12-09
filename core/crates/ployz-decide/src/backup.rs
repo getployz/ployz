@@ -201,20 +201,13 @@ pub fn prune<B: Copy + Eq>(
     pending: &[Pending<B>],
     now: SystemTime,
 ) -> Pruned<B> {
-    let mut removed: Vec<B> = listed
-        .iter()
-        .filter(|backup| backup.snapped + schedule.kept(backup.tier) <= now)
-        .map(|backup| backup.backup)
-        .collect();
-    while let Some(depended) = removed.iter().position(|backup| {
-        listed
-            .iter()
-            .any(|other| other.base == Some(*backup) && !removed.contains(&other.backup))
-    }) {
-        removed.swap_remove(depended);
-    }
     Pruned {
-        removed,
+        removed: listed
+            .iter()
+            .zip(kept_until(schedule, listed))
+            .filter(|(_, until)| *until <= now)
+            .map(|(backup, _)| backup.backup)
+            .collect(),
         abandoned: pending
             .iter()
             .filter(|held| held.started + schedule.abandon_after <= now)
@@ -223,8 +216,6 @@ pub fn prune<B: Copy + Eq>(
     }
 }
 
-/// When [`prune`] removes each listed backup: once its own tier's time is up and every
-/// backup built on it is gone.
 #[must_use]
 pub fn kept_until<B: Copy + Eq>(schedule: &Schedule, listed: &[Listed<B>]) -> Vec<SystemTime> {
     fn until<B: Copy + Eq>(

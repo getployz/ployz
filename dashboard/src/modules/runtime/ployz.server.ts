@@ -171,11 +171,8 @@ export interface PloyzSession {
   readonly endSession: (end: Signed) => Effect.Effect<SessionEndAnswer[], PloyzSdkError>;
   readonly snapshotVolume: (machine: MachineTarget, dockerVolume: string, request: string) => Effect.Effect<VolumeSnapshotTaken, PloyzSdkError>;
   readonly listSnapshots: (machine: MachineTarget, dockerVolume: string) => Effect.Effect<VolumeSnapshots, PloyzSdkError>;
-  /** The Cluster's bucket and every backup in it, as one Server reads them. */
   readonly listBucketBackups: (machine: MachineTarget) => Effect.Effect<BucketBackups, PloyzSdkError>;
-  /** Back up a Volume now on the Server that writes it. */
   readonly backupNow: (machine: MachineTarget, volume: string) => Effect.Effect<BackupNowDone, PloyzSdkError>;
-  /** Hand one Server a passkey-signed bucket record and the Recovery copy it writes to the bucket. */
   readonly setBackupBucket: (machine: MachineTarget, request: SetBackupBucketRequest) => Effect.Effect<BackupBucketSet, PloyzSdkError>;
   /** One Server's Trash as it lists it now. */
   readonly listTrash: (machine: MachineTarget) => Effect.Effect<TrashList, PloyzSdkError>;
