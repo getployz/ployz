@@ -92,5 +92,4 @@ ployz set db.mounts.data-restored=/var/lib/postgresql/data
 ployz deploy
 ```
 
-If the restore stops partway, run the same command again. It finishes that restore instead of
-making another volume.
+If the restore stops partway, discard the restored volume and restore again.

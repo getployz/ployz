@@ -389,7 +389,15 @@ export const runRestore = Effect.fn("Volumes.runRestore")(function* (
   const { namespace, volumes } = yield* storeVolumes(organization.id, input.environment);
   const restored = volumes.find((volume) => volume.id === input.volumeId);
   const done = restored?.restore?.state === "ready" && !restored.restore.moved ? restored.restore : null;
-  if (done?.into !== undefined && done.into === Option.getOrUndefined(CopyInto(input.approval.body))?.into && restored?.origin !== undefined) {
+  const replays = done?.into !== undefined && done.into === Option.getOrUndefined(CopyInto(input.approval.body))?.into && restored?.origin !== undefined;
+  if (replays && done?.backup !== undefined && done.source !== undefined && done.into !== undefined && restored?.origin !== undefined) {
+    const replay: SignedRestore = {
+      environment: input.environment, server: input.server, seed: { name: done.source, into: done.into, guid: input.guid }, step: input.approval, backupLandsAs: restored.origin,
+    };
+    if ((yield* sendRestoreStep(organization.id, replay)) === "landed") return { copy: "landed" as const };
+    return yield* refuse("That restore isn't on that Server. Discard the restored volume, then restore again.");
+  }
+  if (replays && done?.into !== undefined && restored?.origin !== undefined) {
     const name = done.into;
     const held = yield* withSession(organization.id, (session) =>
       session.volumeSwitch(input.server, { command: "inspect_volume_copy", payload: { name } }));

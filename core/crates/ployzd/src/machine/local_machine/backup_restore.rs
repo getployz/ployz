@@ -75,24 +75,7 @@ fn restoring() -> std::sync::MutexGuard<'static, BTreeMap<String, StepDigest>> {
         .expect("the restores running are not poisoned")
 }
 
-pub(super) async fn kept(
-    data_dir: PathBuf,
-    request: SeedCopyRequest,
-    step: StepDigest,
-    view: &VolumeCopyView,
-) -> Result<Kept, Error> {
-    let carried = carries_birth(&request, view);
-    tokio::task::spawn_blocking(move || keep(&data_dir, &request, step, carried))
-        .await
-        .map_err(|error| BackupError::File(io::Error::other(error)))?
-}
-
-fn keep(
-    data_dir: &Path,
-    request: &SeedCopyRequest,
-    step: StepDigest,
-    carried: bool,
-) -> Result<Kept, Error> {
+fn keep(data_dir: &Path, request: &SeedCopyRequest, step: StepDigest) -> Result<Kept, Error> {
     let mut running = restoring();
     let into = request.seed.into.to_string();
     match running.get(&into) {
@@ -102,7 +85,7 @@ fn keep(
     }
     match read(&path(data_dir, &request.seed.into))? {
         Some(held) if held.landed => {
-            return match held.request.seed.guid == request.seed.guid && carried {
+            return match held.request.seed.guid == request.seed.guid {
                 true => Ok(Kept::Landed),
                 false => Err(BackupError::Restore(
                     "this Volume already holds another restore".to_owned(),
@@ -200,6 +183,23 @@ enum Ended {
 }
 
 impl LocalMachine {
+    pub(super) async fn keep_restore(
+        &self,
+        request: SeedCopyRequest,
+        step: StepDigest,
+    ) -> Result<Kept, Error> {
+        let local = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let kept = keep(local.owner.data_dir(), &request, step)?;
+            if kept == Kept::Started {
+                local.restore_in_background(request, step);
+            }
+            Ok(kept)
+        })
+        .await
+        .map_err(|error| BackupError::File(io::Error::other(error)))?
+    }
+
     pub(super) async fn resume_backup_restores(&self) {
         let data_dir = self.owner.data_dir().to_path_buf();
         let claimed = tokio::task::spawn_blocking(move || claim_kept(&data_dir))
@@ -342,7 +342,7 @@ impl LocalMachine {
     }
 }
 
-fn carries_birth(request: &SeedCopyRequest, view: &VolumeCopyView) -> bool {
+pub(super) fn carries_birth(request: &SeedCopyRequest, view: &VolumeCopyView) -> bool {
     ployz_core::authority::copy::open_listed(&request.step)
         .ok()
         .and_then(|step| VolumeOrigin::of(&step.birth).ok())

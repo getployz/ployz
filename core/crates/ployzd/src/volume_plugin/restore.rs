@@ -206,7 +206,7 @@ impl VolumeStorage {
                 exits
             }
             Err(None) => {
-                receive.reap().await;
+                drop(receive);
                 return Err(format!("the restore into {fs} was stopped"));
             }
             Err(Some(stall)) => {
