@@ -325,6 +325,7 @@ impl<'snapshot> VolumePlan<'snapshot> {
             })
         };
         unread(Unread::PoolMissing)
+            .or_else(|| unread(Unread::StorageNotResponding))
             .or_else(|| unread(Unread::Unheard(Unheard::DiskFull)))
             .or_else(|| unread(Unread::Unheard(Unheard::DockerDown)))
             .or_else(|| unread(Unread::Unheard(Unheard::DaemonSilent)))
@@ -336,6 +337,9 @@ impl<'snapshot> VolumePlan<'snapshot> {
         match self.snapshot.storage_capacity.get(&machine.machine.id) {
             Some(Ok(_)) => None,
             _ if self.snapshot.pool_missing(machine.machine.id) => Some(Unread::PoolMissing),
+            _ if self.snapshot.storage_not_responding(machine.machine.id) => {
+                Some(Unread::StorageNotResponding)
+            }
             _ => Some(Unread::Unheard(self.unheard_on(machine))),
         }
     }

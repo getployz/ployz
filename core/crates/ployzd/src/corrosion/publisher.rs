@@ -16,6 +16,7 @@ pub struct LiveRuntime {
     building: tokio::sync::watch::Receiver<bool>,
     storage: tokio::sync::watch::Receiver<Option<ployz_core::StorageReading>>,
     docker_disk: tokio::sync::watch::Receiver<Option<ployz_core::DockerDiskFlags>>,
+    health: tokio::sync::watch::Receiver<Option<ployz_core::MachineHealth>>,
 }
 
 impl LiveRuntime {
@@ -24,11 +25,13 @@ impl LiveRuntime {
         building: tokio::sync::watch::Receiver<bool>,
         storage: tokio::sync::watch::Receiver<Option<ployz_core::StorageReading>>,
         docker_disk: tokio::sync::watch::Receiver<Option<ployz_core::DockerDiskFlags>>,
+        health: tokio::sync::watch::Receiver<Option<ployz_core::MachineHealth>>,
     ) -> Self {
         Self {
             building,
             storage,
             docker_disk,
+            health,
         }
     }
 
@@ -36,6 +39,7 @@ impl LiveRuntime {
     pub(crate) fn unobserved() -> Self {
         Self::new(
             tokio::sync::watch::channel(false).1,
+            tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
         )
@@ -46,6 +50,7 @@ impl LiveRuntime {
             building: *self.building.borrow_and_update(),
             storage: *self.storage.borrow_and_update(),
             docker_disk: *self.docker_disk.borrow_and_update(),
+            health: self.health.borrow_and_update().clone(),
             sealing,
         }
     }
@@ -55,6 +60,7 @@ impl LiveRuntime {
             building: *self.building.borrow(),
             storage: *self.storage.borrow(),
             docker_disk: *self.docker_disk.borrow(),
+            health: self.health.borrow().clone(),
             sealing,
         }
     }
@@ -65,6 +71,7 @@ impl LiveRuntime {
             Ok(()) = self.building.changed() => {}
             Ok(()) = self.storage.changed() => {}
             Ok(()) = self.docker_disk.changed() => {}
+            Ok(()) = self.health.changed() => {}
             else => std::future::pending().await,
         }
     }

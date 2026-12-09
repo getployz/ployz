@@ -760,6 +760,13 @@ impl DeploySnapshot {
         )
     }
 
+    pub(crate) fn storage_not_responding(&self, machine: MachineId) -> bool {
+        matches!(
+            self.storage_capacity.get(&machine),
+            Some(Err(error)) if ployz_core::StorageCapacityError::not_responding(error)
+        )
+    }
+
     /// Whether `machine` left this snapshot's Container listing unanswered as a
     /// [`listing_gap`].
     pub(crate) fn silent(&self, machine: &MachineObservation) -> bool {
@@ -1501,6 +1508,8 @@ pub enum Unread {
     /// The Machine is up, but its storage pool isn't imported, so it can't tell what it
     /// holds.
     PoolMissing,
+    /// The Machine is up, but a `zfs` or `zpool` call there hung.
+    StorageNotResponding,
 }
 
 impl Unread {
@@ -1512,6 +1521,9 @@ impl Unread {
             Self::PoolMissing => format!(
                 "The storage pool on {machine} is missing, so whether it holds Volume {name} is unknown. {}",
                 reconnect_disk_advice(machine)
+            ),
+            Self::StorageNotResponding => format!(
+                "Storage on {machine} isn't responding, so Volume {name}'s copies are unknown. Run zpool status there; zpool clear or a reboot frees a suspended pool. Until then, deploy the other services by name"
             ),
             Self::Unheard(ployz_core::Unheard::DockerDown) => format!(
                 "Docker isn't running on {machine}, so Volume {name}'s copies are unknown. Start it there with {}, then deploy again. Until then, deploy the other services by name",

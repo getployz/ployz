@@ -2100,3 +2100,27 @@ fn a_removal_reset_warning_follows_its_departure() {
         LocalMachineRemoved::from(Departed::Reset { row_warning: None })
     );
 }
+
+#[test]
+fn machine_health_reads_every_subsystem_state_and_keeps_later_ones_unrecognized() {
+    let health: ployz_core::MachineHealth = serde_json::from_value(json!({
+        "storage": {"state": "wedged", "since_unix_seconds": 1_796_814_093u64, "what": "zfs list -r ployz"},
+        "docker": {"state": "ok"}
+    }))
+    .unwrap();
+    assert_eq!(
+        health.storage,
+        Some(ployz_core::SubsystemHealth::Wedged {
+            since_unix_seconds: 1_796_814_093,
+            what: "zfs list -r ployz".into(),
+        })
+    );
+
+    let later: ployz_core::SubsystemHealth =
+        serde_json::from_value(json!({"state": "slow", "since_unix_seconds": 1})).unwrap();
+    assert_eq!(later, ployz_core::SubsystemHealth::Unrecognized);
+    assert_eq!(
+        serde_json::to_value(ployz_core::MachineHealth::default()).unwrap(),
+        json!({})
+    );
+}

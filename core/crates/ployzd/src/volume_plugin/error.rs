@@ -54,6 +54,9 @@ pub(super) enum PluginError {
     /// A dataset carries an origin this Machine did not stamp, or one it cannot read.
     #[error("{0}")]
     Unstamped(String),
+    /// A `zfs` or `zpool` call ran past its deadline, or an earlier one is still stuck.
+    #[error("this Server's storage is not responding: {0}")]
+    NotResponding(crate::host_command::NotResponding),
     /// Every other refusal and failure, written where it happens: what ZFS or the host
     /// answered, or the request that was invalid.
     #[error("{0}")]
@@ -100,6 +103,8 @@ impl From<PluginError> for ployz_core::RpcError {
             let text = capacity.to_string();
             let note = trash_note(&text, trash.as_ref());
             Self::refused(&capacity, format!("{text}{note}"))
+        } else if let PluginError::NotResponding(call) = error {
+            ployz_core::StorageCapacityError::from(call).into_rpc_error()
         } else if matches!(error, PluginError::HeldPoolNotImported) {
             Self::unavailable(error.to_string())
         } else {
@@ -117,6 +122,11 @@ impl From<crate::dataset_layout::InvalidVolumeName> for ployz_core::RpcError {
 impl PluginError {
     pub(super) fn is_capacity(&self) -> bool {
         matches!(self, Self::Capacity(..))
+    }
+
+    /// Whether the error answers with its own storage evidence, which no caller rewords.
+    pub(super) fn is_storage_evidence(&self) -> bool {
+        matches!(self, Self::Capacity(..) | Self::NotResponding(_))
     }
 
     /// The sentence naming what the Trash holds, after a capacity refusal; empty otherwise.
