@@ -39,7 +39,7 @@ export function StoreServiceCard({ service, changeCount, runtimeIdentity, desire
   const streamedDataShown = useHydrated();
   const incident = useUnreachableHost(scope, service.id);
   const unreachable = streamedDataShown ? incident : null;
-  const trouble = useContainerTrouble(scope, service.name);
+  const trouble = useContainerTrouble(scope, service.id);
   const surface = stagedSurface(service.change);
   const icon = <Avatar><AvatarFallback>{serviceIcon(service.source)}</AvatarFallback></Avatar>;
   const title = <CardTitle className={cn("truncate", surface && STAGED_CLASSES[surface].name)}>{name}</CardTitle>;
