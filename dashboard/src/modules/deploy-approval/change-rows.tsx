@@ -8,6 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "#
 import { cn } from "#/lib/utils";
 import type { PlannedPick } from "./deploy-tap";
 import { ruleSource } from "./rule-summary";
+import { withdrawnFrom } from "./source-step";
 
 type Summary = VersionsDraft["summaries"][number];
 type Row = Summary["rows"][number];
@@ -173,6 +174,11 @@ export function RiskyLines({ draft, names, picks, extra }: { draft: VersionsDraf
           <Line row={{ risk: "warning", label: "Automatic deploys" }}>
             <span className="font-mono text-xs text-muted-foreground">{ruleSource(rule)}</span>
           </Line>
+          {draft === null || withdrawnFrom(draft).length === 0 ? null : (
+            <Line row={{ risk: "warning", label: "Takes services off" }}>
+              <span className="font-mono text-xs text-muted-foreground">{withdrawnFrom(draft).join(", ")}</span>
+            </Line>
+          )}
         </li>
       )}
     </ul>

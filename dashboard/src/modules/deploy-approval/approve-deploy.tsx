@@ -32,15 +32,18 @@ type Approval = { passkey?: PasskeyAssertion; versions?: PostedVersion[]; rule?:
 
 type Page =
   | { readonly kind: "reading" }
-  | { readonly kind: "ready"; readonly prepared: Extract<Prepared, { kind: "admit" | "ask" }>; readonly picks: readonly PlannedPick[] }
+  | { readonly kind: "ready"; readonly prepared: Extract<Prepared, { kind: "admit" | "ask" }>; readonly picks: readonly PlannedPick[]; readonly waiting: Waiting }
   /** `deniable`: the proposal still waits, and the person may deny it. */
   | ({ readonly kind: "stopped"; readonly deniable: boolean } & Problem);
 
-type Waiting = { readonly id: string; readonly steps: ProposalView["steps"]; readonly command: Extract<ProposalView["steps"][number], { deploy: unknown }>["deploy"]["command"] };
+type DeployStep = Extract<ProposalView["steps"][number], { deploy: unknown }>["deploy"];
+type Waiting = { readonly id: string; readonly steps: ProposalView["steps"]; readonly command: DeployStep["command"]; readonly review: StoreReview | undefined };
 
 const waitingDeploy = (proposal: ProposalView | null | undefined): Waiting | null => {
   const step = proposal?.steps[0];
-  return proposal?.status === "presented" && step !== undefined && isDeploy(step) ? { id: proposal.id, steps: proposal.steps, command: step.deploy.command } : null;
+  return proposal?.status === "presented" && step !== undefined && isDeploy(step)
+    ? { id: proposal.id, steps: proposal.steps, command: step.deploy.command, review: step.deploy.review?.review }
+    : null;
 };
 
 async function planDeploy(organizationSlug: string, queryClient: QueryClient, sealer: () => Promise<Sealer>, waiting: Waiting): Promise<Page> {
@@ -64,7 +67,7 @@ async function planDeploy(organizationSlug: string, queryClient: QueryClient, se
     return { kind: "stopped", message: DEPLOY_MOVED, deniable: false };
   }
   if (prepared.kind === "refused") return { ...prepared, kind: "stopped", deniable: true };
-  return { kind: "ready", prepared, picks: planned.kind === "plan" ? planned.plan.picks ?? [] : [] };
+  return { kind: "ready", prepared, picks: planned.kind === "plan" ? planned.plan.picks ?? [] : [], waiting };
 }
 
 const stopped = <T,>(error: T): Page =>
@@ -73,10 +76,15 @@ const stopped = <T,>(error: T): Page =>
 const lostKind = (kind: DestructiveKind) =>
   kind === "removes_service" ? "service" as const : kind === "deletes_volume" || kind === "restores_volume" ? "volume" as const : null;
 
-const lossItems = (review: StoreReview | undefined): DeletionItem[] => (review?.effects ?? []).flatMap((effect) => {
-  const kind = lostKind(effect.kind);
-  return kind === null || effect.name === undefined ? [] : [{ kind, name: effect.name, detail: destroyedLine(effect).verb }];
-});
+const lossItems = ({ review, command }: Waiting): DeletionItem[] => {
+  const named = (review?.effects ?? []).flatMap((effect): DeletionItem[] => {
+    const kind = lostKind(effect.kind);
+    return kind === null || effect.name === undefined ? [] : [{ kind, name: effect.name, detail: destroyedLine(effect).verb }];
+  });
+  const accepted = (command.accept_volume_loss ?? []).filter((name) => !named.some((item) => item.kind === "volume" && item.name === name))
+    .map((name): DeletionItem => ({ kind: "volume", name, detail: "Loses data" }));
+  return [...named, ...accepted];
+};
 
 export function useDeployApproval(organizationSlug: string, proposal: ProposalView | null | undefined, eager: boolean) {
   const queryClient = useQueryClient();
@@ -86,22 +94,21 @@ export function useDeployApproval(organizationSlug: string, proposal: ProposalVi
   const [busy, setBusy] = useState<"planning" | "passkey" | "sending" | "denying" | null>(null);
   const [round, setRound] = useState(0);
   const [kept, setKept] = useState<{ readonly prepared: Prepared; readonly approval: Approval } | null>(null);
-  const [losing, setLosing] = useState<{ readonly approval: Approval; readonly prepared: Prepared } | null>(null);
+  const [losing, setLosing] = useState<{ readonly approval: Approval; readonly prepared: Prepared; readonly losses: readonly DeletionItem[] } | null>(null);
   const waiting = waitingDeploy(proposal);
   const command = waiting?.command ?? null;
   const steps = waiting?.steps ?? null;
   const step = proposal?.steps[0];
   const review = step !== undefined && isDeploy(step) ? step.deploy.review?.review : undefined;
-  const losses = lossItems(review);
   const id = proposal?.id ?? null;
 
   useEffect(() => {
     if (!eager || command === null || steps === null || id === null) return;
     let live = true;
-    planDeploy(organizationSlug, queryClient, sealer.current, { id, steps, command })
+    planDeploy(organizationSlug, queryClient, sealer.current, { id, steps, command, review })
       .then((planned) => { if (live) setPage(planned); }, (error) => { if (live) setPage(stopped(error)); });
     return () => { live = false; };
-  }, [eager, organizationSlug, id, command, steps, queryClient, round]);
+  }, [eager, organizationSlug, id, command, steps, review, queryClient, round]);
 
   const deny = async () => {
     if (id === null) return;
@@ -150,16 +157,17 @@ export function useDeployApproval(organizationSlug: string, proposal: ProposalVi
       if (planned.kind !== "ready") return;
       current = planned;
     }
-    const { prepared } = current;
+    const { prepared, waiting: planned } = current;
     let approval = kept?.prepared === prepared ? kept.approval : null;
     if (approval === null) {
       setBusy("passkey");
-      const answer = await askPasskey<Approval>(() => prepared.kind === "ask" ? signVersions(prepared.ask, null, "skipped") : signProposal(proposal));
+      const answer = await askPasskey<Approval>(() => prepared.kind === "ask" ? signVersions(prepared.ask, null, "skipped") : signProposal(planned));
       setBusy(null);
       if (!answer.ok) return setProblem(answer.problem);
       approval = answer.value;
     }
-    if (losses.length > 0) return setLosing({ approval, prepared });
+    const losses = lossItems(planned);
+    if (losses.length > 0) return setLosing({ approval, prepared, losses });
     await send(prepared, approval);
   };
 
@@ -172,9 +180,9 @@ export function useDeployApproval(organizationSlug: string, proposal: ProposalVi
       place={place}
       sentence={() => `This deploy deletes data in ${place}.`}
       confirmLabel="Deploy"
-      items={losses}
+      items={losing?.losses}
       callbacks={{
-        load: () => Promise.resolve({ items: losses, evidence: null }),
+        load: () => Promise.resolve({ items: losing?.losses ?? [], evidence: null }),
         confirm: async () => {
           if (losing === null) return;
           await send(losing.prepared, losing.approval);

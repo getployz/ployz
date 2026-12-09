@@ -33,9 +33,9 @@ const proposal: ProposalView = {
   decided_at: null,
 };
 
-function show() {
+function show(shown: ProposalView = proposal) {
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
-  client.setQueryData(proposalOptions("acme", "p1").queryKey, proposal);
+  client.setQueryData(proposalOptions("acme", "p1").queryKey, shown);
   plan.mockResolvedValue({ kind: "plan", plan: { version: "7:3:t", namespace: "shop-prod-a1b2" }, tap: { kind: "off" } } as never);
   render(<QueryClientProvider client={client}><ApproveDeploy organizationSlug="acme" id="p1" /></QueryClientProvider>);
   return client;
@@ -63,4 +63,18 @@ it("plans again and asks the passkey again after Cloud refuses the approval", as
   await vi.waitFor(() => expect(client.getQueryData<ProposalView>(proposalOptions("acme", "p1").queryKey)?.status).toBe("approved"));
   expect(plan).toHaveBeenCalledTimes(2);
   expect(sign).toHaveBeenCalledTimes(2);
+});
+
+it("asks to type the environment after signing a Deploy that accepts a Volume loss its review doesn't name, and approves only then", async () => {
+  decide.mockResolvedValueOnce({ ok: true, proposal: { ...proposal, status: "approved" } } as never);
+  show({ ...proposal, steps: [{ verb: "deploy", deploy: { command: { ...command, accept_volume_loss: ["data"] }, asked: "digest" } }] });
+  fireEvent.click(await screen.findByRole("button", { name: "Deploy" }));
+
+  expect(await screen.findByText("data")).toBeTruthy();
+  expect(sign).toHaveBeenCalledTimes(1);
+  expect(decide).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByPlaceholderText("shop/production"), { target: { value: "shop/production" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "Deploy" }).at(-1)!);
+  await vi.waitFor(() => expect(decide).toHaveBeenCalledTimes(1));
+  expect(sign).toHaveBeenCalledTimes(1);
 });

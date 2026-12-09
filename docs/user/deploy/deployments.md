@@ -26,11 +26,12 @@ private image.
 
 1. In the bottom bar, click **Details** to review each change. Add a
    **Message (optional)** if you like.
-2. Click **Deploy changes**. **Deploy** in the bottom bar skips the review.
+2. Click **Deploy changes**. **Deploy** in the bottom bar deploys without opening Details; when
+   your changes hold something risky, the bar lists just those lines first, with **Confirm**.
 
 ![Details: a message box, each staged change, and Discard all, Save only and Deploy changes](../images/review-changes.png)
 
-Ployz opens the new deployment's page. A deploy covers the whole environment, not only what you
+The bottom bar shows the deploy's progress, and **Logs** opens its page. A deploy covers the whole environment, not only what you
 changed: every GitHub service moves to the newest commit on its Git branch, and if you've added
 or lost a server, replicas spread over the servers you have now (if a service's volume was on a
 lost server, see [When a server goes down](../services/scaling.md#when-a-server-goes-down)).

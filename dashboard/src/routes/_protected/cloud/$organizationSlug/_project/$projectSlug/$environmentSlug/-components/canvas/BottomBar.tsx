@@ -84,6 +84,7 @@ type BottomBarProps = {
   busy?: ReadonlySet<Busy>;
   preparingDeploy?: boolean;
   queued?: boolean;
+  admitted?: string | null;
   signing?: boolean;
   review?: DeployReview | null;
   discarding?: ReadonlySet<string>;
@@ -122,6 +123,7 @@ export function BottomBar({
   busy = new Set(),
   preparingDeploy = false,
   queued = false,
+  admitted = null,
   signing = false,
   review = null,
   discarding,
@@ -154,8 +156,9 @@ export function BottomBar({
   useEffect(() => {
     const seen = watched.current;
     for (const deployment of active) seen.add(deployment.id);
+    if (admitted !== null) seen.add(admitted);
     for (const id of seen) if (seen.size > WATCHED_LIMIT) seen.delete(id);
-  }, [active]);
+  }, [active, admitted]);
   const latest = active.length > 0 || newest?.in_flight ? undefined : newest ?? undefined;
   const showsLatest = latest !== undefined && (latest.status === "failed" ? latest.id !== dismissedFailure : watched.current.has(latest.id));
   const outcome = shown || !showsLatest || dismissed.has(latest.id) ? undefined : latest;

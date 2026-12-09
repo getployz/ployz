@@ -817,11 +817,11 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const { diff } = store;
   const placements = useStagedPlacements(params.organizationSlug, ref, diff.environment.id, store.volumes);
   const storeGroups = reviewGroups(diff, store.services.map(({ service }) => service), store.region);
-  const removed = storeGroups.filter((group) => group.lifecycle === "delete" && (group.nodeType === "service" || group.nodeType === "volume")).map((group) => group.nodeName);
+  const removed = (diff.effects ?? []).flatMap((effect) => (effect.kind === "removes_service" || effect.kind === "deletes_volume") && effect.name !== undefined ? [effect.name] : []);
   const [admitted, setAdmitted] = useState<string | null>(null);
   const actions = useStoreChangeActions(params.organizationSlug, ref, diff.version, setAdmitted, placements.loss, removed);
   const deployments = useStoreDeployments(params.organizationSlug, ref).data.pages[0];
-  const listed = admitted !== null && ((deployments?.in_flight ?? []).some(({ id }) => id === admitted) || deployments?.latest?.id === admitted);
+  const listed = admitted !== null && [...deployments?.in_flight ?? [], ...deployments?.deployments ?? [], ...deployments?.latest ? [deployments.latest] : []].some(({ id }) => id === admitted);
   useEffect(() => {
     if (listed) setAdmitted(null);
   }, [listed]);
@@ -897,6 +897,7 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         busy={busy}
         preparingDeploy={actions.preparingDeploy}
         queued={busy.has("deploying") || admitted !== null}
+        admitted={admitted}
         signing={actions.signing}
         review={actions.review}
         discarding={discarding}
