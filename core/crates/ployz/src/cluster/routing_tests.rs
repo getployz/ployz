@@ -397,6 +397,9 @@ const DIRECT: &[&str] = &[
     "SetKey",
     "Leave",
     "SeedVolume",
+    "KeepKeyCopy",
+    "ReadBucketKeyCopy",
+    "ReadBucketRecord",
     "Exec",
     "Build",
 ];

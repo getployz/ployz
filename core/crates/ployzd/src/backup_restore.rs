@@ -44,19 +44,8 @@ pub(crate) async fn chain(
         .iter()
         .find(|entry| entry.manifest == target)
         .ok_or(RestoreError::Gone)?;
-    let sealed = sealed_manifest(backups, entry).await?;
     let refused = |upload, cause| RestoreError::Refused { upload, cause };
-    if ManifestDigest::of(&sealed) != target {
-        return Err(refused(entry.upload, OpenFailed::Forged));
-    }
-    let newest: Manifest = backups
-        .keys
-        .open(&backups.volume, &sealed)
-        .map_err(|cause| refused(entry.upload, cause))?;
-    if (newest.upload, newest.attempt, newest.guid) != (entry.upload, entry.attempt, entry.guid) {
-        return Err(refused(entry.upload, OpenFailed::Misplaced));
-    }
-    let mut chain = vec![newest];
+    let mut chain = vec![opened_manifest(backups, entry).await?];
     while let Some(base) = chain.last().and_then(|child| child.base) {
         let parent = listed
             .iter()
@@ -75,6 +64,30 @@ pub(crate) async fn chain(
     }
     chain.reverse();
     Ok(chain)
+}
+
+pub(crate) async fn opened_manifest(
+    backups: &VolumeBackups<'_>,
+    entry: &CatalogEntry,
+) -> Result<Manifest, RestoreError> {
+    let sealed = sealed_manifest(backups, entry).await?;
+    let refused = |cause| RestoreError::Refused {
+        upload: entry.upload,
+        cause,
+    };
+    if ManifestDigest::of(&sealed) != entry.manifest {
+        return Err(refused(OpenFailed::Forged));
+    }
+    let manifest: Manifest = backups
+        .keys
+        .open(&backups.volume, &sealed)
+        .map_err(refused)?;
+    if (manifest.upload, manifest.attempt, manifest.guid)
+        != (entry.upload, entry.attempt, entry.guid)
+    {
+        return Err(refused(OpenFailed::Misplaced));
+    }
+    Ok(manifest)
 }
 
 async fn sealed_manifest(

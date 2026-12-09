@@ -743,7 +743,9 @@ async fn recover_replaces_an_unusable_key_file() {
         .local
         .recover_sealing_key(RecoverSealingKeyRequest {
             code,
-            backup: Some(wrapped.backup),
+            from: ployz_core::CopyFrom::Sent {
+                backup: wrapped.backup,
+            },
         })
         .await;
 
@@ -913,7 +915,9 @@ async fn routes_refuse_a_key_file_they_cannot_read_and_leave_it() {
         .local
         .recover_sealing_key(RecoverSealingKeyRequest {
             code,
-            backup: Some(wrapped.backup),
+            from: ployz_core::CopyFrom::Sent {
+                backup: wrapped.backup,
+            },
         })
         .await;
 

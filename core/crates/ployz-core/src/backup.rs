@@ -87,6 +87,12 @@ impl TryFrom<String> for ManifestDigest {
     }
 }
 
+impl std::fmt::Display for ManifestDigest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        crate::hex::write(&self.0, formatter)
+    }
+}
+
 impl From<ManifestDigest> for String {
     fn from(digest: ManifestDigest) -> Self {
         crate::hex::encode(&digest.0)
@@ -157,6 +163,14 @@ impl std::fmt::Debug for BucketCredentials {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BucketKeyCopy {
+    pub public_key: crate::SealingPublicKey,
+    pub backup: crate::SealingKeyBackup,
+    pub generation: u64,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ChunkAt {
     pub volume: VolumeOrigin,
@@ -204,6 +218,7 @@ mod keys {
     pub struct BackupKeys {
         chunk: Zeroizing<[u8; 32]>,
         mac: Zeroizing<[u8; 32]>,
+        record: Zeroizing<[u8; 32]>,
     }
 
     impl std::fmt::Debug for BackupKeys {
@@ -225,6 +240,7 @@ mod keys {
             Self {
                 chunk: expand(separation::BACKUP_CHUNK_KEY),
                 mac: expand(separation::BACKUP_MAC_KEY),
+                record: expand(separation::BACKUP_RECORD_KEY),
             }
         }
 
@@ -333,6 +349,41 @@ mod keys {
                 return Err(OpenFailed::NotTheBase);
             }
             Ok(parent)
+        }
+
+        #[must_use]
+        pub fn seal_record(&self, record: &[u8]) -> Vec<u8> {
+            let tag: [u8; 32] = self.record_mac(record).finalize().into_bytes().into();
+            let mut sealed = crate::hex::encode(&tag).into_bytes();
+            sealed.push(b'\n');
+            sealed.extend_from_slice(record);
+            sealed
+        }
+
+        /// # Errors
+        /// [`OpenFailed::Malformed`] for bytes that aren't a sealed record, and
+        /// [`OpenFailed::Forged`] for one these keys didn't seal.
+        pub fn open_record<'a>(&self, sealed: &'a [u8]) -> Result<&'a [u8], OpenFailed> {
+            let (tag, record) = sealed
+                .split_at_checked(MAC_HEX_LEN)
+                .and_then(|(tag, rest)| Some((tag, rest.strip_prefix(b"\n")?)))
+                .ok_or(OpenFailed::Malformed)?;
+            let tag = std::str::from_utf8(tag)
+                .ok()
+                .and_then(crate::hex::decode::<32>)
+                .ok_or(OpenFailed::Malformed)?;
+            self.record_mac(record)
+                .verify_slice(&tag)
+                .map_err(|_| OpenFailed::Forged)?;
+            Ok(record)
+        }
+
+        fn record_mac(&self, record: &[u8]) -> Hmac<Sha256> {
+            let mut mac = <Hmac<Sha256> as hkdf::hmac::Mac>::new_from_slice(self.record.as_slice())
+                .expect("HMAC takes a key of any length");
+            mac.update(separation::BACKUP_RECORD);
+            mac.update(record);
+            mac
         }
 
         fn cipher(&self) -> XChaCha20Poly1305 {

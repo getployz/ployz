@@ -184,3 +184,113 @@ fn the_held_generation_survives_a_restart_and_refuses_an_older_or_forked_record(
         Ok((Accept::Same, _))
     ));
 }
+
+#[tokio::test]
+async fn a_bucket_takes_only_a_copy_of_its_own_sealing_key() {
+    let bucket = Bucket::in_memory();
+    let key = SealingKey::generate();
+    assert!(matches!(
+        keep_key_copy_in(&bucket, key.public_key(), &KeyCopy::InBucket).await,
+        Err(BackupError::NoKeyCopyInBucket)
+    ));
+    let other = SealingKey::generate();
+    let backup =
+        super::super::sealing_recovery::back_up(&other, &ployz_core::RecoveryCode::generate());
+    keep_key_copy_in(
+        &bucket,
+        other.public_key(),
+        &KeyCopy::Wrapped {
+            backup,
+            generation: Some(1),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        keep_key_copy_in(&bucket, key.public_key(), &KeyCopy::InBucket).await,
+        Err(BackupError::NoKeyCopyInBucket)
+    ));
+    keep_key_copy_in(&bucket, other.public_key(), &KeyCopy::InBucket)
+        .await
+        .unwrap();
+    assert_eq!(
+        read_key_copy(&bucket).await.unwrap().unwrap().public_key,
+        other.public_key()
+    );
+}
+
+#[tokio::test]
+async fn a_rotation_whose_reply_arrives_late_leaves_the_newer_copy_in_the_bucket() {
+    let bucket = Bucket::in_memory();
+    let key = SealingKey::generate();
+    let wrapped =
+        || super::super::sealing_recovery::back_up(&key, &ployz_core::RecoveryCode::generate());
+    let (first, second) = (wrapped(), wrapped());
+    replace_key_copy(&bucket, key.public_key(), second.clone(), Some(2))
+        .await
+        .unwrap();
+    assert!(matches!(
+        replace_key_copy(&bucket, key.public_key(), first, Some(1)).await,
+        Err(BackupError::KeyCopyNewer)
+    ));
+    replace_key_copy(&bucket, key.public_key(), second.clone(), Some(2))
+        .await
+        .unwrap();
+    let kept = read_key_copy(&bucket).await.unwrap().unwrap();
+    assert_eq!((kept.backup, kept.generation), (second, 2));
+    let made_here = wrapped();
+    keep_key_copy_in(
+        &bucket,
+        key.public_key(),
+        &KeyCopy::Wrapped {
+            backup: made_here.clone(),
+            generation: None,
+        },
+    )
+    .await
+    .unwrap();
+    let kept = read_key_copy(&bucket).await.unwrap().unwrap();
+    assert_eq!((kept.backup, kept.generation), (made_here, 3));
+}
+
+#[tokio::test]
+async fn only_a_record_this_cluster_stored_is_adopted_from_the_bucket() {
+    let bucket = Bucket::in_memory();
+    let key = SealingKey::generate();
+    assert!(matches!(
+        stored_record(&bucket, &key).await,
+        Err(BackupError::NotThisCluster)
+    ));
+    let theirs = signed(&record(key.public_key(), 3), &Signer::from_seed(&[9; 32]));
+    let unsealed = serde_json::to_vec(&theirs).unwrap();
+    bucket.put(&record_key(), unsealed.clone()).await.unwrap();
+    assert!(matches!(
+        stored_record(&bucket, &key).await,
+        Err(BackupError::NotThisCluster)
+    ));
+    let other = SealingKey::generate();
+    bucket
+        .put(&record_key(), other.backup_keys().seal_record(&unsealed))
+        .await
+        .unwrap();
+    assert!(matches!(
+        stored_record(&bucket, &key).await,
+        Err(BackupError::NotThisCluster)
+    ));
+    let mut sealed_elsewhere = record(key.public_key(), 3);
+    sealed_elsewhere.credentials = credentials(other.public_key(), PlatformPurpose::BackupBucket);
+    let elsewhere = serde_json::to_vec(&signed(&sealed_elsewhere, &device())).unwrap();
+    bucket
+        .put(&record_key(), key.backup_keys().seal_record(&elsewhere))
+        .await
+        .unwrap();
+    assert!(matches!(
+        stored_record(&bucket, &key).await,
+        Err(BackupError::NotThisCluster)
+    ));
+    bucket
+        .put(&record_key(), key.backup_keys().seal_record(&unsealed))
+        .await
+        .unwrap();
+    assert_eq!(stored_record(&bucket, &key).await.unwrap(), theirs);
+}

@@ -283,6 +283,29 @@ impl CopyBinding {
 }
 
 impl VolumeStorage {
+    async fn holds_origin(
+        &self,
+        pool: &MachinePool,
+        origin: ployz_core::VolumeOrigin,
+    ) -> super::Result<bool> {
+        let marks = format!("{},{}", Mark::Origin.name(), Mark::PullOrigin.name());
+        let listed = self
+            .zfs(&[
+                "get",
+                "-H",
+                "-r",
+                "-s",
+                "local,received",
+                "-o",
+                "value",
+                &marks,
+                pool.name(),
+            ])
+            .await?;
+        let origin = origin.to_string();
+        Ok(listed.lines().any(|value| value.trim() == origin))
+    }
+
     fn tombstone(&self, step: StepDigest) -> PathBuf {
         self.copies.join(step.to_string())
     }
@@ -459,6 +482,11 @@ impl VolumeStorage {
                 if let Some((copy, CopySource::Backup { bound })) =
                     copy.map(|copy| (copy, copy.from))
                 {
+                    if self.holds_origin(&pool, copy.birth).await? {
+                        return Err(SwitchError::Precondition.rpc_error(format!(
+                            "A Volume on this Machine already carries the birth of the restore into {into}; approve the restore again"
+                        )));
+                    }
                     self.ensure_commitment(&pool, &datasets, bound).await?;
                     self.ensure_mirror_root(&pool, &datasets).await?;
                     copy.may_start(&into, (self.now)())?;

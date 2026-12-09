@@ -34,7 +34,7 @@ fn cloud(backed_up: SealingPublicKey) -> Credential {
             ),
             "POST /api/cli/sealing/recovery" => (
                 200,
-                json!({"publicKey": backed_up, "backup": null, "digest": null}),
+                json!({"publicKey": backed_up, "backup": null, "digest": null, "generation": 0}),
             ),
             other => panic!("unexpected {other}"),
         },

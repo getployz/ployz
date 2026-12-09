@@ -532,6 +532,10 @@ define_responses! {
     PrivateAccessSet(PrivateAccessSet) => "private_access_set";
     BackupBucketSet(BackupBucketSet) => "backup_bucket_set";
     BackupNowDone(BackupNowDone) => "backup_now_done";
+    KeyCopyKept(KeyCopyKept) => "key_copy_kept";
+    BucketKeyCopyRead(BucketKeyCopyRead) => "bucket_key_copy_read";
+    BucketRecordRead(BucketRecordRead) => "bucket_record_read";
+    BucketBackups(BucketBackups) => "bucket_backups";
     ClusterNamed(ClusterNamed) => "cluster_named";
     ClusterDoorsDeclared(ClusterDoorsDeclared) => "cluster_doors_declared";
     MachineUpdated(MachineUpdated) => "machine_updated";
