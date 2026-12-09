@@ -386,7 +386,7 @@ impl VolumeStorage {
         let name = VolumeName::try_from(&request.name)?;
         let into = VolumeName::try_from(&request.into)?;
         let guid = request.guid;
-        let (held, _installation) = self.admit_mutation().await?;
+        let held = self.admit_mutation().await?;
         if let Err(newest) = self.receives.admit_seed(&into, request.r#gen) {
             return Err(SetVolumeCopyRefused {
                 reason: CopyRefusal::Stale,

@@ -21,7 +21,7 @@ use super::{
     PluginError, Result, VolumeName,
     marks::Mark,
     origin::Origin,
-    pool::PoolStorage,
+    pool::{PoolStorage, UnlabeledBacking},
     transfer::{RECEIVE_STALL, STOP_DEADLINE},
 };
 
@@ -126,6 +126,11 @@ impl MutationLock {
     }
 }
 
+pub(super) enum FirstPool {
+    Exists(MachinePool),
+    Absent(crate::mutation::MutationGuard),
+}
+
 pub(super) enum CapacityAdmission {
     Required,
     Ensured,
@@ -175,18 +180,31 @@ impl VolumeStorage {
         }
     }
 
-    pub(super) async fn admit_mutation(
-        &self,
-    ) -> Result<(HeldMutation, crate::mutation::MutationGuard)> {
+    pub(super) async fn admit_mutation(&self) -> Result<HeldMutation> {
         let local = self.mutation.lock().await;
         if let Some(call) = host_command::fencing_call(&self.zfs) {
             return Err(PluginError::NotResponding(call));
         }
-        let installation = self
-            .installation
+        Ok(local)
+    }
+
+    /// The installer creates a device Pool under the installation gate's exclusive guard,
+    /// so the first Pool is made only under its shared guard, after a recheck that holds it.
+    pub(super) async fn pool_or_gate(&self, unlabeled: UnlabeledBacking) -> Result<FirstPool> {
+        if let Some(pool) = self.pool.one_usable().await? {
+            return Ok(FirstPool::Exists(pool));
+        }
+        let gate = self.creation_gate()?;
+        Ok(match self.pool.recover(unlabeled).await? {
+            Some(pool) => FirstPool::Exists(pool),
+            None => FirstPool::Absent(gate),
+        })
+    }
+
+    pub(super) fn creation_gate(&self) -> Result<crate::mutation::MutationGuard> {
+        self.installation
             .try_mutation()
-            .map_err(|error| PluginError::from(ployz_core::error_chain::inline(&error)))?;
-        Ok((local, installation))
+            .map_err(|error| PluginError::from(ployz_core::error_chain::inline(&error)))
     }
 
     pub(super) async fn create_volume(
