@@ -524,12 +524,17 @@ again once every server answers.
 
 ### Deploy from the dashboard
 
-**Deploy** at the bottom of an environment asks for your passkey once for the services it
-deploys. A dialog lists each service's changes as in `ployz deploy`: lines that can lose data or
-open up access always show, and **Show** opens the rest. A config's **View diff** shows its changed
-lines. Ployz Cloud looks up the digest of each tag, so check it. Click **Deploy**, then **Use passkey** on the **Verify your identity** card:
-one prompt covers them all, and the deploy starts. If your passkey doesn't answer, the card stays
-open so you can try again. **Cancel** on the card goes back to the dialog.
+**Deploy** at the bottom of an environment deploys your changes with one press. When they hold a
+risky change, such as one that loses data, removes a service, opens up access, changes a sealed
+variable, your automatic deploy rule or a picked commit, the bar grows to list just those lines and
+its button reads **Confirm**. **Cancel** keeps your changes staged. **Details** lists every change as
+in `ployz deploy`: risky lines always show, and **Show** opens the rest. A config's **View diff**
+shows its changed lines. **Deploy** in **Details** is the approval itself and skips the bar's list.
+
+When your servers need a signature, the browser's passkey prompt opens at once: one prompt covers
+every service. The bar then shows the deploy queued, then each service as it deploys
+(`Deploying web · 1 of 2`), then **Live**. If the deploy is refused, your changes come back staged
+and the message says why, ending `Nothing deployed.`
 
 For 15 minutes after you use your passkey, **Deploy** in that browser doesn't ask again; see
 [This browser](../account/security.md#this-browser). A deploy that also signs your automatic deploy
@@ -562,15 +567,10 @@ Deploy stops and says why, and deploys nothing, when:
   **Open Security**, which shows how to approve it. Until then, `ployz deploy` from an approved device works.
 
 If your changes moved after you looked, Deploy asks nothing and says
-`Your changes moved since you looked. Check them, then deploy again.` If the Config Store refuses
-the deploy, the dialog says why and shows the deploy as it is now. **Deploy** asks for your
-passkey again. If your servers can't be read just then, it offers **Try again**.
-**Cancel** deploys nothing and keeps your changes staged. A deploy that deletes data asks you to
-confirm that too, and your one prompt covers it. Cancel that and the next deploy asks for your
-passkey again.
-
-If Ployz Cloud doesn't answer after you approve, the sheet says
-`Couldn't reach Ployz Cloud. Try again.` **Try again** doesn't ask for your passkey.
+`Your changes moved since you looked. Check them, then deploy again.` A deploy that deletes data
+asks one last time, after you approve it: **Deletes data** lists what goes, and you type the
+environment, like `shop/production`. Your one prompt covers it. Cancel that and the next deploy asks
+for your passkey again.
 
 **Deploy again** after a sync and **Redeploy** on a log card ask the same way.
 
