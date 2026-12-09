@@ -42,7 +42,8 @@ app moving from Railway can keep reading them.
 The password is 32 random letters, made in your browser and
 [sealed](variables.md#seal-a-secret) there, so Ployz Cloud never sees it. Only your servers
 can open it, so **Database** waits for a server: until one is added, the menu says
-**Add a server first**, and after a lost key it says **Run ployz recover on a server first**.
+**You need a server to deploy a template** with an **Add server** button, and after a lost key
+it says **Run ployz recover on a server first**.
 
 Each environment gets its own password. A [copy](../environments/environments.md) or a
 [pull request's preview](../environments/preview-environments.md) starts with the password
