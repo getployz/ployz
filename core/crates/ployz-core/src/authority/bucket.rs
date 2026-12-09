@@ -125,11 +125,7 @@ pub fn verify(
     facts: &BucketFacts<'_>,
 ) -> Result<VerifiedBucket, AuthorityRefusal> {
     let text = approval.body();
-    let record: BucketRecord =
-        canonical::from_canonical(text).map_err(|error| AuthorityRefusal::Malformed {
-            purpose: Purpose::Workflow,
-            problem: error.to_string(),
-        })?;
+    let record = parse(text)?;
     let by = match approval {
         BucketApproval::Passkey { assertion, .. } => {
             let passkey = facts
@@ -159,6 +155,38 @@ pub fn verify(
         digest: RecordDigest::of_body(text),
         record,
         by,
+    })
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InstalledBucket {
+    pub record: BucketRecord,
+    pub digest: RecordDigest,
+}
+
+/// A record some Server of this Cluster already took after [`verify`]: its signer need not
+/// be trusted still, so removing a Device leaves the bucket it set in use.
+///
+/// # Errors
+/// Returns [`AuthorityRefusal::Malformed`] for a malformed body, and a mismatch for a record
+/// naming another Cluster.
+pub fn installed(
+    approval: &BucketApproval,
+    cluster: SealingPublicKey,
+) -> Result<InstalledBucket, AuthorityRefusal> {
+    let text = approval.body();
+    let record = parse(text)?;
+    first_mismatch([(MismatchField::Cluster, record.cluster == cluster)])?;
+    Ok(InstalledBucket {
+        digest: RecordDigest::of_body(text),
+        record,
+    })
+}
+
+fn parse(text: &str) -> Result<BucketRecord, AuthorityRefusal> {
+    canonical::from_canonical(text).map_err(|error| AuthorityRefusal::Malformed {
+        purpose: Purpose::Workflow,
+        problem: error.to_string(),
     })
 }
 

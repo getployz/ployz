@@ -47,7 +47,8 @@ pub use birth::{
     PlannedVolume, PlannedVolumes, StorageView, Unknown,
 };
 pub use bucket::{
-    BucketApproval, BucketFacts, BucketRecord, RecordDigest, VerifiedBucket, bucket_challenge,
+    BucketApproval, BucketFacts, BucketRecord, InstalledBucket, RecordDigest, VerifiedBucket,
+    bucket_challenge,
 };
 pub use canonical::{CanonicalError, Timestamp};
 pub use confirmation::{

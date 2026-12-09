@@ -511,6 +511,22 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "SetBackupBucket",
+        "set_backup_bucket",
+        "ployz.backup.bucket.v1",
+        "Cluster",
+        "Operator",
+        "Unary",
+    ),
+    (
+        "BackupNow",
+        "backup_now",
+        "ployz.backup.now.v1",
+        "Container",
+        "Operator",
+        "Unary",
+    ),
+    (
         "ReadClusterName",
         "read_cluster_name",
         "ployz.cluster.name.read.v1",

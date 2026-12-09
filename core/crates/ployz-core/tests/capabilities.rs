@@ -48,6 +48,14 @@ const FIELD_FLOOR: &[&str] = &[
 /// Each capability above the floor, and what a caller does when a Machine lacks it.
 const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
+        "ployz.backup.bucket.v1",
+        "refused legibly: nothing sends a backup bucket yet; Cloud must send it only to a Server advertising it, and an older daemon refuses the unknown call",
+    ),
+    (
+        "ployz.backup.now.v1",
+        "refused legibly: nothing sends Back up now yet; Cloud must send it only to a Server advertising it, and an older daemon refuses the unknown call",
+    ),
+    (
         "ployz.build.source.v1",
         "refused legibly: Cloud sends a source Build only to a Server it picked, and an older daemon refuses the unknown call, so the build fails naming that Server and nothing builds",
     ),

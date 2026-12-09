@@ -23,7 +23,7 @@ use ployz_core::{
     ContainerKind, ContainerObservation, DockerVolume, DockerVolumeId, DockerVolumeName,
     IngressDoors, IngressHost, IssuanceClock, KeptNames, Machine, MachineId, QualifiedService,
     RecoverySeed, SIGNED_SERVICE_KEY_PREFIX, SealingPublicKey,
-    authority::{GrantDigest, Timestamp},
+    authority::{BucketApproval, GrantDigest, RecordDigest, Timestamp},
     signed_service_key,
 };
 use serde_json::json;
@@ -352,6 +352,7 @@ fn registration_upsert(row: &RegisterRow) -> Result<Statement, Error> {
 
 #[cfg(test)]
 pub(crate) const SEALING_PUBLIC_KEY_CLUSTER_KEY: &str = "sealing_public_key";
+const BACKUP_BUCKET_PREFIX: &str = "backup_bucket/";
 #[cfg(test)]
 pub(crate) const SEALING_AWAITS_RECOVERY_CLUSTER_KEY: &str = "sealing_awaits_recovery";
 
@@ -581,6 +582,44 @@ impl ReplicatedStore {
             )])
             .await?;
         Ok(())
+    }
+
+    pub(crate) async fn publish_backup_bucket(
+        &self,
+        generation: u64,
+        digest: RecordDigest,
+        approval: &BucketApproval,
+    ) -> Result<(), Error> {
+        let stored = serde_json::to_string(approval).expect("a bucket approval serializes");
+        self.api
+            .execute([Statement::new(
+                "INSERT INTO cluster (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
+                [
+                    json!(format!("{BACKUP_BUCKET_PREFIX}{generation:020}/{digest}")),
+                    json!(stored),
+                ],
+            )])
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn unverified_backup_buckets(&self) -> Result<Vec<BucketApproval>, Error> {
+        let query = self
+            .api
+            .query(Statement::new(
+                "SELECT value FROM cluster WHERE key LIKE 'backup_bucket/%' ORDER BY key DESC",
+                [],
+            ))
+            .await?;
+        query
+            .rows(["value"])?
+            .iter()
+            .map(|[value]| {
+                serde_json::from_str(text(value, "backup bucket")?).map_err(|error| {
+                    Error::Protocol(format!("invalid backup bucket record: {error}"))
+                })
+            })
+            .collect()
     }
 
     /// Name the Sealing public key a keyless founder waits to recover. The

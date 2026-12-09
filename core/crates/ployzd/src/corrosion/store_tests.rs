@@ -553,6 +553,44 @@ async fn publishing_a_sealing_public_key_never_replaces_the_clusters() {
     task.abort();
 }
 
+#[tokio::test]
+async fn every_published_backup_bucket_stays_readable_newest_first() {
+    use ployz_core::authority::{
+        BucketApproval, BucketRecord, RecordDigest, Signed, Signer, Timestamp,
+    };
+    let (store, task) = identity_store(corrosion_db()).await;
+    let signer = Signer::from_seed(&[7; 32]);
+    let approval = |generation| {
+        let record = BucketRecord {
+            cluster: ployz_core::SealingPublicKey::from_bytes([1; 32]),
+            generation,
+            endpoint: "https://account.r2.cloudflarestorage.com".parse().unwrap(),
+            bucket: format!("backups-{generation}"),
+            region: "auto".into(),
+            credentials: ployz_core::Ciphertext::from_bytes(vec![3; 80]),
+            issued_at: Timestamp::now(),
+            signer: ployz_core::DeviceKey::from(signer.public()).into(),
+        };
+        BucketApproval::Signed(Signed::sign(&record, &signer).unwrap())
+    };
+    let (second, third) = (approval(2), approval(3));
+    for (generation, approval) in [(3, &third), (2, &second), (3, &third)] {
+        store
+            .publish_backup_bucket(
+                generation,
+                RecordDigest::of_body(&generation.to_string()),
+                approval,
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        store.unverified_backup_buckets().await.unwrap(),
+        vec![third, second]
+    );
+    task.abort();
+}
+
 #[test]
 fn the_cluster_sealing_decides_by_the_published_key_then_the_marker_then_the_seed() {
     use super::ClusterSealing::{AwaitsRecovery, Published, Unsealed};

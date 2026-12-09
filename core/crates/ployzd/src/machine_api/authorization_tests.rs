@@ -690,6 +690,12 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         (ployz_core::SET_PRIVATE_ACCESS_CAPABILITY, branch) => unary::<op::SetPrivateAccess>(
             json!({"enabled": branch == "on", "sealed_auth_key": null}),
         ),
+        (ployz_core::SET_BACKUP_BUCKET_CAPABILITY, _) => {
+            unary::<op::SetBackupBucket>(json!({"approval": stranger_bucket(machine)}))
+        }
+        (ployz_core::BACKUP_NOW_CAPABILITY, _) => {
+            unary::<op::BackupNow>(json!({"volume": "01".repeat(32)}))
+        }
         (ployz_core::SET_CLUSTER_NAME_CAPABILITY, _) => {
             unary::<op::SetClusterName>(json!({"name": "renamed"}))
         }
@@ -790,6 +796,25 @@ fn stranger_removal(machine: &Enforcing) -> Value {
         proposal: None,
     };
     serde_json::to_value(Signed::sign(&step, &stranger).unwrap()).unwrap()
+}
+
+fn stranger_bucket(machine: &Enforcing) -> Value {
+    use ployz_core::authority::{BucketApproval, BucketRecord, Timestamp};
+    let stranger = Signer::from_seed(&[42; 32]);
+    let record = BucketRecord {
+        cluster: held_key(machine),
+        generation: 1,
+        endpoint: "https://account.r2.cloudflarestorage.com".parse().unwrap(),
+        bucket: "backups".into(),
+        region: "auto".into(),
+        credentials: ployz_core::Ciphertext::from_bytes(vec![3; 80]),
+        issued_at: Timestamp::now(),
+        signer: DeviceKey::from(stranger.public()).into(),
+    };
+    serde_json::to_value(BucketApproval::Signed(
+        Signed::sign(&record, &stranger).unwrap(),
+    ))
+    .unwrap()
 }
 
 /// A Copy of `app_data` into `app_restore` in a bundle nobody signed.
