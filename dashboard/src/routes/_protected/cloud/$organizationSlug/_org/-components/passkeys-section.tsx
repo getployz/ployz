@@ -170,7 +170,7 @@ function ThisBrowserRow({ organizationSlug }: { organizationSlug: string }) {
     <SettingsListItem
       media={<MonitorIcon />}
       label="This browser"
-      hint={<>Deploys and server removals · Started <RelativeTime date={new Date(session.issuedAt)} /></>}
+      hint={<>Signs dashboard actions · Started <RelativeTime date={new Date(session.issuedAt)} /></>}
       commit="change"
       actions={<Button variant="outline" size="sm" onClick={() => void end()}>End</Button>}
     />

@@ -7,10 +7,12 @@ import { approvedMirrorRemoval } from "./mirror-approval";
 import { dockerVolumeName } from "#/modules/runtime/naming";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { invalidateViews } from "#/modules/config-store/store-view.queries";
-import type { FailoverChoice, MachineId, RestoreStaged } from "@ployz/sdk";
+import type { ConfirmationTerms, FailoverChoice, MachineId, RestoreStaged } from "@ployz/sdk";
 import { approvedConfirmation } from "./confirmation";
 import { confirmThenRecord, type StartProgress } from "./start-progress";
 import { approvedRetire } from "./retire";
+import type { Approval } from "#/modules/passkeys/browser-session";
+import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import {
   addMirrorServerFn, confirmStartServerFn, readEnvironmentPlacesServerFn, recordStartServerFn, readFailoverChoicesServerFn, readFailoverTermsServerFn, readSnapshotsServerFn,
   readStartAnywayTermsServerFn, removeMirrorServerFn, retireOldCopyServerFn, runRestoreServerFn, takeSnapshotServerFn,
@@ -45,25 +47,27 @@ export const startAnywayTermsQuery = (organizationSlug: string, environment: Env
   staleTime: 10_000,
 });
 
-type Start = { progress: StartProgress; sending: () => void };
+type Start = { progress: StartProgress<Approval<string>>; sending: () => void };
 
 export function useConfirmStart(organizationSlug: string, environment: EnvironmentRef, volumeId: string) {
   const queryClient = useQueryClient();
+  const owner = useSessionOwner(organizationSlug);
   const settled = () => queryClient.invalidateQueries({ queryKey: placesKey(organizationSlug, environment) });
-  const run = (start: Start, failover: boolean, read: () => Promise<Parameters<typeof approvedConfirmation>>) => confirmThenRecord(start.progress, {
+  type Shown = Parameters<typeof approvedConfirmation>[2];
+  const run = (start: Start, failover: boolean, read: () => Promise<[ConfirmationTerms, Shown]>) => confirmThenRecord(start.progress, {
     sign: async () => {
       const [terms, shown] = await read();
-      const approval = await approvedConfirmation(terms, shown);
+      const approval = await approvedConfirmation(owner, terms, shown);
       start.progress.expiresAt = terms.expires_at;
       return approval;
     },
     confirm: (approval) => {
       start.sending();
-      return confirmStartServerFn({ data: { organizationSlug, approval } }).then(() => undefined);
+      return approval.send((text) => confirmStartServerFn({ data: { organizationSlug, approval: text } })).then(() => undefined);
     },
     record: (approval) => {
       start.sending();
-      return recordStartServerFn({ data: { organizationSlug, environment, failover, approval } });
+      return recordStartServerFn({ data: { organizationSlug, environment, failover, approval: approval.answer } });
     },
   });
   return {
@@ -86,14 +90,16 @@ export function useConfirmStart(organizationSlug: string, environment: Environme
 
 export function useRetireOldCopy(organizationSlug: string) {
   const queryClient = useQueryClient();
+  const owner = useSessionOwner(organizationSlug);
   return {
-    approve: (old: Parameters<typeof approvedRetire>[2]) => approvedRetire(queryClient, organizationSlug, old),
+    approve: (old: Parameters<typeof approvedRetire>[3]) => approvedRetire(queryClient, organizationSlug, owner, old),
     send: (approval: string) => retireOldCopyServerFn({ data: { organizationSlug, approval } }),
   };
 }
 
 export function useVolumeActions(organizationSlug: string, environment: EnvironmentRef, volumeId: string) {
   const queryClient = useQueryClient();
+  const owner = useSessionOwner(organizationSlug);
   const settled = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: placesKey(organizationSlug, environment) }),
     queryClient.invalidateQueries({ queryKey: snapshotsKey(organizationSlug, volumeId) }),
@@ -105,7 +111,7 @@ export function useVolumeActions(organizationSlug: string, environment: Environm
       const read = queryClient.getQueryData(placesQuery(organizationSlug, environment).queryKey);
       const home = read?.kind === "read" ? read.places[volumeId]?.machine ?? null : null;
       if (read?.kind !== "read" || read.namespace === null || home === null) throw new Error("Waiting for your servers.");
-      return approvedMirrorRemoval(queryClient, organizationSlug,
+      return approvedMirrorRemoval(queryClient, organizationSlug, owner,
         { namespace: read.namespace, volumeMachine: home, volume: dockerVolumeName(read.namespace, volumeId), mirror });
     },
     removeMirror: useMutation({
@@ -132,14 +138,15 @@ export function useVolumePlaces(organizationSlug: string, environment: Environme
 }
 
 export const restoreKey = (organizationSlug: string) => ["volume-restore", organizationSlug] as const;
-type RestoreRun = { readonly volumeId: string; readonly terms: RestoreTerms; readonly step: Signed; readonly expiresAt: number };
+type RestoreRun = { readonly volumeId: string; readonly terms: RestoreTerms; readonly step: Approval<Signed>; readonly expiresAt: number };
 
 export function useRestoreRun(organizationSlug: string, environment: EnvironmentRef) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: restoreKey(organizationSlug),
     mutationFn: async ({ volumeId, terms, step }: RestoreRun) => {
-      const { copy } = await runRestoreServerFn({ data: { organizationSlug, environment, volumeId, server: terms.machine, guid: terms.point.guid, approval: JSON.stringify(step) } });
+      const { copy } = await step.send((signed) =>
+        runRestoreServerFn({ data: { organizationSlug, environment, volumeId, server: terms.machine, guid: terms.point.guid, approval: JSON.stringify(signed) } }));
       if (copy !== "landed") throw new Error("The copy is still running on its server. Try again to finish it.");
     },
     onSettled: () => Promise.all([

@@ -206,6 +206,10 @@ impl Successor {
     }
 
     pub(crate) async fn probe(&self) -> Probe {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "PROBE_BOUND, and kill_on_drop ends a probe past it"
+        )]
         let probe = Command::new(&self.exe)
             .args(["dns", "--probe"])
             .env_remove("NOTIFY_SOCKET")
@@ -233,6 +237,8 @@ pub(crate) enum Probe {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
+
     use std::{env, fs};
 
     use super::*;

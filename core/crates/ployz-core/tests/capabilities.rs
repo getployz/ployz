@@ -52,6 +52,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "falls back: an older daemon refuses the unknown call, and a session-signed parent reads as unchecked as before",
     ),
     (
+        "ployz.authority.witness-session.v1",
+        "falls back: an older daemon refuses the unknown call, and the dashboard asks for the passkey instead",
+    ),
+    (
         "ployz.backup.bucket.v1",
         "refused legibly: nothing sends a backup bucket yet; Cloud must send it only to a Server advertising it, and an older daemon refuses the unknown call",
     ),

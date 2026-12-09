@@ -164,10 +164,11 @@ impl ConfirmationStep {
         Ok((body, bundle))
     }
 
-    pub fn passkey_step(
+    pub fn step(
         terms: &ConfirmationTerms,
+        signer: SignerKey,
     ) -> Result<ConfirmationDraft, super::canonical::CanonicalError> {
-        let (body, bundle) = Self::drafted(terms, SignerKey::Passkey(super::OwnPrompt::Passkey))?;
+        let (body, bundle) = Self::drafted(terms, signer)?;
         Ok(ConfirmationDraft {
             step: super::canonical::to_canonical(&body)?,
             bundle: super::canonical::to_canonical(&bundle)?,

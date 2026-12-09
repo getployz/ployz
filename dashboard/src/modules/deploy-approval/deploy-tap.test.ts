@@ -6,8 +6,7 @@ import { asTestDouble } from "#/lib/test-double";
 import { type AdmitDeploy, admitDeploy } from "#/modules/config-store/admit-deploy";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { keepSessionsIn } from "#/modules/passkeys/browser-session";
-import { memorySessions } from "#/modules/passkeys/browser-session.test-fixture";
-import * as passkeys from "#/modules/passkeys/passkey-statement";
+import { memorySessions, passkeyPrompts } from "#/modules/passkeys/browser-session.test-fixture";
 import { admission, type Answer, type Ask, type DeploySteps, deployWith, type PlannedPick, prepareDeploy, sendAnswer, signVersions, withAnswer } from "./deploy-tap";
 import { type DeploySource, type DeployTap, outdated, SIGNS_PICK } from "./deploy-tap.server";
 import { kept, ready, ruleOf, view } from "./rule-view.test-fixture";
@@ -154,7 +153,7 @@ describe("a picked commit", () => {
     const older = { name: "fra-1", runtime: { device_enforcement: true, capabilities: SIGNS_PICK.slice(0, -1) } };
     expect(outdated([older], SIGNS_PICK)).toBe("fra-1");
     expect(outdated([{ ...older, runtime: { ...older.runtime, capabilities: SIGNS_PICK } }], SIGNS_PICK)).toBeNull();
-    const prompt = vi.spyOn(passkeys, "signWithPasskey");
+    const { prompts: prompt } = passkeyPrompts();
     const refused = { kind: "refused" as const, message: "Upgrade fra-1 first. Its ployz can't check your passkey." };
 
     expect(await prepareDeploy(picked, read(true, refused), async () => ({ ownerId: 7 }))).toEqual(refused);
@@ -166,17 +165,19 @@ describe("a picked commit", () => {
     if (prepared.kind !== "ask") throw new Error(`expected an ask, got ${prepared.kind}`);
     expect(prepared.ask.draft?.source).toBeUndefined();
     expect(prepared.ask.draft?.selected).toMatchObject([{ commit, builder_service: "web", run_services: ["web"] }]);
-    vi.spyOn(passkeys, "signWithPasskey").mockResolvedValue({ body: prepared.ask.draft?.bundle ?? "", signatures: [] });
+    passkeyPrompts();
 
-    const sent = withAnswer(prepared.ask.command, await signVersions(prepared.ask));
+    const sent = withAnswer(prepared.ask.command, (await signVersions(prepared.ask)).answer);
 
     expect(sent.at).toEqual({ web: commit });
-    expect(sent.selected).toEqual([{ body: prepared.ask.draft?.selected?.[0]?.body, signatures: [], proposal: { body: prepared.ask.draft?.bundle, signatures: [] } }]);
+    expect(sent.selected).toEqual([{
+      body: prepared.ask.draft?.selected?.[0]?.body, signatures: [], proposal: { body: prepared.ask.draft?.bundle, signatures: [], assertions: [expect.any(Object)] },
+    }]);
     expect(JSON.parse(sent.selected?.[0]?.body ?? "{}")).toMatchObject({ commit, builder_service: "web", run_services: ["web"] });
   });
 
   it("admits a pick that signs nothing with its commit and no prompt", async () => {
-    const prompt = vi.spyOn(passkeys, "signWithPasskey");
+    const { prompts: prompt } = passkeyPrompts();
 
     expect(await prepareDeploy(picked, read(false), async () => ({ ownerId: 7 }))).toEqual({
       kind: "admit", command: { ...picked, version: "v1" }, held: null,
@@ -212,12 +213,12 @@ describe("a deploy in a session", () => {
     return prepared.ask;
   };
 
-  it("asks the passkey once to start it, then deploys again with no prompt, and a deploy carrying the rule still asks", async () => {
+  it("asks the passkey once to start it, then deploys again with no prompt, a deploy carrying the rule included", async () => {
     const restore = keepSessionsIn(memorySessions());
-    const prompt = vi.spyOn(passkeys, "signWithPasskey").mockImplementation(async (body) => ({ body, signatures: [], assertions: [] }));
+    const passkey = passkeyPrompts();
     try {
-      const first = await signVersions(await asked(versionsOnly, "s1"), owner);
-      expect(prompt.mock.calls.map(([, purpose]) => purpose)).toEqual(["session"]);
+      const { answer: first } = await signVersions(await asked(versionsOnly, "s1"), owner);
+      expect(passkey.purposes()).toEqual(["session"]);
       expect(first.versions[0]?.statement.proposal?.session).toBeDefined();
       expect(JSON.parse(first.versions[0]?.statement.body ?? "{}")).toMatchObject({ signer: "session" });
       const issued = (signed: { body: string } | undefined) => (JSON.parse(signed?.body ?? "{}") as { issued_at: number }).issued_at;
@@ -225,13 +226,10 @@ describe("a deploy in a session", () => {
       expect(issued(bundle)).toBeGreaterThanOrEqual(issued(bundle?.session));
 
       await signVersions(await asked(versionsOnly, "s2"), owner);
-      expect(prompt).toHaveBeenCalledTimes(1);
-
-      const rule = await asked(withRule, "s3");
-      expect(rule.inSession).toBeNull();
-      const answer = await signVersions(rule, owner);
-      expect(prompt.mock.calls.map(([, purpose]) => purpose)).toEqual(["session", "workflow"]);
-      expect(answer.rule?.rule.proposal?.session).toBeUndefined();
+      const { answer } = await signVersions(await asked(withRule, "s3"), owner);
+      expect(passkey.prompts).toHaveBeenCalledTimes(1);
+      expect(answer.rule?.rule.proposal?.session).toBeDefined();
+      expect(JSON.parse(answer.rule?.rule.proposal?.body ?? "{}")).toMatchObject({ signer: "session" });
     } finally {
       restore();
     }

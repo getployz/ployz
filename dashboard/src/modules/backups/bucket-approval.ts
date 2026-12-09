@@ -1,5 +1,5 @@
 import type { BucketTerms, PasskeyBucketApproval } from "./backups";
-import { passkeyAnswer, passkeyDeclined, statementChallenge } from "#/modules/passkeys/passkey-statement";
+import { approve } from "#/modules/passkeys/browser-session";
 
 export type BucketInput = {
   readonly url: string;
@@ -30,19 +30,20 @@ export async function approvedBucket(terms: BucketTerms, input: BucketInput, now
     access_key_id: input.accessKeyId.trim(),
     secret_access_key: input.secretAccessKey.trim(),
   }));
-  const body = bucketRecordBody({
-    cluster: terms.cluster,
-    generation: terms.generation,
-    endpoint,
-    bucket,
-    region: input.region.trim() || "auto",
-    credentials,
-    issued_at: now,
-    signer: "passkey",
+  const { answer } = await approve({
+    owner: null, cluster: terms.cluster, purpose: "workflow", signers: "passkey",
+    answer: (signer, sign) => sign(bucketRecordBody({
+      cluster: terms.cluster,
+      generation: terms.generation,
+      endpoint,
+      bucket,
+      region: input.region.trim() || "auto",
+      credentials,
+      issued_at: now,
+      signer,
+    })),
   });
-  try {
-    return { passkey: { body, assertion: await passkeyAnswer(await statementChallenge(body, "workflow")) } };
-  } catch (error) {
-    throw passkeyDeclined(error);
-  }
+  const assertion = answer.assertions?.[0];
+  if (assertion === undefined) throw new BucketNotApproved("Your passkey didn't answer. Try again.");
+  return { passkey: { body: answer.body, assertion } };
 }

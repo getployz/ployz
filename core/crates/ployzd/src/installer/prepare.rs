@@ -145,6 +145,10 @@ fn debian_family(paths: &InstallPaths) -> bool {
 /// Configures packages a killed run left unpacked, which would stop every apt call after it.
 /// Best effort: dpkg won't wait for a lock apt holds, and the apt calls that follow do.
 fn finish_interrupted_package_installs() {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "ployzd install --prepare runs as its own process, under the person who runs it"
+    )]
     let mut configure = Command::new("dpkg");
     configure
         .args(["--configure", "-a", "--force-confdef", "--force-confold"])
@@ -362,6 +366,10 @@ fn build_debian_zfs(
         name.starts_with("zfs-dkms_") && name.ends_with(".deb")
     })?;
     let root = dir.join("root");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "ployzd install --prepare runs as its own process, under the person who runs it"
+    )]
     let mut unpack = Command::new("dpkg-deb");
     unpack.arg("-x").arg(&archive).arg(&root);
     run_command("unpack zfs-dkms", &mut unpack)?;
@@ -414,6 +422,10 @@ fn build_amazon_zfs(
     dkms_build(paths, job, &root, kernel, PackageManager::Dnf)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ployzd install --prepare runs as its own process, under the person who runs it"
+)]
 fn unpack_rpm(rpm: &Path, root: &Path) -> Result<(), Error> {
     let stage = "unpack the zfs-dkms RPM";
     let io = |source| Error::Io { stage, source };
@@ -540,6 +552,10 @@ fn dkms_build(
         )?;
     }
     remove_dir(&source_dir)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "ployzd install --prepare runs as its own process, under the person who runs it"
+    )]
     let mut copy = Command::new("cp");
     copy.arg("-a").arg(&unpacked).arg(&source_dir);
     run_command("copy the ZFS source", &mut copy)?;

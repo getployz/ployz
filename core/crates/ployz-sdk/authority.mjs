@@ -42,20 +42,20 @@ export function sessionGrantBody(terms) {
   return session_grant_body(JSON.stringify(terms));
 }
 
-export function mirrorStopStep(terms) {
-  return JSON.parse(mirror_stop_step(JSON.stringify(terms)));
+export function mirrorStopStep(terms, signer = "passkey") {
+  return JSON.parse(mirror_stop_step(JSON.stringify(terms), JSON.stringify(signer)));
 }
 
-export function confirmationStep(terms) {
-  return JSON.parse(confirmation_step(JSON.stringify(terms)));
+export function confirmationStep(terms, signer = "passkey") {
+  return JSON.parse(confirmation_step(JSON.stringify(terms), JSON.stringify(signer)));
 }
 
-export function retireStep(terms) {
-  return JSON.parse(retire_step(JSON.stringify(terms)));
+export function retireStep(terms, signer = "passkey") {
+  return JSON.parse(retire_step(JSON.stringify(terms), JSON.stringify(signer)));
 }
 
-export function copyStep(terms) {
-  return JSON.parse(copy_step(JSON.stringify(terms)));
+export function copyStep(terms, signer = "passkey") {
+  return JSON.parse(copy_step(JSON.stringify(terms), JSON.stringify(signer)));
 }
 
 export function recoveryDeclarationBody(declaration) {

@@ -83,6 +83,10 @@ impl ZfsUsageReader {
 }
 
 async fn list(program: &Path, timeout: Duration, result: oneshot::Sender<ZfsUsage>) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the observer's own timeout, with one zfs list in flight at a time"
+    )]
     let spawned = Command::new(program)
         .args(["list", "-Hp", "-o", "name,referenced,refquota,available"])
         .stdout(Stdio::piped())

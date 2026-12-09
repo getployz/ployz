@@ -500,9 +500,9 @@ impl PinnedService {
 
 /// A person's standing approval of every push to one branch: built by one pinned builder,
 /// deployed with the settings it names, into one Environment on the Machines it names.
-/// Signed by a Device, answered by a passkey's own prompt, or a Source step of a bundle
-/// either signed; a browser key under a session grant cannot sign it, because it
-/// authorizes every future push.
+/// Signed by a Device, answered by a passkey's own prompt, signed by a browser's session,
+/// or a Source step of a bundle any of them signed. A session's rule stands after the
+/// session only once a Member saw it signed while the session was live.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct AutoDeployRule {
@@ -982,6 +982,15 @@ pub enum ChargedAuthority<'a> {
 }
 
 impl CommitAuthority {
+    #[must_use]
+    pub fn session_witness(&self) -> Option<super::SessionWitness> {
+        match self {
+            Self::Head => None,
+            Self::Approved(approval) => super::SessionWitness::of(approval),
+            Self::Selected(selected) => super::SessionWitness::of(selected),
+        }
+    }
+
     /// Charge to `budget` every check the approval this authority carries can cost, before
     /// anything of the admission is verified.
     ///

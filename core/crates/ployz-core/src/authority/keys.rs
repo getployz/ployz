@@ -13,7 +13,7 @@ use super::{
     canonical::{self, CanonicalError},
     proposal::ProposalApproval,
     refusal::AuthorityRefusal,
-    session::{self, InSession, SessionGrant},
+    session::{self, InSession, SessionGrant, SignedBodyDigest},
     trusted_key::{PasskeyAssertion, TrustedKeys},
 };
 use crate::{DeviceCode, DeviceKey, separation, value::hex_newtype};
@@ -399,6 +399,7 @@ impl<T: Statement> Signed<T> {
                     }
                     return Ok(Approver::Session(Box::new(InSession {
                         at: self.open()?.signed_at(),
+                        signed: SignedBodyDigest::of(&self.body),
                         ..held.clone()
                     })));
                 }

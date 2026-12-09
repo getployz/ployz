@@ -538,9 +538,9 @@ every service. The bar then shows the deploy queued, then each service as it dep
 (`Deploying web · 1 of 2`), then **Live**. If the deploy is refused, your changes come back staged
 and the message says why, ending `Nothing deployed.`
 
-For 15 minutes after you use your passkey, **Deploy** in that browser doesn't ask again; see
-[This browser](../account/security.md#this-browser). A deploy that also signs your automatic deploy
-rule or a picked commit always asks.
+For 15 minutes after you use your passkey, **Deploy** in that browser doesn't ask again, even when
+it also signs your automatic deploy rule or a picked commit; see
+[This browser](../account/security.md#this-browser).
 
 When what the deploy saves isn't what your
 [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push) approves, the same prompt

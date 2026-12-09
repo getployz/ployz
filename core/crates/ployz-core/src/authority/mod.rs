@@ -101,7 +101,7 @@ pub use scope::{
 };
 pub use session::{
     EndSession, Ending, GrantDigest, InSession, SessionAdmission, SessionClock, SessionGrant,
-    SessionTerms, VersionBodyDigest,
+    SessionTerms, SessionWitness, SignedBodyDigest, VersionBodyDigest, Witnessed,
 };
 pub use source::{
     ReviewedSource, SOURCE_IMAGE_PREFIX, SignedSource, SourceBuildMac, SourceBuilt, SourceError,

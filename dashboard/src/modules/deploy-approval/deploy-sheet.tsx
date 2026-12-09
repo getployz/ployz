@@ -6,10 +6,10 @@ import { StoreRefused } from "#/lib/refusal";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { invalidateViews } from "#/modules/config-store/store-view.queries";
 import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
-import { answeredInSession, dropSession, type SessionOwner, sessionOver, warmCloudClock } from "#/modules/passkeys/browser-session";
+import { type SessionOwner, warmCloudClock } from "#/modules/passkeys/browser-session";
 import { useProblemToast } from "#/modules/passkeys/passkey-problem";
 import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
-import { passkeyDeclined } from "#/modules/passkeys/passkey-statement";
+import { PasskeyDeclined, passkeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { refusalProblem } from "#/modules/passkeys/passkey-trouble";
 import { useSealing } from "#/modules/sealing/use-sealing";
 import { freshPlanAheadOrNull, readDeployPlan } from "./deploy-plan.queries";
@@ -76,6 +76,10 @@ export function useDeployTap(organizationSlug: string) {
 
   function notSent<T>(error: T) {
     if (isUnauthorized(error)) return new DeployNotSent();
+    if (error instanceof PasskeyDeclined) {
+      toastProblem(error.problem, nothingDeployed(error.problem.message));
+      return new DeployNotSent();
+    }
     if (error instanceof StoreRefused) toastProblem(refusalProblem(error), nothingDeployed(error.message));
     else toast.error("Couldn't reach Ployz Cloud. Try again.");
     return new DeployNotSent();
@@ -93,7 +97,7 @@ export function useDeployTap(organizationSlug: string) {
   }
 
   async function sign(ask: Ask, signer: SessionOwner | null) {
-    if (ask.inSession !== null) warmCloudClock();
+    if (ask.asked !== null) warmCloudClock();
     setSigning(true);
     try {
       return await signVersions(ask, signer, "skipped");
@@ -107,23 +111,20 @@ export function useDeployTap(organizationSlug: string) {
   }
 
   async function send(ask: Ask, handles: readonly string[], signer: SessionOwner | null): Promise<void> {
-    const answer = await sign(ask, signer);
-    const answered: Answered = { plan: ask.plan, place: environmentKey(ask.command.environment), answer, held: ask.held };
-    const write = writer.commit(withAnswer(ask.command, answer), handles);
-    showRefusalInline(write);
+    const approval = await sign(ask, signer);
+    let sent = approval.answer;
     try {
-      await write;
+      await approval.send((answer) => {
+        sent = answer;
+        const write = writer.commit(withAnswer(ask.command, answer), handles);
+        showRefusalInline(write);
+        return write;
+      });
     } catch (error) {
       // The caller asks its own question (a Volume-loss confirm), and its accepted retry reuses this answer.
       if (error instanceof StoreRefused && handles.includes(error.code)) {
-        pending.current = answered;
+        pending.current = { plan: ask.plan, place: environmentKey(ask.command.environment), answer: sent, held: ask.held };
         throw error;
-      }
-      const cluster = ask.inSession?.cluster;
-      if (error instanceof StoreRefused && signer !== null && cluster !== undefined && sessionOver(error.message)
-        && answeredInSession(answer.versions[0]?.statement)) {
-        await dropSession({ ...signer, cluster });
-        return await send(ask, handles, null);
       }
       throw notSent(error);
     }
@@ -158,7 +159,7 @@ export function useDeployTap(organizationSlug: string) {
       if (prepared.kind === "refused") throw steps.refused(prepared);
       if (prepared.kind === "ask") {
         const { ask } = prepared;
-        pending.current = { plan: ask.plan, place: environmentKey(ask.command.environment), answer: await sign(ask, owner), held: ask.held };
+        pending.current = { plan: ask.plan, place: environmentKey(ask.command.environment), answer: (await sign(ask, owner)).answer, held: ask.held };
       }
       return true;
     } catch {

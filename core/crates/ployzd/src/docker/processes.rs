@@ -234,6 +234,8 @@ impl Cgroup {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
+
     use super::*;
 
     #[test]

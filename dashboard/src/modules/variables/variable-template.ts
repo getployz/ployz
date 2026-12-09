@@ -138,10 +138,22 @@ export function renameReferences(text: string, owner: string, service: string, k
 const SERVICE_VARIABLE = /^([^.]+)\.env\.([^.]+)$/u;
 const isText = Schema.is(Schema.String);
 
-export function variableReferrers(view: EnvironmentView, service: string, key: string): string[] {
-  return view.settings.flatMap(({ path, value }) => {
+export function variableReferrers(view: EnvironmentView): (service: string, key: string) => readonly string[] {
+  const referrers = new Map<string, string[]>();
+  for (const { path, value } of view.settings) {
     const [, owner, own] = SERVICE_VARIABLE.exec(path) ?? [];
-    if (owner === undefined || own === undefined || !isText(value)) return [];
-    return renameReferences(value, owner, service, key, key) === null ? [] : [`${owner}.${own}`];
-  });
+    if (owner === undefined || own === undefined || !isText(value)) continue;
+    const referenced = new Set<string>();
+    for (const token of templateTokens(value)) {
+      if (token.kind === "ref") referenced.add(referenceId(token.service ?? owner, token.key));
+    }
+    for (const id of referenced) {
+      const list = referrers.get(id);
+      if (list === undefined) referrers.set(id, [`${owner}.${own}`]);
+      else list.push(`${owner}.${own}`);
+    }
+  }
+  return (service, key) => referrers.get(referenceId(service, key)) ?? [];
 }
+
+const referenceId = (service: string, key: string) => `${service}\0${variableNameFold(key)}`;

@@ -11,7 +11,7 @@ import { organizationPairing } from "#/modules/runtime/tables";
 import { sendInngestEvent } from "#/modules/inngest/client";
 import { type ServerUpgradeRequestedEventData, createCliServerUpgradeRequestedEvent, serverUpgradeRequested } from "#/modules/server-upgrade/server-upgrade.events";
 import { enqueueEvent } from "#/modules/inngest/outbox.server";
-import { isBuilding, serverStatus, sortServers } from "#/modules/machines/server-status";
+import { isBuilding, isReachable, sortServers } from "#/modules/machines/server-status";
 import { requireAccess } from "#/modules/organization/access.server";
 import { OrganizationRuntime, RUNTIME_ROWS_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
 import { machineUpgradeAttemptId, rpcErrorCode, rpcErrorMessage } from "#/modules/runtime/ployz.server";
@@ -205,7 +205,7 @@ const observeOnlineServers = Effect.fn("ServerUpgrade.observeOnline")(function* 
   const session = yield* openSession(organizationId);
   const { machines } = yield* session.listMachines().pipe(Effect.timeout(RUNTIME_ROWS_TIMEOUT_MS));
   return machines.flatMap(({ machine, membership }) =>
-    serverStatus({ membership, building: isBuilding(machine.runtime), unanswered: false }) === "online"
+    isReachable({ membership, unanswered: false }) && !isBuilding(machine.runtime)
       ? [{ id: machine.id, name: machine.name, version: machine.runtime.daemon_version }]
       : []);
 }, Effect.scoped);
@@ -216,14 +216,9 @@ export const observeUpgradeableServer = Effect.fn("ServerUpgrade.observe")(funct
   const { machines } = yield* session.listMachines().pipe(Effect.timeout(RUNTIME_ROWS_TIMEOUT_MS));
   const found = machines.find(({ machine }) => machine.id === machineId);
   if (found === undefined) return { kind: "skipped", reason: "offline" } as const;
-  switch (serverStatus({ membership: found.membership, building: isBuilding(found.machine.runtime), unanswered: false })) {
-    case "online":
-      return { kind: "upgradeable", name: found.machine.name, version: found.machine.runtime.daemon_version } as const;
-    case "building":
-      return { kind: "skipped", reason: "busy" } as const;
-    default:
-      return { kind: "skipped", reason: "offline" } as const;
-  }
+  if (!isReachable({ membership: found.membership, unanswered: false })) return { kind: "skipped", reason: "offline" } as const;
+  if (isBuilding(found.machine.runtime)) return { kind: "skipped", reason: "busy" } as const;
+  return { kind: "upgradeable", name: found.machine.name, version: found.machine.runtime.daemon_version } as const;
 }, Effect.scoped);
 
 /**

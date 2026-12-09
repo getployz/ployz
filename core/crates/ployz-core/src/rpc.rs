@@ -546,6 +546,7 @@ define_responses! {
     Forgotten(Forgotten) => "forgotten";
     SessionEnded(SessionEnded) => "session_ended";
     VersionsAdmitted(VersionsAdmitted) => "versions_admitted";
+    SessionWitnessed(SessionWitnessed) => "session_witnessed";
     MetricsLiveReply(MetricsLiveReply) => "metrics_live";
     HandoffsRestored(HandoffsRestored) => "handoffs_restored";
     Error(RpcError) => "error";

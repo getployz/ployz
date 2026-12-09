@@ -12,7 +12,7 @@ use std::{
 
 use crate::{
     dataset_layout::{DatasetLayout, MOUNT_ROOT, Place, SlotAt},
-    host_command::{self, Exit, Ran},
+    host_command::{self, Deadline, Exit, Ran},
     machine_pool::MachinePool,
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};
@@ -21,7 +21,7 @@ use super::{
     PluginError, Result, VolumeName,
     marks::Mark,
     origin::Origin,
-    pool::PoolStorage,
+    pool::{PoolStorage, UnlabeledBacking},
     transfer::{RECEIVE_STALL, STOP_DEADLINE},
 };
 
@@ -126,6 +126,11 @@ impl MutationLock {
     }
 }
 
+pub(super) enum FirstPool {
+    Exists(MachinePool),
+    Absent(crate::mutation::MutationGuard),
+}
+
 pub(super) enum CapacityAdmission {
     Required,
     Ensured,
@@ -175,15 +180,32 @@ impl VolumeStorage {
         }
     }
 
-    pub(super) async fn admit_mutation(
-        &self,
-    ) -> Result<(HeldMutation, crate::mutation::MutationGuard)> {
+    pub(super) async fn admit_mutation(&self) -> Result<HeldMutation> {
         let local = self.mutation.lock().await;
-        let installation = self
-            .installation
+        if let Some(call) = host_command::fencing_call(&self.zfs) {
+            return Err(PluginError::NotResponding(call));
+        }
+        Ok(local)
+    }
+
+    pub(super) async fn pool_or_gate(&self, unlabeled: UnlabeledBacking) -> Result<FirstPool> {
+        if let Some(pool) = self.pool.one_usable().await? {
+            return Ok(FirstPool::Exists(pool));
+        }
+        let gate = self.creation_gate()?;
+        if let Some(pool) = self.pool.one_usable().await? {
+            return Ok(FirstPool::Exists(pool));
+        }
+        Ok(match self.pool.recover(unlabeled).await? {
+            Some(pool) => FirstPool::Exists(pool),
+            None => FirstPool::Absent(gate),
+        })
+    }
+
+    pub(super) fn creation_gate(&self) -> Result<crate::mutation::MutationGuard> {
+        self.installation
             .try_mutation()
-            .map_err(|error| PluginError::from(ployz_core::error_chain::inline(&error)))?;
-        Ok((local, installation))
+            .map_err(|error| PluginError::from(ployz_core::error_chain::inline(&error)))
     }
 
     pub(super) async fn create_volume(
@@ -810,13 +832,21 @@ fn dataset_listing(pool: &MachinePool) -> [&str; 6] {
 }
 
 pub(super) async fn checked_command(program: &Path, args: &[&str]) -> Result<String> {
-    checked_output(program, args, host_command::run(program, args).await)
+    checked_output(
+        program,
+        args,
+        host_command::run(program, args, Deadline::of(args)).await,
+    )
 }
 
 /// [`checked_command`] under [`Exit::Listing`], for output an absence or a choice is judged
 /// from.
 pub(super) async fn checked_listing(program: &Path, args: &[&str]) -> Result<String> {
-    listed_output(program, args, host_command::run(program, args).await)
+    listed_output(
+        program,
+        args,
+        host_command::run(program, args, Deadline::of(args)).await,
+    )
 }
 
 /// [`checked_output`] under [`Exit::Listing`]: ZFS exits 0 when it stopped early and says
@@ -840,18 +870,24 @@ pub(super) fn listed_output(
     checked_output(program, args, output)
 }
 
+pub(super) fn launch_failure(program: &Path, error: &io::Error) -> PluginError {
+    match host_command::not_responding(error) {
+        Some(call) => PluginError::NotResponding(call.clone()),
+        None => format!(
+            "could not run {}: {error}",
+            program.display(),
+            error = ployz_core::error_chain::inline(error),
+        )
+        .into(),
+    }
+}
+
 pub(super) fn checked_output(
     program: &Path,
     args: &[&str],
     output: io::Result<Output>,
 ) -> Result<String> {
-    let output = output.map_err(|error| {
-        format!(
-            "could not run {}: {error}",
-            program.display(),
-            error = ployz_core::error_chain::inline(&error),
-        )
-    })?;
+    let output = output.map_err(|error| launch_failure(program, &error))?;
     if !output.status.success() {
         return Err(format!(
             "{} {} failed: {}",

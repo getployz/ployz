@@ -175,7 +175,8 @@ settings change still asks on its own card.
 ## Approving
 
 A proposal that deploys, removes a server or rolls back a volume asks for your passkey once,
-over every step the card shows, in order. The passkey must be one you added under **Security**
+over every step the card shows, in order. In the 15 minutes after you use your passkey, it doesn't
+ask again; see [This browser](security.md#this-browser). The passkey must be one you added under **Security**
 that at least one of your servers trusts; before you have a server, any passkey you added works.
 Your servers check what your passkey approved for those steps themselves.
 

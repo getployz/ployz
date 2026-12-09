@@ -396,6 +396,7 @@ impl Approved {
                     cluster,
                     now,
                     ended: Vec::new(),
+                    witnessed: Vec::new(),
                 });
                 &then
             }

@@ -7,14 +7,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::host_command;
+use crate::host_command::{self, Deadline};
 use crate::machine_pool::{self, DeviceMarker, DevicePoolFiles, MachinePool};
 use ployz_core::MachineLayout;
 
 use super::{
     CapacityAdmission, PluginError, Result, VolumeName, VolumeStorage, checked_command,
     checked_output,
-    storage::{Commitment, CreateOptions, checked_listing, listed_output, parse_create},
+    storage::{Commitment, CreateOptions, FirstPool, checked_listing, listed_output, parse_create},
 };
 
 /// Filename of the root-backed Machine Pool vdev.
@@ -26,6 +26,8 @@ const POOL_NAME: &str = machine_pool::ROOT_BACKED_POOL_NAME;
 /// Pool's size when the host root fills up.
 const PERIODIC_TRIM: &str = "org.debian:periodic-trim";
 const PERIODIC_TRIM_DISABLED: &str = "org.debian:periodic-trim=disable";
+const LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+const POOL_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Whether recovery may reclaim a verified unlabeled backing file.
 pub(super) enum UnlabeledBacking {
@@ -44,23 +46,6 @@ pub(super) struct PoolStorage {
     volume_root: PathBuf,
     host_root: PathBuf,
     sys_dev_block: PathBuf,
-}
-
-/// A Pool created by the current request and therefore safe to clean up.
-pub(super) struct CreatedPool<'storage> {
-    pool: MachinePool,
-    storage: &'storage PoolStorage,
-}
-
-impl CreatedPool<'_> {
-    pub(super) fn machine_pool(&self) -> &MachinePool {
-        &self.pool
-    }
-
-    /// Destroys this newly created Pool and returns the original failure, with cleanup evidence.
-    pub(super) async fn cleanup(self, failure: PluginError) -> PluginError {
-        self.storage.cleanup(failure).await
-    }
 }
 
 impl VolumeStorage {
@@ -145,29 +130,20 @@ impl VolumeStorage {
             size: requested,
             origin,
         } = parse_create(options)?;
-        let _guard = self.admit_mutation().await?;
+        let _held = self.admit_mutation().await?;
         let _pool_guard = self.pool.lock_mutation().await?;
-        let existing = self.pool.admit(UnlabeledBacking::Remove).await?;
-        if let Some(pool) = existing {
-            return self
-                .create_volume(&pool, name, requested, CapacityAdmission::Required, origin)
-                .await;
-        }
+        let gate = match self.pool_or_gate(UnlabeledBacking::Remove).await? {
+            FirstPool::Exists(pool) => {
+                return self
+                    .create_volume(&pool, name, requested, CapacityAdmission::Required, origin)
+                    .await;
+            }
+            FirstPool::Absent(gate) => gate,
+        };
 
-        let pool = self.pool.create(requested).await?;
-        match self
-            .create_volume(
-                pool.machine_pool(),
-                name,
-                requested,
-                CapacityAdmission::Ensured,
-                origin,
-            )
+        let pool = self.pool.create(gate, requested).await?;
+        self.create_volume(&pool, name, requested, CapacityAdmission::Ensured, origin)
             .await
-        {
-            Ok(()) => Ok(()),
-            Err(error) => Err(pool.cleanup(error).await),
-        }
     }
 }
 
@@ -243,22 +219,31 @@ impl PoolStorage {
                     error = ployz_core::error_chain::inline(&error),
                 )
             })?;
-        tokio::task::spawn_blocking(move || fs2::FileExt::lock_exclusive(&lock).map(|()| lock))
-            .await
-            .map_err(|error| {
-                format!(
-                    "could not wait for Machine Pool mutation lock: {error}",
-                    error = ployz_core::error_chain::inline(&error),
-                )
-            })?
-            .map_err(|error| {
-                format!(
-                    "could not lock Machine Pool mutations through {}: {error}",
+        let waited = POOL_LOCK_WAIT;
+        let until = tokio::time::Instant::now() + waited;
+        loop {
+            match fs2::FileExt::try_lock_exclusive(&lock) {
+                Ok(()) => return Ok(lock),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(error) => {
+                    return Err(format!(
+                        "could not lock Machine Pool mutations through {}: {error}",
+                        lock_path.display(),
+                        error = ployz_core::error_chain::inline(&error),
+                    )
+                    .into());
+                }
+            }
+            if tokio::time::Instant::now() >= until {
+                return Err(format!(
+                    "the Machine Pool mutation lock {} stayed held for {}s",
                     lock_path.display(),
-                    error = ployz_core::error_chain::inline(&error),
+                    waited.as_secs()
                 )
-                .into()
-            })
+                .into());
+            }
+            tokio::time::sleep(LOCK_POLL).await;
+        }
     }
 
     /// The Pool Volumes are written to, chosen by [`machine_pool::choose`] as every path
@@ -345,7 +330,7 @@ impl PoolStorage {
             mount_root: path_exists(&self.volume_root, "Volume mount root")?,
         };
         let args = machine_pool::ZPOOL_IDS;
-        let imported = match host_command::run(&self.zpool, &args).await {
+        let imported = match host_command::run(&self.zpool, &args, Deadline::Within60s).await {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             output => Some(self.imported(output)?),
         };
@@ -395,7 +380,7 @@ impl PoolStorage {
             // A Pool imported or exported between the first listing and the scans is in
             // neither, so the scans are bracketed by a second listing to compare.
             if scans {
-                let output = host_command::run(&self.zpool, &args).await;
+                let output = host_command::run(&self.zpool, &args, Deadline::Within60s).await;
                 inventory.relisted = Some(self.imported(output)?);
             }
         }
@@ -415,15 +400,9 @@ impl PoolStorage {
 
     /// The Pools one `zpool import` label scan with `args` could import.
     async fn scan(&self, args: &[&str]) -> Result<Vec<String>> {
-        let output = host_command::run_c(&self.zpool, args)
+        let output = host_command::run_c(&self.zpool, args, Deadline::Within300s)
             .await
-            .map_err(|error| {
-                format!(
-                    "could not run {}: {error}",
-                    self.zpool.display(),
-                    error = ployz_core::error_chain::inline(&error),
-                )
-            })?;
+            .map_err(|error| super::storage::launch_failure(&self.zpool, &error))?;
         machine_pool::scan(
             output.status,
             &String::from_utf8_lossy(&output.stdout),
@@ -446,7 +425,9 @@ impl PoolStorage {
         }
         if !has_backing {
             let device_pool = machine_pool::DEVICE_BACKED_POOL_NAME;
-            let output = match host_command::run(&self.zpool, &["import"]).await {
+            let output = match host_command::run(&self.zpool, &["import"], Deadline::Within300s)
+                .await
+            {
                 Err(error)
                     if error.kind() == io::ErrorKind::NotFound && !self.has_device_pool()? =>
                 {
@@ -551,7 +532,11 @@ impl PoolStorage {
     /// # Errors
     ///
     /// Returns an error when reserve, allocation, Pool creation, or verification fails.
-    pub(super) async fn create(&self, requested: u64) -> Result<CreatedPool<'_>> {
+    pub(super) async fn create(
+        &self,
+        _gate: crate::mutation::MutationGuard,
+        requested: u64,
+    ) -> Result<MachinePool> {
         if self.has_device_pool()? {
             return Err(
                 "device Machine Pool is unavailable; refusing to create a root-backed Pool".into(),
@@ -613,10 +598,7 @@ impl PoolStorage {
                 if let Err(error) = self.ensure_capacity(&pool, requested, 0).await {
                     return Err(self.cleanup(error).await);
                 }
-                Ok(CreatedPool {
-                    pool,
-                    storage: self,
-                })
+                Ok(pool)
             }
             Ok(Some(pool)) => Err(self
                 .cleanup(
@@ -750,6 +732,9 @@ impl PoolStorage {
     }
 
     async fn cleanup(&self, failure: PluginError) -> PluginError {
+        if matches!(failure, PluginError::NotResponding(_)) {
+            return failure;
+        }
         let pools = match checked_command(&self.zpool, &["list", "-H", "-o", "name"]).await {
             Ok(pools) => pools,
             Err(error) => {
@@ -1037,6 +1022,12 @@ fn path_exists(path: &Path, what: &str) -> Result<bool> {
 mod tests {
     use super::*;
 
+    fn gate(root: &Path) -> crate::mutation::MutationGuard {
+        crate::mutation::MutationGate::new(root.join("run"), root.join("data"))
+            .try_mutation()
+            .unwrap()
+    }
+
     #[test]
     fn default_backing_file_survives_machine_state_reset() {
         let storage = PoolStorage::new("zpool");
@@ -1102,7 +1093,7 @@ esac
                 .contains("device Machine Pool is unavailable"),
             "{failure}"
         );
-        let failure = storage.create(1024).await.err().unwrap();
+        let failure = storage.create(gate(root.path()), 1024).await.err().unwrap();
         assert!(
             failure
                 .to_string()
@@ -1446,7 +1437,7 @@ esac
         .unwrap();
         assert!(storage.has_held_a_pool().unwrap());
         assert!(storage.recover(UnlabeledBacking::Remove).await.is_err());
-        let failure = storage.create(1024).await.err().unwrap();
+        let failure = storage.create(gate(root.path()), 1024).await.err().unwrap();
         assert!(failure.to_string().contains("device"), "{failure}");
         assert!(!storage.backing().exists());
     }

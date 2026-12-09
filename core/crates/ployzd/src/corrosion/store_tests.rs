@@ -171,6 +171,7 @@ fn a_machine_publishes_only_while_its_record_participates() {
                 building: true,
                 storage: None,
                 docker_disk: None,
+                health: None,
                 sealing: None,
             }
         ),
@@ -269,6 +270,7 @@ async fn publisher_republishes_when_a_build_starts() {
         owner,
         crate::corrosion::LiveRuntime::new(
             observed,
+            tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
         ),

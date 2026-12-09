@@ -29,7 +29,7 @@ function viewport({ wide }: { wide: boolean }) {
 function showRow(membership: RuntimeMachineRecord["membership"]) {
   const machine: RuntimeMachineRecord = {
     id: "1".repeat(32), name: "syd-1", subnet: null, joinedAt: null, publicIp: null, acceptsIngress: true, endpoints: [], acceptsBuilds: true, acceptsServices: true, storage: "pool",
-    buildConcurrency: null, region: null, labels: {}, effectiveBuildConcurrency: 1, building: false, daemonVersion: "0.3.0", capabilities: [], sealing: null, membership, heard: "answered", unanswered: false,
+    buildConcurrency: null, region: null, labels: {}, effectiveBuildConcurrency: 1, building: false, daemonVersion: "0.3.0", capabilities: [], sealing: null, degraded: null, membership, heard: "answered", unanswered: false,
     observedContainerCount: 0, observedAt: "2026-10-12T00:00:00Z",
   };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

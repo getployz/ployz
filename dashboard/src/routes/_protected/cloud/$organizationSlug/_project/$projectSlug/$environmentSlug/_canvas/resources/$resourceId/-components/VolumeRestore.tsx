@@ -7,8 +7,8 @@ import { Spinner } from "#/components/ui/spinner";
 import type { RoleGate } from "#/modules/organization/members.queries";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
-import type { Signed } from "@ployz/sdk";
-import { type Kept, sendApproved, volumeProblem } from "#/modules/volumes/approval";
+import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
+import { volumeProblem } from "#/modules/volumes/approval";
 import { restoreSource } from "#/modules/volumes/places";
 import { BackupRestorePending } from "#/modules/backups/backup-restore-pending";
 import { approvedRestore } from "#/modules/volumes/restore";
@@ -22,6 +22,7 @@ export function VolumeRestore({ organizationSlug, environment, volume, volumes, 
   gate: RoleGate;
 }) {
   const queryClient = useQueryClient();
+  const owner = useSessionOwner(organizationSlug);
   const progress = useRestoreProgress(organizationSlug, volume.id);
   const run = useRestoreRun(organizationSlug, environment);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -67,11 +68,11 @@ export function VolumeRestore({ organizationSlug, environment, volume, volumes, 
         namespace, machine, source: names.source, into: names.into, birth: names.birth,
         point: { guid: point.guid, takenAtSeconds: point.created_unix_seconds }, sourceBirth: restore.source_birth ?? null,
       };
-      const kept: Kept<Signed> = { held: failed === null ? null : { approval: failed.run.step, expiresAt: failed.run.expiresAt, what: JSON.stringify(failed.run.terms) } };
-      sendApproved(kept, JSON.stringify(terms), {
-        approve: () => approvedRestore(queryClient, organizationSlug, terms),
-        send: async (step, expiresAt) => run.mutate({ volumeId: volume.id, terms, step, expiresAt }),
-      }).catch((refused: Error) => setProblem(volumeProblem(refused, "Your servers didn't answer.")));
+      const kept = failed !== null && JSON.stringify(failed.run.terms) === JSON.stringify(terms) && Date.now() < failed.run.expiresAt
+        ? { approval: failed.run.step, expiresAt: failed.run.expiresAt } : null;
+      (kept === null ? approvedRestore(queryClient, organizationSlug, owner, terms) : Promise.resolve(kept))
+        .then(({ approval, expiresAt }) => run.mutate({ volumeId: volume.id, terms, step: approval, expiresAt }))
+        .catch((refused: Error) => setProblem(volumeProblem(refused, "Your servers didn't answer.")));
     }}>{failed === null ? "Restore" : "Try again"}</Button></AlertAction> : null}
   </Alert>;
 }
