@@ -464,6 +464,7 @@ pub(crate) fn stage_backup_restore(
                 at: restore.at.as_millis() / 1000,
                 moved: None,
                 birth: Some(restore_birth.clone()),
+                took_over_mounts: false,
                 backup: Some(restore.manifest),
             }),
         },
