@@ -15,19 +15,20 @@ function Settings() {
         <SheetTitle>Settings</SheetTitle>
         <input aria-label="Name" />
         <textarea aria-label="Notes" />
+        <input type="search" aria-label="Search" />
       </SheetContent>
     </Sheet>
   );
 }
 
-it.each(["Name", "Notes"])("leaves the %s field on the first Escape, keeping its value, and closes on the next", async (label) => {
+it.each(["Name", "Notes", "Search"])("leaves the %s field on the first Escape, keeping its value, and closes on the next", async (label) => {
   render(<Settings />);
   const sheet = await screen.findByRole("dialog", { name: "Settings" });
   const field = screen.getByLabelText<HTMLInputElement | HTMLTextAreaElement>(label);
   field.focus();
   fireEvent.change(field, { target: { value: "staged" } });
 
-  fireEvent.keyDown(field, { key: "Escape" });
+  expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(false);
   expect(screen.getByRole("dialog", { name: "Settings" })).toBe(sheet);
   expect(document.activeElement).toBe(sheet);
   expect(field.value).toBe("staged");

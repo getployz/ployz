@@ -83,7 +83,7 @@ export function CanvasInspectorOverlay({
           onKeyDown={(event) => {
             if (event.key !== "Escape" || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
             if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
-            if (leaveFieldOnEscape(event.target, event.currentTarget)) return;
+            if (leaveFieldOnEscape(event, event.currentTarget)) return;
             event.preventDefault();
             event.stopPropagation();
             closeInspector();

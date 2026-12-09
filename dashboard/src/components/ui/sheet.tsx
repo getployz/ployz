@@ -18,7 +18,7 @@ function Sheet({ onOpenChange, ...props }: SheetPrimitive.Root.Props) {
         if (
           details.reason === "escape-key" &&
           target instanceof Element &&
-          leaveFieldOnEscape(target, target.closest("[data-slot=sheet-content]"))
+          leaveFieldOnEscape(details.event, target.closest("[data-slot=sheet-content]"))
         ) {
           details.cancel()
           return
