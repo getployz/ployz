@@ -39,15 +39,26 @@ pub(crate) struct Enrollment<'a, Install> {
     pub(crate) plan: &'a EnrollPlan,
     pub(crate) token: &'a CloudEnrollToken,
     pub(crate) cloud_url: &'a str,
-    /// The Organization this computer minted `token` in, when it did. A Cluster this
-    /// founds over a connection the person chose is pinned for it.
-    pub(crate) organization: Option<&'a str>,
-    /// The Servers page where a person approves this Server, when Cloud named it.
-    pub(crate) servers_page: Option<&'a str>,
+    pub(crate) from: TokenFrom<'a>,
     pub(crate) passkeys: &'a [ployz_core::authority::Passkey],
     pub(crate) install: &'a Install,
     pub(crate) progress: &'a dyn Fn(&ui::Follow, EnrollStage),
     pub(crate) first_key: Option<LineFirstKey<'a>>,
+}
+
+/// Where `token` came from.
+#[derive(Clone, Copy)]
+pub(crate) enum TokenFrom<'a> {
+    /// In this Organization, by this computer: a Cluster this founds over a connection the
+    /// person chose is pinned for it.
+    Here {
+        organization: &'a str,
+    },
+    /// From an install code, with the Servers page where a person approves this Server.
+    ByCode {
+        servers_page: Option<&'a str>,
+    },
+    Elsewhere,
 }
 
 #[derive(Clone, Copy)]
@@ -287,7 +298,10 @@ where
                     return Err(unpinnable_join(&name));
                 } else if plan.waits_for_approval() {
                     super::output::ask_approval(
-                        self.servers_page,
+                        match self.from {
+                            TokenFrom::ByCode { servers_page } => servers_page,
+                            TokenFrom::Here { .. } | TokenFrom::Elsewhere => None,
+                        },
                         &ployz_core::authority::join::code(
                             machine_token.id,
                             machine_token.public_key,
@@ -761,7 +775,7 @@ where
         {
             return Err(Error::unavailable(RECOVERY_CODE_NOT_SAVED));
         }
-        if let Some(organization) = self.organization {
+        if let TokenFrom::Here { organization } = self.from {
             let pins = crate::sealing_pin::Pins::beside(&plan.reach().config());
             if let Err(error) =
                 crate::sealing_pin::pin_founded(&mut ready, &pins, organization).await

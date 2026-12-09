@@ -40,15 +40,37 @@ struct Kept {
     code: String,
     token: String,
     key: String,
-    #[serde(default)]
-    organization: Option<String>,
+    #[serde(default, deserialize_with = "OrganizationSlug::or_none")]
+    organization: Option<OrganizationSlug>,
 }
 
 pub(crate) struct KeptCode {
     pub(crate) token: CloudEnrollToken,
     pub(crate) key: LineKey,
-    /// The slug of the Organization that made the code, where this Server waits for approval.
-    pub(crate) organization: Option<String>,
+    pub(crate) organization: Option<OrganizationSlug>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct OrganizationSlug(String);
+
+impl OrganizationSlug {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    fn or_none<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Self>, D::Error> {
+        let slug = Option::<String>::deserialize(deserializer)?;
+        Ok(slug
+            .filter(|slug| {
+                !slug.is_empty()
+                    && slug.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
+                    })
+            })
+            .map(Self))
+    }
 }
 
 fn digest(code: &InstallCode) -> String {
@@ -80,8 +102,8 @@ pub(crate) async fn token(
     #[derive(Deserialize)]
     struct Traded {
         token: String,
-        #[serde(default)]
-        organization: Option<String>,
+        #[serde(default, deserialize_with = "OrganizationSlug::or_none")]
+        organization: Option<OrganizationSlug>,
     }
     let traded: Traded = post(&cloud.install_code_url(), &json!({ "code": code.reveal() })).await?;
     let kept = serde_json::to_vec(&Kept {
@@ -188,6 +210,9 @@ mod tests {
         token(&origin, &code, key.clone(), &data_dir).await.unwrap();
         let kept = kept(&code, &data_dir).unwrap().unwrap();
         assert_eq!(kept.key, key);
-        assert_eq!(kept.organization.as_deref(), Some("acme"));
+        assert_eq!(
+            kept.organization.as_ref().map(OrganizationSlug::as_str),
+            Some("acme")
+        );
     }
 }

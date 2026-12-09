@@ -25,6 +25,7 @@ use crate::cloud::enroll::EnrollStage;
 use crate::cloud::login::{CredentialStore, LoginError, Organization};
 use crate::cloud::origin::{CloudOrigin, DEFAULT_CLOUD};
 use crate::enrollment::EnrollPlan;
+use crate::enrollment::cloud::TokenFrom;
 use crate::enrollment::plan::Shaping;
 use crate::env;
 use crate::provisioning::Installation;
@@ -132,7 +133,15 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui
         return with_code(root, out, code, cloud);
     }
     if let Some(token) = enroll_token(matches)? {
-        return enroll(root, out, token, cloud, None, None, &[], line_key(root)?);
+        return enroll(
+            root,
+            out,
+            token,
+            cloud,
+            TokenFrom::Elsewhere,
+            &[],
+            line_key(root)?,
+        );
     }
     let store = CredentialStore::beside(&config_path(matches)?);
     let runtime = runtime()?;
@@ -147,8 +156,7 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui
                 out,
                 prompted_token(root)?,
                 cloud,
-                None,
-                None,
+                TokenFrom::Elsewhere,
                 &[],
                 line_key(root)?,
             );
@@ -214,8 +222,9 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui
         out,
         CloudEnrollToken::parse(minted.token)?,
         acting.credential.cloud(),
-        Some(&acting.organization.id),
-        None,
+        TokenFrom::Here {
+            organization: &acting.organization.id,
+        },
         &passkeys,
         line_key(root)?,
     )
@@ -244,15 +253,16 @@ fn with_code(
     })?;
     let servers_page = kept
         .organization
-        .as_deref()
-        .and_then(|organization| origin.servers_url(organization));
+        .as_ref()
+        .map(|organization| origin.servers_url(organization));
     enroll(
         root,
         out,
         kept.token,
         cloud,
-        None,
-        servers_page.as_deref(),
+        TokenFrom::ByCode {
+            servers_page: servers_page.as_deref(),
+        },
         &[],
         Some(kept.key),
     )
@@ -265,19 +275,13 @@ fn line_key(root: &ArgMatches) -> Result<Option<ployz_core::first_key::LineKey>,
         .transpose()
 }
 
-/// Enroll with `token`, minted in `organization` when this computer minted it: over SSH
-/// to `DESTINATION`, or on the host this runs on.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one enrollment's inputs, passed once"
-)]
+/// Enroll with `token`: over SSH to `DESTINATION`, or on the host this runs on.
 fn enroll(
     root: &ArgMatches,
     out: crate::ui::Follow,
     token: CloudEnrollToken,
     cloud_url: &str,
-    organization: Option<&str>,
-    servers_page: Option<&str>,
+    from: TokenFrom<'_>,
     passkeys: &[ployz_core::authority::Passkey],
     first_key: Option<ployz_core::first_key::LineKey>,
 ) -> Result<crate::ui::Done, Error> {
@@ -289,8 +293,7 @@ fn enroll(
             &plan,
             &token,
             cloud_url,
-            organization,
-            servers_page,
+            from,
             passkeys,
             None,
             &|_| async { Ok(()) },
@@ -302,8 +305,7 @@ fn enroll(
         &plan,
         &token,
         cloud_url,
-        organization,
-        servers_page,
+        from,
         passkeys,
         first_key
             .as_ref()
@@ -355,8 +357,7 @@ where
         &EnrollPlan::from_matches(root),
         &token,
         cloud_url,
-        None,
-        None,
+        TokenFrom::Elsewhere,
         &[],
         None,
         install,
@@ -374,8 +375,7 @@ fn enroll_as_add<Install, InstallFuture>(
     plan: &EnrollPlan,
     token: &CloudEnrollToken,
     cloud_url: &str,
-    organization: Option<&str>,
-    servers_page: Option<&str>,
+    from: TokenFrom<'_>,
     passkeys: &[ployz_core::authority::Passkey],
     first_key: Option<crate::enrollment::cloud::LineFirstKey<'_>>,
     install: &Install,
@@ -389,8 +389,7 @@ where
         plan,
         token,
         cloud_url,
-        organization,
-        servers_page,
+        from,
         passkeys,
         install,
         first_key,

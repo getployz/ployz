@@ -111,7 +111,6 @@ pub(crate) fn ingress_incomplete(committed: &str, error: Error, then: Hint) -> E
     error.context(headline).hint(then)
 }
 
-/// The one step left for a person: approve this Server in Ployz Cloud, set apart and last.
 pub(crate) fn ask_approval(page: Option<&str>, code: &str) {
     use crate::ui::{self, Tone};
     if ui::json() {
@@ -133,7 +132,6 @@ pub(crate) fn ask_approval(page: Option<&str>, code: &str) {
     ui::note(&rule);
 }
 
-/// The wait for that approval: a spinner at a terminal, one line that finishes elsewhere.
 pub(crate) struct ApprovalWait {
     spinner: Option<indicatif::ProgressBar>,
     open_line: bool,
