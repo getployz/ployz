@@ -88,14 +88,14 @@ fn login_args() -> [clap::Arg; 4] {
     ]
 }
 
-enum LoginEdit {
+pub(super) enum LoginEdit {
     Keep,
     Remove,
     Set(ServiceRouteLogin),
 }
 
 impl LoginEdit {
-    fn field(self) -> Option<Option<ServiceRouteLogin>> {
+    pub(super) fn field(self) -> Option<Option<ServiceRouteLogin>> {
         match self {
             Self::Keep => None,
             Self::Remove => Some(None),
@@ -104,7 +104,7 @@ impl LoginEdit {
     }
 }
 
-fn login_arg(matches: &ArgMatches) -> Result<LoginEdit, Error> {
+pub(super) fn login_arg(matches: &ArgMatches) -> Result<LoginEdit, Error> {
     if let Some(patch) = matches.try_get_one::<String>("patch").ok().flatten() {
         let mut patch: serde_json::Map<String, serde_json::Value> = serde_json::from_str(patch)
             .map_err(|_| {

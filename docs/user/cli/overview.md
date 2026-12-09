@@ -372,7 +372,7 @@ These do what the domain's **Require Ployz login** switch does. See
 | Turning the switch off | `ployz domain set web grafana.example.com --login=off` |
 
 Any login flag replaces the domain's whole login. `ployz get web.domains` shows each domain's
-login, and `ployz open grafana.example.com` opens it signed in with this computer's key.
+login, and `ployz open grafana.example.com` opens it signed in with this computer's key when the domain has no user header.
 
 ## Deploy without a key
 
