@@ -60,10 +60,7 @@ pub struct Sources {
     /// The Deployment's uploaded directory. Without it, uploaded Services reuse
     /// their latest usable image or need a new upload.
     pub upload: Option<PathBuf>,
-    /// A token that reads the branch head of the repository an automatic deploy rule
-    /// builds, which each Server reads before it creates under the rule. None reads a
-    /// public repository.
-    pub reader: Option<ployz_core::GithubToken>,
+    pub readers: BTreeMap<ServiceName, ployz_core::GithubToken>,
 }
 
 /// Why a Deployment's builds didn't all succeed.
@@ -337,8 +334,7 @@ struct Run {
     over: Latch,
     /// When each step ran, until the next record takes the changed ones.
     steps: std::sync::Mutex<Steps>,
-    /// Handed to each Server with a rule's proof.
-    reader: Option<ployz_core::GithubToken>,
+    readers: BTreeMap<ServiceName, ployz_core::GithubToken>,
     pending_live_at: std::sync::Mutex<Option<i64>>,
     lease: RunLease,
 }
@@ -482,10 +478,10 @@ impl Run {
             steps: std::sync::Mutex::default(),
             pending_live_at: std::sync::Mutex::default(),
             lease,
-            reader: checkouts
+            readers: checkouts
                 .as_ref()
-                .ok()
-                .and_then(|sources| sources.reader.clone()),
+                .map(|sources| sources.readers.clone())
+                .unwrap_or_default(),
         }
     }
 
@@ -1095,7 +1091,7 @@ impl Run {
                     authority,
                     deployment: signed_deployment(&input.deployment, &claimed.input),
                     platforms: Vec::new(),
-                    reader: self.reader.clone(),
+                    reader: self.readers.get(service).cloned(),
                 });
             }
             starts.push(now_ms());
@@ -2531,7 +2527,7 @@ async fn built_proofs(
                 rule: signed.clone(),
                 evidence: RuleEvidence::Online(token),
                 claim: Some(claim),
-                reader: run.reader.clone(),
+                reader: run.readers.get(service).cloned(),
             }),
         );
     }

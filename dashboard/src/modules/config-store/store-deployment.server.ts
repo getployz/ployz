@@ -4,7 +4,7 @@ import { Effect, Option } from "effect";
 import { cloudStore, deployDialOf, refusedWith, storeTry } from "#/modules/config-store/store-sdk.server";
 import { requestChecks } from "#/modules/config-store/config-store.server";
 import { cancelStoreGithubBuilds, newerAttempt } from "#/modules/config-store/store-github-builds.server";
-import { fromGithub, pinStoreSources, sourceIdentity, SourceUnreadable } from "#/modules/config-store/store-sources.server";
+import { fromGithub, githubReaders, pinStoreSources, sourceIdentity, SourceUnreadable } from "#/modules/config-store/store-sources.server";
 import { deploymentRun } from "#/modules/config-store/tables";
 import { discardFailedRestore, type FailedRestore, releasePlacementClaims } from "#/modules/volume-placement/volume-placement.deploy.server";
 import { extractUpload, releaseUploads, uploadOwner } from "#/modules/config-store/upload.server";
@@ -46,26 +46,6 @@ const checkoutSources = Effect.fn("StoreDeployment.checkoutSources")(function* (
   return Object.fromEntries(checkouts.flat());
 });
 
-const githubReader = Effect.fn("StoreDeployment.githubReader")(function* (store: ConfigStore, deploymentId: string) {
-  const sources = yield* storeTry(() => store.deploymentSources(deploymentId)).pipe(Effect.orElseSucceed(() => []));
-  const first = sources.find((source) => source.access.type !== "public");
-  if (first === undefined || first.access.type === "public") return null;
-  const installationId = first.access.installationId;
-  const repositoryIds = [...new Set(sources.flatMap((source) =>
-    source.access.type !== "public" && source.access.installationId === installationId ? [source.repository_id] : []))];
-  const authority = yield* GithubAuthority;
-  return yield* authority.readToken(installationId, { repositoryIds, permissions: { contents: "read", pull_requests: "read" } }).pipe(
-    Effect.catch((error) => Effect.logWarning("Could not mint a head reader for a Deployment.", error).pipe(Effect.as(null))),
-  );
-});
-
-/**
- * Run an admitted Deployment as `runner` on the Organization's Servers, all inside the Rust SDK, with its Git Services
- * checked out at their pinned commits and its upload, while Cloud holds it, extracted. It claims first: a Deployment
- * without an upload of its own takes the one its Services last ran as it starts. Resolves to the Deployment's
- * summary, or to what the Store said when there is nothing to run; a source Cloud can't read is recorded as why nothing
- * ran; any other failure is retried. Once it has ended, the uploads it replaced go.
- */
 export const runStoreDeployment = Effect.fn("StoreDeployment.run")(function* (
   data: ConfigDeploymentAdmittedEventData,
   runner: string,
@@ -78,6 +58,7 @@ export const runStoreDeployment = Effect.fn("StoreDeployment.run")(function* (
     const preparing: DeploymentStep = { name: "preparing", started_at: admittedAt ?? fetching.started_at };
     const sources = yield* Effect.all({
       checkouts: checkoutSources(store, data.organizationId, data.deploymentId, runner).pipe(ended(fetching)),
+      readers: storeTry(() => store.deploymentSources(data.deploymentId)).pipe(Effect.flatMap(githubReaders)),
       upload: storeTry(() => store.claimDeployment(data.organizationId, data.deploymentId, runner)).pipe(
         ended(preparing),
         Effect.flatMap(() => uploadOwner(store, data.organizationId, data.deploymentId)),
@@ -87,10 +68,8 @@ export const runStoreDeployment = Effect.fn("StoreDeployment.run")(function* (
       Effect.catchTag("SourceUnreadable", (error) => Effect.succeed({ failure: error.message })),
       Effect.ensuring(recordSteps(store, data.deploymentId, [preparing, fetching])),
     );
-    const reader = yield* githubReader(store, data.deploymentId);
-    const withReader = "failure" in sources || reader === null ? sources : { ...sources, reader };
     return yield* storeTry(async () => ({
-      ran: await store.runDeployment(data.organizationId, data.deploymentId, runner, connections, withReader, expect),
+      ran: await store.runDeployment(data.organizationId, data.deploymentId, runner, connections, sources, expect),
     }));
   }).pipe(
     Effect.scoped,

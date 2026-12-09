@@ -95,7 +95,7 @@ fn admitted_in(
             steps: std::sync::Mutex::default(),
             pending_live_at: std::sync::Mutex::default(),
             lease: RunLease::default(),
-            reader: None,
+            readers: BTreeMap::new(),
         },
         actor,
     )
@@ -178,7 +178,7 @@ async fn a_runner_plans_with_the_runs_its_claim_reports_ended() {
         steps: std::sync::Mutex::default(),
         pending_live_at: std::sync::Mutex::default(),
         lease: RunLease::default(),
-        reader: None,
+        readers: BTreeMap::new(),
     };
 
     let claimed = run.claim(Operator::Cloud).await.unwrap();
@@ -1482,7 +1482,7 @@ fn a_build_with_no_server_in_its_walk_fails_with_the_reason_github_gave() {
         Sources {
             checkouts: BTreeMap::new(),
             upload: Some(PathBuf::from("/extracted")),
-            reader: None,
+            readers: BTreeMap::new(),
         },
         &BTreeMap::new(),
     ) else {
@@ -1504,7 +1504,7 @@ fn a_full_deploy_builds_each_uploaded_service_from_its_own_upload() {
         Sources {
             checkouts: BTreeMap::new(),
             upload: Some(extracted.clone()),
-            reader: None,
+            readers: BTreeMap::new(),
         },
         &BTreeMap::new(),
     ) {
@@ -1744,7 +1744,7 @@ async fn a_deploy_with_a_reused_build_still_recreates_the_services_its_claim_lis
         steps: std::sync::Mutex::default(),
         pending_live_at: std::sync::Mutex::default(),
         lease: RunLease::default(),
-        reader: None,
+        readers: BTreeMap::new(),
     };
     let claimed = run.claim(Operator::Cloud).await.unwrap();
 
@@ -1876,7 +1876,7 @@ async fn redeploy(
         deployment,
         runner: RunnerId::parse("owner").unwrap(),
         over: Latch::new(),
-        reader: None,
+        readers: BTreeMap::new(),
         steps: std::sync::Mutex::default(),
         pending_live_at: std::sync::Mutex::default(),
         lease: RunLease::default(),

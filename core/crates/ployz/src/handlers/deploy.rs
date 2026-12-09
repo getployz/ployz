@@ -1256,7 +1256,7 @@ fn run_here<'store, 'matches>(
     let sources = crate::sdk::Sources {
         checkouts: BTreeMap::new(),
         upload: source.map(Path::to_path_buf),
-        reader: None,
+        readers: BTreeMap::new(),
     };
     let (local, id) = (std::sync::Arc::clone(local), admitted.id.clone());
     let lease = crate::sdk::RunLease::default();
