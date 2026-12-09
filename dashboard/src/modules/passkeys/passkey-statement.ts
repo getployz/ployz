@@ -5,8 +5,7 @@
  *
  * Servers take such an answer for an automatic deploy rule, which stands for every future push, for one commit a
  * preview builds, and for a Private Access approval, which names the one sealed key a router may join a tailnet with.
- * Cloud takes one for a Proposal's approval. Every passkey prompt in the dashboard goes through `passkeyAnswer`, behind
- * the identity step, except one `direct` from the press that asked for it.
+ * Cloud takes one for a Proposal's approval.
  */
 import type { PasskeyAssertion, Signed } from "@ployz/sdk";
 import { base64url } from "#/lib/bytes";
@@ -96,16 +95,15 @@ async function promptPasskey(
   return { assertion, prf: first === undefined ? null : new Uint8Array(first instanceof ArrayBuffer ? first : first.buffer.slice(first.byteOffset, first.byteOffset + first.byteLength)) };
 }
 
-/** How a passkey prompt opens: behind the identity step, or `direct` from the press that asked for it. */
-export type Opening = "step" | "direct";
+export type IdentityCard = "shown" | "skipped";
 
 /**
  * `body`, a statement of `purpose` in canonical form, answered by the person's passkey with a prompt of its own. The
  * envelope carries no signature and no grant: the answer is the approval.
  */
-export async function signWithPasskey(body: string, purpose: Purpose, only?: readonly OnlyPasskey[], opening: Opening = "step"): Promise<Signed> {
+export async function signWithPasskey(body: string, purpose: Purpose, only?: readonly OnlyPasskey[], card: IdentityCard = "shown"): Promise<Signed> {
   const challenge = await statementChallenge(body, purpose);
-  const assertion = opening === "direct" ? await promptPasskey(challenge, only) : await passkeyAnswer(challenge, only);
+  const assertion = card === "skipped" ? await promptPasskey(challenge, only) : await passkeyAnswer(challenge, only);
   return { body, signatures: [], assertions: [assertion] };
 }
 

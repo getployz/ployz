@@ -1,7 +1,7 @@
 import type { Signed } from "@ployz/sdk";
 import { Schema } from "effect";
 import { hex } from "#/lib/bytes";
-import { type OnlyPasskey, type Opening, type Purpose, signingInput, signWithPasskey } from "./passkey-statement";
+import { type OnlyPasskey, type IdentityCard, type Purpose, signingInput, signWithPasskey } from "./passkey-statement";
 
 export type SessionOwner = { readonly user: string; readonly organization: string };
 
@@ -160,7 +160,6 @@ function cloudClock(): Promise<number | null> {
   return reading;
 }
 
-/** Reads Cloud's clock ahead of a session's grant, so its passkey prompt waits on no round trip. */
 export function warmCloudClock() {
   void cloudClock();
 }
@@ -179,7 +178,7 @@ async function newKey(): Promise<CryptoKeyPair | null> {
   }
 }
 
-export async function sessionFor(place: SessionPlace, only?: readonly OnlyPasskey[], now = Date.now(), opening: Opening = "step"): Promise<HeldSession | null> {
+export async function sessionFor(place: SessionPlace, only?: readonly OnlyPasskey[], now = Date.now(), card: IdentityCard = "shown"): Promise<HeldSession | null> {
   const live = await liveSession(place, now);
   if (live !== null) return live;
   const issuedAt = await issuedNow();
@@ -189,7 +188,7 @@ export async function sessionFor(place: SessionPlace, only?: readonly OnlyPasske
   const publicKey = hex(await crypto.subtle.exportKey("raw", pair.publicKey));
   const { sessionGrantBody } = await import("@ployz/sdk/authority");
   const body = sessionGrantBody({ cluster: place.cluster, key: publicKey, issued_at: issuedAt });
-  const grant = await signWithPasskey(body, "session", only, opening);
+  const grant = await signWithPasskey(body, "session", only, card);
   const terms = decodeTerms(body);
   const session: HeldSession = {
     id: idOf(place), user: place.user, organization: place.organization, cluster: place.cluster, key: pair.privateKey, publicKey, grant, issuedAt: terms.issued_at, expiresAt: terms.expires_at,

@@ -28,34 +28,26 @@ export function deployPlanQueryOptions(organizationSlug: string, scope: Collecti
   });
 }
 
-/**
- * Reads the plan a Deploy of all of `environment` signs before the person presses Deploy, while `holds` says it has
- * changes to deploy, and warms what signing it needs.
- */
-export function useDeployPlanAhead(organizationSlug: string, environment: EnvironmentRef, version: string, holds: boolean) {
+export function useDeployPlanAhead(organizationSlug: string, environment: EnvironmentRef, version: string, hasChangesToDeploy: boolean) {
   const scope = useCollectionScope();
   const { data, refetch } = useQuery({
     ...deployPlanQueryOptions(organizationSlug, scope, { environment, services: [] }),
-    enabled: holds,
+    enabled: hasChangesToDeploy,
     refetchInterval: FRESH_MS,
     refetchOnWindowFocus: "always",
   });
-  const behind = holds && data !== undefined && (data.kind !== "plan" || !namesReview(data.plan.version, version));
+  const behind = hasChangesToDeploy && data !== undefined && (data.kind !== "plan" || !namesReview(data.plan.version, version));
   useEffect(() => {
     if (behind) void refetch();
   }, [behind, version, refetch]);
   useEffect(() => {
-    if (!holds) return;
+    if (!hasChangesToDeploy) return;
     warmCloudClock();
     void import("@ployz/sdk/authority");
-  }, [holds]);
+  }, [hasChangesToDeploy]);
 }
 
-/**
- * The plan for `command` read ahead, awaited while that read is still on its way, when it is fresh and plans the review
- * `command` names; null otherwise.
- */
-export async function deployPlanAhead(scope: CollectionScope, organizationSlug: string, command: AdmitDeploy) {
+export async function freshPlanAheadOrNull(scope: CollectionScope, organizationSlug: string, command: AdmitDeploy) {
   const { queryClient } = scope;
   const { version } = command;
   const options = deployPlanQueryOptions(organizationSlug, scope, command);

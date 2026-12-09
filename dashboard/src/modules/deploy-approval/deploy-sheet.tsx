@@ -14,9 +14,10 @@ import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import { passkeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { type Problem, refusalProblem } from "#/modules/passkeys/passkey-trouble";
 import { useSealing } from "#/modules/sealing/use-sealing";
-import { deployPlanAhead, readDeployPlan } from "./deploy-plan.queries";
+import { freshPlanAheadOrNull, readDeployPlan } from "./deploy-plan.queries";
 import { fillPending } from "./fill-pending";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
+import type { DeployPlan } from "./deploy-tap.server";
 import { type Answer, type Answered, type Ask, deployWith, type DeploySteps, type Held, prepareDeploy, reviewed, signVersions, withAnswer } from "./deploy-tap";
 import { ChangeList } from "./change-summary";
 import { RuleSummaryList, ruleApproves, ruleSource } from "./rule-summary";
@@ -59,10 +60,8 @@ export function useDeployTap(organizationSlug: string) {
 
   const sealing = useSealing(organizationSlug);
   const read = (command: AdmitDeploy) => readDeployPlan(organizationSlug, command);
-  /** The plan, once this browser fills each Pending value the Store names: `ahead` takes the one read before the press. */
-  const prepare = async (command: AdmitDeploy, ahead = false) => {
-    const early = ahead ? await deployPlanAhead(scope, organizationSlug, command) : null;
-    const planned = early ?? await read(command);
+  const prepare = async (command: AdmitDeploy, readAhead: DeployPlan | null = null) => {
+    const planned = readAhead ?? await read(command);
     const filled = await fillPending(command, planned, sealing.sealer, async (changes) => {
       const written = await writer.edit({ environment: command.environment, changes });
       return written.written === "edited" ? written.environment.revision : null;
@@ -82,7 +81,7 @@ export function useDeployTap(organizationSlug: string) {
     prepare: async (command) => {
       setPreparing(true);
       try {
-        return await prepare(command, true);
+        return await prepare(command, await freshPlanAheadOrNull(scope, organizationSlug, command));
       } catch (error) {
         toast.error(error instanceof Error && error.message ? error.message : "Couldn't plan this deploy. Try again.");
         throw new DeployNotSent();
@@ -119,7 +118,7 @@ export function useDeployTap(organizationSlug: string) {
       if (answer === undefined) {
         setBusy("passkey");
         try {
-          answer = await signVersions(current.ask, signer, "direct");
+          answer = await signVersions(current.ask, signer, "skipped");
         } catch (error) {
           return setOpen({ ...current, problem: passkeyDeclined(error).problem });
         }

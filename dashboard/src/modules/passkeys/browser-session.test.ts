@@ -42,7 +42,6 @@ describe("a browser session", () => {
     restore = keepSessionsIn(memorySessions(cloud));
     warmCloudClock();
     await vi.waitFor(() => expect(cloud).toHaveBeenCalledTimes(1));
-    await new Promise((settle) => setTimeout(settle, 0));
     const started = await sessionFor(place);
     expect(cloud).toHaveBeenCalledTimes(1);
     expect(started?.issuedAt).toBeLessThanOrEqual(Date.now() - 4_000);

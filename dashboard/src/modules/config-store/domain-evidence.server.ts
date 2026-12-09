@@ -106,7 +106,6 @@ export function observedOf(frame: RuntimeView) {
   };
 }
 
-/** A read of the Organization's runtime rows, which a caller that reads them too can share. */
 export type RuntimeFrame = ReturnType<typeof firstRuntimeRows>;
 
 /** What one read of the runtime rows gave the domains, with the Machine ids that tell Cloud a fetch reached this Cluster. */
