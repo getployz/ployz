@@ -43,7 +43,7 @@ const get = (url: URL) => Effect.tryPromise({
 const TemplateId = Schema.String.check(Schema.isPattern(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/));
 const Entry = Schema.Struct({
   id: TemplateId,
-  version: Schema.Int.check(Schema.isGreaterThan(0)),
+  version: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4_294_967_295 })),
   schema: Schema.Literal(TEMPLATE_SCHEMA),
   name: Schema.String,
   description: Schema.String,

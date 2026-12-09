@@ -40,7 +40,7 @@ describe("template-catalog.server", () => {
 
   it("hides a template on another schema or in a shape it can't read, and keeps the rest", async () => {
     serve({ "index.json": json({ templates: [
-      entry("postgres"), entry("future", 2), { id: "broken" }, entry("Not_A_Label"), { ...entry("zero"), version: 0 },
+      entry("postgres"), entry("future", 2), { id: "broken" }, entry("Not_A_Label"), { ...entry("zero"), version: 0 }, { ...entry("huge"), version: 4_294_967_296 },
     ] }) });
     expect((await readTemplateIndex()).map(({ id }) => id)).toEqual(["postgres"]);
   });
