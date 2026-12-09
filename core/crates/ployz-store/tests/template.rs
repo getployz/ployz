@@ -744,6 +744,59 @@ fn validate_template_spec_rejects_reserved_inputs_service_and_ambiguous_group_me
 }
 
 #[test]
+fn a_keypair_s_public_key_is_a_plain_variable_other_services_and_configs_read() {
+    let (store, who) = shop();
+    let keypair = r#"${{ keypair("ed25519", "RELAY_PUBLIC_KEY") }}"#;
+    let relay = image_service(
+        "relay",
+        BTreeMap::from([("RELAY_SECRET_KEY".to_owned(), env_val(keypair))]),
+    );
+    let web = image_service(
+        "web",
+        BTreeMap::from([(
+            "TRUSTED_RELAY".to_owned(),
+            env_val("${{ relay.RELAY_PUBLIC_KEY }}"),
+        )]),
+    );
+    let mut spec = base_spec(vec![relay.clone(), web]);
+    spec.configs.push(TemplateConfig {
+        key: "relays".to_owned(),
+        files: vec![TemplateConfigFile {
+            name: ployz_core::ConfigFileName::parse("relays.yml").unwrap(),
+            content: "public_key: ${{ relay.RELAY_PUBLIC_KEY }}".to_owned(),
+            mode: None,
+            uid: None,
+            gid: None,
+        }],
+        mounts: vec![TemplateMount {
+            service: "web".to_owned(),
+            path: "/etc/relays".to_owned(),
+        }],
+    });
+    let planned = store.read(&who, &TemplatePlanQuery::of(spec)).unwrap();
+    let [slot] = planned.secret_slots.as_slice() else {
+        panic!("{:?}", planned.secret_slots);
+    };
+    assert_eq!(slot.env_key, "RELAY_SECRET_KEY");
+    assert_eq!(
+        slot.kind,
+        TemplateSecretKind::Generated {
+            generator: r#"${{ keypair("ed25519", "RELAY_PUBLIC_KEY", "base64url") }}"#.to_owned(),
+        }
+    );
+
+    let mut taken = relay;
+    taken
+        .env
+        .insert("relay_public_key".to_owned(), env_val("chosen"));
+    let error = store
+        .read(&who, &TemplatePlanQuery::of(base_spec(vec![taken])))
+        .unwrap_err();
+    assert_eq!(error.code, RpcErrorCode::InvalidArgument);
+    assert!(error.message.contains("already a variable"), "{error:?}");
+}
+
+#[test]
 fn branch_copy_regenerates_every_generated_secret_cleanly() {
     let (store, who) = shop();
     let (_keypair, trusted) = with_cluster_domain();

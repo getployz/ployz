@@ -160,6 +160,14 @@ pub struct TemplatePublic {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TemplateEnvEntry {
+    /// Text with `${{ service.KEY }}` references, `${{ inputs.KEY }}`, or a generated
+    /// secret as the whole value: `${{ secret(32, "a-zA-Z0-9") }}` for random
+    /// characters, or `${{ keypair("ed25519", "PUBLIC_KEY") }}` for an Ed25519 private
+    /// key whose public key goes in the plain variable `PUBLIC_KEY` of this Service,
+    /// which other Services can reference. A keypair's optional third argument is the
+    /// encoding of both halves: `"base64url"` (the default, unpadded), `"base64"` or
+    /// `"hex"`. Both are made and the private key sealed where the template is
+    /// installed, never in Ployz Cloud.
     pub value: String,
     #[serde(default, skip_serializing_if = "is_false")]
     #[ts(as = "Option<bool>", optional)]
@@ -584,6 +592,7 @@ pub(crate) fn plan(
 
     for service in &spec.services {
         let mut svc_env = BTreeMap::new();
+        let mut keypair_publics: Vec<String> = Vec::new();
         for (raw_key, entry) in &service.env {
             let key = VariableKey::parse(raw_key)?;
             let canonical_key = key.as_str().to_owned();
@@ -592,6 +601,24 @@ pub(crate) fn plan(
                 refs,
                 is_secret,
             } = resolve_env_entry(&service.key, &canonical_key, entry, &resolve_ctx)?;
+            if let ResolvedEnv::Generated(Generator::Keypair(keypair)) = &resolved {
+                let public = keypair.public_variable();
+                let taken = service
+                    .env
+                    .keys()
+                    .chain(&keypair_publics)
+                    .any(|other| other.eq_ignore_ascii_case(public));
+                if taken {
+                    return Err(error::invalid(
+                        format!(
+                            "{}.env.{canonical_key}: the keypair's public key variable {public} is already a variable of {}",
+                            service.key, service.key
+                        ),
+                        json!({ "service": service.key, "variable": canonical_key, "public": public }),
+                    ));
+                }
+                keypair_publics.push(public.to_owned());
+            }
             if is_secret {
                 direct_secrets.insert((service.key.clone(), canonical_key.clone()));
             }
@@ -1590,7 +1617,7 @@ fn resolve_env_entry(
     let trimmed = entry.value.trim();
     if let Some(generator) = Generator::parse(trimmed).map_err(|err| {
         error::invalid(
-            format!("{service_key}.env.{env_key}: invalid secret() generator: {err}"),
+            format!("{service_key}.env.{env_key}: invalid generated secret: {err}"),
             json!({ "service": service_key, "variable": env_key }),
         )
     })? {
@@ -1762,12 +1789,14 @@ fn resolve_config_file_content(
     ctx: &ResolveContext<'_>,
     tainted_secrets: &BTreeSet<(String, String)>,
 ) -> Result<String, RpcError> {
-    if file.content.contains("secret(") && file.content.contains("${{") {
+    if (file.content.contains("secret(") || file.content.contains("keypair("))
+        && file.content.contains("${{")
+    {
         let trimmed = file.content.trim();
         if Generator::parse(trimmed).ok().flatten().is_some() {
             return Err(error::invalid(
                 format!(
-                    "Config {config_key} file {} cannot contain a secret() generator",
+                    "Config {config_key} file {} cannot contain a generated secret",
                     file.name
                 ),
                 json!({ "config": config_key, "file": file.name }),

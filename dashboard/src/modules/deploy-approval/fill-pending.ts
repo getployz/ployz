@@ -7,7 +7,7 @@ import type { Change } from "@ployz/sdk";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import { envPath } from "#/modules/config-store/setting-paths";
 import type { Sealer } from "#/modules/sealing/use-sealing";
-import { madeSecret } from "#/modules/sealing/made-secret";
+import { besidePublic, madeSecret } from "#/modules/sealing/made-secret";
 import { isPending, moved } from "./deploy-tap";
 import type { DeployPlan } from "./deploy-tap.server";
 
@@ -25,8 +25,9 @@ export async function fillPending(
   const { environment, pending } = planned.details;
   const sealer = await seal();
   const changes = await Promise.all(pending.map(async ({ service, id, key, generated }): Promise<Change> => {
-    const value = await sealer({ key, value: await madeSecret(generated), target: { environment, service: id } });
-    return { op: "set", path: envPath(service, key), value: { secret: { ...value, generated } } };
+    const made = await madeSecret(generated);
+    const value = await sealer({ key, value: made.value, target: { environment, service: id } });
+    return { op: "set", path: envPath(service, key), value: { secret: besidePublic({ ...value, generated }, made) } };
   }));
   const written = await edit(changes);
   return { ...command, version: moved(command.version, written) };

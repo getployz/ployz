@@ -4327,6 +4327,7 @@ dependencies = [
  "ts-rs",
  "uuid",
  "webpki-roots",
+ "zeroize",
 ]
 
 [[package]]
