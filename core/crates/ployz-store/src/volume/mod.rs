@@ -405,7 +405,6 @@ pub struct RestoreBackup {
     pub at: ployz_core::authority::Timestamp,
     pub made_at: ployz_core::authority::Timestamp,
     pub nonce: ployz_core::BirthNonce,
-    /// Move every mount of this Volume onto the new one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub replaces: Option<VolumeName>,
