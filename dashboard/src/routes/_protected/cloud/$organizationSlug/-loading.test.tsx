@@ -22,7 +22,7 @@ function setup(server: boolean) {
   const request = queryClient.fetchQuery({ ...options, queryFn: () => promise });
   const context = { queryClient, session: { session: { id: "session" }, user: { id: "user" } } };
   const root = createRootRouteWithContext<typeof context>()();
-  const route = createRoute({ ...(Route.options as object), path: "/$organizationSlug", getParentRoute: () => root });
+  const route = createRoute({ ...(Route.options as object), id: undefined, path: "/$organizationSlug", getParentRoute: () => root });
   const router = createRouter({ routeTree: root.addChildren([route]), context,
     history: createMemoryHistory({ initialEntries: ["/acme"] }), isServer: server });
   return { resolve, reject, request, router, queryClient, options, async dispose() {
