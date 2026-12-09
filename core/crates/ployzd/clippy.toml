@@ -1,3 +1,5 @@
 disallowed-methods = [
     { path = "bollard::Docker::start_container", reason = "start through crate::docker::holder::start, which refuses a second running holder of a Volume" },
+    { path = "std::process::Command::new", reason = "run host programs through crate::host_command, which bounds each call and fences one that hangs" },
+    { path = "tokio::process::Command::new", reason = "run host programs through crate::host_command, which bounds each call and fences one that hangs" },
 ]

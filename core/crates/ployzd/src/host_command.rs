@@ -105,6 +105,21 @@ fn fences(stuck: &Path, program: &Path) -> bool {
     stuck.parent() == program.parent()
 }
 
+fn shown(program: &Path, args: &[&str]) -> String {
+    let resume = args.first() == Some(&"send");
+    let mut words = vec![program.display().to_string()];
+    let mut after_token_flag = false;
+    for arg in args {
+        words.push(if resume && after_token_flag {
+            "<token>".to_owned()
+        } else {
+            (*arg).to_owned()
+        });
+        after_token_flag = *arg == "-t";
+    }
+    words.join(" ")
+}
+
 async fn launch(
     program: &Path,
     args: &[&str],
@@ -112,10 +127,7 @@ async fn launch(
     c_locale: bool,
 ) -> io::Result<Output> {
     let call = NotResponding {
-        command: std::iter::once(program.display().to_string())
-            .chain(args.iter().map(|arg| (*arg).to_owned()))
-            .collect::<Vec<_>>()
-            .join(" "),
+        command: shown(program, args),
         since: SystemTime::now(),
         stuck_in_kernel: false,
     };
@@ -176,6 +188,10 @@ async fn spawn(
 ) -> io::Result<Running> {
     let mut attempt = 0;
     loop {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the seam itself: every call through host_command spawns here, under its Deadline and the fence"
+        )]
         let mut command = Command::new(program);
         command
             .args(args)
@@ -431,6 +447,26 @@ mod tests {
             !pids.lines().any(alive),
             "part of the hung call outlived its deadline: {pids}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_hung_resume_send_never_names_its_token() {
+        let dir = crate::test_dir::TestDir::new("host-command-token");
+        let zfs = program(&dir.0, "exec sleep 600");
+        test_bounds::set(&zfs, Duration::from_millis(300));
+
+        let error = run(
+            &zfs,
+            &["send", "-nvP", "-t", "1-secret-token"],
+            Deadline::Within60s,
+        )
+        .await
+        .unwrap_err();
+        let fenced = fencing_call(&zfs).expect("the hung call fences its siblings");
+
+        for command in [&not_responding(&error).unwrap().command, &fenced.command] {
+            assert_eq!(command, &format!("{} send -nvP -t <token>", zfs.display()));
+        }
     }
 
     #[tokio::test]

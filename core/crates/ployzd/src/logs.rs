@@ -157,6 +157,10 @@ pub async fn open_journal_logs(unit: &str, options: &LogsOptions) -> Result<LogS
 }
 
 fn journal_log_command(unit: &str, options: &LogsOptions) -> Command {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "journalctl streams into its own task, so it holds only the log request that asked, and kill_on_drop ends it with that task"
+    )]
     let mut command = Command::new("journalctl");
     command.args(["-u", unit, "--no-hostname", "-n"]);
     command.arg(if options.tail < 0 {

@@ -1,5 +1,7 @@
 //! Projection tests for Internal DNS answers.
 
+#![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::{IpAddr, Ipv4Addr, SocketAddr},

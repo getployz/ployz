@@ -42,6 +42,10 @@ impl PackageManager {
                 apt
             }
             Self::Dnf => {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+                )]
                 let mut dnf = Command::new("dnf");
                 dnf.args(["install", "-y"]);
                 dnf
@@ -59,6 +63,10 @@ impl PackageManager {
                 apt
             }
             Self::Dnf => {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+                )]
                 let mut dnf = Command::new("dnf");
                 dnf.args(["remove", "-y"]);
                 dnf
@@ -97,6 +105,10 @@ impl PackageManager {
     /// The DKMS version of the installed `zfs-dkms`, read from the source directory it ships.
     pub(super) fn zfs_dkms_version(self) -> Option<String> {
         let [command, flag] = self.list_files();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+        )]
         let output = Command::new(command)
             .args([flag, "zfs-dkms"])
             .output()
@@ -120,6 +132,10 @@ impl PackageManager {
             ("dpkg-query", ["-W", "-f=${Status}", "zfs-dkms"].as_slice())
         };
         let query = format!("{command} {}", args.join(" "));
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+        )]
         let output = match Command::new(command).args(args).env("LC_ALL", "C").output() {
             Ok(output) => output,
             Err(error) => return Fact::Unknown(format!("`{query}` couldn't run: {error}")),
@@ -179,6 +195,10 @@ impl PackageManager {
 /// a status that isn't `<want> <flag> <state>`, is no answer.
 pub(super) fn deb_installed(package: &str) -> Fact<bool> {
     let query = format!("dpkg-query -W -f=${{Status}} {package}");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+    )]
     let output = match Command::new("dpkg-query")
         .args(["-W", "-f=${Status}", package])
         .output()
@@ -211,6 +231,10 @@ pub(super) fn dpkg_status_installed(status: &str) -> Option<bool> {
 
 /// Whether an installed package provides `capability`. rpm exits 1 for any failed query, so a
 /// refusal to answer is the same as no provider; only an rpm that can't run is no answer.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+)]
 pub(super) fn rpm_provided(capability: &str) -> Fact<bool> {
     Fact::from(
         Command::new("rpm")
@@ -236,6 +260,10 @@ fn path_ownership(
     unowned: impl Fn(&str) -> bool,
 ) -> Ownership {
     let query = format!("{command} {flag} {}", path.display());
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+    )]
     let output = match Command::new(command)
         .arg(flag)
         .arg(path)
@@ -263,6 +291,10 @@ pub(super) struct DkmsStatus(String);
 
 impl DkmsStatus {
     /// The status of the ZFS module, narrowed to `version` and `kernel` when given.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+    )]
     pub(super) fn read(version: Option<&str>, kernel: Option<&str>) -> Self {
         let mut args = vec!["-m", "zfs"];
         args.extend(version.into_iter().flat_map(|version| ["-v", version]));

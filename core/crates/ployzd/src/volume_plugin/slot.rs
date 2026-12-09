@@ -146,6 +146,10 @@ impl VolumeStorage {
 
     /// Starts the `zfs receive` of a slot's copy `fs`, reading `stdin`, as a child of the
     /// receive task `stop` belongs to.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a streaming receive in a receive task: RECEIVE_STALL bounds a pull's, restore's STALL a restore's, and stop kills any through ZfsChild"
+    )]
     pub(super) fn spawn_receive(
         &self,
         fs: &str,

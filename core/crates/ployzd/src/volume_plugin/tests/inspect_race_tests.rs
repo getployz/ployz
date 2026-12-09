@@ -1,5 +1,7 @@
 //! Volume.Copy.Inspect while a pull's receive task finishes between Inspect's reads.
 
+#![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
+
 use std::{
     os::unix::fs::PermissionsExt as _,
     sync::{

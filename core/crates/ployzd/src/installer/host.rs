@@ -135,6 +135,10 @@ pub(super) fn create_user_and_directories(
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+)]
 fn service_account_exists(stage: &'static str) -> Result<bool, Error> {
     Command::new("id")
         .arg(PLOYZ_USER)
@@ -182,6 +186,10 @@ pub(super) fn verify_software_prerequisites(paths: &InstallPaths) -> Result<(), 
 }
 
 pub(super) async fn install_units(paths: &InstallPaths) -> Result<(), Error> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INSTALL_UNITS_TIMEOUT, and kill_on_drop past it"
+    )]
     let mut command = tokio::process::Command::new(paths.daemon());
     command
         .arg("install-units")
@@ -553,6 +561,10 @@ pub(super) fn verify_docker() -> Result<(), Error> {
 
 async fn run_docker_script() -> Result<(), Error> {
     let script = fetch("https://get.docker.com", "download Docker installer").await?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+    )]
     let mut command = Command::new("bash");
     command.args(["-o", "pipefail"]);
     command.stdin(Stdio::piped());

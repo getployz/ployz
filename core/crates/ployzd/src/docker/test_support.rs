@@ -1,5 +1,7 @@
 //! Stateful fake-Docker support for Volume tests.
 
+#![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
+
 use ployz_core::Namespace;
 use std::{
     collections::{BTreeMap, BTreeSet},

@@ -202,6 +202,10 @@ pub(crate) fn restart_needed(theirs: Option<Identity>, ours: Option<Identity>) -
 }
 
 pub(crate) async fn systemctl(args: &[&str]) -> Option<std::process::Output> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "SYSTEMCTL_BOUND, and kill_on_drop past it"
+    )]
     let run = Command::new("systemctl")
         .args(args)
         .env_remove("NOTIFY_SOCKET")
