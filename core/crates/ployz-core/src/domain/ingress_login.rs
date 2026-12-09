@@ -89,13 +89,13 @@ impl IngressLogin {
     /// doubled slash or a dot segment.
     pub fn gates(&self, raw_path: &str) -> Result<bool, AmbiguousPath> {
         let path = plain_path(raw_path)?;
+        if !matches!(self.paths, LoginPaths::All) && path.contains(';') {
+            return Err(AmbiguousPath);
+        }
         Ok(match &self.paths {
             LoginPaths::All => true,
             LoginPaths::Open(open) => !open.iter().any(|pattern| pattern.covers(&path)),
             LoginPaths::Only(only) => {
-                if path.contains(';') {
-                    return Err(AmbiguousPath);
-                }
                 let lower = path.to_ascii_lowercase();
                 only.iter()
                     .any(|pattern| pattern.covers_any_case_or_bare_directory(&lower))
@@ -185,8 +185,15 @@ impl LoginPath {
                         .strip_suffix('/')
                         .is_some_and(|directory| lower_path == directory)
             }
-            None => lower_path == pattern || lower_path.strip_suffix('/') == Some(pattern.as_str()),
+            None => without_trailing_slash(lower_path) == without_trailing_slash(&pattern),
         }
+    }
+}
+
+fn without_trailing_slash(path: &str) -> &str {
+    match path.strip_suffix('/') {
+        Some(trimmed) if !trimmed.is_empty() => trimmed,
+        _ => path,
     }
 }
 
@@ -238,6 +245,8 @@ fn is_login_path(value: &str) -> bool {
         && plain_path(body).is_ok()
 }
 
+const MAX_USER_HEADER_HYPHENS: usize = 4;
+
 fn is_user_header(value: &str) -> bool {
     const RESERVED: [&str; 13] = [
         "host",
@@ -259,6 +268,7 @@ fn is_user_header(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        && value.bytes().filter(|byte| *byte == b'-').count() <= MAX_USER_HEADER_HYPHENS
         && !RESERVED.contains(&lower.as_str())
         && !lower.starts_with("x-forwarded-")
         && !lower.starts_with("ployz-")
@@ -313,9 +323,15 @@ mod tests {
         ] {
             assert_eq!(exact.gates(path), gated, "{path}");
         }
-        for path in ["/admin;jsessionid=1", "/ghost;x/api"] {
+        let exact_directory = IngressLogin::new(vec![], paths(&["/admin/"]), None).unwrap();
+        for path in ["/admin", "/admin/", "/ADMIN"] {
+            assert_eq!(exact_directory.gates(path), Ok(true), "{path}");
+        }
+        let open = IngressLogin::new(paths(&["/public/*"]), vec![], None).unwrap();
+        for path in ["/admin;jsessionid=1", "/ghost;x/api", "/public/..;/admin"] {
             assert_eq!(exact.gates(path), Err(AmbiguousPath), "{path}");
             assert_eq!(login.gates(path), Err(AmbiguousPath), "{path}");
+            assert_eq!(open.gates(path), Err(AmbiguousPath), "{path}");
         }
     }
 
@@ -363,6 +379,7 @@ mod tests {
             "Ployz-Anything",
             "X_User",
             "X User",
+            "A-B-C-D-E-F",
         ] {
             assert!(UserHeader::parse(bad).is_err(), "{bad}");
         }

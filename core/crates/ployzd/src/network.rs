@@ -21,21 +21,18 @@ mod endpoint_memory;
 mod endpoints;
 mod firewall;
 mod linux;
-mod login_fence;
 mod path;
 
 pub use crate::docker::TUNNEL_NETWORK_NAME;
 pub use endpoints::{DiscoveredNetwork, discover_network};
 pub(crate) use endpoints::{has_ipv4_route, interface_addresses};
 pub use firewall::{
-    BridgeFence, Installed, LoginWrite, Restored, apply_firewall_rules, fence_builder,
-    remove_unknown_retired,
+    BridgeFence, Installed, Restored, apply_firewall_rules, fence_builder, remove_unknown_retired,
 };
 pub(crate) use linux::bridge;
 pub use linux::bridge::DOCKER_NETWORK_NAME;
 pub use linux::bridge::retired::Retired;
 pub use linux::{Leftover, NetworkPlane};
-pub use login_fence::LoginFence;
 pub(crate) use path::PathBook;
 
 pub const WIREGUARD_INTERFACE_NAME: &str = "ployz-wg";

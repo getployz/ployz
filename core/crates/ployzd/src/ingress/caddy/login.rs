@@ -28,8 +28,21 @@ pub(super) fn strip_user_headers(site: &IngressSite) -> Option<Value> {
     let headers = std::iter::once(USER_HEADER)
         .chain(login_header.flatten().map(UserHeader::as_str))
         .chain(publication.user_headers.iter().map(UserHeader::as_str))
+        .flat_map(every_spelling)
         .collect::<BTreeSet<_>>();
     Some(json!({"handle": [{"handler": "headers", "request": {"delete": headers}}]}))
+}
+
+fn every_spelling(name: &str) -> Vec<String> {
+    name.split('-').fold(Vec::new(), |spellings, part| {
+        if spellings.is_empty() {
+            return vec![part.to_owned()];
+        }
+        spellings
+            .into_iter()
+            .flat_map(|head| [format!("{head}-{part}"), format!("{head}_{part}")])
+            .collect()
+    })
 }
 
 impl LoginSite<'_> {

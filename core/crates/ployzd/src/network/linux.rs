@@ -157,7 +157,7 @@ impl NetworkPlane {
             tokio::spawn(keep_firewall(
                 firewall,
                 Arc::clone(&self.retired),
-                reapplying.clone(),
+                reapplying,
             ));
         }
         let Some((replicated, machines)) = machines else {
@@ -165,14 +165,6 @@ impl NetworkPlane {
             shutdown.cancelled().await;
             return Ok(());
         };
-        if let Some(firewall) = self.firewall {
-            tokio::spawn(super::login_fence::keep_login_fence(
-                firewall,
-                replicated.clone(),
-                self.machine.id,
-                reapplying,
-            ));
-        }
         let mut topology = machines.topology();
         let mut records = local.watch();
         let mut seen = local.record();

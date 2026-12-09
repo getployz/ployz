@@ -2011,7 +2011,10 @@ fn a_login_site_asks_the_gate_before_its_app_and_strips_who_signed_in() {
         let len = routes.len();
         assert_eq!(
             routes[len - 3],
-            json!({"handle": [{"handler": "headers", "request": {"delete": ["Ployz-User", "X-WEBAUTH-USER"]}}]})
+            json!({"handle": [{"handler": "headers", "request": {"delete": [
+                "Ployz-User", "Ployz_User",
+                "X-WEBAUTH-USER", "X-WEBAUTH_USER", "X_WEBAUTH-USER", "X_WEBAUTH_USER",
+            ]}}]})
         );
         assert_eq!(
             routes[len - 2]["handle"][0],
@@ -2066,7 +2069,10 @@ fn a_public_hostname_of_a_service_that_names_its_users_strips_their_header() {
         let len = routes.len();
         assert_eq!(
             routes[len - 2],
-            json!({"handle": [{"handler": "headers", "request": {"delete": ["Ployz-User", "X-WEBAUTH-USER"]}}]})
+            json!({"handle": [{"handler": "headers", "request": {"delete": [
+                "Ployz-User", "Ployz_User",
+                "X-WEBAUTH-USER", "X-WEBAUTH_USER", "X_WEBAUTH-USER", "X_WEBAUTH_USER",
+            ]}}]})
         );
         assert_eq!(upstreams(routes), ["10.210.1.2:8080", "10.210.2.2:8080"]);
         assert!(
