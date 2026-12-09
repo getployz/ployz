@@ -2,7 +2,7 @@ import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { effectiveVolumes } from "#/modules/config-store/store-volumes";
 import { replicaCount } from "#/modules/config-store/volume-sharing";
 import { CANVAS_FIT_VIEW } from "./canvas/constants";
-import { Suspense, useRef, useState } from "react";
+import { Suspense, useMemo, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -86,6 +86,7 @@ function CanvasWithData() {
     query: (q) => q.from({ group: groupsCollection }).where(({ group }) => eq(group.environmentId, environmentId))
       .select(({ group }) => group),
   });
+  const canvasGroups = useMemo(() => groupRows.map((row) => parseLiveQueryRow(canvasGroupSchema, row)), [groupRows]);
   const pending = useStorePendingNodes(organizationSlug, ref);
   // A deleted Environment goes from under the open page; the canvas just stops drawing.
   if ([servicesResult, settingsResult, diffResult, volumesResult, configsResult].some((r) => !r.ok && r.refusal.code === "not_found")) {
@@ -98,7 +99,6 @@ function CanvasWithData() {
   const configListings = requireView(configsResult).configs;
   const configs = configTrays(services.services, configListings, diff);
   const canvasPositions = positionRows.map((row) => parseLiveQueryRow(canvasPositionSchema, row));
-  const canvasGroups = groupRows.map((row) => parseLiveQueryRow(canvasGroupSchema, row));
   const { trays, unmounted } = volumeTrays(services.services, volumes.volumes, diff,
     (name) => replicaCount(serviceSettingRows(settings, name).get("replicas")));
   const store: StoreCanvas = {
