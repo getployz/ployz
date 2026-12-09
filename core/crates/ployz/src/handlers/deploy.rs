@@ -392,6 +392,7 @@ fn recreates(
         return Ok(services.to_vec());
     }
     let plan = store.read(&PlanQuery {
+        reapply: Vec::new(),
         environment: environment.clone(),
         services: Vec::new(),
         target: true,
@@ -1864,6 +1865,7 @@ fn plan(
 ) -> Result<ui::Done, Error> {
     let prunes = services.is_empty() && !no_prune;
     let plan = store.read(&PlanQuery {
+        reapply: Vec::new(),
         environment: environment(matches)?,
         services,
         target: false,

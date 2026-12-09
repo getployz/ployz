@@ -21,7 +21,6 @@ const PG_ID = "00000000-0000-4000-8000-000000000012";
 const VOL_ID = "00000000-0000-4000-8000-000000000013";
 
 const N8N_SPEC: TemplateSpec = {
-  schema: 1,
   id: "n8n",
   version: 1,
   name: "n8n",

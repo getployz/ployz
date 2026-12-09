@@ -5,7 +5,6 @@
   "icon": "redis",
   "id": "redis",
   "name": "Redis",
-  "schema": 1,
   "services": [
     {
       "env": {
@@ -45,11 +44,11 @@
       "startCommand": "sh -c 'exec docker-entrypoint.sh redis-server --requirepass \"$REDIS_PASSWORD\" --save 60 1 --dir /data'",
       "template": {
         "id": "redis",
-        "version": 2
+        "version": 3
       }
     }
   ],
-  "version": 2,
+  "version": 3,
   "volumes": [
     {
       "key": "redis-data",

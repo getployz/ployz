@@ -1,7 +1,8 @@
 //! The online template catalog's format: `index.json` lists each template's latest version,
 //! and `templates/<id>/<version>.json` holds that version's [`TemplateSpec`], never changed
-//! once published. A reader skips an entry it can't read, so one new or broken template never
-//! hides the rest.
+//! once published. A reader skips an entry it can't read or that requires a feature it doesn't
+//! have, so one new or broken template never hides the rest. Fields a reader doesn't know are
+//! ignored, so an optional addition reaches every release.
 
 use std::num::NonZeroU32;
 
@@ -11,10 +12,9 @@ use serde_json::{Value, json};
 use ts_rs::TS;
 
 use crate::error;
-use crate::template::{TemplateSpec, validate_template_spec};
-
-/// The one `schema` this release reads. A template on any other schema is hidden.
-pub const TEMPLATE_SCHEMA: u32 = 1;
+use crate::template::{
+    TemplateFeature, TemplateSpec, unsupported_features, validate_template_spec,
+};
 
 /// The catalog's `index.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -31,7 +31,10 @@ pub struct TemplateIndexEntry {
     pub id: ServiceTemplateId,
     #[ts(type = "number")]
     pub version: NonZeroU32,
-    pub schema: u32,
+    /// The spec's `requires`, so a picker hides what it can't install without fetching it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<TemplateFeature>>")]
+    pub requires: Vec<String>,
     pub name: String,
     pub description: String,
     pub category: String,
@@ -50,8 +53,8 @@ impl TemplateIndexEntry {
     }
 }
 
-/// The templates in `index.json` this release reads. An entry on another schema, or one that
-/// doesn't parse, is left out.
+/// The templates in `index.json` this release can install. An entry that doesn't parse, or
+/// that requires a feature this release doesn't have, is left out.
 ///
 /// # Errors
 /// Returns `invalid_argument` when `bytes` is not an index at all.
@@ -69,8 +72,8 @@ pub fn parse_index(bytes: &[u8]) -> Result<TemplateIndex, RpcError> {
     let templates = raw
         .templates
         .into_iter()
-        .filter(|entry| entry.get("schema").and_then(Value::as_u64) == Some(TEMPLATE_SCHEMA.into()))
         .filter_map(|entry| serde_json::from_value::<TemplateIndexEntry>(entry).ok())
+        .filter(|entry| unsupported_features(&entry.requires).is_empty())
         .collect();
     Ok(TemplateIndex { templates })
 }

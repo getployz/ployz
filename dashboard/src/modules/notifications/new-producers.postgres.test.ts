@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { signedVersions } from "#/test/signed-versions";
 import type { DomainRow, EnvironmentSummary, RuntimeView } from "@ployz/sdk";
 import { and, eq, sql } from "drizzle-orm";
 import { ConfigProvider, Effect, Layer } from "effect";
@@ -691,7 +692,7 @@ describe("domain-attention producer", () => {
       feed = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "del-org" }));
       expect(feed.active.map((item) => item.kind)).toEqual(["volume-space"]);
 
-      expect((yield* write({ operation: "write", command: { command: "admit", admit: "deploy", id: depId, environment: { project: "shop", environment: "production" }, services: [], version: null, accept_volume_loss: [] } })).ok).toBe(true);
+      expect((yield* write({ operation: "write", command: { command: "admit", admit: "deploy", id: depId, environment: { project: "shop", environment: "production" }, services: [], version: null, accept_volume_loss: [], versions: yield* provide(signedVersions(delOrgId, { project: "shop", environment: "production" })) } })).ok).toBe(true);
       yield* provide(Effect.gen(function* () {
         const { drizzle } = yield* Database;
         yield* drizzle.execute(sql`
@@ -956,7 +957,7 @@ describe("healthy tick performance (zero write queries to notification)", () => 
       expect((yield* write({ operation: "write", command: { command: "create_project", id: projId, name: "shop", default_environment: envId } })).ok).toBe(true);
       expect((yield* write({ operation: "write", command: { command: "create_service", id: svcId, environment: { project: "shop", environment: "production" }, name: "web", image: "nginx:1.27" } })).ok).toBe(true);
       expect((yield* write({ operation: "write", command: { command: "add_domain", environment: { project: "shop", environment: "production" }, service: "web", hostname: "acme.com", port: 80 } })).ok).toBe(true);
-      expect((yield* write({ operation: "write", command: { command: "admit", admit: "deploy", id: depId, environment: { project: "shop", environment: "production" }, services: [], version: null, accept_volume_loss: [] } })).ok).toBe(true);
+      expect((yield* write({ operation: "write", command: { command: "admit", admit: "deploy", id: depId, environment: { project: "shop", environment: "production" }, services: [], version: null, accept_volume_loss: [], versions: yield* provide(signedVersions(sweepOrgId, { project: "shop", environment: "production" })) } })).ok).toBe(true);
 
       yield* provide(Effect.gen(function* () {
         const { drizzle } = yield* Database;

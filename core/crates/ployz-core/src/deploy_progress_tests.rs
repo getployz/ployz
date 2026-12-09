@@ -758,7 +758,7 @@ fn a_stored_failed_row_reads_back_and_writes_the_same_bytes() {
 
 #[test]
 fn an_unsigned_deploy_reads_as_the_servers_refusal() {
-    let said = "Nothing signed this deploy. Deploy from the dashboard, run ployz deploy on an approved device, or push under an automatic deploy rule.";
+    let said = "Nothing signed this deploy, so this server won't run it.";
     let refused = ExecutionError::Machine {
         action: MachineAction::CreateContainer,
         error: RpcError::forbidden(said).with_details(serde_json::json!({

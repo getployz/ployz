@@ -956,6 +956,31 @@ pub(super) fn pinned(
 ) -> Result<BTreeMap<ServiceName, Pinned>, RpcError> {
     let organization = organization(tx, id)?;
     let recorded = record_of(tx, id)?;
+    let record = resolved(
+        tx,
+        (&recorded, environment, organization.as_str(), namespace),
+        (nodes, target),
+    )?;
+    if record != recorded {
+        write_record(tx, id, &record)?;
+    }
+    record
+        .services
+        .into_iter()
+        .filter(|(service, _)| target.iter().any(|spec| spec.name == *service))
+        .map(|(service, ran)| {
+            let versions =
+                versions_for(tx, organization.as_str(), (namespace, &service), ran.digest)?;
+            Ok((service, Pinned { ran, versions }))
+        })
+        .collect()
+}
+
+fn resolved(
+    tx: &mut dyn Tx,
+    (recorded, environment, organization, namespace): (&Record, &str, &str, &Namespace),
+    (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
+) -> Result<Record, RpcError> {
     let mut record = recorded.clone();
     let replays = match &record.origin {
         Origin::Replay { source } => {
@@ -974,12 +999,9 @@ pub(super) fn pinned(
         let ran = match (record.picked.get(&spec.name), &record.origin) {
             (Some(picked), _) => Some(runs_picked(spec, picked, namespace)?),
             (None, Origin::Own) if record.latest.contains(&spec.name) => written(spec, namespace),
-            (None, Origin::Own) => deployed(
-                tx,
-                (environment, organization.as_str()),
-                (nodes, spec),
-                namespace,
-            )?,
+            (None, Origin::Own) => {
+                deployed(tx, (environment, organization), (nodes, spec), namespace)?
+            }
             (None, Origin::Legacy) => written(spec, namespace),
             (None, Origin::Replay { .. }) => replays
                 .get(&spec.name)
@@ -990,19 +1012,107 @@ pub(super) fn pinned(
             record.services.insert(spec.name.clone(), ran);
         }
     }
-    if record != recorded {
-        write_record(tx, id, &record)?;
+    Ok(record)
+}
+
+fn sends(spec: &RequestedServiceSpec, ran: &RanService, namespace: &Namespace) -> bool {
+    let mut pinned = spec.clone();
+    if let Some(pin) = &ran.pin {
+        pinned.container.image.clone_from(&pin.image);
     }
-    record
-        .services
-        .into_iter()
-        .filter(|(service, _)| target.iter().any(|spec| spec.name == *service))
-        .map(|(service, ran)| {
-            let versions =
-                versions_for(tx, organization.as_str(), (namespace, &service), ran.digest)?;
-            Ok((service, Pinned { ran, versions }))
-        })
-        .collect()
+    PayloadDigest::of(&pinned, namespace).is_ok_and(|digest| digest == ran.digest)
+}
+
+pub(crate) fn refuse_unsigned(tx: &mut dyn Tx, id: &DeploymentId) -> Result<(), RpcError> {
+    let stored = super::load(tx, id)?;
+    let saved = super::held_revision(tx, &stored)?;
+    let target = super::lowered(tx, &stored, &saved)?.created(!stored.targeting().is_full());
+    let organization = organization(tx, id)?;
+    let environment = stored.summary.environment_id.clone();
+    let recorded = record_of(tx, id)?;
+    let record = resolved(
+        tx,
+        (
+            &recorded,
+            environment.as_str(),
+            organization.as_str(),
+            stored.namespace(),
+        ),
+        (&stored.nodes, &target),
+    )?;
+    let stands = |spec: &RequestedServiceSpec, ran: &RanService| {
+        ran.source.is_some() || ran.built.is_some() || sends(spec, ran, stored.namespace())
+    };
+    let mut uncovered: Vec<crate::Unsigned> = uncovered(
+        tx,
+        (&environment, organization.as_str(), stored.namespace()),
+        &saved,
+        (&stored.nodes, &target),
+        |_, spec| {
+            Ok(record
+                .services
+                .get(&spec.name)
+                .filter(|ran| stands(spec, ran))
+                .cloned())
+        },
+    )?
+    .into_iter()
+    .filter(|unsigned| unsigned.needs != crate::Needs::Rebuild)
+    .collect();
+    let rules = crate::auto_rule::kept(tx, &environment)?;
+    let approved = crate::auto_rule::approved_by(&rules, stored.namespace(), &saved, &target);
+    uncovered.retain(|unsigned| {
+        let resolves = unsigned.needs == crate::Needs::Version
+            && approved.contains(&unsigned.service)
+            && (target.iter().find(|spec| spec.name == unsigned.service))
+                .and_then(|spec| saved_service(&saved, &stored.nodes, spec))
+                .is_some_and(|service| {
+                    matches!(
+                        service.config.source,
+                        ployz_core::config::ServiceSource::Image { .. }
+                    ) && !crate::registry::uses_login(service)
+                });
+        !resolves
+    });
+    for spec in &target {
+        let stale = recorded
+            .services
+            .get(&spec.name)
+            .is_some_and(|ran| !stands(spec, ran));
+        if stale
+            && !uncovered
+                .iter()
+                .any(|unsigned| unsigned.service == spec.name)
+        {
+            uncovered.push(crate::Unsigned {
+                service: spec.name.clone(),
+                needs: crate::Needs::Version,
+            });
+        }
+    }
+    let Some(first) = uncovered.first() else {
+        return Ok(());
+    };
+    let names: Vec<&str> = uncovered
+        .iter()
+        .map(|unsigned| unsigned.service.as_str())
+        .collect();
+    let message = match first.needs {
+        crate::Needs::Rule => format!(
+            "{}'s automatic deploy rule doesn't approve what it would run now, so no server would start it. Nothing was deployed.",
+            first.service
+        ),
+        crate::Needs::Digest => format!(
+            "{} pulls its image with a login by tag, which no one can sign. Name its image by digest. Nothing was deployed.",
+            first.service
+        ),
+        crate::Needs::Version | crate::Needs::Rebuild => format!(
+            "Nothing signed what {} would run now, so no server would start {}. Nothing was deployed.",
+            names.join(", "),
+            if names.len() == 1 { "it" } else { "them" }
+        ),
+    };
+    Err(error::forbidden(message, json!({ "unsigned": uncovered })))
 }
 
 fn runs_picked(
@@ -1393,9 +1503,70 @@ fn written(spec: &RequestedServiceSpec, namespace: &Namespace) -> Option<RanServ
 /// Returns a storage error, or `corrupt` for a row that doesn't read.
 pub(crate) fn unsigned(
     tx: &mut dyn Tx,
+    keys: (&crate::id::EnvironmentId, &str, &Namespace),
+    saved: &ployz_core::config::SavedEnvironmentIntent,
+    (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
+) -> Result<Vec<crate::Unsigned>, RpcError> {
+    let (environment, _, namespace) = keys;
+    uncovered(tx, keys, saved, (nodes, target), |tx, spec| {
+        reused(tx, environment.as_str(), (nodes, spec), namespace)
+    })
+}
+
+pub(crate) fn unsigned_pinned(
+    tx: &mut dyn Tx,
+    keys: (&crate::id::EnvironmentId, &str, &Namespace),
+    saved: &ployz_core::config::SavedEnvironmentIntent,
+    (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
+    pins: &BTreeMap<ServiceName, TagPin>,
+) -> Result<Vec<crate::Unsigned>, RpcError> {
+    let namespace = keys.2;
+    uncovered(tx, keys, saved, (nodes, target), |_, spec| {
+        Ok(pins
+            .get(&spec.name)
+            .and_then(|pin| runs_picked(spec, pin, namespace).ok()))
+    })
+}
+
+pub(crate) fn unsigned_replay(
+    tx: &mut dyn Tx,
+    source: &super::Stored,
+    saved: &ployz_core::config::SavedEnvironmentIntent,
+    target: &[RequestedServiceSpec],
+) -> Result<Vec<crate::Unsigned>, RpcError> {
+    let organization = organization(tx, &source.summary.id)?;
+    let environment = source.summary.environment_id.clone();
+    let replay = Record {
+        origin: Origin::Replay {
+            source: source.summary.id.clone(),
+        },
+        ..Record::default()
+    };
+    let record = resolved(
+        tx,
+        (
+            &replay,
+            environment.as_str(),
+            organization.as_str(),
+            source.namespace(),
+        ),
+        (&source.nodes, target),
+    )?;
+    uncovered(
+        tx,
+        (&environment, organization.as_str(), source.namespace()),
+        saved,
+        (&source.nodes, target),
+        |_, spec| Ok(record.services.get(&spec.name).cloned()),
+    )
+}
+
+fn uncovered(
+    tx: &mut dyn Tx,
     (environment, organization, namespace): (&crate::id::EnvironmentId, &str, &Namespace),
     saved: &ployz_core::config::SavedEnvironmentIntent,
     (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
+    mut runs: impl FnMut(&mut dyn Tx, &RequestedServiceSpec) -> Result<Option<RanService>, RpcError>,
 ) -> Result<Vec<crate::Unsigned>, RpcError> {
     use crate::Needs;
     use ployz_core::config::ServiceSource;
@@ -1405,7 +1576,7 @@ pub(crate) fn unsigned(
     for spec in target {
         let service = saved_service(saved, nodes, spec);
         let login = service.is_some_and(crate::registry::uses_login);
-        let reused = reused(tx, environment.as_str(), (nodes, spec), namespace)?;
+        let reused = runs(tx, spec)?;
         if let Some(ran) = reused.clone().or_else(|| written(spec, namespace))
             && !versions_for(tx, organization, (namespace, &spec.name), ran.digest)?.is_empty()
         {
@@ -1415,7 +1586,11 @@ pub(crate) fn unsigned(
             .is_some_and(|service| !matches!(service.config.source, ServiceSource::Image { .. }));
         // An image the live registry rule approves runs under it once the spec names its
         // digest: each Server pulls that digest from the registry itself.
-        if !built && approved.contains(&spec.name) && content_addressed(&spec.container.image) {
+        let pinned = reused.as_ref().is_some_and(|ran| ran.pin.is_some());
+        if !built
+            && approved.contains(&spec.name)
+            && (pinned || content_addressed(&spec.container.image))
+        {
             continue;
         }
         let needs = match (built, approved.contains(&spec.name)) {

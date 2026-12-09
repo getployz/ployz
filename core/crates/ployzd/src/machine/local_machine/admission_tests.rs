@@ -1315,6 +1315,59 @@ async fn a_version_admitted_in_its_session_is_placed_again_after_it_ends_and_a_r
 }
 
 #[tokio::test]
+async fn a_deploy_signed_again_after_a_session_lapsed_admits_beside_the_lapsed_version() {
+    let fixture = fixture().await;
+    let (replicated, _server) = crate::corrosion::fake_cluster::store().await;
+    let machine = fixture.machine.clone().with_cluster(Some((
+        replicated,
+        crate::corrosion::AdminClient::new("/no/admin"),
+    )));
+    let operator = machine.at_operator_scope();
+    let spec = opening_shared(&fixture);
+    let wanted = want(&spec);
+    let admit = |versions: Vec<Signed<ServiceVersion>>| {
+        let (operator, wanted) = (operator.clone(), wanted.clone());
+        async move {
+            operator
+                .admit_spec(&wanted, None, &versions, Admit::Record)
+                .await
+        }
+    };
+    let now = Timestamp::now();
+    let first = session_version(&fixture, &spec, session(&fixture, now), now);
+    let admitted = session_version(&fixture, &spec, session(&fixture, now.plus(1)), now.plus(1));
+    admit(vec![admitted.clone()]).await.unwrap();
+
+    let later = now.plus(16 * 60 * 1000);
+    floor_clock(&fixture, later).await;
+    assert!(
+        matches!(
+            admit(vec![first.clone()]).await,
+            Err(Error::DeployRefused(AuthorityRefusal::Expired))
+        ),
+        "a lapsed version no Member admitted stays refused alone"
+    );
+    let early = now.plus(16 * 60 * 1000 - 1);
+    let retry = session_version(&fixture, &spec, session(&fixture, early), early);
+    let retried = admit(vec![retry, first.clone()]).await;
+    assert!(
+        retried.is_ok(),
+        "never admitted before it lapsed: {retried:?}"
+    );
+    let again = session_version(&fixture, &spec, session(&fixture, later), later);
+    let retried = admit(vec![admitted, again.clone(), first.clone()]).await;
+    assert!(retried.is_ok(), "admitted before it lapsed: {retried:?}");
+
+    floor_clock(&fixture, later.plus(16 * 60 * 1000)).await;
+    let placed = admit(vec![again, first.clone()]).await;
+    assert!(
+        placed.is_ok(),
+        "the retry's own session lapsed too: {placed:?}"
+    );
+    assert!(admit(vec![first]).await.is_err());
+}
+
+#[tokio::test]
 async fn a_swap_onto_a_volume_that_arrived_is_refused_and_leaves_the_baton_as_it_was() {
     use ployz_core::baton::{Held, Kind, MachineIds, Mount, Number, Record, ServiceBirth};
     let fixture = fixture().await;

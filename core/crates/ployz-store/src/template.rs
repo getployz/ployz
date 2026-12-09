@@ -1,5 +1,10 @@
 //! Application templates: schema validation, reference sandboxing,
 //! collision-free naming, and atomic `Batch` planning on the existing `store.read` path.
+//!
+//! A spec is read past fields this release doesn't know, so a template can gain an optional
+//! field without hiding it from older readers. A field whose meaning a reader must implement
+//! is named in `requires` instead, and a reader refuses a spec that requires a
+//! [`TemplateFeature`] it doesn't have.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -10,8 +15,9 @@ use ployz_core::config::{
 };
 use ployz_core::{
     ConfigFileName, ConfigName, ProvisionedVolumeMaximumBytes, RpcError, ServiceName,
+    ServiceTemplateId,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -33,6 +39,50 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+macro_rules! template_features {
+    ($($(#[$doc:meta])* $variant:ident = $name:literal,)*) => {
+        /// A feature a template can require: one whose meaning a reader must implement to
+        /// install the template correctly. A name not listed here is unknown to this release,
+        /// and getployz/templates can't compile a template that requires it.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+        pub enum TemplateFeature {
+            $($(#[$doc])* #[serde(rename = $name)] $variant,)*
+        }
+
+        /// Every [`TemplateFeature`]'s name, for readers outside Rust.
+        pub const TEMPLATE_FEATURES: &[&str] = &[$($name),*];
+    };
+}
+
+template_features! {}
+
+/// The names in `requires` this release doesn't implement.
+#[must_use]
+pub fn unsupported_features(requires: &[String]) -> Vec<&str> {
+    requires
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !TEMPLATE_FEATURES.contains(name))
+        .collect()
+}
+
+/// A service's stamp, read past fields this release doesn't know like the rest of a spec.
+fn lenient_stamp<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ServiceTemplate>, D::Error> {
+    #[derive(Deserialize)]
+    struct Stamp {
+        id: ServiceTemplateId,
+        version: NonZeroU32,
+    }
+    Ok(
+        Option::<Stamp>::deserialize(deserializer)?.map(|stamp| ServiceTemplate {
+            id: stamp.id,
+            version: stamp.version,
+        }),
+    )
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum TemplateInputKind {
@@ -44,7 +94,7 @@ pub enum TemplateInputKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TemplateInput {
     pub key: String,
     pub label: String,
@@ -69,13 +119,13 @@ pub struct TemplateInput {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TemplateSource {
     Image { image: String },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TemplateHttpHealthcheck {
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -84,7 +134,7 @@ pub struct TemplateHttpHealthcheck {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TemplateCommandHealthcheck {
     pub command: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -100,7 +150,7 @@ pub enum TemplateHealthcheck {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TemplatePublic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -108,7 +158,7 @@ pub struct TemplatePublic {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TemplateEnvEntry {
     /// Text with `${{ service.KEY }}` references, `${{ inputs.KEY }}`, or a generated
     /// secret as the whole value: `${{ secret(32, "a-zA-Z0-9") }}` for random
@@ -128,11 +178,15 @@ pub struct TemplateEnvEntry {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TemplateService {
     pub key: String,
     pub source: TemplateSource,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_stamp"
+    )]
     #[ts(optional)]
     pub template: Option<ServiceTemplate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -164,14 +218,14 @@ pub struct TemplateService {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TemplateMount {
     pub service: String,
     pub path: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TemplateVolume {
     pub key: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -185,7 +239,7 @@ pub struct TemplateVolume {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TemplateConfigFile {
     pub name: ConfigFileName,
     pub content: String,
@@ -201,7 +255,7 @@ pub struct TemplateConfigFile {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TemplateConfig {
     pub key: String,
     pub files: Vec<TemplateConfigFile>,
@@ -210,7 +264,7 @@ pub struct TemplateConfig {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TemplateGroup {
     pub name: String,
     #[serde(default)]
@@ -221,9 +275,12 @@ pub struct TemplateGroup {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TemplateSpec {
-    pub schema: u32,
+    /// The features a reader must implement to install this template.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<TemplateFeature>>")]
+    pub requires: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub id: Option<String>,
@@ -260,19 +317,12 @@ pub enum TemplateDomainChoice {
     None,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TemplatePlanQuery {
     #[serde(default)]
     pub environment: EnvironmentRef,
-    /// A catalog template's ID, which only released CLIs send: Cloud plans the catalog's spec
-    /// for it. The Store plans only a `spec`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub template_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub spec: Option<Box<TemplateSpec>>,
+    pub spec: Box<TemplateSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub name: Option<String>,
@@ -285,6 +335,21 @@ pub struct TemplatePlanQuery {
     pub secret_inputs_provided: BTreeSet<String>,
     #[serde(default)]
     pub domains: BTreeMap<String, TemplateDomainChoice>,
+}
+
+impl TemplatePlanQuery {
+    /// A plan of `spec` into the default Environment, with no inputs, secrets or domain choices.
+    #[must_use]
+    pub fn of(spec: TemplateSpec) -> Self {
+        Self {
+            environment: EnvironmentRef::default(),
+            spec: Box::new(spec),
+            name: None,
+            inputs: BTreeMap::new(),
+            secret_inputs_provided: BTreeSet::new(),
+            domains: BTreeMap::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -448,26 +513,8 @@ pub(crate) fn plan_query(
     who: &Actor,
     query: &TemplatePlanQuery,
 ) -> Result<TemplatePlanView, RpcError> {
-    let spec: TemplateSpec = match (&query.template_id, &query.spec) {
-        (Some(id), None) => {
-            return Err(error::invalid(
-                format!("Give the {id} template's spec from the template catalog"),
-                json!({ "templateId": id }),
-            ));
-        }
-        (None, Some(spec)) => (**spec).clone(),
-        (Some(_), Some(_)) => {
-            return Err(error::invalid(
-                "Give either templateId or spec, not both",
-                json!({}),
-            ));
-        }
-        (None, None) => {
-            return Err(error::invalid("Give either templateId or spec", json!({})));
-        }
-    };
     let environment = scope::environment(tx, who, &query.environment)?;
-    plan(&spec, &environment, query)
+    plan(&query.spec, &environment, query)
 }
 
 #[derive(Clone, Debug)]
@@ -911,16 +958,17 @@ pub(crate) fn plan(
 /// Validate a [`TemplateSpec`] structurally before planning or sending it to Cloud.
 ///
 /// # Errors
-/// Returns `invalid_argument` if the schema version, inputs, service/volume/config keys,
-/// mounts, or groups are invalid.
+/// Returns `invalid_argument` if the template requires a feature this release doesn't have,
+/// or its inputs, service/volume/config keys, mounts, or groups are invalid.
 pub fn validate_template_spec(spec: &TemplateSpec) -> Result<(), RpcError> {
-    if spec.schema != crate::TEMPLATE_SCHEMA {
+    let unsupported = unsupported_features(&spec.requires);
+    if !unsupported.is_empty() {
         return Err(error::invalid(
             format!(
-                "Unsupported template schema {}; only schema 1 is supported",
-                spec.schema
+                "This template needs {}, which this version of Ployz doesn't have. Update Ployz to install it.",
+                unsupported.join(", ")
             ),
-            json!({ "schema": spec.schema }),
+            json!({ "unsupported": unsupported }),
         ));
     }
     if spec.services.is_empty() {

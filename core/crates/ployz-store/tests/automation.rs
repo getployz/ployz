@@ -1917,6 +1917,7 @@ fn plan(store: &ConfigStore, who: &Actor) -> ployz_store::PlanView {
         .read(
             who,
             &ployz_store::PlanQuery {
+                reapply: Vec::new(),
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 target: true,
@@ -1941,6 +1942,7 @@ fn sources(store: &ConfigStore, who: &Actor, services: &[&str]) -> Vec<String> {
         .read(
             who,
             &ployz_store::PlanQuery {
+                reapply: Vec::new(),
                 services: services
                     .iter()
                     .map(|service| ServiceName::parse(*service).unwrap())
@@ -3448,6 +3450,7 @@ fn plan_pick(store: &ConfigStore, who: &Actor, commit: &str) -> ployz_store::Pic
         .read_trusted(
             who,
             &ployz_store::PlanQuery {
+                reapply: Vec::new(),
                 services: vec![web.clone()],
                 target: true,
                 at: [(web, ployz_store::CommitSha::parse(commit).unwrap())].into(),

@@ -30,13 +30,14 @@ import { variablesResealRequested } from "#/modules/sealing/sealing.events";
 import { type ConfigDeploymentAdmittedEventData, type DeploymentTrigger, configDeploymentAdmitted, configSweepRequested, createConfigDeploymentStartedEvent, createConfigPrCheckRequestedEvent } from "#/modules/config-store/config-store.events";
 import { Database } from "#/server/database.server";
 import { countOrganizationMachines } from "#/modules/runtime/connections.server";
+import { runsPloyz03 } from "#/modules/runtime/daemon-compat";
+import { firstRuntimeRows } from "#/modules/runtime/organization-runtime.server";
 import { readClusterSealing } from "#/modules/sealing/cluster-sealing.server";
 import { writeAdmitted } from "#/modules/volume-placement/volume-placement.server";
 import { type EnvironmentResourceIds, pruneDiscardedCanvasGroups } from "#/modules/canvas/canvas-groups.server";
 import type { StoreAnswer, StoreWriteResult, StoreCall, StoreRead, StoreResult, ViewAnswer } from "./store.contract";
 import { environmentKey } from "./environment-ref";
 import { TRASH_SECONDS } from "./store-trash";
-import { catalogRefusal, readTemplateSpec } from "#/modules/template-catalog/template-catalog.server";
 
 /** One view Cloud reads for itself, with no evidence: its own lookups, such as a Deployment's Namespace for its logs. */
 export const readStore = <Q extends ConfigQuery>(organizationId: string, query: Q) =>
@@ -179,7 +180,11 @@ export const gatherTrusted = Effect.fn("ConfigStore.gatherTrusted")(function* (
     || (call.command.command === "deploy_preview" && call.command.approval != null));
   const signers = signs ? yield* gatherSigners(organizationId) : undefined;
   const sealing = call.operation === "write" ? yield* readClusterSealing(organizationId) : undefined;
-  const trusted: ConfigTrusted = { ...git, domains };
+  const legacy = admits ? yield* firstRuntimeRows(organizationId).pipe(
+    Effect.map((frame) => frame?.machines.some(({ machine }) => runsPloyz03(machine.runtime)) ?? false),
+    Effect.orElseSucceed(() => false),
+  ) : false;
+  const trusted: ConfigTrusted = { ...git, domains, runs_signed: !legacy };
   // Values the Store seals itself go where the browser's do: to the recipient key once the Cluster activated.
   if (sealing?.state === "ready") trusted.sealing = { publicKey: sealing.publicKey };
   if (volumes !== undefined) trusted.volumes = volumes;
@@ -278,7 +283,7 @@ export const callStore = <C extends StoreCall>(
   organizationId: string,
   userId: string | null,
   asked: C,
-  gate: Pick<ConfigTrusted, "approval" | "asks" | "permissions" | "environment" | "from_cli"> = { approval: "not_required" },
+  gate: Pick<ConfigTrusted, "approval" | "asks" | "permissions" | "environment" | "from_cli"> & Partial<Pick<ConfigTrusted, "domains">> = { approval: "not_required" },
 ) => Effect.gen(function* () {
   const store = yield* cloudStore;
   const read: StoreRead = (query) => store.read(organizationId, query);
@@ -296,18 +301,7 @@ export const callStore = <C extends StoreCall>(
     if (call.operation === "read") {
       const query = call.query;
       if (query.query !== "sources") {
-        let effectiveQuery = query;
-        // Released CLIs (v0.4.1 and earlier) name a catalog template by ID: plan the catalog's spec for it.
-        if (query.query === "template_plan" && query.templateId != null && query.spec == null) {
-          const { templateId, ...rest } = query;
-          const spec = yield* readTemplateSpec(templateId).pipe(
-            Effect.map((value) => ({ ok: true as const, value })),
-            Effect.catch((error) => Effect.succeed({ ok: false as const, refusal: catalogRefusal(error) })),
-          );
-          if (!spec.ok) return spec;
-          effectiveQuery = { ...rest, spec: spec.value };
-        }
-        const value = yield* storeTry(() => store.read(organizationId, effectiveQuery, trusted));
+        const value = yield* storeTry(() => store.read(organizationId, query, trusted));
         if (value.view === "domains" || value.view === "domain") {
           const domains = value.view === "domains" ? value.domains : [value.domain];
           yield* syncServiceDomainNotifications(organizationId, value.environment, domains, {
