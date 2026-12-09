@@ -1130,8 +1130,21 @@ fn refuse_pending(
             .services
             .iter()
             .filter(|reader| deploys(reader))
-            .flat_map(|reader| &reader.variables)
-            .flat_map(|variable| variable.value.parts())
+            .flat_map(|reader| {
+                let mounted = reader.config_attachments.iter().flat_map(|mount| {
+                    saved
+                        .configs
+                        .iter()
+                        .filter(move |config| config.resource_id == mount.config_resource_id)
+                        .flat_map(|config| config.files.values())
+                        .flat_map(|file| &file.content)
+                });
+                reader
+                    .variables
+                    .iter()
+                    .flat_map(|variable| variable.value.parts())
+                    .chain(mounted)
+            })
             .filter_map(ployz_core::config::ValuePart::service_ref)
             .find_map(|(lineage, key)| {
                 pending.iter().find_map(|(name, owner, _, generator)| {

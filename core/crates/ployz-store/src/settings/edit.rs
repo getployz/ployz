@@ -661,16 +661,21 @@ fn refuse_twice(steps: &[(SettingPath, Step)], environment: &Environment) -> Res
     for (path, step) in steps {
         let own = matching_path(path, environment);
         let mut writes = vec![(own.clone(), path.clone())];
-        let also = match (step, path.target()) {
-            (Step::Rename { to, .. }, _) => Some(Target::Variable(to.clone())),
+        let mut also = match (step, path.target()) {
+            (Step::Rename { to, .. }, _) => vec![Target::Variable(to.clone())],
             (Step::Set(Value::Object(fields)), Some(Target::Variable(key)))
                 if fields.contains_key("exported") =>
             {
-                Some(Target::Exported(key.clone()))
+                vec![Target::Exported(key.clone())]
             }
-            _ => None,
+            _ => Vec::new(),
         };
-        if let Some(also) = also {
+        if let (Step::Set(value), Some(Target::Variable(_))) = (step, path.target())
+            && let Some(public) = variables::keypair_public_written(value)
+        {
+            also.push(Target::Variable(public));
+        }
+        for also in also {
             let also = SettingPath::at(path.settings_of()?, also);
             if matching_path(&also, environment) != own {
                 writes.push((matching_path(&also, environment), also));

@@ -368,6 +368,19 @@ pub(crate) fn set(
     Ok((true, typed))
 }
 
+pub(crate) fn keypair_public_written(value: &Value) -> Option<VariableKey> {
+    let secret = value
+        .get("secret")
+        .or_else(|| value.get("value")?.get("secret"))?;
+    secret.get("public")?;
+    let Ok(Some(Generator::Keypair(keypair))) =
+        Generator::parse(secret.get("generated")?.as_str()?)
+    else {
+        return None;
+    };
+    VariableKey::parse(keypair.public_variable()).ok()
+}
+
 fn refuse_shared_public(
     service: &SavedServiceIntent,
     key: &VariableKey,

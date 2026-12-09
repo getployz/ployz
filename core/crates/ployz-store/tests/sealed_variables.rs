@@ -480,6 +480,31 @@ fn a_keypair_s_private_key_is_only_ever_sealed_and_its_public_key_lands_beside_i
         json!(public_key(1))
     );
 
+    let error = store
+        .write(
+            &who(),
+            &Edit {
+                environment: EnvironmentRef::default(),
+                expect: None,
+                changes: vec![
+                    Change::Unset {
+                        path: SettingPath::parse("web.env.RELAY_PUBLIC_KEY").unwrap(),
+                    },
+                    Change::Set {
+                        path: SettingPath::parse("web.env.NEXT_KEY").unwrap(),
+                        value: private_key(
+                            "NEXT_KEY",
+                            r#"${{ keypair("ed25519", "relay_public_key") }}"#,
+                            4,
+                            Some(&public_key(4)),
+                            true,
+                        ),
+                    },
+                ],
+            },
+        )
+        .unwrap_err();
+    assert!(error.message.contains("changed twice"), "{error:?}");
     let error = edit(
         &store,
         "web.env.OTHER_KEY",
@@ -520,26 +545,35 @@ fn a_keypair_the_store_is_asked_to_generate_waits_for_the_browser() {
         error.message.contains("Deploy from the dashboard"),
         "{error:?}"
     );
-    store
-        .write(
-            &who(),
-            &CreateService {
-                id: ServiceLineageId::parse(uuid(4)).unwrap(),
-                environment: EnvironmentRef::default(),
-                name: ServiceName::parse("api").unwrap(),
-                image: Some("nginx:1".into()),
-                template: None,
-            },
-        )
-        .unwrap();
+    for (n, name, image) in [(4, "signer", None), (5, "api", Some("nginx:1".into()))] {
+        store
+            .write(
+                &who(),
+                &CreateService {
+                    id: ServiceLineageId::parse(uuid(n)).unwrap(),
+                    environment: EnvironmentRef::default(),
+                    name: ServiceName::parse(name).unwrap(),
+                    image,
+                    template: None,
+                },
+            )
+            .unwrap();
+    }
+    edit_trusted(
+        &store,
+        "signer.env.SIGNER_KEY",
+        json!({ "secret": { "generate": r#"${{ keypair("ed25519", "SIGNER_PUBLIC") }}"# } }),
+        &trusted,
+    )
+    .unwrap();
     set(
         &store,
         "api.env.TRUSTED",
-        json!("${{ web.SIGNING_PUBLIC }}"),
+        json!("${{ signer.SIGNER_PUBLIC }}"),
     );
     let error = try_deploy_services(&store, vec![ServiceName::parse("api").unwrap()]).unwrap_err();
     assert!(
-        error.message.contains("web.SIGNING_KEY has no value yet"),
+        error.message.contains("signer.SIGNER_KEY has no value yet"),
         "{error:?}"
     );
 
