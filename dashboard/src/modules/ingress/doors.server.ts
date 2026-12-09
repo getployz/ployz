@@ -343,11 +343,11 @@ export const switchSigns = Effect.fn("IngressDoors.signs")(function* (organizati
   const planned = yield* switchScope(organizationId, null, want);
   if (planned.kind === "gap") return { kind: "signs", signs: [] } as const;
   if (planned.kind === "refused") return planned;
-  const needed: { readonly place: string; readonly service: string; readonly digest: string | undefined }[] = [];
+  const needed: { readonly place: string; readonly namespace: string; readonly service: string; readonly digest: string | undefined }[] = [];
   for (const { place, plan } of planned.plans) {
     const stops = unsignable(place, plan);
     if (stops !== null) return { kind: "refused", message: stops } as const;
-    for (const { needs, service } of plan.unsigned ?? []) if (needs === "version") needed.push({ place, service, digest: plan.sends?.[service] });
+    for (const { needs, service } of plan.unsigned ?? []) if (needs === "version") needed.push({ place, namespace: plan.namespace, service, digest: plan.sends?.[service] });
   }
   return { kind: "signs", signs: needed } as const;
 });
@@ -355,8 +355,8 @@ export const switchSigns = Effect.fn("IngressDoors.signs")(function* (organizati
 const unsignedNow = Effect.fn("IngressDoors.unsignedNow")(function* (organizationId: string, want: DoorsWant, signed: SwitchSigned) {
   const read = yield* switchSigns(organizationId, want);
   if (read.kind === "refused") return read.message;
-  const missing = read.signs.find(({ place, service, digest }) => !(signed[place] ?? []).some((version) => signs(version, service, digest)));
-  return missing === undefined ? null : `Nothing signed ${missing.service} in ${missing.place} under its new address, so the switch didn't start. Switch again.`;
+  const missing = read.signs.find((needed) => !(signed[needed.place] ?? []).some((version) => signs(version, needed)));
+  return missing === undefined ? null : `Nothing signed ${missing.service} in ${missing.place} under its new address, or your approval ran out, so the switch didn't start. Switch again.`;
 });
 
 const enqueueSwitch = (row: AttemptRow, delivery: "await" | "detach") =>

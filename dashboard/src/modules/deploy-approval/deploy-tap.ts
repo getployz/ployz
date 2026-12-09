@@ -35,7 +35,8 @@ export function moved(version: string | null | undefined, written: number | null
 }
 
 const decodeBody = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ service: Schema.String })));
-const decodeSigned = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ service: Schema.String, digest: Schema.String })));
+const decodeSigned = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ namespace: Schema.String, service: Schema.String, digest: Schema.String })));
+const decodeWindow = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ expires_at: Schema.Number })));
 const decodePicked = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
   builder_service: Schema.String, commit: Schema.String, run_services: Schema.Array(Schema.String),
 })));
@@ -44,9 +45,18 @@ const decodePicked = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Str
 export const versionService = (version: PostedVersion): string | null =>
   Option.getOrNull(Option.map(decodeBody(version.statement.body), ({ service }) => service));
 
-/** Whether `version` signs `service` as `digest`, the spec its runner will send. */
-export const signs = (version: PostedVersion, service: string, digest: string | undefined): boolean =>
-  Option.match(decodeSigned(version.statement.body), { onNone: () => false, onSome: (body) => body.service === service && body.digest === digest });
+/** What `version` signs, or null for a body that doesn't read. */
+export const signedAs = (version: PostedVersion) => Option.getOrNull(decodeSigned(version.statement.body));
+
+/** Whether `version` signs `service` of `namespace` as `digest`, the spec its runner will send, under a session still open at `now`. */
+export const signs = (version: PostedVersion, place: { readonly namespace: string; readonly service: string; readonly digest: string | undefined }, now = Date.now()): boolean => {
+  const grant = version.statement.proposal?.session?.body;
+  const open = grant === undefined || Option.match(decodeWindow(grant), { onNone: () => false, onSome: ({ expires_at }) => expires_at > now });
+  return open && Option.match(decodeSigned(version.statement.body), {
+    onNone: () => false,
+    onSome: (body) => body.namespace === place.namespace && body.service === place.service && body.digest === place.digest,
+  });
+};
 
 export type PlannedPick = NonNullable<PlanView["picks"]>[number];
 

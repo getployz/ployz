@@ -1040,7 +1040,10 @@ pub(crate) fn refuse_unsigned(tx: &mut dyn Tx, id: &DeploymentId) -> Result<(), 
         ),
         (&stored.nodes, &target),
     )?;
-    let uncovered: Vec<crate::Unsigned> = uncovered(
+    let stands = |spec: &RequestedServiceSpec, ran: &RanService| {
+        ran.source.is_some() || ran.built.is_some() || sends(spec, ran, stored.namespace())
+    };
+    let mut uncovered: Vec<crate::Unsigned> = uncovered(
         tx,
         (&environment, organization.as_str(), stored.namespace()),
         &saved,
@@ -1049,17 +1052,44 @@ pub(crate) fn refuse_unsigned(tx: &mut dyn Tx, id: &DeploymentId) -> Result<(), 
             Ok(record
                 .services
                 .get(&spec.name)
-                .filter(|ran| {
-                    ran.source.is_some()
-                        || ran.built.is_some()
-                        || sends(spec, ran, stored.namespace())
-                })
+                .filter(|ran| stands(spec, ran))
                 .cloned())
         },
     )?
     .into_iter()
     .filter(|unsigned| unsigned.needs != crate::Needs::Rebuild)
     .collect();
+    let rules = crate::auto_rule::kept(tx, &environment)?;
+    let approved = crate::auto_rule::approved_by(&rules, stored.namespace(), &saved, &target);
+    uncovered.retain(|unsigned| {
+        let resolves = unsigned.needs == crate::Needs::Version
+            && approved.contains(&unsigned.service)
+            && (target.iter().find(|spec| spec.name == unsigned.service))
+                .and_then(|spec| saved_service(&saved, &stored.nodes, spec))
+                .is_some_and(|service| {
+                    matches!(
+                        service.config.source,
+                        ployz_core::config::ServiceSource::Image { .. }
+                    ) && !crate::registry::uses_login(service)
+                });
+        !resolves
+    });
+    for spec in &target {
+        let stale = recorded
+            .services
+            .get(&spec.name)
+            .is_some_and(|ran| !stands(spec, ran));
+        if stale
+            && !uncovered
+                .iter()
+                .any(|unsigned| unsigned.service == spec.name)
+        {
+            uncovered.push(crate::Unsigned {
+                service: spec.name.clone(),
+                needs: crate::Needs::Version,
+            });
+        }
+    }
     let Some(first) = uncovered.first() else {
         return Ok(());
     };

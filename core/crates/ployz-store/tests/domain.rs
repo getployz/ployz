@@ -1899,7 +1899,7 @@ fn a_reapply_admits_under_versions_signed_for_its_plan() {
             &trusted,
         )
     };
-    let mut other = spec.clone();
+    let mut other = spec;
     other.container.image = "nginx:2".into();
     let stale = ployz_core::authority::PayloadDigest::of(&other, &plan.namespace).unwrap();
     let refused = reapply(2, stale).unwrap_err();

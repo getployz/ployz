@@ -140,7 +140,7 @@ it.live("a switch nothing signed for what it redeploys stops before any Door ope
     yield* bindDoorsRun({ attemptId: change.attemptId, organizationId: ORG }, RUN);
     expect(yield* executeDoorsOnce({ attemptId: change.attemptId, organizationId: ORG }, RUN)).toMatchObject({ state: "failed" });
     const [attempt] = yield* drizzle.select({ failure: ingressDoorsAttempt.failure }).from(ingressDoorsAttempt).where(eq(ingressDoorsAttempt.id, change.attemptId));
-    expect(attempt?.failure).toBe("Nothing signed web in shop/production under its new address, so the switch didn't start. Switch again.");
+    expect(attempt?.failure).toBe("Nothing signed web in shop/production under its new address, or your approval ran out, so the switch didn't start. Switch again.");
     expect(opened).toEqual([]);
     const listed = yield* readStore(ORG, { query: "deployments", environment: production, cursor: null, limit: null });
     expect(listed.deployments.map(({ id }) => id)).toEqual([FIRST]);
