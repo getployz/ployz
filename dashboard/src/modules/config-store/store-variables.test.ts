@@ -103,9 +103,9 @@ const referenced: EnvironmentView = {
 };
 
 it("finds the variables that reference a variable, in either form, and nothing that only looks like one", () => {
-  expect(variableReferrers(referenced, "web", "LOG_LEVEL")).toEqual(["web.UPSTREAM", "worker.BACKEND"]);
-  expect(variableReferrers(referenced, "api", "LOG_LEVEL")).toEqual(["worker.BACKEND", "api.SELF"]);
-  expect(variableReferrers(referenced, "web", "API_KEY")).toEqual([]);
+  expect(variableReferrers(referenced)("web", "LOG_LEVEL")).toEqual(["web.UPSTREAM", "worker.BACKEND"]);
+  expect(variableReferrers(referenced)("api", "LOG_LEVEL")).toEqual(["worker.BACKEND", "api.SELF"]);
+  expect(variableReferrers(referenced)("web", "API_KEY")).toEqual([]);
 });
 
 it("sends update_references only when asked", async () => {
