@@ -10,6 +10,7 @@ use ployz_core::{CheckCode, DeviceKey, RpcError, RpcErrorCode, SealingPublicKey}
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 use super::super::{Error, route};
 use super::members::{Bundle, Roster, Survey};
@@ -332,7 +333,7 @@ pub(in crate::handlers) async fn trust_this_device(
     ui::note_inline(format_args!(
         "Check the page shows device {code}. Waiting for approval... "
     ));
-    let approval = approval(credential, key, cluster, &missing).await?;
+    let (approval, presented) = approval(credential, key, cluster, &missing).await?;
     let (answers, sent) = Bundle::of(vec![approval])
         .send(&client, &roster.reach)
         .await;
@@ -351,7 +352,7 @@ pub(in crate::handlers) async fn trust_this_device(
             .iter()
             .map(|failure| roster.reach.name(&failure.machine_id))
             .collect();
-        Some(report_refusal(credential, key, servers, &roster.members, leaf).await)
+        Some(report_refusal(credential, key, &presented, servers, &roster.members, leaf).await)
     };
     let status = match (&refusal, answers.is_empty()) {
         (Some(_), true) => "refused",
@@ -385,6 +386,7 @@ fn distrusts_passkey(error: &RpcError) -> bool {
 async fn report_refusal(
     credential: &Credential,
     key: DeviceKey,
+    presented: &str,
     servers: Vec<String>,
     members: &[super::members::Member],
     leaf: &clap::ArgMatches,
@@ -404,7 +406,12 @@ async fn report_refusal(
                 .collect(),
         });
     }
-    let body = json!({ "key": key.to_string(), "servers": servers, "devices": devices.unwrap_or_default() });
+    let body = json!({
+        "key": key.to_string(),
+        "approval": hex::encode(Sha256::digest(presented.as_bytes())),
+        "servers": servers,
+        "devices": devices.unwrap_or_default(),
+    });
     let path = format!("device-requests/{}/refusal", key.code());
     let cloud: Refused = match cloud::account::call(credential, Method::POST, &path, Some(&body))
         .await
@@ -492,7 +499,7 @@ async fn approval(
     key: DeviceKey,
     cluster: SealingPublicKey,
     missing: &[KeyMember],
-) -> Result<Signed<KeyStep>, Error> {
+) -> Result<(Signed<KeyStep>, String), Error> {
     let path = format!("device-requests/{}", key.code());
     let deadline = tokio::time::Instant::now() + PATIENCE;
     let text = loop {
@@ -522,7 +529,7 @@ async fn approval(
             if members != missing {
                 return Err(refused());
             }
-            Ok(step)
+            Ok((step, text))
         }
         KeyChange::Trust { .. } | KeyChange::Remove { .. } => Err(refused()),
     }

@@ -16,6 +16,7 @@ const NewDeviceRequest = Schema.Struct({
 
 const DeviceRefusal = Schema.Struct({
   key: Schema.String.check(Schema.isPattern(DEVICE_KEY)),
+  approval: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
   servers: Schema.Array(Schema.String.check(Schema.isMaxLength(128))).check(Schema.isMinLength(1), Schema.isMaxLength(1000)),
   devices: Schema.Array(Schema.String.check(Schema.isPattern(/^[a-z2-7]{10}$/))).check(Schema.isMaxLength(1000)),
 });
@@ -53,12 +54,12 @@ export const deviceRequestCliRoutes = {
     Effect.gen(function* () {
       const refused = shellPersonOnly(caller, "Only a signed-in person can report a refused Device approval.");
       if (refused !== null) return refused;
-      const body = yield* decodeBody(DeviceRefusal, request, "A refusal takes the Device's key, the Servers that refused, and the Devices they trust.");
+      const body = yield* decodeBody(DeviceRefusal, request, "A refusal takes the Device's key, the approval's SHA-256, the Servers that refused, and the Devices they trust.");
       const code = decodeURIComponent(id ?? "").trim().toLowerCase();
       const kept = yield* refuseDeviceRequest({ organizationId: caller.organization.id, userId: caller.userId }, code, body);
-      if (kept === null) return missingRefusal("No such Device request.");
+      if (kept === null) return missingRefusal("No approval of yours is waiting on that Device request.");
       return {
-        passkey: kept.passkey === null ? null : { check_code: kept.passkey.checkCode, install_line: kept.passkey.installLine },
+        passkey: { check_code: kept.passkey.checkCode, install_line: kept.passkey.installLine },
         approve_from: kept.approveFrom,
       };
     }),

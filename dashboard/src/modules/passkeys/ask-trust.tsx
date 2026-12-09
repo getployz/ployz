@@ -26,7 +26,7 @@ export function AskToBeTrusted({ organizationSlug, passkey }: { organizationSlug
 
 export function UntrustedPasskeyNext({ organizationSlug, code }: { organizationSlug: string; code?: string | undefined }) {
   const { data } = useQuery(passkeysQueryOptions(organizationSlug));
-  const passkey = data?.passkeys.find((row) => (code === undefined || row.code === code) && !trustedEverywhere(row));
+  const passkey = data?.passkeys.find((row) => code === undefined ? !trustedEverywhere(row) : row.code === code);
   if (passkey === undefined) return null;
   return (
     <div className="flex flex-col gap-2 pt-1">

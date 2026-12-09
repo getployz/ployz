@@ -7,7 +7,7 @@ import { organization } from "#/modules/organization/tables";
 /** A Server a Device trust names, by the Machine ID and WireGuard key its own Inspect reported. */
 export type DeviceMember = KeyMember;
 
-export type DeviceRefusal = { readonly servers: readonly string[]; readonly passkey: string | null };
+export type DeviceRefusal = { readonly servers: readonly string[]; readonly passkey: string };
 
 /**
  * A pending Device request: the public key a `ployz` device asked to be admitted with, under the code its holder reads

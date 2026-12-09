@@ -1,5 +1,6 @@
 import "@tanstack/react-start/server-only";
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { and, eq, gt, sql } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
 import { deviceCode } from "@ployz/sdk/authority";
 import { type DeviceMember, deviceRequest } from "#/modules/devices/tables";
@@ -88,23 +89,26 @@ const Answered = Schema.Struct({
 export const refuseDeviceRequest = Effect.fn("Devices.refuseDeviceRequest")(function* (
   caller: { readonly organizationId: string; readonly userId: string },
   code: string,
-  refused: { readonly key: string; readonly servers: readonly string[]; readonly devices: readonly string[] },
+  refused: { readonly key: string; readonly approval: string; readonly servers: readonly string[]; readonly devices: readonly string[] },
 ) {
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ approval: deviceRequest.approval }).from(deviceRequest).where(and(
     eq(deviceRequest.organizationId, caller.organizationId), eq(deviceRequest.code, code), eq(deviceRequest.key, refused.key),
     gt(deviceRequest.expiresAt, checkedNow()),
   ));
-  if (row === undefined) return null;
-  const answered = row.approval === null ? Option.none() : Schema.decodeUnknownOption(Schema.fromJsonString(Answered))(row.approval);
-  const passkey = Option.isNone(answered) ? null
-    : yield* ownPasskeyOfCredential(caller.userId, answered.value.proposal.assertions[0]?.credential_id ?? "");
-  yield* drizzle.update(deviceRequest)
-    .set({ approval: null, approvedAt: null, refusal: { servers: refused.servers, passkey: passkey?.code ?? null } })
+  if (row?.approval == null || createHash("sha256").update(row.approval).digest("hex") !== refused.approval) return null;
+  const answered = Schema.decodeUnknownOption(Schema.fromJsonString(Answered))(row.approval);
+  if (Option.isNone(answered)) return null;
+  const passkey = yield* ownPasskeyOfCredential(caller.userId, answered.value.proposal.assertions[0]?.credential_id ?? "");
+  if (passkey === null) return null;
+  const dropped = yield* drizzle.update(deviceRequest)
+    .set({ approval: null, approvedAt: null, refusal: { servers: refused.servers, passkey: passkey.code } })
     .where(and(
       eq(deviceRequest.organizationId, caller.organizationId), eq(deviceRequest.code, code), eq(deviceRequest.key, refused.key),
-      row.approval === null ? isNull(deviceRequest.approval) : eq(deviceRequest.approval, row.approval),
-    ));
-  const from = passkey === null ? null : yield* approvingDevice(caller.userId, refused.devices);
+      eq(deviceRequest.approval, row.approval),
+    ))
+    .returning({ code: deviceRequest.code });
+  if (dropped.length === 0) return null;
+  const from = yield* approvingDevice(caller.userId, refused.devices);
   return { passkey, approveFrom: from?.device ?? null };
 });

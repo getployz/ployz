@@ -82,7 +82,15 @@ async fn a_refused_approval_is_dropped_in_cloud_and_names_the_passkey_and_each_f
     });
     let root = login_matches();
 
-    let refusal = report_refusal(&token(cloud), key, vec!["np1-vm-1".to_owned()], &[], &root).await;
+    let refusal = report_refusal(
+        &token(cloud),
+        key,
+        "{}",
+        vec!["np1-vm-1".to_owned()],
+        &[],
+        &root,
+    )
+    .await;
 
     let (route, body) = heard.lock().unwrap().first().cloned().unwrap();
     assert_eq!(
@@ -91,7 +99,12 @@ async fn a_refused_approval_is_dropped_in_cloud_and_names_the_passkey_and_each_f
     );
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&body).unwrap(),
-        json!({ "key": key.to_string(), "servers": ["np1-vm-1"], "devices": [] })
+        json!({
+            "key": key.to_string(),
+            "approval": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "servers": ["np1-vm-1"],
+            "devices": [],
+        })
     );
     assert_eq!(
         serde_json::to_value(&refusal).unwrap(),
@@ -130,6 +143,7 @@ async fn a_refusal_cloud_cant_name_still_offers_a_new_approval() {
     let refusal = report_refusal(
         &token(cloud),
         key,
+        "{}",
         vec!["a".to_owned(), "b".to_owned()],
         &[],
         &root,

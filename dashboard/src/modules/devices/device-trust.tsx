@@ -91,7 +91,7 @@ export function DeviceTrust({ organizationSlug, code }: { organizationSlug: stri
       {approve.isError
         ? <ProblemAlert problem={problemOf(approve.error, (error) => toErrorMessage(error, "Something went wrong. Try again."))} organizationSlug={organizationSlug} from="device" />
         : refusal !== null && !approve.isPending
-          ? <ProblemAlert problem={{ message: `${serversOf(refusal.servers)} didn't trust the passkey you used. Use another, or trust this one.`, passkey: "untrusted" }} untrustedPasskey={refusal.passkey} organizationSlug={organizationSlug} from="device" />
+          ? <ProblemAlert problem={{ message: `${serversOf(refusal.servers)} doesn't trust the passkey you used. Use another, or trust this one.`, passkey: "untrusted" }} untrustedPasskey={refusal.passkey} organizationSlug={organizationSlug} from="device" />
           : untrusted
             ? <ProblemAlert problem={{ message: "Your servers don't trust your passkey yet.", passkey: "untrusted" }} organizationSlug={organizationSlug} from="device" />
             : null}

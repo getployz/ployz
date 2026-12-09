@@ -2916,8 +2916,22 @@ it.live(
         assert.strictEqual((yield* cli("POST", "device-requests", alice, terms)).status, 200);
         yield* drizzle.update(deviceRequest).set({ approval, approvedAt: new Date() }).where(eq(deviceRequest.organizationId, alice.organization.id));
 
-        const refusal = { key: deviceKey, servers: ["np1-vm-1"], devices: [] };
+        const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+        const refusal = { key: deviceKey, approval: sha(approval), servers: ["np1-vm-1"], devices: [] };
         assert.strictEqual((yield* cli("POST", "device-requests/mmg42klgyq/refusal", bob, refusal)).status, 404);
+        const carol = yield* signUp("carol");
+        const [carolRow] = yield* drizzle.select({ id: user.id }).from(user).where(eq(user.email, "carol@example.test"));
+        const carolId = carolRow?.id ?? assert.fail("no carol");
+        yield* passkeyOf(carolId);
+        yield* drizzle.insert(member).values({ userId: carolId, organizationId: alice.organization.id, role: "admin" });
+        const active = yield* (yield* Auth).handler(new Request(`${origin}/api/auth/organization/set-active`, {
+          method: "POST", headers: { cookie: carol.cookie, origin, "content-type": "application/json" },
+          body: JSON.stringify({ organizationSlug: alice.organization.slug }),
+        }));
+        assert.strictEqual(active.status, 200);
+        assert.strictEqual((yield* cli("POST", "device-requests/mmg42klgyq/refusal", carol, refusal)).status, 404);
+        assert.strictEqual((yield* cli("POST", "device-requests/mmg42klgyq/refusal", alice, { ...refusal, approval: sha("another") })).status, 404);
+        assert.isNotNull((yield* drizzle.select({ approval: deviceRequest.approval }).from(deviceRequest))[0]?.approval);
         const refused = yield* cli("POST", "device-requests/mmg42klgyq/refusal", alice, refusal);
         assert.strictEqual(refused.status, 200, refused.text);
         assert.deepStrictEqual(JSON.parse(refused.text), {
@@ -2928,12 +2942,8 @@ it.live(
         assert.strictEqual((yield* cli("POST", "device-requests", alice, terms)).status, 200);
         assert.isUndefined(JSON.parse((yield* cli("GET", "device-requests/mmg42klgyq", alice)).text).key_step);
         const [row] = yield* drizzle.select({ refusal: deviceRequest.refusal }).from(deviceRequest);
-        assert.deepInclude(row?.refusal, { servers: ["np1-vm-1"], passkey: passkey.code });
-
-        const another = JSON.stringify({ body: "{}", signatures: [] });
-        yield* drizzle.update(deviceRequest).set({ approval: another, approvedAt: new Date() }).where(eq(deviceRequest.organizationId, alice.organization.id));
-        const unnamed = yield* cli("POST", "device-requests/mmg42klgyq/refusal", alice, refusal);
-        assert.deepStrictEqual(JSON.parse(unnamed.text), { passkey: null, approve_from: null });
+        assert.deepStrictEqual(row?.refusal, { servers: ["np1-vm-1"], passkey: passkey.code });
+        assert.strictEqual((yield* cli("POST", "device-requests/mmg42klgyq/refusal", alice, refusal)).status, 404);
       }).pipe(Effect.provide(layer));
     }),
   60_000,
