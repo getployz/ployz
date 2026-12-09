@@ -15,11 +15,12 @@ import { backupsKey, volumeBackupsQuery } from "#/modules/backups/backups.querie
 import { useMemberGate, type RoleGate } from "#/modules/organization/members.queries";
 import { refusalFor } from "#/modules/organization/permissions";
 
-export function VolumeBackups({ organizationSlug, environment, volumeId, volumeName, servers, taken, restoreGate }: {
+export function VolumeBackups({ organizationSlug, environment, volumeId, volumeName, mounts, servers, taken, restoreGate }: {
   organizationSlug: string;
   environment: EnvironmentRef;
   volumeId: string;
   volumeName: string;
+  mounts: readonly { readonly service: string; readonly path: string }[];
   servers: readonly RestoreServer[];
   taken: ReadonlySet<string>;
   restoreGate: RoleGate;
@@ -64,7 +65,7 @@ export function VolumeBackups({ organizationSlug, environment, volumeId, volumeN
     </div>
     {backUp.isError ? <FieldError>{backUp.error.message}</FieldError> : null}
     <BackupList backups={backups.backups} restore={restoreGate.allowed && backups.origin !== null ? {
-      organizationSlug, environment, origin: backups.origin, record: backups.bucket.record, volumeName, servers, taken,
+      organizationSlug, environment, origin: backups.origin, record: backups.bucket.record, volumeName, mounts, servers, taken,
     } : null} />
   </div>;
 }

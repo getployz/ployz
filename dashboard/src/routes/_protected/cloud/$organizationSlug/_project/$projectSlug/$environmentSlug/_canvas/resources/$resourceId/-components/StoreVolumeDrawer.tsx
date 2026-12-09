@@ -227,7 +227,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
           <TabsContent value="backups" className="mt-3 min-h-0 flex-1 overflow-clip">
             <TabBody>
               {managed ? <VolumeBackups organizationSlug={organizationSlug} environment={environment} volumeId={volume.id} volumeName={volume.name}
-                servers={storageServers} taken={new Set(volumes.map((other) => other.name))} restoreGate={operateGate} />
+                mounts={volume.shared_writes ? [] : volume.mounts} servers={storageServers} taken={new Set(volumes.map((other) => other.name))} restoreGate={operateGate} />
                 : <Unmanaged removing={removing} deployed={volume.deployed} />}
             </TabBody>
           </TabsContent>

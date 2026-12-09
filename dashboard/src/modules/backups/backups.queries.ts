@@ -5,6 +5,7 @@ import type { ConfigCommand, EnvironmentRef, MachineId, RestoreListing, RestoreS
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { invalidateViews } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
+import { mountChange } from "#/modules/config-store/store-volumes";
 import { approvedBackupRestore, restoreBackupCommand, type RestoreTerms } from "#/modules/volumes/restore";
 import { runRestoreServerFn } from "#/modules/volumes/volumes.functions";
 import type { Backup } from "./backups";
@@ -50,6 +51,8 @@ export type BackupRestore = {
   readonly backup: Backup;
   readonly server: MachineId;
   readonly name: string;
+  /** The restored Volume's source and the mounts that move to the new Volume on the next deploy. */
+  readonly moves: { readonly volume: string; readonly mounts: readonly { readonly service: string; readonly path: string }[] } | null;
 };
 
 type BackupRestoreRun = { readonly volumeId: string; readonly environment: EnvironmentRef; readonly terms: RestoreTerms; readonly step: Signed; readonly expiresAt: number };
@@ -78,9 +81,10 @@ function useBackupRestoreRun(organizationSlug: string) {
 type Staged = Pick<RestoreStaged, "namespace" | "source" | "into" | "birth">;
 
 async function signAndRun(queryClient: QueryClient, run: ReturnType<typeof useBackupRestoreRun>, organizationSlug: string, environment: EnvironmentRef,
-  volumeId: string, staged: Staged, server: MachineId, origin: string, record: string, backup: Backup) {
+  volumeId: string, staged: Staged, server: MachineId, origin: string, record: string, backup: Backup, signed: () => Promise<void> = async () => undefined) {
   const approved = await approvedBackupRestore(queryClient, organizationSlug, staged, server,
     { origin, manifest: backup.manifest, record, guid: backup.guid, snappedAt: backup.snappedAt });
+  await signed();
   const terms: RestoreTerms = {
     namespace: staged.namespace, machine: server, source: staged.source, sourceBirth: null, into: staged.into, birth: staged.birth,
     point: { guid: backup.guid, takenAtSeconds: Math.floor(backup.snappedAt / 1000) },
@@ -103,7 +107,11 @@ export function useBackupRestore(organizationSlug: string) {
     minted.current.set(key, command);
     const staged = await writer.commit(command);
     if (staged.written !== "restored") throw new Error("The restore wasn't staged. Try again.");
-    await signAndRun(queryClient, run, organizationSlug, restore.environment, staged.volume.id, staged, restore.server, restore.origin, restore.record, restore.backup);
+    const { moves } = restore;
+    await signAndRun(queryClient, run, organizationSlug, restore.environment, staged.volume.id, staged, restore.server, restore.origin, restore.record, restore.backup,
+      moves === null || moves.mounts.length === 0 ? undefined : () => writer.edit({ environment: restore.environment, changes: moves.mounts.flatMap((mount) => [
+        mountChange(mount.service, moves.volume, null), mountChange(mount.service, staged.volume.name, mount.path),
+      ]) }).then(() => undefined));
     minted.current.delete(key);
     return staged.volume;
   };

@@ -38,6 +38,8 @@ export type RestoreTarget = {
   readonly origin: string;
   readonly record: string;
   readonly volumeName: string;
+  /** Where the Volume is mounted now: those mounts move to the restored Volume on the next deploy. */
+  readonly mounts: readonly { readonly service: string; readonly path: string }[];
   readonly servers: readonly RestoreServer[];
   readonly taken: ReadonlySet<string>;
 };
@@ -72,6 +74,7 @@ function RestoreBackupDialog({ target, backup, onClose }: { target: RestoreTarge
   const [picked, setPicked] = useState<EnvironmentRef | null>(null);
   const environment = target.environment ?? picked;
   const restore = useBackupRestore(target.organizationSlug);
+  const moved = target.mounts.length === 0 ? null : [...new Set(target.mounts.map((mount) => mount.service))].join(", ");
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const clash = target.taken.has(name) ? `A volume here is already named ${name}.` : null;
@@ -82,7 +85,8 @@ function RestoreBackupDialog({ target, backup, onClose }: { target: RestoreTarge
     if (!ready || environment === null) return;
     setPending(true);
     setProblem(null);
-    restore({ environment, origin: target.origin, record: target.record, backup, server, name: name.trim() })
+    restore({ environment, origin: target.origin, record: target.record, backup, server, name: name.trim(),
+      moves: target.mounts.length === 0 ? null : { volume: target.volumeName, mounts: target.mounts } })
       .then((volume) => {
         toast(`Restoring into ${volume.name}`);
         onClose();
@@ -95,7 +99,9 @@ function RestoreBackupDialog({ target, backup, onClose }: { target: RestoreTarge
       <form onSubmit={submit}>
         <DialogHeader>
           <DialogTitle>Restore {target.volumeName}</DialogTitle>
-          <DialogDescription>{backupMoment(backup)} into a new volume. Nothing mounts it.</DialogDescription>
+          <DialogDescription>{moved === null
+            ? `${backupMoment(backup)} into a new volume. Nothing mounts it.`
+            : `${moved} gets a new volume with this backup's data on the next deploy. ${target.volumeName} stays, not in use.`}</DialogDescription>
         </DialogHeader>
         <FieldGroup className="py-4">
           {target.environment === null ? <EnvironmentField organizationSlug={target.organizationSlug} value={picked} onChange={setPicked} /> : null}

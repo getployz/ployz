@@ -113,7 +113,7 @@ function DeletedVolumeSheet({ organizationSlug, volume, record, canRestore, onCl
       </SheetHeader>
       <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 pb-4">
         {volume === null ? null : <BackupList backups={volume.backups} restore={canRestore ? {
-          organizationSlug, environment: volume.environment, origin: volume.origin, record, volumeName: volume.name ?? volume.origin, servers, taken: new Set(),
+          organizationSlug, environment: volume.environment, origin: volume.origin, record, volumeName: volume.name ?? volume.origin, mounts: [], servers, taken: new Set(),
         } : null} />}
       </div>
     </SheetContent>
