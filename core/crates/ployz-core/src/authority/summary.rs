@@ -207,7 +207,8 @@ impl ChangeSummary {
         rows.extend(rows::logins(prior, spec));
         rows.extend(rows::ports(prior, spec));
         rows.extend(rows::configs(prior, spec));
-        let then = |words: fn(&RequestedServiceSpec) -> Option<String>| prior.map(words);
+        let then =
+            |words: fn(&RequestedServiceSpec) -> Option<String>| rows::Compared::of(prior, words);
         rows.extend(
             [
                 (
@@ -233,7 +234,9 @@ impl ChangeSummary {
                 ),
             ]
             .into_iter()
-            .filter(|(_, changed, before, _, _)| before.is_none() || *changed)
+            .filter(|(_, changed, before, _, _)| {
+                matches!(before, rows::Compared::NoVersion) || *changed
+            })
             .filter_map(|(label, _, before, after, fallback)| {
                 SummaryRow::value(label, before, after, fallback)
             }),

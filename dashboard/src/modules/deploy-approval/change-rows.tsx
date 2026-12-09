@@ -18,7 +18,6 @@ const tone = { loss: "text-destructive", warning: "text-warning", none: "" } sat
 const sign = (mark: Mark) => mark === "added" ? "+" : mark === "changed" ? "~" : mark === "removed" ? "−" : "";
 const counted = (rows: readonly Row[]) => rows.filter((row) => row.shows.kind !== "note").length;
 
-/** One Service's changes: its risky rows always, the rest behind Show. */
 export function ServiceRows({ summary, names }: { summary: Summary; names: ServiceNames }) {
   const risky = summary.rows.filter((row) => row.risk !== "none");
   const rest = summary.rows.filter((row) => row.risk === "none");
@@ -148,7 +147,6 @@ function Line({ row, children }: { row: Row; children?: ReactNode }) {
   );
 }
 
-/** Where a Sealed value comes from, when it was sealed under another key or on another Service. */
 function sealedFrom(summary: Summary, name: string, names: ServiceNames) {
   const parts = summary.variables.find((variable) => variable.name === name)?.value ?? [];
   const labels = parts.flatMap((part) => {

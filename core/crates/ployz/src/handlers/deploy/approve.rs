@@ -943,7 +943,6 @@ pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
     }
 }
 
-/// One summary row as a terminal line: its subject and label, then what it changes to.
 fn row_words(row: &ployz_core::authority::SummaryRow) -> String {
     use ployz_core::authority::{DiffSign, RowShows, VariableChange};
     let mark = |mark: Option<VariableChange>| match mark {
@@ -1017,7 +1016,6 @@ fn row_words(row: &ployz_core::authority::SummaryRow) -> String {
     words
 }
 
-/// Every detail of one Service as it signs, for `--show-signed`.
 fn show_signed(summary: &ployz_core::authority::ChangeSummary, width: usize) {
     use ployz_core::authority::{VariableChange, VariablePart, shown::Shown};
     let say = |line: String| crate::ui::note(crate::ui::escaped(&line));
