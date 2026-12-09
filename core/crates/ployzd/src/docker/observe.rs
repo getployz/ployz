@@ -425,11 +425,7 @@ impl ContainerRuntime {
             std::mem::replace(published, read) != read
         });
         let machine_id = sink.local.record().id();
-        let VolumeInventory {
-            mut volumes,
-            failures,
-            ..
-        } = self.volumes().list_volumes(&machine_id).await?;
+        let listed = self.volumes().list_volumes(&machine_id).await;
         let inspected = sink
             .plugin
             .call::<ployz_core::StorageCapacity>(crate::volume_copy::STORAGE_INSPECT_ROUTE, &())
@@ -441,6 +437,11 @@ impl ContainerRuntime {
             });
             std::mem::replace(published, read.clone()) != read
         });
+        let VolumeInventory {
+            mut volumes,
+            failures,
+            ..
+        } = listed?;
         match inspected {
             Ok(capacity) => observe_copies(&machine_id, &mut volumes, &capacity.copies),
             Err(error) => {
