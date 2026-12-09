@@ -344,6 +344,7 @@ impl Daemon {
         let acme_directory = certificates::directory_url();
         let ingress_data_dir = config.data_dir.clone();
         let ingress_runtime_dir = run_dir.join("ingress");
+        let login_gate_socket = ingress_runtime_dir.join(ingress::login::SOCKET);
         let grants = Arc::new(management::BuildGrants::default());
         let builds = crate::build::Runner::new(build_policy, shutdown.clone())
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
@@ -550,6 +551,15 @@ impl Daemon {
                 )
                 .await
             };
+            let login_gate = async {
+                if !participation.wait().await? {
+                    return Ok(());
+                }
+                optional_plane(local_machine.as_ref().and(link.as_ref()), &shutdown, |_| {
+                    ingress::login::run(login_gate_socket, serving_local.clone(), shutdown.clone())
+                })
+                .await
+            };
             let certificates = async {
                 if !participation.wait().await? {
                     return Ok(());
@@ -635,6 +645,7 @@ impl Daemon {
                 collector,
                 dns,
                 ingress,
+                login_gate,
                 certificates,
                 boot_pass,
                 helper_image,

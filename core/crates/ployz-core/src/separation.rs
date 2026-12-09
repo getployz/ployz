@@ -65,6 +65,11 @@ pub const BATON_MAC_KEY: &[u8] = b"ployz-baton-receipt-key-v1";
 pub const BATON_RECEIPT: &[u8] = b"ployz-baton-receipt/v1\n";
 pub const BATON_STAMP: &[u8] = b"ployz-baton-stamp/v1\n";
 
+/// HKDF label of the key a Ployz login cookie is a MAC under.
+pub const LOGIN_COOKIE_KEY: &[u8] = b"ployz-login-cookie-key-v1";
+/// What a Ployz login cookie's MAC input starts with.
+pub const LOGIN_COOKIE: &[u8] = b"ployz-login-cookie/v1\n";
+
 /// Digest prefix of the code that names a joining Machine.
 pub const JOIN_CODE: &[u8] = b"ployz-join-v1\n";
 
@@ -110,7 +115,7 @@ pub const PREVIEW_BIRTH: &[u8] = b"ployz-preview-birth-v1\0";
 mod tests {
     use super::*;
 
-    const ALL: [(&str, &[u8]); 32] = [
+    const ALL: [(&str, &[u8]); 34] = [
         ("SEALED_VALUE", SEALED_VALUE),
         ("PLATFORM_SEALED", PLATFORM_SEALED),
         ("REGISTRY_LOGIN", REGISTRY_LOGIN),
@@ -143,6 +148,8 @@ mod tests {
         ("BATON_MAC_KEY", BATON_MAC_KEY),
         ("BATON_RECEIPT", BATON_RECEIPT),
         ("BATON_STAMP", BATON_STAMP),
+        ("LOGIN_COOKIE_KEY", LOGIN_COOKIE_KEY),
+        ("LOGIN_COOKIE", LOGIN_COOKIE),
     ];
 
     #[test]
@@ -159,7 +166,7 @@ mod tests {
 
     #[test]
     fn each_string_is_the_bytes_old_machines_and_stored_rows_know() {
-        let expected: [&[u8]; 31] = [
+        let expected: [&[u8]; 34] = [
             b"ployz-sealed-v1",
             b"ployz-platform-sealed-v1",
             b"ployz-registry-login-v1",
@@ -191,6 +198,9 @@ mod tests {
             b"ployz-preview-birth-v1\0",
             b"ployz-baton-receipt-key-v1",
             b"ployz-baton-receipt/v1\n",
+            b"ployz-baton-stamp/v1\n",
+            b"ployz-login-cookie-key-v1",
+            b"ployz-login-cookie/v1\n",
         ];
         for ((name, string), expected) in ALL.iter().zip(expected) {
             assert_eq!(*string, expected, "{name}");

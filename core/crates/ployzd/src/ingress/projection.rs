@@ -1,9 +1,9 @@
 //! The observer-local projection of ingress state that Caddy's config is rendered from.
 
 use ployz_core::{
-    CertificateHost, ContainerAddress, ContainerId, HttpProtocol, IngressHost, Machine, MachineId,
-    PortPublication, ProxyRoutes, QualifiedService, ServiceContainer, hostname_owners,
-    published_hostnames,
+    CertificateHost, ContainerAddress, ContainerId, HttpProtocol, IngressHost, IngressLogin,
+    Machine, MachineId, PortPublication, ProxyRoutes, QualifiedService, ServiceContainer,
+    hostname_owners, published_hostnames,
 };
 use serde::Serialize;
 use std::{
@@ -47,6 +47,9 @@ pub(crate) struct IngressPublication {
     pub(super) http: Option<Vec<IngressEndpoint>>,
     /// Ordered Serving Container endpoints published over HTTPS.
     pub(super) https: Option<Vec<IngressEndpoint>>,
+    /// The login of the first Serving Container that asks for one, so a rollout that adds
+    /// or removes it keeps the hostname behind it until no copy asks.
+    pub(super) login: Option<IngressLogin>,
 }
 
 /// One Serving Container address and container port.
@@ -147,6 +150,11 @@ impl IngressSite {
     }
 
     #[must_use]
+    pub(super) fn login(&self) -> Option<&IngressLogin> {
+        self.publication.as_ref()?.login.as_ref()
+    }
+
+    #[must_use]
     pub(super) fn challenge(&self) -> Option<&CertificateChallenge> {
         self.certificate
             .as_ref()
@@ -201,16 +209,20 @@ impl IngressProjection {
                     hostname,
                     container_port,
                     http_protocol,
+                    login,
                     ..
                 } = port
                 else {
                     continue;
                 };
                 if owners.get(hostname) == Some(&owner) {
-                    sites
+                    let site = sites
                         .get_mut(hostname)
-                        .expect("published hostname was collected above")
-                        .publish(owner.clone(), *http_protocol)
+                        .expect("published hostname was collected above");
+                    if site.login.is_none() {
+                        site.login.clone_from(login);
+                    }
+                    site.publish(owner.clone(), *http_protocol)
                         .push(IngressEndpoint {
                             address,
                             port: *container_port,
@@ -269,6 +281,7 @@ struct SiteBuilder {
     owner: Option<QualifiedService>,
     http: Option<Vec<IngressEndpoint>>,
     https: Option<Vec<IngressEndpoint>>,
+    login: Option<IngressLogin>,
     certificate: Option<ProjectedCertificate>,
 }
 
@@ -291,6 +304,7 @@ impl SiteBuilder {
             owner,
             http: self.http,
             https: self.https,
+            login: self.login,
         });
         IngressSite {
             hostname,
@@ -368,6 +382,7 @@ mod tests {
                 owner: QualifiedService::parse("app/web").unwrap(),
                 http,
                 https,
+                login: None,
             }),
             certificate: (material || challenge).then(|| ProjectedCertificate {
                 challenge: challenge.then(|| {

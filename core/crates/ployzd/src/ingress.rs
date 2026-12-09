@@ -46,6 +46,7 @@ const WATCH_RESNAPSHOT: Duration = Duration::from_secs(5);
 pub(crate) mod caddy;
 mod certificates;
 mod error_page;
+pub(crate) mod login;
 mod projection;
 mod publication_trace;
 mod withheld;
