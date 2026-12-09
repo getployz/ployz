@@ -875,118 +875,62 @@ pub(super) fn flag(matches: &ArgMatches, name: &str) -> bool {
 }
 
 pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
-    use ployz_core::authority::{VariableChange, VariablePart, shown::Shown};
+    use ployz_core::authority::RowRisk;
     let say = |line: String| crate::ui::note(crate::ui::escaped(&line));
-    for change in approved {
+    let shown: Vec<&ApprovedChange> = (approved.iter())
+        .filter(|change| exact || !change.summary.is_unchanged())
+        .collect();
+    let width = (shown.iter())
+        .map(|change| change.summary.service.as_str().chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut risky: Vec<_> = (shown.iter())
+        .flat_map(|change| {
+            (change.summary.rows.iter())
+                .filter(|row| row.risk != RowRisk::None)
+                .map(move |row| (change, row))
+        })
+        .collect();
+    risky.sort_by_key(|(_, row)| row.risk);
+    for (change, row) in risky {
+        let tone = match row.risk {
+            RowRisk::Loss => crate::ui::Tone::Bad,
+            RowRisk::Warning | RowRisk::None => crate::ui::Tone::Change,
+        };
+        let line = format!(
+            "! {:<width$}  {}",
+            change.summary.service.as_str(),
+            row_words(row)
+        );
+        crate::ui::note(tone.paint(crate::ui::escaped(&line)));
+    }
+    for change in &shown {
         let summary = &change.summary;
-        if summary.is_unchanged() && !exact {
-            continue;
+        let mut name = summary.service.to_string();
+        for row in summary.rows.iter().filter(|row| row.risk == RowRisk::None) {
+            let line = format!("  {name:<width$}  {}", row_words(row));
+            match row.shows {
+                ployz_core::authority::RowShows::Note => {
+                    crate::ui::note(crate::ui::Tone::Muted.paint(crate::ui::escaped(&line)));
+                }
+                ployz_core::authority::RowShows::Value { .. }
+                | ployz_core::authority::RowShows::Chips { .. }
+                | ployz_core::authority::RowShows::Configs { .. }
+                | ployz_core::authority::RowShows::Ports { .. } => say(line),
+            }
+            name.clear();
         }
-        say(match summary.changes.is_empty() {
-            true => summary.service.to_string(),
-            false => format!("{}  {}", summary.service, summary.changes.join(", ")),
-        });
-        let row = |label: &str, value: String| say(format!("  {label:<10} {value}"));
         if let Some(reviewed) = &summary.source {
             let source = &reviewed.source;
-            row(
-                "Source",
-                format!(
-                    "{} on {} at {}",
-                    reviewed.repository,
-                    source.git_ref,
-                    source.commit.short()
-                ),
-            );
+            say(format!(
+                "  {name:<width$}  Source  {} on {} at {}",
+                reviewed.repository,
+                source.git_ref,
+                source.commit.short()
+            ));
         }
-        if !exact {
-            if !summary.host.is_empty() {
-                row("Host", summary.host.join(", "));
-            }
-            continue;
-        }
-        if summary.source.is_none() {
-            let image = &summary.image;
-            let mut shown = image.repository.clone();
-            if let Some(tag) = &image.tag {
-                shown = format!("{shown}:{tag}");
-            }
-            if let Some(digest) = &image.digest {
-                shown = format!("{shown} ({})", digest.get(..12).unwrap_or(digest));
-            }
-            if let Some(was) = &image.was {
-                shown = format!("{shown}, was {was}");
-            }
-            row("Image", shown);
-        }
-        let variables: Vec<String> = (summary.variables.iter())
-            .map(|variable| {
-                let value: String = (variable.value.iter())
-                    .map(|part| match part {
-                        VariablePart::Text { text } => Shown::text(text).to_string(),
-                        VariablePart::Sealed {
-                            key,
-                            service,
-                            service_id,
-                        } => {
-                            let from = match (service, service_id) {
-                                (Some(service), _) => format!(" from {}", Shown::text(service)),
-                                (None, Some(_)) => " from another service".to_owned(),
-                                (None, None) => String::new(),
-                            };
-                            format!("[sealed {}{from}]", Shown::text(key))
-                        }
-                    })
-                    .collect();
-                let name = Shown::text(&variable.name);
-                match variable.change {
-                    Some(VariableChange::Removed) => format!("{name} removed"),
-                    Some(VariableChange::Added) => format!("{name}={value} (added)"),
-                    Some(VariableChange::Changed) => format!("{name}={value} (changed)"),
-                    None => format!("{name}={value}"),
-                }
-            })
-            .collect();
-        for (index, variable) in variables.into_iter().enumerate() {
-            row(if index == 0 { "Variables" } else { "" }, variable);
-        }
-        for (index, mount) in summary.storage.iter().enumerate() {
-            let data = if mount.fresh {
-                "new"
-            } else {
-                mount.data.as_str()
-            };
-            let subpath = (mount.subpath.as_deref()).map_or_else(String::new, |subpath| {
-                format!(", subpath {}", Shown::text(subpath))
-            });
-            let access = if mount.read_only {
-                "read-only"
-            } else {
-                "read-write"
-            };
-            row(
-                if index == 0 { "Storage" } else { "" },
-                format!(
-                    "{} at {}{subpath}, {access}, {data}",
-                    Shown::text(&mount.volume),
-                    Shown::text(&mount.target)
-                ),
-            );
-        }
-        if let Some(placement) = &summary.placement {
-            row("Placement", placement.clone());
-        }
-        if let Some(command) = &summary.command {
-            row("Command", command.clone());
-        }
-        if let Some(health) = &summary.health {
-            row("Health", health.clone());
-        }
-        for (index, host) in summary.host.iter().enumerate() {
-            row(if index == 0 { "Host" } else { "" }, host.clone());
-        }
-        for (index, other) in summary.other.iter().enumerate() {
-            row(if index == 0 { "Other" } else { "" }, other.clone());
+        if exact {
+            show_signed(summary, width);
         }
     }
     if exact {
@@ -996,6 +940,164 @@ pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
         }
     } else if !approved.is_empty() {
         crate::ui::note("Add --show-signed to see every detail and the exact text your key signs.");
+    }
+}
+
+/// One summary row as a terminal line: its subject and label, then what it changes to.
+fn row_words(row: &ployz_core::authority::SummaryRow) -> String {
+    use ployz_core::authority::{DiffSign, RowShows, VariableChange};
+    let mark = |mark: Option<VariableChange>| match mark {
+        None => "",
+        Some(VariableChange::Added) => "+",
+        Some(VariableChange::Changed) => "~",
+        Some(VariableChange::Removed) => "-",
+    };
+    let shows = match &row.shows {
+        RowShows::Value {
+            before,
+            after,
+            digest,
+        } => {
+            let mut words = match before {
+                Some(before) => format!("{before} → {after}"),
+                None => after.clone(),
+            };
+            if let Some(digest) = digest {
+                words.push_str(&format!("  {}", digest.get(..7).unwrap_or(digest)));
+            }
+            words
+        }
+        RowShows::Chips { chips } => (chips.iter())
+            .map(|chip| {
+                let lock = if chip.sealed { "sealed " } else { "" };
+                format!("{lock}{}{}", mark(chip.mark), chip.text)
+            })
+            .collect::<Vec<_>>()
+            .join("  "),
+        RowShows::Configs { files } => (files.iter())
+            .map(|file| {
+                let changed = (file.lines.iter())
+                    .filter(|line| matches!(line.sign, DiffSign::Added | DiffSign::Removed))
+                    .count();
+                match (file.mark, changed) {
+                    (Some(VariableChange::Changed), 1) => format!("~{} (1 line)", file.name),
+                    (Some(VariableChange::Changed), lines) if lines > 0 => {
+                        format!("~{} ({lines} lines)", file.name)
+                    }
+                    (mark_of, _) => format!("{}{}", mark(mark_of), file.name),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("  "),
+        RowShows::Ports { ports } => (ports.iter())
+            .map(|port| {
+                format!(
+                    "{}{}:{} → {}/{}",
+                    mark(port.mark),
+                    port.hostname,
+                    port.public,
+                    port.container,
+                    port.protocol
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("  "),
+        RowShows::Note => String::new(),
+    };
+    let mut words = String::new();
+    if let Some(subject) = &row.subject {
+        words.push_str(subject);
+        words.push_str("  ");
+    }
+    words.push_str(&row.label);
+    if !shows.is_empty() {
+        words.push_str("  ");
+        words.push_str(&shows);
+    }
+    words
+}
+
+/// Every detail of one Service as it signs, for `--show-signed`.
+fn show_signed(summary: &ployz_core::authority::ChangeSummary, width: usize) {
+    use ployz_core::authority::{VariableChange, VariablePart, shown::Shown};
+    let say = |line: String| crate::ui::note(crate::ui::escaped(&line));
+    let row = |label: &str, value: String| say(format!("  {:width$}  {label:<10} {value}", ""));
+    if summary.source.is_none() {
+        let image = &summary.image;
+        let mut shown = image.repository.clone();
+        if let Some(tag) = &image.tag {
+            shown = format!("{shown}:{tag}");
+        }
+        if let Some(digest) = &image.digest {
+            shown = format!("{shown} ({})", digest.get(..12).unwrap_or(digest));
+        }
+        row("Image", shown);
+    }
+    let variables: Vec<String> = (summary.variables.iter())
+        .map(|variable| {
+            let value: String = (variable.value.iter())
+                .map(|part| match part {
+                    VariablePart::Text { text } => Shown::text(text).to_string(),
+                    VariablePart::Sealed {
+                        key,
+                        service,
+                        service_id,
+                    } => {
+                        let from = match (service, service_id) {
+                            (Some(service), _) => format!(" from {}", Shown::text(service)),
+                            (None, Some(_)) => " from another service".to_owned(),
+                            (None, None) => String::new(),
+                        };
+                        format!("[sealed {}{from}]", Shown::text(key))
+                    }
+                })
+                .collect();
+            let name = Shown::text(&variable.name);
+            match variable.change {
+                Some(VariableChange::Removed) => format!("{name} removed"),
+                Some(VariableChange::Added) => format!("{name}={value} (added)"),
+                Some(VariableChange::Changed) => format!("{name}={value} (changed)"),
+                None => format!("{name}={value}"),
+            }
+        })
+        .collect();
+    for (index, variable) in variables.into_iter().enumerate() {
+        row(if index == 0 { "Variables" } else { "" }, variable);
+    }
+    for (index, mount) in summary.storage.iter().enumerate() {
+        let data = if mount.fresh {
+            "new"
+        } else {
+            mount.data.as_str()
+        };
+        let subpath = (mount.subpath.as_deref()).map_or_else(String::new, |subpath| {
+            format!(", subpath {}", Shown::text(subpath))
+        });
+        let access = if mount.read_only {
+            "read-only"
+        } else {
+            "read-write"
+        };
+        row(
+            if index == 0 { "Storage" } else { "" },
+            format!(
+                "{} at {}{subpath}, {access}, {data}",
+                Shown::text(&mount.volume),
+                Shown::text(&mount.target)
+            ),
+        );
+    }
+    for (label, value) in [
+        ("Placement", &summary.placement),
+        ("Command", &summary.command),
+        ("Health", &summary.health),
+    ] {
+        if let Some(value) = value {
+            row(label, value.clone());
+        }
+    }
+    for (index, host) in summary.host.iter().enumerate() {
+        row(if index == 0 { "Host" } else { "" }, host.clone());
     }
 }
 

@@ -5,10 +5,16 @@ use serde_json::Value;
 use ts_rs::TS;
 use uuid::Uuid;
 
+mod rows;
+
+pub use rows::{
+    ConfigDiff, DiffLine, DiffSign, PortChange, RowChip, RowRisk, RowShows, SummaryRow,
+};
+
 use super::{
     birth::{Before, MountLines, StorageView},
     deploy::run_fields_cleared,
-    rule_draft::others,
+    rule_draft::settings_by_path,
     shown::Shown,
     source::ReviewedSource,
 };
@@ -21,9 +27,9 @@ use crate::{
 pub struct ChangeSummary {
     pub service: ServiceName,
     pub base: SummaryBase,
-    /// What changes, a few words each: `New service`, or each difference from the version
-    /// approved before. Empty when there is none to compare with.
-    pub changes: Vec<String>,
+    /// Each change from the version approved before, or each setting when there is none,
+    /// riskiest first.
+    pub rows: Vec<SummaryRow>,
     pub image: ImageView,
     /// The source a Server builds, when `image` is its token.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -48,9 +54,6 @@ pub struct ChangeSummary {
     pub health: Option<String>,
     /// What it asks of the host beyond an ordinary Container.
     pub host: Vec<String>,
-    /// Every other setting it signs, as the exact text writes it, but for the labels
-    /// Ployz Cloud sets for itself and a default stop timeout.
-    pub other: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, TS)]
@@ -122,7 +125,7 @@ pub enum VariableChange {
 impl ChangeSummary {
     #[must_use]
     pub fn is_unchanged(&self) -> bool {
-        self.base == SummaryBase::Update && self.changes == [NO_CHANGES] && self.host.is_empty()
+        self.base == SummaryBase::Update && self.rows.is_empty()
     }
 
     #[must_use]
@@ -134,18 +137,28 @@ impl ChangeSummary {
         names: &BTreeMap<Uuid, ServiceName>,
     ) -> Self {
         let against = |prior, base| Self::against(spec, sourced, mounted, (prior, base), names);
+        let noted = |mut summary: Self, rows: Vec<SummaryRow>, note: &str| {
+            summary.rows = rows;
+            summary.rows.push(SummaryRow::note(note));
+            summary
+        };
         match before {
             Some(Before::Approved(approved)) => against(Some(approved.spec()), SummaryBase::Update),
-            Some(Before::New) => against(None, SummaryBase::New),
-            Some(Before::Claimed(_, claimed)) => {
-                let mut changes = against(Some(claimed), SummaryBase::Update).changes;
-                changes.push("against an unchecked version".to_owned());
-                Self {
-                    changes,
-                    ..against(None, SummaryBase::Unknown)
-                }
+            Some(Before::New) => {
+                let summary = against(None, SummaryBase::New);
+                let rows = summary.rows.clone();
+                noted(summary, rows, "New service")
             }
-            Some(Before::Unknown(_)) | None => against(None, SummaryBase::Unknown),
+            Some(Before::Claimed(_, claimed)) => noted(
+                against(None, SummaryBase::Unknown),
+                against(Some(claimed), SummaryBase::Unknown).rows,
+                FIRST_SIGNED,
+            ),
+            Some(Before::Unknown(_)) | None => {
+                let summary = against(None, SummaryBase::Unknown);
+                let rows = summary.rows.clone();
+                noted(summary, rows, FIRST_SIGNED)
+            }
         }
     }
 
@@ -156,21 +169,21 @@ impl ChangeSummary {
         (prior, base): (Option<&RequestedServiceSpec>, SummaryBase),
         names: &BTreeMap<Uuid, ServiceName>,
     ) -> Self {
-        let (image, mut imaged) = image_view(
+        let (image, image_row) = image_view(
             &spec.container.image,
             pinned_tag,
             prior.map(|prior| prior.container.image.as_str()),
         );
-        if let Some(source) = source.filter(|_| imaged.is_some()) {
-            imaged = Some(format!("Commit {}", source.source.commit.short()));
-        }
+        let image_row = match source {
+            Some(source) if prior.is_none() || image_row.is_some() => Some(SummaryRow::image(
+                "Commit",
+                None,
+                source.source.commit.short(),
+            )),
+            Some(_) | None => image_row,
+        };
         let variables = variables(spec, prior, names);
         let storage: Vec<StorageView> = mounted.storage.clone();
-        let lines = |spec: &RequestedServiceSpec, scoped: bool| -> Vec<String> {
-            (others(spec, &mounted.targets, scoped).into_iter())
-                .map(String::from)
-                .collect()
-        };
         let differs = |pick: fn(&RequestedServiceSpec) -> Value| {
             prior.is_some_and(|prior| pick(prior) != pick(spec))
         };
@@ -180,116 +193,86 @@ impl ChangeSummary {
             serde_json::to_value(&spec.container.healthcheck).unwrap_or(Value::Null)
         });
         let placed = prior.is_some_and(|prior| placement(prior) != placement(spec));
-        let logins = login_changes(prior, spec);
         let image_default = || Some("Image default".to_owned());
-        let (placement, command, health, other) = match prior {
-            None => (
-                placement(spec),
-                command(spec),
-                health(spec),
-                lines(spec, false),
+        let (placement_words, command_words, health_words) = match prior {
+            None => (placement(spec), command(spec), health(spec)),
+            Some(_) => (
+                placement(spec).filter(|_| placed),
+                started
+                    .then(|| command(spec).or_else(image_default))
+                    .flatten(),
+                checked
+                    .then(|| health(spec).or_else(image_default))
+                    .flatten(),
             ),
-            Some(prior) => {
-                let was = lines(prior, true);
-                let now = lines(spec, false);
-                let field = |line: &str| {
-                    let mut words = line.split(' ');
-                    match (words.next().unwrap_or_default(), words.next()) {
-                        ("pre-deploy", Some(name))
-                            if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
-                        {
-                            format!("pre-deploy {name}")
-                        }
-                        ("pre-deploy", _) => "pre-deploy command".to_owned(),
-                        (first, _) => first.to_owned(),
-                    }
-                };
-                let fields: BTreeSet<String> = now.iter().map(|line| field(line)).collect();
-                let mut other: Vec<String> = (lines(spec, true).iter().zip(&now))
-                    .filter(|(scoped, _)| !was.contains(scoped))
-                    .map(|(_, shown)| shown.clone())
-                    .collect();
-                other.extend(
-                    (was.iter())
-                        .map(|line| field(line))
-                        .filter(|name| !fields.contains(name))
-                        .collect::<BTreeSet<_>>()
-                        .into_iter()
-                        .map(|name| format!("{name} back to default")),
-                );
+        };
+        let host_lines = |spec: &RequestedServiceSpec| -> Vec<String> {
+            (super::deploy::host_sensitive(spec).into_iter())
+                .map(String::from)
+                .collect()
+        };
+        let host = host_lines(spec);
+        let mut rows: Vec<SummaryRow> = image_row.into_iter().collect();
+        rows.extend(rows::variables(&variables, prior));
+        rows.extend(storage.iter().map(SummaryRow::mount));
+        rows.extend(rows::logins(prior, spec));
+        rows.extend(rows::ports(prior, spec));
+        rows.extend(rows::configs(prior, spec));
+        let then = |words: fn(&RequestedServiceSpec) -> Option<String>| prior.map(words);
+        rows.extend(
+            [
                 (
-                    placement(spec).filter(|_| placed),
-                    started
-                        .then(|| command(spec).or_else(image_default))
-                        .flatten(),
-                    checked
-                        .then(|| health(spec).or_else(image_default))
-                        .flatten(),
-                    other,
-                )
-            }
-        };
-        let host = super::deploy::host_sensitive(spec)
+                    "Placement",
+                    placed,
+                    then(placement),
+                    placement(spec),
+                    "Anywhere",
+                ),
+                (
+                    "Start command",
+                    started,
+                    then(command),
+                    command(spec),
+                    "Image default",
+                ),
+                (
+                    "Health check",
+                    checked,
+                    then(health),
+                    health(spec),
+                    "Image default",
+                ),
+            ]
             .into_iter()
-            .map(String::from)
-            .collect();
-        let changes = match base {
-            SummaryBase::New => [vec!["New service".to_owned()], logins].concat(),
-            SummaryBase::Unknown => {
-                [vec!["No approved version to compare".to_owned()], logins].concat()
-            }
-            SummaryBase::Update => changes(
-                imaged,
-                &variables,
-                &storage,
-                (placed, checked, started),
-                (&logins, other.len()),
-            ),
-        };
+            .filter(|(_, changed, before, _, _)| before.is_none() || *changed)
+            .filter_map(|(label, _, before, after, fallback)| {
+                SummaryRow::value(label, before, after, fallback)
+            }),
+        );
+        rows.extend(rows::host(prior.map(host_lines), host.clone()));
+        let settings = |spec: &RequestedServiceSpec| settings_by_path(spec, &mounted.targets);
+        rows.extend(rows::settings(
+            prior.map(settings).as_ref(),
+            &settings(spec),
+        ));
+        rows.sort_by_key(|row| row.risk);
         Self {
             service: spec.name.clone(),
             base,
-            changes,
+            rows,
             image,
             source: source.cloned(),
             variables,
             storage,
-            placement,
-            command,
-            health,
+            placement: placement_words,
+            command: command_words,
+            health: health_words,
             host,
-            other,
         }
     }
 }
 
-fn login_changes(prior: Option<&RequestedServiceSpec>, spec: &RequestedServiceSpec) -> Vec<String> {
-    let logins = |spec: &RequestedServiceSpec| -> BTreeMap<String, Option<crate::IngressLogin>> {
-        spec.ports
-            .iter()
-            .filter_map(|port| match port {
-                crate::PortPublication::Ingress {
-                    hostname, login, ..
-                } => Some((hostname.to_string(), login.clone())),
-                crate::PortPublication::Host { .. } => None,
-            })
-            .collect()
-    };
-    let was = prior.map(logins).unwrap_or_default();
-    logins(spec)
-        .into_iter()
-        .filter_map(|(hostname, login)| {
-            let before = was.get(&hostname).cloned().flatten();
-            match (before, login) {
-                (before, Some(login)) if before.as_ref() != Some(&login) => {
-                    Some(format!("{hostname} {}", login.shown()))
-                }
-                (Some(_), None) => Some(format!("{hostname} no longer requires Ployz login")),
-                _ => None,
-            }
-        })
-        .collect()
-}
+const FIRST_SIGNED: &str = "First signed version";
 
 fn split_image(image: &str) -> (String, Option<String>, Option<String>) {
     let reference = crate::ImageRef::new(image);
@@ -308,32 +291,42 @@ fn split_image(image: &str) -> (String, Option<String>, Option<String>) {
     }
 }
 
-fn image_view(image: &str, tag: Option<&str>, prior: Option<&str>) -> (ImageView, Option<String>) {
+fn image_view(
+    image: &str,
+    tag: Option<&str>,
+    prior: Option<&str>,
+) -> (ImageView, Option<SummaryRow>) {
     let (repository, mut named, digest) = split_image(image);
     if named.is_none() {
         named = tag.and_then(|tag| split_image(tag).1);
     }
     let shown = |repository: &str, tag: Option<&String>| match tag {
-        Some(tag) => format!("{repository}:{tag}"),
-        None => repository.to_owned(),
+        Some(tag) => Shown::text(&format!("{repository}:{tag}")).to_string(),
+        None => Shown::text(repository).to_string(),
     };
-    let (was, change) = match prior.map(split_image) {
-        Some((was_repository, was_tag, _)) if was_repository != repository => {
-            let was = shown(&was_repository, was_tag.as_ref());
-            let change = format!("Image {was} → {}", shown(&repository, named.as_ref()));
-            (Some(was), Some(change))
-        }
-        Some((_, was_tag, _)) if was_tag != named => {
-            let was = was_tag.unwrap_or_else(|| "untagged".to_owned());
-            let now = named.clone().unwrap_or_else(|| "untagged".to_owned());
-            let change = format!("Image {was} → {now}");
-            (Some(was), Some(change))
+    let short = |digest: Option<&String>| -> Option<String> {
+        digest.map(|hex| hex.chars().take(12).collect())
+    };
+    let now = shown(&repository, named.as_ref());
+    let row = |before| SummaryRow::image("Image", before, now.clone());
+    let (was, row) = match prior.map(split_image) {
+        None => (None, Some(row(None).with_digest(short(digest.as_ref())))),
+        Some((was_repository, was_tag, _)) if was_repository != repository || was_tag != named => {
+            let before = shown(&was_repository, was_tag.as_ref());
+            let was = match was_repository == repository {
+                true => was_tag.unwrap_or_else(|| "untagged".to_owned()),
+                false => before.clone(),
+            };
+            let row = row(Some(before)).with_digest(short(digest.as_ref()));
+            (Some(was), Some(row))
         }
         Some((_, _, was_digest)) if was_digest != digest => {
-            let was = was_digest.map(|hex| hex.chars().take(12).collect());
-            (was, Some("New image build".to_owned()))
+            let was = short(was_digest.as_ref());
+            let before = was.clone().unwrap_or_else(|| "untagged".to_owned());
+            let after = short(digest.as_ref()).unwrap_or_else(|| now.clone());
+            (was, Some(SummaryRow::image("Image", Some(before), after)))
         }
-        _ => (None, None),
+        Some(_) => (None, None),
     };
     let view = ImageView {
         repository,
@@ -341,7 +334,7 @@ fn image_view(image: &str, tag: Option<&str>, prior: Option<&str>) -> (ImageView
         digest,
         was,
     };
-    (view, change)
+    (view, row)
 }
 
 fn value_parts(value: &EnvValue, names: &BTreeMap<Uuid, ServiceName>) -> Vec<VariablePart> {
@@ -535,61 +528,6 @@ fn duration(millis: u64) -> String {
         millis if millis % 1000 == 0 => format!("{} s", millis / 1000),
         millis => format!("{millis} ms"),
     }
-}
-
-const NO_CHANGES: &str = "No setting changes";
-
-fn changes(
-    image: Option<String>,
-    variables: &[VariableView],
-    storage: &[StorageView],
-    (placed, checked, started): (bool, bool, bool),
-    (logins, other): (&[String], usize),
-) -> Vec<String> {
-    let mut changes: Vec<String> = image.into_iter().collect();
-    let count = |change: VariableChange| {
-        variables
-            .iter()
-            .filter(|view| view.change == Some(change))
-            .count()
-    };
-    for (change, verb) in [
-        (VariableChange::Added, "added"),
-        (VariableChange::Changed, "changed"),
-        (VariableChange::Removed, "removed"),
-    ] {
-        match count(change) {
-            0 => {}
-            1 => changes.push(format!("1 variable {verb}")),
-            many => changes.push(format!("{many} variables {verb}")),
-        }
-    }
-    for mount in storage {
-        changes.push(match (mount.fresh, mount.confirm) {
-            (true, _) => format!("Volume {} new", mount.volume),
-            (false, true) => format!("Volume {} uses existing data", mount.volume),
-            (false, false) => format!("Volume {} mount changed", mount.volume),
-        });
-    }
-    if placed {
-        changes.push("Placement changed".to_owned());
-    }
-    if started {
-        changes.push("Start command changed".to_owned());
-    }
-    if checked {
-        changes.push("Health check changed".to_owned());
-    }
-    changes.extend(logins.iter().cloned());
-    match other {
-        0 => {}
-        1 => changes.push("1 other setting changed".to_owned()),
-        many => changes.push(format!("{many} other settings changed")),
-    }
-    if changes.is_empty() {
-        changes.push(NO_CHANGES.to_owned());
-    }
-    changes
 }
 
 #[cfg(test)]

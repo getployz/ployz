@@ -82,7 +82,22 @@ fn a_new_service_reads_in_words_from_the_spec_its_exact_lines_sign() {
         panic!("one summary per service: {:?}", draft.summaries);
     };
     assert_eq!(summary.base, SummaryBase::New);
-    assert_eq!(summary.changes, ["New service"]);
+    assert_eq!(
+        labels(summary),
+        [
+            "Variables",
+            "Image",
+            "Volume",
+            "Placement",
+            "Health check",
+            "New service"
+        ]
+    );
+    assert_eq!(
+        summary.rows[0].risk,
+        RowRisk::Warning,
+        "it opens a sealed value"
+    );
     assert_eq!(
         (
             summary.image.repository.as_str(),
@@ -125,7 +140,6 @@ fn a_new_service_reads_in_words_from_the_spec_its_exact_lines_sign() {
             "pg_isready -h 127.0.0.1 -p 5432 every 10 s, 5 s timeout, 3 retries, up to 5 min to start"
         )
     );
-    assert!(summary.other.is_empty(), "{:?}", summary.other);
 
     let exact = draft.lines.join("\n");
     for signed in [
@@ -203,19 +217,102 @@ fn an_update_reads_as_what_differs_from_the_approved_version() {
             .as_deref()
             .is_some_and(|health| health.contains("3 retries"))
     );
-    assert_eq!(summary.other, ["stop_timeout_secs back to default"]);
     assert_eq!(
-        summary.changes,
+        labels(&summary),
         [
-            "Image 17 → 18",
-            "1 variable added",
-            "1 variable removed",
-            "Volume app_postgres-data uses existing data",
-            "Start command changed",
-            "Health check changed",
-            "1 other setting changed"
+            "Volume",
+            "Image",
+            "Variables",
+            "Start command",
+            "Health check",
+            "Stop grace period"
         ]
     );
+    assert_eq!(summary.rows[0].risk, RowRisk::Loss, "{:?}", summary.rows[0]);
+    assert_eq!(
+        value(&summary, "Image"),
+        (
+            Some("ghcr.io/railwayapp-templates/postgres-ssl:17"),
+            "ghcr.io/railwayapp-templates/postgres-ssl:18",
+            Some("b0e2b5723f1a")
+        )
+    );
+    assert_eq!(chips(&summary, "Variables"), ["-OLD", "+PGDATA"]);
+    assert_eq!(
+        value(&summary, "Stop grace period"),
+        (Some("1 min"), "default", None)
+    );
+}
+
+fn labels(summary: &ChangeSummary) -> Vec<&str> {
+    summary.rows.iter().map(|row| row.label.as_str()).collect()
+}
+
+fn row<'a>(summary: &'a ChangeSummary, label: &str) -> &'a SummaryRow {
+    (summary.rows.iter())
+        .find(|row| row.label == label)
+        .unwrap_or_else(|| panic!("no {label} row in {:#?}", summary.rows))
+}
+
+fn value<'a>(
+    summary: &'a ChangeSummary,
+    label: &str,
+) -> (Option<&'a str>, &'a str, Option<&'a str>) {
+    match &row(summary, label).shows {
+        RowShows::Value {
+            before,
+            after,
+            digest,
+        } => (before.as_deref(), after.as_str(), digest.as_deref()),
+        shows @ (RowShows::Chips { .. }
+        | RowShows::Configs { .. }
+        | RowShows::Ports { .. }
+        | RowShows::Note) => panic!("{label} shows {shows:?}"),
+    }
+}
+
+/// Each chip as `+NAME`, `~NAME` or `-NAME`, a Sealed one with a leading `*`.
+fn chips(summary: &ChangeSummary, label: &str) -> Vec<String> {
+    let RowShows::Chips { chips } = &row(summary, label).shows else {
+        panic!("{label} shows no chips");
+    };
+    (chips.iter())
+        .map(|chip| {
+            let mark = match chip.mark {
+                Some(VariableChange::Added) => "+",
+                Some(VariableChange::Changed) => "~",
+                Some(VariableChange::Removed) => "-",
+                None => "",
+            };
+            let sealed = if chip.sealed { "*" } else { "" };
+            format!("{sealed}{mark}{}", chip.text)
+        })
+        .collect()
+}
+
+/// No row reads as JSON: a reader sees words, never braces or brackets.
+fn reads_as_words(summary: &ChangeSummary) {
+    let text = serde_json::to_value(&summary.rows).unwrap();
+    let mut strings = Vec::new();
+    collect_strings(&text, &mut strings);
+    for string in strings {
+        assert!(
+            !string.contains('{') && !string.contains('['),
+            "{string} in {:#?}",
+            summary.rows
+        );
+    }
+}
+
+fn collect_strings(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::String(text) => out.push(text.clone()),
+        Value::Array(items) => items.iter().for_each(|item| collect_strings(item, out)),
+        Value::Object(fields) => fields
+            .values()
+            .for_each(|field| collect_strings(field, out)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
 }
 
 fn no_volume(tag: &str) -> Value {
@@ -252,15 +349,10 @@ fn an_image_someone_else_staged_shows_in_the_review_when_the_base_cant_be_checke
         Before::Claimed(Unknown::Unchecked, was),
     );
     assert_eq!(summary.base, SummaryBase::Unknown);
-    let image = &summary.changes[0];
-    assert!(
-        image.contains("17") && image.contains("18"),
-        "{:?}",
-        summary.changes
-    );
+    assert_eq!(labels(&summary), ["Image", FIRST_SIGNED]);
     assert_eq!(
-        summary.changes.last().map(String::as_str),
-        Some("against an unchecked version")
+        value(&summary, "Image").0,
+        Some("ghcr.io/railwayapp-templates/postgres-ssl:17")
     );
     assert!(!summary.is_unchanged());
     assert!(
@@ -269,7 +361,14 @@ fn an_image_someone_else_staged_shows_in_the_review_when_the_base_cant_be_checke
     );
 
     let unread = summary_against(approved(no_volume("18")), Before::Unknown(Unknown::Unread));
-    assert_eq!(unread.changes, ["No approved version to compare"]);
+    assert_eq!(
+        unread
+            .rows
+            .last()
+            .map(|row| (row.label.as_str(), &row.shows)),
+        Some((FIRST_SIGNED, &RowShows::Note))
+    );
+    assert_eq!(value(&unread, "Image").0, None);
 }
 
 #[test]
@@ -279,54 +378,265 @@ fn only_a_service_as_it_was_approved_reads_as_unchanged() {
     assert!(!summary_against(approved(no_volume("18")), as_approved("17")).is_unchanged());
 }
 
+fn with_ports(ports: Value) -> RequestedServiceSpec {
+    let mut spec = no_volume("18");
+    spec["ports"] = ports;
+    approved(spec)
+}
+
+fn as_approved(spec: RequestedServiceSpec) -> Before {
+    Before::Approved(Approved::unchecked(spec))
+}
+
+fn grafana() -> Value {
+    json!({"mode": "ingress", "hostname": "grafana.acme.com", "load_balancer_port": 443, "container_port": 3000, "http_protocol": "https"})
+}
+
+fn gated(login: Value) -> Value {
+    let mut port = grafana();
+    port["mode"] = json!("ingress_login");
+    port["login"] = login;
+    port
+}
+
 #[test]
 fn a_domain_turning_its_login_on_or_off_reads_as_its_own_change() {
-    let with_port = |port: Value| {
-        let mut spec = no_volume("18");
-        spec["ports"] = json!([port]);
-        approved(spec)
-    };
-    let plain = json!({"mode": "ingress", "hostname": "grafana.acme.com", "load_balancer_port": 443, "container_port": 3000, "http_protocol": "https"});
-    let mut gated = plain.clone();
-    gated["mode"] = json!("ingress_login");
-    gated["login"] = json!({"open": ["/api/health"], "user_header": "X-WEBAUTH-USER"});
-    let as_approved = |spec: RequestedServiceSpec| Before::Approved(Approved::unchecked(spec));
+    let login = gated(json!({"open": ["/api/health"], "user_header": "X-WEBAUTH-USER"}));
     let on = summary_against(
-        with_port(gated.clone()),
-        as_approved(with_port(plain.clone())),
+        with_ports(json!([&login])),
+        as_approved(with_ports(json!([grafana()]))),
     );
-    assert!(
-        on.changes.contains(&"grafana.acme.com requires Ployz login, except /api/health, and sends who signed in as X-WEBAUTH-USER".to_owned()),
-        "{:?}",
-        on.changes
+    assert_eq!(
+        labels(&on),
+        ["Open paths", "Ployz login", "Sends who signed in as"]
     );
-    let off = summary_against(with_port(plain), as_approved(with_port(gated.clone())));
-    assert!(
-        off.changes
-            .contains(&"grafana.acme.com no longer requires Ployz login".to_owned()),
-        "{:?}",
-        off.changes
+    assert_eq!(row(&on, "Open paths").risk, RowRisk::Warning);
+    assert_eq!(
+        row(&on, "Open paths").subject.as_deref(),
+        Some("grafana.acme.com")
     );
+    assert_eq!(chips(&on, "Open paths"), ["+/api/health"]);
+    assert_eq!(value(&on, "Ployz login"), (Some("off"), "on", None));
+    assert_eq!(row(&on, "Ployz login").risk, RowRisk::None);
+    assert_eq!(chips(&on, "Sends who signed in as"), ["+X-WEBAUTH-USER"]);
+    reads_as_words(&on);
+
+    let off = summary_against(
+        with_ports(json!([grafana()])),
+        as_approved(with_ports(json!([&login]))),
+    );
+    assert_eq!(labels(&off), ["Ployz login"]);
+    assert_eq!(value(&off, "Ployz login"), (Some("on"), "off", None));
+    assert_eq!(row(&off, "Ployz login").risk, RowRisk::Warning);
+
     assert!(
         summary_against(
-            with_port(gated.clone()),
-            as_approved(with_port(gated.clone()))
+            with_ports(json!([&login])),
+            as_approved(with_ports(json!([&login])))
         )
         .is_unchanged()
     );
-    for (before, first) in [
+    for (before, note) in [
         (Before::New, "New service"),
-        (
-            Before::Unknown(Unknown::Unread),
-            "No approved version to compare",
-        ),
+        (Before::Unknown(Unknown::Unread), FIRST_SIGNED),
     ] {
+        let summary = summary_against(with_ports(json!([&login])), before);
         assert_eq!(
-            summary_against(with_port(gated.clone()), before).changes,
-            [
-                first,
-                "grafana.acme.com requires Ployz login, except /api/health, and sends who signed in as X-WEBAUTH-USER"
-            ]
+            summary.rows.last().map(|row| row.label.as_str()),
+            Some(note)
         );
+        assert_eq!(value(&summary, "Ployz login"), (None, "on", None));
+        assert_eq!(chips(&summary, "Open paths"), ["/api/health"]);
     }
+}
+
+#[test]
+fn a_login_held_to_fewer_paths_or_opened_wider_is_a_warning() {
+    let everywhere = with_ports(json!([gated(json!({}))]));
+    let admin = with_ports(json!([gated(json!({"only": ["/admin/*"]}))]));
+    let narrowed = summary_against(admin.clone(), as_approved(everywhere.clone()));
+    assert_eq!(
+        value(&narrowed, "Ployz login"),
+        (Some("on"), "/admin/* only", None)
+    );
+    assert_eq!(row(&narrowed, "Ployz login").risk, RowRisk::Warning);
+    let widened = summary_against(everywhere, as_approved(admin));
+    assert_eq!(row(&widened, "Ployz login").risk, RowRisk::None);
+
+    let one = with_ports(json!([gated(json!({"open": ["/a"]}))]));
+    let two = with_ports(json!([gated(json!({"open": ["/a", "/webhook/*"]}))]));
+    let opened = summary_against(two.clone(), as_approved(one.clone()));
+    assert_eq!(chips(&opened, "Open paths"), ["+/webhook/*"]);
+    assert_eq!(row(&opened, "Open paths").risk, RowRisk::Warning);
+    let closed = summary_against(one, as_approved(two));
+    assert_eq!(chips(&closed, "Open paths"), ["-/webhook/*"]);
+    assert_eq!(row(&closed, "Open paths").risk, RowRisk::None);
+}
+
+#[test]
+fn a_changed_port_shows_as_a_table_row_and_a_new_domain_warns() {
+    let mut moved = grafana();
+    moved["container_port"] = json!(8080);
+    let shop = json!({"mode": "ingress", "hostname": "shop.acme.com", "load_balancer_port": 443, "container_port": 3000, "http_protocol": "https"});
+    let summary = summary_against(
+        with_ports(json!([moved, shop])),
+        as_approved(with_ports(json!([grafana()]))),
+    );
+    assert_eq!(labels(&summary), ["Ports"]);
+    let RowShows::Ports { ports } = &row(&summary, "Ports").shows else {
+        panic!("{:?}", summary.rows);
+    };
+    let read: Vec<(&str, &str, &str, &str, Option<VariableChange>)> = (ports.iter())
+        .map(|port| {
+            (
+                port.hostname.as_str(),
+                port.public.as_str(),
+                port.container.as_str(),
+                port.protocol.as_str(),
+                port.mark,
+            )
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (
+                "grafana.acme.com",
+                "443",
+                "8080",
+                "https",
+                Some(VariableChange::Changed)
+            ),
+            (
+                "shop.acme.com",
+                "443",
+                "3000",
+                "https",
+                Some(VariableChange::Added)
+            ),
+        ]
+    );
+    assert_eq!(row(&summary, "Ports").risk, RowRisk::Warning);
+    reads_as_words(&summary);
+}
+
+fn with_configs(files: &[(&str, &str)]) -> RequestedServiceSpec {
+    let mut spec = no_volume("18");
+    spec["configs"] = (files.iter())
+        .map(|(name, text)| json!({"name": name, "content": text.as_bytes()}))
+        .collect();
+    spec["container"]["config_mounts"] = (files.iter())
+        .map(|(name, _)| json!({"config_name": name, "target": format!("/etc/sentry/{name}")}))
+        .collect();
+    approved(spec)
+}
+
+#[test]
+fn a_config_reads_by_its_file_name_with_the_lines_that_changed() {
+    let was = "redis:\n  host: redis.internal\n  port: 6379\nmail: off\nlog: info\na: 1\nb: 2\nworkers: 4\ntimeout: 30\n";
+    let now = "redis:\n  host: redis.shop.internal\n  port: 6379\nmail: off\nlog: info\na: 1\nb: 2\nworkers: 4\ntimeout: 60\n";
+    let summary = summary_against(
+        with_configs(&[("config.yml", now), ("sentry.conf.py", "SENTRY = 1\n")]),
+        as_approved(with_configs(&[("config.yml", was)])),
+    );
+    assert_eq!(labels(&summary), ["Configs"]);
+    let RowShows::Configs { files } = &row(&summary, "Configs").shows else {
+        panic!("{:?}", summary.rows);
+    };
+    let names: Vec<(&str, Option<VariableChange>)> = (files.iter())
+        .map(|file| (file.name.as_str(), file.mark))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("config.yml", Some(VariableChange::Changed)),
+            ("sentry.conf.py", Some(VariableChange::Added))
+        ]
+    );
+    let lines: Vec<(DiffSign, &str)> = (files[0].lines.iter())
+        .map(|line| (line.sign, line.text.as_str()))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (DiffSign::Kept, "redis:"),
+            (DiffSign::Removed, "  host: redis.internal"),
+            (DiffSign::Added, "  host: redis.shop.internal"),
+            (DiffSign::Kept, "  port: 6379"),
+            (DiffSign::Kept, "mail: off"),
+            (DiffSign::Gap, ""),
+            (DiffSign::Kept, "b: 2"),
+            (DiffSign::Kept, "workers: 4"),
+            (DiffSign::Removed, "timeout: 30"),
+            (DiffSign::Added, "timeout: 60"),
+        ]
+    );
+    reads_as_words(&summary);
+}
+
+#[test]
+fn a_sealed_variable_change_warns_and_names_only_its_key() {
+    let mut was = no_volume("18");
+    was["container"]["environment"]["LOG_LEVEL"] = json!("info");
+    let mut now = was.clone();
+    now["container"]["environment"]["LOG_LEVEL"] = json!("debug");
+    now["container"]["environment"]
+        .as_object_mut()
+        .unwrap()
+        .remove("POSTGRES_PASSWORD");
+    let summary = summary_against(approved(now), as_approved(approved(was.clone())));
+    assert_eq!(
+        chips(&summary, "Variables"),
+        ["~LOG_LEVEL", "*-POSTGRES_PASSWORD"]
+    );
+    assert_eq!(row(&summary, "Variables").risk, RowRisk::Warning);
+    assert!(
+        !serde_json::to_string(&summary.rows)
+            .unwrap()
+            .contains(SEALED)
+    );
+
+    let mut plain = was.clone();
+    plain["container"]["environment"]["LOG_LEVEL"] = json!("debug");
+    let summary = summary_against(approved(plain), as_approved(approved(was)));
+    assert_eq!(chips(&summary, "Variables"), ["~LOG_LEVEL"]);
+    assert_eq!(row(&summary, "Variables").risk, RowRisk::None);
+}
+
+#[test]
+fn a_new_build_of_the_same_tag_reads_by_its_digests() {
+    let pinned = |hex: char| {
+        let mut spec = no_volume("18");
+        spec["container"]["image"] = json!(format!(
+            "ghcr.io/railwayapp-templates/postgres-ssl:18@sha256:{}",
+            hex.to_string().repeat(64)
+        ));
+        approved(spec)
+    };
+    let summary = summary_against(pinned('b'), as_approved(pinned('a')));
+    assert_eq!(
+        value(&summary, "Image"),
+        (Some("aaaaaaaaaaaa"), "bbbbbbbbbbbb", None)
+    );
+}
+
+#[test]
+fn every_other_setting_reads_in_words() {
+    let mut was = no_volume("18");
+    was["container"]["labels"]["team"] = json!("web");
+    let mut now = was.clone();
+    now["container"]["labels"]["team"] = json!("shop");
+    now["container"]["stop_timeout_secs"] = json!(90);
+    now["container"]["cap_add"] = json!(["NET_ADMIN"]);
+    let summary = summary_against(approved(now), as_approved(approved(was)));
+    assert_eq!(
+        value(&summary, "Stop grace period"),
+        (Some("default"), "90 s", None)
+    );
+    assert_eq!(value(&summary, "Label"), (Some("web"), "shop", None));
+    assert_eq!(row(&summary, "Label").subject.as_deref(), Some("team"));
+    assert_eq!(chips(&summary, "Host access")[0].chars().next(), Some('+'));
+    assert_eq!(summary.rows[0].label, "Host access");
+    assert_eq!(summary.rows[0].risk, RowRisk::Warning);
+    reads_as_words(&summary);
 }

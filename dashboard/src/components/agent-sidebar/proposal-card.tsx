@@ -8,6 +8,7 @@ import { Button } from "#/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
 import { Spinner } from "#/components/ui/spinner";
 import { keptAnswer } from "#/modules/deploy-approval/kept-answer";
+import { ProposalChanges } from "#/modules/deploy-approval/proposal-changes";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { askPasskey } from "#/modules/passkeys/passkey-statement";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
@@ -112,6 +113,8 @@ function PendingProposal({ organizationSlug, proposal, listed }: { organizationS
   const call = onlyCall(proposal);
   const losses = proposal.steps.flatMap((step, index) => stepLosses(step).map((loss, at) => ({ key: `${index}-${at}`, ...loss })));
   const destroys = losses.length > 0;
+  const [first] = proposal.steps;
+  const deploy = first !== undefined && isDeploy(first) ? first : null;
 
   const land = (answer: Awaited<ReturnType<typeof decideProposal>>) => {
     setSending(false);
@@ -192,6 +195,7 @@ function PendingProposal({ organizationSlug, proposal, listed }: { organizationS
         ) : proposal.project !== null && (
           <p className="text-xs text-muted-foreground">In {proposal.project}/{proposal.environment}</p>
         )}
+        {deploy !== null && <ProposalChanges organizationSlug={organizationSlug} id={proposal.id} command={deploy.deploy.command} />}
         {destroys && (
           <DestroysList label="Destroys">
             {losses.map((loss) => <DestroyedItem key={loss.key}>{loss.verb} <b>{loss.name}</b>{loss.after}</DestroyedItem>)}

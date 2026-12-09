@@ -1,0 +1,163 @@
+import type { ReactNode } from "react";
+import type { VersionsDraft } from "@ployz/sdk";
+import { ArrowRightIcon, LockIcon, PackageIcon, TriangleAlertIcon } from "lucide-react";
+import { Badge } from "#/components/ui/badge";
+import { Button } from "#/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "#/components/ui/table";
+import { cn } from "#/lib/utils";
+
+type Summary = VersionsDraft["summaries"][number];
+type Row = Summary["rows"][number];
+type Risk = Row["risk"];
+type Mark = "added" | "changed" | "removed" | undefined;
+
+export type ServiceNames = ReadonlyMap<string, string>;
+
+const tone = { loss: "text-destructive", warning: "text-warning", none: "" } satisfies Record<Risk, string>;
+const sign = (mark: Mark) => mark === "added" ? "+" : mark === "changed" ? "~" : mark === "removed" ? "−" : "";
+const counted = (rows: readonly Row[]) => rows.filter((row) => row.shows.kind !== "note").length;
+
+/** One Service's changes: its risky rows always, the rest behind Show. */
+export function ServiceRows({ summary, names }: { summary: Summary; names: ServiceNames }) {
+  const risky = summary.rows.filter((row) => row.risk !== "none");
+  const rest = summary.rows.filter((row) => row.risk === "none");
+  const count = counted(summary.rows);
+  const line = (row: Row, index: number) => <ChangeRow key={index} row={row} summary={summary} names={names} />;
+  return (
+    <li className="flex flex-col text-sm">
+      <Collapsible>
+        <div className="flex min-h-7 items-center gap-2">
+          <PackageIcon className="size-4 shrink-0 text-muted-foreground" />
+          <span className="font-medium">{summary.service}</span>
+          <span className="flex-1 text-muted-foreground">{count === 0 ? "" : count === 1 ? "1 change" : `${count} changes`}</span>
+          {rest.length > 0 ? (
+            <CollapsibleTrigger render={<Button variant="ghost" size="xs" />} className="group" aria-label={`Show ${summary.service}`}>
+              <span className="group-data-panel-open:hidden">Show</span>
+              <span className="hidden group-data-panel-open:inline">Hide</span>
+            </CollapsibleTrigger>
+          ) : null}
+        </div>
+        {risky.map(line)}
+        {rest.length > 0 ? <CollapsibleContent className="flex flex-col">{rest.map(line)}</CollapsibleContent> : null}
+      </Collapsible>
+    </li>
+  );
+}
+
+function ChangeRow({ row, summary, names }: { row: Row; summary: Summary; names: ServiceNames }) {
+  const { shows, risk } = row;
+  switch (shows.kind) {
+    case "note":
+      return <p className="py-1 pl-6 text-xs text-muted-foreground">{row.label}</p>;
+    case "value":
+      return (
+        <Line row={row}>
+          <span className="flex items-center gap-1.5 font-mono text-xs">
+            {shows.before === undefined ? null : (
+              <>
+                <span className="text-muted-foreground">{shows.before}</span>
+                <ArrowRightIcon className="size-3 text-muted-foreground" />
+              </>
+            )}
+            <span className={tone[risk]}>{shows.after}</span>
+          </span>
+          {shows.digest === undefined ? null : <span className="font-mono text-xs text-muted-foreground">{shows.digest.slice(0, 7)}</span>}
+        </Line>
+      );
+    case "chips":
+      return (
+        <Line row={row}>
+          {shows.chips.map((chip) => (
+            <Badge key={`${chip.mark ?? ""}${chip.text}`} variant="outline" className="font-mono">
+              {chip.sealed ? <LockIcon data-icon="inline-start" /> : null}
+              {sign(chip.mark)}{chip.text}
+              {chip.sealed ? sealedFrom(summary, chip.text, names) : null}
+            </Badge>
+          ))}
+        </Line>
+      );
+    case "ports":
+      return (
+        <div className="flex flex-col py-1 pl-6">
+          <Line row={row} />
+          <Table className="font-mono text-xs">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Hostname</TableHead>
+                <TableHead>Public</TableHead>
+                <TableHead>Container</TableHead>
+                <TableHead>Protocol</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {shows.ports.map((port) => (
+                <TableRow key={`${port.mark ?? ""}${port.hostname}:${port.public}/${port.protocol}`} className={cn(port.mark === "removed" && "text-muted-foreground line-through")}>
+                  <TableCell>{sign(port.mark)}{port.hostname}</TableCell>
+                  <TableCell>{port.public}</TableCell>
+                  <TableCell>{port.container}</TableCell>
+                  <TableCell>{port.protocol}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      );
+    case "configs":
+      return (
+        <Collapsible>
+          <Line row={row}>
+            {shows.files.map((file) => <span key={file.name} className="font-mono text-xs">{sign(file.mark)}{file.name}</span>)}
+            {shows.files.some((file) => file.lines.length > 0) ? (
+              <CollapsibleTrigger render={<Button variant="link" size="xs" />} className="group">
+                <span className="group-data-panel-open:hidden">View diff</span>
+                <span className="hidden group-data-panel-open:inline">Hide diff</span>
+              </CollapsibleTrigger>
+            ) : null}
+          </Line>
+          <CollapsibleContent>
+            <pre className="ml-6 overflow-auto rounded-md bg-muted px-3 py-2 font-mono text-xs">
+              {shows.files.filter((file) => file.lines.length > 0).map((file) => (
+                <span key={file.name} className="block">
+                  <span className="block text-muted-foreground">{file.name}</span>
+                  {file.lines.map((line, index) => (
+                    <span key={index} className={cn("block", line.sign === "removed" && "text-destructive", (line.sign === "kept" || line.sign === "gap") && "text-muted-foreground")}>
+                      {line.sign === "gap" ? "…" : `${line.sign === "added" ? "+" : line.sign === "removed" ? "-" : " "} ${line.text}`}
+                    </span>
+                  ))}
+                </span>
+              ))}
+            </pre>
+          </CollapsibleContent>
+        </Collapsible>
+      );
+  }
+}
+
+function Line({ row, children }: { row: Row; children?: ReactNode }) {
+  const risky = row.risk !== "none";
+  return (
+    <div className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 py-0.5">
+      <span className="flex w-4 shrink-0 justify-center">
+        {risky ? <TriangleAlertIcon className={cn("size-3.5", tone[row.risk])} /> : null}
+      </span>
+      <span className={cn("flex shrink-0 items-baseline gap-2", tone[row.risk])}>
+        {row.subject === undefined ? null : <span className={cn("font-mono text-xs", !risky && "text-muted-foreground")}>{row.subject}</span>}
+        <span>{row.label}</span>
+      </span>
+      {children === undefined ? null : <span className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-1">{children}</span>}
+    </div>
+  );
+}
+
+/** Where a Sealed value comes from, when it was sealed under another key or on another Service. */
+function sealedFrom(summary: Summary, name: string, names: ServiceNames) {
+  const parts = summary.variables.find((variable) => variable.name === name)?.value ?? [];
+  const labels = parts.flatMap((part) => {
+    if (part.kind !== "sealed") return [];
+    const from = part.service ?? (part.service_id === undefined ? undefined : names.get(part.service_id) ?? "another service");
+    const label = [part.key === name ? null : part.key, from === summary.service ? null : from].filter((word) => word !== null && word !== undefined).join(" from ");
+    return label === "" ? [] : [label];
+  });
+  return labels.length === 0 ? null : <span className="text-muted-foreground">{labels.join(", ")}</span>;
+}

@@ -107,7 +107,8 @@ pub use source::{
     ReviewedSource, SOURCE_IMAGE_PREFIX, SignedSource, SourceBuildMac, SourceBuilt, SourceError,
 };
 pub use summary::{
-    ChangeSummary, ImageView, SummaryBase, VariableChange, VariablePart, VariableView,
+    ChangeSummary, ConfigDiff, DiffLine, DiffSign, ImageView, PortChange, RowChip, RowRisk,
+    RowShows, SummaryBase, SummaryRow, VariableChange, VariablePart, VariableView,
 };
 pub use trash::{TrashAction, TrashApproval, TrashAsk, TrashFacts, TrashTerms};
 pub use trusted_key::{
