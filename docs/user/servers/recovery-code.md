@@ -59,6 +59,37 @@ type. When you add it with a line run on the server (`--command` or an install c
 run `ployz recover --connect` as below.
 `ployz recover` on that computer also uses the copy before it asks for the code.
 
+## Recover from your backup bucket
+
+A [backup bucket](../services/backups.md) keeps its own copy of the key, locked with your
+recovery code, so you can recover without Ployz Cloud. You need the code and the bucket's access
+key.
+
+1. Add a new server that waits for the key in the bucket. It asks for the access key ID and the
+   secret access key.
+
+   ```sh
+   ployz server add ssh://root@HOST --standalone --bucket https://<endpoint>/<bucket> --context recovered
+   ```
+
+2. Give it the key. It asks for the access key again, then the code.
+
+   ```sh
+   ployz recover --bucket https://<endpoint>/<bucket>
+   ```
+
+3. Use the bucket from this cluster, and see what it holds.
+
+   ```sh
+   ployz backup adopt https://<endpoint>/<bucket>
+   ployz backup list
+   ```
+
+4. [Restore](../services/backups.md#restore-a-backup) each volume you need.
+
+`ployz recovery rotate` moves the bucket's copy to the new code too. If it can't, it says to keep
+your old code as well.
+
 ## When sealed values are locked
 
 After you [forget every server](manage-servers.md#forget-servers-you-deleted) and add one again,
