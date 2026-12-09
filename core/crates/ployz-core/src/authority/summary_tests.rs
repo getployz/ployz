@@ -58,11 +58,15 @@ fn postgres(tag: &str) -> Value {
 }
 
 fn asked() -> VersionsAsked {
+    asked_for(postgres("18"))
+}
+
+fn asked_for(service: Value) -> VersionsAsked {
     serde_json::from_value(json!({
         "cluster": (crate::SealingPublicKey::from_bytes([9; 32])),
         "namespace": "little-finch-production",
         "volumes": {"postgres-data": {"name": "postgres-data", "unborn": true}},
-        "services": [postgres("18")],
+        "services": [service],
         "pins": {"ghcr.io/railwayapp-templates/postgres-ssl:18": PIN},
         "operation": "0f8fad5bd9cb469fa16570867728950e",
         "issued_at": 100_000,
@@ -134,6 +138,7 @@ fn a_new_service_reads_in_words_from_the_spec_its_exact_lines_sign() {
         ),
         ("postgres-data", "/var/lib/postgresql/data", true)
     );
+    assert_eq!(value(summary, "Volume").1, "/var/lib/postgresql/data, new");
     assert_eq!(summary.placement.as_deref(), Some("Default region"));
     assert_eq!(
         summary.health.as_deref(),
@@ -375,6 +380,18 @@ fn a_base_cloud_claims_but_no_key_checks_shows_every_setting() {
 }
 
 #[test]
+fn a_volume_reads_with_its_access_and_subpath() {
+    let mut spec = postgres("18");
+    spec["mounts"][0]["read_only"] = json!(true);
+    spec["mounts"][0]["subpath"] = json!("pgdata");
+    let draft = asked_for(spec).draft().unwrap().unwrap();
+    assert_eq!(
+        value(&draft.summaries[0], "Volume").1,
+        "/var/lib/postgresql/data, subpath pgdata, read-only, new"
+    );
+}
+
+#[test]
 fn only_a_service_as_it_was_approved_reads_as_unchanged() {
     let as_approved = |tag: &str| Before::Approved(Approved::unchecked(approved(no_volume(tag))));
     assert!(summary_against(approved(no_volume("18")), as_approved("18")).is_unchanged());
@@ -542,7 +559,11 @@ fn a_config_reads_by_its_file_name_with_the_lines_that_changed() {
         with_configs(&[("config.yml", now), ("sentry.conf.py", "SENTRY = 1\n")]),
         as_approved(with_configs(&[("config.yml", was)])),
     );
-    assert_eq!(labels(&summary), ["Configs"]);
+    assert_eq!(labels(&summary), ["Configs", "Config mounts"]);
+    assert_eq!(
+        chips(&summary, "Config mounts"),
+        ["+sentry.conf.py at /etc/sentry/sentry.conf.py"]
+    );
     let RowShows::Configs { files } = &row(&summary, "Configs").shows else {
         panic!("{:?}", summary.rows);
     };
@@ -575,6 +596,21 @@ fn a_config_reads_by_its_file_name_with_the_lines_that_changed() {
         ]
     );
     reads_as_words(&summary);
+
+    let files = [("config.yml", now), ("extra.yml", "a: 1\n")];
+    let mut moved = serde_json::to_value(with_configs(&files)).unwrap();
+    moved["container"]["config_mounts"] =
+        json!([{"config_name": "config.yml", "target": "/etc/config.yml", "mode": 0o600}]);
+    let summary = summary_against(approved(moved), as_approved(with_configs(&files)));
+    assert_eq!(labels(&summary), ["Config mounts"]);
+    assert_eq!(
+        chips(&summary, "Config mounts"),
+        [
+            "+config.yml at /etc/config.yml, mode 0600",
+            "-config.yml at /etc/sentry/config.yml",
+            "-extra.yml at /etc/sentry/extra.yml"
+        ]
+    );
 }
 
 #[test]
@@ -601,9 +637,36 @@ fn a_sealed_variable_change_warns_and_names_only_its_key() {
 
     let mut plain = was.clone();
     plain["container"]["environment"]["LOG_LEVEL"] = json!("debug");
-    let summary = summary_against(approved(plain), as_approved(approved(was)));
+    let summary = summary_against(approved(plain), as_approved(approved(was.clone())));
     assert_eq!(chips(&summary, "Variables"), ["~LOG_LEVEL"]);
     assert_eq!(row(&summary, "Variables").risk, RowRisk::None);
+
+    let mut unsealed = was.clone();
+    unsealed["container"]["environment"]["POSTGRES_PASSWORD"] = json!("hunter22");
+    let summary = summary_against(approved(unsealed), as_approved(approved(was.clone())));
+    assert_eq!(chips(&summary, "Variables"), ["~POSTGRES_PASSWORD"]);
+    assert_eq!(row(&summary, "Variables").risk, RowRisk::Warning);
+
+    let hooked = |environment: Value| {
+        let mut spec = was.clone();
+        spec["pre_deploy"] = json!({"command": ["migrate"], "environment": environment});
+        approved(spec)
+    };
+    let summary = summary_against(
+        hooked(json!({"MODE": "fast", "TOKEN": password()})),
+        as_approved(hooked(json!({"MODE": "slow"}))),
+    );
+    assert_eq!(labels(&summary), ["Pre-deploy variables"]);
+    assert_eq!(
+        chips(&summary, "Pre-deploy variables"),
+        ["~MODE", "*+TOKEN"]
+    );
+    assert_eq!(row(&summary, "Pre-deploy variables").risk, RowRisk::Warning);
+    assert!(
+        !serde_json::to_string(&summary.rows)
+            .unwrap()
+            .contains(SEALED)
+    );
 }
 
 #[test]

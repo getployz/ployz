@@ -171,7 +171,8 @@ impl ChangeSummary {
             )),
             Some(_) | None => image_row,
         };
-        let variables = variables(spec, prior, names);
+        let hook_variables = variables(hook_environment(spec), prior.map(hook_environment), names);
+        let variables = variables(environment(spec), prior.map(environment), names);
         let storage: Vec<StorageView> = mounted.storage.clone();
         let differs = |pick: fn(&RequestedServiceSpec) -> Value| {
             prior.is_some_and(|prior| pick(prior) != pick(spec))
@@ -202,7 +203,16 @@ impl ChangeSummary {
         };
         let host = host_lines(spec);
         let mut rows: Vec<SummaryRow> = image_row.into_iter().collect();
-        rows.extend(rows::variables(&variables, prior));
+        rows.extend(rows::variables(
+            "Variables",
+            &variables,
+            prior.map(environment),
+        ));
+        rows.extend(rows::variables(
+            "Pre-deploy variables",
+            &hook_variables,
+            prior.map(hook_environment),
+        ));
         rows.extend(storage.iter().map(SummaryRow::mount));
         rows.extend(rows::logins(prior, spec));
         rows.extend(rows::ports(prior, spec));
@@ -354,13 +364,23 @@ fn value_parts(value: &EnvValue, names: &BTreeMap<Uuid, ServiceName>) -> Vec<Var
     }
 }
 
+fn environment(spec: &RequestedServiceSpec) -> &BTreeMap<String, EnvValue> {
+    &spec.container.environment
+}
+
+fn hook_environment(spec: &RequestedServiceSpec) -> &BTreeMap<String, EnvValue> {
+    static NO_HOOK: BTreeMap<String, EnvValue> = BTreeMap::new();
+    spec.pre_deploy
+        .as_ref()
+        .map_or(&NO_HOOK, |hook| &hook.environment)
+}
+
 fn variables(
-    spec: &RequestedServiceSpec,
-    prior: Option<&RequestedServiceSpec>,
+    now: &BTreeMap<String, EnvValue>,
+    was: Option<&BTreeMap<String, EnvValue>>,
     names: &BTreeMap<Uuid, ServiceName>,
 ) -> Vec<VariableView> {
-    let now = &spec.container.environment;
-    let Some(prior) = prior else {
+    let Some(was) = was else {
         return (now.iter())
             .map(|(name, value)| VariableView {
                 name: name.clone(),
@@ -369,7 +389,6 @@ fn variables(
             })
             .collect();
     };
-    let was = &prior.container.environment;
     let json = |value: &EnvValue| serde_json::to_value(value).unwrap_or(Value::Null);
     let mut views: Vec<VariableView> = (now.iter())
         .filter_map(|(name, value)| {

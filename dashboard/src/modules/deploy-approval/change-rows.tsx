@@ -71,7 +71,7 @@ function ChangeRow({ row, summary, names }: { row: Row; summary: Summary; names:
             <Badge key={`${chip.mark ?? ""}${chip.text}`} variant="outline" className="font-mono">
               {chip.sealed ? <LockIcon data-icon="inline-start" /> : null}
               {sign(chip.mark)}{chip.text}
-              {chip.sealed ? sealedFrom(summary, chip.text, names) : null}
+              {chip.sealed && row.label === "Variables" ? sealedFrom(summary, chip.text, names) : null}
             </Badge>
           ))}
         </Line>
