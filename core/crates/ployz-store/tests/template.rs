@@ -193,9 +193,7 @@ fn a_repository_service_installs_with_its_build_limits_and_domains_only_when_req
         "limits".to_owned(),
     ];
 
-    let planned = store
-        .read(&who, &TemplatePlanQuery::of(spec.clone()))
-        .unwrap();
+    let planned = store.read(&who, &TemplatePlanQuery::of(spec)).unwrap();
     assert_eq!(
         planned
             .post_batch_domains
@@ -215,7 +213,9 @@ fn a_repository_service_installs_with_its_build_limits_and_domains_only_when_req
                 &who,
                 &EnvironmentQuery {
                     environment: EnvironmentRef::default(),
-                    path: Some(SettingPath::parse(planned.services["web"].as_str()).unwrap()),
+                    path: Some(
+                        SettingPath::parse(planned.services.get("web").unwrap().as_str()).unwrap()
+                    ),
                     all: false,
                 },
             )
@@ -230,7 +230,7 @@ fn a_repository_service_installs_with_its_build_limits_and_domains_only_when_req
         ("cpuLimit", json!(0.5)),
         ("memLimit", json!(1.0)),
     ] {
-        assert_eq!(values[setting], value, "{setting} in {values}");
+        assert_eq!(values.get(setting), Some(&value), "{setting} in {values}");
     }
 
     let mut image = image_service("worker", BTreeMap::new());
