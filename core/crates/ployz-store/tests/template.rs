@@ -566,7 +566,10 @@ fn custom_domain_override_goes_to_post_batch_domains_and_none_omits() {
             | BatchCommand::AttachConfig(_)
             | BatchCommand::DetachConfig(_)
             | BatchCommand::Edit(_)
-            | BatchCommand::Discard(_) => None,
+            | BatchCommand::Discard(_)
+            | BatchCommand::RemoveService(_)
+            | BatchCommand::RemoveVolume(_)
+            | BatchCommand::RecordApplied(_) => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(logins, [Some(Some(Default::default()))]);

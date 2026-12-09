@@ -75,6 +75,7 @@ const SPANS = {
   approve_rule: false,
   deploy_preview: false,
   close_preview: false,
+  record_applied: false,
   batch: false,
 } satisfies Record<ConfigCommand["command"], boolean>;
 

@@ -90,7 +90,8 @@ export function marksOf(command: ConfigCommand | BatchCommand): Mark[] {
     case "delete_now":
     case "deploy_preview":
     case "close_preview":
-    case "approve_rule": return [];
+    case "approve_rule":
+    case "record_applied": return [];
     default: return absurd(command);
   }
 }
@@ -168,6 +169,7 @@ const KEEPS_REVIEW = {
   approve_rule: false,
   deploy_preview: false,
   close_preview: false,
+  record_applied: true,
   batch: false,
 } satisfies Record<ConfigCommand["command"], boolean>;
 

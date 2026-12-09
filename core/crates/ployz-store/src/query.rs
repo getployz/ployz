@@ -260,4 +260,8 @@ queries! {
     /// Plan an application template into an atomic Batch, sealing slots, and groups.
     TemplatePlan(TemplatePlanQuery) -> TemplatePlanView
         => crate::template::plan_query(tx, who, q);
+    /// Plan a project file into its Environment: what differs, what it removes, and
+    /// the edits since its last apply that it overwrites.
+    ProjectPlan(crate::ProjectPlanQuery) -> crate::ProjectPlanView
+        => crate::project_plan::plan_query(tx, who, q);
 }
