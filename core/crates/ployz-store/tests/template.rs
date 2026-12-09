@@ -106,7 +106,12 @@ fn env_val(value: &str) -> TemplateEnvEntry {
 #[test]
 fn every_catalog_template_plans_commits_and_lowers_cleanly() {
     for (id, installed) in catalog::check(&catalog::dir()) {
-        installed.unwrap_or_else(|err| panic!("template {id} doesn't install: {err}"));
+        let missing =
+            installed.unwrap_or_else(|err| panic!("template {id} doesn't install: {err}"));
+        assert!(
+            missing.is_empty(),
+            "catalog template {id} has unexpected missing secrets"
+        );
     }
 }
 

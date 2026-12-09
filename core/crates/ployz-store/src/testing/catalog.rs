@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use super::backend;
 use crate::{
     Actor, ClusterDomain, ClusterDomainStatus, CreateProject, DiffQuery, DomainEvidence,
-    EnvironmentId, EnvironmentRef, Hostname, OrganizationId, ProjectId, ProjectName,
-    SealingRecipient, TemplateIndex, TemplateIndexEntry, TemplatePlanQuery, TemplateSpec, Trusted,
-    template_catalog,
+    EnvironmentId, EnvironmentRef, Hostname, MissingTemplateSecret, OrganizationId, ProjectId,
+    ProjectName, SealingRecipient, TemplateIndex, TemplateIndexEntry, TemplatePlanQuery,
+    TemplateSpec, Trusted, template_catalog,
 };
 
 /// The fixture's directory, which holds `index.json`.
@@ -41,8 +41,9 @@ pub fn specs() -> Vec<TemplateSpec> {
 
 /// Install every template `dir`'s `index.json` lists the way `ployz template install` and the
 /// dashboard do: read its index entry and spec, plan it into a fresh Project, commit the Batch
-/// and look for broken references. Each template's ID with ployz's refusal, if any.
-pub fn check(dir: &Path) -> Vec<(String, Result<(), String>)> {
+/// and look for broken references. Each template's ID with ployz's refusal, or the secrets
+/// the person installing it must set.
+pub fn check(dir: &Path) -> Vec<(String, Result<Vec<MissingTemplateSecret>, String>)> {
     #[derive(serde::Deserialize)]
     struct Raw {
         templates: Vec<serde_json::Value>,
@@ -70,7 +71,7 @@ pub fn check(dir: &Path) -> Vec<(String, Result<(), String>)> {
     }
 }
 
-fn install(dir: &Path, entry: serde_json::Value) -> Result<(), String> {
+fn install(dir: &Path, entry: serde_json::Value) -> Result<Vec<MissingTemplateSecret>, String> {
     let entry: TemplateIndexEntry = serde_json::from_value(entry)
         .map_err(|err| format!("its index entry doesn't parse: {err}"))?;
     let bytes = std::fs::read(dir.join(entry.spec_path()))
@@ -107,12 +108,6 @@ fn install(dir: &Path, entry: serde_json::Value) -> Result<(), String> {
     let planned = store
         .read(&who, &TemplatePlanQuery::of(spec))
         .map_err(|err| err.message)?;
-    if !planned.missing_secrets.is_empty() {
-        return Err(format!(
-            "it needs secrets no install can generate: {:?}",
-            planned.missing_secrets
-        ));
-    }
     store
         .write_trusted(&who, &planned.batch, &trusted)
         .map_err(|err| err.message)?;
@@ -126,7 +121,7 @@ fn install(dir: &Path, entry: serde_json::Value) -> Result<(), String> {
         )
         .map_err(|err| err.message)?;
     if diff.broken.is_empty() {
-        Ok(())
+        Ok(planned.missing_secrets)
     } else {
         Err(format!("it has broken references: {:?}", diff.broken))
     }

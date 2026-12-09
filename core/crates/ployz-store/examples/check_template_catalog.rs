@@ -19,7 +19,7 @@ fn main() -> ExitCode {
     let mut refused = 0_usize;
     for (id, installed) in &results {
         match installed {
-            Ok(()) => println!("ok      {id}"),
+            Ok(_) => println!("ok      {id}"),
             Err(err) => {
                 refused += 1;
                 println!("refused {id}: {err}");
