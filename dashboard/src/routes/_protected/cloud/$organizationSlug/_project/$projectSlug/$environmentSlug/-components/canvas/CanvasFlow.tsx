@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, use, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useUnchangedNodes } from "./stable-nodes";
 import {
   Background,
@@ -93,6 +93,9 @@ const SHOWN_ARROW = arrowIn(SERVICE_EDGE_SHOWN_COLOR);
 
 const canvasEdgeTypes = { service: ServiceEdge };
 const WIDE_CANVAS = "(min-width: 861px)";
+const KEEP_NODE_POINTER_EVENTS = () => {};
+
+type CanvasGroupActions = Omit<CanvasGroupsContextValue, "groups" | "groupIdOf" | "editingGroupId" | "setEditingGroupId" | "activeGroupId">;
 
 type ActiveDragSession = {
   nodeId: string;
@@ -239,8 +242,10 @@ export function CanvasFlow({
     };
   };
 
-  const groupIdOf = (member: CanvasGroupMemberRef): string | null =>
-    groupIdByKey.get(canvasPositionKey(member)) ?? null;
+  const groupIdOf = useMemo(
+    () => (member: CanvasGroupMemberRef): string | null => groupIdByKey.get(canvasPositionKey(member)) ?? null,
+    [groupIdByKey],
+  );
 
   const pinGroupPositionIfEmptied = (leavingGroupId: string | null, leavingMemberKey: string, boundsSource: ReadonlyMap<string, CanvasRect>) => {
     if (leavingGroupId === null) return;
@@ -259,12 +264,7 @@ export function CanvasFlow({
     }]);
   };
 
-  const groupsContextValue: CanvasGroupsContextValue = {
-    groups: canvasGroups,
-    groupIdOf,
-    editingGroupId,
-    setEditingGroupId,
-    activeGroupId: effectiveActiveGroupId,
+  const groupActions: CanvasGroupActions = {
     enterGroup: (groupId) => {
       setEditingGroupId(null);
       setActiveGroupId(groupId);
@@ -395,6 +395,26 @@ export function CanvasFlow({
       groupMutation.removeGroup({ groupId, releasedPositions });
     },
   };
+  const latestGroupActions = useRef(groupActions);
+  useLayoutEffect(() => {
+    latestGroupActions.current = groupActions;
+  });
+  const groupsContextValue = useMemo<CanvasGroupsContextValue>(() => ({
+    groups: canvasGroups,
+    groupIdOf,
+    editingGroupId,
+    setEditingGroupId,
+    activeGroupId: effectiveActiveGroupId,
+    enterGroup: (groupId) => latestGroupActions.current.enterGroup(groupId),
+    createGroupForNode: (member) => latestGroupActions.current.createGroupForNode(member),
+    createGroupForGroup: (childGroupId) => latestGroupActions.current.createGroupForGroup(childGroupId),
+    assignNodeToGroup: (member, groupId) => latestGroupActions.current.assignNodeToGroup(member, groupId),
+    nestGroupInGroup: (groupId, parentGroupId) => latestGroupActions.current.nestGroupInGroup(groupId, parentGroupId),
+    renameGroup: (groupId, name) => latestGroupActions.current.renameGroup(groupId, name),
+    setGroupColor: (groupId, color) => latestGroupActions.current.setGroupColor(groupId, color),
+    toggleGroupCollapsed: (groupId) => latestGroupActions.current.toggleGroupCollapsed(groupId),
+    removeGroup: (groupId) => latestGroupActions.current.removeGroup(groupId),
+  }), [canvasGroups, groupIdOf, editingGroupId, effectiveActiveGroupId]);
 
   const { selectedNodeId } = useCanvasInspectorSelection();
 
@@ -642,9 +662,7 @@ export function CanvasFlow({
             minZoom={CANVAS_MIN_ZOOM}
             maxZoom={CANVAS_MAX_ZOOM}
             onInit={() => setFlowReady(true)}
-            // React Flow gives a node pointer events only when it has a click handler (or is selectable), so without
-            // one clicks fall through to the pane and the node's link never opens.
-            onNodeClick={() => {}}
+            onNodeClick={KEEP_NODE_POINTER_EVENTS}
             onNodeDragStart={onNodeDragStart}
             onNodeDrag={onNodeDrag}
             onNodeDragStop={onNodeDragStop}
