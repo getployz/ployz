@@ -773,12 +773,6 @@ export function CanvasFlow({
   );
 }
 
-/**
- * Opening or closing the agent narrows or widens the canvas, and React Flow keeps its viewport. Each time it measures a
- * new width, fit the canvas again, unless a node holds the view. Keyed on the width alone: a quick open and close can
- * land before React Flow measures, so the agent's state says nothing about which width the view was fitted to. Not
- * `fitView`: over controlled nodes it waits for a node change that never comes.
- */
 function useSameMapWhileEqual<K, V>(next: ReadonlyMap<K, V>): ReadonlyMap<K, V> {
   const last = useRef(next);
   const previous = last.current;
@@ -789,6 +783,12 @@ function useSameMapWhileEqual<K, V>(next: ReadonlyMap<K, V>): ReadonlyMap<K, V> 
   return kept;
 }
 
+/**
+ * Opening or closing the agent narrows or widens the canvas, and React Flow keeps its viewport. Each time it measures a
+ * new width, fit the canvas again, unless a node holds the view. Keyed on the width alone: a quick open and close can
+ * land before React Flow measures, so the agent's state says nothing about which width the view was fitted to. Not
+ * `fitView`: over controlled nodes it waits for a node change that never comes.
+ */
 function useRefitOnWidthChange(enabled: boolean) {
   const width = useStore((state) => state.width);
   const height = useStore((state) => state.height);
