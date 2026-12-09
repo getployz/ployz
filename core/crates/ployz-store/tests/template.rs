@@ -105,35 +105,8 @@ fn env_val(value: &str) -> TemplateEnvEntry {
 
 #[test]
 fn every_catalog_template_plans_commits_and_lowers_cleanly() {
-    let (_keypair, trusted) = with_cluster_domain();
-    for spec in catalog::specs() {
-        let id = spec.id.as_deref().expect("catalog template has id");
-        let (store, who) = shop();
-        let planned = store
-            .read(&who, &TemplatePlanQuery::of(spec.clone()))
-            .unwrap_or_else(|err| panic!("template {id} failed to plan: {err:?}"));
-        assert!(
-            planned.missing_secrets.is_empty(),
-            "catalog template {id} has unexpected missing secrets"
-        );
-        store
-            .write_trusted(&who, &planned.batch, &trusted)
-            .unwrap_or_else(|err| panic!("template {id} batch failed to commit: {err:?}"));
-
-        let diff = store
-            .read_trusted(
-                &who,
-                &DiffQuery {
-                    environment: EnvironmentRef::default(),
-                },
-                &trusted,
-            )
-            .unwrap_or_else(|err| panic!("template {id} diff failed: {err:?}"));
-        assert!(
-            diff.broken.is_empty(),
-            "template {id} had broken references: {:?}",
-            diff.broken
-        );
+    for (id, installed) in catalog::check(&catalog::dir()) {
+        installed.unwrap_or_else(|err| panic!("template {id} doesn't install: {err}"));
     }
 }
 
