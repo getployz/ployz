@@ -894,6 +894,16 @@ impl Seen {
                 409,
                 json!({ "_tag": "PublicError", "code": "CONFLICT", "message": "Your servers aren't answering. Try again once they are." }),
             ),
+            ("POST", ["upgrade-servers"]) => (
+                200,
+                json!({
+                    "channel": "stable",
+                    "servers": [
+                        { "id": CLOUD_SERVER, "name": "web-1", "attempt": "upg_1" },
+                        { "id": BUSY_SERVER, "name": "web-3", "attempt": "upg_busy" },
+                    ],
+                }),
+            ),
             ("POST", ["servers", BUSY_SERVER, "upgrade"]) => (202, json!({ "id": "upg_busy" })),
             ("GET", ["server-upgrades", "upg_busy"]) => (
                 200,
@@ -7461,6 +7471,41 @@ fn signed_in_an_upgrade_runs_in_cloud_along_the_release_channel() {
     let exact = error(&target, &["server", "upgrade", "0.3.1", CLOUD_SERVER]);
     assert_eq!(exact["code"], json!("invalid_argument"), "{exact}");
     assert_eq!(seen.runs().len(), 3, "an exact version never reaches Cloud");
+}
+
+#[test]
+fn upgrading_every_server_behind_follows_each_to_its_outcome_and_names_the_one_that_never_started()
+{
+    let (target, seen) = running();
+    let (code, upgraded) = ployz(Some(&target), &["server", "upgrade", "--all"]);
+    assert_eq!(
+        code,
+        Some(3),
+        "a Server that took no upgrade makes it partial: {upgraded}"
+    );
+    assert_eq!(
+        upgraded["attempts"][0]["server"],
+        json!(CLOUD_SERVER),
+        "{upgraded}"
+    );
+    assert_eq!(upgraded["attempts"][0]["outcome"], json!("succeeded"));
+    assert_eq!(
+        upgraded["skipped"],
+        json!([{ "server": BUSY_SERVER, "reason": "The Server was busy with a build or another Upgrade, or went offline, so it took no Upgrade." }])
+    );
+    assert_eq!(
+        upgraded["follow_up_error"]["message"],
+        json!("Skipped Server web-3; it took no Upgrade."),
+        "{upgraded}"
+    );
+    assert_eq!(
+        seen.runs(),
+        [
+            "POST upgrade-servers".to_owned(),
+            "GET server-upgrades/upg_1".to_owned(),
+            "GET server-upgrades/upg_busy".to_owned(),
+        ]
+    );
 }
 
 #[test]

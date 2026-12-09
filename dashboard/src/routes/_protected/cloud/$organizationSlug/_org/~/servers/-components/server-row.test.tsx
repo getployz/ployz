@@ -94,11 +94,14 @@ it("keeps a Server quiet on its row while its Cluster's Sealing Key awaits a rec
 });
 
 it("lets a running upgrade explain the Server, and offline outrank a failed one", () => {
-  const failed: ServerUpgradeLine = { kind: "failed", target: "0.3.0", nothingChanged: true, details: null, canRetry: true };
+  const failed: ServerUpgradeLine = { kind: "failed", target: "0.3.0", outcome: "failed", nothingChanged: true, details: null, canRetry: true };
   expect(serverRowState("offline", { kind: "upgrading", target: "0.3.0" })).toBe("upgrading");
   expect(serverRowState("offline", failed)).toBe("offline");
   expect(serverRowState("unknown", null)).toBe("unknown");
   expect(serverRowState("online", failed)).toBe("upgrade-failed");
   expect(serverRowState("building", null)).toBe("building");
   expect(serverRowState("online", { kind: "when-back", release: "0.3.0" })).toBe("online");
+  expect(serverRowState("online", { kind: "queued", target: "0.3.0" })).toBe("queued");
+  expect(serverRowState("online", { kind: "skipped", target: "0.3.0", reason: "busy", canRetry: true })).toBe("upgrade-skipped");
+  expect(serverRowState("online", { kind: "skipped", target: "0.3.0", reason: "stopped", canRetry: true })).toBe("online");
 });

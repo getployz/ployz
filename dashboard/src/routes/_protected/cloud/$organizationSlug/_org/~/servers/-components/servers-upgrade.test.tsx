@@ -18,7 +18,7 @@ const bar = (line: ServersUpgradeLine, input: { newer?: ReturnType<typeof newerR
   const upgrade = vi.fn();
   const onSettings = vi.fn();
   const { container } = render(
-    <ServersUpgradeActions line={line} newer={input.newer ?? null} gate={input.gate ?? { allowed: true, reason: undefined }} upgrade={upgrade} onSettings={onSettings} />,
+    <ServersUpgradeActions line={line} newer={input.newer ?? null} gate={input.gate ?? { allowed: true, reason: undefined }} pending={false} upgrade={upgrade} onSettings={onSettings} />,
   );
   return { text: container.textContent, upgrade, onSettings };
 };
@@ -58,8 +58,10 @@ it("offers no Upgrade when no Server behind can take one", () => {
   expect(bar({ kind: "behind", release: "0.2.3", canUpgrade: false }).text).toBe("");
 });
 
-it("shows a running rollout's progress as a count instead of Upgrade", () => {
-  expect(bar({ kind: "upgrading", target: "0.2.3", done: 1, total: 3 }).text).toBe("Upgrading 1/3");
+it("names the Server a running rollout is on and its place, instead of Upgrade", () => {
+  expect(bar({ kind: "upgrading", target: "0.2.3", server: "web-2", at: 2, total: 3 }).text).toBe("Upgrading web-2 · 2 of 3");
+  cleanup();
+  expect(bar({ kind: "upgrading", target: "0.2.3", server: "web-2", at: 1, total: 1 }).text).toBe("Upgrading web-2");
   expect(screen.queryByRole("button", { name: /^Upgrade to/ })).toBeNull();
 });
 
@@ -74,7 +76,7 @@ it("links a newer release line's release notes, and nothing for the Servers' own
 it.each(ROLE_STATES)("opens Upgrade to the roles Cloud lets upgrade, support's included (%s)", async (state) => {
   const client = await clientWithRole("ada", state);
   vi.spyOn(upgradeHooks, "useServerUpgradeSettings").mockReturnValue({ automatic: false, setAutomatic: vi.fn(), channel: "stable", setChannel: vi.fn() });
-  const upgrade = { line: { kind: "behind", release: "0.2.3", canUpgrade: true } as const, rows: new Map(), newer: null, upgrade: vi.fn() };
+  const upgrade = { line: { kind: "behind", release: "0.2.3", canUpgrade: true } as const, rows: new Map(), newer: null, pending: false, upgrade: vi.fn() };
   render(<QueryClientProvider client={client}><ServersUpgradeBar organizationSlug="ada" upgrade={upgrade} /></QueryClientProvider>);
   await expectGate(screen.getByRole("button", { name: "Upgrade to 0.2.3" }), state, "servers:operate", UPGRADE_REFUSED);
 });

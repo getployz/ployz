@@ -10,22 +10,22 @@ afterEach(cleanup);
 
 const failed = (overrides: Partial<LatestUpgrade> = {}): LatestUpgrade => ({
   attemptId: "b".repeat(32), outcome: "failed", stage: "readiness", error: "readiness timed out; restored 0.2.1",
-  fromVersion: "0.2.1", targetVersion: "0.2.2", startedAt: new Date().toISOString(), ...overrides,
+  fromVersion: "0.2.1", targetVersion: "0.2.2", skipped: null, run: "run-1", startedAt: new Date().toISOString(), ...overrides,
 });
 const row = (input: {
   latest?: LatestUpgrade | null;
   status?: "online" | "offline";
-  pendingFrom?: string | null;
   automatic?: boolean;
   rolloutRunning?: boolean;
   gate?: RoleGate;
+  pending?: boolean;
 }) => {
   const onUpgrade = vi.fn();
   const line = serverUpgradeLine({
     version: "0.2.1", status: input.status ?? "online", release: "0.2.2", latest: input.latest ?? null,
-    pendingFrom: input.pendingFrom, now: Date.now(), automatic: input.automatic ?? true, rolloutRunning: input.rolloutRunning ?? false,
+    now: Date.now(), automatic: input.automatic ?? true, rolloutRunning: input.rolloutRunning ?? false,
   });
-  render(<ServerUpgradeRow version="0.2.1" line={line} gate={input.gate ?? { allowed: true, reason: undefined }} onUpgrade={onUpgrade} />);
+  render(<ServerUpgradeRow version="0.2.1" name="web-1" line={line} gate={input.gate ?? { allowed: true, reason: undefined }} pending={input.pending ?? false} onUpgrade={onUpgrade} />);
   return onUpgrade;
 };
 const description = () => screen.getByText("0.2.1").parentElement?.textContent;
@@ -54,15 +54,29 @@ it.each([
   expect(gate("Try again")).toEqual([disabled, title]);
 });
 
-it("reads Upgrading to the release once clicked, with no button", () => {
-  row({ pendingFrom: null });
+it("holds Upgrade while the click is on its way, then reads the recorded attempt", () => {
+  row({ pending: true });
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: /Upgrade$/ }).disabled).toBe(true);
+  cleanup();
+  row({ latest: failed({ outcome: "queued", stage: null, error: null }) });
+  expect(description()).toContain("Queued to upgrade to 0.2.2");
+  expect(screen.queryByRole("button")).toBeNull();
+  cleanup();
+  row({ latest: failed({ outcome: "running", stage: null, error: null }) });
   expect(description()).toContain("Upgrading to 0.2.2");
   expect(screen.queryByRole("button")).toBeNull();
 });
 
+it("says why an Upgrade never started, and tries again", () => {
+  const onUpgrade = row({ latest: failed({ outcome: "skipped", skipped: "busy", stage: null, error: null }) });
+  expect(description()).toBe("0.2.1 · 0.2.2 didn’t start: web-1 was busy with another install or upgrade.");
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(onUpgrade).toHaveBeenCalledTimes(1);
+});
+
 it("says a failure changed nothing, reveals the exact error with Copy, and tries again", () => {
   const onUpgrade = row({ latest: failed() });
-  expect(description()).toContain("0.2.2 didn’t install. Nothing changed, and we’re on it.");
+  expect(description()).toContain("0.2.2 didn’t install. Nothing changed.");
 
   fireEvent.click(screen.getByRole("button", { name: "Show details" }));
   expect(screen.getByText("readiness timed out; restored 0.2.1")).toBeTruthy();
@@ -74,7 +88,7 @@ it("says a failure changed nothing, reveals the exact error with Copy, and tries
 
 it("drops Nothing changed and Try again while the Server is offline, and shows the stage for unknown", () => {
   row({ latest: failed({ outcome: "unknown", error: null, stage: "restarting" }), status: "offline" });
-  expect(description()).toContain("0.2.2 didn’t install, and we’re on it.");
+  expect(description()).toContain("0.2.2 may not have installed. It stopped reporting partway through.");
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Show details" }));
   expect(screen.getByText("restarting")).toBeTruthy();

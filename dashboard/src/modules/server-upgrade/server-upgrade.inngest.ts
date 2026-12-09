@@ -1,27 +1,30 @@
-import type { MachineId } from "@ployz/sdk";
+import type { MachineId, MachineUpgradeAttemptId } from "@ployz/sdk";
+import { and, eq, inArray } from "drizzle-orm";
 import { Effect, Option } from "effect";
 import { attemptLifecycle } from "#/modules/inngest/attempt-lifecycle";
 import type { StepTools } from "#/modules/inngest/client";
 import { sealingKeyEnsureRequested } from "#/modules/sealing/sealing.events";
 import { serverUpgradeRequested } from "#/modules/server-upgrade/server-upgrade.events";
-import { upgradeFailedMail, whereLeft } from "#/modules/server-upgrade/upgrade-failed-mail";
-import { emitNotification } from "#/modules/notifications/notifications.server";
+import { upgradeFailedMail } from "#/modules/server-upgrade/upgrade-failed-mail";
 import { queueOrganizationMail } from "#/modules/notifications/recipients.server";
 import { machineUpgradeAttemptId } from "#/modules/runtime/ployz.server";
-import { type FinalOutcome, type ReleaseChannel } from "#/modules/server-upgrade/server-upgrade";
+import { type FinalOutcome, type ReleaseChannel, type SkipReason } from "#/modules/server-upgrade/server-upgrade";
+import { serverUpgradeAttempt } from "#/modules/server-upgrade/tables";
 import {
+  claimQueuedAttempts,
   closeRunUpgradeAttempts,
   closeStaleUpgradeAttempts,
-  dropUpgradeAttempt,
   finalOutcome,
   finishUpgradeAttempt,
   listAutomaticUpgradeOrganizationIds,
-  listServersBehind,
-  listUnknownAutomaticRollouts,
+  listUnknownRollouts,
   observeUpgradeableServer,
   organizationReleaseChannel,
   pollUpgradeOnServer,
   observeServerNames,
+  queueServersBehind,
+  skipUpgradeAttempt,
+  stopQueuedAttempts,
   readUpgradeFailures,
   type RolloutAttempts,
   recordUpgradeAttempt,
@@ -35,16 +38,17 @@ const POLL_INTERVAL_MS = 15_000;
 const SWEEP_INTERVAL_MS = 60 * 60_000;
 
 type Request = Omit<typeof serverUpgradeRequested.schema.Type, "machineId"> & { readonly channel: ReleaseChannel };
-/** One Server's part of a Rollout: skipped with nothing recorded, or attempted to an outcome. */
+/** One Server's part of a Rollout: skipped before anything started on it, or attempted to an outcome. */
 type ServerResult =
-  | { readonly kind: "skipped"; readonly reason: "not-online" | "busy" }
+  | { readonly kind: "skipped"; readonly reason: SkipReason }
   | { readonly kind: "attempted"; readonly attemptId: string; readonly name: string; readonly outcome: FinalOutcome };
 
 /**
  * One Rollout run along the Organization's Release Channel: the named Server, or every Server behind (online, idle,
  * older than the newest release on the channel for its line) in name order, one at a time; an automatic one skips a
- * Halted release. It stops at the first outcome that isn't `succeeded`; a Server that went
- * offline or refuses as Busy is skipped and records nothing. An automatic one that didn't finish mails the members.
+ * Halted release. Its Servers show as queued from the start. It stops at the first outcome that isn't `succeeded`,
+ * and the rest never start; a Server that went offline, can't be reached or refuses as Busy ends `skipped` and the
+ * Rollout goes on. One that didn't finish mails the members.
  */
 export async function executeRollOutServerUpgrade(
   { event, step, runId }: { event: { data: unknown }; step: StepTools<"run" | "sendEvent" | "sleep">; runId: string },
@@ -53,21 +57,34 @@ export async function executeRollOutServerUpgrade(
   const decoded = eventData(serverUpgradeRequested)(event);
   if (Option.isNone(decoded)) return { skipped: "invalid" as const };
   const request = decoded.value;
-  const { machineId, ...rest } = request;
+  const { machineId, attempts, ...rest } = request;
   const channel = await step.run("read-channel", () => runEffect(organizationReleaseChannel(request.organizationId)));
-  const machineIds = machineId === null
-    ? await step.run("pick-servers", () => runEffect(listServersBehind(request.organizationId, request.trigger, channel)))
-    : [machineId];
+  let legs: ReadonlyArray<{ readonly machineId: MachineId; readonly attemptId?: MachineUpgradeAttemptId }>;
+  if (machineId !== null) {
+    legs = [{ machineId, attemptId: request.attemptId }];
+  } else if (attempts !== undefined) {
+    await step.run("claim-queued", () => runEffect(claimQueuedAttempts(request.organizationId, attempts.map(({ attemptId }) => attemptId), runId)));
+    legs = attempts;
+  } else {
+    legs = await step.run("queue-servers", () => runEffect(queueServersBehind({ ...rest, organizationId: request.organizationId }, channel, runId)));
+  }
 
   const results = [];
-  for (const id of machineIds) {
-    const result = await upgradeServer({ request: { ...rest, channel }, machineId: id, step, runId }, runEffect);
-    results.push({ machineId: id, ...result });
-    if (result.kind === "attempted" && result.outcome !== "succeeded") break;
+  for (const leg of legs) {
+    const result = await upgradeServer({ request: { ...rest, attemptId: leg.attemptId, channel }, machineId: leg.machineId, step, runId }, runEffect);
+    results.push({ machineId: leg.machineId, ...result });
+    if (result.kind === "attempted" && result.outcome !== "succeeded") {
+      const rest = legs.flatMap(({ attemptId }) => attemptId === undefined ? [] : [attemptId]);
+      await step.run("stop-queued", () => runEffect(stopQueuedAttempts(and(
+        eq(serverUpgradeAttempt.organizationId, request.organizationId),
+        inArray(serverUpgradeAttempt.attemptId, rest),
+      ))));
+      break;
+    }
   }
   const failed = results.flatMap((result) =>
     result.kind === "attempted" && result.outcome !== "succeeded" ? [result] : []);
-  if (request.trigger === "automatic" && failed.length > 0) {
+  if (failed.length > 0) {
     await step.run("mail-upgrade-failures", () => runEffect(mailUpgradeFailures(
       runId,
       { organizationId: request.organizationId, attemptIds: failed.map(({ attemptId }) => attemptId) },
@@ -97,23 +114,6 @@ const mailUpgradeFailures = Effect.fn("ServerUpgrade.mailFailures")(function* (
     name: names.get(failure.machineId) ?? watched.get(failure.machineId) ?? failure.machineId.slice(0, 12),
   }));
   if (first === undefined) return 0;
-  for (const failure of [first, ...rest]) {
-    const ended = failure.outcome === "unknown" ? "may not have upgraded" : "didn't upgrade";
-    const title = failure.targetVersion === null
-      ? `${failure.name} ${ended}`
-      : `${failure.name} ${ended} to ${failure.targetVersion}`;
-    yield* emitNotification({
-      organizationId,
-      kind: "upgrade-failed",
-      dedupeKey: `upgrade-failed:${failure.machineId}`,
-      severity: "destructive",
-      title,
-      body: `${whereLeft(failure)}.`,
-      target: { kind: "server", organizationSlug: organization.slug, machineId: failure.machineId },
-      resourceKind: "server",
-      resourceId: failure.machineId,
-    });
-  }
   const config = yield* AppConfig;
   return yield* queueOrganizationMail({
     organizationId,
@@ -123,7 +123,7 @@ const mailUpgradeFailures = Effect.fn("ServerUpgrade.mailFailures")(function* (
   });
 });
 
-/** Close the run's running attempts as `unknown`, then mail an automatic Rollout's failures as the handler would have. */
+/** Close the run's running attempts as `unknown`, then mail its failures as the handler would have. */
 const closeRollout = Effect.fn("ServerUpgrade.closeRollout")(function* (runId: string) {
   const closed = yield* closeRunUpgradeAttempts(runId);
   yield* mailUpgradeFailures(runId, { inngestRunId: runId }, new Map());
@@ -131,12 +131,12 @@ const closeRollout = Effect.fn("ServerUpgrade.closeRollout")(function* (runId: s
 });
 
 /**
- * Close attempts whose run was lost, then mail every automatic Rollout that ended `unknown` within two sweeps. A retry
+ * Close attempts whose run was lost, then mail every Rollout that ended `unknown` within two sweeps. A retry
  * after a failed send finds nothing left to close but the same Rollouts to mail; their keys send each once.
  */
 const closeStaleRollouts = Effect.fn("ServerUpgrade.closeStaleRollouts")(function* () {
   const closed = yield* closeStaleUpgradeAttempts();
-  const runIds = yield* listUnknownAutomaticRollouts(2 * SWEEP_INTERVAL_MS);
+  const runIds = yield* listUnknownRollouts(2 * SWEEP_INTERVAL_MS);
   yield* Effect.forEach(runIds, (runId) => mailUpgradeFailures(runId, { inngestRunId: runId }, new Map()), { discard: true });
   return { closed };
 });
@@ -152,15 +152,16 @@ async function upgradeServer(
 ): Promise<ServerResult> {
   const { organizationId, channel, attemptId: requested, ...event } = request;
   const observed = await step.run(`observe-server-${machineId}`, async () => {
-    const server = await runEffect(observeUpgradeableServer(organizationId, machineId));
-    if (server === null) {
-      if (requested !== undefined) await runEffect(dropUpgradeAttempt(organizationId, requested));
-      return null;
+    const server = await runEffect(observeUpgradeableServer(organizationId, machineId).pipe(Effect.option));
+    if (Option.isNone(server) || server.value === null) {
+      const reason = Option.isNone(server) ? "unreachable" as const : "offline" as const;
+      if (requested !== undefined) await runEffect(skipUpgradeAttempt(organizationId, requested, reason));
+      return { skipped: reason };
     }
     // Minted here so every retry of a later step reuses it.
-    return { name: server.name, fromVersion: server.version, attemptId: requested ?? machineUpgradeAttemptId(crypto.randomUUID()) };
+    return { name: server.value.name, fromVersion: server.value.version, attemptId: requested ?? machineUpgradeAttemptId(crypto.randomUUID()) };
   });
-  if (observed === null) return { kind: "skipped", reason: "not-online" };
+  if ("skipped" in observed) return { kind: "skipped", reason: observed.skipped };
   const { name, fromVersion, attemptId } = observed;
   await step.run(`record-attempt-${machineId}`, () => runEffect(recordUpgradeAttempt({
     request: { organizationId, ...event, machineId },

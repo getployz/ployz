@@ -4,9 +4,8 @@ import { Button } from "#/components/ui/button";
 import { buttonVariants } from "#/components/ui/button-variants";
 import type { ServerListItem } from "#/modules/machines/use-servers";
 import { type RoleGate, useRoleGate } from "#/modules/organization/members.queries";
+import { Spinner } from "#/components/ui/spinner";
 import {
-  NEWEST_RELEASE,
-  newestAttempt,
   newerReleaseLine,
   releaseLine,
   serversUpgradeLine,
@@ -14,28 +13,26 @@ import {
   type ServersUpgradeLine,
 } from "#/modules/server-upgrade/server-upgrade";
 import { UPGRADE_REFUSED, useNow, useRequestUpgrade, useServerUpgradeSettings } from "#/modules/server-upgrade/server-upgrade.hooks";
-import { useChannelRelease, useServerUpgrades } from "#/modules/server-upgrade/server-upgrade.queries";
+import { useChannelReleases, useServerUpgrades } from "#/modules/server-upgrade/server-upgrade.queries";
 import { ServerUpgradesDialog } from "./server-upgrades-dialog";
 
 /** What the Servers page shows about upgrades: the top bar's line, a newer release line, and each row's line by Machine ID. */
 export function useServersUpgrade(organizationSlug: string, list: readonly ServerListItem[]) {
   const upgrades = useServerUpgrades(organizationSlug);
   const { automatic, channel } = useServerUpgradeSettings(organizationSlug);
-  const servers = list.map(({ machine, status }) => ({ id: machine.id, version: machine.daemonVersion, status }));
+  const { newest, releases } = useChannelReleases(organizationSlug);
+  const servers = list.map(({ machine, status }) => ({ id: machine.id, name: machine.name, version: machine.daemonVersion, status }));
   // ponytail: Cloud never moves a Server across release lines, so the first Server that reports a version names the line.
   const serversLine = servers.map(({ version }) => releaseLine(version)).find((line) => line !== null) ?? null;
-  const release = useChannelRelease(serversLine === null ? null : { channel, line: serversLine });
-  const newest = useChannelRelease(NEWEST_RELEASE);
-  const latest = Object.values(upgrades.servers);
-  // Until the release is read, or when it can't be, nothing new is offered; attempts still show on their rows.
-  const known = release.isSuccess ? release.data : null;
-  const { pendingFrom, upgrade } = useRequestUpgrade(organizationSlug, newestAttempt(latest)?.attemptId ?? null, null);
-  const now = useNow(latest.some((row) => row.outcome === "running"));
+  const release = serversLine === null ? null : releases[channel][serversLine] ?? null;
+  const { pending, upgrade } = useRequestUpgrade(organizationSlug, null);
+  const now = useNow(Object.values(upgrades.servers).some((row) => row.outcome === "queued" || row.outcome === "running"));
 
   return {
-    line: serversUpgradeLine({ servers, release: known, latest, pendingFrom, now, automatic }),
-    rows: serverUpgradeLines({ servers, release: known, latest: upgrades.servers, pendingFrom, now, automatic }),
-    newer: newerReleaseLine(serversLine, newest.isSuccess ? newest.data : null),
+    line: serversUpgradeLine({ servers, release, latest: upgrades.servers, now, automatic }),
+    rows: serverUpgradeLines({ servers, release, latest: upgrades.servers, now, automatic }),
+    newer: newerReleaseLine(serversLine, newest),
+    pending,
     upgrade,
   };
 }
@@ -57,11 +54,13 @@ export function ServersUpgradeBar({ organizationSlug, upgrade }: { organizationS
 const mono = (version: string) => <span className="font-mono">{version}</span>;
 
 /** A newer release line's release notes, a rollout's progress or Upgrade, and the upgrade settings. */
-export function ServersUpgradeActions({ line, newer, gate, upgrade, onSettings }: {
+export function ServersUpgradeActions({ line, newer, gate, pending, upgrade, onSettings }: {
   line: ServersUpgradeLine;
   newer: ReturnType<typeof newerReleaseLine>;
   /** Whether your role may upgrade. */
   gate: RoleGate;
+  /** An Upgrade is on its way to Cloud. */
+  pending: boolean;
   upgrade: () => void;
   onSettings: () => void;
 }) {
@@ -78,10 +77,12 @@ export function ServersUpgradeActions({ line, newer, gate, upgrade, onSettings }
         </a>
       )}
       {line?.kind === "upgrading" ? (
-        <p className="text-sm whitespace-nowrap text-muted-foreground">Upgrading {line.done}/{line.total}</p>
+        <p className="text-sm whitespace-nowrap text-muted-foreground">
+          Upgrading {line.server}{line.total > 1 ? ` · ${line.at} of ${line.total}` : null}
+        </p>
       ) : line?.kind === "behind" && line.canUpgrade ? (
-        <Button variant="outline" disabled={!gate.allowed} title={gate.reason} onClick={upgrade}>
-          Upgrade to {mono(line.release)}
+        <Button variant="outline" disabled={!gate.allowed || pending} title={gate.reason} onClick={upgrade}>
+          {pending ? <Spinner data-icon="inline-start" /> : null}Upgrade to {mono(line.release)}
         </Button>
       ) : null}
       <Button variant="ghost" size="icon" aria-label="Upgrade settings" title="Upgrade settings" onClick={onSettings}>

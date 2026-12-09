@@ -16,8 +16,8 @@ export const NOTIFICATION_TYPES = {
     supportsEmail: true,
   },
   "upgrade-failed": {
-    label: "Failed automatic upgrades",
-    description: "When an automatic server upgrade fails.",
+    label: "Failed upgrades",
+    description: "When a server upgrade fails, rolls back, stops reporting or can't start.",
     unsubscribe: "Turn off failed upgrade emails",
     emails: "failed upgrade emails",
     supportsEmail: true,
