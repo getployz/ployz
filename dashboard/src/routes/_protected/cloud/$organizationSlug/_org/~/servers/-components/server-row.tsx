@@ -26,8 +26,8 @@ const STATES = {
 
 export function serverRowState(status: ServerStatus, line: ServerUpgradeLine): ServerRowState {
   if (line?.kind === "upgrading") return "upgrading";
-  if (status === "offline" || status === "unknown") return status;
   if (line?.kind === "queued") return "queued";
+  if (status === "offline" || status === "unknown") return status;
   if (line?.kind === "failed") return "upgrade-failed";
   if (line?.kind === "skipped" && line.reason !== "stopped") return "upgrade-skipped";
   return status;

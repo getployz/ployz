@@ -102,6 +102,7 @@ it("lets a running upgrade explain the Server, and offline outrank a failed one"
   expect(serverRowState("building", null)).toBe("building");
   expect(serverRowState("online", { kind: "when-back", release: "0.3.0" })).toBe("online");
   expect(serverRowState("online", { kind: "queued", target: "0.3.0" })).toBe("queued");
+  expect(serverRowState("offline", { kind: "queued", target: "0.3.0" })).toBe("queued");
   expect(serverRowState("online", { kind: "skipped", target: "0.3.0", reason: "busy", canRetry: true })).toBe("upgrade-skipped");
   expect(serverRowState("online", { kind: "skipped", target: "0.3.0", reason: "stopped", canRetry: true })).toBe("online");
 });
