@@ -188,7 +188,10 @@ export function serverUpgradeLine(input: {
   const { version, status, release, latest } = input;
   const pending = input.pendingFrom !== undefined && (latest?.attemptId ?? null) === input.pendingFrom;
   const outcome = latest === null ? undefined : attemptState(latest, input.now);
-  if (pending || outcome === "running") return { kind: "upgrading", target: latest?.targetVersion ?? release };
+  if (pending || outcome === "running") {
+    const upgradingTo = outcome === "running" ? latest?.targetVersion ?? release : release;
+    return { kind: "upgrading", target: isBehind(version, upgradingTo) ? upgradingTo : null };
+  }
 
   const online = status === "online" || status === "building";
   const target = latest?.targetVersion ?? release;

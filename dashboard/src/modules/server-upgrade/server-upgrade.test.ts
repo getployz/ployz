@@ -104,6 +104,19 @@ describe("serverUpgradeLine", () => {
       .toEqual({ kind: "upgrading", target: "0.2.2" });
   });
 
+  it("reads a requested Upgrade as upgrading to the offered release, not an earlier attempt's target", () => {
+    const earlier = attempt({ outcome: "succeeded", fromVersion: "0.3.19", targetVersion: "0.3.19" });
+    expect(line({ version: "0.4.0", release: "0.4.1", latest: earlier, pendingFrom: earlier.attemptId }))
+      .toEqual({ kind: "upgrading", target: "0.4.1" });
+  });
+
+  it("never reads as upgrading to a release older than or equal to the one the Server runs", () => {
+    expect(line({ version: "0.4.0", release: "0.4.1", latest: attempt({ targetVersion: "0.3.19" }) }))
+      .toEqual({ kind: "upgrading", target: null });
+    expect(line({ version: "0.4.1", release: "0.4.1", pendingFrom: null }))
+      .toEqual({ kind: "upgrading", target: null });
+  });
+
   it("says a failed Upgrade changed nothing only while the Server is online on its previous version", () => {
     const failed = attempt({ outcome: "failed", stage: "readiness", error: "readiness timed out; restored 0.2.1" });
     expect(line({ latest: failed })).toEqual({
