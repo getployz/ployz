@@ -214,15 +214,13 @@ pub enum StorageCapacityError {
     #[error("This Server's storage pool is missing")]
     /// The Machine has held a Pool that isn't imported, so it can't say what it holds.
     PoolMissing,
-    #[error("{}", not_responding(command, *in_kernel))]
+    #[error("{}", not_responding(command, *stuck_in_kernel))]
     /// A `zfs` or `zpool` call hung, as on a suspended Pool or a stuck import.
     StorageNotResponding {
-        /// The call that hung.
         command: String,
-        /// When it started.
         since_unix_seconds: u64,
         /// It still runs after SIGKILL, blocked in the kernel.
-        in_kernel: bool,
+        stuck_in_kernel: bool,
     },
     #[error("Storage capacity is unknown: {message}")]
     /// Capacity cannot be established from the available evidence.
@@ -311,8 +309,8 @@ impl CodedRefusal for StorageCapacityError {
     }
 }
 
-fn not_responding(command: &str, in_kernel: bool) -> String {
-    let fix = if in_kernel {
+fn not_responding(command: &str, stuck_in_kernel: bool) -> String {
+    let fix = if stuck_in_kernel {
         "Run zpool status there; zpool clear or a reboot frees a suspended pool"
     } else {
         "Run zpool status there to see why"

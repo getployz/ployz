@@ -590,8 +590,6 @@ fn local_volume_changes(
     }
 }
 
-/// How the volume plugin's answer to an inspection reads as storage health. A refusal
-/// other than a hung call says nothing about whether storage answers.
 fn storage_health(
     inspected: Result<(), &ployz_core::RpcError>,
 ) -> Option<ployz_core::SubsystemHealth> {
@@ -601,16 +599,16 @@ fn storage_health(
             Some(ployz_core::StorageCapacityError::StorageNotResponding {
                 command,
                 since_unix_seconds,
-                in_kernel,
-            }) => Some(if in_kernel {
-                ployz_core::SubsystemHealth::NeedsReboot {
+                stuck_in_kernel,
+            }) => Some(if stuck_in_kernel {
+                ployz_core::SubsystemHealth::StuckInKernel {
                     since_unix_seconds,
-                    what: command,
+                    command,
                 }
             } else {
                 ployz_core::SubsystemHealth::Wedged {
                     since_unix_seconds,
-                    what: command,
+                    command,
                 }
             }),
             _ => None,

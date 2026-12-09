@@ -1,11 +1,5 @@
 //! Runs the host programs the volume plugin and the send server drive: `zfs`, `zpool`,
 //! `fallocate` and `stat`.
-//!
-//! A suspended Pool or a stuck import blocks a `zfs` or `zpool` call forever, and its
-//! caller may hold the installation lock, so every call carries a [`Deadline`]. Past it the
-//! call's whole process group gets SIGKILL and the caller gets [`NotResponding`] at once. A
-//! group SIGKILL doesn't empty, blocked in the kernel, stays [`stuck`] until it does, and
-//! every later call fails at once rather than queue behind it.
 
 use std::{
     io,
@@ -21,32 +15,27 @@ use tokio::{
     process::{Child, Command},
 };
 
-/// How long a call may run before it is killed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Deadline {
-    /// A read of state, such as `zfs list` or `zpool list`.
-    Listing,
-    /// A change, or a read that scans devices, such as `zpool import`.
-    Mutation,
+    Within60s,
+    Within300s,
 }
 
 impl Deadline {
-    pub(crate) fn bound(self) -> Duration {
+    fn bound(self) -> Duration {
         match self {
-            Self::Listing => Duration::from_secs(60),
-            Self::Mutation => Duration::from_secs(300),
+            Self::Within60s => Duration::from_secs(60),
+            Self::Within300s => Duration::from_secs(300),
         }
     }
 }
 
-/// A call that ran past its [`Deadline`], or that found an earlier one still [`stuck`].
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("{command} has not answered for {}s", seconds_since(*since))]
 pub(crate) struct NotResponding {
     pub(crate) command: String,
     pub(crate) since: SystemTime,
-    /// SIGKILL left part of it running, blocked in the kernel.
-    pub(crate) in_kernel: bool,
+    pub(crate) stuck_in_kernel: bool,
 }
 
 fn seconds_since(since: SystemTime) -> u64 {
@@ -63,7 +52,7 @@ impl From<NotResponding> for ployz_core::StorageCapacityError {
                 .since
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .map_or(0, |since| since.as_secs()),
-            in_kernel: call.in_kernel,
+            stuck_in_kernel: call.stuck_in_kernel,
         }
     }
 }
@@ -78,7 +67,6 @@ struct Stuck {
 static STUCK: Mutex<Vec<Stuck>> = Mutex::new(Vec::new());
 const REAP_POLL: Duration = Duration::from_secs(1);
 
-/// `program` with `args` within `deadline`, retried while exec reports ETXTBSY.
 pub(crate) async fn run(program: &Path, args: &[&str], deadline: Deadline) -> io::Result<Output> {
     launch(program, args, deadline, false).await
 }
@@ -89,14 +77,11 @@ pub(crate) async fn run_c(program: &Path, args: &[&str], deadline: Deadline) -> 
     launch(program, args, deadline, true).await
 }
 
-/// The [`NotResponding`] a [`run`] failed with, if that is why it failed.
 pub(crate) fn not_responding(error: &io::Error) -> Option<&NotResponding> {
     error.get_ref()?.downcast_ref()
 }
 
-/// The oldest call killed past its deadline whose processes haven't all exited, which
-/// fences every call `program` would make.
-pub(crate) fn stuck(program: &Path) -> Option<NotResponding> {
+pub(crate) fn fencing_call(program: &Path) -> Option<NotResponding> {
     stuck_calls()
         .iter()
         .find(|stuck| fences(&stuck.program, program))
@@ -108,7 +93,6 @@ fn fences(_: &Path, _: &Path) -> bool {
     true
 }
 
-/// Parallel tests each run fakes from their own directory and fence only themselves.
 #[cfg(test)]
 fn fences(stuck: &Path, program: &Path) -> bool {
     stuck.parent() == program.parent()
@@ -120,7 +104,7 @@ async fn launch(
     deadline: Deadline,
     c_locale: bool,
 ) -> io::Result<Output> {
-    if let Some(call) = stuck(program) {
+    if let Some(call) = fencing_call(program) {
         return Err(io::Error::new(io::ErrorKind::TimedOut, call));
     }
     let since = SystemTime::now();
@@ -135,10 +119,10 @@ async fn launch(
                     .collect::<Vec<_>>()
                     .join(" "),
                 since,
-                in_kernel: false,
+                stuck_in_kernel: false,
             };
             if let Some(group) = group {
-                abandon(child, group, program, call.clone());
+                kill_and_fence(child, group, program, call.clone());
             }
             Err(io::Error::new(io::ErrorKind::TimedOut, call))
         }
@@ -188,8 +172,7 @@ async fn collect(child: &mut Child) -> io::Result<Output> {
     })
 }
 
-/// Kills `group` and keeps it [`stuck`] until no process of it is left.
-fn abandon(mut child: Child, group: Pid, program: &Path, call: NotResponding) {
+fn kill_and_fence(mut child: Child, group: Pid, program: &Path, call: NotResponding) {
     let _ = rustix::process::kill_process_group(group, Signal::KILL);
     stuck_calls().push(Stuck {
         group,
@@ -203,9 +186,9 @@ fn abandon(mut child: Child, group: Pid, program: &Path, call: NotResponding) {
             if rustix::process::test_kill_process_group(group).is_err() {
                 break;
             }
-            let in_kernel = in_kernel(group);
+            let stuck_in_kernel = in_uninterruptible_sleep(group);
             if let Some(stuck) = stuck_calls().iter_mut().find(|stuck| stuck.group == group) {
-                stuck.call.in_kernel = in_kernel;
+                stuck.call.stuck_in_kernel = stuck_in_kernel;
             }
             tokio::time::sleep(REAP_POLL).await;
         }
@@ -213,8 +196,7 @@ fn abandon(mut child: Child, group: Pid, program: &Path, call: NotResponding) {
     });
 }
 
-/// Whether a process of `group` sleeps uninterruptibly, where SIGKILL can't reach it.
-fn in_kernel(group: Pid) -> bool {
+fn in_uninterruptible_sleep(group: Pid) -> bool {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return false;
     };
@@ -245,7 +227,6 @@ fn bound(program: &Path, deadline: Deadline) -> Duration {
     test_bounds::get(program).unwrap_or_else(|| deadline.bound())
 }
 
-/// Shorter bounds for fake programs, by path, so parallel tests don't share one.
 #[cfg(test)]
 pub(crate) mod test_bounds {
     use std::{
@@ -339,7 +320,7 @@ mod tests {
         test_bounds::set(&zfs, Duration::from_millis(300));
 
         let started = std::time::Instant::now();
-        let error = run(&zfs, &["list", "tank"], Deadline::Listing)
+        let error = run(&zfs, &["list", "tank"], Deadline::Within60s)
             .await
             .unwrap_err();
 
@@ -376,18 +357,18 @@ mod tests {
             call: NotResponding {
                 command: "zpool import -N ployz".to_owned(),
                 since: SystemTime::now(),
-                in_kernel: true,
+                stuck_in_kernel: true,
             },
         });
 
-        let error = run(&zfs, &["list"], Deadline::Listing).await.unwrap_err();
+        let error = run(&zfs, &["list"], Deadline::Within60s).await.unwrap_err();
 
         let call = not_responding(&error).unwrap();
         assert_eq!(call.command, "zpool import -N ployz");
-        assert!(call.in_kernel);
+        assert!(call.stuck_in_kernel);
         stuck_calls().retain(|stuck| stuck.group != group);
         assert_eq!(
-            run(&zfs, &["list"], Deadline::Listing)
+            run(&zfs, &["list"], Deadline::Within60s)
                 .await
                 .unwrap()
                 .stdout,
@@ -400,7 +381,7 @@ mod tests {
         let dir = crate::test_dir::TestDir::new("host-command-answered");
         let zfs = program(&dir.0, "echo out; echo err >&2; exit 3");
 
-        let output = run(&zfs, &[], Deadline::Listing).await.unwrap();
+        let output = run(&zfs, &[], Deadline::Within60s).await.unwrap();
 
         assert_eq!(output.status.code(), Some(3));
         assert_eq!(output.stdout, b"out\n");

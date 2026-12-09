@@ -179,7 +179,7 @@ impl VolumeStorage {
         &self,
     ) -> Result<(HeldMutation, crate::mutation::MutationGuard)> {
         let local = self.mutation.lock().await;
-        if let Some(call) = host_command::stuck(&self.zfs) {
+        if let Some(call) = host_command::fencing_call(&self.zfs) {
             return Err(PluginError::NotResponding(call));
         }
         let installation = self
@@ -816,7 +816,7 @@ pub(super) async fn checked_command(program: &Path, args: &[&str]) -> Result<Str
     checked_output(
         program,
         args,
-        host_command::run(program, args, Deadline::Mutation).await,
+        host_command::run(program, args, Deadline::Within300s).await,
     )
 }
 
@@ -826,7 +826,7 @@ pub(super) async fn checked_listing(program: &Path, args: &[&str]) -> Result<Str
     listed_output(
         program,
         args,
-        host_command::run(program, args, Deadline::Listing).await,
+        host_command::run(program, args, Deadline::Within60s).await,
     )
 }
 
@@ -851,8 +851,7 @@ pub(super) fn listed_output(
     checked_output(program, args, output)
 }
 
-/// Why `program` gave no output: it hung, or it could not start.
-pub(super) fn unrun(program: &Path, error: &io::Error) -> PluginError {
+pub(super) fn launch_failure(program: &Path, error: &io::Error) -> PluginError {
     match host_command::not_responding(error) {
         Some(call) => PluginError::NotResponding(call.clone()),
         None => format!(
@@ -869,7 +868,7 @@ pub(super) fn checked_output(
     args: &[&str],
     output: io::Result<Output>,
 ) -> Result<String> {
-    let output = output.map_err(|error| unrun(program, &error))?;
+    let output = output.map_err(|error| launch_failure(program, &error))?;
     if !output.status.success() {
         return Err(format!(
             "{} {} failed: {}",
