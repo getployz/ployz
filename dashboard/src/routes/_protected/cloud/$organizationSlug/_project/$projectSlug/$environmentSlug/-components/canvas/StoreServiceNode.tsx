@@ -97,7 +97,6 @@ export function StoreServiceCard({ service, changeCount, runtimeIdentity, desire
               {icon}
               <div className="min-w-0 flex-1 overflow-hidden">{title}{subtitle}</div>
             </div>
-            {/* A row of their own, so a running Deploy's clock never squeezes a long name. */}
             {chips === null ? null : <div className="flex flex-wrap gap-1">{chips}</div>}
           </CardHeader>
           <CardContent className="flex items-center justify-between gap-2">{statusLine()}{notSetChip}</CardContent>

@@ -18,6 +18,7 @@ import type { StoreCanvas } from "./types";
 
 type Nodes = Pick<StoreCanvas, "services" | "unmountedVolumes" | "unmountedConfigs">;
 type Shown = { items: ReactNode; style?: CSSProperties };
+type MenuTarget = { node: string } | "fallback";
 
 const tabs = [
   { tab: "settings", label: "View settings", icon: SettingsIcon },
@@ -34,23 +35,42 @@ export function NodeContextMenu({ nodes, fallback = null, className, children }:
   children: ReactNode;
 }) {
   const groups = useCanvasGroups();
-  const [shown, setShown] = useState<Shown | null>(null);
+  const [target, setTarget] = useState<MenuTarget | null>(null);
+  const shown = target === null ? null : target === "fallback" ? fallback : nodeMenu(target.node, nodes, groups);
   return (
-    <ContextMenu onOpenChange={(open, details) => {
-      if (!open) return;
-      const next = nodeMenu(details.event.target, nodes, groups) ?? fallback;
-      if (next === null) details.cancel();
-      else setShown(next);
-    }}>
-      <ContextMenuTrigger className={className}>{children}</ContextMenuTrigger>
+    <ContextMenu
+      open={shown !== null}
+      onOpenChange={(open, details) => {
+        if (!open) {
+          setTarget(null);
+          return;
+        }
+        const node = canvasNodeAt(details.event.target);
+        const next: MenuTarget | null = node !== null && nodeMenu(node, nodes, groups) !== null ? { node }
+          : fallback !== null ? "fallback" : null;
+        if (next === null) details.cancel();
+        else setTarget(next);
+      }}
+    >
+      <ContextMenuTrigger
+        className={className}
+        onContextMenuCapture={fallback === null ? (event) => {
+          const node = canvasNodeAt(event.target);
+          if (node === null || nodeMenu(node, nodes, groups) === null) event.stopPropagation();
+        } : undefined}
+      >
+        {children}
+      </ContextMenuTrigger>
       <ContextMenuContent style={shown?.style}>{shown?.items}</ContextMenuContent>
     </ContextMenu>
   );
 }
 
-function nodeMenu(target: EventTarget | null, nodes: Nodes, groups: CanvasGroupsContextValue | null): Shown | null {
-  const id = target instanceof Element ? target.closest("[data-canvas-node]")?.getAttribute("data-canvas-node") ?? null : null;
-  if (id === null) return null;
+function canvasNodeAt(target: EventTarget | null): string | null {
+  return target instanceof Element ? target.closest("[data-canvas-node]")?.getAttribute("data-canvas-node") ?? null : null;
+}
+
+function nodeMenu(id: string, nodes: Nodes, groups: CanvasGroupsContextValue | null): Shown | null {
   const service = nodes.services.find((node) => node.service.id === id)?.service;
   if (service !== undefined) return { items: <ServiceMenuItems service={service} /> };
   if (groups === null) return null;
