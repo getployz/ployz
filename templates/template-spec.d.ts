@@ -79,7 +79,7 @@ export type TemplateEnvEntry = {
  */
 value: string, exported?: boolean, secret?: boolean, };
 
-export type TemplateFeature = never;
+export type TemplateFeature = "login";
 
 export type TemplateGroup = { name: string, members: Array<string>, children?: Array<TemplateGroup>, };
 
