@@ -236,6 +236,7 @@ type SignedRestore = {
   readonly server: string;
   readonly seed: { readonly name: string; readonly into: string; readonly guid: string };
   readonly step: Signed;
+  readonly fromBackup: boolean;
 };
 
 const RESTORE_LANDS_WITHIN = "10 seconds";
@@ -244,6 +245,7 @@ export const sendRestoreStep = Effect.fn("Volumes.sendRestoreStep")(function* (o
   if ((yield* verifying) !== null) return "landed" as const;
   const seeded = yield* withSession(organizationId, (session) =>
     session.volumeSwitch(restore.server, { command: "seed_copy", payload: { seed: restore.seed, step: restore.step } }));
+  if (seeded.copy === null && restore.fromBackup) return "copying" as const;
   if (seeded.copy === null) return yield* refuse("The Server no longer holds this restore's copy. Discard the restored volume, then restore again.");
   return seeded.copy.kind === "root" ? "landed" as const : "copying" as const;
 });
@@ -358,7 +360,7 @@ export const landRollback = Effect.fn("Volumes.landRollback")(function* (organiz
   }
   if (restore.state === "ready") return restored.name;
   if (restore.source === undefined || restore.into === undefined) return yield* refuse("That rollback's restore can't be read. Discard the restored volume, then ask again.");
-  const signed: SignedRestore = { environment, server: plan.server.machine, seed: { name: restore.source, into: restore.into, guid: plan.point.guid }, step: copy };
+  const signed: SignedRestore = { environment, server: plan.server.machine, seed: { name: restore.source, into: restore.into, guid: plan.point.guid }, step: copy, fromBackup: false };
   const landed = yield* sendRestoreStep(organizationId, signed).pipe(
     Effect.repeat({ schedule: Schedule.spaced("1 second"), while: (state) => state === "copying" }),
     Effect.timeoutOption(RESTORE_LANDS_WITHIN),
@@ -388,7 +390,7 @@ export const runRestore = Effect.fn("Volumes.runRestore")(function* (
   const into = pending?.into ?? (restored === undefined || namespace === null ? undefined : dockerVolumeName(namespace, restored.id));
   if (pending === null || source === undefined || into === undefined) return yield* refuse("That volume has no restore waiting.");
   const seed = { name: source, into, guid: input.guid };
-  const restore: SignedRestore = { environment: input.environment, server: input.server, seed, step: input.approval };
+  const restore: SignedRestore = { environment: input.environment, server: input.server, seed, step: input.approval, fromBackup: pending.backup !== undefined };
   const landed = yield* sendRestoreStep(organization.id, restore).pipe(
     Effect.repeat({ schedule: Schedule.spaced("1 second"), while: (copy) => copy === "copying" }),
     Effect.timeoutOption(RESTORE_LANDS_WITHIN),

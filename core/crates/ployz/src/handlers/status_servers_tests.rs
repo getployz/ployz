@@ -2948,6 +2948,7 @@ fn start_anyway_names_the_mounted_volume_the_last_move_made() {
             source_birth: None,
             into: None,
             birth: None,
+            backup: None,
         }),
     };
     let listings = [

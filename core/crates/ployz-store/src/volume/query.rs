@@ -113,6 +113,17 @@ pub struct RestoreListing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub birth: Option<ployz_core::VolumeBirth>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub backup: Option<RestoredBackup>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct RestoredBackup {
+    #[ts(type = "string")]
+    pub manifest: ployz_core::backup::ManifestDigest,
+    #[ts(type = "string")]
+    pub origin: ployz_core::VolumeOrigin,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -360,6 +371,16 @@ fn listed(
                         source_birth: born.get(&from.volume).cloned(),
                         into: physical(&node.resource_id)?,
                         birth: from.birth.clone(),
+                        backup: from
+                            .backup
+                            .map(|manifest| {
+                                Ok::<_, RpcError>(RestoredBackup {
+                                    manifest,
+                                    origin: ployz_core::VolumeOrigin::parse(&from.volume)
+                                        .map_err(|error| error::internal(error.to_string()))?,
+                                })
+                            })
+                            .transpose()?,
                     })
                 })
                 .transpose()?;
