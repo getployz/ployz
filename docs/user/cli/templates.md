@@ -50,6 +50,10 @@ atomic batch. Nothing runs until you run `ployz deploy`.
 
 Each Service a template installs records the template's ID and version.
 
+A template's service can build from a GitHub repository instead of pulling an image. Installing
+it needs that repository [connected](../deploy/github.md) or public. A template can also set CPU
+and memory limits and name custom domains, which are attached once the batch commits.
+
 ## Umami's first sign-in
 
 Umami starts with one account, `admin` with password `umami`. Sign in and change the password in
