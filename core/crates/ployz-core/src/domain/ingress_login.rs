@@ -108,6 +108,29 @@ impl IngressLogin {
         })
     }
 
+    /// What a person reads for this login after a domain's name, such as `requires Ployz
+    /// login, except /webhook/*`.
+    #[must_use]
+    pub fn shown(&self) -> String {
+        let list = |paths: &[LoginPath]| {
+            paths
+                .iter()
+                .map(LoginPath::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let mut shown = "requires Ployz login".to_owned();
+        match &self.paths {
+            LoginPaths::All => {}
+            LoginPaths::Open(open) => shown.push_str(&format!(", except {}", list(open))),
+            LoginPaths::Only(only) => shown.push_str(&format!(", only {}", list(only))),
+        }
+        if let Some(header) = &self.user_header {
+            shown.push_str(&format!(", and sends who signed in as {header}"));
+        }
+        shown
+    }
+
     #[must_use]
     pub fn open(&self) -> &[LoginPath] {
         match &self.paths {

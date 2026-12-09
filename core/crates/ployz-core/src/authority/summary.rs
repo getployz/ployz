@@ -180,6 +180,9 @@ impl ChangeSummary {
             serde_json::to_value(&spec.container.healthcheck).unwrap_or(Value::Null)
         });
         let placed = prior.is_some_and(|prior| placement(prior) != placement(spec));
+        let logins = prior
+            .map(|prior| login_changes(prior, spec))
+            .unwrap_or_default();
         let image_default = || Some("Image default".to_owned());
         let (placement, command, health, other) = match prior {
             None => (
@@ -240,7 +243,7 @@ impl ChangeSummary {
                 &variables,
                 &storage,
                 (placed, checked, started),
-                other.len(),
+                (&logins, other.len()),
             ),
         };
         Self {
@@ -258,6 +261,35 @@ impl ChangeSummary {
             other,
         }
     }
+}
+
+/// Each domain whose Ployz login this version turns on, changes or turns off.
+fn login_changes(prior: &RequestedServiceSpec, spec: &RequestedServiceSpec) -> Vec<String> {
+    let logins = |spec: &RequestedServiceSpec| -> BTreeMap<String, Option<crate::IngressLogin>> {
+        spec.ports
+            .iter()
+            .filter_map(|port| match port {
+                crate::PortPublication::Ingress {
+                    hostname, login, ..
+                } => Some((hostname.to_string(), login.clone())),
+                crate::PortPublication::Host { .. } => None,
+            })
+            .collect()
+    };
+    let was = logins(prior);
+    logins(spec)
+        .into_iter()
+        .filter_map(|(hostname, login)| {
+            let before = was.get(&hostname).cloned().flatten();
+            match (before, login) {
+                (before, Some(login)) if before.as_ref() != Some(&login) => {
+                    Some(format!("{hostname} {}", login.shown()))
+                }
+                (Some(_), None) => Some(format!("{hostname} no longer requires Ployz login")),
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 fn split_image(image: &str) -> (String, Option<String>, Option<String>) {
@@ -513,7 +545,7 @@ fn changes(
     variables: &[VariableView],
     storage: &[StorageView],
     (placed, checked, started): (bool, bool, bool),
-    other: usize,
+    (logins, other): (&[String], usize),
 ) -> Vec<String> {
     let mut changes: Vec<String> = image.into_iter().collect();
     let count = |change: VariableChange| {
@@ -549,6 +581,7 @@ fn changes(
     if checked {
         changes.push("Health check changed".to_owned());
     }
+    changes.extend(logins.iter().cloned());
     match other {
         0 => {}
         1 => changes.push("1 other setting changed".to_owned()),

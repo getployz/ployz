@@ -278,3 +278,36 @@ fn only_a_service_as_it_was_approved_reads_as_unchanged() {
     assert!(summary_against(approved(no_volume("18")), as_approved("18")).is_unchanged());
     assert!(!summary_against(approved(no_volume("18")), as_approved("17")).is_unchanged());
 }
+
+#[test]
+fn a_domain_turning_its_login_on_or_off_reads_as_its_own_change() {
+    let with_port = |port: Value| {
+        let mut spec = no_volume("18");
+        spec["ports"] = json!([port]);
+        approved(spec)
+    };
+    let plain = json!({"mode": "ingress", "hostname": "grafana.acme.com", "load_balancer_port": 443, "container_port": 3000, "http_protocol": "https"});
+    let mut gated = plain.clone();
+    gated["mode"] = json!("ingress_login");
+    gated["login"] = json!({"open": ["/api/health"], "user_header": "X-WEBAUTH-USER"});
+    let as_approved = |spec: RequestedServiceSpec| Before::Approved(Approved::unchecked(spec));
+    let on = summary_against(
+        with_port(gated.clone()),
+        as_approved(with_port(plain.clone())),
+    );
+    assert!(
+        on.changes.contains(&"grafana.acme.com requires Ployz login, except /api/health, and sends who signed in as X-WEBAUTH-USER".to_owned()),
+        "{:?}",
+        on.changes
+    );
+    let off = summary_against(with_port(plain), as_approved(with_port(gated.clone())));
+    assert!(
+        off.changes
+            .contains(&"grafana.acme.com no longer requires Ployz login".to_owned()),
+        "{:?}",
+        off.changes
+    );
+    assert!(
+        summary_against(with_port(gated.clone()), as_approved(with_port(gated))).is_unchanged()
+    );
+}
