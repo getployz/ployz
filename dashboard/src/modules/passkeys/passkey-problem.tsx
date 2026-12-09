@@ -27,13 +27,13 @@ export function SecurityHint({ passkey, organizationSlug, from }: Where & { pass
   );
 }
 
-export function ProblemAlert({ problem, untrustedPasskey, ...where }: Where & { problem: Problem; untrustedPasskey?: string }) {
+export function ProblemAlert({ problem, untrustedPasskey, ...where }: Where & { problem: Problem; untrustedPasskey?: string | null }) {
   if (problem.cancelled === true) return null;
   return (
     <div role="alert" className="flex flex-col gap-0.5">
       <p className="text-sm text-destructive">{problem.message}</p>
       {problem.passkey === undefined ? null : <SecurityHint passkey={problem.passkey} {...where} />}
-      {problem.passkey === "untrusted" ? <UntrustedPasskeyNext organizationSlug={where.organizationSlug} code={untrustedPasskey} /> : null}
+      {problem.passkey === "untrusted" && untrustedPasskey !== null ? <UntrustedPasskeyNext organizationSlug={where.organizationSlug} code={untrustedPasskey} /> : null}
       {problem.recover === true && (
         <p className="text-sm text-muted-foreground">
           {RECOVER}{" "}

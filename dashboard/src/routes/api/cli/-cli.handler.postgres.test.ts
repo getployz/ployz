@@ -2922,7 +2922,7 @@ it.live(
         const carol = yield* signUp("carol");
         const [carolRow] = yield* drizzle.select({ id: user.id }).from(user).where(eq(user.email, "carol@example.test"));
         const carolId = carolRow?.id ?? assert.fail("no carol");
-        yield* passkeyOf(carolId);
+        const carolPasskey = yield* passkeyOf(carolId);
         yield* drizzle.insert(member).values({ userId: carolId, organizationId: alice.organization.id, role: "admin" });
         const active = yield* (yield* Auth).handler(new Request(`${origin}/api/auth/organization/set-active`, {
           method: "POST", headers: { cookie: carol.cookie, origin, "content-type": "application/json" },
@@ -2944,6 +2944,12 @@ it.live(
         const [row] = yield* drizzle.select({ refusal: deviceRequest.refusal }).from(deviceRequest);
         assert.deepStrictEqual(row?.refusal, { servers: ["np1-vm-1"], passkey: passkey.code });
         assert.strictEqual((yield* cli("POST", "device-requests/mmg42klgyq/refusal", alice, refusal)).status, 404);
+
+        const byCarol = JSON.stringify({ body: "{}", signatures: [], proposal: { body: "{}", signatures: [], assertions: [{ credential_id: carolPasskey.credentialId }] } });
+        yield* drizzle.update(deviceRequest).set({ approval: byCarol, approvedAt: new Date() }).where(eq(deviceRequest.organizationId, alice.organization.id));
+        const unnamed = yield* cli("POST", "device-requests/mmg42klgyq/refusal", alice, { ...refusal, approval: sha(byCarol) });
+        assert.deepStrictEqual(JSON.parse(unnamed.text), { passkey: null, approve_from: null });
+        assert.deepStrictEqual((yield* drizzle.select({ approval: deviceRequest.approval, refusal: deviceRequest.refusal }).from(deviceRequest))[0], { approval: null, refusal: { servers: ["np1-vm-1"], passkey: null } });
       }).pipe(Effect.provide(layer));
     }),
   60_000,

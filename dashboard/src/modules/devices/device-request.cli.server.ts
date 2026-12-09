@@ -31,7 +31,7 @@ export const deviceRequestCliRoutes = {
       const refused = personOnly(caller, "Only a signed-in person can request a Device. No changes made.");
       if (refused !== null) return refused;
       const { key, cluster, members } = yield* decodeBody(NewDeviceRequest, request, "A Device request takes the Device's key as 64 lowercase hex digits.");
-      const requested = yield* requestDevice(caller.organization.id, key, cluster === undefined ? null : { cluster, members: members ?? [] });
+      const requested = yield* requestDevice(caller.organization.id, caller.userId, key, cluster === undefined ? null : { cluster, members: members ?? [] });
       if (requested === null) {
         return cliRefusalResponse({ code: "device_request_conflict", message: "Another Device's request holds this code. No changes made.", details: null });
       }
@@ -57,9 +57,9 @@ export const deviceRequestCliRoutes = {
       const body = yield* decodeBody(DeviceRefusal, request, "A refusal takes the Device's key, the approval's SHA-256, the Servers that refused, and the Devices they trust.");
       const code = decodeURIComponent(id ?? "").trim().toLowerCase();
       const kept = yield* refuseDeviceRequest({ organizationId: caller.organization.id, userId: caller.userId }, code, body);
-      if (kept === null) return missingRefusal("No approval of yours is waiting on that Device request.");
+      if (kept === null) return missingRefusal("No approval is waiting on a Device request of yours with that code.");
       return {
-        passkey: { check_code: kept.passkey.checkCode, install_line: kept.passkey.installLine },
+        passkey: kept.passkey === null ? null : { check_code: kept.passkey.checkCode, install_line: kept.passkey.installLine },
         approve_from: kept.approveFrom,
       };
     }),
