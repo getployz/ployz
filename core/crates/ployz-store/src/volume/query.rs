@@ -328,6 +328,11 @@ fn listed(
                 born: born.contains_key(&node.resource_id),
                 origin: born
                     .get(&node.resource_id)
+                    .or_else(|| {
+                        node.restored_from
+                            .as_ref()
+                            .and_then(|from| from.birth.as_ref())
+                    })
                     .map(ployz_core::VolumeOrigin::of)
                     .transpose()
                     .map_err(|error| error::internal(error.to_string()))?,

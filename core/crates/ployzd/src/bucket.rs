@@ -31,6 +31,12 @@ pub enum BucketError {
     Unanswered,
 }
 
+impl BucketError {
+    pub(crate) const fn lasting(&self) -> bool {
+        matches!(self, Self::Refused | Self::Missing | Self::Insecure(_))
+    }
+}
+
 impl From<object_store::Error> for BucketError {
     fn from(error: object_store::Error) -> Self {
         tracing::warn!(error = %ployz_core::error_chain::inline(&error), "the bucket refused a request");

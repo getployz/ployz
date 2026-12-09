@@ -24,6 +24,7 @@ use crate::volume_copy::{
 const RESTORES_DIR: &str = "backup-restores";
 const RETRY_FIRST: Duration = Duration::from_secs(5);
 const RETRY_MOST: Duration = Duration::from_secs(300);
+const TRIES: u32 = 20;
 
 static RESTORING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
@@ -120,9 +121,12 @@ impl LocalMachine {
         let local = self.clone();
         tokio::spawn(async move {
             let mut wait = RETRY_FIRST;
+            let mut tries = 0;
             let ended = loop {
+                tries += 1;
                 match local.restore(&request, step).await {
                     Ok(()) => break Ended::Landed,
+                    Err(Retry::Again(error)) if tries >= TRIES => break Ended::Failed(error),
                     Err(Retry::Again(error)) => {
                         tracing::warn!(volume = %request.seed.into, error, "a restore from a backup will try again");
                         tokio::time::sleep(wait).await;
@@ -259,6 +263,13 @@ impl LocalMachine {
     }
 }
 
+pub(super) fn has_landed(request: &SeedCopyRequest, view: &VolumeCopyView) -> bool {
+    ployz_core::authority::copy::open_listed(&request.step)
+        .ok()
+        .and_then(|step| VolumeOrigin::of(&step.birth).ok())
+        .is_some_and(|birth| landed(view, birth))
+}
+
 fn landed(view: &VolumeCopyView, birth: VolumeOrigin) -> bool {
     matches!(&view.copy, Some(VolumeCopy::Root { origin: Some(origin), .. }) if *origin == birth)
 }
@@ -283,19 +294,20 @@ impl From<Error> for Retry {
             &error,
             Error::CopyRefused(_)
                 | Error::Backup(BackupError::Restore(_) | BackupError::OtherRecord)
-        ) || matches!(
-            &error,
-            Error::StoragePreparation(rpc) if matches!(
-                rpc.evidence::<SwitchError>(),
-                Some(
-                    SwitchError::Precondition
-                        | SwitchError::NoWriter
-                        | SwitchError::RestorePointGone
-                        | SwitchError::Foreign
-                        | SwitchError::Expired
+        ) || matches!(&error, Error::Backup(BackupError::Bucket(bucket)) if bucket.lasting())
+            || matches!(
+                &error,
+                Error::StoragePreparation(rpc) if matches!(
+                    rpc.evidence::<SwitchError>(),
+                    Some(
+                        SwitchError::Precondition
+                            | SwitchError::NoWriter
+                            | SwitchError::RestorePointGone
+                            | SwitchError::Foreign
+                            | SwitchError::Expired
+                    )
                 )
-            )
-        );
+            );
         let message = ployz_core::error_chain::inline(&error);
         match refused {
             true => Self::Never(message),

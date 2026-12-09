@@ -28,10 +28,14 @@ pub enum RestoreError {
 
 impl RestoreError {
     pub(crate) const fn retryable(&self) -> bool {
-        matches!(
-            self,
-            Self::Bucket(_) | Self::Catalog(CatalogError::Bucket(_))
-        )
+        match self {
+            Self::Bucket(bucket) | Self::Catalog(CatalogError::Bucket(bucket)) => !bucket.lasting(),
+            Self::Catalog(_)
+            | Self::Gone
+            | Self::NotListed(_)
+            | Self::Missing { .. }
+            | Self::Refused { .. } => false,
+        }
     }
 }
 
