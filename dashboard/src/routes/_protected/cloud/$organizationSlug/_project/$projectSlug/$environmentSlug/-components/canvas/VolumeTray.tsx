@@ -1,4 +1,4 @@
-import { createContext, use, useState, type ReactNode } from "react";
+import { createContext, use, useMemo, useState, type ReactNode } from "react";
 import { Link, useLoaderData, useParams } from "@tanstack/react-router";
 import { FolderIcon, HardDriveIcon, LinkIcon } from "lucide-react";
 import { listNames } from "#/lib/plural";
@@ -20,7 +20,9 @@ import { SHARED_VOLUME_WHY } from "#/modules/volume-placement/volume-placement";
 const LitVolume = createContext<[string | null, (id: string | null) => void]>([null, () => {}]);
 
 export function LitVolumeProvider({ children }: { children: ReactNode }) {
-  return <LitVolume value={useState<string | null>(null)}>{children}</LitVolume>;
+  const [litVolumeId, setLitVolumeId] = useState<string | null>(null);
+  const value = useMemo<[string | null, (id: string | null) => void]>(() => [litVolumeId, setLitVolumeId], [litVolumeId]);
+  return <LitVolume value={value}>{children}</LitVolume>;
 }
 
 export function VolumeTray({ tray: { volume, sharedWith, mountChanged, writers }, selected }: { tray: MountedVolume; selected: boolean }) {

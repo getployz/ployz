@@ -193,7 +193,7 @@ export function CanvasFlow({
     return map;
   }, [canvasPositions, placements]);
 
-  const groupIdByKey = useMemo(() => {
+  const groupIdByKey = useSameMapWhileEqual(useMemo(() => {
     const map = new Map<string, string | null>();
     for (const position of canvasPositions) {
       if (position.resourceType === "group") continue;
@@ -201,7 +201,7 @@ export function CanvasFlow({
       map.set(canvasPositionKey(position), valid);
     }
     return map;
-  }, [canvasPositions, validGroupIds]);
+  }, [canvasPositions, validGroupIds]));
 
   const currentBounds = useMemo(() => {
     const nodeRects = new Map<string, GroupMemberNodeRect>();
@@ -779,6 +779,16 @@ export function CanvasFlow({
  * land before React Flow measures, so the agent's state says nothing about which width the view was fitted to. Not
  * `fitView`: over controlled nodes it waits for a node change that never comes.
  */
+function useSameMapWhileEqual<K, V>(next: ReadonlyMap<K, V>): ReadonlyMap<K, V> {
+  const last = useRef(next);
+  const previous = last.current;
+  const kept = previous.size === next.size && [...next].every(([key, value]) => previous.has(key) && previous.get(key) === value) ? previous : next;
+  useLayoutEffect(() => {
+    last.current = kept;
+  });
+  return kept;
+}
+
 function useRefitOnWidthChange(enabled: boolean) {
   const width = useStore((state) => state.width);
   const height = useStore((state) => state.height);
