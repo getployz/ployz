@@ -1,8 +1,8 @@
-/** @data-source remote: one Service's or one Server's metrics for the shown range, read from Cloud's ClickHouse, which the Servers' pushes fill. Stale after 30s and polled every minute because a push brings no change to invalidate on. The canvas's OOM kills and restarts in the last hour are one read for every card, stale after a minute and polled every 5 */
+/** @data-source remote: one Service's or one Server's metrics for the shown range, read from Cloud's ClickHouse, which the Servers' pushes fill. Stale after 30s and polled every minute because a push brings no change to invalidate on. The canvas's OOM kills and exits in the last hour are one read for every card, stale after a minute and polled every 5 */
 import { queryOptions } from "@tanstack/react-query";
 import { DEFAULT_RANGE } from "#/lib/time-range";
 import type { ReadRuntimeServiceMetricsInput, ReadServerMetricsInput, ReadServiceMetricsInput } from "./metrics";
-import { readEnvironmentMarkersServerFn, readRuntimeServiceMetricsServerFn, readServerMetricsServerFn, readServiceMetricsServerFn } from "./metrics.functions";
+import { readEnvironmentCrashesServerFn, readRuntimeServiceMetricsServerFn, readServerMetricsServerFn, readServiceMetricsServerFn } from "./metrics.functions";
 
 /** One Service's metrics over `from`..`to`, summed across its Servers. */
 export function serviceMetricsQueryOptions(input: ReadServiceMetricsInput) {
@@ -25,12 +25,12 @@ export function serverMetricsQueryOptions(input: typeof ReadServerMetricsInput.E
   });
 }
 
-/** Every Service's OOM kills, exits and restarts in the Environment in the last hour, for the canvas cards. */
-export function environmentMarkersQueryOptions(scope: { organizationSlug: string; environmentId: string }) {
+/** Every Service's OOM kills and exits in the Environment in the last hour, for the canvas cards. */
+export function environmentCrashesQueryOptions(scope: { organizationSlug: string; environmentId: string }) {
   const input = { ...scope, ...DEFAULT_RANGE };
   return queryOptions({
-    queryKey: ["metrics", scope.environmentId, "markers", input.from, input.to] as const,
-    queryFn: () => readEnvironmentMarkersServerFn({ data: input }),
+    queryKey: ["metrics", scope.environmentId, "crashes", input.from, input.to] as const,
+    queryFn: () => readEnvironmentCrashesServerFn({ data: input }),
     staleTime: 60_000,
     refetchInterval: 300_000,
     refetchOnWindowFocus: false,

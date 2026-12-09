@@ -193,7 +193,7 @@ export function hostPoints(rows: readonly MetricRow[], disk: readonly DiskRow[],
   });
 }
 
-const markerOf = (event: CrashEvent): CrashMarker => ({
+export const markerOf = (event: CrashEvent): CrashMarker => ({
   at: event.at, machine: event.machine, replica: event.container.slice(0, 12),
   ...(event.reason === "out_of_memory" ? { kind: "oom" as const } : { kind: "exit" as const, ...(event.exitCode !== null && { exitCode: event.exitCode }) }),
 });
@@ -222,13 +222,4 @@ export function serviceHistory(rows: readonly MetricRow[], crashes: readonly Cra
 export function hostHistory(rows: readonly MetricRow[], disk: readonly DiskRow[], { window, stepMs, at }: Reading): HostHistory {
   const points = hostPoints(rows, disk, window, stepMs);
   return { stepMs, points, gaps: gapsBetween(bucketsOf(points), window, stepMs, at) };
-}
-
-/** A Service's crash events as markers alone, for the canvas card. */
-export function markersOnlyHistory(crashes: readonly CrashEvent[], { stepMs }: Reading): ServiceHistory {
-  return {
-    stepMs,
-    points: [],
-    servers: machinesOf([], crashes).map((machine) => ({ machine, points: [], gaps: [], markers: crashes.filter((event) => event.machine === machine).map(markerOf) })),
-  };
 }

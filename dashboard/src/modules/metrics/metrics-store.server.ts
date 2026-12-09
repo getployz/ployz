@@ -301,10 +301,7 @@ const CRASH_WHERE = `OrgId = {org:String}
       AND Timestamp >= fromUnixTimestamp64Milli({from:Int64}) AND Timestamp <= fromUnixTimestamp64Milli({to:Int64})
       AND ${attribute("ployz.exit.reason")} IN ('out_of_memory', 'exit_nonzero')`;
 
-/** The newest `CRASH_EVENT_LIMIT` out-of-memory kills and non-zero exits in the range, oldest first. `countCrashEvents` says how many there are. */
-export const readCrashEvents = Effect.fn("MetricsStore.crashEvents")(function* (organizationId: string, { window }: StoreRange, filter: CrashFilter = {}) {
-  const { clauses, values } = crashFilter(filter);
-  const newestFirst = yield* queryObserveOrg(organizationId, `
+const CRASH_SELECT = `
     SELECT toFloat64(toUnixTimestamp64Milli(Timestamp)) AS at,
       ResourceAttributes['ployz.machine'] AS machine,
       ${attribute("container.id")} AS container,
@@ -313,12 +310,33 @@ export const readCrashEvents = Effect.fn("MetricsStore.crashEvents")(function* (
       ${attribute("ployz.service.name")} AS service,
       ${attribute("ployz.exit.reason")} AS reason,
       toInt32OrNull(${attribute("ployz.exit.code")}) AS exitCode
-    FROM otel.otel_logs
+    FROM otel.otel_logs`;
+
+/** The newest `CRASH_EVENT_LIMIT` out-of-memory kills and non-zero exits in the range, oldest first. `countCrashEvents` says how many there are. */
+export const readCrashEvents = Effect.fn("MetricsStore.crashEvents")(function* (organizationId: string, { window }: StoreRange, filter: CrashFilter = {}) {
+  const { clauses, values } = crashFilter(filter);
+  const newestFirst = yield* queryObserveOrg(organizationId, `${CRASH_SELECT}
     WHERE ${CRASH_WHERE}
       ${clauses}
     ORDER BY Timestamp DESC
     LIMIT 1 BY ${EVENT_KEY}
     LIMIT ${CRASH_EVENT_LIMIT}`, params({ from: window.from, to: window.to, ...values }), crashRow);
+  return [...newestFirst].reverse();
+});
+
+/** The newest `CRASH_EVENT_LIMIT` crash events of each of `services` in `namespace`, oldest first. */
+export const readEachServiceCrashEvents = Effect.fn("MetricsStore.eachServiceCrashEvents")(function* (organizationId: string, { window }: StoreRange, namespace: string, services: readonly string[]) {
+  if (services.length === 0) return [];
+  const listed = services.map((service, index) => [`service${index}`, service] as const);
+  const newestFirst = yield* queryObserveOrg(organizationId, `
+    SELECT * FROM (${CRASH_SELECT}
+      WHERE ${CRASH_WHERE}
+        AND ${attribute("ployz.namespace")} = {namespace:String}
+        AND ${attribute("ployz.service.name")} IN (${listed.map(([name]) => `{${name}:String}`).join(", ")})
+      ORDER BY Timestamp DESC
+      LIMIT 1 BY ${EVENT_KEY})
+    ORDER BY at DESC
+    LIMIT ${CRASH_EVENT_LIMIT} BY service`, params({ from: window.from, to: window.to, namespace, ...Object.fromEntries(listed) }), crashRow);
   return [...newestFirst].reverse();
 });
 

@@ -1,7 +1,7 @@
 import type { DomainRow, ReviewLifecycleKind, Rollout, ServiceListing } from "@ployz/sdk";
 import { plural } from "#/lib/plural";
 import { formatRelativeTime } from "#/utils/relative-time";
-import type { Marker } from "#/modules/metrics/metrics-model";
+import type { CrashMarker } from "#/modules/metrics/metrics";
 import type { RuntimeServiceRecord } from "#/modules/runtime/runtime.collection";
 import type { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import { containerServing } from "#/modules/runtime/services-online";
@@ -127,7 +127,7 @@ export const LOOP_QUIET_MS = 10 * 60_000;
  */
 const STOP_SIGNAL_EXITS: ReadonlySet<number> = new Set([129, 130, 131, 137, 138, 140, 143]);
 
-const isCrash = (marker: Pick<Marker, "kind" | "exitCode">) =>
+const isCrash = (marker: Pick<CrashMarker, "kind" | "exitCode">) =>
   marker.kind === "exit" && marker.exitCode !== undefined && marker.exitCode !== 0 && !STOP_SIGNAL_EXITS.has(marker.exitCode);
 
 /**
@@ -137,12 +137,12 @@ const isCrash = (marker: Pick<Marker, "kind" | "exitCode">) =>
  * the one before. A longer pause starts the count over. The replica is Restarting while its latest crash is within
  * `LOOP_QUIET_MS` of `now`.
  */
-export function containerTrouble(markers: readonly Pick<Marker, "kind" | "at" | "server" | "replica" | "exitCode">[], now: number): ContainerTrouble | null {
+export function containerTrouble(markers: readonly CrashMarker[], now: number): ContainerTrouble | null {
   const recent = markers.filter((marker) => marker.at > now - TROUBLE_WINDOW_MS).sort((a, b) => a.at - b.at);
   if (recent.some((marker) => marker.kind === "oom")) return "OOM";
   const loops = new Map<string, { crashes: number; last: number }>();
   for (const marker of recent.filter(isCrash)) {
-    const replica = `${marker.server.id}/${marker.replica}`;
+    const replica = `${marker.machine}/${marker.replica}`;
     const loop = loops.get(replica);
     loops.set(replica, { crashes: loop !== undefined && marker.at - loop.last <= LOOP_QUIET_MS ? loop.crashes + 1 : 1, last: marker.at });
   }

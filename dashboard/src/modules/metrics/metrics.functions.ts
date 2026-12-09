@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
-import { ReadEnvironmentMarkersInput, ReadRuntimeServiceMetricsInput, ReadServerMetricsInput, ReadServiceMetricsInput } from "#/modules/metrics/metrics";
-import { readEnvironmentMarkers, readRuntimeServiceMetrics, readServerMetrics, readServiceMetrics } from "#/modules/metrics/metrics.server";
+import { ReadEnvironmentCrashesInput, ReadRuntimeServiceMetricsInput, ReadServerMetricsInput, ReadServiceMetricsInput } from "#/modules/metrics/metrics";
+import { readEnvironmentCrashes, readRuntimeServiceMetrics, readServerMetrics, readServiceMetrics } from "#/modules/metrics/metrics.server";
 import { authenticated, runActor, strictValidator } from "#/server/tanstack";
 
 export const readServiceMetricsServerFn = createServerFn({ method: "GET" })
@@ -18,7 +18,7 @@ export const readRuntimeServiceMetricsServerFn = createServerFn({ method: "GET" 
   .validator(strictValidator(ReadRuntimeServiceMetricsInput))
   .handler(({ context, data }) => runActor(context, readRuntimeServiceMetrics(context.actor, data)));
 
-export const readEnvironmentMarkersServerFn = createServerFn({ method: "GET" })
+export const readEnvironmentCrashesServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)
-  .validator(strictValidator(ReadEnvironmentMarkersInput))
-  .handler(({ context, data }) => runActor(context, readEnvironmentMarkers(context.actor, data)));
+  .validator(strictValidator(ReadEnvironmentCrashesInput))
+  .handler(({ context, data }) => runActor(context, readEnvironmentCrashes(context.actor, data)));

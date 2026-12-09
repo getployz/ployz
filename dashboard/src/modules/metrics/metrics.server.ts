@@ -1,15 +1,16 @@
 import "@tanstack/react-start/server-only";
 import { Clock, Effect } from "effect";
 import type { Actor } from "#/modules/identity/actor";
+import { readStore as readConfigStore } from "#/modules/config-store/config-store.server";
 import { environmentServices, findService } from "#/modules/config-store/store-lookup.server";
 import { observeConfigured } from "#/modules/observe-store/clickhouse.server";
 import { requireAccess } from "#/modules/organization/access.server";
 import { AppConfig } from "#/server/config.server";
 import { resolveRange } from "#/lib/time-range";
-import { hostHistory, markersOnlyHistory, serviceHistory, type CrashEvent, type DiskRow, type MetricRow } from "./metrics-history";
+import { hostHistory, markerOf, serviceHistory, type CrashEvent, type DiskRow, type MetricRow } from "./metrics-history";
 import { silentSince, stepFor } from "./metrics-series";
-import { readCrashEvents, readHostReadings, readServiceReadings, type StoreRange } from "./metrics-store.server";
-import type { EnvironmentMarkers, HostHistory, MetricRead, MetricWindow, ReadEnvironmentMarkersInput, ReadRuntimeServiceMetricsInput, ReadServerMetricsInput, ReadServiceMetricsInput, ServiceHistory } from "./metrics";
+import { readCrashEvents, readEachServiceCrashEvents, readHostReadings, readServiceReadings, type StoreRange } from "./metrics-store.server";
+import type { EnvironmentCrashes, HostHistory, MetricRead, MetricWindow, ReadEnvironmentCrashesInput, ReadRuntimeServiceMetricsInput, ReadServerMetricsInput, ReadServiceMetricsInput, ServiceHistory } from "./metrics";
 
 /** Runs `reading` against this Cloud's ClickHouse, or answers that metrics aren't enabled. */
 const readStore = Effect.fn("Metrics.readStore")(function* <History, E, R>(
@@ -54,24 +55,29 @@ export const readServiceMetrics = Effect.fn("Metrics.readServiceMetrics")(functi
 });
 
 /** Each deployed Service's OOM kills and exits in the Environment, by its name now, from one read for the whole canvas. */
-export const readEnvironmentMarkers = Effect.fn("Metrics.readEnvironmentMarkers")(function* (actor: Actor, input: ReadEnvironmentMarkersInput) {
+/** Each deployed Service's OOM kills and exits in the Environment, by its Store id, from one read for the whole canvas. */
+export const readEnvironmentCrashes = Effect.fn("Metrics.readEnvironmentCrashes")(function* (actor: Actor, input: ReadEnvironmentCrashesInput) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "metrics:read");
   const at = yield* Clock.currentTimeMillis;
   const window = resolveRange(input, at);
   const known = yield* environmentServices(organization.id, input.environmentId);
-  const byName = (range: StoreRange, crashes: readonly CrashEvent[]): MetricRead<EnvironmentMarkers> => ({
-    type: "history", window, at,
-    history: Object.fromEntries(Object.entries(known?.services ?? {}).map(([name, runtime]) =>
-      [name, markersOnlyHistory(crashes.filter((event) => event.service === runtime), { ...range, at })])),
+  if (known === null) return { type: "history", window, at, history: {} } satisfies MetricRead<EnvironmentCrashes>;
+  const { services } = yield* readConfigStore(organization.id, { query: "services", environment: { project: known.project, environment: known.environment } });
+  const runtimes = services.flatMap((service) => {
+    const runtime = known.services[service.name];
+    return runtime === undefined ? [] : [[service.id, runtime] as const];
   });
-  if (known === null) return byName({ window, stepMs: stepFor(window) }, []);
+  const byId = (crashes: readonly CrashEvent[]): MetricRead<EnvironmentCrashes> => ({
+    type: "history", window, at,
+    history: Object.fromEntries(runtimes.map(([id, runtime]) => [id, crashes.filter((event) => event.service === runtime).map(markerOf)])),
+  });
   if (import.meta.env.DEV && (yield* AppConfig).verify.metrics) {
     const { verifyServiceData } = yield* Effect.promise(() => import("./metrics.verify-fixture"));
     const range = { window, stepMs: stepFor(window) };
-    return byName(range, Object.values(known.services).flatMap((runtime) => verifyServiceData(runtime, range).crashes));
+    return byId(runtimes.flatMap(([, runtime]) => verifyServiceData(runtime, range).crashes));
   }
-  return yield* readStore(window, at, (range) => readCrashEvents(organization.id, range, { namespace: known.namespace }).pipe(
-    Effect.map((crashes) => byName(range, crashes)),
+  return yield* readStore(window, at, (range) => readEachServiceCrashEvents(organization.id, range, known.namespace, runtimes.map(([, runtime]) => runtime)).pipe(
+    Effect.map(byId),
   ));
 });
 

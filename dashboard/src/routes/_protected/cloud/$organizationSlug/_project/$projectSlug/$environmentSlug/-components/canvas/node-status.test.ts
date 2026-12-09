@@ -227,13 +227,13 @@ describe("nodeIssues", () => {
   });
 });
 describe("containerTrouble", () => {
-  const web1 = { id: "m1", name: "web-1" };
-  const web2 = { id: "m2", name: "web-2" };
+  const web1 = "m1";
+  const web2 = "m2";
   const minute = 60_000;
   const now = Date.UTC(2026, 9, 12, 12);
-  const oom = (replica: string, at = now - minute) => ({ kind: "oom" as const, replica, server: web1, at });
-  const exit = (replica: string, ago: number, exitCode?: number, server = web1) =>
-    ({ kind: "exit" as const, replica, server, at: now - ago * minute, ...(exitCode !== undefined && { exitCode }) });
+  const oom = (replica: string, at = now - minute) => ({ kind: "oom" as const, replica, machine: web1, at });
+  const exit = (replica: string, ago: number, exitCode?: number, machine = web1) =>
+    ({ kind: "exit" as const, replica, machine, at: now - ago * minute, ...(exitCode !== undefined && { exitCode }) });
 
   it("says Restarting for two crashes of one replica 3 minutes apart", () => {
     expect(containerTrouble([exit("c1", 4, 1), exit("c1", 1, 1)], now)).toBe("Restarting");
