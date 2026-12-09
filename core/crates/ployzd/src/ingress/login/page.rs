@@ -39,9 +39,9 @@ impl Page<'_> {
                 code: "LOGIN_REQUIRED",
                 title: "Sign in to continue",
                 lede: match (link, device_refused) {
-                    (None, _) => format!("{private} Open it with <code>ployz open {host}</code>."),
-                    (Some(_), true) => {
-                        format!("<code>ployz open</code> can't sign in to {host}.")
+                    (_, true) => format!("<code>ployz open</code> can't sign in to {host}."),
+                    (None, false) => {
+                        format!("{private} Open it with <code>ployz open {host}</code>.")
                     }
                     (Some(_), false) => private,
                 },

@@ -180,9 +180,7 @@ impl ChangeSummary {
             serde_json::to_value(&spec.container.healthcheck).unwrap_or(Value::Null)
         });
         let placed = prior.is_some_and(|prior| placement(prior) != placement(spec));
-        let logins = prior
-            .map(|prior| login_changes(prior, spec))
-            .unwrap_or_default();
+        let logins = login_changes(prior, spec);
         let image_default = || Some("Image default".to_owned());
         let (placement, command, health, other) = match prior {
             None => (
@@ -236,8 +234,10 @@ impl ChangeSummary {
             .map(String::from)
             .collect();
         let changes = match base {
-            SummaryBase::New => vec!["New service".to_owned()],
-            SummaryBase::Unknown => vec!["No approved version to compare".to_owned()],
+            SummaryBase::New => [vec!["New service".to_owned()], logins].concat(),
+            SummaryBase::Unknown => {
+                [vec!["No approved version to compare".to_owned()], logins].concat()
+            }
             SummaryBase::Update => changes(
                 imaged,
                 &variables,
@@ -263,7 +263,7 @@ impl ChangeSummary {
     }
 }
 
-fn login_changes(prior: &RequestedServiceSpec, spec: &RequestedServiceSpec) -> Vec<String> {
+fn login_changes(prior: Option<&RequestedServiceSpec>, spec: &RequestedServiceSpec) -> Vec<String> {
     let logins = |spec: &RequestedServiceSpec| -> BTreeMap<String, Option<crate::IngressLogin>> {
         spec.ports
             .iter()
@@ -275,7 +275,7 @@ fn login_changes(prior: &RequestedServiceSpec, spec: &RequestedServiceSpec) -> V
             })
             .collect()
     };
-    let was = logins(prior);
+    let was = prior.map(logins).unwrap_or_default();
     logins(spec)
         .into_iter()
         .filter_map(|(hostname, login)| {

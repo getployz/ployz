@@ -136,6 +136,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: a downgrade to a release lacking it takes the reset fence out once that release runs, since its daemon would never clear an address it hands out again",
     ),
     (
+        "ployz.ingress.login.v1",
+        "gated: a Deploy of a Service with a Ployz login domain is refused while any ingress Server lacks it, naming those Servers to upgrade, since an older Ingress Proxy can't read the publication and keeps serving its last config",
+    ),
+    (
         "ployz.volume.remove-exact.v1",
         "falls back: a Volume delete names the copy only when the Server listed that copy, which a Server lists only beside this route. A Volume read from an older Server is deleted by name, as before; a Server that listed the copy and then refuses the route keeps the Volume and is named to upgrade",
     ),

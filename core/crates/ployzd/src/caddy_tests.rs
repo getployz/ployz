@@ -2048,3 +2048,31 @@ fn a_login_site_asks_the_gate_before_its_app_and_strips_who_signed_in() {
             .contains("gate.sock")
     );
 }
+
+#[test]
+fn a_public_hostname_of_a_service_that_names_its_users_strips_their_header() {
+    use ployz_core::UserHeader;
+    let mut projection = renderer_projection();
+    let site = projection
+        .sites
+        .iter_mut()
+        .find(|site| site.hostname.as_str() == "example.com")
+        .unwrap();
+    site.publication.as_mut().unwrap().user_headers =
+        [UserHeader::parse("X-WEBAUTH-USER").unwrap()].into();
+    let config = config(&projection);
+    for listen in [HTTP, tunnel_origin_listener().as_str()] {
+        let routes = site_of(&config, listen, Some("example.com"));
+        let len = routes.len();
+        assert_eq!(
+            routes[len - 2],
+            json!({"handle": [{"handler": "headers", "request": {"delete": ["Ployz-User", "X-WEBAUTH-USER"]}}]})
+        );
+        assert_eq!(upstreams(routes), ["10.210.1.2:8080", "10.210.2.2:8080"]);
+        assert!(
+            !Value::from(routes.to_vec())
+                .to_string()
+                .contains("gate.sock")
+        );
+    }
+}

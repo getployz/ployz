@@ -223,6 +223,8 @@ macro_rules! rpc_catalog {
                 PLACEMENT_ROWS_CAPABILITY: ("ployz.placement.rows.v1", Container),
                 /// A new TCP connection to a removed Container's bridge address gets a reset until the daemon hands that address to a new Container, which clears it first. A release that doesn't advertise this never clears one.
                 RETIRED_FENCE_CAPABILITY: ("ployz.container.retired-fence.v1", Always),
+                /// The Ingress Proxy reads a Service's `ingress_login` publications and serves those domains behind Ployz login.
+                INGRESS_LOGIN_CAPABILITY: ("ployz.ingress.login.v1", Always),
             }
         }
     };

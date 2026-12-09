@@ -93,6 +93,9 @@ impl IngressLogin {
             LoginPaths::All => true,
             LoginPaths::Open(open) => !open.iter().any(|pattern| pattern.covers(&path)),
             LoginPaths::Only(only) => {
+                if path.contains(';') {
+                    return Err(AmbiguousPath);
+                }
                 let lower = path.to_ascii_lowercase();
                 only.iter()
                     .any(|pattern| pattern.covers_any_case_or_bare_directory(&lower))
@@ -182,7 +185,7 @@ impl LoginPath {
                         .strip_suffix('/')
                         .is_some_and(|directory| lower_path == directory)
             }
-            None => lower_path == pattern,
+            None => lower_path == pattern || lower_path.strip_suffix('/') == Some(pattern.as_str()),
         }
     }
 }
@@ -236,7 +239,7 @@ fn is_login_path(value: &str) -> bool {
 }
 
 fn is_user_header(value: &str) -> bool {
-    const RESERVED: [&str; 12] = [
+    const RESERVED: [&str; 13] = [
         "host",
         "cookie",
         "authorization",
@@ -248,6 +251,7 @@ fn is_user_header(value: &str) -> bool {
         "upgrade",
         "proxy-authorization",
         "forwarded",
+        "x-real-ip",
         "ployz-user",
     ];
     let lower = value.to_ascii_lowercase();
@@ -301,6 +305,18 @@ mod tests {
         ] {
             assert_eq!(login.gates(path), Ok(gated), "{path}");
         }
+        let exact = IngressLogin::new(vec![], paths(&["/admin"]), None).unwrap();
+        for (path, gated) in [
+            ("/admin", Ok(true)),
+            ("/Admin/", Ok(true)),
+            ("/admin/x", Ok(false)),
+        ] {
+            assert_eq!(exact.gates(path), gated, "{path}");
+        }
+        for path in ["/admin;jsessionid=1", "/ghost;x/api"] {
+            assert_eq!(exact.gates(path), Err(AmbiguousPath), "{path}");
+            assert_eq!(login.gates(path), Err(AmbiguousPath), "{path}");
+        }
     }
 
     #[test]
@@ -342,6 +358,7 @@ mod tests {
             "cookie",
             "Authorization",
             "X-Forwarded-User",
+            "X-Real-IP",
             "Ployz-User",
             "Ployz-Anything",
             "X_User",

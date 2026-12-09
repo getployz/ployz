@@ -19,7 +19,7 @@ use ployz_core::{
     IngressHost, IngressLogin,
     authority::{
         Approver, AuthorityRefusal, LoginAccepted, LoginApproval, LoginNonce, PasskeyAccount,
-        Signed, Timestamp, TrustedKeys,
+        Signed, Timestamp, TrustedKeys, validity::CLOCK_SKEW_MILLIS,
     },
 };
 use tokio_util::sync::CancellationToken;
@@ -317,7 +317,10 @@ impl<A: Authority> Gate<A> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         taken.retain(|_, expiry| now <= *expiry);
-        if taken.insert(nonce, expires_at).is_some() {
+        if taken
+            .insert(nonce, expires_at.plus(CLOCK_SKEW_MILLIS))
+            .is_some()
+        {
             return Err(SignInRefused::Replayed);
         }
         Ok(())

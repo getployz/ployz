@@ -1,3 +1,5 @@
+use std::{collections::HashMap, sync::Mutex};
+
 use axum::{
     Router,
     body::Body,
@@ -15,8 +17,8 @@ use ployz_core::{
 use tower::ServiceExt as _;
 
 use super::{
-    APP_COOKIES_WITHOUT_LOGIN_HEADER, Authority, CookieMac, HOST_HEADER, LOGIN_HEADER,
-    REQUEST_HEADER, Refused, URI_HEADER, USER_HEADER,
+    APP_COOKIES_WITHOUT_LOGIN_HEADER, Authority, CLOCK_SKEW_MILLIS, CookieMac, Gate, HOST_HEADER,
+    LOGIN_HEADER, REQUEST_HEADER, Refused, SignInRefused, URI_HEADER, USER_HEADER,
     cookie::{NAME, Pass, SignedIn},
     router,
 };
@@ -323,6 +325,25 @@ async fn a_sign_in_is_refused_for_another_host_a_second_time_or_to_another_site(
     let replayed = send(&gate, callback(&by_device(HOST, 2), "/", &all)).await;
     assert_eq!(replayed.status(), StatusCode::FORBIDDEN);
     assert_eq!(header_of(&replayed, "set-cookie"), None);
+}
+
+#[test]
+fn a_taken_nonce_stays_taken_while_the_verifier_still_accepts_it_for_skew() {
+    let gate = Gate {
+        authority: server(trusting(true, false)),
+        taken: Mutex::new(HashMap::new()),
+    };
+    let nonce = LoginNonce::from_bytes([3; 16]);
+    let expires_at = at(ISSUED + 120_000);
+    assert!(gate.take(nonce, expires_at, at(ISSUED)).is_ok());
+    assert!(matches!(
+        gate.take(nonce, expires_at, expires_at.plus(CLOCK_SKEW_MILLIS)),
+        Err(SignInRefused::Replayed)
+    ));
+    assert!(
+        gate.take(nonce, expires_at, expires_at.plus(CLOCK_SKEW_MILLIS + 1))
+            .is_ok()
+    );
 }
 
 #[tokio::test]

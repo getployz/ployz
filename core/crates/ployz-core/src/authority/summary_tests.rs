@@ -308,6 +308,25 @@ fn a_domain_turning_its_login_on_or_off_reads_as_its_own_change() {
         off.changes
     );
     assert!(
-        summary_against(with_port(gated.clone()), as_approved(with_port(gated))).is_unchanged()
+        summary_against(
+            with_port(gated.clone()),
+            as_approved(with_port(gated.clone()))
+        )
+        .is_unchanged()
     );
+    for (before, first) in [
+        (Before::New, "New service"),
+        (
+            Before::Unknown(Unknown::Unread),
+            "No approved version to compare",
+        ),
+    ] {
+        assert_eq!(
+            summary_against(with_port(gated.clone()), before).changes,
+            [
+                first,
+                "grafana.acme.com requires Ployz login, except /api/health, and sends who signed in as X-WEBAUTH-USER"
+            ]
+        );
+    }
 }

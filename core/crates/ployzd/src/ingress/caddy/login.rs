@@ -1,5 +1,7 @@
+use std::collections::BTreeSet;
+
 use base64::Engine as _;
-use ployz_core::{INGRESS_RUNTIME_MOUNT, IngressHost, IngressLogin};
+use ployz_core::{INGRESS_RUNTIME_MOUNT, IngressHost, IngressLogin, UserHeader};
 use serde_json::{Value, json};
 
 use super::subroute;
@@ -7,17 +9,30 @@ use crate::ingress::login::{
     APP_COOKIES_WITHOUT_LOGIN_HEADER, CHECK_PATH, HOST_HEADER, LOGIN_HEADER, REQUEST_HEADER,
     SOCKET, URI_HEADER, USER_HEADER,
 };
+use crate::ingress::projection::IngressSite;
 
 pub(super) struct LoginSite<'a> {
     pub(super) host: &'a IngressHost,
     pub(super) login: &'a IngressLogin,
 }
 
-impl LoginSite<'_> {
-    pub(super) fn strip_user_headers(&self) -> Value {
-        json!({"handle": [{"handler": "headers", "request": {"delete": self.user_headers()}}]})
+pub(super) fn strip_user_headers(site: &IngressSite) -> Option<Value> {
+    let publication = site.publication.as_ref()?;
+    let login_header = publication
+        .login
+        .as_ref()
+        .map(|login| login.user_header.as_ref());
+    if login_header.is_none() && publication.user_headers.is_empty() {
+        return None;
     }
+    let headers = std::iter::once(USER_HEADER)
+        .chain(login_header.flatten().map(UserHeader::as_str))
+        .chain(publication.user_headers.iter().map(UserHeader::as_str))
+        .collect::<BTreeSet<_>>();
+    Some(json!({"handle": [{"handler": "headers", "request": {"delete": headers}}]}))
+}
 
+impl LoginSite<'_> {
     pub(super) fn reserved(&self) -> Value {
         json!({
             "match": [{"path": ["/.ployz/*"]}],
