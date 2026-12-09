@@ -1,6 +1,6 @@
 use ployz_core::{
     AdmittedVersionsRequest, EndSessionRequest, SessionEnded, VersionsAdmitted,
-    authority::{AuthorityRefusal, Ending, Timestamp, session, version::MAX_PRESENTED},
+    authority::{AuthorityRefusal, Ending, Timestamp, session},
 };
 
 use super::{Error, LocalMachine};
@@ -36,7 +36,7 @@ impl LocalMachine {
     ) -> Result<VersionsAdmitted, Error> {
         let replicated = self.replicated()?;
         let mut admitted_at = Vec::new();
-        for asked in request.versions.iter().take(MAX_PRESENTED) {
+        for asked in &request.versions {
             admitted_at.push(
                 replicated
                     .session_admitted_at(&asked.grant, &asked.version.to_string())
