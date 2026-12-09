@@ -11,7 +11,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { eq, useLiveSuspenseQuery } from "@tanstack/react-db";
-import { Outlet, useHydrated, useLoaderData, useParams } from "@tanstack/react-router";
+import { Outlet, useLoaderData, useParams } from "@tanstack/react-router";
 import { getCanvasGroupsCollection, getCanvasPositionsCollection } from "#/collections/collections";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { parseLiveQueryRow } from "#/lib/tanstack-db";
@@ -163,7 +163,6 @@ export function EnvironmentCanvasScene() {
   const { selectedNodeId, selectedServiceId } = useCanvasInspectorSelection();
   const [bottomBarSlot, setBottomBarSlot] = useState<HTMLElement | null>(null);
   const openReview = useRef<(() => void) | null>(null);
-  const hydrated = useHydrated();
 
   return (
     <OpenReview.Provider value={openReview}>
@@ -174,13 +173,11 @@ export function EnvironmentCanvasScene() {
         nodeId: selectedNodeId,
       } : null}
       canvas={<>
-        {hydrated ? (
-          <Suspense fallback={<PendingCanvas />}>
-            <RuntimeLensProvider organizationSlug={organizationSlug}>
-              <CanvasWithData key={canvasKey} />
-            </RuntimeLensProvider>
-          </Suspense>
-        ) : <PendingCanvas />}
+        <Suspense fallback={<PendingCanvas />}>
+          <RuntimeLensProvider organizationSlug={organizationSlug}>
+            <CanvasWithData key={canvasKey} />
+          </RuntimeLensProvider>
+        </Suspense>
         <div ref={setBottomBarSlot} className="contents" />
       </>}
     >

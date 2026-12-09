@@ -1,7 +1,6 @@
-import { type ReactNode, Suspense, use, useId } from "react";
-import type { DomainRow } from "@ployz/sdk";
+import { use, useId } from "react";
 import { Handle, Position } from "@xyflow/react";
-import { CatchBoundary, Link, useHydrated, useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useHydrated, useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
 import { LockIcon } from "lucide-react";
 import { Avatar, AvatarFallback } from "#/components/ui/avatar";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "#/components/ui/card";
@@ -16,7 +15,7 @@ import { RuntimeLensContext } from "./RuntimeLensProvider";
 import { ServiceTrays } from "./VolumeTray";
 import { useCanvasInspectorSelection } from "../useCanvasInspectorSelection";
 import type { StoreCanvasService } from "./types";
-import { domainsQuery, useCachedStoreView, useStoreView } from "#/modules/config-store/store-view.queries";
+import { domainsQuery, useCachedStoreView } from "#/modules/config-store/store-view.queries";
 import { useRuntimeService } from "#/providers/runtime-provider";
 import { useUnreachableHost } from "#/modules/uptime/uptime.queries";
 import { useContainerTrouble } from "./use-container-trouble";
@@ -37,7 +36,7 @@ export function StoreServiceCard({ service, changeCount, runtimeIdentity, desire
   const chip = deployChip(service, changeCount);
   const status = runtimeLine(service, runtime, { lens: runtimeLens, desiredReplicas });
   const scope = { organizationSlug: params.organizationSlug, environmentId };
-  // Uptime streams too: the server rendered this card before it landed, so the render that hydrates it shows none either.
+  // Uptime and domains land after the server rendered this card, so the render that hydrates it shows neither.
   const hydrated = useHydrated();
   const incident = useUnreachableHost(scope, service.id);
   const unreachable = hydrated ? incident : null;
@@ -45,14 +44,10 @@ export function StoreServiceCard({ service, changeCount, runtimeIdentity, desire
   const surface = stagedSurface(service.change);
   const icon = <Avatar><AvatarFallback>{serviceIcon(service.source)}</AvatarFallback></Avatar>;
   const title = <CardTitle className={cn("truncate", surface && STAGED_CLASSES[surface].name)}>{name}</CardTitle>;
-  const subtitle = (
-    <ServiceDomains service={service.name}>
-      {(domains) => {
-        const domain = publicDomain(domains);
-        return domain ? <CardDescription className={cn("truncate", domain.live && "text-foreground")}>{domain.hostname}</CardDescription> : null;
-      }}
-    </ServiceDomains>
-  );
+  const domainsView = useCachedStoreView(params.organizationSlug, domainsQuery(store));
+  const domains = hydrated && domainsView?.ok ? domainsView.value.domains.filter((domain) => domain.service === service.name) : [];
+  const domain = publicDomain(domains);
+  const subtitle = domain ? <CardDescription className={cn("truncate", domain.live && "text-foreground")}>{domain.hostname}</CardDescription> : null;
   // A Deploy in flight takes the chip, so staged work beside it keeps its own word on the pink card.
   const staged = service.change === null || chip?.kind === "staged" ? null : stagedChip(service.change, changeCount);
   const chips = chip === null && staged === null ? null : <><DeployChip chip={chip} /><DeployChip chip={staged} /></>;
@@ -70,21 +65,14 @@ export function StoreServiceCard({ service, changeCount, runtimeIdentity, desire
     </span>
   );
 
-  // The card's name says its domain and the issues they add, so it's written where the domains land.
   const labelId = useId();
-  const statusLine = (lineClassName?: string) => (
-    <ServiceDomains service={service.name}>
-      {(domains) => {
-        const issues = nodeIssues(status, domains, { unreachable, trouble });
-        return <>
-          <span id={labelId} hidden>
-            {nodeLabel(name, publicDomain(domains)?.hostname, chipWord(chip), chipWord(staged), statusWord(status), issues.length > 0 ? issuesLabel(issues) : null, unset)}
-          </span>
-          <StatusLine status={status} className={lineClassName}><IssuesBadge issues={issues} serviceId={service.id} /></StatusLine>
-        </>;
-      }}
-    </ServiceDomains>
-  );
+  const issues = nodeIssues(status, domains, { unreachable, trouble });
+  const statusLine = (lineClassName?: string) => <>
+    <span id={labelId} hidden>
+      {nodeLabel(name, domain?.hostname, chipWord(chip), chipWord(staged), statusWord(status), issues.length > 0 ? issuesLabel(issues) : null, unset)}
+    </span>
+    <StatusLine status={status} className={lineClassName}><IssuesBadge issues={issues} serviceId={service.id} /></StatusLine>
+  </>;
 
   return (
     <ServiceContextMenu serviceId={service.id} onDelete={remove}>
@@ -123,38 +111,6 @@ export function StoreServiceCard({ service, changeCount, runtimeIdentity, desire
       </Link>
     </ServiceContextMenu>
   );
-}
-
-type DomainsProps = { service: string; children: (domains: readonly DomainRow[]) => ReactNode };
-
-/**
- * Draws the parts of a Service's card that show its domains. Domains wait on the Cluster, so only these parts suspend
- * and draw without them meanwhile; the card, its link and its menu stay put when they land.
- */
-function ServiceDomains({ service, children }: DomainsProps) {
-  return (
-    <CatchBoundary getResetKey={() => service} errorComponent={() => <CachedDomains service={service}>{children}</CachedDomains>}>
-      <Suspense fallback={children([])}>
-        <LiveDomains service={service}>{children}</LiveDomains>
-      </Suspense>
-    </CatchBoundary>
-  );
-}
-
-function LiveDomains({ service, children }: DomainsProps) {
-  const { organizationSlug } = useParams({ from: ENVIRONMENT_ROUTE_FROM });
-  const { store } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
-  const result = useStoreView(organizationSlug, domainsQuery(store));
-  // A closed Branch's views refuse as it leaves; the canvas stops drawing, and meanwhile the card shows no domains.
-  return children(result.ok ? result.value.domains.filter((domain) => domain.service === service) : []);
-}
-
-/** After a failed read the card shows no domains, and shows them again once a later read of the cache answers. */
-function CachedDomains({ service, children }: DomainsProps) {
-  const { organizationSlug } = useParams({ from: ENVIRONMENT_ROUTE_FROM });
-  const { store } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
-  const result = useCachedStoreView(organizationSlug, domainsQuery(store));
-  return children(result?.ok ? result.value.domains.filter((domain) => domain.service === service) : []);
 }
 
 export function StoreServiceNode({ data }: { data: StoreCanvasService }) {
