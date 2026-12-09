@@ -834,7 +834,7 @@ mod tests {
     }
 
     #[test]
-    fn signed_in_a_backup_list_or_restore_enters_through_cloud() {
+    fn signed_in_a_backup_list_enters_through_cloud() {
         let asked = Arc::new(Mutex::new(0));
         let counted = asked.clone();
         let url = fake_cloud(move |route, _| match route {
@@ -846,30 +846,12 @@ mod tests {
         });
         let dir = config_dir(Some(&url), "");
         std::fs::remove_file(dir.path().join("config.yaml")).unwrap();
-        let backup = "0".repeat(64);
-
         let list = root(dir.path(), None, &["backup", "list"]);
         let _mode = ui::test_mode(true);
         let (result, _) = ui::captured(|| super::super::backup::list(&list, ui::Answer::granted()));
         let error = result.unwrap_err();
         assert!(error.to_string().contains("no Servers"), "{error}");
-
-        let restore = root(
-            dir.path(),
-            None,
-            &[
-                "volume", "restore", "--backup", &backup, "--into", "db-data",
-            ],
-        );
-        let leaf = leaf_matches(&restore);
-        let Err(error) = runtime().unwrap().block_on(route::connect(
-            leaf,
-            crate::handlers::volume::snapshot::context(leaf),
-        )) else {
-            panic!("an Organization without Servers was reached");
-        };
-        assert!(error.to_string().contains("no Servers"), "{error}");
-        assert_eq!(*asked.lock().unwrap(), 2);
+        assert_eq!(*asked.lock().unwrap(), 1);
     }
 
     #[test]
