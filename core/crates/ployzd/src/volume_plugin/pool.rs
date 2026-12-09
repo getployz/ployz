@@ -27,6 +27,7 @@ const POOL_NAME: &str = machine_pool::ROOT_BACKED_POOL_NAME;
 const PERIODIC_TRIM: &str = "org.debian:periodic-trim";
 const PERIODIC_TRIM_DISABLED: &str = "org.debian:periodic-trim=disable";
 const LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+const POOL_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Whether recovery may reclaim a verified unlabeled backing file.
 pub(super) enum UnlabeledBacking {
@@ -244,7 +245,7 @@ impl PoolStorage {
                     error = ployz_core::error_chain::inline(&error),
                 )
             })?;
-        let waited = Deadline::Mutation.bound();
+        let waited = POOL_LOCK_WAIT;
         let until = tokio::time::Instant::now() + waited;
         loop {
             match fs2::FileExt::try_lock_exclusive(&lock) {
@@ -355,7 +356,7 @@ impl PoolStorage {
             mount_root: path_exists(&self.volume_root, "Volume mount root")?,
         };
         let args = machine_pool::ZPOOL_IDS;
-        let imported = match host_command::run(&self.zpool, &args, Deadline::Listing).await {
+        let imported = match host_command::run(&self.zpool, &args, Deadline::Within60s).await {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             output => Some(self.imported(output)?),
         };
@@ -405,7 +406,7 @@ impl PoolStorage {
             // A Pool imported or exported between the first listing and the scans is in
             // neither, so the scans are bracketed by a second listing to compare.
             if scans {
-                let output = host_command::run(&self.zpool, &args, Deadline::Listing).await;
+                let output = host_command::run(&self.zpool, &args, Deadline::Within60s).await;
                 inventory.relisted = Some(self.imported(output)?);
             }
         }
@@ -425,9 +426,9 @@ impl PoolStorage {
 
     /// The Pools one `zpool import` label scan with `args` could import.
     async fn scan(&self, args: &[&str]) -> Result<Vec<String>> {
-        let output = host_command::run_c(&self.zpool, args, Deadline::Mutation)
+        let output = host_command::run_c(&self.zpool, args, Deadline::Within300s)
             .await
-            .map_err(|error| super::storage::unrun(&self.zpool, &error))?;
+            .map_err(|error| super::storage::launch_failure(&self.zpool, &error))?;
         machine_pool::scan(
             output.status,
             &String::from_utf8_lossy(&output.stdout),
@@ -450,7 +451,8 @@ impl PoolStorage {
         }
         if !has_backing {
             let device_pool = machine_pool::DEVICE_BACKED_POOL_NAME;
-            let output = match host_command::run(&self.zpool, &["import"], Deadline::Mutation).await
+            let output = match host_command::run(&self.zpool, &["import"], Deadline::Within300s)
+                .await
             {
                 Err(error)
                     if error.kind() == io::ErrorKind::NotFound && !self.has_device_pool()? =>

@@ -375,7 +375,6 @@ pub struct MachineHealth {
     pub storage: Option<SubsystemHealth>,
 }
 
-/// How one subsystem answers its Machine.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum SubsystemHealth {
@@ -383,14 +382,13 @@ pub enum SubsystemHealth {
     /// A call into it hung past its deadline and was killed.
     Wedged {
         since_unix_seconds: u64,
-        /// The call that hung.
-        what: String,
+        command: String,
     },
     /// A call that hung outlived SIGKILL, blocked in the kernel: only clearing what it
     /// waits on, such as a suspended Pool, or a reboot frees it.
-    NeedsReboot {
+    StuckInKernel {
         since_unix_seconds: u64,
-        what: String,
+        command: String,
     },
     /// A value introduced after this build.
     #[serde(other)]

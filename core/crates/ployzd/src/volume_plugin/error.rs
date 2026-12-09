@@ -54,7 +54,6 @@ pub(super) enum PluginError {
     /// A dataset carries an origin this Machine did not stamp, or one it cannot read.
     #[error("{0}")]
     Unstamped(String),
-    /// A `zfs` or `zpool` call ran past its deadline, or an earlier one is still stuck.
     #[error("this Server's storage is not responding: {0}")]
     NotResponding(crate::host_command::NotResponding),
     /// Every other refusal and failure, written where it happens: what ZFS or the host
@@ -124,7 +123,6 @@ impl PluginError {
         matches!(self, Self::Capacity(..))
     }
 
-    /// Whether the error answers with its own storage evidence, which no caller rewords.
     pub(super) fn is_storage_evidence(&self) -> bool {
         matches!(self, Self::Capacity(..) | Self::NotResponding(_))
     }

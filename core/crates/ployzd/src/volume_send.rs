@@ -487,7 +487,7 @@ async fn stream_args(
         let output = host_command::run_c(
             &programs.zfs,
             &["send", "-nvP", "-t", token],
-            host_command::Deadline::Listing,
+            host_command::Deadline::Within60s,
         )
         .await
         .map_err(|error| Refusal::Zfs(format!("could not inspect resume token: {error}")))?;
@@ -538,7 +538,7 @@ async fn estimate(programs: &Programs, args: &[String]) -> Option<u64> {
         .into_iter()
         .chain(args.iter().map(String::as_str))
         .collect();
-    let output = host_command::run_c(&programs.zfs, &args, host_command::Deadline::Listing)
+    let output = host_command::run_c(&programs.zfs, &args, host_command::Deadline::Within60s)
         .await
         .ok()?;
     String::from_utf8_lossy(&output.stdout)
@@ -569,7 +569,7 @@ fn names_a_missing_snapshot<'a>(
 }
 
 async fn lines(program: &Path, args: &[&str], exit: Exit) -> Result<Vec<String>, Refusal> {
-    let output = host_command::run(program, args, host_command::Deadline::Listing)
+    let output = host_command::run(program, args, host_command::Deadline::Within60s)
         .await
         .map_err(|error| Refusal::Zfs(format!("could not run {}: {error}", program.display())))?;
     if exit.judge(&output) != Ran::Succeeded {
