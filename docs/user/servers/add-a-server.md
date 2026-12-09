@@ -99,8 +99,10 @@ names the device or passkey the new server trusts to approve its join. The line 
 carries a code that names your passkey; see [The code on the dashboard's line](#the-code-on-the-dashboards-line).
 The new server refuses an approval signed by any other key.
 
-With the dashboard's line, approve the join from your browser. The **Servers** page lists the
-server under **Waiting for approval**, with its join code. It also shows under **Needs you** in the **Inbox**, the bell in the top bar, while you can approve it. Choose **Approve**, then
+With the dashboard's line, approve the join from your browser. The line ends with
+**Next: approve this Server**, the link to your **Servers** page and the join code, then waits.
+The **Add server** dialog turns its step into **Approve** with the server's name and join code.
+The **Servers** page lists the server under **Waiting for approval**, with its join code. It also shows under **Needs you** in the **Inbox**, the bell in the top bar, while you can approve it. Choose **Approve**, then
 **Use passkey**. Approve a server only if you added it. Your passkey approves the join
 for that one server, and Ployz Cloud only passes the approval on. The prompt offers only the
 passkey the line carried. When that passkey belongs to someone else, the dashboard says so and
@@ -301,10 +303,10 @@ it's in.
 
 ### Every server after the first
 
-A later server waits for your approval to join. The card says **Waiting for your approval**.
+A later server waits for your approval to join.
 
-1. Run the line on the server. It prints a join code and waits.
-2. On the **Servers** page, find the server under **Waiting for approval** and choose **Approve**.
+1. Run the line on the server. It prints a link to your **Servers** page and a join code, and waits.
+2. Choose **Approve** in the dialog, or on the **Servers** page under **Waiting for approval**.
    See [Approve a join](#approve-a-join).
 
 The server then joins and trusts the same devices and passkeys as your other servers. A code for

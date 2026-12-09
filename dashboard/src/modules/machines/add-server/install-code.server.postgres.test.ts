@@ -56,6 +56,7 @@ it("trades a code once per server it was made for, each for its own token", asyn
   const first = await trade(CODE);
   const second = await trade(CODE.toUpperCase().replaceAll("-", " "));
   expect(first.token).not.toBe(second.token);
+  expect(first.organization).toBe("acme");
   expect(await refusal(CODE)).toBeInstanceOf(Unauthorized);
   expect(await harness.runEffect(Effect.flip(serveInstallKey(FINGERPRINT)))).toBeInstanceOf(NotFound);
   const tokens = await harness.db.select().from(machineEnrollmentToken).where(eq(machineEnrollmentToken.organizationId, ACME));

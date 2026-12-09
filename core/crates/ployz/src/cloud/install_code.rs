@@ -40,11 +40,15 @@ struct Kept {
     code: String,
     token: String,
     key: String,
+    #[serde(default)]
+    organization: Option<String>,
 }
 
 pub(crate) struct KeptCode {
     pub(crate) token: CloudEnrollToken,
     pub(crate) key: LineKey,
+    /// The slug of the Organization that made the code, where this Server waits for approval.
+    pub(crate) organization: Option<String>,
 }
 
 fn digest(code: &InstallCode) -> String {
@@ -62,25 +66,29 @@ pub(crate) fn kept(code: &InstallCode, data_dir: &Path) -> Result<Option<KeptCod
     Ok(Some(KeptCode {
         token: CloudEnrollToken::parse(kept.token)?,
         key: crate::first_key_line::parse(&kept.key)?,
+        organization: kept.organization,
     }))
 }
 
 pub(crate) async fn token(
     cloud: &CloudOrigin,
     code: &InstallCode,
-    key: &LineKey,
+    key: LineKey,
     data_dir: &Path,
-) -> Result<CloudEnrollToken, Failure> {
+) -> Result<KeptCode, Failure> {
     let path = kept_path(data_dir);
     #[derive(Deserialize)]
     struct Traded {
         token: String,
+        #[serde(default)]
+        organization: Option<String>,
     }
     let traded: Traded = post(&cloud.install_code_url(), &json!({ "code": code.reveal() })).await?;
     let kept = serde_json::to_vec(&Kept {
         code: digest(code),
         token: traded.token.clone(),
         key: key.to_string(),
+        organization: traded.organization.clone(),
     })
     .map_err(|error| Failure::caused(RpcErrorCode::Internal, "Could not keep the token", error))?;
     crate::atomic_file::replace(&path, &kept, 0o600).map_err(|error| {
@@ -90,7 +98,11 @@ pub(crate) async fn token(
             std::io::Error::from(error),
         )
     })?;
-    Ok(CloudEnrollToken::parse(traded.token)?)
+    Ok(KeptCode {
+        token: CloudEnrollToken::parse(traded.token)?,
+        key,
+        organization: traded.organization,
+    })
 }
 
 fn kept_path(data_dir: &Path) -> PathBuf {
@@ -158,7 +170,7 @@ mod tests {
             tokio::io::AsyncReadExt::read(&mut stream, &mut request)
                 .await
                 .unwrap();
-            let body = br#"{"token":"pmet_traded"}"#;
+            let body = br#"{"token":"pmet_traded","organization":"acme"}"#;
             let head = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
@@ -173,7 +185,9 @@ mod tests {
         let key = LineKey::Device {
             key: ployz_core::DeviceKey::from_bytes([3; 32]),
         };
-        token(&origin, &code, &key, &data_dir).await.unwrap();
-        assert_eq!(kept(&code, &data_dir).unwrap().unwrap().key, key);
+        token(&origin, &code, key.clone(), &data_dir).await.unwrap();
+        let kept = kept(&code, &data_dir).unwrap().unwrap();
+        assert_eq!(kept.key, key);
+        assert_eq!(kept.organization.as_deref(), Some("acme"));
     }
 }

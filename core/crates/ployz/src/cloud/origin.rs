@@ -159,6 +159,15 @@ impl CloudOrigin {
         format!("{}/report", self.enroll_url())
     }
 
+    /// The Servers page of `organization`, or none when the slug isn't one Cloud makes.
+    pub(crate) fn servers_url(&self, organization: &str) -> Option<String> {
+        let slug = !organization.is_empty()
+            && organization
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+        slug.then(|| format!("{}/cloud/{organization}/~/servers", self.0))
+    }
+
     /// Where `machine` pushes what it observes: the push target Cloud sets once it publishes
     /// the Machine.
     pub(crate) fn observe_url(&self, machine: ployz_core::MachineId) -> String {

@@ -42,6 +42,8 @@ pub(crate) struct Enrollment<'a, Install> {
     /// The Organization this computer minted `token` in, when it did. A Cluster this
     /// founds over a connection the person chose is pinned for it.
     pub(crate) organization: Option<&'a str>,
+    /// The Servers page where a person approves this Server, when Cloud named it.
+    pub(crate) servers_page: Option<&'a str>,
     pub(crate) passkeys: &'a [ployz_core::authority::Passkey],
     pub(crate) install: &'a Install,
     pub(crate) progress: &'a dyn Fn(&ui::Follow, EnrollStage),
@@ -284,14 +286,15 @@ where
                 } else if !dials_this_host(plan) {
                     return Err(unpinnable_join(&name));
                 } else if plan.waits_for_approval() {
-                    ui::note(format_args!(
-                        "Approve this Server in Ployz Cloud, under Waiting for approval. Its join code is {}.",
-                        ployz_core::authority::join::code(
+                    super::output::ask_approval(
+                        self.servers_page,
+                        &ployz_core::authority::join::code(
                             machine_token.id,
-                            machine_token.public_key
+                            machine_token.public_key,
                         ),
-                    ));
-                    loop {
+                    );
+                    let wait = super::output::ApprovalWait::start();
+                    let enrolled = loop {
                         tokio::time::sleep(APPROVAL_POLL).await;
                         match cloud::enroll::enroll(&url, token, &asking)
                             .instrument(crate::trace::phase("cloud.enroll"))
@@ -302,7 +305,9 @@ where
                                     == Some(ployz_core::JOIN_APPROVAL_CAPABILITY) => {}
                             result => break result?,
                         }
-                    }
+                    };
+                    wait.approved();
+                    enrolled
                 } else {
                     return Err(Error::from(error).hint(Hint::Next(format!(
                         "ployz device approve --join {}",

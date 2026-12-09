@@ -12,6 +12,7 @@ import { insertEnrollmentToken, refuseBehindCluster } from "#/modules/machines/e
 import { ENROLLMENT_TOKEN_TTL_MS } from "#/modules/machines/enrollment";
 import { machineEnrollmentToken, machineInstallCode } from "#/modules/machines/tables";
 import { requireAccess } from "#/modules/organization/access.server";
+import { organization } from "#/modules/organization/tables";
 import { readTrafficPlan } from "#/modules/organization-setup/organization-setup.server";
 import { type InstallKey, readInstallKey } from "#/modules/passkeys/passkeys.server";
 import { ployzVersion } from "#/modules/runtime/ployz.server";
@@ -161,7 +162,8 @@ export const tradeInstallCode = Effect.fn("InstallCode.trade")(function* (code: 
     });
   if (taken === undefined) return yield* new Unauthorized();
   const issued = yield* insertEnrollmentToken({ ...taken, installCodeId: match.id });
-  return { token: issued.token, expiresAt: issued.expiresAt.toISOString() };
+  const [named] = yield* drizzle.select({ slug: organization.slug }).from(organization).where(eq(organization.id, taken.organizationId));
+  return { token: issued.token, expiresAt: issued.expiresAt.toISOString(), organization: named?.slug ?? null };
 });
 
 /** The Servers that traded `id` for a token, oldest first, by how far each got. */
