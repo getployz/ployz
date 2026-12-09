@@ -179,6 +179,7 @@ export const readInstallCodeProgress = Effect.fn("InstallCode.progress")(functio
     claimedAt: machineEnrollmentToken.claimedAt,
     joinedMachineId: machineEnrollmentToken.joinedMachineId,
     name: machineEnrollmentToken.claimedName,
+    machineId: machineEnrollmentToken.claimedMachineId,
   })
     .from(machineEnrollmentToken)
     .where(eq(machineEnrollmentToken.installCodeId, input.id))
@@ -190,6 +191,7 @@ export const readInstallCodeProgress = Effect.fn("InstallCode.progress")(functio
       claimedAt: server.claimedAt?.toISOString() ?? null,
       joined: server.joinedMachineId !== null,
       name: server.name,
+      machineId: server.machineId,
     })),
   } satisfies InstallCodeProgress;
 });

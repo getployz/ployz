@@ -196,12 +196,16 @@ const STEPS: readonly { readonly step: InstallStep; readonly label: string; read
   { step: "online", label: "Online" },
 ];
 
+const PENDING_JOIN_POLL_MS = 5_000;
+
 function Timeline({ organizationSlug, progress, founding }: { organizationSlug: string; progress: InstallCodeProgress | undefined; founding: boolean }) {
   const all = progress?.servers ?? [];
-  const server = [...all].reverse().find((candidate) => !candidate.joined) ?? all.at(-1);
+  const claimed = all.filter((candidate) => !candidate.joined && candidate.machineId !== null);
+  const waiting = useWaitingJoin(organizationSlug, claimed.map((candidate) => candidate.machineId));
+  const server = all.find((candidate) => waiting !== null && candidate.machineId === waiting.join.machine.id)
+    ?? [...all].reverse().find((candidate) => !candidate.joined) ?? all.at(-1);
   const at = installStep(server);
   const current = at === null ? 0 : STEPS.findIndex(({ step }) => step === at);
-  const waiting = useWaitingJoin(organizationSlug, at === "cluster" ? server?.name ?? null : null);
   const joined = all.filter((candidate) => candidate.joined).length;
   return (
     <div className="flex flex-col gap-2">
@@ -210,8 +214,8 @@ function Timeline({ organizationSlug, progress, founding }: { organizationSlug: 
         {STEPS.map(({ step, label, waiting: idle }, index) => {
           const done = index < current || at === "online";
           const active = index === current && !done;
-          if (step === "cluster" && active && waiting !== null) return <ApproveStep key={step} organizationSlug={organizationSlug} pending={waiting} />;
-          const shown = step === "cluster" && waiting !== null ? "Waiting for your approval" : step === "cluster" && !founding ? "Joining your cluster" : active && idle !== undefined ? idle : label;
+          if (step === "cluster" && active && waiting !== null) return <ApproveStep key={waiting.join.machine.id} organizationSlug={organizationSlug} pending={waiting} />;
+          const shown = step === "cluster" && !founding ? "Joining your cluster" : active && idle !== undefined ? idle : label;
           return (
             <li key={step} className="flex items-center gap-3 py-1 text-sm">
               <span className="flex size-4 items-center justify-center" aria-hidden>
@@ -242,9 +246,10 @@ function ApproveStep({ organizationSlug, pending }: { organizationSlug: string; 
   );
 }
 
-function useWaitingJoin(organizationSlug: string, name: string | null): PendingJoin | null {
-  const joins = useQuery({ ...pendingJoinsQueryOptions(organizationSlug, null), enabled: name !== null }).data ?? [];
-  return name === null ? null : joins.find((pending) => pending.join.machine.name === name) ?? null;
+function useWaitingJoin(organizationSlug: string, machines: readonly (string | null)[]): PendingJoin | null {
+  const claimed = machines.length > 0;
+  const joins = useQuery({ ...pendingJoinsQueryOptions(organizationSlug, null), enabled: claimed, refetchInterval: claimed ? PENDING_JOIN_POLL_MS : false }).data ?? [];
+  return joins.find((pending) => machines.includes(pending.join.machine.id)) ?? null;
 }
 
 function ClusterNameField({ name: control, disabled }: { name: ClusterNameControl; disabled: boolean }) {
