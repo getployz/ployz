@@ -38,7 +38,7 @@ const NO_LOSS: PlacementLoss = { items: [], losesWrites: false, accept: [], vers
 const shown = (version: string) => `${version}#loss-shown`;
 
 function Deploy({ placementLoss, version = "2:1:0" }: { placementLoss: PlacementLoss; version?: string }) {
-  const { deploy, save, discard, dialog } = useStoreChangeActions("acme", ref, version, (id) => admittedIds.push(id), placementLoss);
+  const { deploy, save, discard, dialog, review } = useStoreChangeActions("acme", ref, version, (id) => admittedIds.push(id), placementLoss);
   const writer = useStoreWriter("acme");
   return <>
     <button type="button" onClick={() => deploy("  Ship the api  ")}>Deploy now</button>
@@ -47,6 +47,7 @@ function Deploy({ placementLoss, version = "2:1:0" }: { placementLoss: Placement
     <button type="button" onClick={() => writer.commit({ command: "set_volume_storage", environment: ref, volume: "pg-data", storage: { kind: "docker" } })}>Stage storage</button>
     <button type="button" onClick={() => void save("  Save this draft  ").then((saved) => saves.push(saved))}>Save now</button>
     <button type="button" onClick={() => discard("web.replicas")}>Discard replicas</button>
+    {review === null ? null : <button type="button" onClick={review.confirm}>Confirm</button>}
     {dialog}
   </>;
 }
@@ -211,7 +212,7 @@ it("leaves a Deploy the Store refused for a review that moved elsewhere unadmitt
   const test = setup();
   test.write.mockResolvedValueOnce(refusal("conflict", { revision: 5 }));
   act(() => { fireEvent.click(screen.getByText("Deploy now")); });
-  await waitFor(() => expect(toast.error).toHaveBeenCalledWith("refused: conflict"));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith("refused: conflict Nothing deployed."));
   expect(test.admits()).toMatchObject([{ command: "admit", version: "2:1:0" }]);
   expect(admittedIds).toEqual([]);
 });
@@ -259,11 +260,12 @@ it("keeps other services through the ask before a Deploy deletes Volume data", a
   expect(test.admits()[0]).not.toHaveProperty("no_prune");
 });
 
-it("asks before a Deploy deletes a copy, before anything reaches the Store, then admits accepting the Volume", async () => {
+it("lists a Deploy's copy deletion to confirm, then asks to type where before anything reaches the Store, and admits accepting the Volume", async () => {
   const test = setup({ items: [{ kind: "volume", name: "pg-data", detail: "web-2" }], losesWrites: false, accept: ["pg-data"], version: shown });
   test.write.mockResolvedValueOnce(admitted);
 
   act(() => { fireEvent.click(screen.getByText("Deploy now")); });
+  fireEvent.click(await screen.findByText("Confirm"));
   await screen.findByText("web-2");
   expect(screen.getByText("Deletes data")).toBeTruthy();
   expect(test.write).not.toHaveBeenCalled();
@@ -277,6 +279,7 @@ it("asks before a Deploy deletes a copy, before anything reaches the Store, then
 it("titles the ask Data loss when a restore drops writes", async () => {
   setup({ items: [{ kind: "volume", name: "pg-data", detail: "web-1" }], losesWrites: true, accept: ["pg-data"], version: shown });
   act(() => { fireEvent.click(screen.getByText("Deploy now")); });
+  fireEvent.click(await screen.findByText("Confirm"));
   await screen.findByText("Data loss");
   expect(screen.queryByText("Deletes data")).toBeNull();
 });
@@ -304,9 +307,10 @@ describe("an open Data loss confirm across midnight", () => {
 
   function StagedDeploy() {
     const { loss } = useStagedPlacements("acme", ref, "env-1", [{ id: "vol-restored", name: "data-2355", change: null }]);
-    const { deploy, dialog } = useStoreChangeActions("acme", ref, "2:1:0", () => undefined, loss);
+    const { deploy, dialog, review } = useStoreChangeActions("acme", ref, "2:1:0", () => undefined, loss);
     return <>
       <button type="button" onClick={() => deploy(null)}>{`Deploy ${loss.items.length}`}</button>
+      {review === null ? null : <button type="button" onClick={review.confirm}>Confirm</button>}
       {dialog}
     </>;
   }
@@ -325,6 +329,7 @@ describe("an open Data loss confirm across midnight", () => {
     vi.spyOn(runs, "inspectVolumeCopiesServerFn").mockResolvedValue([] as never);
     render(<QueryClientProvider client={test.queryClient}><StagedDeploy /></QueryClientProvider>);
     fireEvent.click(await screen.findByText("Deploy 1"));
+    fireEvent.click(await screen.findByText("Confirm"));
 
     expect(await screen.findByText(`changes after ${clock.format(point)}`)).toBeTruthy();
     act(() => vi.advanceTimersByTime(2 * 60_000));
@@ -357,10 +362,50 @@ it("fails closed when the Servers can't be checked: nothing to accept, and the S
   test.write.mockResolvedValueOnce(refusal("unavailable", { volumes: ["pg-data"] }));
 
   act(() => { fireEvent.click(screen.getByText("Deploy now")); });
-  await waitFor(() => expect(toast.error).toHaveBeenCalledWith("refused: unavailable"));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith("refused: unavailable Nothing deployed."));
   expect(screen.queryByPlaceholderText("shop/production")).toBeNull();
   expect(test.write).toHaveBeenCalledTimes(1);
   expect(admittedIds).toEqual([]);
+});
+
+function Removing({ approved }: { approved: boolean }) {
+  const { deploy, review } = useStoreChangeActions("acme", ref, "2:1:0", (id) => admittedIds.push(id), NO_LOSS, ["old-cron"]);
+  return <>
+    <button type="button" onClick={() => deploy(null, { noPrune: false, approved })}>Deploy removing</button>
+    {review === null ? null : <>
+      <ul>{review.extra.map((line) => <li key={line.key}>{`${line.subject} ${line.label}`}</li>)}</ul>
+      <button type="button" onClick={review.cancel}>Cancel</button>
+      <button type="button" onClick={review.confirm}>Confirm</button>
+    </>}
+  </>;
+}
+
+it("holds a bar Deploy that removes a service until Confirm, sending nothing on Cancel", async () => {
+  const test = setup();
+  cleanup();
+  test.write.mockResolvedValueOnce(admitted);
+  render(<QueryClientProvider client={test.queryClient}><Removing approved={false} /></QueryClientProvider>);
+
+  press("Deploy removing");
+  expect(await screen.findByText("old-cron Removed")).toBeTruthy();
+  fireEvent.click(screen.getByText("Cancel"));
+  await waitFor(() => expect(screen.queryByText("old-cron Removed")).toBeNull());
+  expect(test.write).not.toHaveBeenCalled();
+
+  press("Deploy removing");
+  fireEvent.click(await screen.findByText("Confirm"));
+  await waitFor(() => expect(admittedIds).toHaveLength(1));
+});
+
+it("deploys straight away from a press that already was the approval", async () => {
+  const test = setup();
+  cleanup();
+  test.write.mockResolvedValueOnce(admitted);
+  render(<QueryClientProvider client={test.queryClient}><Removing approved /></QueryClientProvider>);
+
+  press("Deploy removing");
+  await waitFor(() => expect(admittedIds).toHaveLength(1));
+  expect(screen.queryByText("Confirm")).toBeNull();
 });
 
 it("admits one Deployment for a double click", async () => {

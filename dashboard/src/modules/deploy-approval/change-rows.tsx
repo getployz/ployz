@@ -6,6 +6,8 @@ import { Button } from "#/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "#/components/ui/table";
 import { cn } from "#/lib/utils";
+import type { PlannedPick } from "./deploy-tap";
+import { ruleSource } from "./rule-summary";
 
 type Summary = VersionsDraft["summaries"][number];
 type Row = Summary["rows"][number];
@@ -132,7 +134,64 @@ function ChangeRow({ row, summary, names }: { row: Row; summary: Summary; names:
   }
 }
 
-function Line({ row, children }: { row: Row; children?: ReactNode }) {
+/** A risky line the signed draft doesn't hold, such as a Service the Deploy removes. */
+export type ExtraLine = { key: string; subject: string; label: string; risk: Exclude<Risk, "none">; detail?: string | undefined };
+
+const riskyRows = (draft: VersionsDraft | null) =>
+  (draft?.summaries ?? []).flatMap((summary) => summary.rows.filter((row) => row.risk !== "none").map((row) => ({ summary, row })));
+
+/** Whether a Deploy holds anything `RiskyLines` lists. */
+export const hasRisk = (draft: VersionsDraft | null, picks: readonly PlannedPick[], extra: readonly ExtraLine[]) =>
+  extra.length > 0 || picks.length > 0 || draft?.source !== undefined || riskyRows(draft).length > 0;
+
+/** Only the risky lines, each naming what it changes: data loss first. */
+export function RiskyLines({ draft, names, picks, extra }: { draft: VersionsDraft | null; names: ServiceNames; picks: readonly PlannedPick[]; extra: readonly ExtraLine[] }) {
+  const rows = riskyRows(draft).sort((a, b) => Number(b.row.risk === "loss") - Number(a.row.risk === "loss"));
+  const rule = draft?.source?.summary;
+  return (
+    <ul aria-label="Risky changes" className="flex flex-col text-sm">
+      {extra.filter((line) => line.risk === "loss").map((line) => <ExtraRow key={line.key} line={line} />)}
+      {rows.map(({ summary, row }, index) => (
+        <li key={`${summary.service}:${index}`}>
+          <ChangeRow row={{ ...row, subject: row.subject ?? summary.service }} summary={summary} names={names} />
+        </li>
+      ))}
+      {extra.filter((line) => line.risk !== "loss").map((line) => <ExtraRow key={line.key} line={line} />)}
+      {picks.map((pick) => (
+        <li key={`pick:${pick.builder_service}`}>
+          <Line row={{ risk: "warning", subject: pick.builder_service, label: "Commit" }}>
+            <span className="flex items-center gap-1.5 font-mono text-xs">
+              {pick.running === null || pick.running === undefined ? null : (
+                <>
+                  <span className="text-muted-foreground">{pick.running.slice(0, 7)}</span>
+                  <ArrowRightIcon className="size-3 text-muted-foreground" />
+                </>
+              )}
+              <span className="text-warning">{pick.commit.slice(0, 7)}</span>
+            </span>
+          </Line>
+        </li>
+      ))}
+      {rule === undefined ? null : (
+        <li>
+          <Line row={{ risk: "warning", label: "Automatic deploys" }}>
+            <span className="font-mono text-xs text-muted-foreground">{ruleSource(rule)}</span>
+          </Line>
+        </li>
+      )}
+    </ul>
+  );
+}
+
+function ExtraRow({ line }: { line: ExtraLine }) {
+  return (
+    <li>
+      <Line row={line}>{line.detail === undefined ? undefined : <span className="font-mono text-xs text-muted-foreground">{line.detail}</span>}</Line>
+    </li>
+  );
+}
+
+function Line({ row, children }: { row: Pick<Row, "risk" | "subject" | "label">; children?: ReactNode }) {
   const risky = row.risk !== "none";
   return (
     <div className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 py-0.5">
