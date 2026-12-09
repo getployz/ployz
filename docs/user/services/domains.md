@@ -153,16 +153,17 @@ dashboard that shouldn't be open to the internet.
 1. Click the edit icon on the domain.
 2. Turn on **Require Ployz login**.
 3. Optionally, open **Login options** to set **Open paths** or a **User header**.
-4. Click **Save**, then **Deploy**.
+4. Click **Save domain** (**Save route** on a custom domain), then **Deploy**.
 
-Visitors who aren't signed in see a sign-in page. **Sign in with Ployz** takes them to Ployz
+Visitors who aren't signed in see a sign-in page. **Continue with Ployz** takes them to Ployz
 Cloud, where they **Authenticate**, and back to the page they asked for. Members of your
 organization whose keys your servers trust get in, and stay signed in for 24 hours. Removing a
 member's keys locks them out on their next request.
 
 - **Open paths** stay reachable without signing in, like `/webhook/*` for a service that calls
-  your app. A path ending in `/*` covers everything under it. Turn on **Only** to flip it:
-  only those paths ask for the login, like `/ghost/*` for a blog's admin.
+  your app. A path ending in `/*` covers everything under it. Check **Require login only on
+  these paths** to flip it: the list becomes **Login paths**, and only those ask for the login,
+  like `/ghost/*` for a blog's admin.
 - **User header** sends the email of who signed in to your app in a header you name, like
   `X-WEBAUTH-USER` for Grafana's auth proxy. Your app also always gets it as `Ployz-User`.
   With a user header set, the app's port answers only your servers' https proxy, so nothing

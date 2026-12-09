@@ -237,7 +237,7 @@ pub(crate) fn plain(value: &serde_json::Value) -> String {
 }
 
 /// A Service's domains on one line, `shop.acme.ployz.app, app.example.com (port 3000;
-/// Ployz login)`, or `-` when it has none.
+/// requires Ployz login)`, or `-` when it has none.
 pub(crate) fn domain_list(domains: &[ployz_store::DomainRow], service: &str) -> String {
     let listed: Vec<String> = domains
         .iter()

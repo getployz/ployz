@@ -1,16 +1,8 @@
 import type { Signed } from "@ployz/sdk";
+import { loginApprovalBody } from "@ployz/sdk/authority";
 import { hex } from "#/lib/bytes";
 import { type HeldSession, liveSession, type SessionPlace, type Signer, signInSession } from "#/modules/passkeys/browser-session";
 import { signWithPasskey } from "#/modules/passkeys/passkey-statement";
-
-const LOGIN_LIFETIME_MS = 2 * 60 * 1000;
-
-type LoginTerms = { cluster: string; hostname: string; nonce: string; issued_at: number; signer: Signer };
-
-function loginApprovalBody(terms: LoginTerms): string {
-  const { cluster, hostname, nonce, issued_at, signer } = terms;
-  return JSON.stringify({ cluster, expires_at: issued_at + LOGIN_LIFETIME_MS, hostname, issued_at, nonce, signer });
-}
 
 const draft = (cluster: string, hostname: string) => (signer: Signer) => loginApprovalBody({
   cluster, hostname, nonce: hex(crypto.getRandomValues(new Uint8Array(16))), issued_at: Date.now(), signer,

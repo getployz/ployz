@@ -133,38 +133,26 @@ impl fmt::Display for DomainChange {
                 write!(f, "{domain} now reaches port {port}")
             }
             DomainEdit::LoginRequired(login) => {
-                write!(f, "{domain} requires {}", LoginShown(login))
+                write!(f, "{domain} {}", LoginShown(login))
             }
             DomainEdit::LoginChanged(login) => {
-                write!(f, "{domain} now requires {}", LoginShown(login))
+                write!(f, "{domain} now {}", LoginShown(login))
             }
             DomainEdit::LoginRemoved => write!(f, "{domain} no longer requires Ployz login"),
         }
     }
 }
 
-/// A domain's Ployz login as people read it: `Ployz login, except /webhook/*, and sends
-/// who signed in as X-WEBAUTH-USER`.
+/// A domain's Ployz login in the deploy summary's words: `requires Ployz login, except
+/// /webhook/*, and sends who signed in as X-WEBAUTH-USER`.
 pub struct LoginShown<'a>(pub &'a ServiceRouteLogin);
 
 impl fmt::Display for LoginShown<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let ServiceRouteLogin {
-            open,
-            only,
-            user_header,
-        } = self.0;
-        f.write_str("Ployz login")?;
-        if !open.is_empty() {
-            write!(f, ", except {}", open.join(", "))?;
+        match self.0.lowered() {
+            Ok(login) => f.write_str(&login.shown()),
+            Err(_) => f.write_str("requires Ployz login"),
         }
-        if !only.is_empty() {
-            write!(f, ", only {}", only.join(", "))?;
-        }
-        if let Some(header) = user_header {
-            write!(f, ", and sends who signed in as {header}")?;
-        }
-        Ok(())
     }
 }
 

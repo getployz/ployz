@@ -1,6 +1,6 @@
 import { Suspense, useState } from "react";
 import { ZapIcon } from "lucide-react";
-import type { DomainRow, JsonValue, ServiceSettingChange } from "@ployz/sdk";
+import type { ConfigCommand, DomainRow, JsonValue, ServiceRouteLogin, ServiceSettingChange } from "@ployz/sdk";
 import { useQueryErrorResetBoundary } from "@tanstack/react-query";
 import { CatchBoundary, Link, type ErrorComponentProps } from "@tanstack/react-router";
 import { RouteErrorAlert } from "#/components/route-error-alert";
@@ -21,7 +21,6 @@ import { failureReason } from "#/components/store-write/use-commit-hold";
 import { CustomDomainDialog, type CustomDomain } from "./CustomDomainDialog";
 import { DomainTitle, PendingActions, PublicDomainRow, storeStatusView } from "./domain-row";
 import { ManagedDomainDialog } from "./ManagedDomain";
-import { domainLogin, withLogin } from "./store-domain-login";
 
 type Editor =
   | { kind: "generate" }
@@ -37,7 +36,13 @@ const prefixesOf = (domains: readonly DomainRow[]) =>
   domains.flatMap((domain) => domain.kind === "generated" ? [domain.prefix] : []);
 
 const portLabel = (domain: DomainRow) =>
-  `${domain.port === null ? "Uses PORT" : `Port ${domain.port}`}${domainLogin(domain) === null ? "" : " · Ployz login"}`;
+  `${domain.port === null ? "Uses PORT" : `Port ${domain.port}`}${domain.login === undefined ? "" : " · Ployz login"}`;
+
+function withLogin<C extends Extract<ConfigCommand, { command: "add_domain" | "set_generated_domain" }>>(
+  command: C, login: ServiceRouteLogin | null | undefined,
+): C {
+  return login === undefined ? command : { ...command, login };
+}
 
 const Route = Schema.Struct({ hostname: Schema.String });
 const Managed = Schema.Array(Schema.Struct({ prefix: Schema.String }));
@@ -185,7 +190,7 @@ function NetworkingDomains({ state }: { state: StoreService }) {
                 )}
                 label={hostname ?? name}
                 portLabel={portLabel(domain)}
-                view={storeStatusView(domain, domainLogin(domain) !== null)}
+                view={storeStatusView(domain, domain.login !== undefined)}
                 dnsRecords={domain.status === "ready" ? [] : domain.records ?? []}
                 changed={domainChanged(changes, domain)}
                 pending={isPending(domain)}
@@ -227,7 +232,7 @@ function NetworkingDomains({ state }: { state: StoreService }) {
       {generated?.kind === "generated" ? (
         <ManagedDomainDialog
           managed={{ prefix: generated.prefix, targetPort: generated.port }}
-          login={domainLogin(generated)}
+          login={generated.login ?? null}
           clusterDomain={clusterDomain}
           takenPrefixes={allPrefixes.filter((prefix) => prefix !== generated.prefix)}
           defaultTargetPort={blankPort}
@@ -244,7 +249,7 @@ function NetworkingDomains({ state }: { state: StoreService }) {
       {editor?.kind === "add" || (editor?.kind === "custom" && edited?.kind === "custom") ? (
         <CustomDomainDialog
           route={edited?.kind === "custom" ? { hostname: edited.hostname, targetPort: edited.port } : undefined}
-          login={edited ? domainLogin(edited) : null}
+          login={edited?.login ?? null}
           hostnameFixed
           takenHostnames={[
             ...domains.flatMap((domain) => domain.kind === "custom" && domain.hostname !== edited?.hostname ? [domain.hostname] : []),

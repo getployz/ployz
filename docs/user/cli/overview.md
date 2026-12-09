@@ -367,7 +367,7 @@ These do what the domain's **Require Ployz login** switch does. See
 | **Require Ployz login** on a new domain | `ployz domain add web grafana.example.com --login` |
 | **Require Ployz login** on a domain you have | `ployz domain set web grafana.example.com --login` |
 | **Open paths** | `--login-open /webhook/*`, once per path |
-| **Open paths** with **Only** | `--login-only /admin/*`, once per path |
+| **Login paths**, with **Require login only on these paths** checked | `--login-only /admin/*`, once per path |
 | **User header** | `--login-user-header X-WEBAUTH-USER` |
 | Turning the switch off | `ployz domain set web grafana.example.com --login=off` |
 
