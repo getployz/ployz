@@ -166,8 +166,8 @@ member's keys locks them out on their next request.
   like `/ghost/*` for a blog's admin.
 - **User header** sends the email of who signed in to your app in a header you name, like
   `X-WEBAUTH-USER` for Grafana's auth proxy. Your app also always gets it as `Ployz-User`.
-  With a user header set, the app's port answers only your servers' https proxy, so nothing
-  else on your network can reach it and pretend to be someone.
+  Other services on your servers can still reach the app directly and send this header
+  themselves, so the app should trust it only if you trust everything else you run.
 
 It works the same behind a [Cloudflare Tunnel](cloudflare-tunnel.md).
 
