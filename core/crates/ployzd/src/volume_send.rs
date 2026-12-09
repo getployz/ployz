@@ -264,10 +264,10 @@ async fn send_stream(
         )));
     }
     let args = stream_args(programs, stream, &point.dataset).await?;
-    let counted = SendProgressGuard::start(&stream.name, peer, estimate(programs, &args).await);
+    let counted = SendProgressGuard::start(&stream.name, peer, estimate(programs, &args).await?);
     #[expect(
         clippy::disallowed_methods,
-        reason = "a streaming send: begin::READ_BOUND bounds its first record, then the handler has returned and the puller's RECEIVE_STALL hangs up on a stall"
+        reason = "a streaming send: begin::READ_BOUND bounds its first record; one that stalls after it outlives the puller's RECEIVE_STALL hang-up until ZFS writes again"
     )]
     let mut child = Command::new(&programs.zfs)
         .arg("send")
@@ -534,18 +534,25 @@ async fn stream_args(
     Ok(args)
 }
 
-async fn estimate(programs: &Programs, args: &[String]) -> Option<u64> {
+async fn estimate(programs: &Programs, args: &[String]) -> Result<Option<u64>, Refusal> {
     let args: Vec<&str> = ["send", "-nP"]
         .into_iter()
         .chain(args.iter().map(String::as_str))
         .collect();
-    let output = host_command::run_c(&programs.zfs, &args, host_command::Deadline::of(&args))
-        .await
-        .ok()?;
-    String::from_utf8_lossy(&output.stdout)
+    let output =
+        match host_command::run_c(&programs.zfs, &args, host_command::Deadline::of(&args)).await {
+            Ok(output) => output,
+            Err(error) => {
+                return match host_command::not_responding(&error) {
+                    Some(call) => Err(Refusal::Zfs(call.to_string())),
+                    None => Ok(None),
+                };
+            }
+        };
+    Ok(String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter_map(|line| line.strip_prefix("size"))
-        .find_map(|size| size.trim().parse().ok())
+        .find_map(|size| size.trim().parse().ok()))
 }
 
 /// Whether the `toguid` or `fromguid` that `zfs send -v -t` prints for a token is a
