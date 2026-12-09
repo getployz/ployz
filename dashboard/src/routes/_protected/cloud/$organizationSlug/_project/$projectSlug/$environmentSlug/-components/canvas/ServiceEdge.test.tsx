@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render } from "@testing-library/react";
-import { ReactFlow, ReactFlowProvider, type Node } from "@xyflow/react";
+import { Position, ReactFlow, ReactFlowProvider, type Node } from "@xyflow/react";
 import { afterEach, beforeAll, expect, it } from "vitest";
 import { ServiceEdge } from "./ServiceEdge";
 import type { ServiceEdge as ServiceEdgeType } from "./types";
@@ -27,8 +27,8 @@ function canvas(services: number, linksEach: number) {
     height: HEIGHT,
     measured: { width: WIDTH, height: HEIGHT },
     handles: [
-      { type: "source", position: "top", x: WIDTH / 2, y: 0, width: 1, height: 1 },
-      { type: "target", position: "bottom", x: WIDTH / 2, y: HEIGHT, width: 1, height: 1 },
+      { type: "source", position: Position.Top, x: WIDTH / 2, y: 0, width: 1, height: 1 },
+      { type: "target", position: Position.Bottom, x: WIDTH / 2, y: HEIGHT, width: 1, height: 1 },
     ],
     data: {},
   } satisfies Node));

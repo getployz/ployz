@@ -629,6 +629,7 @@ export function CanvasFlow({
             nodeTypes={canvasNodeTypes}
             elementsSelectable={false}
             nodesFocusable={false}
+            zIndexMode="manual"
             proOptions={{ hideAttribution: true }}
             snapToGrid
             snapGrid={SNAP_GRID}
