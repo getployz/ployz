@@ -199,7 +199,7 @@ fn a_batch_adds_a_generated_domain_after_creating_a_service_and_replays_idempote
                 service: ServiceName::parse("web").unwrap(),
                 hostname: None,
                 prefix: None,
-                port: Some(5678),
+                port: Some(Some(5678)),
                 login: None,
             }),
             BatchCommand::Edit(Edit {

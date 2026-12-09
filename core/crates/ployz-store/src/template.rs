@@ -757,7 +757,7 @@ pub(crate) fn plan(
                     service: service_name,
                     hostname: None,
                     prefix: None,
-                    port: public.port,
+                    port: public.port.map(Some),
                     login: public.login.as_ref().map(|login| Some(login.login())),
                 }));
             }
@@ -767,7 +767,7 @@ pub(crate) fn plan(
                     service: service_name,
                     hostname: Some(hostname.clone()),
                     prefix: None,
-                    port: public.port,
+                    port: public.port.map(Some),
                     login: public.login.as_ref().map(|login| Some(login.login())),
                 });
             }

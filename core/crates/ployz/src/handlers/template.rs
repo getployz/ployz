@@ -300,6 +300,7 @@ pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
                 .unwrap_or_default();
             let port_flag = domain
                 .port
+                .flatten()
                 .map_or_else(String::new, |port| format!(" --port {port}"));
             let retry_cmd = format!(
                 "ployz domain add {} {hostname} --project {} --env {}{port_flag}",

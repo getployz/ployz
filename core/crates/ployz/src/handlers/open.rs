@@ -12,7 +12,7 @@ use crate::device::DeviceSigning;
 pub(super) fn command(command: Command) -> Command {
     base(
         command,
-        "Open a domain behind a Ployz login, signed in with this computer's device key",
+        "Open a domain behind a Ployz login with no user header, signed in with this computer's device key",
     )
     .arg(positional("hostname", true).help("The domain, like grafana.acme.com"))
     .arg(

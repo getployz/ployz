@@ -89,7 +89,7 @@ fn add(hostname: Option<&str>, port: Option<u16>) -> AddDomain {
         service: ServiceName::parse("web").unwrap(),
         hostname: hostname.map(host),
         prefix: None,
-        port,
+        port: Some(port),
         login: None,
     }
 }
@@ -215,7 +215,7 @@ fn a_service_takes_several_generated_domains_by_prefix() {
         .write_trusted(
             &who,
             &AddDomain {
-                port: Some(3000),
+                port: Some(Some(3000)),
                 ..add_prefix("shop")
             },
             &cloud(),
@@ -325,6 +325,13 @@ fn a_custom_domain_is_added_retargeted_and_held_by_one_service() {
         .write_trusted(&who, &add(Some("app.example.com"), Some(3000)), &cloud())
         .unwrap();
     assert_eq!(retarget.written.domain.port, Some(3000));
+    let login_only = AddDomain {
+        port: None,
+        login: Some(Some(login(json!({})))),
+        ..add(Some("app.example.com"), None)
+    };
+    let gated_only = store.write_trusted(&who, &login_only, &cloud()).unwrap();
+    assert_eq!(gated_only.written.domain.port, Some(3000));
 
     let gated = login(json!({ "open": ["/webhook/*"], "userHeader": "X-WEBAUTH-USER" }));
     let with_login = |value: Option<Option<ployz_core::config::ServiceRouteLogin>>| AddDomain {
@@ -392,6 +399,11 @@ fn a_custom_domain_is_added_retargeted_and_held_by_one_service() {
     }))
     .unwrap();
     assert_eq!(omitted.login, None);
+
+    let reset = store
+        .write_trusted(&who, &add(Some("app.example.com"), None), &cloud())
+        .unwrap();
+    assert_eq!(reset.written.domain.port, None);
 
     // Another Service, in any Environment, can't take it.
     let taken = store
@@ -613,6 +625,40 @@ fn effects(store: &ConfigStore, who: &Actor) -> Vec<(DestructiveKind, String, St
         .into_iter()
         .map(|effect| (effect.kind, effect.name, effect.path))
         .collect()
+}
+
+#[test]
+fn a_hostname_the_servers_still_serve_is_listed_as_deployed_until_its_removal_deploys() {
+    let deployed = |store: &ConfigStore, who: &Actor| -> Vec<String> {
+        store
+            .read_trusted(who, &DomainsQuery::default(), &cloud())
+            .unwrap()
+            .deployed
+    };
+    let (store, who) = deployed_generated_domain();
+    assert!(deployed(&store, &who).is_empty());
+    store
+        .write_trusted(&who, &set_prefix(None, "shop"), &cloud())
+        .unwrap();
+    assert_eq!(deployed(&store, &who), ["web.acme.ployz.app"]);
+
+    let (store, who) = shop();
+    store
+        .write_trusted(&who, &add(Some("app.example.com"), None), &cloud())
+        .unwrap();
+    admit(&store, &who, 1, &cloud()).unwrap();
+    apply(&store, 1);
+    store
+        .write_trusted(
+            &who,
+            &RemoveDomain {
+                environment: EnvironmentRef::default(),
+                domain: "app.example.com".into(),
+            },
+            &cloud(),
+        )
+        .unwrap();
+    assert_eq!(deployed(&store, &who), ["app.example.com"]);
 }
 
 #[test]

@@ -187,7 +187,7 @@ pub(super) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
         service: store::service_name(matches, "service")?,
         hostname,
         prefix,
-        port: matches.get_one::<u16>("port").copied(),
+        port: matches.get_one::<u16>("port").copied().map(Some),
         login: login_arg(matches)?.field(),
     };
     let store = store::store(root)?;
@@ -283,7 +283,7 @@ pub(super) fn set(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
                         service,
                         hostname: Some(hostname),
                         prefix: None,
-                        port: port.or(domain.port),
+                        port: port.map(Some),
                         login,
                     })?
                     .written

@@ -25,7 +25,7 @@ const ownerIn = Effect.fn("LoginGate.ownerIn")(function* (actor: Actor, slug: st
   for (const { name: project, environments } of projects.projects) {
     for (const environment of environments) {
       const domains = viewOf(yield* read({ query: "domains", environment: { project, environment }, service: null }), "domains");
-      if (domains !== null && domains.domains.some((domain) => domain.hostname === hostname)) {
+      if (domains !== null && (domains.domains.some((domain) => domain.hostname === hostname) || domains.deployed?.includes(hostname))) {
         return { project, environment };
       }
     }

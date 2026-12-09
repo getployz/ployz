@@ -51,7 +51,8 @@ function problems(draft: LoginDraft) {
   };
 }
 
-export function useDomainLogin(initial: ServiceRouteLogin | null) {
+export function useDomainLogin(current: ServiceRouteLogin | null) {
+  const [initial] = useState(current);
   const [draft, setDraft] = useState<LoginDraft>({
     on: initial !== null,
     paths: (initial?.only ?? initial?.open ?? []).join("\n"),

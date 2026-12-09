@@ -282,7 +282,7 @@ impl DomainAdd {
             service: self.service.clone(),
             hostname: self.hostname,
             prefix: self.prefix,
-            port: self.port,
+            port: self.port.map(Some),
             login: self.login.map(Some),
         })?;
         let view = cx.one(&DomainsQuery {
@@ -414,7 +414,7 @@ impl DomainUpdate {
                     service: found.service.clone(),
                     hostname: Some(hostname.clone()),
                     prefix: None,
-                    port: port.unwrap_or(found.port),
+                    port,
                     login: self.login,
                 })?
                 .written

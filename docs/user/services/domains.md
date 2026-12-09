@@ -171,7 +171,8 @@ member's keys locks them out on their next request.
 
 It works the same behind a [Cloudflare Tunnel](cloudflare-tunnel.md).
 
-To sign in from a computer you approved with `ployz login`, without a browser session:
+To sign in from a computer you approved with `ployz login`, without a browser session, on a
+domain with no user header:
 
 ```sh
 ployz open grafana.example.com
