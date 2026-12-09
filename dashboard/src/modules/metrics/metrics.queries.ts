@@ -25,7 +25,6 @@ export function serverMetricsQueryOptions(input: typeof ReadServerMetricsInput.E
   });
 }
 
-/** Every Service's OOM kills and exits in the Environment in the last hour, for the canvas cards. */
 export function environmentCrashesQueryOptions(scope: { organizationSlug: string; environmentId: string }) {
   const input = { ...scope, ...DEFAULT_RANGE };
   return queryOptions({

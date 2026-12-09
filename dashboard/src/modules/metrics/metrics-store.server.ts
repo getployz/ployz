@@ -312,7 +312,6 @@ const CRASH_SELECT = `
       toInt32OrNull(${attribute("ployz.exit.code")}) AS exitCode
     FROM otel.otel_logs`;
 
-/** The newest `CRASH_EVENT_LIMIT` out-of-memory kills and non-zero exits in the range, oldest first. `countCrashEvents` says how many there are. */
 export const readCrashEvents = Effect.fn("MetricsStore.crashEvents")(function* (organizationId: string, { window }: StoreRange, filter: CrashFilter = {}) {
   const { clauses, values } = crashFilter(filter);
   const newestFirst = yield* queryObserveOrg(organizationId, `${CRASH_SELECT}
@@ -324,7 +323,6 @@ export const readCrashEvents = Effect.fn("MetricsStore.crashEvents")(function* (
   return [...newestFirst].reverse();
 });
 
-/** The newest `CRASH_EVENT_LIMIT` crash events of each of `services` in `namespace`, oldest first. */
 export const readEachServiceCrashEvents = Effect.fn("MetricsStore.eachServiceCrashEvents")(function* (organizationId: string, { window }: StoreRange, namespace: string, services: readonly string[]) {
   if (services.length === 0) return [];
   const listed = services.map((service, index) => [`service${index}`, service] as const);

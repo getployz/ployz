@@ -54,8 +54,6 @@ export const readServiceMetrics = Effect.fn("Metrics.readServiceMetrics")(functi
   return yield* readService(organization.id, found.namespace, found.runtime, window, at);
 });
 
-/** Each deployed Service's OOM kills and exits in the Environment, by its name now, from one read for the whole canvas. */
-/** Each deployed Service's OOM kills and exits in the Environment, by its Store id, from one read for the whole canvas. */
 export const readEnvironmentCrashes = Effect.fn("Metrics.readEnvironmentCrashes")(function* (actor: Actor, input: ReadEnvironmentCrashesInput) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "metrics:read");
   const at = yield* Clock.currentTimeMillis;
