@@ -436,6 +436,7 @@ mod tests {
                 hostname: host(name),
             },
             port: None,
+            login: None,
         }
     }
 
