@@ -18,7 +18,9 @@ import {
 } from "#/form";
 import { parseServiceSetting, type ServiceManagedHostname } from "@ployz/sdk/config";
 import { strictParseOptions } from "#/lib/schema";
+import type { ServiceRouteLogin } from "@ployz/sdk";
 import { domainPortSchema } from "./domain-port";
+import { DomainLoginFields, useDomainLogin } from "./domain-login";
 
 /** A field core admits: Effect owns the form's envelope, Rust the rule and its message. */
 function coreSetting<T>(parse: <Input>(value: Input) => T) {
@@ -41,6 +43,7 @@ export function ManagedDomainDialog({
   mode = "edit",
   choosePrefix = mode === "edit",
   managed,
+  login = null,
   clusterDomain,
   takenPrefixes,
   defaultTargetPort,
@@ -51,12 +54,15 @@ export function ManagedDomainDialog({
   /** Whether the subdomain is asked for: always when editing, and when generating another. */
   choosePrefix?: boolean;
   managed: ServiceManagedHostname;
+  /** Editing shows the domain's Ployz login; generating leaves it off. */
+  login?: ServiceRouteLogin | null;
   clusterDomain: string | null;
   takenPrefixes: string[];
   defaultTargetPort: number | null;
   onClose: () => void;
-  onSubmit: (next: ServiceManagedHostname) => void;
+  onSubmit: (next: ServiceManagedHostname, login: ServiceRouteLogin | null | undefined) => void;
 }) {
+  const loginState = useDomainLogin(login);
   const taken = new Set(takenPrefixes);
   const schema = Schema.toStandardSchemaV1(
     Schema.Struct({
@@ -90,7 +96,9 @@ export function ManagedDomainDialog({
       validators: [validateOnChangeOrBlur(schema)],
     }),
     onSubmit: ({ schemaOutputs }) => {
-      onSubmit(schemaOutputs[0]);
+      loginState.check();
+      if (loginState.login === null) return;
+      onSubmit(schemaOutputs[0], loginState.login.value);
       onClose();
     },
   });
@@ -107,7 +115,7 @@ export function ManagedDomainDialog({
               </DialogTitle>
               <DialogDescription>
                 {mode === "edit"
-                  ? "Change its subdomain or the port it reaches."
+                  ? "Change its subdomain, port or who can open it."
                   : choosePrefix
                     ? "Pick its subdomain and the port your app is listening on."
                     : "Enter the port your app is listening on."}
@@ -151,6 +159,7 @@ export function ManagedDomainDialog({
                   />
                 )}
               </form.Field>
+              {mode === "edit" ? <DomainLoginFields state={loginState} /> : null}
             </FieldGroup>
             <DialogFooter>
               <DialogClose

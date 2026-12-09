@@ -117,6 +117,13 @@ it("words a secret as Sealed, or as needing a value until it has one", () => {
   expect(shownValue({ secret: false })).toBe("Not set");
 });
 
+it("words a domain that needs a Ployz login apart from one that doesn't", () => {
+  expect(shownValue({ id: "r1", hostname: "grafana.acme.com", targetPort: 3000, login: {} })).toBe("grafana.acme.com · Ployz login");
+  expect(shownValue({ id: "r1", hostname: "grafana.acme.com", targetPort: 3000 })).toBe("grafana.acme.com");
+  expect(shownValue([{ prefix: "web", targetPort: 80, login: { open: ["/webhook/*"] } }, { prefix: "api", targetPort: null }]))
+    .toBe("web → port 80 · Ployz login, api");
+});
+
 it("words a memory limit in the unit it was likely given", () => {
   const [web] = changeGroups({ ...diff, changes: [{ type: "service", id: "s1", row: "s1:node" as RowId, name: "web", lifecycle: "update", comparison: "head", data: null, restarts: [], settings: [
     { path: "web.memLimit", kind: "update", before: 0.201326592, after: 0.5, canRestore: true, row: null },

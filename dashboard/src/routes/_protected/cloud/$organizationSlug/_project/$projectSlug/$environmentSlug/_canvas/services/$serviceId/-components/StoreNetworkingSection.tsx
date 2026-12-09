@@ -21,6 +21,7 @@ import { failureReason } from "#/components/store-write/use-commit-hold";
 import { CustomDomainDialog, type CustomDomain } from "./CustomDomainDialog";
 import { DomainTitle, PendingActions, PublicDomainRow, storeStatusView } from "./domain-row";
 import { ManagedDomainDialog } from "./ManagedDomain";
+import { domainLogin, withLogin } from "./store-domain-login";
 
 type Editor =
   | { kind: "generate" }
@@ -35,7 +36,8 @@ const nameOf = (domain: DomainRow) => domain.kind === "custom" ? domain.hostname
 const prefixesOf = (domains: readonly DomainRow[]) =>
   domains.flatMap((domain) => domain.kind === "generated" ? [domain.prefix] : []);
 
-const portLabel = (port: number | null) => port === null ? "Uses PORT" : `Port ${port}`;
+const portLabel = (domain: DomainRow) =>
+  `${domain.port === null ? "Uses PORT" : `Port ${domain.port}`}${domainLogin(domain) === null ? "" : " · Ployz login"}`;
 
 const Route = Schema.Struct({ hostname: Schema.String });
 const Managed = Schema.Array(Schema.Struct({ prefix: Schema.String }));
@@ -182,8 +184,8 @@ function NetworkingDomains({ state }: { state: StoreService }) {
                   <span className="font-mono">{name}<span className="text-muted-foreground">.…</span></span>
                 )}
                 label={hostname ?? name}
-                portLabel={portLabel(domain.port)}
-                view={storeStatusView(domain)}
+                portLabel={portLabel(domain)}
+                view={storeStatusView(domain, domainLogin(domain) !== null)}
                 dnsRecords={domain.status === "ready" ? [] : domain.records ?? []}
                 changed={domainChanged(changes, domain)}
                 pending={isPending(domain)}
@@ -225,22 +227,24 @@ function NetworkingDomains({ state }: { state: StoreService }) {
       {generated?.kind === "generated" ? (
         <ManagedDomainDialog
           managed={{ prefix: generated.prefix, targetPort: generated.port }}
+          login={domainLogin(generated)}
           clusterDomain={clusterDomain}
           takenPrefixes={allPrefixes.filter((prefix) => prefix !== generated.prefix)}
           defaultTargetPort={blankPort}
           onClose={() => setEditor(null)}
-          onSubmit={({ prefix, targetPort }) => {
+          onSubmit={({ prefix, targetPort }, login) => {
             // One command: the subdomain, and the port (null follows the container's PORT).
             const next = prefix.trim().toLowerCase();
-            void writer.commit({
+            void writer.commit(withLogin({
               command: "set_generated_domain", environment, service: service.name, domain: generated.prefix, prefix: next, port: targetPort,
-            });
+            }, login));
           }}
         />
       ) : null}
       {editor?.kind === "add" || (editor?.kind === "custom" && edited?.kind === "custom") ? (
         <CustomDomainDialog
           route={edited?.kind === "custom" ? { hostname: edited.hostname, targetPort: edited.port } : undefined}
+          login={edited ? domainLogin(edited) : null}
           hostnameFixed
           takenHostnames={[
             ...domains.flatMap((domain) => domain.kind === "custom" && domain.hostname !== edited?.hostname ? [domain.hostname] : []),
@@ -250,8 +254,10 @@ function NetworkingDomains({ state }: { state: StoreService }) {
           onClose={() => setEditor(null)}
           initial={editor.kind === "add" ? editor.draft : undefined}
           refusal={editor.kind === "add" ? editor.refusal : undefined}
-          onSubmit={({ hostname, targetPort }) => {
-            const write = add(hostname, targetPort);
+          onSubmit={({ hostname, targetPort, login }) => {
+            const write = edited
+              ? writer.commit(withLogin({ command: "add_domain", environment, service: service.name, hostname, prefix: null, port: targetPort }, login))
+              : add(hostname, targetPort);
             if (!edited) showRefusalInline(write);
             write.catch((error: Error) => {
               if (!edited) {
