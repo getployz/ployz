@@ -6,8 +6,10 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Spinner } from "#/components/ui/spinner";
 import { StoreRefused } from "#/lib/refusal";
 import { useStoreWriter } from "#/modules/config-store/store-write";
+import type { Approval } from "#/modules/passkeys/browser-session";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { passkeyDeclined } from "#/modules/passkeys/passkey-statement";
+import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { ChangeList } from "./change-summary";
 import { prepareSaveTapServerFn } from "./deploy-tap.functions";
@@ -18,7 +20,7 @@ import { type Answered, prepareSave, type Publish, type SaveAsk, type SaveSteps,
 /** A Save that was not sent: refused before any prompt, or cancelled. Whoever said why already showed it. */
 class SaveNotSent extends Error {}
 
-type Open = { ask: SaveAsk; handles: readonly string[]; settle: (failed: Error | null) => void; problem: Problem | null; rule?: SavedRule };
+type Open = { ask: SaveAsk; handles: readonly string[]; settle: (failed: Error | null) => void; problem: Problem | null; rule?: Approval<SavedRule> };
 
 /**
  * Saves from this tab. When what the Save saves isn't what the kept automatic deploy rule approves, the sheet shows the
@@ -28,6 +30,7 @@ type Open = { ask: SaveAsk; handles: readonly string[]; settle: (failed: Error |
 export function useSaveTap(organizationSlug: string) {
   const writer = useStoreWriter(organizationSlug);
   const { queryClient } = useCollectionScope();
+  const owner = useSessionOwner(organizationSlug);
   const [open, setOpen] = useState<Open | null>(null);
   const [busy, setBusy] = useState<"passkey" | "saving" | null>(null);
   const answered = useRef<Answered | null>(null);
@@ -63,13 +66,13 @@ export function useSaveTap(organizationSlug: string) {
       if (rule === undefined) {
         setBusy("passkey");
         try {
-          rule = await signRule(current.ask);
+          rule = await signRule(current.ask, owner);
         } catch (error) {
           return setOpen({ ...current, problem: passkeyDeclined(error).problem });
         }
       }
       setBusy("saving");
-      await sendRule(steps, current.ask.command, { review: current.ask.review, rule }, current.handles);
+      await rule.send((saved) => sendRule(steps, current.ask.command, { review: current.ask.review, rule: saved }, current.handles));
       close(current, null);
     } catch (error) {
       // The Store refused it: the caller asks its own question, or the writer already said why.

@@ -120,10 +120,11 @@ impl RetireStep {
         Ok((body, bundle))
     }
 
-    pub fn passkey_step(
+    pub fn step(
         terms: &RetireTerms,
+        signer: SignerKey,
     ) -> Result<RetireDraft, super::canonical::CanonicalError> {
-        let (body, bundle) = Self::drafted(terms, SignerKey::Passkey(super::OwnPrompt::Passkey))?;
+        let (body, bundle) = Self::drafted(terms, signer)?;
         Ok(RetireDraft {
             step: super::canonical::to_canonical(&body)?,
             bundle: super::canonical::to_canonical(&bundle)?,

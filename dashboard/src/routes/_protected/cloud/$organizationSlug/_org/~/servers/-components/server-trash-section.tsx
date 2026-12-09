@@ -17,6 +17,8 @@ import { keptAnswer, serverDistrust, type Kept } from "#/modules/passkeys/kept-a
 import { passkeyFailure, ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { PasskeyDeclined, problemOf } from "#/modules/passkeys/passkey-statement";
 import { approvedTrash } from "#/modules/trash/trash-approval";
+import type { Approval } from "#/modules/passkeys/browser-session";
+import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import { emptyServerTrashServerFn, restoreServerTrashServerFn } from "#/modules/trash/trash.functions";
 import { serverTrash, serverTrashKey } from "#/modules/trash/trash.queries";
 
@@ -67,11 +69,12 @@ function TrashEntries({ organizationSlug, server, trash }: { organizationSlug: s
     setPicked(new Set());
     return queryClient.invalidateQueries({ queryKey: serverTrashKey(organizationSlug, server.id) });
   };
-  const approved = useRef<Kept<string> | null>(null);
+  const owner = useSessionOwner(organizationSlug);
+  const approved = useRef<Kept<Approval<string>> | null>(null);
   const restore = useMutation({
     mutationFn: async () => {
-      approved.current = await keptAnswer(approved.current, ids.join(), () => approvedTrash(queryClient, organizationSlug, server.id, "restore", ids));
-      return restoreServerTrashServerFn({ data: { organizationSlug, machineId: server.id, approval: approved.current.answer } })
+      approved.current = await keptAnswer(approved.current, ids.join(), () => approvedTrash(queryClient, organizationSlug, owner, server.id, "restore", ids));
+      return approved.current.answer.send((approval) => restoreServerTrashServerFn({ data: { organizationSlug, machineId: server.id, approval } }))
         .catch((error) => { throw serverDistrust(error); });
     },
     onError: (error) => {
@@ -154,9 +157,9 @@ function TrashEntries({ organizationSlug, server, trash }: { organizationSlug: s
         callbacks={{
           load: async () => ({ items: chosen.map((entry) => ({ kind: "volume" as const, name: entry.name, detail: bytesText(entry.used_bytes) })), evidence: ids }),
           approve: async (named) => {
-            const approval = await approvedTrash(queryClient, organizationSlug, server.id, "empty", named);
+            const approved = await approvedTrash(queryClient, organizationSlug, owner, server.id, "empty", named);
             return async () => {
-              const emptied = await emptyServerTrashServerFn({ data: { organizationSlug, machineId: server.id, approval } })
+              const emptied = await approved.send((approval) => emptyServerTrashServerFn({ data: { organizationSlug, machineId: server.id, approval } }))
                 .catch((error) => { throw serverDistrust(error); });
               await settle();
               if (emptied.failed.length > 0) throw new Error(emptied.failed.map((failure) => `Couldn't delete ${nameOf(trash, [failure.id])}: ${failure.reason}`).join(" "));

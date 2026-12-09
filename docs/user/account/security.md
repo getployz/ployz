@@ -71,10 +71,15 @@ device or a server's own terminal. Ployz Cloud can't remove one.
 
 ### This browser
 
-After you use your passkey to deploy or to remove or forget a server, that browser does both
-without asking again for 15 minutes. Your servers stop taking it after 15 minutes by their own
-clock. Everything else still asks every time: adding servers, devices and passkeys, automatic
-deploy rules, Private Access, recovery, and volume actions.
+After you use your passkey once, that browser signs everything else in the dashboard without
+asking again for 15 minutes: deploys, automatic deploy rules and picked commits, preview approvals,
+removing or forgetting a server, signing in behind a Ployz login, the Trash, and volume restores,
+mirrors and starts. Your servers stop taking it after 15 minutes by their own clock. An automatic
+deploy rule or approval you signed in those 15 minutes keeps working after them.
+
+Changes to who and what your servers trust always ask for your passkey: adding servers, devices and
+passkeys, removing a device or passkey, Private Access, backups and restores from a backup, and
+recovery.
 
 While it lasts, the list shows **This browser**. Choose **End** to end it early. Signing out ends it
 too. Either way the browser deletes its key in every tab, and the next deploy asks for your passkey.

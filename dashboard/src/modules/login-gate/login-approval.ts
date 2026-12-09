@@ -1,18 +1,16 @@
 import type { Signed } from "@ployz/sdk";
 import { loginApprovalBody } from "@ployz/sdk/authority";
 import { hex } from "#/lib/bytes";
-import { type HeldSession, liveSession, type SessionPlace, type Signer, signInSession } from "#/modules/passkeys/browser-session";
-import { signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { type Approval, approve, liveSession, type SessionPlace } from "#/modules/passkeys/browser-session";
 
-const draft = (cluster: string, hostname: string) => (signer: Signer) => loginApprovalBody({
-  cluster, hostname, nonce: hex(crypto.getRandomValues(new Uint8Array(16))), issued_at: Date.now(), signer,
-});
+export const loginSession = (place: SessionPlace) => liveSession(place);
 
-export const loginSession = (place: SessionPlace): Promise<HeldSession | null> => liveSession(place);
-
-export function signLogin(cluster: string, hostname: string, session: HeldSession | null): Promise<Signed> {
-  const body = draft(cluster, hostname);
-  return session === null ? signWithPasskey(body("passkey"), "workflow") : signInSession(session, body("session"), "workflow");
+export function approveLogin(place: SessionPlace, hostname: string): Promise<Approval<Signed>> {
+  const { cluster, ...owner } = place;
+  return approve({
+    owner, cluster, purpose: "workflow",
+    answer: (signer, sign) => sign(loginApprovalBody({ cluster, hostname, nonce: hex(crypto.getRandomValues(new Uint8Array(16))), issued_at: Date.now(), signer })),
+  });
 }
 
 export function callbackTarget(to: string | undefined) {

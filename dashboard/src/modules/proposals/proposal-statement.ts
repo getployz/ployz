@@ -1,13 +1,9 @@
-/**
- * What one passkey tap approves: a Proposal's id and its steps in order, each by the digest of the step as the card
- * showed it. The browser writes it from the proposal it drew, and Cloud writes it again from the row before it
- * approves, so a step added, dropped, swapped or changed since the card drew it is a different statement.
- *
- * Only Cloud checks it, under the `proposal` purpose, which no Server takes. A Deploy's tap that signs versions signs
- * the Servers' bundle instead, and binds this statement as that bundle's operation, so one prompt covers both.
- */
+import type { PasskeyAssertion, Signed } from "@ployz/sdk";
+import type { QueryClient } from "@tanstack/react-query";
 import { canonicalJson, projectJsonValue } from "#/lib/json";
-import { passkeyAnswer, statementChallenge } from "#/modules/passkeys/passkey-statement";
+import { type Approval, approve, type SessionOwner } from "#/modules/passkeys/browser-session";
+import { statementChallenge } from "#/modules/passkeys/passkey-statement";
+import { freshSealing } from "#/modules/sealing/sealing.queries";
 import type { ProposalStep } from "#/modules/proposals/proposal";
 
 const hex = (bytes: ArrayBuffer) => Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -28,7 +24,39 @@ export async function proposalStatement(proposal: { readonly id: string; readonl
 export const statementOperation = async (body: string) =>
   hex((await statementChallenge(body, "proposal")).buffer).slice(0, 32);
 
-/** The person's passkey answering `proposal`'s statement, with a prompt of its own, as an approval carries it. */
-export async function signProposal(proposal: { readonly id: string; readonly steps: readonly ProposalStep[] }) {
-  return { passkey: await passkeyAnswer(await statementChallenge(await proposalStatement(proposal), "proposal")) };
+export type StatementAnswer = { readonly passkey: PasskeyAssertion; readonly session?: never } | { readonly session: Signed; readonly passkey?: never };
+
+export async function signProposal(
+  queryClient: QueryClient, organizationSlug: string, owner: SessionOwner | null, proposal: { readonly id: string; readonly steps: readonly ProposalStep[] },
+): Promise<Approval<StatementAnswer>> {
+  const sealing = await freshSealing(queryClient, organizationSlug, () => new Error("Couldn't read your cluster.")).then(({ sealing }) => sealing, () => null);
+  const statement = await proposalStatement(proposal);
+  return approve({
+    owner, cluster: sealing?.state === "ready" ? sealing.publicKey : null, purpose: "proposal",
+    answer: async (_signer, sign) => {
+      const signed = await sign(statement);
+      const assertion = signed.assertions?.[0];
+      return assertion === undefined ? { session: signed } : { passkey: assertion };
+    },
+  });
+}
+
+type LastRefusal<R> = { refused?: R };
+
+export async function decideApproved<A, R extends { readonly ok: true } | { readonly ok: false; readonly message: string }>(
+  approval: Approval<A>, decide: (answer: A) => Promise<R>,
+): Promise<R> {
+  const last: LastRefusal<R> = {};
+  try {
+    return await approval.send(async (answer) => {
+      last.refused = undefined;
+      const decided = await decide(answer);
+      if (decided.ok) return decided;
+      last.refused = decided;
+      throw new Error(decided.message);
+    });
+  } catch (error) {
+    if (last.refused === undefined) throw error;
+    return last.refused;
+  }
 }

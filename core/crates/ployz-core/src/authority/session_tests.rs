@@ -46,6 +46,7 @@ fn clock(now: u64) -> SessionClock {
         cluster: cluster(),
         now: at(now),
         ended: Vec::new(),
+        witnessed: Vec::new(),
     }
 }
 
@@ -278,7 +279,7 @@ fn a_grant_signed_by_anything_but_a_passkeys_own_answer_is_refused() {
 }
 
 #[test]
-fn a_session_signs_versions_and_removals_and_nothing_that_asks_the_passkey() {
+fn a_session_signs_every_spec_ask_and_nothing_of_lasting_authority() {
     let passkey = Authenticator::es256(4);
     let now = ISSUED + MINUTE;
     let trusted = with_clock(trusting(&[&passkey]), now);
@@ -295,26 +296,33 @@ fn a_session_signs_versions_and_removals_and_nothing_that_asks_the_passkey() {
         reaches_host,
         reach: Reach::none(),
     };
-    for ask in [version(false, false), version(false, true), Ask::Removal] {
-        assert_eq!(trusted.covers(&by, ask), Ok(()), "{}", ask.what());
-    }
-    let refused = [
+    let signed_in_session = [
+        version(false, false),
+        version(false, true),
         version(true, false),
         Ask::Rule,
         Ask::Commit,
         Ask::Selected,
-        Ask::Key,
-        Ask::Join,
-        Ask::PrivateAccess,
-        Ask::Backups,
         Ask::Copy,
         Ask::Trash,
-        Ask::Recovery,
         Ask::MirrorStop,
         Ask::Confirmation,
         Ask::Retire,
+        Ask::Removal,
+        Ask::Login,
     ];
-    for ask in refused {
+    for ask in signed_in_session {
+        assert_eq!(trusted.covers(&by, ask), Ok(()), "{}", ask.what());
+    }
+    let lasting = [
+        Ask::Key,
+        Ask::Recovery,
+        Ask::Join,
+        Ask::PrivateAccess,
+        Ask::Backups,
+        Ask::Restore,
+    ];
+    for ask in lasting {
         assert_eq!(
             trusted.covers(&by, ask),
             Err(AuthorityRefusal::OutsideSession { what: ask.what() }),
@@ -323,7 +331,7 @@ fn a_session_signs_versions_and_removals_and_nothing_that_asks_the_passkey() {
 }
 
 #[test]
-fn a_session_signed_trash_approval_is_refused_by_its_own_verifier() {
+fn a_session_signed_trash_approval_passes_its_own_verifier() {
     let passkey = Authenticator::es256(4);
     let now = ISSUED + MINUTE;
     let trusted = with_clock(trusting(&[&passkey]), now);
@@ -337,24 +345,102 @@ fn a_session_signed_trash_approval_is_refused_by_its_own_verifier() {
         signer: SignerKey::Session(OwnSession::Session),
     });
     let signed = Signed::in_session(&approval, &browser(), grant(&passkey)).unwrap();
+    let facts = |trusted| TrashFacts {
+        trusted,
+        cluster: Some(cluster()),
+        machine: leaving(),
+        now: at(now),
+    };
+    let ask = TrashAsk::Empty {
+        ids: &[id],
+        bulk: false,
+    };
+    assert!(trash::verify(&signed, ask, &facts(&trusted)).is_ok());
     assert_eq!(
-        trash::verify(
-            &signed,
-            TrashAsk::Empty {
-                ids: &[id],
-                bulk: false
-            },
-            &TrashFacts {
-                trusted: &trusted,
-                cluster: Some(cluster()),
-                machine: leaving(),
-                now: at(now),
-            },
-        ),
-        Err(AuthorityRefusal::OutsideSession {
-            what: Ask::Trash.what()
-        })
+        trash::verify(&signed, ask, &facts(&trusting(&[&passkey]))).map(|_| ()),
+        Err(AuthorityRefusal::SessionNotTaken),
+        "a verifier that reads no session clock takes no session"
     );
+}
+
+#[test]
+fn what_a_session_signed_stands_after_it_only_where_a_member_saw_it_live() {
+    let passkey = Authenticator::es256(4);
+    let signed = Signed::in_session(&removal_at(ISSUED), &browser(), grant(&passkey)).unwrap();
+    let other = Signed::in_session(&removal_at(ISSUED + 1), &browser(), grant(&passkey)).unwrap();
+    let (live, late) = (ISSUED + MINUTE, ISSUED + 20 * MINUTE);
+    let trusted = trusting(&[&passkey]);
+    let seen = witness(&signed, &trusted, &clock(live)).unwrap();
+    assert_eq!(Some(seen), SessionWitness::of(&signed));
+    assert_eq!(
+        witness(&signed, &trusted, &clock(late)),
+        Err(AuthorityRefusal::Expired),
+        "a Member keeps nothing a lapsed session signed"
+    );
+    let covers = |statement: &Signed<RemovalApproval>, clock: SessionClock| {
+        let trusted = trusting(&[&passkey]).with_session_clock(clock);
+        let by = statement.approvers(&trusted).unwrap().remove(0);
+        trusted.covers(&by, Ask::Rule)
+    };
+    let witnessed = |witnessed| SessionClock {
+        witnessed,
+        ..clock(late)
+    };
+    assert_eq!(
+        covers(&signed, witnessed(Vec::new())),
+        Err(AuthorityRefusal::Expired)
+    );
+    assert_eq!(
+        covers(
+            &signed,
+            witnessed(vec![Witnessed {
+                witness: seen,
+                seen_at: at(live)
+            }])
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        covers(
+            &other,
+            witnessed(vec![Witnessed {
+                witness: seen,
+                seen_at: at(live)
+            }])
+        ),
+        Err(AuthorityRefusal::Expired),
+        "a witness vouches for the body it saw and nothing else the session signed"
+    );
+    assert_eq!(
+        covers(
+            &signed,
+            witnessed(vec![Witnessed {
+                witness: seen,
+                seen_at: at(late)
+            }])
+        ),
+        Err(AuthorityRefusal::Expired),
+        "a witness after the session vouches for nothing"
+    );
+    let ended = SessionClock {
+        ended: vec![GrantDigest::of(&grant(&passkey))],
+        ..clock(live)
+    };
+    assert_eq!(
+        covers(
+            &signed,
+            SessionClock {
+                witnessed: vec![Witnessed {
+                    witness: seen,
+                    seen_at: at(live)
+                }],
+                ..ended.clone()
+            }
+        ),
+        Ok(()),
+        "an End keeps what was seen before it"
+    );
+    assert_eq!(covers(&other, ended), Err(AuthorityRefusal::SessionEnded));
 }
 
 fn end(grant: &Signed<SessionGrant>, names: GrantDigest) -> Signed<EndSession> {

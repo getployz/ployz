@@ -89,12 +89,57 @@ impl SessionAdmission {
     }
 }
 
+hex_newtype!(
+    SignedBodyDigest,
+    "signed body digest",
+    32,
+    "",
+    "64 lowercase hex digits"
+);
+
+impl SignedBodyDigest {
+    #[must_use]
+    pub fn of(body: &str) -> Self {
+        Self(Sha256::digest(body.as_bytes()).into())
+    }
+}
+
+/// One body a session's key signed, as a Server that saw it while the session was live
+/// keeps it: a statement alone, or the bundle its step rides in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SessionWitness {
+    pub grant: GrantDigest,
+    pub signed: SignedBodyDigest,
+}
+
+impl SessionWitness {
+    /// `statement`'s, when a session signed it or the bundle it rides in.
+    #[must_use]
+    pub fn of<T>(statement: &Signed<T>) -> Option<Self> {
+        let (grant, body) = session_signed(statement)?;
+        Some(Self {
+            grant: GrantDigest::of(grant),
+            signed: SignedBodyDigest::of(body),
+        })
+    }
+}
+
+fn session_signed<T>(statement: &Signed<T>) -> Option<(&Signed<SessionGrant>, &str)> {
+    match (&statement.session, &statement.proposal) {
+        (Some(grant), _) => Some((grant, &statement.body)),
+        (None, Some(bundle)) => Some((bundle.session.as_ref()?, &bundle.body)),
+        (None, None) => None,
+    }
+}
+
 /// A session whose grant a trusted passkey answered, as the key that signed a statement.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InSession {
     pub passkey: DeviceCode,
     pub grant: SessionGrant,
     pub digest: GrantDigest,
+    pub signed: SignedBodyDigest,
     /// The time the statement it signed says it was signed, `None` for one that names no
     /// time of its own, such as a step whose bundle's time holds for it.
     pub at: Option<Timestamp>,
@@ -105,6 +150,25 @@ pub struct SessionClock {
     pub cluster: SealingPublicKey,
     pub now: Timestamp,
     pub ended: Vec<GrantDigest>,
+    pub witnessed: Vec<Witnessed>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Witnessed {
+    pub witness: SessionWitness,
+    pub seen_at: Timestamp,
+}
+
+impl SessionClock {
+    #[must_use]
+    pub const fn unwitnessed(cluster: SealingPublicKey, now: Timestamp) -> Self {
+        Self {
+            cluster,
+            now,
+            ended: Vec::new(),
+            witnessed: Vec::new(),
+        }
+    }
 }
 
 pub(super) fn open_grant(
@@ -125,6 +189,7 @@ pub(super) fn open_grant(
     Ok(InSession {
         passkey,
         digest: GrantDigest::of(grant),
+        signed: SignedBodyDigest::of(&grant.body),
         grant: body,
         at: None,
     })
@@ -134,19 +199,23 @@ impl InSession {
     pub(super) fn holds(&self, clock: Option<&SessionClock>) -> Result<(), AuthorityRefusal> {
         let clock = clock.ok_or(AuthorityRefusal::SessionNotTaken)?;
         first_mismatch([(MismatchField::Cluster, self.grant.cluster == clock.cluster)])?;
-        if clock.ended.contains(&self.digest) {
-            return Err(AuthorityRefusal::SessionEnded);
-        }
-        if let Err(refusal) =
-            validity::verify_strict(self.grant.issued_at, self.grant.expires_at, clock.now)
-        {
-            if let AuthorityRefusal::Mismatch {
-                field: MismatchField::IssueTime,
-            } = refusal
-            {
-                return Err(AuthorityRefusal::SessionNotStarted);
+        if let Err(refusal) = self.live(clock) {
+            let witness = self.witness();
+            let seen = clock
+                .witnessed
+                .iter()
+                .find(|witnessed| witnessed.witness == witness)
+                .is_some_and(|witnessed| {
+                    validity::verify_strict(
+                        self.grant.issued_at,
+                        self.grant.expires_at,
+                        witnessed.seen_at,
+                    )
+                    .is_ok()
+                });
+            if !seen {
+                return Err(refusal);
             }
-            return Err(refusal);
         }
         first_mismatch([(
             MismatchField::SessionTime,
@@ -154,6 +223,60 @@ impl InSession {
                 .is_none_or(|at| self.grant.issued_at <= at && at <= self.grant.expires_at),
         )])
     }
+}
+
+impl InSession {
+    #[must_use]
+    pub const fn witness(&self) -> SessionWitness {
+        SessionWitness {
+            grant: self.digest,
+            signed: self.signed,
+        }
+    }
+
+    pub fn live(&self, clock: &SessionClock) -> Result<(), AuthorityRefusal> {
+        if clock.ended.contains(&self.digest) {
+            return Err(AuthorityRefusal::SessionEnded);
+        }
+        let Err(refusal) =
+            validity::verify_strict(self.grant.issued_at, self.grant.expires_at, clock.now)
+        else {
+            return Ok(());
+        };
+        if let AuthorityRefusal::Mismatch {
+            field: MismatchField::IssueTime,
+        } = refusal
+        {
+            return Err(AuthorityRefusal::SessionNotStarted);
+        }
+        Err(refusal)
+    }
+}
+
+/// What a session signed in `statement`, when its session is live on `clock`: what a
+/// Member keeps so the statement stands after the session.
+///
+/// # Errors
+/// Returns the signature's refusal, a mismatch naming the session for a statement no
+/// session signed, and the session's own refusal from [`InSession::live`].
+pub fn witness<T: Statement>(
+    statement: &Signed<T>,
+    trusted: &TrustedKeys,
+    clock: &SessionClock,
+) -> Result<SessionWitness, AuthorityRefusal> {
+    let held = statement
+        .approvers(trusted)?
+        .into_iter()
+        .find_map(|approver| match approver {
+            Approver::Session(held) => Some(held),
+            Approver::Signing(_) | Approver::Passkey(_) => None,
+        })
+        .ok_or(AuthorityRefusal::Mismatch {
+            field: MismatchField::Session,
+        })?;
+    first_mismatch([(MismatchField::Cluster, held.grant.cluster == clock.cluster)])?;
+    held.live(clock)?;
+    Ok(held.witness())
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

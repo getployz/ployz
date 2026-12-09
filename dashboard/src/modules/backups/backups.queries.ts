@@ -95,7 +95,7 @@ async function signAndRun(queryClient: QueryClient, run: ReturnType<typeof useBa
     namespace: staged.namespace, machine: server, source: staged.source, sourceBirth: null, into: staged.into, birth: staged.birth,
     point: { guid: backup.guid, takenAtSeconds: Math.floor(backup.snappedAt / 1000) },
   };
-  run.mutate({ volumeId, environment, terms, step: approved.approval, expiresAt: approved.expiresAt });
+  run.mutate({ volumeId, environment, terms, step: approved.approval.answer, expiresAt: approved.expiresAt });
 }
 
 function useCommandPerRestore() {

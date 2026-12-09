@@ -460,6 +460,27 @@ impl Client {
         to_json(&self.inner.end_session(end).await.map_err(rpc_to_napi)?)
     }
 
+    /// Hand one Server `signed`, a statement a browser's session signed that Cloud keeps, so
+    /// it stands after the session.
+    ///
+    /// # Errors
+    /// Returns a generated [`RpcError`] JSON payload when no session live on that Server
+    /// signed it.
+    #[napi(ts_return_type = "Promise<SessionWitnessed>")]
+    pub async fn witness_session(
+        &self,
+        #[napi(ts_arg_type = "SessionSigned")] signed: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let signed = from_js(signed).map_err(invalid_argument)?;
+        to_json(
+            &self
+                .inner
+                .witness_session(signed)
+                .await
+                .map_err(rpc_to_napi)?,
+        )
+    }
+
     /// Inspect identity and Management Client labels on this session.
     ///
     /// # Errors

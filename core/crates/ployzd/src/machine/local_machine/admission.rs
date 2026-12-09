@@ -6,8 +6,9 @@ use ployz_core::{
     ResolvedServiceSpec, RunTarget, Sealing, SlotKey, Start,
     authority::{
         Approver, AuthorityRefusal, Budget, GrantDigest, MismatchField, Reach, RuleId, RuleProof,
-        ServiceVersion, SessionClock, Signed, SigningPublicKey, SourceBuilt, Timestamp,
-        TrustedKeys, ValueReach, VerifiedBuild, VersionFacts, deploy::Creation, version,
+        ServiceVersion, SessionClock, SessionWitness, Signed, SigningPublicKey, SourceBuilt,
+        Timestamp, TrustedKeys, ValueReach, VerifiedBuild, VersionFacts, Witnessed,
+        deploy::Creation, version,
     },
 };
 use ployz_decide::{
@@ -722,11 +723,21 @@ impl LocalMachine {
             }));
         }
         let clock = match cluster {
-            Some(cluster) if versions.iter().any(Signed::carries_session) => Some(
-                self.approvals
+            Some(cluster) if versions.iter().any(Signed::carries_session) => {
+                let mut clock = self
+                    .approvals
                     .floor_and_read_session_clock(cluster, Timestamp::now)
-                    .await?,
-            ),
+                    .await?;
+                for witness in versions.iter().filter_map(SessionWitness::of) {
+                    if clock.witnessed.iter().any(|seen| seen.witness == witness) {
+                        continue;
+                    }
+                    if let Some(seen_at) = self.witnessed_at(&witness).await {
+                        clock.witnessed.push(Witnessed { witness, seen_at });
+                    }
+                }
+                Some(clock)
+            }
             _ => None,
         };
         let check = |versions: &[Signed<ServiceVersion>],
@@ -777,6 +788,7 @@ impl LocalMachine {
                                     now: at,
                                     ended: Vec::new(),
                                     cluster: live.cluster,
+                                    witnessed: Vec::new(),
                                 };
                                 (
                                     Some(then.clone()),
@@ -837,6 +849,15 @@ impl LocalMachine {
                 })
                 .collect();
             self.keep_session_admissions(admitted, clock.now).await;
+            let witnessed: Vec<_> = approved
+                .by
+                .iter()
+                .filter_map(|approved| match &approved.by {
+                    Approver::Session(held) => Some(held.witness()),
+                    Approver::Signing(_) | Approver::Passkey(_) => None,
+                })
+                .collect();
+            self.keep_witnesses(&witnessed, clock.now).await;
         }
         tracing::info!(
             kind = %creation.kind,
@@ -1331,6 +1352,11 @@ fn session_over(
 }
 
 fn lapsed(version: &Signed<ServiceVersion>, clock: &SessionClock) -> Option<AuthorityRefusal> {
+    if SessionWitness::of(version)
+        .is_some_and(|witness| clock.witnessed.iter().any(|seen| seen.witness == witness))
+    {
+        return None;
+    }
     grants_of(version).find_map(|grant| {
         if clock.ended.contains(&GrantDigest::of(grant)) {
             return Some(AuthorityRefusal::SessionEnded);

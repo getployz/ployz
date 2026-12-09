@@ -4,11 +4,13 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import type { TrashList } from "@ployz/sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as members from "#/modules/organization/members.queries";
+import { approved } from "#/modules/passkeys/browser-session.test-fixture";
 import * as approval from "#/modules/trash/trash-approval";
 import * as functions from "#/modules/trash/trash.functions";
 import { ServerTrashSection } from "./server-trash-section";
 
 const server = { id: "1".repeat(32), name: "web-1" };
+const signed = approved("signed");
 const first = "a".repeat(26);
 const second = "b".repeat(26);
 const listed: TrashList = {
@@ -48,7 +50,7 @@ it("lists each entry with what it is, its size and when it was deleted, and an e
 });
 
 it("restores only the picked entries, with a passkey approval of exactly those on this server", async () => {
-  const approve = vi.spyOn(approval, "approvedTrash").mockResolvedValue("signed");
+  const approve = vi.spyOn(approval, "approvedTrash").mockResolvedValue(signed);
   const restoreFn = vi.spyOn(functions, "restoreServerTrashServerFn").mockResolvedValue({ restored: [], failed: [] });
   renderTrash({ kind: "listed", trash: listed });
   const restore = await screen.findByRole("button", { name: "Restore" });
@@ -58,7 +60,7 @@ it("restores only the picked entries, with a passkey approval of exactly those o
   fireEvent.click(screen.getByRole("button", { name: "Restore" }));
 
   await waitFor(() => expect(restoreFn).toHaveBeenCalled());
-  expect(approve).toHaveBeenCalledWith(expect.anything(), "ada", server.id, "restore", [second]);
+  expect(approve).toHaveBeenCalledWith(expect.anything(), "ada", null, server.id, "restore", [second]);
   expect(restoreFn).toHaveBeenCalledWith({ data: { organizationSlug: "ada", machineId: server.id, approval: "signed" } });
 });
 
@@ -73,7 +75,7 @@ it("sends nothing when the passkey doesn't answer, and says so", async () => {
 });
 
 it("deletes the picked entries only once the server's name is typed, approving exactly those", async () => {
-  const approve = vi.spyOn(approval, "approvedTrash").mockResolvedValue("signed");
+  const approve = vi.spyOn(approval, "approvedTrash").mockResolvedValue(signed);
   const emptyFn = vi.spyOn(functions, "emptyServerTrashServerFn").mockResolvedValue({ emptied: [first], missing: [], failed: [], restoring: [] });
   renderTrash({ kind: "listed", trash: listed });
   fireEvent.click(await screen.findByRole("checkbox", { name: /shop-production_vol-pg/ }));
@@ -89,7 +91,7 @@ it("deletes the picked entries only once the server's name is typed, approving e
   fireEvent.click(confirm);
 
   await waitFor(() => expect(emptyFn).toHaveBeenCalled());
-  expect(approve).toHaveBeenCalledWith(expect.anything(), "ada", server.id, "empty", [first]);
+  expect(approve).toHaveBeenCalledWith(expect.anything(), "ada", null, server.id, "empty", [first]);
   expect(emptyFn).toHaveBeenCalledWith({ data: { organizationSlug: "ada", machineId: server.id, approval: "signed" } });
 });
 
