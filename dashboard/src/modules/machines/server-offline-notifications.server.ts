@@ -129,9 +129,10 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
 
   for (const server of degraded) {
     const dedupeKey = serverDegradedDedupeKey(server.machineId);
-    const title = `${server.name}'s storage stopped answering`;
+    const title = `${server.name} is degraded`;
+    const body = "Storage stopped answering.";
     const existing = active.get(dedupeKey);
-    if (existing !== undefined && existing.severity === "warning" && existing.title === title) continue;
+    if (existing !== undefined && existing.severity === "warning" && existing.title === title && existing.body === body) continue;
     const slug = yield* targetSlug(server.machineId);
     if (slug === null) continue;
     yield* emitNotification({
@@ -140,7 +141,7 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
       dedupeKey,
       severity: "warning",
       title,
-      body: "",
+      body,
       target: { kind: "server", organizationSlug: slug, machineId: server.machineId },
       resourceKind: "server",
       resourceId: server.machineId,
