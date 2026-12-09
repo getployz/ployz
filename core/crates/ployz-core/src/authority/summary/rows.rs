@@ -221,7 +221,7 @@ pub(super) fn variables(
             }
         })
         .collect();
-    let sealed = chips.iter().any(|chip| chip.sealed);
+    let sealed = prior.is_some() && chips.iter().any(|chip| chip.sealed);
     SummaryRow::chips("Variables", chips).map(|row| match sealed {
         true => row.risking(RowRisk::Warning),
         false => row,
@@ -467,7 +467,7 @@ pub(super) fn ports(
             });
         }
     }
-    let risk = match domain {
+    let risk = match domain && prior.is_some() {
         true => RowRisk::Warning,
         false => RowRisk::None,
     };
@@ -650,11 +650,17 @@ pub(super) fn settings(
         .filter_map(|path| {
             let (label, subject, unit) = named(path);
             let shown = |value: &Value| words(value, unit);
+            let fallback = match path.as_str() {
+                "stop_timeout_secs" => {
+                    super::duration(u64::from(crate::config::STOP_GRACE_PERIOD_DEFAULT) * 1000)
+                }
+                _ => "default".to_owned(),
+            };
             let row = SummaryRow::value(
                 &label,
                 prior.map(|prior| prior.get(path).map(shown)),
                 now.get(path).map(shown),
-                "default",
+                &fallback,
             )?;
             Some(match subject {
                 Some(subject) => row.about(subject),

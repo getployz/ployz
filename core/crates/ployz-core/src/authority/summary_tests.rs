@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::Namespace;
+
+const FIRST_SIGNED: &str = "First signed version";
 use crate::authority::{
     Approved, ApprovedChange, Mounts, Timestamp,
     birth::{Against, Before, Unknown},
@@ -85,8 +87,8 @@ fn a_new_service_reads_in_words_from_the_spec_its_exact_lines_sign() {
     assert_eq!(
         labels(summary),
         [
-            "Variables",
             "Image",
+            "Variables",
             "Volume",
             "Placement",
             "Health check",
@@ -94,9 +96,8 @@ fn a_new_service_reads_in_words_from_the_spec_its_exact_lines_sign() {
         ]
     );
     assert_eq!(
-        summary.rows[0].risk,
-        RowRisk::Warning,
-        "it opens a sealed value"
+        chips(summary, "Variables"),
+        ["*DATABASE_URL", "PGDATA", "*POSTGRES_PASSWORD"]
     );
     assert_eq!(
         (
@@ -240,7 +241,7 @@ fn an_update_reads_as_what_differs_from_the_approved_version() {
     assert_eq!(chips(&summary, "Variables"), ["-OLD", "+PGDATA"]);
     assert_eq!(
         value(&summary, "Stop grace period"),
-        (Some("1 min"), "default", None)
+        (Some("1 min"), "30 s", None)
     );
 }
 
@@ -342,17 +343,21 @@ fn summary_against(now: RequestedServiceSpec, before: Before) -> ChangeSummary {
 }
 
 #[test]
-fn an_image_someone_else_staged_shows_in_the_review_when_the_base_cant_be_checked() {
+fn a_base_cloud_claims_but_no_key_checks_shows_every_setting() {
     let was = Box::new(approved(no_volume("17")));
     let summary = summary_against(
         approved(no_volume("18")),
         Before::Claimed(Unknown::Unchecked, was),
     );
     assert_eq!(summary.base, SummaryBase::Unknown);
-    assert_eq!(labels(&summary), ["Image", FIRST_SIGNED]);
     assert_eq!(
         value(&summary, "Image").0,
-        Some("ghcr.io/railwayapp-templates/postgres-ssl:17")
+        None,
+        "a claimed base Cloud relays is not compared with"
+    );
+    assert_eq!(
+        summary.rows.last().map(|row| row.label.as_str()),
+        Some(FIRST_SIGNED)
     );
     assert!(!summary.is_unchanged());
     assert!(
@@ -631,7 +636,7 @@ fn every_other_setting_reads_in_words() {
     let summary = summary_against(approved(now), as_approved(approved(was)));
     assert_eq!(
         value(&summary, "Stop grace period"),
-        (Some("default"), "90 s", None)
+        (Some("30 s"), "90 s", None)
     );
     assert_eq!(value(&summary, "Label"), (Some("web"), "shop", None));
     assert_eq!(row(&summary, "Label").subject.as_deref(), Some("team"));

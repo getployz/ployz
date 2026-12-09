@@ -79,28 +79,26 @@ function ChangeRow({ row, summary, names }: { row: Row; summary: Summary; names:
       );
     case "ports":
       return (
-        <div className="flex flex-col py-1 pl-6">
+        <div className="flex flex-col">
           <Line row={row} />
-          <Table className="font-mono text-xs">
-            <TableHeader>
-              <TableRow>
-                <TableHead>Hostname</TableHead>
-                <TableHead>Public</TableHead>
-                <TableHead>Container</TableHead>
-                <TableHead>Protocol</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {shows.ports.map((port) => (
-                <TableRow key={`${port.mark ?? ""}${port.hostname}:${port.public}/${port.protocol}`} className={cn(port.mark === "removed" && "text-muted-foreground line-through")}>
-                  <TableCell>{sign(port.mark)}{port.hostname}</TableCell>
-                  <TableCell>{port.public}</TableCell>
-                  <TableCell>{port.container}</TableCell>
-                  <TableCell>{port.protocol}</TableCell>
+          <div className="pl-6">
+            <Table className="font-mono text-xs">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Hostname</TableHead>
+                  <TableHead>Port</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {shows.ports.map((port) => (
+                  <TableRow key={`${port.mark ?? ""}${port.hostname}:${port.public}/${port.protocol}`} className={cn(port.mark === "removed" && "text-muted-foreground line-through")}>
+                    <TableCell>{sign(port.mark)}{port.hostname}</TableCell>
+                    <TableCell>{port.protocol} {port.public} → {port.container}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
         </div>
       );
     case "configs":

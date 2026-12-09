@@ -137,29 +137,18 @@ impl ChangeSummary {
         names: &BTreeMap<Uuid, ServiceName>,
     ) -> Self {
         let against = |prior, base| Self::against(spec, sourced, mounted, (prior, base), names);
-        let noted = |mut summary: Self, rows: Vec<SummaryRow>, note: &str| {
-            summary.rows = rows;
-            summary.rows.push(SummaryRow::note(note));
-            summary
-        };
         match before {
             Some(Before::Approved(approved)) => against(Some(approved.spec()), SummaryBase::Update),
-            Some(Before::New) => {
-                let summary = against(None, SummaryBase::New);
-                let rows = summary.rows.clone();
-                noted(summary, rows, "New service")
-            }
-            Some(Before::Claimed(_, claimed)) => noted(
-                against(None, SummaryBase::Unknown),
-                against(Some(claimed), SummaryBase::Unknown).rows,
-                FIRST_SIGNED,
-            ),
-            Some(Before::Unknown(_)) | None => {
-                let summary = against(None, SummaryBase::Unknown);
-                let rows = summary.rows.clone();
-                noted(summary, rows, FIRST_SIGNED)
+            Some(Before::New) => against(None, SummaryBase::New).noted("New service"),
+            Some(Before::Claimed(..) | Before::Unknown(_)) | None => {
+                against(None, SummaryBase::Unknown).noted("First signed version")
             }
         }
+    }
+
+    fn noted(mut self, note: &str) -> Self {
+        self.rows.push(SummaryRow::note(note));
+        self
     }
 
     fn against(
@@ -271,8 +260,6 @@ impl ChangeSummary {
         }
     }
 }
-
-const FIRST_SIGNED: &str = "First signed version";
 
 fn split_image(image: &str) -> (String, Option<String>, Option<String>) {
     let reference = crate::ImageRef::new(image);

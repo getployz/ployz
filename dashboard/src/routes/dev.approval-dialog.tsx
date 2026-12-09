@@ -1,10 +1,10 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { Schema } from "effect";
-import { NEW_SERVICE, NEW_SOURCE, PICKED, SEALED_ELSEWHERE, THREE_SERVICES, UPDATE } from "#/modules/deploy-approval/approval-dialog.verify-fixture";
+import { NEW_SERVICE, NEW_SOURCE, PICKED, SEALED_ELSEWHERE, SENTRY, THREE_SERVICES, UPDATE } from "#/modules/deploy-approval/approval-dialog.verify-fixture";
 import { DeployDialog } from "#/modules/deploy-approval/deploy-sheet";
 
-const DRAFTS = { new: NEW_SERVICE, source: NEW_SOURCE, update: UPDATE, sealed: SEALED_ELSEWHERE, many: THREE_SERVICES, pick: null, away: UPDATE };
-const Case = Schema.Literals(["new", "source", "update", "sealed", "many", "pick", "away"]);
+const DRAFTS = { new: NEW_SERVICE, source: NEW_SOURCE, update: UPDATE, sealed: SEALED_ELSEWHERE, many: THREE_SERVICES, pick: null, away: UPDATE, sentry: SENTRY };
+const Case = Schema.Literals(["new", "source", "update", "sealed", "many", "pick", "away", "sentry"]);
 
 export const Route = createFileRoute("/dev/approval-dialog")({
   beforeLoad: () => {

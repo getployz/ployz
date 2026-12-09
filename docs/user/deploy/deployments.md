@@ -172,8 +172,8 @@ first, marked `!`: a volume whose data needs your yes, a domain's Ployz login tu
 fewer paths, open paths added, a domain added or routed elsewhere, a sealed variable changed, and
 anything the service asks of its server. Variables show by name, `+` added, `~` changed, `-`
 removed, never their values. Configs show by file name, ports as `hostname:public → container/protocol`,
-and an image with the start of its digest. When Ployz can't check the version you approved last, the
-lines compare with what Ployz Cloud says it was and end with `First signed version`.
+and an image with the start of its digest. When no version you approved checks out against your
+servers' keys, the service lists every setting, as a new one does, and ends with `First signed version`.
 
 `--show-signed` adds its image, variables, storage, placement, start command and health check in
 words. A sealed value shows by the name it was sealed as and the service it comes from, never its
