@@ -9,7 +9,8 @@ import { sealingQueryOptions } from "#/modules/sealing/sealing.queries";
 import { ChevronRightIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "#/components/ui/alert";
+import { AddServerDialog } from "#/modules/machines/add-server/add-server-dialog";
 import { Button } from "#/components/ui/button";
 import { InputGroupInput } from "#/components/ui/input-group";
 import { SourcePickerInput, SourcePickerLayout } from "./source-picker-layout";
@@ -164,13 +165,20 @@ function RootPanel({ mode, organizationSlug, onSelectItem, isPending }: RootPane
   );
 }
 
+type SealingBlock = { message: string; needsServer: boolean } | null;
+
 /** Why a template can't be added yet: its secrets are sealed to the Cluster's key, which a Server holds. */
-function useSealingBlock(organizationSlug: string) {
-  const { data, isError } = useQuery(sealingQueryOptions(organizationSlug));
-  if (isError) return "Couldn't check your servers. Try again.";
-  if (data === undefined) return "Checking your servers…";
+function useSealingBlock(organizationSlug: string): SealingBlock {
+  const { data, isError } = useQuery({
+    ...sealingQueryOptions(organizationSlug),
+    refetchInterval: (query) => (query.state.data?.sealing.state === "ready" ? false : 5_000),
+  });
+  if (isError) return { message: "Couldn't check your servers. Try again.", needsServer: false };
+  if (data === undefined) return { message: "Checking your servers…", needsServer: false };
   if (data.sealing.state === "ready") return null;
-  return "awaitsRecovery" in data.sealing ? "Run ployz recover on a server first." : "Add a server first.";
+  return "awaitsRecovery" in data.sealing
+    ? { message: "Run ployz recover on a server first.", needsServer: false }
+    : { message: "Add a server first.", needsServer: true };
 }
 
 function TemplateOption({
@@ -180,7 +188,7 @@ function TemplateOption({
   onCustomize,
 }: {
   template: TemplateSpec;
-  disabled: boolean;
+  disabled: boolean | "blocked";
   onSelect: () => void;
   onCustomize: () => void;
 }) {
@@ -190,7 +198,7 @@ function TemplateOption({
       key={template.id ?? template.name}
       value={template.name}
       keywords={[template.id ?? "", template.category, template.description]}
-      disabled={disabled}
+      disabled={disabled !== false}
       onSelect={onSelect}
       className="flex items-center justify-between gap-2"
     >
@@ -206,7 +214,7 @@ function TemplateOption({
           <p className="truncate text-xs text-muted-foreground">{template.description}</p>
         </div>
       </div>
-      <Button
+      {disabled === "blocked" ? null : <Button
         type="button"
         variant="ghost"
         size="sm"
@@ -223,7 +231,7 @@ function TemplateOption({
         }}
       >
         Customize
-      </Button>
+      </Button>}
     </CommandItem>
   );
 }
@@ -237,13 +245,13 @@ function TemplatePanel({
 }: {
   organizationSlug: string;
   disabled: boolean;
-  blocked: string | null;
+  blocked: SealingBlock;
   onSelectTemplate: (template: TemplateSpec) => void;
   onCustomizeTemplate: (template: TemplateSpec) => void;
 }) {
   const scope = useCollectionScope();
   const { data, isLoading, isError } = useQuery(storeViewOptions(organizationSlug, scope, templatesQuery()));
-  const unavailable = disabled || blocked !== null;
+  const unavailable = blocked !== null ? "blocked" : disabled;
 
   if (isLoading) {
     return (
@@ -275,8 +283,15 @@ function TemplatePanel({
 
   return (
     <>
-      {blocked ? (
-        <p className="px-2 py-1 text-xs text-muted-foreground">{blocked}</p>
+      {blocked?.needsServer ? (
+        <Alert>
+          <AlertTitle>You need a server to deploy a template</AlertTitle>
+          <AlertAction>
+            <AddServerDialog organizationSlug={organizationSlug} size="sm" firstServer />
+          </AlertAction>
+        </Alert>
+      ) : blocked ? (
+        <p className="px-2 py-1 text-xs text-muted-foreground">{blocked.message}</p>
       ) : null}
       <CommandEmpty>No matching templates.</CommandEmpty>
       {apps.length > 0 ? (
@@ -576,7 +591,7 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
         <TemplateConfigureForm
           template={panel.template}
           disabled={isPending}
-          blocked={sealingBlocked}
+          blocked={sealingBlocked?.message ?? null}
           onBack={() => setActivePanel("template")}
           onSubmit={(submission) => {
             void createTemplate(panel.template, submission);
