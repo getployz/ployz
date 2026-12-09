@@ -980,13 +980,7 @@ fn deployment_dependencies(
     for (config, _) in deployed() {
         for after in &config.settings.after {
             let Some(after) = names.get(after) else {
-                return Err(ConfigError::at(
-                    "after",
-                    format!(
-                        "{} starts after {after}, which isn't a Service in this Environment.",
-                        config.settings.private_dns
-                    ),
-                ));
+                continue;
             };
             if let Some((_, references)) = graph.get_mut(&config.settings.private_dns) {
                 references.insert(after);

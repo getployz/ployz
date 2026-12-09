@@ -17,14 +17,15 @@ export function StoreStartCommand({ state, railpack }: { state: StoreService; ra
   if (!row) return null;
   const setting = scalarSetting("startCommand");
   const replaces = state.rows.get("replaceEntrypoint")?.value === true;
+  const value = commandOf(row.value);
   return (
     <ServiceCommandField label={setting.title} placeholder="Image default"
-      value={shown(commandOf(row.value))}
+      value={shown(value)}
       {...changedProps(state.changes.get("startCommand"), (value) => shown(commandOf(value)) ?? "")}
       mode={railpack ? undefined : { ...ENTRYPOINT_MODE, on: !replaces, onChange: (on) => state.set("replaceEntrypoint", !on) }}
       modeChanged={state.changes.has("replaceEntrypoint")}
       validate={(raw) => settingError(setting, raw)}
-      onCommit={(value) => state.set("startCommand", value)} />
+      onCommit={(text) => state.set("startCommand", text !== null && value !== null && isArgs(value) ? splitArgs(text) : text)} />
   );
 }
 

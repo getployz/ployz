@@ -523,15 +523,16 @@ fn after_orders_services_that_share_no_reference() {
         dependencies(&input)["consumer"][1],
         json!({"service":"snuba-api","condition":"service_healthy"})
     );
+    let input = ordered(&[("consumer", &[])], &[("consumer", &["not-shipped"])]);
+    assert_eq!(dependencies(&input), json!({}));
 }
 
 #[test]
-fn after_refuses_a_cycle_and_a_name_that_is_not_a_service() {
+fn after_refuses_a_cycle() {
     type Edges<'a> = &'a [(&'a str, &'a [&'a str])];
-    let cases: [(Edges, Edges); 3] = [
+    let cases: [(Edges, Edges); 2] = [
         (&[("a", &[]), ("b", &[])], &[("a", &["b"]), ("b", &["a"])]),
         (&[("a", &[]), ("b", &["a"])], &[("a", &["b"])]),
-        (&[("a", &[])], &[("a", &["missing"])]),
     ];
     for (edges, after) in cases {
         let error = lowered(ordered(edges, after)).unwrap_err();
