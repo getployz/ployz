@@ -91,6 +91,7 @@ macro_rules! rpc_catalog {
                 Forget: (forget, ForgetRequest, Forgotten, FORGET_MACHINE_CAPABILITY, "ployz.machine.forget.v1", Always, Operator),
                 EndSession: (end_session, EndSessionRequest, SessionEnded, END_SESSION_CAPABILITY, "ployz.machine.end-session.v1", Always, Operator),
                 AdmittedVersions: (admitted_versions, AdmittedVersionsRequest, VersionsAdmitted, ADMITTED_VERSIONS_CAPABILITY, "ployz.authority.admitted-versions.v1", Cluster, Operator),
+                WitnessSession: (witness_session, WitnessSessionRequest, SessionWitnessed, WITNESS_SESSION_CAPABILITY, "ployz.authority.witness-session.v1", Cluster, Operator),
                 ListContainers: (list_containers, ListContainersRequest, ContainerList, LIST_CONTAINERS_CAPABILITY, "ployz.container.list.v1", Container, Operator),
                 InspectContainer: (inspect_container, InspectContainerRequest, ContainerDetails, INSPECT_CONTAINER_CAPABILITY, "ployz.container.inspect.v1", Container, Operator),
                 UpdateContainerLimits: (update_container_limits, UpdateContainerLimitsRequest, ContainerLimitsUpdated, UPDATE_CONTAINER_LIMITS_CAPABILITY, "ployz.container.limits.update.v1", Container, Operator),
@@ -232,6 +233,8 @@ macro_rules! rpc_catalog {
                 RETIRED_FENCE_CAPABILITY: ("ployz.container.retired-fence.v1", Always),
                 /// The Ingress Proxy reads a Service's `ingress_login` publications and serves those domains behind Ployz login.
                 INGRESS_LOGIN_CAPABILITY: ("ployz.ingress.login.v1", Always),
+                /// A source Build reads a Service's `after`, `replaceEntrypoint`, and commands given as a list of arguments.
+                SERVICE_COMMAND_MODES_CAPABILITY: ("ployz.service.command-modes.v1", Always),
             }
         }
     };

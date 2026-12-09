@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
+
 use ployz_core::labels;
 use ployz_core::{ServiceId, ServiceName};
 use std::{sync::Arc, time::Duration};

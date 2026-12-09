@@ -32,6 +32,7 @@ pub(super) struct ObservationSink {
     rescan_interval: Duration,
     storage: tokio::sync::watch::Sender<Option<ployz_core::StorageReading>>,
     docker_disk: tokio::sync::watch::Sender<Option<ployz_core::DockerDiskFlags>>,
+    health: tokio::sync::watch::Sender<Option<ployz_core::MachineHealth>>,
     build_policy: Option<std::sync::Arc<ployz_build::HostPolicy>>,
 }
 
@@ -51,6 +52,7 @@ impl ContainerRuntime {
                 rescan_interval: RESCAN_INTERVAL,
                 storage: tokio::sync::watch::Sender::new(None),
                 docker_disk: tokio::sync::watch::Sender::new(None),
+                health: tokio::sync::watch::Sender::new(None),
                 build_policy: None,
             });
         })
@@ -82,6 +84,13 @@ impl ContainerRuntime {
         self.settings.sink.as_ref().map_or_else(
             || tokio::sync::watch::channel(None).1,
             |sink| sink.docker_disk.subscribe(),
+        )
+    }
+
+    pub(crate) fn health(&self) -> tokio::sync::watch::Receiver<Option<ployz_core::MachineHealth>> {
+        self.settings.sink.as_ref().map_or_else(
+            || tokio::sync::watch::channel(None).1,
+            |sink| sink.health.subscribe(),
         )
     }
 
@@ -416,16 +425,24 @@ impl ContainerRuntime {
             std::mem::replace(published, read) != read
         });
         let machine_id = sink.local.record().id();
+        let listed = self.volumes().list_volumes(&machine_id).await;
+        let inspected = sink
+            .plugin
+            .call::<ployz_core::StorageCapacity>(crate::volume_copy::STORAGE_INSPECT_ROUTE, &())
+            .await;
+        let storage = storage_health(inspected.as_ref().map(|_| ()));
+        sink.health.send_if_modified(|published| {
+            let read = Some(ployz_core::MachineHealth {
+                storage: storage.clone(),
+            });
+            std::mem::replace(published, read.clone()) != read
+        });
         let VolumeInventory {
             mut volumes,
             failures,
             ..
-        } = self.volumes().list_volumes(&machine_id).await?;
-        match sink
-            .plugin
-            .call::<ployz_core::StorageCapacity>(crate::volume_copy::STORAGE_INSPECT_ROUTE, &())
-            .await
-        {
+        } = listed?;
+        match inspected {
             Ok(capacity) => observe_copies(&machine_id, &mut volumes, &capacity.copies),
             Err(error) => {
                 eprintln!("Volume copies unobserved, Docker Volumes stay writers: {error}");
@@ -571,6 +588,32 @@ fn local_volume_changes(
             .map(|(name, _)| name)
             .cloned()
             .collect(),
+    }
+}
+
+fn storage_health(
+    inspected: Result<(), &ployz_core::RpcError>,
+) -> Option<ployz_core::SubsystemHealth> {
+    match inspected {
+        Ok(()) => Some(ployz_core::SubsystemHealth::Ok),
+        Err(error) => match error.evidence::<ployz_core::StorageCapacityError>() {
+            Some(ployz_core::StorageCapacityError::StorageNotResponding {
+                command,
+                since_unix_seconds,
+                stuck_in_kernel,
+            }) => Some(if stuck_in_kernel {
+                ployz_core::SubsystemHealth::StuckInKernel {
+                    since_unix_seconds,
+                    command,
+                }
+            } else {
+                ployz_core::SubsystemHealth::Wedged {
+                    since_unix_seconds,
+                    command,
+                }
+            }),
+            _ => None,
+        },
     }
 }
 

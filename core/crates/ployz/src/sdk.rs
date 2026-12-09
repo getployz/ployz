@@ -804,6 +804,22 @@ impl Session {
             .collect())
     }
 
+    /// Hand the entry Machine a statement a browser's session signed, so it stands after
+    /// the session. The entry checks the session is live by its own clock.
+    ///
+    /// # Errors
+    /// Returns the Machine's refusal, cancellation or transport errors.
+    pub async fn witness_session(
+        &self,
+        signed: ployz_core::SessionSigned,
+    ) -> Result<ployz_core::SessionWitnessed, RpcError> {
+        self.unary::<op::WitnessSession>(
+            ployz_core::WitnessSessionRequest { signed },
+            Call::keyed(),
+        )
+        .await
+    }
+
     /// Hand the entry Machine a signed approval of a join waiting there.
     ///
     /// # Errors

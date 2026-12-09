@@ -227,16 +227,27 @@ image:
 2. Click **Start command** and enter the command, like `npm run worker`.
 3. Deploy the change.
 
-The start command replaces the image's `ENTRYPOINT` and `CMD`, the same as on Railway. It runs
-directly, without a shell, so it works on images that have none:
+The start command goes to the image's `ENTRYPOINT` as its arguments, replacing only its `CMD`, so
+an image like `postgres` still runs its own setup first: `postgres -c shared_buffers=256MB` works
+as written. To run something else entirely, click the menu before the command and pick
+**Replace entrypoint**. In the CLI, set `replaceEntrypoint`:
+
+```sh
+ployz set worker.replaceEntrypoint=true
+```
+
+Either way it runs without a shell, so it works on images that have none:
 
 - Quotes group words, and a backslash escapes the next character.
 - Variables like `$PORT` stay as written. Ployz doesn't expand them.
 - The command ends at the first `;`, `&`, `|`, `<` or `>` outside quotes. In
   `npm run migrate && npm start`, only `npm run migrate` runs.
 
-To use variables or chain commands, run a shell yourself, like
+To use variables or chain commands, replace the entrypoint and run a shell yourself, like
 `sh -c 'npm run migrate && exec npm start --port "$PORT"'`. Clear the field to go back to the
 image's own command.
+
+Services that set a start command before **Replace entrypoint** existed keep replacing the
+entrypoint.
 
 Next: [give your app its variables](../services/variables.md).

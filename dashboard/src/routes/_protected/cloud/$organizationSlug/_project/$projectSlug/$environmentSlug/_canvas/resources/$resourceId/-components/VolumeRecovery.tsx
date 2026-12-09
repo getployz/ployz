@@ -11,6 +11,7 @@ import { volumeProblem } from "#/modules/volumes/approval";
 import { lossSeconds } from "#/modules/volumes/confirmation";
 import { failoverChoicesQuery, startAnywayTermsQuery, useConfirmStart } from "#/modules/volumes/volumes.queries";
 import { failoverOffer } from "#/modules/volumes/volumes";
+import type { Approval } from "#/modules/passkeys/browser-session";
 import type { StartProgress } from "#/modules/volumes/start-progress";
 import { lossTime } from "#/utils/relative-time";
 import type { VolumeServer } from "./VolumeMirrors";
@@ -39,7 +40,7 @@ export function VolumeRecovery({ organizationSlug, environment, volumeId, places
   const { data: read } = useQuery({ ...failoverChoicesQuery(organizationSlug, environment, volumeId), enabled: live && handedTo === null });
   const terms = useQuery({ ...startAnywayTermsQuery(organizationSlug, environment, volumeId, leftId), enabled: live });
   const failoverRun = (choice: FailoverChoice, shownService: string): Pick<Way, "run" | "kept"> => {
-    const progress: StartProgress = { approval: null, taken: false };
+    const progress: StartProgress<Approval<string>> = { approval: null, taken: false };
     let staged: RestoreStaged | null = null;
     return {
       kept: () => progress.approval !== null,
@@ -59,7 +60,7 @@ export function VolumeRecovery({ organizationSlug, environment, volumeId, places
     };
   };
   const startAnywayRun = (shownService: string, server: MachineId, shownLoss: number): Pick<Way, "run" | "kept"> => {
-    const progress: StartProgress = { approval: null, taken: false };
+    const progress: StartProgress<Approval<string>> = { approval: null, taken: false };
     return {
       kept: () => progress.approval !== null,
       run: async (sending) => {

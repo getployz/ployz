@@ -545,3 +545,75 @@ async fn a_request_that_overflows_the_commitment_is_refused_by_name_before_any_w
         );
     }
 }
+
+#[tokio::test]
+async fn a_hung_zfs_answers_not_responding_and_frees_the_installation() {
+    use std::{os::unix::fs::PermissionsExt, time::Duration};
+    let test = test_dir();
+    fs::write(test.0.join("root"), "").unwrap();
+    let (zpool, _) = fake_zfs(&test.0, USABLE_POOL);
+    let zfs = test.0.join("hung-zfs");
+    fs::write(&zfs, "#!/bin/sh\nexec sleep 600\n").unwrap();
+    fs::set_permissions(&zfs, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::host_command::test_bounds::set(&zfs, Duration::from_millis(300));
+    let installation = crate::mutation::MutationGate::new(
+        test.0.join("admission-run"),
+        test.0.join("admission-data"),
+    );
+    let socket = test.0.join("plugin.sock");
+    let server = tokio::spawn(serve(
+        UnixListener::bind(&socket).unwrap(),
+        VolumeStorage::with_programs(zpool, &zfs),
+    ));
+
+    let response = tokio::time::timeout(
+        Duration::from_secs(10),
+        post(&socket, "/Storage.Inspect", json!(null)),
+    )
+    .await
+    .expect("a hung zfs call holds the inspection past its deadline");
+
+    assert_eq!(
+        response.pointer("/Err/details/code").unwrap(),
+        "storage_not_responding",
+        "{response}"
+    );
+    assert_eq!(response.pointer("/Err/code").unwrap(), "unavailable");
+    assert!(
+        installation.try_installation().is_ok(),
+        "the plugin still holds the installation lock after its call was killed"
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn only_creating_the_first_pool_waits_for_an_installation() {
+    let test = test_dir();
+    let storage = fake_first_pool(&test.0, 4096);
+    let installation = storage.installation.clone();
+    let socket = test.0.join("plugin.sock");
+    let server = tokio::spawn(serve(UnixListener::bind(&socket).unwrap(), storage));
+    let created = || {
+        fs::read_to_string(test.0.join("commands"))
+            .unwrap_or_default()
+            .contains("zpool create")
+    };
+
+    let installing = installation.try_installation().unwrap();
+    let refused = post(&socket, "/Storage.Prepare", json!({"data":1073741824u64})).await;
+    assert!(refused.get("Err").is_some(), "{refused}");
+    assert!(!created(), "a Pool was created beside an installation");
+    drop(installing);
+
+    let prepared = post(&socket, "/Storage.Prepare", json!({"data":1073741824u64})).await;
+    assert!(prepared.get("Ok").is_some(), "{prepared}");
+    assert!(created());
+
+    let _installing = installation.try_installation().unwrap();
+    let prepared = post(&socket, "/Storage.Prepare", json!({"data":1073741824u64})).await;
+    assert!(
+        prepared.get("Ok").is_some(),
+        "an installation held up storage on an existing Pool: {prepared}"
+    );
+    server.abort();
+}

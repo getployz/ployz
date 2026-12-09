@@ -300,12 +300,11 @@ pub fn verify(
 /// is ignored everywhere.
 #[must_use]
 pub fn claims_forget(version: &Signed<ServiceVersion>, trusted: &TrustedKeys) -> bool {
-    signed_whole_cluster(version, trusted) && version.open().is_ok_and(|body| body.forget_older)
+    claims_whole_cluster_signer(version, trusted)
+        && version.open().is_ok_and(|body| body.forget_older)
 }
 
-/// Whether a person's or full CLI's key trusted here signed `signed` or the bundle it
-/// rides in. Nothing is verified.
-fn signed_whole_cluster<T>(signed: &Signed<T>, trusted: &TrustedKeys) -> bool {
+fn claims_whole_cluster_signer<T>(signed: &Signed<T>, trusted: &TrustedKeys) -> bool {
     whole_cluster_envelope(signed, trusted)
         || signed
             .proposal
@@ -322,7 +321,10 @@ fn whole_cluster_envelope<T>(signed: &Signed<T>, trusted: &TrustedKeys) -> bool 
         trusted
             .passkeys()
             .any(|passkey| passkey.passkey.credential_id == assertion.credential_id)
-    })
+    }) || signed
+        .session
+        .as_deref()
+        .is_some_and(|grant| whole_cluster_envelope(grant, trusted))
 }
 
 /// Whether `version` admits the creation `requested` describes. Its signer alone must

@@ -386,7 +386,7 @@ impl VolumeStorage {
         let name = VolumeName::try_from(&request.name)?;
         let into = VolumeName::try_from(&request.into)?;
         let guid = request.guid;
-        let (held, _installation) = self.admit_mutation().await?;
+        let held = self.admit_mutation().await?;
         if let Err(newest) = self.receives.admit_seed(&into, request.r#gen) {
             return Err(SetVolumeCopyRefused {
                 reason: CopyRefusal::Stale,
@@ -838,6 +838,10 @@ impl VolumeStorage {
         bound: u64,
         stop: &Stop,
     ) -> Result<(), String> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "runs in the Volume's receive task, which the RPC doesn't await; after its first record only stop, through ZfsChild, ends one that stalls"
+        )]
         let mut send = ZfsChild::spawn(
             Command::new(&self.zfs)
                 .args(["send", snapshot])

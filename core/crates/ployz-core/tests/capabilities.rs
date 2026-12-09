@@ -52,6 +52,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "falls back: an older daemon refuses the unknown call, and a session-signed parent reads as unchecked as before",
     ),
     (
+        "ployz.authority.witness-session.v1",
+        "falls back: an older daemon refuses the unknown call, and the dashboard asks for the passkey instead",
+    ),
+    (
         "ployz.backup.bucket.v1",
         "refused legibly: nothing sends a backup bucket yet; Cloud must send it only to a Server advertising it, and an older daemon refuses the unknown call",
     ),
@@ -166,6 +170,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
         "ployz.ingress.login.v1",
         "gated: a Deploy of a Service with a Ployz login domain is refused while any ingress Server lacks it, naming those Servers to upgrade, since an older Ingress Proxy can't read the publication and keeps serving its last config",
+    ),
+    (
+        "ployz.service.command-modes.v1",
+        "gated: Builder selection for a source Build of a Service that sets `after`, `replaceEntrypoint` or a command as a list considers only Machines advertising it, and refuses naming each Machine that lacks it with its version, since an older daemon refuses those settings mid-build",
     ),
     (
         "ployz.volume.remove-exact.v1",

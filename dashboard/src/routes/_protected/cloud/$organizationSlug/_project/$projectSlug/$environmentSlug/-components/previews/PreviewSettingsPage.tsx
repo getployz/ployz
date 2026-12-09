@@ -26,6 +26,8 @@ import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { keptAnswer } from "#/modules/deploy-approval/kept-answer";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { answerLost, previewProblem, signPreviewEnd, signPreviewRule } from "#/modules/previews/preview-signing";
+import type { Approval } from "#/modules/passkeys/browser-session";
+import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import { writeFailure } from "#/modules/previews/preview-writes";
 import { PreviewsRefused, useServerName } from "./preview-parts";
 import { startFromChoices } from "./start-from";
@@ -333,7 +335,8 @@ function SignSheet({ view, params, repositoryId, ruleView, startFrom, servers, l
   const [busy, setBusy] = useState<"passkey" | "saving" | null>(null);
   const [failed, setFailed] = useState<Problem | null>(null);
   const [unanswered, setUnanswered] = useState(false);
-  const [rules] = useState(() => keptAnswer<Signed>());
+  const [rules] = useState(() => keptAnswer<Approval<Signed>>());
+  const owner = useSessionOwner(params.organizationSlug);
   const name = useServerName(params.organizationSlug);
   const names = servers.map(name);
   const built = ruleView.sources.map((source) => source.service);
@@ -351,9 +354,9 @@ function SignSheet({ view, params, repositoryId, ruleView, startFrom, servers, l
     setBusy("passkey");
     setFailed(null);
     try {
-      const rule = await rules.of(drafted.body, () => signPreviewRule(drafted));
+      const rule = await rules.of(drafted.body, () => signPreviewRule(owner, drafted));
       setBusy("saving");
-      await save(rule);
+      await rule.send(save);
       toast.success(turningOn ? "Previews are on" : "Saved", { description: turningOn ? "Each pull request now has a Deploy as a preview link." : "Live previews pick it up at their next deploy." });
       onSigned();
     } catch (error) {
@@ -416,19 +419,22 @@ function TurnOffSheet({ view, params, ruleView, onClose }: {
   const [busy, setBusy] = useState<"passkey" | "turning off" | null>(null);
   const [failed, setFailed] = useState<Problem | null>(null);
   const [unanswered, setUnanswered] = useState(false);
-  const [endings] = useState(() => keptAnswer<Signed>());
+  const [endings] = useState(() => keptAnswer<Approval<Signed>>());
+  const owner = useSessionOwner(params.organizationSlug);
   const off = async () => {
     if (busy !== null || ruleView === null) return;
     setBusy("passkey");
     setFailed(null);
     try {
-      const rule = await endings.of(view.repository, () => signPreviewEnd(params.organizationSlug, ruleView));
+      const rule = await endings.of(view.repository, () => signPreviewEnd(params.organizationSlug, owner, ruleView));
       setBusy("turning off");
-      const write = writer.commit({
-        command: "set_pr_plan", project: params.projectSlug, repository: view.repository, start_from: null, preview_rule: rule,
+      await rule.send(async (preview_rule) => {
+        const write = writer.commit({
+          command: "set_pr_plan", project: params.projectSlug, repository: view.repository, start_from: null, preview_rule,
+        });
+        showRefusalInline(write);
+        await write;
       });
-      showRefusalInline(write);
-      await write;
       void invalidatePreviews(queryClient, params.organizationSlug);
       toast.success("Previews are off", view.live > 0 ? { description: `${plural(view.live, "preview")} closing.` } : undefined);
       onClose();

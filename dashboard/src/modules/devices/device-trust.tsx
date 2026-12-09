@@ -10,7 +10,8 @@ import { deviceApprovalQueryOptions } from "#/modules/devices/device-approval.qu
 import type { DeviceMember } from "#/modules/devices/tables";
 import { keptAnswer, type Kept } from "#/modules/passkeys/kept-answer";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
-import { PasskeyDeclined, passkeyDeclined, problemOf, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { approve } from "#/modules/passkeys/browser-session";
+import { PasskeyDeclined, passkeyDeclined, problemOf } from "#/modules/passkeys/passkey-statement";
 import { passkeysQueryOptions, trustedEverywhere } from "#/modules/passkeys/passkeys.queries";
 
 /** How long a passkey's approval of a Device stays open on the Servers, as Cloud keeps it. */
@@ -30,7 +31,11 @@ const draftOf = (key: string, terms: Terms, now: number) => passkeyDeviceStep({
  */
 async function approveDevice(key: string, terms: Terms): Promise<Signed> {
   const draft = draftOf(key, terms, Date.now());
-  return { body: draft.step, signatures: [], proposal: await signWithPasskey(draft.bundle, "workflow") };
+  const { answer } = await approve({
+    owner: null, cluster: terms.cluster, purpose: "workflow", signers: "passkey",
+    answer: async (_, sign) => ({ body: draft.step, signatures: [], proposal: await sign(draft.bundle) }),
+  });
+  return answer;
 }
 
 /** The computer that signed in, approved on the Organization's Servers with this person's passkey. */

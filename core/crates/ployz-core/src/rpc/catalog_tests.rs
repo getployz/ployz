@@ -239,6 +239,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "WitnessSession",
+        "witness_session",
+        "ployz.authority.witness-session.v1",
+        "Cluster",
+        "Operator",
+        "Unary",
+    ),
+    (
         "ListContainers",
         "list_containers",
         "ployz.container.list.v1",
@@ -750,6 +758,7 @@ const EXTRAS: &[(&str, &str)] = &[
     ("ployz.placement.rows.v1", "Container"),
     ("ployz.container.retired-fence.v1", "Always"),
     ("ployz.ingress.login.v1", "Always"),
+    ("ployz.service.command-modes.v1", "Always"),
 ];
 
 #[test]

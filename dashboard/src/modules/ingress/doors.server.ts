@@ -48,7 +48,7 @@ import { type RedeployPorts, redeployMoved, runSwitch } from "#/modules/ingress/
 import { ingressDoorsAttempt, organizationCloudflareIngress, type SwitchSigned } from "#/modules/ingress/tables";
 import { type IngressDoorsRequestedEventData, ingressDoorsRequested } from "#/modules/ingress/ingress.events";
 import { observeClusterEnrollment } from "#/modules/machines/enrollment.server";
-import { isBuilding, unconfirmedServers } from "#/modules/machines/server-status";
+import { unconfirmedServers } from "#/modules/machines/server-status";
 import { refusalWords } from "#/modules/machines/server-web-traffic.server";
 import { enqueueEvent } from "#/modules/inngest/outbox.server";
 import { firstRuntimeRows, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
@@ -137,7 +137,7 @@ export const observeClusterIngress = Effect.fn("IngressDoors.observe")(function*
 function observationOf(frame: RuntimeView): ClusterIngressObservation {
   const open = doorsOpenOn(frame);
   const unconfirmed = unconfirmedServers(frame.machines.map(({ machine, membership, heard }) =>
-    ({ id: machine.id, membership, building: isBuilding(machine.runtime), unanswered: heard === "unanswered" })));
+    ({ id: machine.id, membership, unanswered: heard === "unanswered" })));
   return {
     servers: frame.machines.filter(({ machine }) => machine.accepts_ingress)
       .map(({ machine }) => ({ id: machine.id, name: machine.name, doors: [...(open.get(machine.id) ?? [])].sort() })),

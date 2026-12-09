@@ -292,6 +292,11 @@ fn lowering_retains_commands_limits_restart_and_network_ownership() {
             "start_interval_millis":1_000,"retries":3,"deadline_millis":90_000
         })
     );
+    assert_eq!(
+        healthcheck(json!({"type":"command","command":["snuba","health"],"timeoutSeconds":90}))["test"],
+        json!(["CMD", "snuba", "health"]),
+        "arguments run without a shell"
+    );
 }
 
 #[test]
@@ -335,6 +340,10 @@ fn lowering_explains_root_and_colliding_mount_destinations() {
 }
 
 fn lower_hook(pre_deploy: Option<&str>, setup: Value) -> Result<Value, ConfigError> {
+    lower_hook_of(json!(pre_deploy), setup)
+}
+
+fn lower_hook_of(pre_deploy: Value, setup: Value) -> Result<Value, ConfigError> {
     let config = json!({"version":2,"privateDns":"api",
         "source":{"version":1,"type":"image","image":"nginx:stable","credentials":{"type":"none"}},
         "preDeployCommand":pre_deploy,"healthcheck":{"type":"none"},"restartPolicy":"on-failure"
@@ -394,6 +403,19 @@ fn setup_commands_run_after_the_own_command_each_as_it_would_alone() {
     assert_eq!(run(&hook), (false, "own\n".into()));
     let hook = lower_hook(Some("true"), json!(["echo 1; false", "echo 2"])).unwrap();
     assert_eq!(run(&hook), (false, "1\n".into()));
+}
+
+#[test]
+fn a_pre_deploy_command_given_as_arguments_runs_without_a_shell() {
+    let hook = lower_hook_of(json!(["echo", "a b", "$HOME"]), Value::Null).unwrap();
+    assert_eq!(hook, json!(["echo", "a b", "$HOME"]));
+    assert_eq!(run(&hook), (true, "a b $HOME\n".into()));
+}
+
+#[test]
+fn pre_deploy_arguments_beside_setup_commands_run_exactly_as_given() {
+    let hook = lower_hook_of(json!(["echo", "it's", "$HOME"]), json!(["echo setup"])).unwrap();
+    assert_eq!(run(&hook), (true, "it's $HOME\nsetup\n".into()));
 }
 
 #[test]
@@ -466,6 +488,56 @@ fn frozen_references_order_the_deploy_by_identity_not_display_text() {
     );
     input["snapshots"][1]["config"]["source"] = json!({"version":1,"type":"empty","rootDir":"/"});
     assert_eq!(dependencies(&input), json!({}));
+}
+
+fn ordered(edges: &[(&str, &[&str])], after: &[(&str, &[&str])]) -> Value {
+    let mut input = referencing(edges);
+    for (name, names) in after {
+        let snapshot = input["snapshots"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|snapshot| snapshot["config"]["privateDns"] == json!(name))
+            .unwrap();
+        snapshot["config"]["after"] = json!(names);
+    }
+    input
+}
+
+#[test]
+fn after_orders_services_that_share_no_reference() {
+    let mut input = ordered(
+        &[("consumer", &[]), ("snuba-api", &[]), ("db", &[])],
+        &[("consumer", &["snuba-api", "db"])],
+    );
+    assert_eq!(
+        dependencies(&input),
+        json!({"consumer":[
+            {"service":"db","condition":"service_started"},
+            {"service":"snuba-api","condition":"service_started"}
+        ]})
+    );
+    input["snapshots"][1]["config"]["healthcheck"] =
+        json!({"type":"command","command":["snuba","health"],"timeoutSeconds":10});
+    assert_eq!(
+        dependencies(&input)["consumer"][1],
+        json!({"service":"snuba-api","condition":"service_healthy"})
+    );
+    let input = ordered(&[("consumer", &[])], &[("consumer", &["not-shipped"])]);
+    assert_eq!(dependencies(&input), json!({}));
+}
+
+#[test]
+fn after_refuses_a_cycle() {
+    type Edges<'a> = &'a [(&'a str, &'a [&'a str])];
+    let cases: [(Edges, Edges); 2] = [
+        (&[("a", &[]), ("b", &[])], &[("a", &["b"]), ("b", &["a"])]),
+        (&[("a", &[]), ("b", &["a"])], &[("a", &["b"])]),
+    ];
+    for (edges, after) in cases {
+        let error = lowered(ordered(edges, after)).unwrap_err();
+        assert_eq!(error.path, "after", "{edges:?} {after:?}");
+    }
 }
 
 #[test]
@@ -690,6 +762,85 @@ fn start_command_follows_how_the_image_was_built() {
         "healthcheck":{"type":"none"},"restartPolicy":"on-failure"}}]}))
     .unwrap_err();
     assert_eq!(error.path, "startCommand");
+}
+
+fn start_lowered(start: Value, replace: Value, built_with: Value) -> (Value, Value, Value) {
+    let config = json!({"version":2,"privateDns":"api",
+        "source":{"version":1,"type":"image","image":"postgres:17","credentials":{"type":"none"}},
+        "startCommand":start,"replaceEntrypoint":replace,"healthcheck":{"type":"none"},
+        "restartPolicy":"on-failure"
+    });
+    let intent = lowered(json!({"namespace":"production",
+        "snapshots":[{"config":config,"resolvedEnv":{},"builtWith":built_with}]}))
+    .unwrap();
+    let container = &intent["target"][0]["container"];
+    (
+        container["entrypoint"].clone(),
+        container["command"].clone(),
+        container["stop_signal"].clone(),
+    )
+}
+
+#[test]
+fn a_kept_entrypoint_takes_the_start_command_as_its_arguments() {
+    assert_eq!(
+        start_lowered(
+            json!("postgres -c shared_buffers=256MB"),
+            json!(false),
+            Value::Null
+        ),
+        (
+            json!([]),
+            json!(["postgres", "-c", "shared_buffers=256MB"]),
+            Value::Null
+        )
+    );
+    assert_eq!(
+        start_lowered(
+            json!(["postgres", "-c", "a b"]),
+            json!(false),
+            json!("dockerfile")
+        ),
+        (json!([]), json!(["postgres", "-c", "a b"]), Value::Null)
+    );
+}
+
+#[test]
+fn a_replaced_or_older_entrypoint_runs_the_start_command_instead() {
+    for replace in [json!(true), Value::Null] {
+        assert_eq!(
+            start_lowered(
+                json!(["pgbouncer", "/etc/pgbouncer.ini"]),
+                replace,
+                Value::Null
+            ),
+            (
+                json!(["pgbouncer", "/etc/pgbouncer.ini"]),
+                json!([]),
+                json!("SIGTERM")
+            )
+        );
+    }
+}
+
+#[test]
+fn railpack_runs_a_line_in_its_shell_and_arguments_instead() {
+    assert_eq!(
+        start_lowered(json!("serve && x"), json!(false), json!("railpack")),
+        (json!([]), json!(["serve && x"]), json!("SIGTERM"))
+    );
+    assert_eq!(
+        start_lowered(
+            json!(["serve", "--port", "80"]),
+            json!(false),
+            json!("railpack")
+        ),
+        (
+            json!(["serve", "--port", "80"]),
+            json!([]),
+            json!("SIGTERM")
+        )
+    );
 }
 
 /// A Deploy reads a Volume an earlier Deploy applied as one a Down Server may hold,

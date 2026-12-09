@@ -19,8 +19,15 @@ fn unknown(error: impl std::fmt::Display) -> ployz_core::RpcError {
     .into_rpc_error()
 }
 
+fn unread(error: super::PluginError) -> ployz_core::RpcError {
+    if error.is_storage_evidence() {
+        return error.into();
+    }
+    unknown(error)
+}
+
 fn storage_error(error: super::PluginError) -> ployz_core::RpcError {
-    if error.is_capacity() {
+    if error.is_storage_evidence() {
         return error.into();
     }
     ployz_core::RpcError::internal("Storage preparation failed")
@@ -109,18 +116,18 @@ impl VolumeStorage {
     }
 
     async fn inspect_capacity(&self) -> Result<StorageCapacity, ployz_core::RpcError> {
-        let admission = self.admit_mutation().await.map_err(unknown)?;
+        let admission = self.admit_mutation().await.map_err(unread)?;
         let storage = self.clone();
         tokio::spawn(async move {
             let _admission = admission;
-            let _pool_guard = storage.pool.lock_mutation().await.map_err(unknown)?;
+            let _pool_guard = storage.pool.lock_mutation().await.map_err(unread)?;
             let capacity = storage.capacity().await;
-            if storage.pool.one_usable().await.map_err(unknown)?.is_none()
-                && storage.pool.disk_missing().map_err(unknown)?
+            if storage.pool.one_usable().await.map_err(unread)?.is_none()
+                && storage.pool.disk_missing().map_err(unread)?
             {
                 return Err(StorageCapacityError::PoolMissing.into_rpc_error());
             }
-            capacity.map_err(unknown)
+            capacity.map_err(unread)
         })
         .await
         .unwrap_or_else(|error| Err(unknown(error)))
@@ -146,7 +153,7 @@ impl VolumeStorage {
         requested: &Volumes,
     ) -> Result<Vec<ployz_core::DockerVolumeName>, ployz_core::RpcError> {
         let _pool_guard = self.pool.lock_mutation().await.map_err(storage_error)?;
-        let mut capacity = self.capacity().await.map_err(unknown)?;
+        let mut capacity = self.capacity().await.map_err(unread)?;
         let existing_pool = self.pool.one_usable().await.map_err(storage_error)?;
         let datasets = match &existing_pool {
             Some(pool) => self.datasets(pool).await.map_err(storage_error)?,
@@ -217,8 +224,24 @@ impl VolumeStorage {
                     .map_err(storage_error)?;
             }
             None => {
-                let created = self.pool.create(commitment).await.map_err(storage_error)?;
-                self.trash_new_pool(created.machine_pool()).await;
+                let gate = self.creation_gate().map_err(storage_error)?;
+                if self
+                    .pool
+                    .one_usable()
+                    .await
+                    .map_err(storage_error)?
+                    .is_some()
+                {
+                    return Err(unknown(
+                        "a Machine Pool appeared while storage was prepared; retry",
+                    ));
+                }
+                let created = self
+                    .pool
+                    .create(gate, commitment)
+                    .await
+                    .map_err(storage_error)?;
+                self.trash_new_pool(&created).await;
             }
         }
         Ok(requested.keys().cloned().collect())

@@ -356,6 +356,7 @@ impl MachineRpc for MachineService {
         forget,
         end_session,
         admitted_versions,
+        witness_session,
         prune_images,
         list_kept_volumes,
         remove_kept_volumes,
@@ -1459,6 +1460,11 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             tonic::Code::PermissionDenied,
             &error,
             &Gate::new(ployz_core::END_SESSION_CAPABILITY),
+        )),
+        LocalMachineError::WitnessRefused(_) => Err(gated(
+            tonic::Code::PermissionDenied,
+            &error,
+            &Gate::new(ployz_core::WITNESS_SESSION_CAPABILITY),
         )),
         LocalMachineError::RemovalRefused(_) => Err(gated(
             tonic::Code::PermissionDenied,

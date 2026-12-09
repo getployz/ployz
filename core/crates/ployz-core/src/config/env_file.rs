@@ -34,7 +34,7 @@ pub fn parse_env_file(text: &str) -> Result<Vec<EnvEntry>, ConfigError> {
             .strip_prefix("export ")
             .or_else(|| line.strip_prefix("export\t"))
             .map_or(line, str::trim_start);
-        let bad = |message: &str| ConfigError::at("env", &format!("Line {number}: {message}"));
+        let bad = |message: &str| ConfigError::at("env", format!("Line {number}: {message}"));
         let Some((key, value)) = line.split_once('=') else {
             return Err(bad("expected KEY=VALUE"));
         };

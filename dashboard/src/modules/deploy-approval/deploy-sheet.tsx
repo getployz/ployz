@@ -8,16 +8,17 @@ import { StoreRefused } from "#/lib/refusal";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { invalidateViews } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
-import { answeredInSession, dropSession, type SessionOwner, sessionOver } from "#/modules/passkeys/browser-session";
+import { type Approval, type SessionOwner, warmCloudClock } from "#/modules/passkeys/browser-session";
 import { ProblemAlert, useProblemToast } from "#/modules/passkeys/passkey-problem";
 import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import { passkeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { type Problem, refusalProblem } from "#/modules/passkeys/passkey-trouble";
 import { useSealing } from "#/modules/sealing/use-sealing";
-import { prepareDeployTapServerFn } from "./deploy-tap.functions";
+import { freshPlanAheadOrNull, readDeployPlan } from "./deploy-plan.queries";
 import { fillPending } from "./fill-pending";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
-import { type Answer, type Answered, type Ask, deployWith, type DeploySteps, type Held, pickedAt, prepareDeploy, reviewed, signVersions, withAnswer } from "./deploy-tap";
+import type { DeployPlan } from "./deploy-tap.server";
+import { type Answer, type Answered, type Ask, deployWith, type DeploySteps, type Held, prepareDeploy, reviewed, signVersions, withAnswer } from "./deploy-tap";
 import { ChangeList } from "./change-summary";
 import { RuleSummaryList, ruleApproves, ruleSource } from "./rule-summary";
 import { ownerLookup, withdrawnFrom } from "./source-step";
@@ -31,7 +32,7 @@ class DeployNotSent extends Error {}
  */
 type Open = {
   ask: Ask; handles: readonly string[]; settle: (failed: Error | null) => void;
-  problem: Problem | null; stuck?: "replan" | "cancel"; answer?: Answer;
+  problem: Problem | null; stuck?: "replan" | "cancel"; answer?: Approval<Answer>;
 };
 
 /** Tells the person their Deploy went without the automatic deploy rule, and why. */
@@ -58,12 +59,9 @@ export function useDeployTap(organizationSlug: string) {
   const toastProblem = useProblemToast(organizationSlug, "deploy");
 
   const sealing = useSealing(organizationSlug);
-  const read = (command: AdmitDeploy) => prepareDeployTapServerFn({
-    data: { organizationSlug, environment: command.environment, services: [...command.services ?? []], rule: true, ...pickedAt(command) },
-  });
-  /** The plan, once this browser fills each Pending value the Store names. */
-  const prepare = async (command: AdmitDeploy) => {
-    const planned = await read(command);
+  const read = (command: AdmitDeploy) => readDeployPlan(organizationSlug, command);
+  const prepare = async (command: AdmitDeploy, readAhead: DeployPlan | null = null) => {
+    const planned = readAhead ?? await read(command);
     const filled = await fillPending(command, planned, sealing.sealer, async (changes) => {
       const written = await writer.edit({ environment: command.environment, changes });
       return written.written === "edited" ? written.environment.revision : null;
@@ -83,7 +81,7 @@ export function useDeployTap(organizationSlug: string) {
     prepare: async (command) => {
       setPreparing(true);
       try {
-        return await prepare(command);
+        return await prepare(command, await freshPlanAheadOrNull(scope, organizationSlug, command));
       } catch (error) {
         toast.error(error instanceof Error && error.message ? error.message : "Couldn't plan this deploy. Try again.");
         throw new DeployNotSent();
@@ -92,6 +90,7 @@ export function useDeployTap(organizationSlug: string) {
       }
     },
     ask: async (ask, handles) => {
+      if (ask.asked !== null) warmCloudClock();
       const failed = await new Promise<Error | null>((settle) => setOpen({ ask, handles, settle, problem: null }));
       if (failed !== null) throw failed;
     },
@@ -119,28 +118,22 @@ export function useDeployTap(organizationSlug: string) {
       if (answer === undefined) {
         setBusy("passkey");
         try {
-          answer = await signVersions(current.ask, signer);
+          answer = await signVersions(current.ask, signer, "skipped");
         } catch (error) {
           return setOpen({ ...current, problem: passkeyDeclined(error).problem });
         }
       }
       setBusy("deploying");
-      await writer.commit(withAnswer(current.ask.command, answer), [...current.handles, "conflict"]);
+      await answer.send((signed) => writer.commit(withAnswer(current.ask.command, signed), [...current.handles, "conflict"]));
       close(current, null);
       warnHeld(current.ask.held);
     } catch (error) {
       // The caller asks its own question (a Volume-loss confirm), and its accepted retry reuses this answer.
       if (error instanceof StoreRefused && current.handles.includes(error.code)) {
         if (answer !== undefined) {
-          pending.current = { plan: current.ask.plan, place: environmentKey(current.ask.command.environment), answer, held: current.ask.held };
+          pending.current = { plan: current.ask.plan, place: environmentKey(current.ask.command.environment), answer: answer.answer, held: current.ask.held };
         }
         return close(current, error);
-      }
-      const cluster = current.ask.inSession?.cluster;
-      if (error instanceof StoreRefused && signer !== null && cluster !== undefined && sessionOver(error.message)
-        && answeredInSession(answer?.versions[0]?.statement)) {
-        await dropSession({ ...signer, cluster });
-        return await approve({ ...current, answer: undefined }, null);
       }
       if (error instanceof StoreRefused) return await replan(current, refusalProblem(error));
       // The Store may have admitted it: a resend carries the same Deploy and versions, so it can't admit twice.

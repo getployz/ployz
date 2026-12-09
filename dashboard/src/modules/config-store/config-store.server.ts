@@ -150,40 +150,47 @@ export const storeSystem = Effect.fn("ConfigStore.system")(function* (organizati
 export const gatherTrusted = Effect.fn("ConfigStore.gatherTrusted")(function* (
   organizationId: string, call: StoreCall, read: StoreRead,
 ) {
-  const git = yield* gatherGitEvidence(organizationId, call, read).pipe(
-    Effect.catchTag("GithubObservationError", () =>
-      Effect.fail(new StoreRefused({ code: "unavailable", message: "GitHub didn't answer; retry.", details: null }))),
-  );
-  const domains = yield* gatherDomainEvidence(organizationId, call, read).pipe(
-    Effect.catchTag("HostedDnsError", () => Effect.fail(new StoreRefused({
-      code: "unavailable", message: "Cloud couldn't reserve the Cluster Domain; try again.", details: null,
-    }))),
-  );
   const connections = yield* connectionsLoader(organizationId);
-  const volumes = yield* gatherVolumeEvidence(connections, call, read);
-  const unanswered = yield* gatherUnanswered(connections, call, volumes);
-  const running = yield* gatherRunning(connections, call);
+  const frame = yield* Effect.cached(firstRuntimeRows(organizationId));
   // An admission or start carries how many Servers the Organization has enrolled, so the Store refuses one nothing could run.
   const admits = call.operation === "write" && ADMITS.has(call.command.command);
-  const servers = admits ? yield* countOrganizationMachines(organizationId) : undefined;
   // A preview deploys only a member's pull request, on a Server that can hold one. The previews view names the
   // members too, but asks no Server: it refreshes as the Store changes. A preview rule's draft lists every Server that
   // can hold one, even before the Organization uses previews.
   const deploysPreview = call.operation === "write" && call.command.command === "deploy_preview";
   const listsPreviews = call.operation === "read" && call.query.query === "previews";
-  const members = deploysPreview || listsPreviews ? yield* githubMembers(organizationId) : undefined;
   const drafts = call.operation === "read" && call.query.query === "preview_rule";
-  const homes = deploysPreview ? yield* gatherPreviewHomes(organizationId, read) : drafts ? yield* observeHomes(organizationId) : undefined;
   // A preview rule is kept, and a commit approval deploys a preview, only once a key the Servers trust signed it.
   const signs = call.operation === "write" && (
     (call.command.command === "set_pr_plan" && call.command.preview_rule != null)
     || (call.command.command === "deploy_preview" && call.command.approval != null));
-  const signers = signs ? yield* gatherSigners(organizationId) : undefined;
-  const sealing = call.operation === "write" ? yield* readClusterSealing(organizationId) : undefined;
-  const legacy = admits ? yield* firstRuntimeRows(organizationId).pipe(
-    Effect.map((frame) => frame?.machines.some(({ machine }) => runsPloyz03(machine.runtime)) ?? false),
-    Effect.orElseSucceed(() => false),
-  ) : false;
+  const gathered = yield* Effect.all({
+    git: Effect.result(gatherGitEvidence(organizationId, call, read).pipe(
+      Effect.catchTag("GithubObservationError", () =>
+        Effect.fail(new StoreRefused({ code: "unavailable", message: "GitHub didn't answer; retry.", details: null }))),
+    )),
+    domains: Effect.result(gatherDomainEvidence(organizationId, call, read, { frame }).pipe(
+      Effect.catchTag("HostedDnsError", () => Effect.fail(new StoreRefused({
+        code: "unavailable", message: "Cloud couldn't reserve the Cluster Domain; try again.", details: null,
+      }))),
+    )).pipe(Effect.uninterruptible),
+    volumes: gatherVolumeEvidence(connections, call, read).pipe(
+      Effect.flatMap((volumes) => Effect.map(gatherUnanswered(connections, call, volumes), (unanswered) => ({ volumes, unanswered }))),
+    ),
+    running: gatherRunning(connections, call),
+    servers: admits ? countOrganizationMachines(organizationId) : Effect.undefined,
+    members: deploysPreview || listsPreviews ? githubMembers(organizationId) : Effect.undefined,
+    homes: deploysPreview ? gatherPreviewHomes(organizationId, read) : drafts ? observeHomes(organizationId) : Effect.undefined,
+    signers: signs ? gatherSigners(organizationId) : Effect.undefined,
+    sealing: call.operation === "write" ? readClusterSealing(organizationId) : Effect.undefined,
+    legacy: admits ? frame.pipe(
+      Effect.map((rows) => rows?.machines.some(({ machine }) => runsPloyz03(machine.runtime)) ?? false),
+      Effect.orElseSucceed(() => false),
+    ) : Effect.succeed(false),
+  }, { concurrency: "unbounded" });
+  const git = yield* Effect.fromResult(gathered.git);
+  const domains = yield* Effect.fromResult(gathered.domains);
+  const { volumes: { volumes, unanswered }, running, servers, members, homes, signers, sealing, legacy } = gathered;
   const trusted: ConfigTrusted = { ...git, domains, runs_signed: !legacy };
   // Values the Store seals itself go where the browser's do: to the recipient key once the Cluster activated.
   if (sealing?.state === "ready") trusted.sealing = { publicKey: sealing.publicKey };

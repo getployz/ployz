@@ -167,9 +167,9 @@ pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
     let store = store::store(root)?;
     let environment = store::environment(matches)?;
     let runtime = crate::handlers::runtime()?;
-    let mut client = runtime.block_on(crate::handlers::recovery::dial(
+    let mut client = runtime.block_on(crate::handlers::route::connect(
         matches,
-        "ployz volume restore",
+        super::snapshot::context(matches),
     ))?;
     let (listed, details) = runtime.block_on(async {
         let listed = crate::handlers::backup::listed(&mut client, "ployz volume restore").await?;

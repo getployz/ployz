@@ -72,6 +72,7 @@ pub fn local_runtime_blocking(data_dir: &Path) -> MachineRuntime {
         storage: None,
         docker_disk_flags: None,
         legacy_docker_disk: None,
+        health: None,
     }
 }
 
@@ -196,6 +197,10 @@ async fn held_pool_gone_at(
 }
 
 async fn zpool(program: &Path, args: &[&str]) -> Option<String> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "held_pool_gone's timeout, STORAGE_OBSERVATION_TIMEOUT in production, and kill_on_drop past it"
+    )]
     let mut command = tokio::process::Command::new(program);
     command.args(args).kill_on_drop(true);
     let output = command.output().await.ok()?;
@@ -210,6 +215,10 @@ async fn listed_pools(
     program: &Path,
     timeout: Duration,
 ) -> Option<io::Result<std::process::Output>> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the caller's timeout, STORAGE_OBSERVATION_TIMEOUT in production, and kill_on_drop past it"
+    )]
     let mut command = tokio::process::Command::new(program);
     command.args(machine_pool::ZPOOL_LIST).kill_on_drop(true);
     tokio::time::timeout(timeout, command.output()).await.ok()
@@ -230,6 +239,10 @@ fn docker_version(program: &Path, timeout: Duration) -> String {
 
     let version = (|| {
         let stdout = output.try_clone().ok()?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the try_wait loop kills docker version once its timeout passes"
+        )]
         let mut child = Command::new(program)
             .args(["version", "--format", "{{.Server.Version}}"])
             .stdout(Stdio::from(stdout))

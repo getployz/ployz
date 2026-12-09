@@ -76,7 +76,7 @@ function RouteComponent() {
   return (
     <DashboardPage width="content" title={server.name}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-        <ServerStatusLabel status={server.status} stale={stale} />
+        <ServerStatusLabel status={server.status} degraded={machine.degraded} stale={stale} />
         {machine.publicIp ? (
           <span className="inline-flex items-center gap-1 font-mono text-muted-foreground">
             {machine.publicIp}

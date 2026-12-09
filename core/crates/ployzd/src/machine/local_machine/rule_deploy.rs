@@ -32,12 +32,15 @@ use ployz_core::{
     authority::{
         AuthorityRefusal, AutoDeployRule, Budget, BuildClaim, ChargedAuthority, CommitAuthority,
         MismatchField, PreviewTerms, RegistryPin, RuleBodyDigest, RuleEvidence, RuleFacts,
-        RuleProof, RuleSource, SelectedFacts, SelectedRole, Signed, Timestamp, VerifiedBuild,
-        deploy::Creation, rule::verify_signature,
+        RuleProof, RuleSource, SelectedFacts, SelectedRole, SessionWitness, Signed, Timestamp,
+        VerifiedBuild, deploy::Creation, rule::verify_signature,
     },
 };
 
-use super::{Admit, AdmittedBy, Error, KeptSelected, LocalMachine, rule_grant::Github};
+use super::{
+    Admit, AdmittedBy, Error, KeptSelected, LocalMachine, rule_grant::Github,
+    session_end::ApprovalClock,
+};
 use crate::sealing_key::SealingKey;
 
 /// Why a Machine refused a deploy under a rule.
@@ -267,6 +270,49 @@ impl LocalMachine {
         budget: &mut Budget,
         admit: Admit,
     ) -> Result<RuleAdmitted, Error> {
+        let clock = self
+            .rule_clock(
+                &proof.rule,
+                proof.claim.as_ref().map(|claim| &claim.authority),
+                now,
+            )
+            .await?;
+        let admitted = self
+            .rule_deploy_admitted(
+                want,
+                proof,
+                (github, registry),
+                (now, &clock),
+                budget,
+                admit,
+            )
+            .await?;
+        self.keep_unseen(&clock).await;
+        Ok(admitted)
+    }
+
+    pub(super) async fn rule_clock(
+        &self,
+        rule: &Signed<AutoDeployRule>,
+        authority: Option<&CommitAuthority>,
+        now: Timestamp,
+    ) -> Result<ApprovalClock, Error> {
+        let signed = SessionWitness::of(rule)
+            .into_iter()
+            .chain(authority.and_then(CommitAuthority::session_witness))
+            .collect();
+        self.clock_for(signed, move || now).await
+    }
+
+    async fn rule_deploy_admitted(
+        &self,
+        want: &ContainerWant,
+        proof: &RuleProof,
+        (github, registry): (&impl Github, &impl Registry),
+        (now, clock): (Timestamp, &ApprovalClock),
+        budget: &mut Budget,
+        admit: Admit,
+    ) -> Result<RuleAdmitted, Error> {
         let ContainerWant::Running {
             container: RunTarget::New(new),
             ..
@@ -277,7 +323,7 @@ impl LocalMachine {
         let started = Instant::now();
         let refused = |refusal| Error::RuleDeployRefused(RuleDeployRefusal::Rule(refusal));
         let record = self.record();
-        let trusted = record.trusted_keys();
+        let trusted = clock.trusted.clone();
         // Every check the proof can cost is charged before any runs: the rule, the approval
         // its claim carries, and GitHub's token signature.
         let charged = budget.charge(&proof.rule, &trusted).map_err(refused)?;
@@ -551,7 +597,8 @@ impl LocalMachine {
             .held_sealing(record.phase())
             .and_then(Sealing::held_key)
             .ok_or(Error::RuleGrantRefused(AuthorityRefusal::NoClusterIdentity))?;
-        let trusted = record.trusted_keys();
+        let clock = self.rule_clock(signed, Some(authority), now).await?;
+        let trusted = clock.trusted.clone();
         let mut budget = Budget::default();
         let charged = budget
             .charge(signed, &trusted)
@@ -599,6 +646,7 @@ impl LocalMachine {
         )
         .await?
         .map_err(Error::RuleGrantRefused)?;
+        self.keep_unseen(&clock).await;
         Ok(rule)
     }
 

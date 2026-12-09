@@ -24,7 +24,7 @@ fn unknown(message: String) -> RpcError {
 impl VolumeStorage {
     async fn send_point(&self, request: &SendPointRequest) -> Result<SendPoint, RpcError> {
         let name = VolumeName::try_from(&request.name)?;
-        let (_held, _installation) = self.admit_mutation().await?;
+        let _held = self.admit_mutation().await?;
         let pool = self
             .pool
             .one_usable()

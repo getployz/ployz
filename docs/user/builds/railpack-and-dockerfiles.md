@@ -50,8 +50,9 @@ first; see [Deploy a monorepo](../deploy/github.md#deploy-a-monorepo).
 **Dockerfile path** suggests paths from the top of the repository, so with a root directory set,
 shorten them to start from it.
 
-A **Start command** on a Dockerfile build replaces the Dockerfile's `ENTRYPOINT` and `CMD` and runs
-without a shell, as on an image service. See
+A **Start command** on a Dockerfile build replaces the Dockerfile's `CMD`, and goes to its
+`ENTRYPOINT` unless you pick **Replace entrypoint**. It runs without a shell, as on an image
+service. See
 [Override the start command](../deploy/docker-image.md#override-the-start-command).
 
 ## Use variables at build time

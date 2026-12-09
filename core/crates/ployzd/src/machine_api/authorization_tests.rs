@@ -521,6 +521,9 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         (ployz_core::ADMITTED_VERSIONS_CAPABILITY, _) => {
             unary::<op::AdmittedVersions>(json!({"versions": []}))
         }
+        (ployz_core::WITNESS_SESSION_CAPABILITY, _) => unary::<op::WitnessSession>(json!({
+            "signed": {"kind": "rule", "statement": {"body": "{}", "signatures": []}}
+        })),
         (ployz_core::ENSURE_CONTAINER_CAPABILITY, "create, reaches data") => {
             unary::<op::EnsureContainer>(json!({"want": mounting_want()}))
         }

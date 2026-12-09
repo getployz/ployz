@@ -106,7 +106,7 @@ struct Root<'a> {
 impl VolumeStorage {
     async fn take_snapshot(&self, request: &SnapshotTakeRequest) -> Result<TakenSnapshot> {
         let name = VolumeName::try_from(&request.name).map_err(PluginError::from)?;
-        let (_held, _installation) = self.admit_mutation().await?;
+        let _held = self.admit_mutation().await?;
         let pool = self
             .pool
             .one_usable()
@@ -154,7 +154,7 @@ impl VolumeStorage {
     async fn backup_snap(&self, request: &BackupSnapRequest) -> Result<BackupSnapped> {
         let snapshot = backup_name(request.upload);
         let name = VolumeName::try_from(&request.name).map_err(PluginError::from)?;
-        let (_held, _installation) = self.admit_mutation().await?;
+        let _held = self.admit_mutation().await?;
         let pool = self
             .pool
             .one_usable()
@@ -216,7 +216,7 @@ impl VolumeStorage {
     }
 
     async fn backup_keep(&self, request: &BackupKeepRequest) -> Result<BackupReleased> {
-        let (_held, _installation) = self.admit_mutation().await?;
+        let _held = self.admit_mutation().await?;
         let Some(pool) = self.pool.one_usable().await? else {
             return Ok(BackupReleased::default());
         };
@@ -384,7 +384,7 @@ impl VolumeStorage {
     async fn snapshot_tick(&self, request: &SnapshotTickRequest) -> Result<SnapshotTicked> {
         let hourly = snapshots::name(Kind::Hourly, &request.hour)
             .ok_or_else(|| PluginError::from(format!("{:?} isn't an hour", request.hour)))?;
-        let (_held, _installation) = self.admit_mutation().await?;
+        let _held = self.admit_mutation().await?;
         let Some(pool) = self.pool.one_usable().await? else {
             return Ok(SnapshotTicked::default());
         };

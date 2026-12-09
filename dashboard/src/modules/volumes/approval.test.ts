@@ -1,11 +1,12 @@
 import { expect, it, vi } from "vitest";
+import { approved } from "#/modules/passkeys/browser-session.test-fixture";
 import { type Kept, sendApproved } from "#/modules/volumes/approval";
 
 const HOUR = 3_600_000;
 
 function asked(expiresIn = HOUR) {
   let prompts = 0;
-  return vi.fn(async () => ({ approval: `approval-${++prompts}`, expiresAt: Date.now() + expiresIn }));
+  return vi.fn(async () => ({ approval: approved(`approval-${++prompts}`), expiresAt: Date.now() + expiresIn }));
 }
 
 it("resends the same approval after a failed send, asking the person once", async () => {

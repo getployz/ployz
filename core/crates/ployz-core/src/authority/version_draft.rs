@@ -140,7 +140,7 @@ impl SourceAsked {
     fn rule(
         self,
         (cluster, namespace, volumes): (SealingPublicKey, &Namespace, &PlannedVolumes),
-        (issued_at, seed): (Timestamp, &[u8; 16]),
+        (issued_at, seed, signer): (Timestamp, &[u8; 16], SignerKey),
     ) -> Result<Option<(AutoDeployRule, RuleBasis)>, RuleDraftError> {
         let mut basis = RuleBasis {
             namespace: namespace.clone(),
@@ -169,7 +169,7 @@ impl SourceAsked {
             // mount is born once.
             new_rule: RuleId::from_bytes(*seed),
             issued_at,
-            signer: SignerKey::Passkey(super::OwnPrompt::Passkey),
+            signer,
         };
         Ok(source_rule(&mut basis, &terms, on.as_ref())?.map(|rule| (rule, basis)))
     }
@@ -585,7 +585,7 @@ impl VersionsAsked {
         let rule = match source {
             Some(asked) => asked.rule(
                 (self.cluster, namespace, &self.volumes),
-                (self.issued_at, &self.seed),
+                (self.issued_at, &self.seed, self.signer),
             )?,
             None => None,
         };

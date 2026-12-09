@@ -1,5 +1,7 @@
 //! Upgrade attempt and worker contracts against fake systemd.
 
+#![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
+
 use std::{
     convert::Infallible,
     task::{Context, Poll},

@@ -502,7 +502,9 @@ fn health(spec: &RequestedServiceSpec) -> Option<String> {
         HealthcheckSpec::Configured(check) => {
             let test = check.test.as_slice();
             let mut words = match (test.first().map(String::as_str), test.get(1..)) {
-                (Some("CMD-SHELL"), Some(shell)) => shell.join(" "),
+                (Some("CMD-SHELL"), Some(shell)) => {
+                    format!("sh -c {}", Shown::text(&shell.join(" ")))
+                }
                 (Some("CMD"), Some(argv)) => argv
                     .iter()
                     .map(|word| Shown::text(word).to_string())

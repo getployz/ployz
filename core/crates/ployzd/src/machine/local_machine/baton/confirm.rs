@@ -4,7 +4,7 @@ use ployz_core::{
     DeploymentLogId, QualifiedService, VolumeOrigin,
     authority::{
         ConfirmationFacts, ConfirmationStep, ConfirmedVolume, RetireFacts, RetireStep, Signed,
-        Timestamp, confirmation, retire,
+        confirmation, retire,
     },
     baton::{
         BatonHanded, BatonStatus, BatonStatusRequest, KeptBaton, Landing, MirroredBaton, Number,
@@ -86,16 +86,16 @@ impl LocalMachine {
         key: &SealingKey,
         step: &Signed<ConfirmationStep>,
     ) -> Result<BatonHanded, Error> {
-        let record = self.record();
-        let trusted = record.trusted_keys();
-        let me = record.id();
+        let me = self.record().id();
+        let clock = self.approval_clock(step).await?;
         let facts = ConfirmationFacts {
-            trusted: &trusted,
-            cluster: self.cluster_key(record.phase()),
+            trusted: &clock.trusted,
+            cluster: clock.cluster,
             machine: me,
-            now: self.approvals.observed_now(Timestamp::now).await?,
+            now: clock.now,
         };
         let verified = confirmation::verify(step, &facts).map_err(Error::ConfirmationRefused)?;
+        self.keep_unseen(&clock).await;
         let body = &verified.step;
         let lands: Vec<Landing> = body
             .volumes
@@ -287,15 +287,15 @@ impl LocalMachine {
         &self,
         step: &Signed<RetireStep>,
     ) -> Result<BatonHanded, Error> {
-        let record = self.record();
-        let trusted = record.trusted_keys();
+        let clock = self.approval_clock(step).await?;
         let facts = RetireFacts {
-            trusted: &trusted,
-            cluster: self.cluster_key(record.phase()),
-            machine: record.id(),
-            now: self.approvals.observed_now(Timestamp::now).await?,
+            trusted: &clock.trusted,
+            cluster: clock.cluster,
+            machine: self.record().id(),
+            now: clock.now,
         };
         let (body, _) = retire::verify(step, &facts).map_err(Error::RetireRefused)?;
+        self.keep_unseen(&clock).await;
         let birth = &body.birth;
         let number = Number(body.number);
         let containers = self.docker()?;

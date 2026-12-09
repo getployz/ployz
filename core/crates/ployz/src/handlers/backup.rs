@@ -213,7 +213,10 @@ fn adopt_from(root: &ArgMatches, stdin: impl Read, out: ui::Answer) -> Result<ui
 pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let runtime = runtime()?;
-    let mut client = runtime.block_on(recovery::dial(matches, "ployz backup list"))?;
+    let mut client = runtime.block_on(route::connect(
+        matches,
+        super::volume::snapshot::context(matches),
+    ))?;
     let listed = runtime.block_on(listed(&mut client, "ployz backup list"))?;
     let now = chrono::Utc::now();
     let mut table = Table::new(

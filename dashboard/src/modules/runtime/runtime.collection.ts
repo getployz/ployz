@@ -111,6 +111,7 @@ export const runtimeMachineRowSchema = Schema.Struct({
   sealing: Schema.NullOr(runtimeSealingSchema),
   /** The storage the Server's record publishes; null while unknown, as from an older daemon. */
   storage: Schema.NullOr(Schema.Literals(["stateless", "ready", "pool"])),
+  degraded: Schema.NullOr(Schema.Struct({ subsystem: Schema.Literals(["storage"]), sinceMs: Schema.Number })),
   membership: Schema.String,
   /** Whether the entry heard from this Server's daemon; null before it probed it. */
   heard: Schema.NullOr(Schema.Literals(["answered", "unanswered"])),
@@ -133,7 +134,6 @@ export type RuntimeServiceRecord = {
   readonly serviceId: string;
   readonly containers: readonly RuntimeContainerRecord[];
   readonly hookContainers: readonly RuntimeContainerRecord[];
-  readonly observedAt: string;
 };
 
 /**
@@ -427,9 +427,13 @@ const recordOf = (container: RuntimeContainerRow): RuntimeContainerRecord => {
 };
 
 /** The Services the Container rows make up, by identity; a Service's id is its newest Container's. */
-export function servicesOf(containers: readonly RuntimeContainerRow[], observedAt: string): RuntimeServiceRecord[] {
+export function servicesOf(containers: readonly RuntimeContainerRow[]): RuntimeServiceRecord[] {
   const grouped = new Map<string, RuntimeContainerRow[]>();
-  for (const container of containers) grouped.set(container.identity, [...(grouped.get(container.identity) ?? []), container]);
+  for (const container of containers) {
+    const members = grouped.get(container.identity);
+    if (members) members.push(container);
+    else grouped.set(container.identity, [container]);
+  }
   return [...grouped].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([identity, members]) => {
     const newest = members.reduce((a, b) => (b.createdAt > a.createdAt || (b.createdAt === a.createdAt && b.id > a.id) ? b : a));
     return {
@@ -438,7 +442,6 @@ export function servicesOf(containers: readonly RuntimeContainerRow[], observedA
       serviceId: newest.serviceId,
       containers: members.filter((member) => member.kind === "service_container").map(recordOf),
       hookContainers: members.filter((member) => member.kind !== "service_container").map(recordOf),
-      observedAt,
     };
   });
 }

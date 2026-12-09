@@ -118,6 +118,10 @@ fn create_device_pool(device: &Path, assessed: &Path, paths: &InstallPaths) -> R
 }
 
 fn zpool_stdout(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Result<String, Error> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "/usr/bin/timeout --signal=KILL 30s bounds each zpool call"
+    )]
     let mut command = Command::new("/usr/bin/timeout");
     command.args(["--signal=KILL", "30s", "zpool"]).args(args);
     let output = run_command(STAGE, &mut command)?;
@@ -423,6 +427,10 @@ fn build_zfs_module(
 }
 
 /// Whether `kernel` has a ZFS module and the userspace tools that drive it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+)]
 pub(super) fn zfs_installed(kernel: &str) -> bool {
     command_exists("zpool")
         && command_exists("zfs")
@@ -473,6 +481,10 @@ fn prepare_debian_zfs(
 
 /// Installs the installed `zfs-dkms`'s own build for `kernel`, which its package manager skips
 /// when the package is already installed. The package's build is installed, never claimed.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+)]
 fn install_packaged_build(
     kernel: &str,
     package_manager: PackageManager,
@@ -644,6 +656,10 @@ pub(super) fn download_openzfs(dir: &Path, sha256: &str) -> Result<PathBuf, Buil
         return Ok(tarball);
     }
     let step = "downloading OpenZFS";
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+    )]
     let mut download = Command::new("curl");
     download
         .args([
@@ -671,6 +687,10 @@ pub(super) fn download_openzfs(dir: &Path, sha256: &str) -> Result<PathBuf, Buil
     Ok(tarball)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+)]
 pub(super) fn make_openzfs_rpms(dir: &Path, tarball: &Path) -> Result<Vec<PathBuf>, BuildFailure> {
     let mut unpack = Command::new("tar");
     unpack
@@ -787,6 +807,10 @@ fn package_has_zfs_module(files: &str, kernel: &str) -> bool {
 }
 
 fn installed_package_files(candidate: &str) -> Result<Option<String>, Error> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+    )]
     let output = Command::new("dpkg-query")
         .args(["-L", candidate])
         .output()
@@ -831,6 +855,10 @@ pub(super) fn install_zfs_packages(kernel: &str, paths: &InstallPaths) -> Result
         format!("linux-modules-{kernel}"),
         format!("linux-modules-extra-{kernel}"),
     ] {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+        )]
         let mut show = Command::new("apt-cache");
         show.args(["show", &candidate]);
         if !show
@@ -872,6 +900,10 @@ pub(super) fn install_zfs_packages(kernel: &str, paths: &InstallPaths) -> Result
                 "downloaded Ubuntu ZFS module package {candidate} contained no Debian archive"
             )));
         };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+        )]
         let mut contents = Command::new("dpkg-deb");
         contents.args(["-c"]).arg(&archive);
         let output = run_command(
@@ -953,6 +985,10 @@ fn validate_zfs(paths: &InstallPaths, place: PoolPlace) -> Result<(), Error> {
     let stage = staging_directory(&paths.staging_dir)?;
     let backing = stage.path().join("backing");
     write_private(&backing, b"", "create ZFS smoke backing file")?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+    )]
     let mut allocate = Command::new("fallocate");
     allocate
         .args(["-l", &ZFS_SMOKE_BYTES.to_string()])
@@ -996,6 +1032,10 @@ fn validate_zfs_pool(stage: tempfile::TempDir) -> Result<(), Error> {
     let backing = directory.join("backing");
     let mut pool_created = false;
     let result = (|| {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+        )]
         let mut create = Command::new("zpool");
         create
             .args(["create", "-f", "-m", "none", "-o", "cachefile=none", &pool])
@@ -1056,6 +1096,10 @@ fn cleanup_zfs_smoke(pool: &str, backing: &Path, pool_created: bool) -> Result<(
         .any(|name| name == pool)
     };
     if existing_pool {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+        )]
         let mut destroy = Command::new("zpool");
         destroy.args(["destroy", "-f", pool]);
         run_command("destroy temporary ZFS smoke Pool", &mut destroy)?;

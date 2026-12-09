@@ -20,7 +20,7 @@ import { withMissingDataLossIdentities, type DataLossList } from "#/modules/runt
 import type { LostVolumeName } from "#/modules/machines/server-operations.server";
 import { removedToast } from "./removed-toast";
 import { waitForMachineRemoveAttempt } from "#/modules/machines/machine-removal.queries";
-import { removeInSession, signRemovalInOrganization } from "#/modules/machines/removal-approval";
+import { sendRemoval, signRemovalInOrganization } from "#/modules/machines/removal-approval";
 import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import { serverDistrust } from "#/modules/passkeys/kept-answer";
 import { passkeyFailure } from "#/modules/passkeys/passkey-problem";
@@ -124,7 +124,7 @@ export function RemoveServerSection({ machine, organizationSlug, last, offline, 
         } : {
           load,
           approve: async (identities) => {
-            const signed = last ? null : await signRemovalInOrganization(queryClient, organizationSlug, machine.id, undefined, owner);
+            const signed = last ? null : await signRemovalInOrganization(queryClient, organizationSlug, machine.id, owner);
             return async () => {
               abortRef.current?.abort();
               const abort = new AbortController();
@@ -132,11 +132,11 @@ export function RemoveServerSection({ machine, organizationSlug, last, offline, 
               // Leaving the page stops the wait too, checked once the enqueue returns and after every poll. It's the location,
               // not the mount: this section unmounts once the Server leaves the runtime, and that user should still land on Servers.
               const stillHere = markHere();
-              const result = await removeInSession(owner, signed, async (approval) => {
+              const result = await sendRemoval(signed, async (approval) => {
                 const queued = await enqueueMachineRemoveServerFn({ data: { organizationSlug, machineId: machine.id, confirmDataLoss: identities, approval: approvalText(approval) } });
                 return waitForMachineRemoveAttempt(queryClient, organizationSlug, queued.id,
                   () => abort.signal.aborted || !stillHere()).catch((error) => { throw serverDistrust(error); });
-              }, () => signRemovalInOrganization(queryClient, organizationSlug, machine.id));
+              });
               if (result === "aborted") return;
               if ("release" in result) {
                 if (result.release.kind === "released") clusterReleased();
@@ -198,14 +198,14 @@ function ForgetServerRow({ machine, organizationSlug, gate }: { machine: Runtime
   };
 
   const approve = async () => {
-    const signed = await signRemovalInOrganization(queryClient, organizationSlug, machine.id, undefined, owner);
+    const signed = await signRemovalInOrganization(queryClient, organizationSlug, machine.id, owner);
     return async () => {
       const stillHere = markHere();
-      const result = await removeInSession(owner, signed, async (approval) => {
+      const result = await sendRemoval(signed, async (approval) => {
         const answer = await forgetServerServerFn({ data: { organizationSlug, machineId: machine.id, requestId: crypto.randomUUID(), approval: approvalText(approval) } });
         return waitForMachineRemoveAttempt(queryClient, organizationSlug, answer.id, () => !stillHere())
           .catch((error) => { throw serverDistrust(error); });
-      }, () => signRemovalInOrganization(queryClient, organizationSlug, machine.id));
+      });
       if (result === "aborted") return;
       if ("missing" in result) throw new Error(`${machine.name} changed while it was being forgotten. Try again.`);
       toast(`${machine.name} forgotten`);

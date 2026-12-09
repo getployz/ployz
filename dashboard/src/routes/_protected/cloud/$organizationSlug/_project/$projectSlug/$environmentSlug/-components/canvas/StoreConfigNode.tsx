@@ -9,7 +9,6 @@ import { ENVIRONMENT_RESOURCE_ROUTE_TO, ENVIRONMENT_ROUTE_FROM } from "#/lib/env
 import { chipWord, NO_MOUNTS_CONFIGURED, nodeLabel, stagedChip, stagedSurface } from "./node-status";
 import { DeployChip, STAGED_CLASSES, StatusLine } from "./node-status-view";
 import { useCanvasInspectorSelection } from "../useCanvasInspectorSelection";
-import { ResourceGroupContextMenu } from "./GroupSubmenu";
 import { usePendingNode } from "./usePendingNode";
 
 export function StoreConfigCard({ config, selected, className }: { config: ConfigListing; selected: boolean; className: string }) {
@@ -18,30 +17,28 @@ export function StoreConfigCard({ config, selected, className }: { config: Confi
   const { name, leaving } = usePendingNode("config", config.name);
   const chip = config.change === null ? null : stagedChip(config.change, 0);
   return (
-    <ResourceGroupContextMenu member={{ resourceType: "config", resourceId: config.id }}>
-      <Link
-        to={ENVIRONMENT_RESOURCE_ROUTE_TO}
-        params={{ ...params, resourceId: config.id }}
-        search={(prev) => ({ ...prev, tab: selected ? prev.tab : undefined })}
-        data-canvas-node={config.id}
-        aria-label={nodeLabel(name, chipWord(chip), NO_MOUNTS_CONFIGURED.word)}
-        aria-current={selected ? "page" : undefined}
-        draggable={false}
-        className={cn("rounded-xl", className)}
-      >
-        <Card size="node" state={surface}
-          className={cn("h-full justify-between", leaving && "opacity-40")} data-selected={selected} data-leaving={leaving || undefined}>
-          <CardHeader>
-            <div className="flex items-start gap-3">
-              <Avatar><AvatarFallback><FolderIcon /></AvatarFallback></Avatar>
-              <CardTitle className={cn("min-w-0 flex-1 truncate", surface && STAGED_CLASSES[surface].name)}>{name}</CardTitle>
-              <DeployChip chip={chip} />
-            </div>
-          </CardHeader>
-          <CardContent><StatusLine status={NO_MOUNTS_CONFIGURED} /></CardContent>
-        </Card>
-      </Link>
-    </ResourceGroupContextMenu>
+    <Link
+      to={ENVIRONMENT_RESOURCE_ROUTE_TO}
+      params={{ ...params, resourceId: config.id }}
+      search={(prev) => ({ ...prev, tab: selected ? prev.tab : undefined })}
+      data-canvas-node={config.id}
+      aria-label={nodeLabel(name, chipWord(chip), NO_MOUNTS_CONFIGURED.word)}
+      aria-current={selected ? "page" : undefined}
+      draggable={false}
+      className={cn("select-none rounded-xl", className)}
+    >
+      <Card size="node" state={surface}
+        className={cn("h-full justify-between", leaving && "opacity-40")} data-selected={selected} data-leaving={leaving || undefined}>
+        <CardHeader>
+          <div className="flex items-start gap-3">
+            <Avatar><AvatarFallback><FolderIcon /></AvatarFallback></Avatar>
+            <CardTitle className={cn("min-w-0 flex-1 truncate", surface && STAGED_CLASSES[surface].name)}>{name}</CardTitle>
+            <DeployChip chip={chip} />
+          </div>
+        </CardHeader>
+        <CardContent><StatusLine status={NO_MOUNTS_CONFIGURED} /></CardContent>
+      </Card>
+    </Link>
   );
 }
 

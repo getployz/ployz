@@ -47,7 +47,7 @@ pub(super) struct Writer {
     pub(super) name: String,
 }
 
-pub(super) fn context(matches: &ArgMatches) -> Option<&str> {
+pub(in crate::handlers) fn context(matches: &ArgMatches) -> Option<&str> {
     matches
         .try_get_one::<String>("context")
         .ok()

@@ -299,6 +299,19 @@
             "additionalProperties": false,
             "description": "Settings to change, in the shape they are shown in, e.g. `{\"replicas\": 2}`. Anything left out stays as it is.",
             "properties": {
+              "after": {
+                "description": "Services, by private address, that start healthy before this one.",
+                "examples": [
+                  [
+                    "snuba-api"
+                  ]
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "title": "Start after",
+                "type": "array"
+              },
               "autoDeploy": {
                 "default": true,
                 "description": "Deploy the Saved State on each GitHub App push to its branch, or each new image of its tag. Takes effect at once.",
@@ -475,18 +488,10 @@
                     "additionalProperties": false,
                     "properties": {
                       "path": {
-                        "description": "HTTP path the check requests, e.g. `/health`.",
-                        "maxLength": 500,
-                        "minLength": 1,
-                        "pattern": "^/[^\\u0000-\\u001f\\u007f-\\u009f]*$",
-                        "type": "string"
+                        "description": "HTTP path the check requests, e.g. `/health`."
                       },
                       "timeoutSeconds": {
-                        "default": 300,
-                        "description": "How many seconds the check may take.",
-                        "maximum": 300,
-                        "minimum": 1,
-                        "type": "integer"
+                        "description": "How many seconds the check may take."
                       }
                     },
                     "required": [
@@ -497,18 +502,10 @@
                     "additionalProperties": false,
                     "properties": {
                       "command": {
-                        "description": "Shell command the check runs, e.g. `pg_isready`.",
-                        "maxLength": 2000,
-                        "minLength": 1,
-                        "pattern": "^[^\\u0000]*$",
-                        "type": "string"
+                        "description": "Command to run: a string in /bin/sh, an array without a shell."
                       },
                       "timeoutSeconds": {
-                        "default": 300,
-                        "description": "How many seconds the check may take.",
-                        "maximum": 300,
-                        "minimum": 1,
-                        "type": "integer"
+                        "description": "How many seconds the check may take."
                       }
                     },
                     "required": [
@@ -516,7 +513,7 @@
                     ]
                   }
                 ],
-                "description": "A check a new replica must pass before it takes traffic: an HTTP path on the port the domains send traffic to (PORT with no domains, or when they differ) or a shell command, and how many seconds it may take (default 300). Text sets the path. Unset turns it off, along with the image's own check.",
+                "description": "A check a new replica must pass before it takes traffic: an HTTP path on the port the domains send traffic to (PORT with no domains, or when they differ) or a command, and how many seconds it may take (default 300). Text sets the path. Unset turns it off, along with the image's own check.",
                 "examples": [
                   {
                     "path": "/health",
@@ -529,11 +526,22 @@
                 ],
                 "properties": {
                   "command": {
-                    "description": "Shell command the check runs, e.g. `pg_isready`.",
-                    "maxLength": 2000,
-                    "minLength": 1,
-                    "pattern": "^[^\\u0000]*$",
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "maxLength": 2000,
+                        "minLength": 1,
+                        "pattern": "^[^\\u0000]*$",
+                        "type": "string"
+                      },
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "minItems": 1,
+                        "type": "array"
+                      }
+                    ],
+                    "description": "Command to run: a string in /bin/sh, an array without a shell."
                   },
                   "path": {
                     "description": "HTTP path the check requests, e.g. `/health`.",
@@ -703,15 +711,30 @@
                 "type": "object"
               },
               "preDeployCommand": {
-                "description": "Runs once in a new replica before a Deploy starts the Service.",
-                "examples": [
-                  "npm run migrate"
+                "anyOf": [
+                  {
+                    "maxLength": 2000,
+                    "minLength": 1,
+                    "pattern": "^[^\\u0000]*$",
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  }
                 ],
-                "maxLength": 2000,
-                "minLength": 1,
-                "pattern": "^[^\\u0000]*$",
-                "title": "Pre-deploy command",
-                "type": "string"
+                "description": "Runs once in a new replica before a Deploy starts the Service. A string runs in /bin/sh, an array without a shell.",
+                "examples": [
+                  "npm run migrate",
+                  [
+                    "snuba",
+                    "bootstrap"
+                  ]
+                ],
+                "title": "Pre-deploy command"
               },
               "preDeployTimeout": {
                 "default": 300,
@@ -750,6 +773,14 @@
                 "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
                 "title": "Private DNS",
                 "type": "string"
+              },
+              "replaceEntrypoint": {
+                "description": "Run the start command in place of the ENTRYPOINT.",
+                "examples": [
+                  true
+                ],
+                "title": "Replace entrypoint",
+                "type": "boolean"
               },
               "replicas": {
                 "anyOf": [
@@ -867,15 +898,26 @@
                 "type": "array"
               },
               "startCommand": {
-                "description": "Overrides the image's command. Unset runs the image's own.",
+                "anyOf": [
+                  {
+                    "maxLength": 2000,
+                    "minLength": 1,
+                    "pattern": "^[^\\u0000]*$",
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                ],
+                "description": "Arguments to the image's ENTRYPOINT, or its replacement with replaceEntrypoint.",
                 "examples": [
                   "npm start"
                 ],
-                "maxLength": 2000,
-                "minLength": 1,
-                "pattern": "^[^\\u0000]*$",
-                "title": "Start command",
-                "type": "string"
+                "title": "Start command"
               },
               "stopGracePeriod": {
                 "default": 30,
@@ -889,7 +931,7 @@
                 "type": "integer"
               },
               "stopSignal": {
-                "description": "Auto: SIGTERM with a start command, otherwise the image's. Any case, with or without SIG.",
+                "description": "Auto: SIGTERM when a start command runs in place of the image's, else the image's. Any case, with or without SIG.",
                 "enum": [
                   "SIGTERM",
                   "SIGINT",
@@ -988,6 +1030,7 @@
               "anyOf": [
                 {
                   "enum": [
+                    "after",
                     "autoDeploy",
                     "branch",
                     "buildCommand",
@@ -1004,6 +1047,7 @@
                     "preDeployTimeout",
                     "preferredBuilder",
                     "privateDns",
+                    "replaceEntrypoint",
                     "replicas",
                     "repository",
                     "restartPolicy",

@@ -1,4 +1,5 @@
-import { Fragment, lazy, Suspense, use, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, lazy, memo, Suspense, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useUnchangedNodes } from "./stable-nodes";
 import {
   Background,
   BackgroundVariant,
@@ -9,7 +10,8 @@ import {
   useStore,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
+import { useHydrated, useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
+import { useMediaQuery } from "#/hooks/use-media-query";
 import { PlusIcon } from "lucide-react";
 import {
   Breadcrumb,
@@ -58,6 +60,7 @@ import { useVolumeCreator } from "./useVolumeCreator";
 import { useConfigCreator } from "./useConfigCreator";
 import { useCanvasCreator } from "./useCanvasCreator";
 import { ConfigCreatorDialog } from "./ConfigCreatorDialog";
+import { useDeployPlanAhead } from "#/modules/deploy-approval/deploy-plan.queries";
 import { useStoreChangeActions } from "./useStoreChangeActions";
 import { ruleQuery, useCachedStoreView, useStoreDeployments } from "#/modules/config-store/store-view.queries";
 import { deployWaits } from "#/modules/config-store/deploy-waits";
@@ -90,6 +93,10 @@ const DEFAULT_EDGE_OPTIONS = { markerEnd: arrowIn(SERVICE_EDGE_COLOR) };
 const SHOWN_ARROW = arrowIn(SERVICE_EDGE_SHOWN_COLOR);
 
 const canvasEdgeTypes = { service: ServiceEdge };
+const WIDE_CANVAS = "(min-width: 861px)";
+const KEEP_NODE_POINTER_EVENTS = () => {};
+
+type CanvasGroupActions = Omit<CanvasGroupsContextValue, "groups" | "groupIdOf" | "editingGroupId" | "setEditingGroupId" | "activeGroupId">;
 
 type ActiveDragSession = {
   nodeId: string;
@@ -104,7 +111,7 @@ type DragVisualState = {
   overrides: Map<string, FlowPosition>;
 };
 
-export function CanvasFlow({
+export const CanvasFlow = memo(function CanvasFlow({
   organizationId,
   environmentId,
   canvasPositions,
@@ -143,7 +150,7 @@ export function CanvasFlow({
   const flowWidth = useStore((state) => state.width);
   const flowHeight = useStore((state) => state.height);
 
-  const canvasNodes = useMemo(
+  const canvasNodes = useUnchangedNodes(useMemo(
     () => buildStoreNodes(store, canvasPositions, environmentId, {
       groups: canvasGroups,
       activeGroupId: effectiveActiveGroupId,
@@ -153,7 +160,7 @@ export function CanvasFlow({
       dragOverrides: dragVisual?.overrides ?? null,
     }),
     [store, canvasPositions, environmentId, canvasGroups, effectiveActiveGroupId, dropTargetGroupId, editingGroupId, dragVisual],
-  );
+  ));
 
   const scopedEdges = useMemo(
     () => buildScopedServiceEdges(store.services, canvasGroups, canvasPositions, effectiveActiveGroupId),
@@ -187,7 +194,7 @@ export function CanvasFlow({
     return map;
   }, [canvasPositions, placements]);
 
-  const groupIdByKey = useMemo(() => {
+  const groupIdByKey = useSameMapWhileEqual(useMemo(() => {
     const map = new Map<string, string | null>();
     for (const position of canvasPositions) {
       if (position.resourceType === "group") continue;
@@ -195,7 +202,7 @@ export function CanvasFlow({
       map.set(canvasPositionKey(position), valid);
     }
     return map;
-  }, [canvasPositions, validGroupIds]);
+  }, [canvasPositions, validGroupIds]));
 
   const currentBounds = useMemo(() => {
     const nodeRects = new Map<string, GroupMemberNodeRect>();
@@ -236,8 +243,10 @@ export function CanvasFlow({
     };
   };
 
-  const groupIdOf = (member: CanvasGroupMemberRef): string | null =>
-    groupIdByKey.get(canvasPositionKey(member)) ?? null;
+  const groupIdOf = useMemo(
+    () => (member: CanvasGroupMemberRef): string | null => groupIdByKey.get(canvasPositionKey(member)) ?? null,
+    [groupIdByKey],
+  );
 
   const pinGroupPositionIfEmptied = (leavingGroupId: string | null, leavingMemberKey: string, boundsSource: ReadonlyMap<string, CanvasRect>) => {
     if (leavingGroupId === null) return;
@@ -256,12 +265,7 @@ export function CanvasFlow({
     }]);
   };
 
-  const groupsContextValue: CanvasGroupsContextValue = {
-    groups: canvasGroups,
-    groupIdOf,
-    editingGroupId,
-    setEditingGroupId,
-    activeGroupId: effectiveActiveGroupId,
+  const groupActions: CanvasGroupActions = {
     enterGroup: (groupId) => {
       setEditingGroupId(null);
       setActiveGroupId(groupId);
@@ -392,6 +396,26 @@ export function CanvasFlow({
       groupMutation.removeGroup({ groupId, releasedPositions });
     },
   };
+  const latestGroupActions = useRef(groupActions);
+  useLayoutEffect(() => {
+    latestGroupActions.current = groupActions;
+  });
+  const groupsContextValue = useMemo<CanvasGroupsContextValue>(() => ({
+    groups: canvasGroups,
+    groupIdOf,
+    editingGroupId,
+    setEditingGroupId,
+    activeGroupId: effectiveActiveGroupId,
+    enterGroup: (groupId) => latestGroupActions.current.enterGroup(groupId),
+    createGroupForNode: (member) => latestGroupActions.current.createGroupForNode(member),
+    createGroupForGroup: (childGroupId) => latestGroupActions.current.createGroupForGroup(childGroupId),
+    assignNodeToGroup: (member, groupId) => latestGroupActions.current.assignNodeToGroup(member, groupId),
+    nestGroupInGroup: (groupId, parentGroupId) => latestGroupActions.current.nestGroupInGroup(groupId, parentGroupId),
+    renameGroup: (groupId, name) => latestGroupActions.current.renameGroup(groupId, name),
+    setGroupColor: (groupId, color) => latestGroupActions.current.setGroupColor(groupId, color),
+    toggleGroupCollapsed: (groupId) => latestGroupActions.current.toggleGroupCollapsed(groupId),
+    removeGroup: (groupId) => latestGroupActions.current.removeGroup(groupId),
+  }), [canvasGroups, groupIdOf, editingGroupId, effectiveActiveGroupId]);
 
   const { selectedNodeId } = useCanvasInspectorSelection();
 
@@ -604,6 +628,9 @@ export function CanvasFlow({
   const createVolume = useVolumeCreator(params.organizationSlug, environmentId, effectiveActiveGroupId);
   const createConfig = useConfigCreator(params, environmentId, effectiveActiveGroupId);
 
+  const wide = useMediaQuery(WIDE_CANVAS);
+  const listShown = !useHydrated() || !wide;
+
   const breadcrumbChain = useMemo(
     () => groupAncestorChain(canvasGroups, effectiveActiveGroupId),
     [canvasGroups, effectiveActiveGroupId],
@@ -615,6 +642,7 @@ export function CanvasFlow({
       <div className="canvas-graph aria-busy:opacity-60" inert={selectedNodeId !== null || renaming} aria-busy={renaming}>
       <div className="hidden h-full min-[861px]:block">
         <CanvasContextMenu
+          nodes={store}
           onCreateFromPanel={(panel) => creator.openAtLastRightClick("service", panel)}
           onCreateBlank={() => createBlankService(creator.placeAtLastRightClick())}
           onCreateVolume={() => creator.openAtLastRightClick("volume")}
@@ -636,9 +664,7 @@ export function CanvasFlow({
             minZoom={CANVAS_MIN_ZOOM}
             maxZoom={CANVAS_MAX_ZOOM}
             onInit={() => setFlowReady(true)}
-            // React Flow gives a node pointer events only when it has a click handler (or is selectable), so without
-            // one clicks fall through to the pane and the node's link never opens.
-            onNodeClick={() => {}}
+            onNodeClick={KEEP_NODE_POINTER_EVENTS}
             onNodeDragStart={onNodeDragStart}
             onNodeDrag={onNodeDrag}
             onNodeDragStop={onNodeDragStop}
@@ -655,7 +681,7 @@ export function CanvasFlow({
           </ReactFlow>
         </CanvasContextMenu>
       </div>
-      <CanvasNodeList store={store} selectedNodeId={selectedNodeId} />
+      {listShown && <CanvasNodeList store={store} selectedNodeId={selectedNodeId} />}
       {breadcrumbChain.length > 0 && (
         <div
           className="absolute top-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-border bg-background/95 px-3 py-1.5 shadow-sm backdrop-blur-xs"
@@ -747,6 +773,16 @@ export function CanvasFlow({
     </LitVolumeProvider>
     </CanvasGroupsContext.Provider>
   );
+});
+
+function useSameMapWhileEqual<K, V>(next: ReadonlyMap<K, V>): ReadonlyMap<K, V> {
+  const last = useRef(next);
+  const previous = last.current;
+  const kept = previous.size === next.size && [...next].every(([key, value]) => previous.has(key) && previous.get(key) === value) ? previous : next;
+  useLayoutEffect(() => {
+    last.current = kept;
+  });
+  return kept;
 }
 
 /**
@@ -811,9 +847,10 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const busy = useStoreBusy(params.organizationSlug, ref);
   const discarding = useStoreDiscarding(params.organizationSlug, ref);
   const shipping = useRef(false);
+  const plain = stagedCount > 0 || undeployedSave !== null || pausedServices.length > 0 || moved.length === 0
+    || (deployments?.in_flight ?? []).length > 0;
+  useDeployPlanAhead(params.organizationSlug, ref, diff.version, plain && (stagedCount > 0 || undeployedSave !== null || pausedServices.length > 0 || moved.length > 0));
   const deploy: typeof actions.deploy = (message, choice) => {
-    const plain = stagedCount > 0 || undeployedSave !== null || pausedServices.length > 0 || moved.length === 0
-      || (deployments?.in_flight ?? []).length > 0;
     if (plain) return actions.deploy(message, choice);
     if (shipping.current) return;
     shipping.current = true;

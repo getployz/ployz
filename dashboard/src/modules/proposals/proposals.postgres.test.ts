@@ -51,8 +51,8 @@ import { serviceAct } from "#/modules/service-act/tables";
 import { AuthLive } from "#/modules/identity/auth.server";
 import { Database } from "#/server/database.server";
 import { acmeWeb, enrollStoreServer, seedStoreGitService, seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
-import { answer, approveSigned, passkeyOf, signedApproval, trusting } from "#/test/passkey-approval";
-import { NOT_YOUR_PASSKEY, PasskeyTrust, UNREACHED_PASSKEY, UNTRUSTED_DEVICE, UNTRUSTED_PASSKEY } from "#/modules/passkeys/passkey-check.server";
+import { answer, approveSigned, passkeyOf, sessionApproval, signedApproval, trusting } from "#/test/passkey-approval";
+import { NOT_YOUR_PASSKEY, PasskeyTrust, SESSION_OVER, UNREACHED_PASSKEY, UNTRUSTED_DEVICE, UNTRUSTED_PASSKEY } from "#/modules/passkeys/passkey-check.server";
 import { signingInput } from "#/modules/passkeys/passkey-statement";
 import { proposalStatement, statementOperation } from "#/modules/proposals/proposal-statement";
 import { withRows } from "#/test/organization-runtime";
@@ -239,6 +239,30 @@ it.live("an approval that doesn't answer this proposal as it stands runs nothing
     expect(yield* provided(proposalStatus(agent, id))).toMatchObject({ ok: true, value: { status: "presented" } });
     // The same answer from the owner's own passkey, trusted by a Server, approves it and starts the first step.
     expect(yield* refused(signed).pipe(Effect.provideService(PasskeyTrust, trusting(passkey)))).toMatchObject({ ok: true, proposal: { status: "approved" } });
+    expect(yield* acts).toMatchObject([{ verb: "stop", step: 0, proposal: id }]);
+  }));
+
+it.live("a browser session's answer approves only for this Cluster, while it is live, signed by its own key", () =>
+  Effect.gen(function* () {
+    const { call, staged, acts, cluster, provided, owner } = yield* shop();
+    const id = yield* staged;
+    yield* call("proposal_present", { proposal: id });
+    const passkey = yield* provided(passkeyOf(owner.userId));
+    const ours = Buffer.alloc(32, 9).toString("base64");
+    const now = Date.now();
+    const live = { issued_at: now - 60_000, expires_at: now + 14 * 60_000 };
+    const decide = (decision: Parameters<typeof decideProposal>[2]) =>
+      cluster(decideProposal(owner, id, decision)).pipe(Effect.provideService(PasskeyTrust, trusting(passkey)));
+
+    const elsewhere = yield* provided(sessionApproval(owner, id, ours, live));
+    const other = yield* provided(sessionApproval(owner, id, Buffer.alloc(32, 8).toString("base64"), live));
+    expect(yield* decide(other)).toEqual({ ok: false, message: MISMATCHED_APPROVAL });
+    expect(yield* decide(yield* provided(sessionApproval(owner, id, ours, { issued_at: now - 20 * 60_000, expires_at: now - 5 * 60_000 })))).toEqual({ ok: false, message: SESSION_OVER });
+    const forged = yield* provided(sessionApproval(owner, id, ours, live, generateKeyPairSync("ed25519").privateKey));
+    expect(yield* decide(forged)).toEqual({ ok: false, message: MISMATCHED_APPROVAL });
+    expect(yield* acts).toEqual([]);
+
+    expect(yield* decide(elsewhere)).toMatchObject({ ok: true, proposal: { status: "approved" } });
     expect(yield* acts).toMatchObject([{ verb: "stop", step: 0, proposal: id }]);
   }));
 

@@ -16,6 +16,8 @@ import type {
   Retired,
   KeyTrustAnswer,
   SessionEndAnswer,
+  SessionSigned,
+  SessionWitnessed,
   MirrorAdded,
   MirrorRemoved,
   Places,
@@ -171,6 +173,7 @@ export interface PloyzSession {
   readonly removeKey: (step: Signed, machine: MachineId) => Effect.Effect<KeyTrustAnswer, PloyzSdkError>;
   readonly endSession: (end: Signed) => Effect.Effect<SessionEndAnswer[], PloyzSdkError>;
   readonly admittedAt: (versions: readonly Signed[]) => Effect.Effect<(Timestamp | null)[], PloyzSdkError>;
+  readonly witnessSession: (signed: SessionSigned) => Effect.Effect<SessionWitnessed, PloyzSdkError>;
   readonly snapshotVolume: (machine: MachineTarget, dockerVolume: string, request: string) => Effect.Effect<VolumeSnapshotTaken, PloyzSdkError>;
   readonly listSnapshots: (machine: MachineTarget, dockerVolume: string) => Effect.Effect<VolumeSnapshots, PloyzSdkError>;
   readonly listBucketBackups: (machine: MachineTarget) => Effect.Effect<BucketBackups, PloyzSdkError>;
@@ -478,6 +481,7 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     removeKey: (step, machine) => sdkPromise("remove key", () => client.removeKey(step, machine)),
     endSession: (end) => sdkPromise("end session", () => client.endSession(end)),
     admittedAt: (versions) => sdkPromise("read admitted versions", () => client.admittedAt([...versions])),
+    witnessSession: (signed) => sdkPromise("witness session", () => client.witnessSession(signed)),
     snapshotVolume: (machine, name, request) =>
       sdkPromise("snapshot volume", () => client.snapshotVolume(machine, { name, ask: { kind: "manual", request } })),
     listSnapshots: (machine, dockerVolume) => sdkPromise("list snapshots", () => client.listSnapshots(machine, dockerVolume)),

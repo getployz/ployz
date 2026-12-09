@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { Schema } from "effect";
-import { askTrust, beginPasskeyRegistration, endBrowserSession, finishPasskeyRegistration, listPasskeys, ownPasskeys, readInstallKey, trustAsks, trustMemberPasskey } from "#/modules/passkeys/passkeys.server";
+import { askTrust, beginPasskeyRegistration, endBrowserSession, witnessBrowserSession, finishPasskeyRegistration, listPasskeys, ownPasskeys, readInstallKey, trustAsks, trustMemberPasskey } from "#/modules/passkeys/passkeys.server";
 import { Effect } from "effect";
 import { SignedJson } from "#/modules/volumes/volume-inputs";
 import { authenticated, runActor, strictValidator } from "#/server/tanstack";
@@ -60,3 +60,11 @@ export const endBrowserSessionServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
   .validator(strictValidator(Schema.Struct({ organizationSlug: Schema.String, end: SignedJson })))
   .handler(({ context, data }) => runActor(context, endBrowserSession(context.actor, data)));
+
+export const witnessBrowserSessionServerFn = createServerFn({ method: "POST" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({
+    organizationSlug: Schema.String,
+    signed: Schema.Struct({ kind: Schema.Literals(["rule", "commit", "bundle"]), statement: SignedJson }),
+  })))
+  .handler(({ context, data }) => runActor(context, witnessBrowserSession(context.actor, data)));

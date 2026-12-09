@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { KeyMember, MachineDetails, Passkey, Signed, TrustedPasskey } from "@ployz/sdk";
+import type { KeyMember, MachineDetails, Passkey, SessionSigned, Signed, TrustedPasskey } from "@ployz/sdk";
 import { type Against, deviceCode, installKey, passkeyCheckCode } from "@ployz/sdk/authority";
 import {
   generateRegistrationOptions,
@@ -338,6 +338,24 @@ export const endBrowserSession = Effect.fn("Passkeys.endBrowserSession")(functio
     Effect.orElseSucceed(() => null),
   );
   return { everywhere: answers !== null && answers.length > 0 && answers.every((answer) => answer.answer === "ended") };
+});
+
+export const witnessBrowserSession = Effect.fn("Passkeys.witnessBrowserSession")(function* (
+  actor: Actor,
+  input: { readonly organizationSlug: string; readonly signed: SessionSigned },
+) {
+  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:read");
+  const loaded = yield* loadOrganizationConnections(organization.id);
+  if (loaded.kind !== "ready" || loaded.connections.length === 0) return { witnessed: false } as const;
+  const ployz = yield* Ployz;
+  const expect = loaded.sealingPublicKey === null ? null : { sealingPublicKey: loaded.sealingPublicKey, allowUnverified: true };
+  return yield* Effect.scoped(Effect.gen(function* () {
+    const session = yield* ployz.connect({ connections: loaded.connections, timeoutMs: SERVER_REACH_TIMEOUT_MS, expect });
+    return { witnessed: true, at: (yield* session.witnessSession(input.signed)).at } as const;
+  })).pipe(
+    Effect.tapError((error) => Effect.logWarning("A Server didn't witness a browser session's statement.", { organizationId: organization.id, error })),
+    Effect.orElseSucceed(() => ({ witnessed: false }) as const),
+  );
 });
 
 type DeviceTrust = { readonly server: string; readonly trusted: boolean | "unanswered" };

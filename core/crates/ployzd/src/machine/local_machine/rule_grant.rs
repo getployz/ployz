@@ -206,7 +206,10 @@ impl LocalMachine {
             .held_sealing(record.phase())
             .and_then(ployz_core::Sealing::held_key)
             .ok_or(Error::RuleGrantRefused(AuthorityRefusal::NoClusterIdentity))?;
-        let trusted = record.trusted_keys();
+        let clock = self
+            .rule_clock(&grant.rule, Some(&grant.authority), now)
+            .await?;
+        let trusted = clock.trusted.clone();
         // One budget across the rule, the approval and GitHub's token, each charged before
         // any is checked, as a creation spends.
         let mut budget = Budget::default();
@@ -331,8 +334,9 @@ impl LocalMachine {
         // The keys as they stand now, after GitHub answered: a removal acknowledged
         // during that wait retires the pick.
         if let Some((by, _)) = &picked {
-            self.record()
-                .trusted_keys()
+            self.rule_clock(&grant.rule, Some(&grant.authority), now)
+                .await?
+                .trusted
                 .covers(by, ployz_core::authority::Ask::Selected)
                 .map_err(Error::RuleGrantRefused)?;
         }
@@ -353,6 +357,7 @@ impl LocalMachine {
             commit = %grant.commit,
             "admitted a rule build's grant"
         );
+        self.keep_unseen(&clock).await;
         Ok(AdmittedRule {
             recipient: grant.recipient,
             audience,

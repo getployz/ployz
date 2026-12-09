@@ -5,9 +5,7 @@ import { LockIcon } from "lucide-react";
 import { Avatar, AvatarFallback } from "#/components/ui/avatar";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "#/components/ui/card";
 import { cn } from "#/lib/utils";
-import { useRemoveStoreService } from "../../_canvas/services/$serviceId/-components/useRemoveStoreService";
 import { ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO } from "#/lib/environment-routes";
-import { ServiceContextMenu } from "./ServiceContextMenu";
 import { serviceIcon } from "./service-icon";
 import { DeployChip, IssuesBadge, STAGED_CLASSES, StatusLine } from "./node-status-view";
 import { chipWord, deployChip, issuesLabel, nodeIssues, nodeLabel, notSetLabel, publicDomain, runtimeLine, stagedChip, stagedSurface, statusWord } from "./node-status";
@@ -29,7 +27,6 @@ export function StoreServiceCard({ service, changeCount, runtimeIdentity, desire
   StoreCanvasService & { selected: boolean; compact?: boolean; className: string }) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const { store, environmentId } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
-  const remove = useRemoveStoreService(store, service);
   const { runtime } = useRuntimeService(runtimeIdentity ?? "");
   const runtimeLens = use(RuntimeLensContext);
   const { name, leaving } = usePendingNode("service", service.name);
@@ -39,7 +36,7 @@ export function StoreServiceCard({ service, changeCount, runtimeIdentity, desire
   const streamedDataShown = useHydrated();
   const incident = useUnreachableHost(scope, service.id);
   const unreachable = streamedDataShown ? incident : null;
-  const trouble = useContainerTrouble(scope, service.name);
+  const trouble = useContainerTrouble(scope, service.id);
   const surface = stagedSurface(service.change);
   const icon = <Avatar><AvatarFallback>{serviceIcon(service.source)}</AvatarFallback></Avatar>;
   const title = <CardTitle className={cn("truncate", surface && STAGED_CLASSES[surface].name)}>{name}</CardTitle>;
@@ -74,41 +71,38 @@ export function StoreServiceCard({ service, changeCount, runtimeIdentity, desire
   </>;
 
   return (
-    <ServiceContextMenu serviceId={service.id} onDelete={remove}>
-      <Link
-        to={ENVIRONMENT_SERVICE_ROUTE_TO}
-        params={{ ...params, serviceId: service.id }}
-        search={(prev) => ({ ...prev, tab: selected ? prev.tab : undefined })}
-        data-canvas-node={service.id}
-        aria-labelledby={labelId}
-        aria-current={selected ? "page" : undefined}
-        draggable={false}
-        className={cn("relative z-10 rounded-xl", className)}
-      >
-        <Card size={compact ? "sm" : "node"} state={surface}
-          className={cn("h-full justify-between", leaving && "opacity-40")} data-leaving={leaving || undefined} data-selected={selected} data-down={status.down}>
-          {compact ? (
-            <CardContent className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3">
-              <div className="row-span-2">{icon}</div>
-              {title}
-              <div className="flex flex-col items-end gap-1 justify-self-end">{chips}</div>
-              <div className="min-w-0">{subtitle}</div>
-              {statusLine("justify-self-end")}
-            </CardContent>
-          ) : <>
-            <CardHeader>
-              <div className="flex items-start gap-3">
-                {icon}
-                <div className="min-w-0 flex-1 overflow-hidden">{title}{subtitle}</div>
-              </div>
-              {/* A row of their own, so a running Deploy's clock never squeezes a long name. */}
-              {chips === null ? null : <div className="flex flex-wrap gap-1">{chips}</div>}
-            </CardHeader>
-            <CardContent className="flex items-center justify-between gap-2">{statusLine()}{notSetChip}</CardContent>
-          </>}
-        </Card>
-      </Link>
-    </ServiceContextMenu>
+    <Link
+      to={ENVIRONMENT_SERVICE_ROUTE_TO}
+      params={{ ...params, serviceId: service.id }}
+      search={(prev) => ({ ...prev, tab: selected ? prev.tab : undefined })}
+      data-canvas-node={service.id}
+      aria-labelledby={labelId}
+      aria-current={selected ? "page" : undefined}
+      draggable={false}
+      className={cn("relative z-10 select-none rounded-xl", className)}
+    >
+      <Card size={compact ? "sm" : "node"} state={surface}
+        className={cn("h-full justify-between", leaving && "opacity-40")} data-leaving={leaving || undefined} data-selected={selected} data-down={status.down}>
+        {compact ? (
+          <CardContent className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3">
+            <div className="row-span-2">{icon}</div>
+            {title}
+            <div className="flex flex-col items-end gap-1 justify-self-end">{chips}</div>
+            <div className="min-w-0">{subtitle}</div>
+            {statusLine("justify-self-end")}
+          </CardContent>
+        ) : <>
+          <CardHeader>
+            <div className="flex items-start gap-3">
+              {icon}
+              <div className="min-w-0 flex-1 overflow-hidden">{title}{subtitle}</div>
+            </div>
+            {chips === null ? null : <div className="flex flex-wrap gap-1">{chips}</div>}
+          </CardHeader>
+          <CardContent className="flex items-center justify-between gap-2">{statusLine()}{notSetChip}</CardContent>
+        </>}
+      </Card>
+    </Link>
   );
 }
 

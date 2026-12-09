@@ -4,17 +4,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
-use ployz_core::config::{ValuePart, parse_variable_template};
+use ployz_core::config::{BuildMethod, ServiceGitAccess, ValuePart, parse_variable_template};
 use ployz_core::{Keypair, RpcErrorCode, SealedIdentity, ServiceName, seal_value};
 use ployz_store::testing::{backend, catalog};
 use ployz_store::{
-    Actor, BatchCommand, Change, ClusterDomain, ClusterDomainStatus, ConfigStore,
-    CreateEnvironment, CreateProject, DiffQuery, DomainEvidence, EnvironmentId, EnvironmentName,
-    EnvironmentQuery, EnvironmentRef, Hostname, OrganizationId, ProjectId, ProjectName,
-    SealingRecipient, SettingPath, TemplateConfig, TemplateConfigFile, TemplateDomainChoice,
-    TemplateEnvEntry, TemplateGroup, TemplateInput, TemplateInputKind, TemplateMount,
-    TemplatePlanQuery, TemplateSecretKind, TemplateService, TemplateSource, TemplateSpec,
-    TemplateVolume, Trusted, template_catalog, validate_template_spec,
+    Actor, AuthorizedRepository, BatchCommand, Change, ClusterDomain, ClusterDomainStatus,
+    ConfigStore, CreateEnvironment, CreateProject, DiffQuery, DomainEvidence, EnvironmentId,
+    EnvironmentName, EnvironmentQuery, EnvironmentRef, Hostname, OrganizationId, ProjectId,
+    ProjectName, SealingRecipient, SettingPath, TemplateBuild, TemplateConfig, TemplateConfigFile,
+    TemplateDomain, TemplateDomainChoice, TemplateEnvEntry, TemplateGroup, TemplateInput,
+    TemplateInputKind, TemplateMount, TemplatePlanQuery, TemplateSecretKind, TemplateService,
+    TemplateSource, TemplateSpec, TemplateVolume, Trusted, template_catalog,
+    validate_template_spec,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -84,6 +85,8 @@ fn image_service(key: &str, env: BTreeMap<String, TemplateEnvEntry>) -> Template
         },
         template: None,
         start_command: None,
+        replace_entrypoint: None,
+        after: Vec::new(),
         pre_deploy_command: None,
         healthcheck: None,
         replicas: None,
@@ -91,7 +94,11 @@ fn image_service(key: &str, env: BTreeMap<String, TemplateEnvEntry>) -> Template
         stop_grace_period: None,
         stop_signal: None,
         restart_policy: None,
+        build: None,
         public: None,
+        domains: Vec::new(),
+        cpu_limit: None,
+        mem_limit: None,
         env,
     }
 }
@@ -114,6 +121,110 @@ fn every_catalog_template_plans_commits_and_lowers_cleanly() {
             "catalog template {id} has unexpected missing secrets"
         );
     }
+}
+
+#[test]
+fn a_repository_service_installs_with_its_build_limits_and_domains_only_when_required() {
+    let (_keypair, mut trusted) = with_cluster_domain();
+    trusted.repositories = vec![AuthorizedRepository {
+        repository: backend::repo_name("acme/shop"),
+        repository_id: backend::repo_id(11),
+        access: ServiceGitAccess::Public,
+        default_branch: backend::git_branch("main"),
+        branches: vec![backend::git_branch("dev")],
+    }];
+    let mut web = image_service("web", BTreeMap::new());
+    web.source = TemplateSource::Repository {
+        repository: backend::repo_name("acme/shop"),
+        branch: Some(backend::git_branch("dev")),
+        root_dir: Some("/apps/web".to_owned()),
+    };
+    web.build = Some(TemplateBuild {
+        method: Some(BuildMethod::Dockerfile),
+        dockerfile_path: Some("docker/web.Dockerfile".to_owned()),
+        command: None,
+    });
+    web.cpu_limit = Some(0.5);
+    web.mem_limit = Some(1.0);
+    web.domains = vec![TemplateDomain {
+        hostname: Hostname::parse("shop.acme.com").unwrap(),
+        port: Some(3000),
+    }];
+    let mut spec = base_spec(vec![web]);
+
+    let (store, who) = shop();
+    for (requires, missing) in [
+        (vec!["domains", "limits"], "repository"),
+        (vec!["repository", "limits"], "domains"),
+        (vec!["repository", "domains"], "limits"),
+    ] {
+        spec.requires = requires.into_iter().map(str::to_owned).collect();
+        let err = store
+            .read(&who, &TemplatePlanQuery::of(spec.clone()))
+            .unwrap_err();
+        assert!(
+            err.message.contains(&format!("\"{missing}\" in requires")),
+            "{}",
+            err.message
+        );
+    }
+    spec.requires = vec![
+        "repository".to_owned(),
+        "domains".to_owned(),
+        "limits".to_owned(),
+    ];
+
+    let planned = store.read(&who, &TemplatePlanQuery::of(spec)).unwrap();
+    assert_eq!(
+        planned
+            .post_batch_domains
+            .iter()
+            .map(|domain| (domain.hostname.as_ref().map(Hostname::as_str), domain.port))
+            .collect::<Vec<_>>(),
+        [(Some("shop.acme.com"), Some(Some(3000)))]
+    );
+    let refused = store
+        .write_trusted(&who, &planned.batch, &with_cluster_domain().1)
+        .unwrap_err();
+    assert_eq!(refused.code, RpcErrorCode::NotFound);
+    store.write_trusted(&who, &planned.batch, &trusted).unwrap();
+    let values = json!(
+        store
+            .read(
+                &who,
+                &EnvironmentQuery {
+                    environment: EnvironmentRef::default(),
+                    path: Some(
+                        SettingPath::parse(planned.services.get("web").unwrap().as_str()).unwrap()
+                    ),
+                    all: false,
+                },
+            )
+            .unwrap()
+            .values
+    );
+    for (setting, value) in [
+        ("repository", json!("acme/shop")),
+        ("branch", json!("dev")),
+        ("rootDir", json!("/apps/web")),
+        ("buildMethod", json!("dockerfile")),
+        ("dockerfilePath", json!("docker/web.Dockerfile")),
+        ("cpuLimit", json!(0.5)),
+        ("memLimit", json!(1.0)),
+    ] {
+        assert_eq!(values.get(setting), Some(&value), "{setting} in {values}");
+    }
+
+    let mut image = image_service("worker", BTreeMap::new());
+    image.build = Some(TemplateBuild::default());
+    let err = store
+        .read(&who, &TemplatePlanQuery::of(base_spec(vec![image])))
+        .unwrap_err();
+    assert!(
+        err.message.contains("build needs a repository source"),
+        "{}",
+        err.message
+    );
 }
 
 #[test]
@@ -608,6 +719,8 @@ fn sole_input_and_split_token_injection_escape_as_literals() {
             },
             template: None,
             start_command: None,
+            replace_entrypoint: None,
+            after: Vec::new(),
             pre_deploy_command: None,
             healthcheck: None,
             replicas: None,
@@ -615,7 +728,11 @@ fn sole_input_and_split_token_injection_escape_as_literals() {
             stop_grace_period: None,
             stop_signal: None,
             restart_policy: None,
+            build: None,
             public: None,
+            domains: Vec::new(),
+            cpu_limit: None,
+            mem_limit: None,
             env,
         }],
         volumes: Vec::new(),
@@ -721,6 +838,8 @@ fn validate_template_spec_rejects_reserved_inputs_service_and_ambiguous_group_me
             },
             template: None,
             start_command: None,
+            replace_entrypoint: None,
+            after: Vec::new(),
             pre_deploy_command: None,
             healthcheck: None,
             replicas: None,
@@ -728,7 +847,11 @@ fn validate_template_spec_rejects_reserved_inputs_service_and_ambiguous_group_me
             stop_grace_period: None,
             stop_signal: None,
             restart_policy: None,
+            build: None,
             public: None,
+            domains: Vec::new(),
+            cpu_limit: None,
+            mem_limit: None,
             env: BTreeMap::new(),
         }],
         volumes: Vec::new(),
@@ -756,6 +879,8 @@ fn validate_template_spec_rejects_reserved_inputs_service_and_ambiguous_group_me
             },
             template: None,
             start_command: None,
+            replace_entrypoint: None,
+            after: Vec::new(),
             pre_deploy_command: None,
             healthcheck: None,
             replicas: None,
@@ -763,7 +888,11 @@ fn validate_template_spec_rejects_reserved_inputs_service_and_ambiguous_group_me
             stop_grace_period: None,
             stop_signal: None,
             restart_policy: None,
+            build: None,
             public: None,
+            domains: Vec::new(),
+            cpu_limit: None,
+            mem_limit: None,
             env: BTreeMap::new(),
         }],
         volumes: vec![TemplateVolume {
@@ -929,6 +1058,8 @@ fn image_input_spec(image: &str, inputs: Vec<TemplateInput>) -> TemplateSpec {
             },
             template: None,
             start_command: None,
+            replace_entrypoint: None,
+            after: Vec::new(),
             pre_deploy_command: None,
             healthcheck: None,
             replicas: None,
@@ -936,7 +1067,11 @@ fn image_input_spec(image: &str, inputs: Vec<TemplateInput>) -> TemplateSpec {
             stop_grace_period: None,
             stop_signal: None,
             restart_policy: None,
+            build: None,
             public: None,
+            domains: Vec::new(),
+            cpu_limit: None,
+            mem_limit: None,
             env: BTreeMap::new(),
         }],
         volumes: Vec::new(),

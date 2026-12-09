@@ -47,7 +47,7 @@ impl VolumeStorage {
     ) -> Result<(), RpcError> {
         let into = VolumeName::try_from(&request.into)?;
         let refused = |message: String| SwitchError::Precondition.rpc_error(message);
-        let (held, installation) = self.admit_mutation().await?;
+        let held = self.admit_mutation().await?;
         let pool = self.one_pool().await?;
         let datasets = self.datasets(&pool).await?;
         if Self::dataset(&datasets, &pool, &into)?.is_some() {
@@ -128,7 +128,7 @@ impl VolumeStorage {
                 received
             })
             .map_err(|Busy| refused(format!("Volume {into} is still receiving")))?;
-        drop((held, installation));
+        drop(held);
         result
             .await
             .unwrap_or_else(|_| Err(format!("the receive into {into} ended without an answer")))
