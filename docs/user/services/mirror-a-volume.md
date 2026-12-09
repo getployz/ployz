@@ -151,7 +151,7 @@ with `ployz volume mirror rm`.
 ## Good to know
 
 - **A mirror isn't an offsite backup.** It holds the data as of its last refresh, on another of
-  your servers. For a copy off your servers, see [Back up a database](databases.md#back-up-a-database).
+  your servers. For a copy off your servers, [back up your volumes](backups.md).
 - **A mirror that fell behind for good gets a full copy.** When the volume's server no longer
   holds any point the mirror has, the next refresh or move sends the whole volume.
 - **With Ployz Cloud, deleting a volume deletes its mirror.** So does deleting its environment.

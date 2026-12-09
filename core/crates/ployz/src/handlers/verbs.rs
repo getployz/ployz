@@ -862,6 +862,7 @@ pub(crate) const BACKUP_ADOPT: Verb = Verb::local(
     backup::adopt_command,
     Run::Result(backup::adopt),
 )
+.docs("servers/recovery-code.md")
 .stdin(&[("--credentials-stdin", Stdin::Only)]);
 pub(crate) const BACKUP_LIST: Verb = Verb::local(
     "backup list",

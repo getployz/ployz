@@ -195,7 +195,7 @@ that's trying to get around it: anything that holds your own `ployz` login can s
 `ployz` request with `--yes`, as if you'd answered in a terminal. An
 [agent login](../cli/overview.md#log-an-agent-in) and CI tokens can't. Keep tokens you give an agent short-lived: a token can't make or
 revoke tokens, so revoking it cuts the agent off. Keep
-[backups](../services/databases.md#back-up-a-database) of data you can't lose.
+[backups](../services/backups.md) of data you can't lose.
 
 ## Billing
 
