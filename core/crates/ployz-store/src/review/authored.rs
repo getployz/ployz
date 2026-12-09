@@ -2862,6 +2862,7 @@ mod tests {
         let hostname = ServiceManagedHostname {
             prefix: "app".to_owned(),
             target_port: Some(8080),
+            login: None,
         };
         vec![
             case(

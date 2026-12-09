@@ -2922,6 +2922,7 @@ fn a_service_handing_a_hostname_to_a_blocked_one_is_blocked_too() {
             load_balancer_port: NonZeroU16::new(80).unwrap(),
             container_port: NonZeroU16::new(80).unwrap(),
             http_protocol: HttpProtocol::Http,
+            login: None,
         }];
         spec
     };
@@ -4415,6 +4416,7 @@ fn a_hostname_and_a_volume_handed_opposite_ways_are_refused_with_the_reason() {
         load_balancer_port: NonZeroU16::new(80).unwrap(),
         container_port: NonZeroU16::new(80).unwrap(),
         http_protocol: HttpProtocol::Http,
+        login: None,
     };
     let mut held = replicated("db");
     held.ports = vec![ingress.clone()];

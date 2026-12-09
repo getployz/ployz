@@ -377,6 +377,7 @@ impl ServiceSettingInput {
                         "routes",
                         "Expected a port from 1–65535",
                     )?;
+                    route_login(route.login.as_ref(), "routes")?;
                 }
                 Ok(())
             }
@@ -549,7 +550,15 @@ fn managed_hostname(value: &mut ServiceManagedHostname) -> Result<(), ConfigErro
         value.target_port != Some(0),
         "managedHostnames",
         "Expected a port from 1–65535",
-    )
+    )?;
+    route_login(value.login.as_ref(), "managedHostnames")
+}
+
+fn route_login(login: Option<&super::ServiceRouteLogin>, path: &str) -> Result<(), ConfigError> {
+    match login.map(super::ServiceRouteLogin::lowered) {
+        Some(Err(error)) => Err(ConfigError::at(path, &error.to_string())),
+        _ => Ok(()),
+    }
 }
 
 fn hostname_prefix(value: &mut String) -> Result<(), ConfigError> {

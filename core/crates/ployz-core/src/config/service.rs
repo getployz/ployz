@@ -649,6 +649,47 @@ pub struct ServiceRoute {
     pub id: String,
     pub hostname: String,
     pub target_port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub login: Option<ServiceRouteLogin>,
+}
+
+/// The Ployz login a domain asks for. Present with no paths, it gates every path.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServiceRouteLogin {
+    /// Paths anyone reaches without signing in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub open: Vec<String>,
+    /// The only paths that need the login.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub only: Vec<String>,
+    /// The header the app reads the signed-in person's email from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub user_header: Option<String>,
+}
+
+impl ServiceRouteLogin {
+    /// # Errors
+    /// Names the first path or header that isn't one, or both kinds of paths.
+    pub fn lowered(&self) -> Result<crate::IngressLogin, crate::ValueError> {
+        let paths = |list: &[String]| {
+            list.iter()
+                .map(|path| crate::LoginPath::parse(path.trim()))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        crate::IngressLogin::new(
+            paths(&self.open)?,
+            paths(&self.only)?,
+            self.user_header
+                .as_deref()
+                .map(|header| crate::UserHeader::parse(header.trim()))
+                .transpose()?,
+        )
+    }
 }
 
 /// A managed hostname label. A null target follows container PORT.
@@ -657,6 +698,9 @@ pub struct ServiceRoute {
 pub struct ServiceManagedHostname {
     pub prefix: String,
     pub target_port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub login: Option<ServiceRouteLogin>,
 }
 
 /// How a repository source's image is described for building.

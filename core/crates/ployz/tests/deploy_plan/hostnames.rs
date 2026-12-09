@@ -545,6 +545,7 @@ fn ingress_web(hostname: IngressHost) -> RequestedServiceSpec {
         load_balancer_port: NonZeroU16::new(80).unwrap(),
         container_port: NonZeroU16::new(80).unwrap(),
         http_protocol: HttpProtocol::Http,
+        login: None,
     }];
     spec
 }

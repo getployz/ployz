@@ -32,6 +32,7 @@ fn rotated_on(machine: &Machine, hex: char, rotation: CopyRotation) -> Container
             load_balancer_port: std::num::NonZeroU16::new(443).unwrap(),
             container_port: std::num::NonZeroU16::new(80).unwrap(),
             http_protocol: ployz_core::HttpProtocol::Http,
+            login: None,
         }];
     })
     .unwrap();

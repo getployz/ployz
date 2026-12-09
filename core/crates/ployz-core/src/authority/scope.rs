@@ -251,6 +251,8 @@ pub enum Ask<'a> {
     MirrorStop,
     Confirmation,
     Retire,
+    /// Opening a domain behind a Ployz login.
+    Login,
 }
 
 impl Ask<'_> {
@@ -276,13 +278,17 @@ impl Ask<'_> {
             Self::MirrorStop => "a mirror's removal",
             Self::Confirmation => "a start that may lose data",
             Self::Retire => "stopping an old copy for good",
+            Self::Login => "a login to a domain",
         }
     }
 
     /// Whether a session may sign this. Everything else asks the passkey itself.
     #[must_use]
     pub const fn in_session(self) -> bool {
-        matches!(self, Self::Version { forgets: false, .. } | Self::Removal)
+        matches!(
+            self,
+            Self::Version { forgets: false, .. } | Self::Removal | Self::Login
+        )
     }
 
     const fn caps(self) -> CapSet {
@@ -302,6 +308,7 @@ impl Ask<'_> {
             Self::Key | Self::Recovery => CapSet::bit(Cap::Key),
             Self::Join | Self::PrivateAccess => CapSet::bit(Cap::Join),
             Self::Removal => CapSet::bit(Cap::Remove),
+            Self::Login => 0,
         })
     }
 }

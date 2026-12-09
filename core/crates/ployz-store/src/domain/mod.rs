@@ -516,6 +516,7 @@ pub(crate) fn add_domain(
                     id: route_id(hostname.as_str()),
                     hostname: hostname.to_string(),
                     target_port: add.port,
+                    login: None,
                 }),
             }
             let name = DomainName::Custom {
@@ -559,6 +560,7 @@ pub(crate) fn add_domain(
                     managed.push(ServiceManagedHostname {
                         prefix: prefix.clone(),
                         target_port: add.port,
+                        login: None,
                     });
                     (prefix, add.port, true, true)
                 }
@@ -1208,6 +1210,7 @@ pub(crate) fn expand(
         for ServiceManagedHostname {
             prefix,
             target_port,
+            login,
         } in managed
         {
             let hostname = generated_hostname(&prefix, &cluster_domain);
@@ -1215,6 +1218,7 @@ pub(crate) fn expand(
                 id: route_id(&hostname),
                 hostname,
                 target_port,
+                login,
             });
         }
     }

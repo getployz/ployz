@@ -793,6 +793,12 @@ fn lower_ports(
             load_balancer_port: std::num::NonZeroU16::new(443).expect("HTTPS port is nonzero"),
             container_port,
             http_protocol: HttpProtocol::Https,
+            login: route
+                .login
+                .as_ref()
+                .map(super::ServiceRouteLogin::lowered)
+                .transpose()
+                .map_err(lowering_error)?,
         });
     }
     Ok(ports)

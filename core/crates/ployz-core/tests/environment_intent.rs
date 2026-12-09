@@ -380,6 +380,7 @@ fn public_domain_availability_and_producer_follow_routes() {
         .push(ServiceManagedHostname {
             prefix: "web".into(),
             target_port: None,
+            login: None,
         });
     let unexpanded_service = saved.services.first().unwrap();
     assert!(provides_public_domain(unexpanded_service));
@@ -399,11 +400,13 @@ fn public_domain_availability_and_producer_follow_routes() {
         id: "r1".into(),
         hostname: "app.example.com".into(),
         target_port: None,
+        login: None,
     });
     routes.push(ServiceRoute {
         id: "r2".into(),
         hostname: "web.acme.ployz.app".into(),
         target_port: None,
+        login: None,
     });
     assert_eq!(
         public_domain(saved.services.first().unwrap()),

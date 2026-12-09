@@ -1793,6 +1793,7 @@ fn ingress(hostname: &str, port: u16, http_protocol: HttpProtocol) -> PortPublic
         load_balancer_port: port.try_into().unwrap(),
         container_port: port.try_into().unwrap(),
         http_protocol,
+        login: None,
     }
 }
 

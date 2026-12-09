@@ -1046,6 +1046,7 @@ fn ingress(hostname: &str, http_protocol: HttpProtocol) -> PortPublication {
         load_balancer_port: 443.try_into().unwrap(),
         container_port: 8080.try_into().unwrap(),
         http_protocol,
+        login: None,
     }
 }
 
