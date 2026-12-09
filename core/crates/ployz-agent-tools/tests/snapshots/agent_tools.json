@@ -1293,7 +1293,7 @@
       "title": "Check a public domain"
     },
     {
-      "description": "Give a Service a public domain (a hostname the member owns, or on Ployz Cloud a generated one under the Cluster Domain), or change the port a domain reaches or a generated domain's prefix, which changes its hostname. Staged until the next deploy. A custom hostname also needs DNS records, which the result lists. After the deploy, `domain_check` shows whether it is ready.",
+      "description": "Give a Service a public domain (a hostname the member owns, or on Ployz Cloud a generated one under the Cluster Domain), or change the port a domain reaches, a generated domain's prefix (which changes its hostname), or its Ployz login. Staged until the next deploy. A custom hostname also needs DNS records, which the result lists. After the deploy, `domain_check` shows whether it is ready.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
@@ -1324,6 +1324,35 @@
             "maxLength": 253,
             "pattern": "^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z]{2,63}$",
             "type": "string"
+          },
+          "login": {
+            "additionalProperties": false,
+            "description": "Require a Ployz login; `{}` gates every path. Replaces the domain's login.",
+            "properties": {
+              "only": {
+                "description": "The only paths that need it. Not with open.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "open": {
+                "description": "Paths open without the login, e.g. `/webhook/*`.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "user_header": {
+                "description": "Header naming who signed in, e.g. `X-WEBAUTH-USER`.",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "no_login": {
+            "description": "When changing a domain, drop its login.",
+            "type": "boolean"
           },
           "port": {
             "description": "Container port the domain reaches, e.g. `8080`. A new domain defaults to the container's PORT; a changed one keeps its port.",

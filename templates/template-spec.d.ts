@@ -36,6 +36,20 @@ export type Replicas = number | RegionReplicas | ReplicaRows;
 
 export type ServiceRestartPolicy = 'unless-stopped' | 'always' | 'on-failure' | 'no';
 
+export type ServiceRouteLogin = {
+/**
+ * Paths anyone reaches without signing in.
+ */
+open?: Array<string>,
+/**
+ * The only paths that need the login.
+ */
+only?: Array<string>,
+/**
+ * The header the app reads the signed-in person's email from.
+ */
+userHeader?: string, };
+
 export type ServiceStopSignal = "SIGTERM" | "SIGINT" | "SIGQUIT" | "SIGHUP" | "SIGUSR1" | "SIGUSR2" | "SIGWINCH";
 
 export type ServiceTemplate = { id: ServiceTemplateId,
@@ -72,9 +86,11 @@ export type TemplateInput = { key: string, label: string, hint?: string, kind: T
 
 export type TemplateInputKind = "string" | "number" | "boolean" | "select" | "secret";
 
+export type TemplateLogin = true | ServiceRouteLogin;
+
 export type TemplateMount = { service: string, path: string, };
 
-export type TemplatePublic = { port?: number, };
+export type TemplatePublic = { port?: number, login?: TemplateLogin, };
 
 export type TemplateService = { key: string, source: TemplateSource, template?: ServiceTemplate, startCommand?: string, preDeployCommand?: string, healthcheck?: TemplateHealthcheck, replicas?: Replicas, stopGracePeriod?: number, stopSignal?: ServiceStopSignal, restartPolicy?: ServiceRestartPolicy, public?: TemplatePublic, env: { [key in string]: TemplateEnvEntry }, };
 
