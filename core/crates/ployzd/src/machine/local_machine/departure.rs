@@ -2,15 +2,50 @@
 
 use ployz_core::{
     ForgetRequest, Forgotten, LeaveRequest, Left, LeftPhase, LocalMachinePhase, RpcError,
-    RpcErrorCode, StorageDeparture,
-    authority::{AuthorityRefusal, Purpose, RemovalFacts, Timestamp, removal},
+    RpcErrorCode, SealingPublicKey, StorageDeparture,
+    authority::{
+        AuthorityRefusal, Purpose, RemovalFacts, Signed, Statement, Timestamp, TrustedKeys, removal,
+    },
 };
 
 use crate::machine::{RecordOwner, store::PreparedReset};
 
 use super::{Error, LocalMachine, Scope};
 
+pub(super) struct ApprovalClock {
+    pub(super) cluster: Option<SealingPublicKey>,
+    pub(super) trusted: TrustedKeys,
+    pub(super) now: Timestamp,
+}
+
 impl LocalMachine {
+    pub(super) async fn approval_clock<T: Statement>(
+        &self,
+        approval: &Signed<T>,
+    ) -> Result<ApprovalClock, Error> {
+        let record = self.record();
+        let cluster = self.cluster_key(record.phase());
+        let (trusted, now) = match cluster {
+            Some(cluster) if approval.carries_session() => {
+                let clock = self
+                    .approvals
+                    .floor_and_read_session_clock(cluster, Timestamp::now)
+                    .await?;
+                let now = clock.now;
+                (record.trusted_keys().with_session_clock(clock), now)
+            }
+            _ => (
+                record.trusted_keys(),
+                self.approvals.observed_now(Timestamp::now).await?,
+            ),
+        };
+        Ok(ApprovalClock {
+            cluster,
+            trusted,
+            now,
+        })
+    }
+
     /// Forget another Machine: record it here as removed, then delete its replicated row. The
     /// local record comes first, so once a Forget answers, this Machine refuses the
     /// Machine's join and its row even before the delete reaches its store. A missing row
@@ -66,22 +101,11 @@ impl LocalMachine {
                 .ok_or(Error::RemovalRefused(AuthorityRefusal::Unsigned {
                     purpose: Purpose::Workflow,
                 }))?;
-        let record = self.record();
-        let cluster = self.cluster_key(record.phase());
-        let (trusted, now) = match cluster {
-            Some(cluster) if approval.carries_session() => {
-                let clock = self
-                    .approvals
-                    .floor_and_read_session_clock(cluster, Timestamp::now)
-                    .await?;
-                let now = clock.now;
-                (record.trusted_keys().with_session_clock(clock), now)
-            }
-            _ => (
-                record.trusted_keys(),
-                self.approvals.observed_now(Timestamp::now).await?,
-            ),
-        };
+        let ApprovalClock {
+            cluster,
+            trusted,
+            now,
+        } = self.approval_clock(approval).await?;
         let facts = RemovalFacts {
             trusted: &trusted,
             cluster,

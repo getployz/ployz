@@ -250,6 +250,7 @@ mod tests {
             load_balancer_port: 80.try_into().unwrap(),
             container_port: 80.try_into().unwrap(),
             http_protocol,
+            login: None,
         }
     }
 

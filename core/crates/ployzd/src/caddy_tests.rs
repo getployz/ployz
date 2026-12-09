@@ -1793,6 +1793,7 @@ fn ingress(hostname: &str, port: u16, http_protocol: HttpProtocol) -> PortPublic
         load_balancer_port: port.try_into().unwrap(),
         container_port: port.try_into().unwrap(),
         http_protocol,
+        login: None,
     }
 }
 
@@ -1966,4 +1967,118 @@ fn every_routed_hostname_has_a_tunnel_site_that_keeps_the_visitors_scheme() {
         upstreams(&tunnel(&config, Some("new.example.com")).unwrap()),
         ["10.210.1.2:8443"]
     );
+}
+
+#[test]
+fn a_login_site_asks_the_gate_before_its_app_and_strips_who_signed_in() {
+    use ployz_core::{IngressLogin, LoginPath, UserHeader};
+    let mut projection = renderer_projection();
+    let site = projection
+        .sites
+        .iter_mut()
+        .find(|site| site.hostname.as_str() == "example.com")
+        .unwrap();
+    site.publication.as_mut().unwrap().login = Some(
+        IngressLogin::new(
+            vec![LoginPath::parse("/webhook/*").unwrap()],
+            Vec::new(),
+            Some(UserHeader::parse("X-WEBAUTH-USER").unwrap()),
+        )
+        .unwrap(),
+    );
+    let config = config(&projection);
+    let gate = json!({
+        "Ployz-Login-Host": ["example.com"],
+        "Ployz-Login": ["eyJvcGVuIjpbIi93ZWJob29rLyoiXSwidXNlcl9oZWFkZXIiOiJYLVdFQkFVVEgtVVNFUiJ9"],
+        "Ployz-Login-Uri": ["{http.request.orig_uri}"],
+        "Ployz-Request-Id": ["{http.request.uuid}"],
+    });
+    let origin = tunnel_origin_listener();
+    for listen in [HTTP, origin.as_str()] {
+        let routes = site_of(&config, listen, Some("example.com"));
+        let reserved = routes
+            .iter()
+            .find(|route| route["match"][0]["path"][0] == "/.ployz/*")
+            .expect("the gate's own paths");
+        assert_eq!(
+            reserved["handle"][0]["routes"][0]["handle"][0],
+            json!({
+                "handler": "reverse_proxy",
+                "upstreams": [{"dial": "unix//run/ingress/login/gate.sock"}],
+                "headers": {"request": {"set": gate}},
+            })
+        );
+        let len = routes.len();
+        assert_eq!(
+            routes[len - 3],
+            json!({"handle": [{"handler": "headers", "request": {"delete": [
+                "Ployz-User", "Ployz_User",
+                "X-WEBAUTH-USER", "X-WEBAUTH_USER", "X_WEBAUTH-USER", "X_WEBAUTH_USER",
+            ]}}]})
+        );
+        assert_eq!(
+            routes[len - 2]["handle"][0],
+            json!({
+                "handler": "reverse_proxy",
+                "upstreams": [{"dial": "unix//run/ingress/login/gate.sock"}],
+                "rewrite": {"method": "GET", "uri": "/check"},
+                "headers": {"request": {"set": gate}},
+                "handle_response": [{
+                    "match": {"status_code": [2]},
+                    "routes": [
+                        {"handle": [{"handler": "headers", "request": {"delete": ["Cookie"]}}]},
+                        {
+                            "match": [{"not": [{"vars": {"{http.reverse_proxy.header.Ployz-Cookie}": [""]}}]}],
+                            "handle": [{"handler": "headers", "request": {"set": {"Cookie": ["{http.reverse_proxy.header.Ployz-Cookie}"]}}}],
+                        },
+                        {
+                            "match": [{"not": [{"vars": {"{http.reverse_proxy.header.Ployz-User}": [""]}}]}],
+                            "handle": [{"handler": "headers", "request": {"set": {
+                                "Ployz-User": ["{http.reverse_proxy.header.Ployz-User}"],
+                                "X-WEBAUTH-USER": ["{http.reverse_proxy.header.Ployz-User}"],
+                            }}}],
+                        },
+                    ],
+                }],
+            })
+        );
+        assert_eq!(upstreams(routes), ["10.210.1.2:8080", "10.210.2.2:8080"]);
+    }
+    let plain = site_of(&config, HTTPS, Some("secure.example.com"));
+    assert!(
+        !Value::from(plain.to_vec())
+            .to_string()
+            .contains("gate.sock")
+    );
+}
+
+#[test]
+fn a_public_hostname_of_a_service_that_names_its_users_strips_their_header() {
+    use ployz_core::UserHeader;
+    let mut projection = renderer_projection();
+    let site = projection
+        .sites
+        .iter_mut()
+        .find(|site| site.hostname.as_str() == "example.com")
+        .unwrap();
+    site.publication.as_mut().unwrap().user_headers =
+        [UserHeader::parse("X-WEBAUTH-USER").unwrap()].into();
+    let config = config(&projection);
+    for listen in [HTTP, tunnel_origin_listener().as_str()] {
+        let routes = site_of(&config, listen, Some("example.com"));
+        let len = routes.len();
+        assert_eq!(
+            routes[len - 2],
+            json!({"handle": [{"handler": "headers", "request": {"delete": [
+                "Ployz-User", "Ployz_User",
+                "X-WEBAUTH-USER", "X-WEBAUTH_USER", "X_WEBAUTH-USER", "X_WEBAUTH_USER",
+            ]}}]})
+        );
+        assert_eq!(upstreams(routes), ["10.210.1.2:8080", "10.210.2.2:8080"]);
+        assert!(
+            !Value::from(routes.to_vec())
+                .to_string()
+                .contains("gate.sock")
+        );
+    }
 }

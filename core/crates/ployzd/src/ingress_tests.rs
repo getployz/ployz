@@ -32,6 +32,8 @@ pub(crate) fn renderer_projection() -> IngressProjection {
             owner: owner.clone(),
             http,
             https,
+            login: None,
+            user_headers: Default::default(),
         })
     };
     IngressProjection {

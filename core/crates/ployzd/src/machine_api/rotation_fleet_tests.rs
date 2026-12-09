@@ -765,6 +765,7 @@ fn spec(name: &str) -> ResolvedServiceSpec {
         load_balancer_port: std::num::NonZeroU16::new(443).unwrap(),
         container_port: std::num::NonZeroU16::new(80).unwrap(),
         http_protocol: ployz_core::HttpProtocol::Http,
+        login: None,
     }];
     spec
 }

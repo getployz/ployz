@@ -1246,6 +1246,14 @@ pub enum PlanError {
         /// The Servers left out for it, in snapshot order. Never empty.
         names: Vec<MachineName>,
     },
+    #[error(
+        "Upgrade {} first. {service} has a domain that requires Ployz login, which needs a newer Ployz on every ingress server.",
+        all_of(names.iter().map(ToString::to_string))
+    )]
+    IngressLoginUnsupported {
+        service: ServiceName,
+        names: Vec<MachineName>,
+    },
     /// No Server in a region the Service runs in can run it.
     #[error("{}", region_unmatched(regions))]
     RegionUnmatched {
@@ -1701,7 +1709,8 @@ impl PlanError {
             | Self::CannotMove { .. }
             | Self::FirstCopyUnfit { .. }
             | Self::FailoverNeverStarted { .. }
-            | Self::VolumeOriginsUnchecked { .. } => row(Conflict, Conflict, Internal, false),
+            | Self::VolumeOriginsUnchecked { .. }
+            | Self::IngressLoginUnsupported { .. } => row(Conflict, Conflict, Internal, false),
             Self::RegionUnmatched { .. }
             | Self::VolumeOutsideRegion { .. }
             | Self::VolumeOutsideRows { .. }
@@ -1769,6 +1778,7 @@ impl PlanError {
             | Self::FirstCopyUnfit { .. }
             | Self::FailoverNeverStarted { .. }
             | Self::VolumeOriginsUnchecked { .. }
+            | Self::IngressLoginUnsupported { .. }
             | Self::RegionUnmatched { .. }
             | Self::VolumeOutsideRegion { .. }
             | Self::VolumeOutsideRows { .. }
@@ -1804,7 +1814,8 @@ impl PlanError {
                 "volume": volume,
                 "dropped": hold.dropped,
             }),
-            Self::VolumeOriginsUnchecked { names, .. } => serde_json::json!({
+            Self::VolumeOriginsUnchecked { names, .. }
+            | Self::IngressLoginUnsupported { names, .. } => serde_json::json!({
                 "reason": "upgrade_required",
                 "servers": names,
             }),
