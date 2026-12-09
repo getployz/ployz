@@ -94,11 +94,7 @@ export type TemplateMount = { service: string, path: string, };
 
 export type TemplatePublic = { port?: number, };
 
-export type TemplateService = { key: string, source: TemplateSource, build?: TemplateBuild, template?: ServiceTemplate, startCommand?: string, preDeployCommand?: string, healthcheck?: TemplateHealthcheck, replicas?: Replicas, stopGracePeriod?: number, stopSignal?: ServiceStopSignal, restartPolicy?: ServiceRestartPolicy, public?: TemplatePublic,
-/**
- * Custom domains, attached once the services exist.
- */
-domains?: Array<TemplateDomain>,
+export type TemplateService = { key: string, source: TemplateSource, build?: TemplateBuild, template?: ServiceTemplate, startCommand?: string, preDeployCommand?: string, healthcheck?: TemplateHealthcheck, replicas?: Replicas, stopGracePeriod?: number, stopSignal?: ServiceStopSignal, restartPolicy?: ServiceRestartPolicy, public?: TemplatePublic, domains?: Array<TemplateDomain>,
 /**
  * Most vCPUs each replica may use.
  */

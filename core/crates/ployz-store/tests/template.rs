@@ -159,9 +159,9 @@ fn a_repository_service_installs_with_its_build_limits_and_domains_only_when_req
         root_dir: Some("/apps/web".to_owned()),
     };
     web.build = Some(TemplateBuild {
-        method: Some(BuildMethod::Railpack),
-        dockerfile_path: None,
-        command: Some("pnpm build".to_owned()),
+        method: Some(BuildMethod::Dockerfile),
+        dockerfile_path: Some("docker/web.Dockerfile".to_owned()),
+        command: None,
     });
     web.cpu_limit = Some(0.5);
     web.mem_limit = Some(1.0);
@@ -226,7 +226,8 @@ fn a_repository_service_installs_with_its_build_limits_and_domains_only_when_req
         ("repository", json!("acme/shop")),
         ("branch", json!("dev")),
         ("rootDir", json!("/apps/web")),
-        ("buildCommand", json!("pnpm build")),
+        ("buildMethod", json!("dockerfile")),
+        ("dockerfilePath", json!("docker/web.Dockerfile")),
         ("cpuLimit", json!(0.5)),
         ("memLimit", json!(1.0)),
     ] {

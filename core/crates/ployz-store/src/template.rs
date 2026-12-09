@@ -256,7 +256,6 @@ pub struct TemplateService {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub public: Option<TemplatePublic>,
-    /// Custom domains, attached once the services exist.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<TemplateDomain>>")]
     pub domains: Vec<TemplateDomain>,
@@ -1115,7 +1114,7 @@ pub fn validate_template_spec(spec: &TemplateSpec) -> Result<(), RpcError> {
                 json!({ "service": service.key }),
             ));
         }
-        validate_service_source(spec, service, &input_defs)?;
+        validate_service_requires_and_source(spec, service, &input_defs)?;
     }
 
     let mut volume_keys = BTreeSet::new();
@@ -2059,8 +2058,7 @@ fn propagate_secret_taint(
     tainted
 }
 
-/// A service's source, build and the features they need, which `requires` must name.
-fn validate_service_source(
+fn validate_service_requires_and_source(
     spec: &TemplateSpec,
     service: &TemplateService,
     input_defs: &BTreeMap<&str, &TemplateInput>,
