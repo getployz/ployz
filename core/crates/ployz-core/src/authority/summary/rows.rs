@@ -132,20 +132,18 @@ impl SummaryRow {
         (!chips.is_empty()).then(|| Self::new(label, RowRisk::None, RowShows::Chips { chips }))
     }
 
-    /// `label` as `after` reads it, or from `before` against a version, which reads as
-    /// `fallback` where it leaves the setting out. None when nothing differs.
     pub(super) fn value(
         label: &str,
-        compared: Option<Option<String>>,
+        before: Compared,
         after: Option<String>,
         fallback: &str,
     ) -> Option<Self> {
-        let before = match compared {
-            None => {
+        let before = match before {
+            Compared::NoVersion => {
                 return after.map(|after| Self::new(label, RowRisk::None, plain(None, after)));
             }
-            Some(before) if before == after => return None,
-            Some(before) => before,
+            Compared::Was(before) if before == after => return None,
+            Compared::Was(before) => before,
         };
         let or = |value: Option<String>| value.unwrap_or_else(|| fallback.to_owned());
         Some(Self::new(
@@ -159,8 +157,6 @@ impl SummaryRow {
         Self::new(label, RowRisk::None, plain(before, after))
     }
 
-    /// A mount with a line of its own: the data it holds, a loss when the person must say
-    /// yes to it.
     pub(super) fn mount(mount: &StorageView) -> Self {
         let data = match mount.fresh {
             true => "new",
@@ -186,6 +182,17 @@ impl SummaryRow {
     }
 }
 
+pub(super) enum Compared {
+    NoVersion,
+    Was(Option<String>),
+}
+
+impl Compared {
+    pub(super) fn of<T>(prior: Option<T>, read: impl FnOnce(T) -> Option<String>) -> Self {
+        prior.map_or(Self::NoVersion, |prior| Self::Was(read(prior)))
+    }
+}
+
 fn plain(before: Option<String>, after: String) -> RowShows {
     RowShows::Value {
         before,
@@ -198,7 +205,6 @@ const fn compared(prior: bool, change: VariableChange) -> Option<VariableChange>
     if prior { Some(change) } else { None }
 }
 
-/// Each variable that differs as a chip, warning when one is Sealed.
 pub(super) fn variables(
     views: &[VariableView],
     prior: Option<&RequestedServiceSpec>,
@@ -238,7 +244,6 @@ fn opens_sealed(value: &EnvValue) -> bool {
     }
 }
 
-/// What the Service asks of its host, a warning whenever it asks for any.
 pub(super) fn host(prior: Option<Vec<String>>, now: Vec<String>) -> Option<SummaryRow> {
     let was = prior.as_deref();
     let mark = |line: &String| match was {
@@ -293,8 +298,7 @@ fn login_words(login: Option<&IngressLogin>) -> String {
     }
 }
 
-/// Whether `after` lets a visitor reach more without the login than `before` did.
-fn narrows(before: Option<&IngressLogin>, after: Option<&IngressLogin>) -> bool {
+fn exposes_more(before: Option<&IngressLogin>, after: Option<&IngressLogin>) -> bool {
     let gated = |login: Option<&IngressLogin>| match login.map(|login| &login.paths) {
         None => 0,
         Some(LoginPaths::Only(_)) => 1,
@@ -308,7 +312,6 @@ fn narrows(before: Option<&IngressLogin>, after: Option<&IngressLogin>) -> bool 
             if gated(Some(before)) == 1 && gated(Some(after)) == 1 && dropped(before, after))
 }
 
-/// Each domain's Ployz login, its open paths and the header it sends, as they differ.
 pub(super) fn logins(
     prior: Option<&RequestedServiceSpec>,
     spec: &RequestedServiceSpec,
@@ -321,7 +324,7 @@ pub(super) fn logins(
         let then = known.map(login_words);
         let now = login_words(login);
         if then.as_ref() != Some(&now) && (login.is_some() || known.is_some()) {
-            let risk = match known.is_some() && narrows(before, login) {
+            let risk = match known.is_some() && exposes_more(before, login) {
                 true => RowRisk::Warning,
                 false => RowRisk::None,
             };
@@ -435,7 +438,6 @@ fn port_change(port: &PortPublication) -> (String, bool, PortChange) {
     }
 }
 
-/// The ports that differ, warning when a domain is added or routed elsewhere.
 pub(super) fn ports(
     prior: Option<&RequestedServiceSpec>,
     spec: &RequestedServiceSpec,
@@ -474,7 +476,6 @@ pub(super) fn ports(
     (!ports.is_empty()).then(|| SummaryRow::new("Ports", risk, RowShows::Ports { ports }))
 }
 
-/// Each Config file that differs with its lines, then each mount of one that moved.
 pub(super) fn configs(
     prior: Option<&RequestedServiceSpec>,
     spec: &RequestedServiceSpec,
@@ -541,8 +542,13 @@ pub(super) fn configs(
         for (name, words) in mounted(spec) {
             if let Some(old) = was.get(&name).filter(|old| **old != words) {
                 rows.extend(
-                    SummaryRow::value("Mounted at", Some(Some(old.clone())), Some(words), "")
-                        .map(|row| row.about(&name)),
+                    SummaryRow::value(
+                        "Mounted at",
+                        Compared::Was(Some(old.clone())),
+                        Some(words),
+                        "",
+                    )
+                    .map(|row| row.about(&name)),
                 );
             }
         }
@@ -553,7 +559,6 @@ pub(super) fn configs(
 const DIFF_CONTEXT: usize = 2;
 const DIFF_CELLS: usize = 1_000_000;
 
-/// The lines of `after` against `before`, each change with a little context around it.
 fn text_diff(before: &[u8], after: &[u8]) -> Vec<DiffLine> {
     let (Ok(before), Ok(after)) = (std::str::from_utf8(before), std::str::from_utf8(after)) else {
         return Vec::new();
@@ -564,7 +569,7 @@ fn text_diff(before: &[u8], after: &[u8]) -> Vec<DiffLine> {
         true => (old.iter().map(|line| (DiffSign::Removed, *line)))
             .chain(new.iter().map(|line| (DiffSign::Added, *line)))
             .collect(),
-        false => common(&old, &new),
+        false => longest_common_lines(&old, &new),
     };
     let changed: Vec<bool> = (signed.iter())
         .map(|(sign, _)| *sign != DiffSign::Kept)
@@ -599,8 +604,7 @@ fn text_diff(before: &[u8], after: &[u8]) -> Vec<DiffLine> {
     lines
 }
 
-/// `old` turned into `new` through their longest common run of lines.
-fn common<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<(DiffSign, &'a str)> {
+fn longest_common_lines<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<(DiffSign, &'a str)> {
     let width = new.len() + 1;
     let mut longest = vec![0_u32; (old.len() + 1) * width];
     let at = |table: &[u32], row: usize, column: usize| {
@@ -636,7 +640,6 @@ fn common<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<(DiffSign, &'a str)> {
     signed
 }
 
-/// Every other setting that differs, each under a name a person reads.
 pub(super) fn settings(
     prior: Option<&BTreeMap<String, Value>>,
     now: &BTreeMap<String, Value>,
@@ -658,7 +661,7 @@ pub(super) fn settings(
             };
             let row = SummaryRow::value(
                 &label,
-                prior.map(|prior| prior.get(path).map(shown)),
+                Compared::of(prior, |prior| prior.get(path).map(shown)),
                 now.get(path).map(shown),
                 &fallback,
             )?;
@@ -714,7 +717,6 @@ fn named(path: &str) -> (String, Option<&str>, Unit) {
     (label.to_owned(), None, unit)
 }
 
-/// `resources.device_reservations` as `Resources device reservations`.
 fn spoken(path: &str) -> String {
     let words = path.replace(['.', '_'], " ");
     let mut chars = words.chars();

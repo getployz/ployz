@@ -947,11 +947,9 @@ pub fn settings(spec: &RequestedServiceSpec, mounted: MountLines) -> Vec<Shown> 
     lines
 }
 
-/// Each signed setting no summary row of its own covers whose value is not the default, by
-/// its path in the spec, such as `resources.memory_bytes`, an object field by field.
 pub(super) fn settings_by_path(
     spec: &RequestedServiceSpec,
-    lined: &[String],
+    shown_in_rows: &[String],
 ) -> BTreeMap<String, Value> {
     let mut value =
         serde_json::to_value(run_fields_cleared(spec)).expect("a spec serializes to JSON");
@@ -971,7 +969,7 @@ pub(super) fn settings_by_path(
         hook.remove("environment");
         by_path(&mut settings, "pre_deploy.", hook, &defaults.hook);
     }
-    leave_out_mounts(spec, &mut fields, lined);
+    leave_out_mounts(spec, &mut fields, shown_in_rows);
     for field in ["name", "placement", "regions", "ports", "configs"] {
         fields.remove(field);
     }
@@ -1003,7 +1001,6 @@ pub(super) fn settings_by_path(
     settings
 }
 
-/// Each field of `fields` whose value is not its default, an object's by each of its own.
 fn by_path(
     settings: &mut BTreeMap<String, Value>,
     prefix: &str,

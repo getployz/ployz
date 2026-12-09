@@ -20,7 +20,6 @@ const tone = { loss: "text-destructive", warning: "text-warning", none: "" } sat
 const sign = (mark: Mark) => mark === "added" ? "+" : mark === "changed" ? "~" : mark === "removed" ? "−" : "";
 const counted = (rows: readonly Row[]) => rows.filter((row) => row.shows.kind !== "note").length;
 
-/** One Service's changes: its risky rows always, the rest behind Show. */
 export function ServiceRows({ summary, names }: { summary: Summary; names: ServiceNames }) {
   const risky = summary.rows.filter((row) => row.risk !== "none");
   const rest = summary.rows.filter((row) => row.risk === "none");
@@ -204,14 +203,14 @@ function Line({ row, children }: { row: Pick<Row, "risk" | "subject" | "label">;
   );
 }
 
-/** Where a Sealed value comes from, when it was sealed under another key or on another Service. */
 function sealedFrom(summary: Summary, name: string, names: ServiceNames) {
   const parts = summary.variables.find((variable) => variable.name === name)?.value ?? [];
   const labels = parts.flatMap((part) => {
     if (part.kind !== "sealed") return [];
     const from = part.service ?? (part.service_id === undefined ? undefined : names.get(part.service_id) ?? "another service");
-    const label = [part.key === name ? null : part.key, from === summary.service ? null : from].filter((word) => word !== null && word !== undefined).join(" from ");
+    const words = [part.key === name ? null : `as ${part.key}`, from === undefined || from === summary.service ? null : `from ${from}`];
+    const label = words.filter((word) => word !== null).join(" ");
     return label === "" ? [] : [label];
   });
-  return labels.length === 0 ? null : <span className="text-muted-foreground">{labels.join(", ")}</span>;
+  return labels.length === 0 ? null : <span className="font-sans text-muted-foreground">{labels.join(", ")}</span>;
 }

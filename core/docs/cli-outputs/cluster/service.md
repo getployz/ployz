@@ -31,10 +31,12 @@ maxRetries = 10 (default)
 memLimit = No limit (default)
 placement = - (default)
 preDeployCommand = - (default)
+preDeployTimeout = 300 (default)
 privateDns = "web" (default)
 registryCredential = - (default)
 replicas = 2 (default 1)
 restartPolicy = "unless-stopped" (default)
+snapshotBeforeStart = None (default)
 startCommand = "sh -c 'echo started; while true; do echo tick; sleep 2; done'" (no default)
 stopGracePeriod = 30 (default)
 stopSignal = Auto (default)
@@ -61,17 +63,17 @@ stdout:
   "changes": [],
   "domains": [],
   "environment": {
-    "id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
+    "id": "8648e073-2beb-4071-835f-51e48bddc845",
     "name": "production",
     "project": "shop",
     "revision": 10
   },
-  "id": "8b4343a1-39ee-459f-af24-09629169a2ac",
-  "lineage": "8b4343a1-39ee-459f-af24-09629169a2ac",
+  "id": "d1415329-5cea-4941-80df-4c5b55456fa8",
+  "lineage": "d1415329-5cea-4941-80df-4c5b55456fa8",
   "name": "web",
   "private_dns": "web",
   "rollout": null,
-  "row": "8b4343a1-39ee-459f-af24-09629169a2ac:node",
+  "row": "d1415329-5cea-4941-80df-4c5b55456fa8:node",
   "settings": [
     {
       "apply": "staged",
@@ -117,6 +119,12 @@ stdout:
     },
     {
       "apply": "staged",
+      "default": 300,
+      "path": "web.preDeployTimeout",
+      "value": 300
+    },
+    {
+      "apply": "staged",
       "default": "web",
       "path": "web.privateDns",
       "value": "web"
@@ -138,6 +146,12 @@ stdout:
       "default": "unless-stopped",
       "path": "web.restartPolicy",
       "value": "unless-stopped"
+    },
+    {
+      "apply": "staged",
+      "default": null,
+      "path": "web.snapshotBeforeStart",
+      "value": null
     },
     {
       "apply": "staged",
@@ -179,7 +193,7 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.GREETING",
-      "row": "8b4343a1-39ee-459f-af24-09629169a2ac:variables.GREETING",
+      "row": "d1415329-5cea-4941-80df-4c5b55456fa8:variables.GREETING",
       "value": "hello"
     },
     {
@@ -198,6 +212,7 @@ stdout:
     },
     "image": "alpine:3.23.3",
     "maxRetries": 10,
+    "preDeployTimeout": 300,
     "privateDns": "web",
     "replicas": 2,
     "restartPolicy": "unless-stopped",
@@ -216,7 +231,7 @@ $ ployz service stop api
 
 stdout:
 ```
-Stopped shop-production/api on gamma.
+Stopped shop-production/api on beta.
 ```
 
 ### service start
@@ -228,7 +243,7 @@ $ ployz service start api
 
 stdout:
 ```
-Started shop-production/api on gamma.
+Started shop-production/api on beta.
 ```
 
 ### service restart
@@ -240,8 +255,8 @@ $ ployz service restart web
 
 stdout:
 ```
+Restarted shop-production/web on gamma.
 Restarted shop-production/web on alpha.
-Restarted shop-production/web on beta.
 ```
 
 ### service restart --json
@@ -258,14 +273,14 @@ stdout:
   "containers": [
     {
       "action": "restart",
-      "container_id": "5e74cad829a75071b1ff813a67fcfafeac7a42c44d1e52a7ee4b6d88587e821c",
-      "machine_id": "a5c34610152840faa932bd5a5878ddb4",
+      "container_id": "a11efbb14c0ff0b288b295ef917a0f0c1afbcca2aba057d0a24d48c32985306a",
+      "machine_id": "33295477ffc144f7a12803048a4cdca1",
       "service": "shop-production/api"
     }
   ],
   "failures": [],
   "notes": [
-    "Restarted shop-production/api on gamma."
+    "Restarted shop-production/api on beta."
   ],
   "omitted": [],
   "untouched": []
@@ -293,7 +308,7 @@ $ ployz service port-forward web 0:80
 
 stdout:
 ```
-Forwarding 127.0.0.1:45525 to shop-production/web (web-3b18a8ccf20d) port 80.
+Forwarding 127.0.0.1:44249 to shop-production/web (web-08de8552391e) port 80.
 ```
 
 stderr:
@@ -306,7 +321,7 @@ Ctrl-C stops it.
 
 stdout:
 ```
-{"container":"b41ee576a7778eda00ba91ad630af3f3e3bd9d92c28b100d349a04b4537be9be","local":"127.0.0.1:41949","remote":"10.210.1.4:80","service":"shop-production/web"}
+{"container":"33c7f7ba4c53799641111b04cadb7065c256a26725310fb2c781148f148239e7","local":"127.0.0.1:44407","remote":"10.210.2.4:80","service":"shop-production/web"}
 ```
 
 stderr:

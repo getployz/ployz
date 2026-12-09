@@ -272,7 +272,6 @@ fn value<'a>(
     }
 }
 
-/// Each chip as `+NAME`, `~NAME` or `-NAME`, a Sealed one with a leading `*`.
 fn chips(summary: &ChangeSummary, label: &str) -> Vec<String> {
     let RowShows::Chips { chips } = &row(summary, label).shows else {
         panic!("{label} shows no chips");
@@ -291,7 +290,6 @@ fn chips(summary: &ChangeSummary, label: &str) -> Vec<String> {
         .collect()
 }
 
-/// No row reads as JSON: a reader sees words, never braces or brackets.
 fn reads_as_words(summary: &ChangeSummary) {
     let text = serde_json::to_value(&summary.rows).unwrap();
     let mut strings = Vec::new();
