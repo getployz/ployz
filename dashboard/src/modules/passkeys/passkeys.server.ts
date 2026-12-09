@@ -63,7 +63,6 @@ export const filedPasskey = (row: { credentialId: string; algorithm: PasskeyKey[
   relying_party: rp,
 });
 
-/** The passkey `userId` filed under `credentialId`, by its codes and the line that adds it on a Server, or null. */
 export const ownPasskeyOfCredential = Effect.fn("Passkeys.ownOfCredential")(function* (userId: string, credentialId: string) {
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({

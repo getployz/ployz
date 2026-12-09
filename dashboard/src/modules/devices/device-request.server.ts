@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
 import { deviceCode } from "@ployz/sdk/authority";
 import { type DeviceMember, deviceRequest } from "#/modules/devices/tables";
@@ -50,7 +50,7 @@ export const readDeviceRequest = Effect.fn("Devices.readDeviceRequest")(function
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({
     code: deviceRequest.code, key: deviceRequest.key, cluster: deviceRequest.cluster, members: deviceRequest.members,
-    approval: freshApproval, approvedAt: deviceRequest.approvedAt, refusal: deviceRequest.refusal, expiresAt: deviceRequest.expiresAt,
+    approval: freshApproval, refusal: deviceRequest.refusal, expiresAt: deviceRequest.expiresAt,
   })
     .from(deviceRequest)
     .where(and(eq(deviceRequest.organizationId, organizationId), eq(deviceRequest.code, code), gt(deviceRequest.expiresAt, checkedNow())))
@@ -81,16 +81,10 @@ export const approveDeviceRequest = Effect.fn("Devices.approveDeviceRequest")(fu
   return rows.length > 0;
 });
 
-/** The passkey whose answer an approval carries, by its credential ID. */
 const Answered = Schema.Struct({
   proposal: Schema.Struct({ assertions: Schema.Array(Schema.Struct({ credential_id: Schema.String })).check(Schema.isMinLength(1)) }),
 });
 
-/**
- * Drop the approval at `code` that `servers` refused for not trusting its passkey, so the next `ployz login` waits for a
- * new one, and keep the refusal for the page. Returns the caller's passkey that answered it, with the commands that trust
- * it, and which of the caller's `devices` can run `ployz device approve`; null when no such request.
- */
 export const refuseDeviceRequest = Effect.fn("Devices.refuseDeviceRequest")(function* (
   caller: { readonly organizationId: string; readonly userId: string },
   code: string,
@@ -107,7 +101,10 @@ export const refuseDeviceRequest = Effect.fn("Devices.refuseDeviceRequest")(func
     : yield* ownPasskeyOfCredential(caller.userId, answered.value.proposal.assertions[0]?.credential_id ?? "");
   yield* drizzle.update(deviceRequest)
     .set({ approval: null, approvedAt: null, refusal: { servers: refused.servers, passkey: passkey?.code ?? null } })
-    .where(and(eq(deviceRequest.organizationId, caller.organizationId), eq(deviceRequest.code, code), eq(deviceRequest.key, refused.key)));
+    .where(and(
+      eq(deviceRequest.organizationId, caller.organizationId), eq(deviceRequest.code, code), eq(deviceRequest.key, refused.key),
+      row.approval === null ? isNull(deviceRequest.approval) : eq(deviceRequest.approval, row.approval),
+    ));
   const from = passkey === null ? null : yield* approvingDevice(caller.userId, refused.devices);
   return { passkey, approveFrom: from?.device ?? null };
 });

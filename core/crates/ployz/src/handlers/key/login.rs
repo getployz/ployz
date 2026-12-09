@@ -117,8 +117,6 @@ pub(in crate::handlers) struct DeviceStep {
     gaps: Gaps,
 }
 
-/// The Servers that refused the approval because they don't trust the passkey that gave
-/// it, and what trusts this computer instead.
 #[derive(Serialize)]
 pub(in crate::handlers) struct Refusal {
     servers: Vec<String>,
@@ -377,7 +375,6 @@ pub(in crate::handlers) async fn trust_this_device(
     })
 }
 
-/// Whether a Server refused the approval because it doesn't trust the passkey that gave it.
 fn distrusts_passkey(error: &RpcError) -> bool {
     error.code.as_str() == ployz_core::FORBIDDEN_CODE
         && error
@@ -385,8 +382,6 @@ fn distrusts_passkey(error: &RpcError) -> bool {
             .ends_with(&AuthorityRefusal::UnknownPasskey.to_string())
 }
 
-/// Tell Cloud the Servers refused its approval, so the next `ployz login` waits for a new
-/// one, and learn the passkey it was and how to trust it.
 async fn report_refusal(
     credential: &Credential,
     key: DeviceKey,

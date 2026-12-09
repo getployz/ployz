@@ -3,7 +3,6 @@ import { queryOptions } from "@tanstack/react-query";
 import { deviceApprovalServerFn } from "#/modules/devices/device-approval.functions";
 
 const POLL_MS = 2_000;
-const APPROVAL_WINDOW_MS = 10 * 60_000;
 
 export function deviceApprovalQueryOptions(organizationSlug: string, code: string) {
   return queryOptions({
@@ -12,8 +11,7 @@ export function deviceApprovalQueryOptions(organizationSlug: string, code: strin
     staleTime: 0,
     refetchInterval: ({ state: { data } }) => {
       if (data === null || data === undefined) return POLL_MS;
-      const open = data.kind === "request" && data.approvedAt !== null && Date.now() - Date.parse(data.approvedAt) < APPROVAL_WINDOW_MS;
-      return open ? POLL_MS : false;
+      return data.kind === "request" && data.approved ? POLL_MS : false;
     },
   });
 }

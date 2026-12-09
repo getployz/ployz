@@ -7,7 +7,6 @@ import { organization } from "#/modules/organization/tables";
 /** A Server a Device trust names, by the Machine ID and WireGuard key its own Inspect reported. */
 export type DeviceMember = KeyMember;
 
-/** The Servers that refused a passkey's approval of the Device because they don't trust that passkey, and which one it was. */
 export type DeviceRefusal = { readonly servers: readonly string[]; readonly passkey: string | null };
 
 /**
