@@ -114,6 +114,23 @@ pub(crate) fn command(command: Command) -> Command {
             .hide(true)
             .help("Found or join a Cluster without Cloud"),
     )
+    .arg(
+        value("bucket", None)
+            .value_name("URL")
+            .requires("standalone")
+            .help("Found the Cluster awaiting the Sealing Key backed up in this bucket, as https://<endpoint>/<bucket>; then run ployz recover --bucket"),
+    )
+    .arg(
+        value("bucket-region", None)
+            .default_value("auto")
+            .requires("bucket")
+            .help("The bucket's region"),
+    )
+    .arg(
+        switch("credentials-stdin", None)
+            .requires("bucket")
+            .help("Read the bucket's access key ID and secret access key from stdin, one per line"),
+    )
 }
 
 pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui::Done, Error> {
@@ -726,6 +743,11 @@ async fn wait_joined(
 /// Without Cloud: found a new context's Cluster, or join the selected context's.
 fn standalone(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui::Done, Error> {
     if context_has_connections(root)? {
+        if leaf_matches(root).get_one::<String>("bucket").is_some() {
+            return Err(Error::usage(
+                "--bucket founds a new Cluster, and this context already has one. Pass --context with a new name.",
+            ));
+        }
         if founding_cluster_name(leaf_matches(root))?.is_some() {
             crate::enrollment::plan::joined_unnamed();
         }

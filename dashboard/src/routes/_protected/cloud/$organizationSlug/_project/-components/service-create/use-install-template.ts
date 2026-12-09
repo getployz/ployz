@@ -22,7 +22,7 @@ import type { CanvasGroupMemberInput } from "#/modules/canvas/canvas-groups";
 import { canvasPositionKey } from "#/modules/canvas/canvas-positions";
 import { fetchStoreView, templatePlanQuery } from "#/modules/config-store/store-view.queries";
 import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
-import { madeSecret } from "#/modules/sealing/made-secret";
+import { besidePublic, madeSecret } from "#/modules/sealing/made-secret";
 import { useSealing } from "#/modules/sealing/use-sealing";
 import {
   GROUP_PAD_TOP,
@@ -249,7 +249,7 @@ export function useInstallTemplate(organizationSlug: string) {
       scope,
       templatePlanQuery({
         environment: target.store,
-        templateId: template.id,
+        spec: template,
         name: name?.trim() || undefined,
         inputs,
         secretInputsProvided,
@@ -347,13 +347,14 @@ export function useInstallTemplate(organizationSlug: string) {
       const sealer = await sealing.sealer();
       const entries = await Promise.all(plan.secretSlots.map(async (slot): Promise<[string, JsonValue]> => {
         if (slot.kind.kind === "generated") {
-          const plaintext = await madeSecret(slot.kind.generator);
+          const made = await madeSecret(slot.kind.generator);
           const encrypted = await sealer({
             key: slot.envKey,
-            value: plaintext,
+            value: made.value,
             target: { environment: plan.environment.id, service: slot.serviceId },
           });
-          return [secretSlotKey(slot), { ...encrypted, generated: slot.kind.generator, replace: true }];
+          const generated = { ...encrypted, generated: slot.kind.generator, replace: true };
+          return [secretSlotKey(slot), besidePublic(generated, made)];
         }
         const plaintext = secretInputs[slot.kind.inputKey];
         if (plaintext === undefined) {

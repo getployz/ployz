@@ -31,6 +31,7 @@ enum ConfigRequest {
     ParseRegionName { value: String },
     FirstServerRegion { servers: Vec<ServerRegion> },
     ParseGenerator { value: String },
+    MakeKeypair { value: String, seed: [u8; 32] },
     TemplateTokens { text: String },
 }
 
@@ -94,11 +95,27 @@ fn answer(input: serde_json::Value) -> Result<serde_json::Value, ConfigError> {
         )
         .expect("a region is JSON")),
         ConfigRequest::ParseGenerator { value } => match Generator::parse(&value) {
-            Ok(Some(generator)) => Ok(serde_json::json!({
-                "length": generator.length(),
-                "alphabet": String::from_utf8_lossy(&generator.alphabet()),
+            Ok(Some(Generator::Characters(characters))) => Ok(serde_json::json!({
+                "length": characters.length(),
+                "alphabet": String::from_utf8_lossy(&characters.alphabet()),
             })),
-            Ok(None) => Err(refused("generated", "Expected a secret(…) call.")),
+            Ok(Some(Generator::Keypair(keypair))) => {
+                Ok(serde_json::json!({ "public": keypair.public_variable() }))
+            }
+            Ok(None) => Err(refused(
+                "generated",
+                "Expected a secret(…) or keypair(…) call.",
+            )),
+            Err(error) => Err(refused("generated", &error.to_string())),
+        },
+        ConfigRequest::MakeKeypair { value, seed } => match Generator::parse(&value) {
+            Ok(Some(Generator::Keypair(keypair))) => {
+                let (secret, public) = keypair.made_from(&seed);
+                Ok(serde_json::json!({ "secret": secret.as_str(), "public": public }))
+            }
+            Ok(Some(Generator::Characters(_)) | None) => {
+                Err(refused("generated", "Expected a keypair(…) call."))
+            }
             Err(error) => Err(refused("generated", &error.to_string())),
         },
         ConfigRequest::TemplateTokens { text } => Ok(references(&text)),
@@ -329,6 +346,11 @@ pub fn recovery_declaration_body(declaration: &str) -> Result<String, JsError> {
 #[wasm_bindgen]
 pub fn recover_body(recover: &str) -> Result<String, JsError> {
     canonical_body::<Recover>(recover)
+}
+
+#[wasm_bindgen]
+pub fn bucket_record_body(record: &str) -> Result<String, JsError> {
+    canonical_body::<ployz_core::authority::BucketRecord>(record)
 }
 
 fn canonical_body<T: serde::Serialize + serde::de::DeserializeOwned>(

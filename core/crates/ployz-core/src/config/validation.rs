@@ -40,6 +40,8 @@ pub const STOP_GRACE_PERIOD_DEFAULT: u16 = 30;
 /// one after another, so ten minutes lets a queue worker finish a long job without one
 /// stuck replica holding a Deploy for an hour.
 pub const STOP_GRACE_PERIOD_MAX: u16 = 600;
+pub const PRE_DEPLOY_TIMEOUT_DEFAULT: u16 = 300;
+pub const PRE_DEPLOY_TIMEOUT_MAX: u16 = 3600;
 
 /// Validation errors identify the setting, never echo credentials or authored values.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, thiserror::Error, TS)]
@@ -72,6 +74,7 @@ pub enum ServiceSettingInput {
     RootDir(String),
     Command(String),
     PreDeployCommand(Option<String>),
+    PreDeployTimeout(Option<u16>),
     StartCommand(Option<String>),
     Healthcheck(ServiceHealthcheck),
     HealthcheckPath(String),
@@ -166,6 +169,7 @@ impl AuthoredServiceConfig {
             version,
             source,
             pre_deploy_command,
+            pre_deploy_timeout,
             start_command,
             healthcheck,
             restart_policy,
@@ -215,6 +219,11 @@ impl AuthoredServiceConfig {
         };
         let ServiceSettingInput::PreDeployCommand(pre_deploy_command) =
             ServiceSettingInput::PreDeployCommand(pre_deploy_command).normalized()?
+        else {
+            variant_changed()
+        };
+        let ServiceSettingInput::PreDeployTimeout(pre_deploy_timeout) =
+            ServiceSettingInput::PreDeployTimeout(pre_deploy_timeout).normalized()?
         else {
             variant_changed()
         };
@@ -277,6 +286,7 @@ impl AuthoredServiceConfig {
             version,
             source,
             pre_deploy_command,
+            pre_deploy_timeout,
             start_command,
             healthcheck,
             restart_policy,
@@ -342,6 +352,11 @@ impl ServiceSettingInput {
                 names.dedup();
                 Ok(())
             }
+            Self::PreDeployTimeout(value) => range(
+                value.is_none_or(|seconds| (1..=PRE_DEPLOY_TIMEOUT_MAX).contains(&seconds)),
+                "preDeployTimeout",
+                expected("preDeployTimeout"),
+            ),
             Self::StopGracePeriod(value) => range(
                 value.is_none_or(|seconds| (1..=STOP_GRACE_PERIOD_MAX).contains(&seconds)),
                 "stopGracePeriod",
@@ -591,6 +606,7 @@ fn expected(field: &str) -> &'static str {
         "updateOrder" => "Expected start-first, stop-first or rolling",
         "stopSignal" => "Use SIGTERM, SIGINT, SIGQUIT, SIGHUP, SIGUSR1, SIGUSR2 or SIGWINCH.",
         "stopGracePeriod" => "Use 1 to 600 seconds.",
+        "preDeployTimeout" => "Use 1 to 3600 seconds.",
         "snapshotBeforeStart" => "Use a list of Service names in this Environment.",
         _ => "Invalid setting value",
     }

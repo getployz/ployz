@@ -11,7 +11,7 @@ assert.deepEqual(Object.keys(require.cache).filter(file => file.endsWith('.node'
 assert.equal(typeof require('@ployz/sdk').connect, 'function');
 
 // The browser checks a Setting the way core does before the Store sees it.
-assert.deepEqual(Object.keys(api), ['firstServerRegion', 'parseEnvFile', 'parseGenerator', 'parseRegion', 'parseRegionName', 'parseServiceSetting', 'templateTokens']);
+assert.deepEqual(Object.keys(api), ['firstServerRegion', 'makeKeypair', 'parseEnvFile', 'parseGenerator', 'parseRegion', 'parseRegionName', 'parseServiceSetting', 'templateTokens']);
 assert.equal(api.parseServiceSetting('replicas', 3), 3);
 assert.throws(() => api.parseServiceSetting('replicas', 0));
 assert.throws(() => api.parseServiceSetting('replicas', 51));
@@ -42,6 +42,13 @@ assert.throws(() => api.parseRegionName('a'.repeat(41)), /40 characters/);
 assert.deepEqual(api.parseGenerator('${{ secret(8, "a-c!") }}'), { length: 8, alphabet: '!abc' });
 assert.deepEqual(api.parseGenerator('${{ secret() }}').length, 32);
 assert.throws(() => api.parseGenerator('${{ secret(4) }}'), /length/);
+assert.deepEqual(api.parseGenerator('${{ keypair("ed25519", "RELAY_PUBLIC_KEY") }}'), { public: 'RELAY_PUBLIC_KEY' });
+const seed = new Uint8Array(32).fill(7);
+assert.deepEqual(api.makeKeypair('${{ keypair("ed25519", "RELAY_PUBLIC_KEY") }}', seed), {
+  secret: Buffer.from(seed).toString('base64url'),
+  public: '6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw',
+});
+assert.throws(() => api.makeKeypair('${{ secret() }}', seed), /keypair/);
 assert.equal(api.firstServerRegion([{ subnet: '10.210.10.0/24', region: 'later' }, { subnet: '10.210.9.0/24', region: 'Earlier' }]), 'earlier');
 assert.equal(api.firstServerRegion([{ subnet: '10.210.0.0/24', region: null }, { subnet: '10.210.1.0/24', region: 'syd' }]), 'default');
 assert.equal(api.firstServerRegion([{ subnet: '10.210.1.0/24', region: 'syd' }, { subnet: null, region: 'fsn' }]), 'syd');

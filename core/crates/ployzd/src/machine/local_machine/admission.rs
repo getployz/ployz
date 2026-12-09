@@ -729,38 +729,68 @@ impl LocalMachine {
             ),
             _ => None,
         };
-        let (clock, window) = match clock {
-            Some(live) => match session_over(versions, &live) {
-                None => (Some(live), Window::Live),
-                Some(over) => match self.admitted_while_live(versions).await {
-                    Some(at) => {
-                        let then = SessionClock {
-                            now: at,
-                            ended: Vec::new(),
-                            cluster: live.cluster,
-                        };
-                        (Some(then), Window::Over)
-                    }
-                    None => return Ok(Err(over)),
-                },
-            },
-            None => (None, Window::Live),
-        };
-        let trusted = match clock.clone() {
-            Some(clock) => record.trusted_keys().with_session_clock(clock),
-            None => record.trusted_keys(),
-        };
-        let approved = match version::verify(
-            versions,
-            &VersionFacts {
+        let check = |versions: &[Signed<ServiceVersion>],
+                     clock: Option<SessionClock>,
+                     budget: &mut Budget| {
+            let trusted = match clock {
+                Some(clock) => record.trusted_keys().with_session_clock(clock),
+                None => record.trusted_keys(),
+            };
+            let facts = VersionFacts {
                 cluster,
                 trusted: &trusted,
                 namespace,
                 creation,
                 built,
+            };
+            version::verify(versions, &facts, budget)
+        };
+        let (clock, window, approved) = match clock {
+            None => (None, Window::Live, check(versions, None, budget)),
+            Some(live) => match session_over(versions, &live) {
+                None => (
+                    Some(live.clone()),
+                    Window::Live,
+                    check(versions, Some(live), budget),
+                ),
+                Some(over) => {
+                    let fresh: Vec<_> = versions
+                        .iter()
+                        .filter(|version| lapsed(version, &live).is_none())
+                        .cloned()
+                        .collect();
+                    let mut refused = over;
+                    let mut admitted = None;
+                    if !fresh.is_empty() {
+                        match check(&fresh, Some(live.clone()), budget) {
+                            Ok(approved) => {
+                                admitted = Some((Some(live.clone()), Window::Live, Ok(approved)))
+                            }
+                            Err(refusal) => refused = refusal,
+                        }
+                    }
+                    match admitted {
+                        Some(admitted) => admitted,
+                        None => match self.admitted_while_live(versions, &live).await {
+                            Some((kept, at)) => {
+                                let then = SessionClock {
+                                    now: at,
+                                    ended: Vec::new(),
+                                    cluster: live.cluster,
+                                };
+                                (
+                                    Some(then.clone()),
+                                    Window::Over,
+                                    check(&kept, Some(then), budget),
+                                )
+                            }
+                            None => return Ok(Err(refused)),
+                        },
+                    }
+                }
             },
-            budget,
-        ) {
+        };
+        let approved = match approved {
             Ok(approved) => approved,
             Err(refusal) => return Ok(Err(refusal)),
         };
@@ -822,20 +852,46 @@ impl LocalMachine {
         }))
     }
 
-    async fn admitted_while_live(&self, versions: &[Signed<ServiceVersion>]) -> Option<Timestamp> {
-        let admissions = session_admissions(versions);
-        let (grant, _) = admissions.first()?;
-        if admissions.iter().any(|(other, _)| other != grant) {
-            return None;
+    async fn admitted_while_live(
+        &self,
+        versions: &[Signed<ServiceVersion>],
+        live: &SessionClock,
+    ) -> Option<(Vec<Signed<ServiceVersion>>, Timestamp)> {
+        let mut kept = Vec::new();
+        let mut lapsed_grant: Option<(GrantDigest, Timestamp)> = None;
+        for version in versions {
+            let grants: Vec<GrantDigest> = grants_of(version).map(GrantDigest::of).collect();
+            let Some(grant) = grants.first() else {
+                kept.push(version.clone());
+                continue;
+            };
+            if lapsed(version, live).is_none()
+                || grants.iter().any(|other| other != grant)
+                || lapsed_grant
+                    .as_ref()
+                    .is_some_and(|(chosen, _)| chosen != grant)
+            {
+                continue;
+            }
+            if let Some(at) = self.admitted_at(grant, version).await {
+                let earliest = lapsed_grant.map_or(at, |(_, earliest)| earliest.min(at));
+                lapsed_grant = Some((*grant, earliest));
+                kept.push(version.clone());
+            }
         }
-        let digests: Vec<String> = admissions
-            .iter()
-            .map(|(_, version)| version.clone())
-            .collect();
+        lapsed_grant.map(|(_, at)| (kept, at))
+    }
+
+    async fn admitted_at(
+        &self,
+        grant: &GrantDigest,
+        version: &Signed<ServiceVersion>,
+    ) -> Option<Timestamp> {
+        let digest = hex::encode(Sha256::digest(version.body.as_bytes()));
         match self
             .replicated()
             .ok()?
-            .session_admitted_at(grant, &digests)
+            .session_admitted_at(grant, &digest)
             .await
         {
             Ok(at) => at,
@@ -1271,8 +1327,11 @@ fn session_over(
     versions: &[Signed<ServiceVersion>],
     clock: &SessionClock,
 ) -> Option<AuthorityRefusal> {
-    versions.iter().find_map(|version| {
-        let grant = session_of(version)?;
+    versions.iter().find_map(|version| lapsed(version, clock))
+}
+
+fn lapsed(version: &Signed<ServiceVersion>, clock: &SessionClock) -> Option<AuthorityRefusal> {
+    grants_of(version).find_map(|grant| {
         if clock.ended.contains(&GrantDigest::of(grant)) {
             return Some(AuthorityRefusal::SessionEnded);
         }
@@ -1280,26 +1339,15 @@ fn session_over(
     })
 }
 
-fn session_of(
+fn grants_of(
     version: &Signed<ServiceVersion>,
-) -> Option<&Signed<ployz_core::authority::SessionGrant>> {
-    version
-        .session
-        .as_deref()
-        .or_else(|| version.proposal.as_deref()?.session.as_deref())
-}
-
-fn session_admissions(versions: &[Signed<ServiceVersion>]) -> Vec<(GrantDigest, String)> {
-    versions
-        .iter()
-        .filter_map(|version| {
-            let grant = session_of(version)?;
-            Some((
-                GrantDigest::of(grant),
-                hex::encode(Sha256::digest(version.body.as_bytes())),
-            ))
-        })
-        .collect()
+) -> impl Iterator<Item = &Signed<ployz_core::authority::SessionGrant>> {
+    version.session.as_deref().into_iter().chain(
+        version
+            .proposal
+            .as_deref()
+            .and_then(|bundle| bundle.session.as_deref()),
+    )
 }
 
 pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
@@ -1309,7 +1357,7 @@ pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
             None => return format!("This server can't check the deploy's approval: {refusal}."),
         },
         AuthorityRefusal::NeedsSignature => {
-            "Nothing signed this deploy. Deploy from the dashboard, run ployz deploy on an approved device, or push under an automatic deploy rule. To approve this computer, run ployz device approve --this-device --connect ssh://root@HOST."
+            "Nothing signed this deploy, so this server won't run it."
         }
         AuthorityRefusal::SignedName { service } => {
             return format!(

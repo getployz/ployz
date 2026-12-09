@@ -186,6 +186,7 @@ fn listing(restore: Option<ployz_store::RestoreListing>) -> ployz_store::VolumeL
         deployed: true,
         storage_locked: true,
         born: true,
+        origin: None,
         recorded_storage: None,
         change: None,
         restore,
@@ -207,6 +208,7 @@ fn made(
         source_birth,
         into: Some(DockerVolumeName::parse(into).unwrap()),
         birth: None,
+        backup: None,
     }))
 }
 

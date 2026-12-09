@@ -37,6 +37,7 @@ mod origin;
 mod pool;
 mod readonly;
 mod removal;
+mod restore;
 mod seed;
 mod send_point;
 mod size;
@@ -51,7 +52,8 @@ pub(crate) use trash::TrashSwept;
 use crate::{
     dataset_layout::VolumeName,
     volume_copy::{
-        ADOPT_ROUTE, ARRIVED_ROUTE, CUT_ROUTE, DESTROY_ROUTE, FORGET_ROUTE, INSPECT_ROUTE,
+        ADOPT_ROUTE, ARRIVED_ROUTE, BACKUP_KEEP_ROUTE, BACKUP_RECEIVE_ROUTE, BACKUP_SINCE_ROUTE,
+        BACKUP_SNAP_ROUTE, CUT_ROUTE, DESTROY_ROUTE, FORGET_ROUTE, INSPECT_ROUTE,
         MIRROR_BATON_ROUTE, MIRROR_HOLD_ROUTE, MIRROR_HOLDS_ROUTE, MIRROR_LAND_ROUTE,
         MIRROR_POINT_ROUTE, MIRROR_PULL_ROUTE, MIRROR_START_ROUTE, MIRROR_STOP_ROUTE,
         PREVIEW_CLOSE_ROUTE, PULL_ROUTE, READONLY_ROUTE, SEND_POINT_ROUTE, SNAPSHOT_LIST_ROUTE,
@@ -204,6 +206,10 @@ async fn serve(listener: UnixListener, storage: VolumeStorage) -> io::Result<()>
         .route(&at(MIRROR_BATON_ROUTE), post(mirror::baton))
         .route(&at(VOLUME_USAGE_ROUTE), post(mirror::usage))
         .route(&at(SNAPSHOT_TICK_ROUTE), post(snapshots::tick))
+        .route(&at(BACKUP_SNAP_ROUTE), post(snapshots::backup_snap))
+        .route(&at(BACKUP_SINCE_ROUTE), post(snapshots::backup_since))
+        .route(&at(BACKUP_KEEP_ROUTE), post(snapshots::backup_keep))
+        .route(&at(BACKUP_RECEIVE_ROUTE), post(restore::receive))
         .route(&at(TRASH_LIST_ROUTE), post(trash::list))
         .route(&at(TRASH_RESTORE_ROUTE), post(trash::restore))
         .route(&at(TRASH_EMPTY_ROUTE), post(trash::empty))

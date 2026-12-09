@@ -272,8 +272,7 @@ pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
     let store = store::store(root)?;
     let mut plan = store.read(&TemplatePlanQuery {
         environment,
-        template_id: None,
-        spec: Some(Box::new(spec.clone())),
+        spec: Box::new(spec.clone()),
         name: matches.get_one::<String>("name").cloned(),
         inputs,
         secret_inputs_provided,
@@ -370,6 +369,45 @@ pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
     Ok(done)
 }
 
+/// The paths in `raw` that reading it as a spec dropped. A catalog reader ignores fields it
+/// doesn't know; a file a person wrote is checked, so a misspelled field never installs as if
+/// it were absent. A dropped empty or `false` value is a default the spec doesn't write back.
+fn unread_fields(raw: &Value, read: &Value, at: &str, out: &mut Vec<String>) {
+    let path = |key: &str| {
+        if at.is_empty() {
+            key.to_owned()
+        } else {
+            format!("{at}.{key}")
+        }
+    };
+    match (raw, read) {
+        (Value::Object(raw), Value::Object(read)) => {
+            for (key, value) in raw {
+                match read.get(key) {
+                    Some(kept) => unread_fields(value, kept, &path(key), out),
+                    None if is_default(value) => {}
+                    None => out.push(path(key)),
+                }
+            }
+        }
+        (Value::Array(raw), Value::Array(read)) => {
+            for (index, (value, kept)) in raw.iter().zip(read).enumerate() {
+                unread_fields(value, kept, &path(&index.to_string()), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn is_default(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => true,
+        Value::Array(items) => items.is_empty(),
+        Value::Object(fields) => fields.is_empty(),
+        Value::Bool(true) | Value::Number(_) | Value::String(_) => false,
+    }
+}
+
 /// The template to install: the catalog's latest version of an ID, or a local file.
 pub(super) fn load_spec(matches: &ArgMatches) -> Result<TemplateSpec, Error> {
     if let Some(path) = matches.get_one::<String>("file") {
@@ -382,9 +420,22 @@ pub(super) fn load_spec(matches: &ArgMatches) -> Result<TemplateSpec, Error> {
             | InputError::TooLong { .. }
             | InputError::NotText { .. }) => other.into(),
         })?;
-        let spec: TemplateSpec = serde_json::from_str(&text).map_err(|err| {
+        let raw: Value = serde_json::from_str(&text).map_err(|err| {
             Error::caused(RpcErrorCode::InvalidArgument, "Invalid template JSON", err)
         })?;
+        let spec: TemplateSpec = serde_json::from_value(raw.clone()).map_err(|err| {
+            Error::caused(RpcErrorCode::InvalidArgument, "Invalid template JSON", err)
+        })?;
+        let read = serde_json::to_value(&spec)
+            .map_err(|err| Error::caused(RpcErrorCode::Internal, "Invalid template JSON", err))?;
+        let mut unknown = Vec::new();
+        unread_fields(&raw, &read, "", &mut unknown);
+        if !unknown.is_empty() {
+            return Err(Error::usage(format!(
+                "--file {path} sets {}, which this version of Ployz doesn't read. Fix the spelling, or update Ployz.",
+                unknown.join(", ")
+            )));
+        }
         ployz_store::validate_template_spec(&spec).map_err(|err| Error::usage(err.message))?;
         return Ok(spec);
     }

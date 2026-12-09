@@ -243,10 +243,19 @@ and runs without a shell; wrap it in `sh -c '…'` to get one. See
 ### Pre-deploy command
 
 Off until you click **Pre-deploy command**. Use it for migrations, like `npm run migrate`: if it
-fails or runs past 5 minutes, the deploy fails and the old version keeps running, but Ployz
-doesn't undo what it changed. Turn it off and the next deploy removes the service's old pre-deploy
+fails or runs past its [timeout](#pre-deploy-timeout), the deploy fails and the old version keeps
+running, but Ployz doesn't undo what it changed. Turn it off and the next deploy removes the service's old pre-deploy
 containers once they have finished, so `ployz ps` stops listing them. See
 [Deploy without downtime](../deploy/zero-downtime.md#keep-your-app-serving-through-a-deploy).
+
+### Pre-deploy timeout
+
+Seconds the pre-deploy command may run before the deploy fails. 300 by default, from 1 to 3600.
+Raise it for a first migration of a large app.
+
+```sh
+ployz set api.preDeployTimeout=1800
+```
 
 ### Healthcheck
 

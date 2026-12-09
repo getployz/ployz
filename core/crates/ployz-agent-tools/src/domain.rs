@@ -42,13 +42,13 @@ fn login(login: &ServiceRouteLogin) -> Value {
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct LoginInput {
-    /// Paths open without the login, e.g. `/webhook/*`.
+    /// Public paths, e.g. `/webhook/*`.
     #[serde(default)]
     open: Vec<String>,
-    /// The only paths that need it. Not with open.
+    /// Only these need it. Not with open.
     #[serde(default)]
     only: Vec<String>,
-    /// Header naming who signed in, e.g. `X-WEBAUTH-USER`.
+    /// Gets the signed-in email.
     #[serde(default)]
     user_header: Option<String>,
 }
@@ -141,10 +141,10 @@ tool_input! {
         /// When changing a domain, go back to the container's PORT. Not with port.
         #[serde(default)]
         default_port: bool,
-        /// Require a Ployz login; `{}` gates every path. Replaces the domain's login.
+        /// Ployz login; `{}` gates every path.
         #[serde(default)]
         login: Option<LoginInput>,
-        /// When changing a domain, drop its login.
+        /// Drop the login.
         #[serde(default)]
         no_login: bool,
         @revision,

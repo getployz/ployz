@@ -153,6 +153,10 @@ impl SealingKey {
 
     /// The MAC a verified build is, keyed under a label nothing else uses. Every Machine
     /// holding this Sealing Key derives the same key, and nothing without it can.
+    pub(crate) fn backup_keys(&self) -> ployz_core::backup::BackupKeys {
+        ployz_core::backup::BackupKeys::derive(&self.0)
+    }
+
     pub(crate) fn verified_build(&self) -> hkdf::hmac::Hmac<sha2_0_10::Sha256> {
         use hkdf::hmac::Mac as _;
         let mut key = Zeroizing::new([0; 32]);

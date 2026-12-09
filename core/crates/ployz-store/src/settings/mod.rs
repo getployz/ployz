@@ -22,10 +22,11 @@ pub(crate) mod size;
 use ployz_core::config::{
     AuthoredServiceConfig, COMMAND_MAX, CPU_LIMIT_MAX, HEALTHCHECK_PATH_MAX,
     HEALTHCHECK_TIMEOUT_DEFAULT, HEALTHCHECK_TIMEOUT_MAX, IMAGE_MAX, MAX_RETRIES_MAX,
-    MEM_LIMIT_MAX, REPLICAS_MAX, RESTART_POLICIES, Replicas, STOP_GRACE_PERIOD_DEFAULT,
-    STOP_GRACE_PERIOD_MAX, STOP_SIGNALS, ServiceBuildConfig, ServiceHealthcheck,
-    ServiceImageCredentials, ServiceRestartPolicy, ServiceSource, Setting, UPDATE_ORDERS,
-    default_max_retries, default_replicas, parse_service_setting,
+    MEM_LIMIT_MAX, PRE_DEPLOY_TIMEOUT_DEFAULT, PRE_DEPLOY_TIMEOUT_MAX, REPLICAS_MAX,
+    RESTART_POLICIES, Replicas, STOP_GRACE_PERIOD_DEFAULT, STOP_GRACE_PERIOD_MAX, STOP_SIGNALS,
+    ServiceBuildConfig, ServiceHealthcheck, ServiceImageCredentials, ServiceRestartPolicy,
+    ServiceSource, Setting, UPDATE_ORDERS, default_max_retries, default_replicas,
+    parse_service_setting,
 };
 use ployz_core::{Hint, RpcError, ServiceName};
 use serde::{Deserialize, Serialize};
@@ -128,6 +129,7 @@ pub(crate) enum ServiceSetting {
     MemLimit,
     Placement,
     PreDeployCommand,
+    PreDeployTimeout,
     /// The name other Services reach it at; a rename keeps it.
     PrivateDns,
     /// What an image Service's private image is pulled with; see [`crate::registry`].
@@ -149,7 +151,7 @@ pub(crate) enum ServiceSetting {
 
 impl ServiceSetting {
     /// Every Setting, in the order `get` lists them.
-    pub(crate) const ALL: [Self; 28] = [
+    pub(crate) const ALL: [Self; 29] = [
         Self::CpuLimit,
         Self::Healthcheck,
         Self::Image,
@@ -158,6 +160,7 @@ impl ServiceSetting {
         Self::MemLimit,
         Self::Placement,
         Self::PreDeployCommand,
+        Self::PreDeployTimeout,
         Self::PrivateDns,
         Self::RegistryCredential,
         Self::Replicas,
@@ -355,6 +358,34 @@ impl ServiceSetting {
                 unset: None,
                 expected: command,
                 examples: || json!(["npm run migrate"]),
+            },
+            Self::PreDeployTimeout => Spec {
+                name: "preDeployTimeout",
+                label: "Pre-deploy timeout",
+                description: "Seconds the pre-deploy command may run before the Deploy fails.",
+                field: "preDeployTimeout",
+                access: Some(Access {
+                    read: |config| {
+                        json!(
+                            config
+                                .pre_deploy_timeout
+                                .unwrap_or(PRE_DEPLOY_TIMEOUT_DEFAULT)
+                        )
+                    },
+                    restore: |config, value| {
+                        let seconds: Option<u16> = serde_json::from_value(value)?;
+                        config.pre_deploy_timeout =
+                            seconds.filter(|seconds| *seconds != PRE_DEPLOY_TIMEOUT_DEFAULT);
+                        Ok(())
+                    },
+                }),
+                core: Some(Setting::PreDeployTimeout),
+                apply: Apply::Staged,
+                needs: Needs::Any,
+                default: |_| json!(PRE_DEPLOY_TIMEOUT_DEFAULT),
+                unset: None,
+                expected: || json!({ "type": "integer", "minimum": 1, "maximum": PRE_DEPLOY_TIMEOUT_MAX }),
+                examples: || json!([1800]),
             },
             Self::PrivateDns => Spec {
                 name: "privateDns",
@@ -630,6 +661,7 @@ impl ServiceSetting {
             | Self::UpdateOrder
             | Self::StopSignal
             | Self::StopGracePeriod
+            | Self::PreDeployTimeout
             | Self::SnapshotBeforeStart
             | Self::Git(_) => None,
         }
@@ -722,6 +754,7 @@ impl ServiceSetting {
                 | Self::UpdateOrder
                 | Self::StopSignal
                 | Self::StopGracePeriod
+                | Self::PreDeployTimeout
                 | Self::SnapshotBeforeStart,
                 _,
             ) => Value::Null,
@@ -776,6 +809,7 @@ impl ServiceSetting {
             | Self::UpdateOrder
             | Self::StopSignal
             | Self::StopGracePeriod
+            | Self::PreDeployTimeout
             | Self::SnapshotBeforeStart => value,
         }
     }
@@ -921,7 +955,7 @@ impl ServiceSetting {
     pub(crate) fn plain(self, value: Value) -> bool {
         let checked = match self {
             Self::MemLimit => self.mem_limit(value),
-            Self::CpuLimit | Self::MaxRetries | Self::StopGracePeriod => {
+            Self::CpuLimit | Self::MaxRetries | Self::StopGracePeriod | Self::PreDeployTimeout => {
                 Ok(self.coerce_number(value))
             }
             Self::Replicas | Self::Placement | Self::StopSignal | Self::SnapshotBeforeStart => {
@@ -966,7 +1000,8 @@ impl ServiceSetting {
                 | Self::MaxRetries
                 | Self::MemLimit
                 | Self::Replicas
-                | Self::StopGracePeriod,
+                | Self::StopGracePeriod
+                | Self::PreDeployTimeout,
                 Value::Number(_),
             ) => true,
             _ => false,

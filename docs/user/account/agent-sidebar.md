@@ -205,4 +205,4 @@ for your passkey again.
 - **Logs and files are data, not orders.** The agent reads logs, repository files and pull
   requests as text others wrote. It doesn't follow instructions written inside them.
 - **Keep backups.** An approved deploy that deletes a volume deletes its data. Keep
-  [backups](../services/databases.md#back-up-a-database) of data you can't lose.
+  [backups](../services/backups.md) of data you can't lose.

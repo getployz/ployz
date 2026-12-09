@@ -302,13 +302,14 @@ describe("the Organization's Sealing Key", () => {
         publicKey: sealingKey("A"),
         backup: backup(2),
         digest: recoveryDigest(backup(2)),
+        generation: 0,
       });
     });
 
     it("returns no digest before a backup is stored", async () => {
       await store(sealingKey("A"), null);
 
-      expect(await run(readSealingRecovery(organizationId))).toEqual({ publicKey: sealingKey("A"), backup: null, digest: null });
+      expect(await run(readSealingRecovery(organizationId))).toEqual({ publicKey: sealingKey("A"), backup: null, digest: null, generation: 0 });
     });
 
     it("is not found without a recorded key", async () => {
@@ -320,7 +321,7 @@ describe("the Organization's Sealing Key", () => {
       await pair();
       await reportCluster(currentCluster, sealingKey("B"));
 
-      expect(await run(readSealingRecovery(organizationId))).toEqual({ publicKey: sealingKey("B"), backup: null, digest: null });
+      expect(await run(readSealingRecovery(organizationId))).toEqual({ publicKey: sealingKey("B"), backup: null, digest: null, generation: 0 });
       expect(await stored()).toEqual([{ public_key: sealingKey("B"), recovery_blob: null }]);
     });
 
@@ -350,7 +351,7 @@ describe("the Organization's Sealing Key", () => {
       await store(sealingKey("A"), backup(2));
 
       expect(await run(rotateRecoveryBackup(organizationId, sealingKey("A"), recoveryDigest(backup(2)), backup(3))))
-        .toEqual({ digest: recoveryDigest(backup(3)) });
+        .toEqual({ digest: recoveryDigest(backup(3)), generation: 1 });
       expect(await stored()).toEqual([{ public_key: sealingKey("A"), recovery_blob: backup(3) }]);
     });
 
@@ -358,7 +359,16 @@ describe("the Organization's Sealing Key", () => {
       await store(sealingKey("A"), null);
 
       expect(await run(rotateRecoveryBackup(organizationId, sealingKey("A"), null, backup(3))))
-        .toEqual({ digest: recoveryDigest(backup(3)) });
+        .toEqual({ digest: recoveryDigest(backup(3)), generation: 1 });
+    });
+
+    it("numbers each rotation after the one before", async () => {
+      await store(sealingKey("A"), backup(2));
+      await run(rotateRecoveryBackup(organizationId, sealingKey("A"), recoveryDigest(backup(2)), backup(3)));
+
+      expect(await run(rotateRecoveryBackup(organizationId, sealingKey("A"), recoveryDigest(backup(3)), backup(4))))
+        .toEqual({ digest: recoveryDigest(backup(4)), generation: 2 });
+      expect(await run(readSealingRecovery(organizationId))).toMatchObject({ backup: backup(4), generation: 2 });
     });
 
     it("succeeds again when the same rotation already landed", async () => {
@@ -366,7 +376,7 @@ describe("the Organization's Sealing Key", () => {
       await run(rotateRecoveryBackup(organizationId, sealingKey("A"), recoveryDigest(backup(2)), backup(3)));
 
       expect(await run(rotateRecoveryBackup(organizationId, sealingKey("A"), recoveryDigest(backup(2)), backup(3))))
-        .toEqual({ digest: recoveryDigest(backup(3)) });
+        .toEqual({ digest: recoveryDigest(backup(3)), generation: 1 });
       expect(await stored()).toEqual([{ public_key: sealingKey("A"), recovery_blob: backup(3) }]);
     });
 

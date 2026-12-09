@@ -41,10 +41,10 @@ pub(in crate::handlers) fn rollback_command(command: Command) -> Command {
     .arg(crate::cli::yes("Roll back without asking"))
 }
 
-struct Writer {
-    client: crate::connect::Client,
-    id: MachineId,
-    name: String,
+pub(super) struct Writer {
+    pub(super) client: crate::connect::Client,
+    pub(super) id: MachineId,
+    pub(super) name: String,
 }
 
 pub(super) fn context(matches: &ArgMatches) -> Option<&str> {
@@ -55,7 +55,7 @@ pub(super) fn context(matches: &ArgMatches) -> Option<&str> {
         .map(String::as_str)
 }
 
-async fn writer(
+pub(super) async fn writer(
     matches: &ArgMatches,
     volume: &ployz_store::VolumeName,
     docker: &ployz_core::DockerVolumeName,
@@ -446,6 +446,8 @@ fn restore_step(
         taken_at: Timestamp::from_millis(at.saturating_mul(1000)).map_err(Error::command)?,
         into: staged.into.clone(),
         birth: staged.birth.clone(),
+        backup: None,
+        origin: None,
         operation: ployz_core::OperationId::parse(uuid::Uuid::new_v4().simple().to_string())
             .map_err(Error::command)?,
         issued_at: now,

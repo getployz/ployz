@@ -24,7 +24,6 @@ const saved: Answer = async () => ({ ok: true, value: projectWritten });
 const refused: Answer = async () => ({ ok: false, refusal: { code: "conflict", message: "postgres is taken.", details: null } });
 
 const POSTGRES_TEMPLATE: TemplateSpec = {
-  schema: 1,
   id: "postgres",
   version: 1,
   name: "PostgreSQL",
@@ -35,7 +34,6 @@ const POSTGRES_TEMPLATE: TemplateSpec = {
 };
 
 const N8N_TEMPLATE: TemplateSpec = {
-  schema: 1,
   id: "n8n",
   version: 1,
   appVersion: "1.123",
@@ -52,7 +50,6 @@ const N8N_TEMPLATE: TemplateSpec = {
 };
 
 const REQUIRED_SECRET_TEMPLATE: TemplateSpec = {
-  schema: 1,
   id: "custom-app",
   version: 1,
   name: "Custom App",
@@ -99,7 +96,7 @@ function setup({
   vi.spyOn(catalog, "readCatalogTemplatesServerFn").mockResolvedValue({
     ok: true,
     value: templates.map((template) => ({
-      id: template.id ?? template.name, version: template.version ?? 1, schema: template.schema, name: template.name,
+      id: template.id ?? template.name, version: template.version ?? 1, name: template.name,
       description: template.description, category: template.category, icon: `icons/${template.icon}.svg`,
       appVersion: template.appVersion, iconUrl: null,
     })),

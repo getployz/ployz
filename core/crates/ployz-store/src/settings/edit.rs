@@ -109,8 +109,8 @@ impl Edit {
     }
 
     /// Each generated secret request this edit carries, replaced where the edit holds it
-    /// by what `seal` makes of it (with `generated` metadata preserved); `None` leaves
-    /// the request for the Store to generate and seal.
+    /// by what `seal` makes of it (with `generated` metadata preserved), beside a
+    /// keypair's public half; `None` leaves the request for the Store to generate and seal.
     ///
     /// # Errors
     /// What `seal` refuses, and, through `refuse`, the Store's refusal of an edit or
@@ -118,7 +118,7 @@ impl Edit {
     pub fn map_generated_secrets<E>(
         &mut self,
         refuse: impl Fn(RpcError) -> E,
-        mut seal: impl FnMut(GeneratedSecret<'_>) -> Result<Option<ClientSealedValue>, E>,
+        mut seal: impl FnMut(GeneratedSecret<'_>) -> Result<Option<variables::SealedGenerated>, E>,
     ) -> Result<(), E> {
         for found in self.generated_secrets().map_err(&refuse)? {
             let secret = GeneratedSecret {
@@ -126,7 +126,7 @@ impl Edit {
                 key: &found.key,
                 generator: found.secret.generator(),
             };
-            let Some(sealed) = seal(secret)? else {
+            let Some(variables::SealedGenerated { sealed, public }) = seal(secret)? else {
                 continue;
             };
             let Some(slot) = found.origin.slot(&mut self.changes) else {
@@ -134,7 +134,7 @@ impl Edit {
                     "A secret's place in the edit moved",
                 )));
             };
-            *slot = found.secret.sealed(&sealed);
+            *slot = found.secret.sealed(&sealed, public.as_deref());
         }
         Ok(())
     }
@@ -414,12 +414,12 @@ impl GeneratedSecret<'_> {
         self.generator
     }
 
-    /// Generate a fresh random value matching [`Self::generator`].
+    /// A fresh value matching [`Self::generator`], and a keypair's public half.
     ///
     /// # Errors
     /// `unavailable` when there is no randomness to draw from.
-    pub fn generate(&self) -> Result<String, RpcError> {
-        variables::generate(self.generator)
+    pub fn generate(&self) -> Result<variables::MadeSecret, RpcError> {
+        variables::make_secret(self.generator)
     }
 }
 
@@ -661,16 +661,21 @@ fn refuse_twice(steps: &[(SettingPath, Step)], environment: &Environment) -> Res
     for (path, step) in steps {
         let own = matching_path(path, environment);
         let mut writes = vec![(own.clone(), path.clone())];
-        let also = match (step, path.target()) {
-            (Step::Rename { to, .. }, _) => Some(Target::Variable(to.clone())),
+        let mut also = match (step, path.target()) {
+            (Step::Rename { to, .. }, _) => vec![Target::Variable(to.clone())],
             (Step::Set(Value::Object(fields)), Some(Target::Variable(key)))
                 if fields.contains_key("exported") =>
             {
-                Some(Target::Exported(key.clone()))
+                vec![Target::Exported(key.clone())]
             }
-            _ => None,
+            _ => Vec::new(),
         };
-        if let Some(also) = also {
+        if let (Step::Set(value), Some(Target::Variable(_))) = (step, path.target())
+            && let Some(public) = variables::keypair_public_written(value)
+        {
+            also.push(Target::Variable(public));
+        }
+        for also in also {
             let also = SettingPath::at(path.settings_of()?, also);
             if matching_path(&also, environment) != own {
                 writes.push((matching_path(&also, environment), also));

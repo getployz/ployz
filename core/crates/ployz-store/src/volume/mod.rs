@@ -224,6 +224,7 @@ pub(crate) fn stage_move(
                 }),
                 birth: None,
                 took_over_mounts: false,
+                backup: None,
             }),
         },
         trusted,
@@ -319,18 +320,7 @@ pub(crate) fn stage_restore(
             json!({ "volume": restore.volume }),
         ));
     }
-    let mounted = environment
-        .working
-        .services
-        .iter()
-        .flat_map(|service| {
-            service
-                .volume_attachments
-                .iter()
-                .filter(|mount| mount.volume_resource_id == old.resource_id)
-                .map(|mount| (service.slug.clone(), mount.mount_path.clone()))
-        })
-        .collect::<Vec<_>>();
+    let mounted = mounts_of(&environment, &old.resource_id);
     let name = match &restore.name {
         Some(name) => name.clone(),
         None => {
@@ -366,6 +356,7 @@ pub(crate) fn stage_restore(
                 moved: None,
                 birth: Some(restore_birth.clone()),
                 took_over_mounts: !restore.keep_as_new && !mounted.is_empty(),
+                backup: None,
             }),
         },
         trusted,
@@ -374,26 +365,12 @@ pub(crate) fn stage_restore(
     let mut environment = created.environment;
     if !restore.keep_as_new && !mounted.is_empty() {
         let old_name = VolumeName::parse(old.name.clone())?;
-        let mut changes = Vec::new();
-        for (service, path) in &mounted {
-            let mount =
-                |volume: &VolumeName| SettingPath::parse(&format!("{service}.mounts.{volume}"));
-            changes.push(crate::settings::edit::Change::Unset {
-                path: mount(&old_name)?,
-            });
-            changes.push(crate::settings::edit::Change::Set {
-                path: mount(&name)?,
-                value: json!(path),
-            });
-        }
-        let edited = crate::settings::edit::edit(
+        let edited = move_mounts(
             tx,
             who,
-            &crate::settings::edit::Edit {
-                environment: restore.environment.clone(),
-                expect: None,
-                changes,
-            },
+            &restore.environment,
+            &mounted,
+            (&old_name, &name),
             trusted,
         )?;
         staged.extend(edited.staged);
@@ -407,6 +384,161 @@ pub(crate) fn stage_restore(
         staged,
         namespace,
         source_birth,
+        origin: ployz_core::VolumeOrigin::of(&restore_birth)
+            .map_err(|error| error::internal(error.to_string()))?,
+        birth: restore_birth,
+    })
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreBackup {
+    /// The new Volume's ID, also its lineage.
+    pub id: VolumeId,
+    #[serde(default)]
+    pub environment: EnvironmentRef,
+    pub name: VolumeName,
+    #[ts(type = "string")]
+    pub origin: ployz_core::VolumeOrigin,
+    #[ts(type = "string")]
+    pub manifest: ployz_core::backup::ManifestDigest,
+    pub at: ployz_core::authority::Timestamp,
+    pub made_at: ployz_core::authority::Timestamp,
+    pub nonce: ployz_core::BirthNonce,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub replaces: Option<VolumeName>,
+    /// Refuse with `conflict` unless Working State is still at the revision the person
+    /// chose the mounts at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reviewed: Option<crate::Revision>,
+}
+
+fn mounts_of(environment: &scope::Environment, volume: &str) -> Vec<(String, String)> {
+    environment
+        .working
+        .services
+        .iter()
+        .flat_map(|service| {
+            service
+                .volume_attachments
+                .iter()
+                .filter(|mount| mount.volume_resource_id == volume)
+                .map(|mount| (service.slug.clone(), mount.mount_path.clone()))
+        })
+        .collect()
+}
+
+fn move_mounts(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    environment: &EnvironmentRef,
+    mounted: &[(String, String)],
+    (from, to): (&VolumeName, &VolumeName),
+    trusted: &Trusted,
+) -> Result<crate::settings::edit::Edited, RpcError> {
+    let mut changes = Vec::new();
+    for (service, path) in mounted {
+        let mount = |volume: &VolumeName| SettingPath::parse(&format!("{service}.mounts.{volume}"));
+        changes.push(crate::settings::edit::Change::Unset { path: mount(from)? });
+        changes.push(crate::settings::edit::Change::Set {
+            path: mount(to)?,
+            value: json!(path),
+        });
+    }
+    crate::settings::edit::edit(
+        tx,
+        who,
+        &crate::settings::edit::Edit {
+            environment: environment.clone(),
+            expect: None,
+            changes,
+        },
+        trusted,
+    )
+}
+
+pub(crate) fn stage_backup_restore(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    restore: &RestoreBackup,
+    trusted: &Trusted,
+) -> Result<RestoreStaged, RpcError> {
+    let environment = scope::lock(tx, who, &restore.environment)?;
+    let mounted = match (&restore.replaces, restore.reviewed) {
+        (Some(old), Some(reviewed)) => {
+            environment.expect(Some(reviewed))?;
+            mounts_of(&environment, &environment.volume(old)?.resource_id)
+        }
+        (Some(_), None) => {
+            return Err(error::invalid(
+                "A restore that takes a volume's mounts names the revision they were chosen at.",
+                json!({}),
+            ));
+        }
+        (None, reviewed) => {
+            environment.expect(reviewed)?;
+            Vec::new()
+        }
+    };
+    let summary = environment.summary.clone();
+    drop(environment);
+    let namespace = crate::deployment::reserve_namespace(tx, who, &summary)?;
+    let restore_birth = ployz_core::VolumeBirth {
+        namespace: namespace.clone(),
+        name: restore.name.to_string(),
+        made_at: restore.made_at,
+        nonce: restore.nonce,
+        adopts: None,
+    };
+    let from = restore.origin.to_string();
+    let created = create_volume(
+        tx,
+        who,
+        &CreateVolume {
+            id: restore.id.clone(),
+            environment: restore.environment.clone(),
+            name: restore.name.clone(),
+            storage: VolumeKind::provisioned_default(),
+            mounts: Vec::new(),
+            shared_writes: false,
+            storage_locked: true,
+            restored_from: Some(RestoredFrom {
+                volume: from.clone(),
+                at: restore.at.as_millis() / 1000,
+                moved: None,
+                birth: Some(restore_birth.clone()),
+                took_over_mounts: false,
+                backup: Some(restore.manifest),
+            }),
+        },
+        trusted,
+    )?;
+    let mut staged = created.staged;
+    let mut environment = created.environment;
+    if let Some(old) = &restore.replaces
+        && !mounted.is_empty()
+    {
+        let edited = move_mounts(
+            tx,
+            who,
+            &restore.environment,
+            &mounted,
+            (old, &restore.name),
+            trusted,
+        )?;
+        staged.extend(edited.staged);
+        environment = edited.environment;
+    }
+    Ok(RestoreStaged {
+        into: namespace.volume_name(&birth::declared(restore.id.as_str())?),
+        source: namespace.volume_name(&birth::declared(&from)?),
+        volume: created.volume,
+        environment,
+        staged,
+        namespace,
+        source_birth: None,
         origin: ployz_core::VolumeOrigin::of(&restore_birth)
             .map_err(|error| error::internal(error.to_string()))?,
         birth: restore_birth,
@@ -428,7 +560,7 @@ pub(crate) fn record_restore(
     tx: &mut dyn Tx,
     who: &Actor,
     record: &RecordRestore,
-    _trusted: &Trusted,
+    trusted: &Trusted,
 ) -> Result<VolumeStaged, RpcError> {
     let environment = scope::lock(tx, who, &record.environment)?;
     let step = ployz_core::authority::copy::open_listed(&record.step).map_err(|refusal| {
@@ -437,6 +569,9 @@ pub(crate) fn record_restore(
             json!({}),
         )
     })?;
+    if step.backup.is_some() {
+        trusted.admit(crate::Permission::ServersOperate)?;
+    }
     let namespace = crate::deployment::namespace(tx, who, &environment.summary)?;
     let node = environment
         .working
@@ -561,8 +696,16 @@ pub(crate) fn create_volume(
     create: &CreateVolume,
     trusted: &Trusted,
 ) -> Result<VolumeStaged, RpcError> {
+    if create
+        .restored_from
+        .as_ref()
+        .is_some_and(|from| from.backup.is_some())
+    {
+        trusted.admit(crate::Permission::ServersOperate)?;
+    }
     let mut environment = scope::lock(tx, who, &create.environment)?;
     if let Some(from) = &create.restored_from
+        && from.backup.is_none()
         && environment
             .working
             .volumes

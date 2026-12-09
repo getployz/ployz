@@ -169,7 +169,7 @@ it refuses and names the command with `--yes`. Turning web traffic on never asks
 > [!WARNING]
 > Ployz has no automatic failover. A database lives on one server: while that server is
 > down, so is the database, and if the server is lost, so is its data. Keep your own
-> [backups](databases.md#back-up-a-database).
+> [backups](backups.md).
 
 The **Servers** page shows the server **Offline**. Replicas on your other servers keep
 serving, though some requests are slower for a while, and for up to an hour some visitors may

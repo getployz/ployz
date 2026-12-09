@@ -49,6 +49,36 @@ impl Plugin {
             .into_rpc_error()
         })?
     }
+
+    pub(crate) async fn stream<T: DeserializeOwned>(
+        &self,
+        route: &str,
+        (header, request): (&str, &impl Serialize),
+        body: reqwest::Body,
+    ) -> Result<T, RpcError> {
+        let request = serde_json::to_string(request)
+            .map_err(|error| RpcError::internal(format!("the request doesn't encode: {error}")))?;
+        async {
+            reqwest::Client::builder()
+                .unix_socket(self.socket.clone())
+                .build()?
+                .post(format!("http://localhost/{route}"))
+                .header(header, request)
+                .body(body)
+                .send()
+                .await?
+                .error_for_status()?
+                .json::<Result<T, RpcError>>()
+                .await
+        }
+        .await
+        .map_err(|error: reqwest::Error| {
+            RpcError::internal(format!(
+                "the volume plugin's {route} broke: {}",
+                ployz_core::error_chain::inline(&error)
+            ))
+        })?
+    }
 }
 
 /// How often the daemon asks the plugin to sweep the Trash. The plugin counts at most one

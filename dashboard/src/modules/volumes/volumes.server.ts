@@ -236,6 +236,7 @@ type SignedRestore = {
   readonly server: string;
   readonly seed: { readonly name: string; readonly into: string; readonly guid: string };
   readonly step: Signed;
+  readonly backupLandsAs: string | null;
 };
 
 const RESTORE_LANDS_WITHIN = "10 seconds";
@@ -244,8 +245,13 @@ export const sendRestoreStep = Effect.fn("Volumes.sendRestoreStep")(function* (o
   if ((yield* verifying) !== null) return "landed" as const;
   const seeded = yield* withSession(organizationId, (session) =>
     session.volumeSwitch(restore.server, { command: "seed_copy", payload: { seed: restore.seed, step: restore.step } }));
+  if (seeded.copy === null && restore.backupLandsAs !== null) return "copying" as const;
   if (seeded.copy === null) return yield* refuse("The Server no longer holds this restore's copy. Discard the restored volume, then restore again.");
-  return seeded.copy.kind === "root" ? "landed" as const : "copying" as const;
+  if (seeded.copy.kind !== "root") return "copying" as const;
+  if (restore.backupLandsAs !== null && seeded.copy.origin !== restore.backupLandsAs) {
+    return yield* refuse("Another volume on that Server already has this name. Discard the restored volume, then restore again.");
+  }
+  return "landed" as const;
 });
 
 export const recordRestore = Effect.fn("Volumes.recordRestore")(function* (organizationId: string, restore: SignedRestore) {
@@ -343,6 +349,10 @@ export const unstageRollback = Effect.fn("Volumes.unstageRollback")(function* (b
 });
 
 const CopyInto = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ into: Schema.String })));
+const CopyBackup = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
+  origin: Schema.String,
+  backup: Schema.Struct({ manifest: Schema.String }),
+})));
 
 /**
  * Land the restore `copy` signs on its Server and record it; answers the new Volume's name. Run again once landed, it
@@ -358,7 +368,7 @@ export const landRollback = Effect.fn("Volumes.landRollback")(function* (organiz
   }
   if (restore.state === "ready") return restored.name;
   if (restore.source === undefined || restore.into === undefined) return yield* refuse("That rollback's restore can't be read. Discard the restored volume, then ask again.");
-  const signed: SignedRestore = { environment, server: plan.server.machine, seed: { name: restore.source, into: restore.into, guid: plan.point.guid }, step: copy };
+  const signed: SignedRestore = { environment, server: plan.server.machine, seed: { name: restore.source, into: restore.into, guid: plan.point.guid }, step: copy, backupLandsAs: null };
   const landed = yield* sendRestoreStep(organizationId, signed).pipe(
     Effect.repeat({ schedule: Schedule.spaced("1 second"), while: (state) => state === "copying" }),
     Effect.timeoutOption(RESTORE_LANDS_WITHIN),
@@ -382,13 +392,34 @@ export const runRestore = Effect.fn("Volumes.runRestore")(function* (
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
   const { namespace, volumes } = yield* storeVolumes(organization.id, input.environment);
   const restored = volumes.find((volume) => volume.id === input.volumeId);
+  const done = restored?.restore?.state === "ready" && !restored.restore.moved ? restored.restore : null;
+  const replays = done?.into !== undefined && done.into === Option.getOrUndefined(CopyInto(input.approval.body))?.into && restored?.origin !== undefined;
+  if (replays && done?.backup !== undefined && done.source !== undefined && done.into !== undefined && restored?.origin !== undefined) {
+    const signed = Option.getOrUndefined(CopyBackup(input.approval.body));
+    if (signed?.backup.manifest !== done.backup.manifest || signed.origin !== done.backup.origin) {
+      return yield* refuse("That approval restores another backup. Discard the restored volume, then restore again.");
+    }
+    const replay: SignedRestore = {
+      environment: input.environment, server: input.server, seed: { name: done.source, into: done.into, guid: input.guid }, step: input.approval, backupLandsAs: restored.origin,
+    };
+    if ((yield* sendRestoreStep(organization.id, replay)) === "landed") return { copy: "landed" as const };
+    return yield* refuse("That restore isn't on that Server. Discard the restored volume, then restore again.");
+  }
+  if (replays && done?.into !== undefined && restored?.origin !== undefined) {
+    const name = done.into;
+    const held = yield* withSession(organization.id, (session) =>
+      session.volumeSwitch(input.server, { command: "inspect_volume_copy", payload: { name } }));
+    if (held.copy?.kind === "root" && held.copy.origin === restored.origin) return { copy: "landed" as const };
+  }
   const pending = restored?.restore?.state === "pending" && !restored.restore.moved ? restored.restore : null;
   const from = volumes.find((volume) => volume.name === pending?.from);
   const source = pending?.source ?? (from === undefined || namespace === null ? undefined : dockerVolumeName(namespace, from.id));
   const into = pending?.into ?? (restored === undefined || namespace === null ? undefined : dockerVolumeName(namespace, restored.id));
   if (pending === null || source === undefined || into === undefined) return yield* refuse("That volume has no restore waiting.");
+  const backupLandsAs = pending.backup === undefined ? null : restored?.origin ?? null;
+  if (pending.backup !== undefined && backupLandsAs === null) return yield* refuse("That restore can't be read. Discard the restored volume, then restore again.");
   const seed = { name: source, into, guid: input.guid };
-  const restore: SignedRestore = { environment: input.environment, server: input.server, seed, step: input.approval };
+  const restore: SignedRestore = { environment: input.environment, server: input.server, seed, step: input.approval, backupLandsAs };
   const landed = yield* sendRestoreStep(organization.id, restore).pipe(
     Effect.repeat({ schedule: Schedule.spaced("1 second"), while: (copy) => copy === "copying" }),
     Effect.timeoutOption(RESTORE_LANDS_WITHIN),

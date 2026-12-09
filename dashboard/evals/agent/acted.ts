@@ -9,7 +9,7 @@ export const TAPE_WRITES = new Set(["set", "service_add", "service_rm", "volume_
 export const ACTS = new Set([
   "service_action", "server_drain", "server_upgrade", "server_clean", "volume_mirror",
   "volume_move", "volume_release", "volume_restore", "environment_remove", "project_remove", "server_remove",
-  "server_set",
+  "server_set", "volume_backup",
 ]);
 
 export const STORE_WRITES = new Set([

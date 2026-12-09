@@ -110,6 +110,7 @@ pub(in crate::handlers) fn sign(
     at: &BTreeMap<ServiceName, CommitSha>,
 ) -> Result<Option<DeviceApproval>, Error> {
     let plan_query = PlanQuery {
+        reapply: Vec::new(),
         environment: environment.clone(),
         services: services.to_vec(),
         target: true,

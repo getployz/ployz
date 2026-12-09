@@ -28,8 +28,8 @@ pub use crate::service::query::{
 pub use crate::settings::query::{EnvironmentQuery, EnvironmentView, SettingRow};
 pub use crate::template::{TemplatePlanQuery, TemplatePlanView};
 pub use crate::volume::query::{
-    RemovalsQuery, RemovalsView, RestoreListing, RestoreState, VolumeListing, VolumeQuery,
-    VolumeView, VolumesQuery, VolumesView,
+    BornVolume, RemovalsQuery, RemovalsView, RestoreListing, RestoreState, RestoredBackup,
+    VolumeListing, VolumeQuery, VolumeView, VolumesQuery, VolumesView,
 };
 
 use crate::Call;
@@ -199,7 +199,7 @@ queries! {
     Domain(crate::DomainQuery) -> crate::DomainView => crate::domain::domain(tx, who, q, trusted);
     /// An Environment's Volumes.
     Volumes(VolumesQuery) -> VolumesView => crate::volume::query::volumes(tx, who, q);
-    Volume(VolumeQuery) -> VolumeView => crate::volume::query::volume(tx, who, q);
+    Volume(VolumeQuery) -> VolumeView as * => crate::volume::query::volume(tx, who, q);
     /// The deployed Volumes a full Deploy would remove.
     Removals(RemovalsQuery) -> RemovalsView => crate::volume::query::removals(tx, who, q);
     /// An Environment's Configs.

@@ -1,0 +1,48 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "2694dc71-bc94-486d-b034-b60e18e33669",
+  "prevIds": [
+    "9ba82fa8-e930-4e0d-a488-03cb1dd14ed7",
+    "66e1b755-a583-44e7-8cf9-f5939cc7ebcb"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "ingress_doors_attempt",
+        "signed"
+      ],
+      "writes": [
+        "s|col|public.ingress_doors_attempt.signed",
+        "n|col|public.ingress_doors_attempt.signed",
+        "e|col|public.ingress_doors_attempt.signed"
+      ],
+      "reads": [
+        "n|tbl|public.ingress_doors_attempt",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "ingress_doors_attempt",
+        "name": "signed",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'{}'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

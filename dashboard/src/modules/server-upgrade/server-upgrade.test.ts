@@ -9,6 +9,8 @@ import {
   serversUpgradeLine,
   UPGRADE_OBSERVATION_LIMIT_MS,
   type LatestUpgrade,
+  releaseLinesThrough,
+  upgradeProblem,
 } from "./server-upgrade";
 
 describe("compareVersions", () => {
@@ -58,11 +60,13 @@ const attempt = (overrides: Partial<LatestUpgrade> = {}): LatestUpgrade => ({
   error: null,
   fromVersion: "0.2.1",
   targetVersion: "0.2.2",
+  skipped: null,
+  run: "run-1",
   startedAt: new Date(NOW - 60_000).toISOString(),
   ...overrides,
 });
 const line = (input: Partial<Parameters<typeof serverUpgradeLine>[0]> = {}) => serverUpgradeLine({
-  version: "0.2.1", status: "online", release: "0.2.2", latest: null, pendingFrom: undefined, now: NOW,
+  version: "0.2.1", status: "online", release: "0.2.2", latest: null, now: NOW,
   automatic: true, rolloutRunning: false, ...input,
 });
 
@@ -96,18 +100,31 @@ describe("serverUpgradeLine", () => {
     expect(line({ latest: attempt({ targetVersion: null }) })).toEqual({ kind: "upgrading", target: "0.2.2" });
   });
 
-  it("reads a requested Upgrade as upgrading until its attempt replaces the latest", () => {
-    const earlier = attempt({ outcome: "failed", error: "boom" });
-    expect(line({ latest: earlier, pendingFrom: earlier.attemptId })).toEqual({ kind: "upgrading", target: "0.2.2" });
-    expect(line({ pendingFrom: null })).toEqual({ kind: "upgrading", target: "0.2.2" });
-    expect(line({ latest: attempt({ attemptId: "b".repeat(32) }), pendingFrom: earlier.attemptId }))
-      .toEqual({ kind: "upgrading", target: "0.2.2" });
+  it("reads a queued attempt as queued however long its Rollout takes to reach it", () => {
+    expect(line({ latest: attempt({ outcome: "queued" }) })).toEqual({ kind: "queued", target: "0.2.2" });
+    const long = attempt({ outcome: "queued", startedAt: new Date(NOW - 2 * UPGRADE_OBSERVATION_LIMIT_MS).toISOString() });
+    expect(line({ latest: long })).toEqual({ kind: "queued", target: "0.2.2" });
+  });
+
+  it("says why an attempt that never started didn't, and offers Try again", () => {
+    expect(line({ latest: attempt({ outcome: "skipped", skipped: "busy" }) }))
+      .toEqual({ kind: "skipped", target: "0.2.2", reason: "busy", canRetry: true });
+    expect(line({ latest: attempt({ outcome: "skipped", skipped: "offline" }), status: "offline" }))
+      .toEqual({ kind: "skipped", target: "0.2.2", reason: "offline", canRetry: false });
+    expect(line({ latest: attempt({ outcome: "skipped", skipped: "busy" }), version: "0.2.2" })).toBeNull();
+  });
+
+  it("never reads as upgrading to a release older than or equal to the one the Server runs", () => {
+    expect(line({ version: "0.4.0", release: "0.4.1", latest: attempt({ targetVersion: "0.3.19" }) }))
+      .toEqual({ kind: "upgrading", target: null });
+    expect(line({ version: "0.4.1", release: "0.4.1", latest: attempt({ outcome: "queued", targetVersion: "0.4.1" }) }))
+      .toEqual({ kind: "queued", target: null });
   });
 
   it("says a failed Upgrade changed nothing only while the Server is online on its previous version", () => {
     const failed = attempt({ outcome: "failed", stage: "readiness", error: "readiness timed out; restored 0.2.1" });
     expect(line({ latest: failed })).toEqual({
-      kind: "failed", target: "0.2.2", nothingChanged: true, details: "readiness timed out; restored 0.2.1", canRetry: true,
+      kind: "failed", target: "0.2.2", outcome: "failed", nothingChanged: true, details: "readiness timed out; restored 0.2.1", canRetry: true,
     });
     expect(line({ latest: failed, status: "offline" })).toMatchObject({ nothingChanged: false, canRetry: false });
     expect(line({ latest: failed, version: "0.2.0" })).toMatchObject({ nothingChanged: false });
@@ -140,33 +157,45 @@ describe("serverUpgradeLine", () => {
 });
 
 describe("serversUpgradeLine", () => {
-  const servers = (...versions: string[]) => versions.map((version) => ({ version, status: "online" as const }));
+  const servers = (...versions: string[]) => versions.map((version, at) => ({
+    id: String(at + 1), name: `web-${at + 1}`, version, status: "online" as const,
+  }));
   const servers4 = servers("0.2.2", "0.2.1", "0.2.1", "0.2.1");
   const summary = (input: Partial<Parameters<typeof serversUpgradeLine>[0]> = {}) => serversUpgradeLine({
-    servers: servers4, release: "0.2.2", latest: [], pendingFrom: undefined, now: NOW, automatic: true, ...input,
+    servers: servers4, release: "0.2.2", latest: {}, now: NOW, automatic: true, ...input,
   });
+  const at = (ago: number, overrides: Partial<LatestUpgrade> = {}) =>
+    attempt({ startedAt: new Date(NOW - ago).toISOString(), ...overrides });
 
   it("says every Server is current", () => {
     expect(summary({ servers: servers("0.2.2", "0.2.2") })).toEqual({ kind: "current", release: "0.2.2" });
     expect(summary({ servers: servers("0.2.2", "0.2.3") })).toEqual({ kind: "current", release: "0.2.2" });
   });
 
-  it("reads a running attempt as the rollout, counting every Server already on the release", () => {
-    expect(summary({ latest: [attempt({ outcome: "succeeded" }), attempt({ attemptId: "b".repeat(32) })] }))
-      .toEqual({ kind: "upgrading", target: "0.2.2", done: 1, total: 4 });
+  it("names the Server a Rollout is on and its place among the Servers the Rollout takes", () => {
+    const latest = {
+      "1": at(600_000, { outcome: "succeeded", run: "earlier" }),
+      "2": at(60_000, { outcome: "succeeded" }),
+      "3": at(30_000),
+      "4": at(90_000, { outcome: "queued" }),
+    };
+    expect(summary({ latest })).toEqual({ kind: "upgrading", target: "0.2.2", server: "web-3", at: 2, total: 3 });
+    expect(summary({ latest: { ...latest, "3": at(30_000, { outcome: "succeeded" }), "4": at(10_000) } }))
+      .toEqual({ kind: "upgrading", target: "0.2.2", server: "web-4", at: 3, total: 3 });
   });
 
-  it("reads a requested rollout as upgrading until an attempt replaces the newest", () => {
-    const earlier = attempt({ outcome: "failed", error: "boom", startedAt: new Date(NOW - 120_000).toISOString() });
-    const newest = attempt({ attemptId: "c".repeat(32), outcome: "succeeded" });
-    expect(summary({ pendingFrom: null })).toMatchObject({ kind: "upgrading", done: 1, total: 4 });
-    expect(summary({ latest: [newest, earlier], pendingFrom: newest.attemptId })).toMatchObject({ kind: "upgrading" });
-    expect(summary({ latest: [newest, earlier], pendingFrom: earlier.attemptId })).toMatchObject({ kind: "behind" });
+  it("reads a Rollout whose attempts are all queued as starting on its first Server", () => {
+    const latest = { "2": at(1_000, { outcome: "queued" }), "3": at(1_000, { outcome: "queued" }) };
+    expect(summary({ latest })).toEqual({ kind: "upgrading", target: "0.2.2", server: "web-2", at: 1, total: 2 });
+  });
+
+  it("says nothing of a count for one Server", () => {
+    expect(summary({ latest: { "2": at(1_000) } })).toMatchObject({ server: "web-2", at: 1, total: 1 });
   });
 
   it("stops reading a running attempt as the rollout after the observation limit", () => {
     const stale = attempt({ startedAt: new Date(NOW - UPGRADE_OBSERVATION_LIMIT_MS).toISOString() });
-    expect(summary({ latest: [stale] })).toMatchObject({ kind: "behind" });
+    expect(summary({ latest: { "2": stale } })).toMatchObject({ kind: "behind" });
   });
 
   it("offers Upgrade while Servers are behind, whether or not some have upgraded", () => {
@@ -178,12 +207,12 @@ describe("serversUpgradeLine", () => {
 
   it("waits for offline Servers to come back, while automatic upgrades are on and only they are behind", () => {
     const offline = [
-      { version: "0.2.2", status: "online" as const },
-      { version: "0.2.1", status: "offline" as const },
+      { id: "1", name: "web-1", version: "0.2.2", status: "online" as const },
+      { id: "2", name: "web-2", version: "0.2.1", status: "offline" as const },
     ];
     expect(summary({ servers: offline })).toEqual({ kind: "when-back", release: "0.2.2" });
     expect(summary({ servers: offline, automatic: false })).toMatchObject({ kind: "behind", canUpgrade: false });
-    expect(summary({ servers: [...offline, { version: "0.2.1", status: "building" }] }))
+    expect(summary({ servers: [...offline, { id: "3", name: "web-3", version: "0.2.1", status: "building" }] }))
       .toMatchObject({ kind: "behind", canUpgrade: false });
   });
 
@@ -221,7 +250,7 @@ describe("serverUpgradeLines", () => {
   ];
   const failed = attempt({ attemptId: "f".repeat(32), outcome: "failed", error: "boom" });
   const rows = (input: Partial<Parameters<typeof serverUpgradeLines>[0]> = {}) => Object.fromEntries(serverUpgradeLines({
-    servers: fleet, release: "0.2.2", latest: { broke: failed }, pendingFrom: undefined, now: NOW, automatic: true, ...input,
+    servers: fleet, release: "0.2.2", latest: { broke: failed }, now: NOW, automatic: true, ...input,
   }));
 
   it("gives each Server its own line", () => {
@@ -233,15 +262,14 @@ describe("serverUpgradeLines", () => {
     });
   });
 
-  it("reads the Servers page's Upgrade as upgrading on the online Servers behind, and only them", () => {
-    expect(rows({ pendingFrom: failed.attemptId })).toEqual({
+  it("reads each Server a Rollout queued as queued, and the rest as they were", () => {
+    const queued = attempt({ attemptId: "c".repeat(32), outcome: "queued" });
+    expect(rows({ latest: { behind: queued, broke: queued } })).toEqual({
       current: null,
-      behind: { kind: "upgrading", target: "0.2.2" },
+      behind: { kind: "queued", target: "0.2.2" },
       away: { kind: "when-back", release: "0.2.2" },
-      broke: { kind: "upgrading", target: "0.2.2" },
+      broke: { kind: "queued", target: "0.2.2" },
     });
-    // A newer attempt than the one the click saw: the request was recorded, so each Server reads its own attempt.
-    expect(rows({ pendingFrom: "0".repeat(32) })["behind"]).toEqual({ kind: "behind", release: "0.2.2", canUpgrade: true });
   });
 
   it("holds Upgrade on every row while one Server's attempt runs", () => {
@@ -249,5 +277,43 @@ describe("serverUpgradeLines", () => {
       current: { kind: "upgrading" },
       behind: { kind: "behind", canUpgrade: false },
     });
+  });
+});
+
+describe("releaseLinesThrough", () => {
+  it("lists every line a Server may be on, through the newest release's", () => {
+    expect(releaseLinesThrough("0.6.1")).toEqual(["v0", "v0.4", "v0.5", "v0.6"]);
+    expect(releaseLinesThrough("0.3.19")).toEqual(["v0", "v0.4"]);
+    expect(releaseLinesThrough(null)).toEqual(["v0", "v0.4"]);
+    expect(releaseLinesThrough("1.2.0")).toEqual(["v0", "v1"]);
+  });
+});
+
+describe("upgradeProblem", () => {
+  const ended = (overrides: Partial<Parameters<typeof upgradeProblem>[0]>) => upgradeProblem({
+    name: "web-1", fromVersion: "0.4.1", targetVersion: "0.4.2", outcome: "failed", stage: null, error: null, skipped: null, ...overrides,
+  });
+
+  it("says what happened to which release and what to do next", () => {
+    expect(ended({ error: "readiness timed out; restored 0.4.1" })).toEqual({
+      severity: "destructive",
+      title: "web-1 didn't upgrade to 0.4.2",
+      body: "Rolled back to 0.4.1. Show details on the server, then try again.",
+    });
+    expect(ended({ error: "x; restore failed: y" })?.body).toBe("Couldn't roll back. Open it and show details before trying again.");
+    expect(ended({ outcome: "unknown" })?.title).toBe("web-1 may not have upgraded to 0.4.2");
+    expect(ended({ outcome: "skipped", skipped: "busy" })).toEqual({
+      severity: "warning",
+      title: "web-1 didn't upgrade to 0.4.2",
+      body: "It was busy with a build or another upgrade, so nothing changed. Try again in a few minutes.",
+    });
+    expect(ended({ outcome: "skipped", skipped: "offline" })?.body).toBe("It was offline, so nothing changed. Try again once it's back.");
+  });
+
+  it("needs nobody for an attempt under way, a success, or one an earlier failure stopped", () => {
+    expect(ended({ outcome: "queued" })).toBeNull();
+    expect(ended({ outcome: "running" })).toBeNull();
+    expect(ended({ outcome: "succeeded" })).toBeNull();
+    expect(ended({ outcome: "skipped", skipped: "stopped" })).toBeNull();
   });
 });

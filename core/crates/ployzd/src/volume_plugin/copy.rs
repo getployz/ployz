@@ -105,9 +105,25 @@ pub(super) struct Scope {
     pub(super) pool: MachinePool,
     pub(super) datasets: Vec<Dataset>,
     pub(super) name: VolumeName,
+    restoring: Option<String>,
 }
 
 impl Scope {
+    /// Refuses a Volume whose slot a restore from a backup owns.
+    pub(super) fn not_restoring(&self) -> Result<(), RpcError> {
+        match self.restoring {
+            Some(_) => Err(refuse(
+                CopyRefusal::NoTransition,
+                None,
+                format!(
+                    "Volume {} is being restored from a backup; only that restore may change it",
+                    self.name
+                ),
+            )),
+            None => Ok(()),
+        }
+    }
+
     pub(super) fn root(&self) -> Result<Option<&Dataset>, RpcError> {
         VolumeStorage::dataset(&self.datasets, &self.pool, &self.name).map_err(RpcError::from)
     }
@@ -163,12 +179,17 @@ impl VolumeStorage {
         pool: MachinePool,
     ) -> Result<Scope, RpcError> {
         let datasets = self.datasets(&pool).await?;
+        let restoring = match VolumeStorage::slot(&datasets, &pool, &admitted.name) {
+            Some(slot) => self.marks(&slot.name).local(Mark::BackupRestore).await?,
+            None => None,
+        };
         Ok(Scope {
             held: admitted.held,
             _installation: admitted.installation,
             pool,
             datasets,
             name: admitted.name,
+            restoring,
         })
     }
 
@@ -265,6 +286,7 @@ impl VolumeStorage {
     /// this moves the root into the slot at `target`.
     async fn copy_cut(&self, request: &CutRequest) -> Result<Copy, RpcError> {
         let scope = self.scope(&request.name).await?.ok_or_else(no_pool)?;
+        scope.not_restoring()?;
         let name = &scope.name;
         let Some(root) = scope.root()? else {
             let copy = self.copy_now(&scope).await?;
@@ -422,6 +444,7 @@ impl VolumeStorage {
     /// [`RootCopy::parse`]: ployz_decide::volume_root::RootCopy::parse
     async fn copy_writer(&self, request: &WriterRequest) -> Result<Copy, RpcError> {
         let scope = self.scope(&request.name).await?.ok_or_else(no_pool)?;
+        scope.not_restoring()?;
         let name = &scope.name;
         let root_name = DatasetLayout::of(&scope.pool).root(name);
         if let Some(root) = scope.root()? {
@@ -590,6 +613,7 @@ impl VolumeStorage {
                 (self.enter(admitted, pool).await?, Some(bound))
             }
         };
+        scope.not_restoring()?;
         let parent = DatasetLayout::of(&scope.pool).slot_parent(&scope.name);
         let home = match scope.slot() {
             Some(_) => self.marks(&parent).local(Mark::MirrorHome).await?,

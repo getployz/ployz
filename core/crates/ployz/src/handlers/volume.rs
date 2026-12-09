@@ -24,6 +24,7 @@ use super::{Error, leaf_matches};
 use crate::cli::{base, positional, switch, value};
 use crate::ui::{Cell, Fields, Table, Tone};
 
+pub(super) mod backup;
 pub(super) mod failover;
 pub(super) mod leftovers;
 pub(crate) mod mirror;
@@ -683,6 +684,7 @@ mod tests {
             deployed: storage_locked,
             storage_locked,
             born: false,
+            origin: None,
             recorded_storage,
             change: None,
             restore: None,

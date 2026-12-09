@@ -14,7 +14,7 @@ use ployz_store::{
     SealingRecipient, SettingPath, TemplateConfig, TemplateConfigFile, TemplateDomainChoice,
     TemplateEnvEntry, TemplateGroup, TemplateInput, TemplateInputKind, TemplateMount,
     TemplatePlanQuery, TemplateSecretKind, TemplateService, TemplateSource, TemplateSpec,
-    TemplateVolume, Trusted, validate_template_spec,
+    TemplateVolume, Trusted, template_catalog, validate_template_spec,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -60,7 +60,7 @@ fn with_cluster_domain() -> (Keypair, Trusted) {
 
 fn base_spec(services: Vec<TemplateService>) -> TemplateSpec {
     TemplateSpec {
-        schema: 1,
+        requires: Vec::new(),
         id: Some("custom".to_owned()),
         version: None,
         app_version: None,
@@ -87,6 +87,7 @@ fn image_service(key: &str, env: BTreeMap<String, TemplateEnvEntry>) -> Template
         pre_deploy_command: None,
         healthcheck: None,
         replicas: None,
+        pre_deploy_timeout: None,
         stop_grace_period: None,
         stop_signal: None,
         restart_policy: None,
@@ -105,40 +106,12 @@ fn env_val(value: &str) -> TemplateEnvEntry {
 
 #[test]
 fn every_catalog_template_plans_commits_and_lowers_cleanly() {
-    let (_keypair, trusted) = with_cluster_domain();
-    for spec in catalog::specs() {
-        let id = spec.id.as_deref().expect("catalog template has id");
-        let (store, who) = shop();
-        let planned = store
-            .read(
-                &who,
-                &TemplatePlanQuery {
-                    spec: Some(Box::new(spec.clone())),
-                    ..TemplatePlanQuery::default()
-                },
-            )
-            .unwrap_or_else(|err| panic!("template {id} failed to plan: {err:?}"));
+    for (id, installed) in catalog::check(&catalog::dir()) {
+        let missing =
+            installed.unwrap_or_else(|err| panic!("template {id} doesn't install: {err}"));
         assert!(
-            planned.missing_secrets.is_empty(),
+            missing.is_empty(),
             "catalog template {id} has unexpected missing secrets"
-        );
-        store
-            .write_trusted(&who, &planned.batch, &trusted)
-            .unwrap_or_else(|err| panic!("template {id} batch failed to commit: {err:?}"));
-
-        let diff = store
-            .read_trusted(
-                &who,
-                &DiffQuery {
-                    environment: EnvironmentRef::default(),
-                },
-                &trusted,
-            )
-            .unwrap_or_else(|err| panic!("template {id} diff failed: {err:?}"));
-        assert!(
-            diff.broken.is_empty(),
-            "template {id} had broken references: {:?}",
-            diff.broken
         );
     }
 }
@@ -149,13 +122,7 @@ fn installing_n8n_twice_assigns_collision_free_names_and_rewrites_refs() {
     let (_keypair, trusted) = with_cluster_domain();
 
     let first = store
-        .read(
-            &who,
-            &TemplatePlanQuery {
-                spec: Some(Box::new(catalog::spec("n8n"))),
-                ..TemplatePlanQuery::default()
-            },
-        )
+        .read(&who, &TemplatePlanQuery::of(catalog::spec("n8n")))
         .unwrap();
     assert_eq!(
         first.services.get("n8n").map(ServiceName::as_str),
@@ -169,13 +136,7 @@ fn installing_n8n_twice_assigns_collision_free_names_and_rewrites_refs() {
     store.write_trusted(&who, &first.batch, &trusted).unwrap();
 
     let second = store
-        .read(
-            &who,
-            &TemplatePlanQuery {
-                spec: Some(Box::new(catalog::spec("n8n"))),
-                ..TemplatePlanQuery::default()
-            },
-        )
+        .read(&who, &TemplatePlanQuery::of(catalog::spec("n8n")))
         .unwrap();
     assert_eq!(
         second.services.get("n8n").map(ServiceName::as_str),
@@ -218,10 +179,9 @@ fn omit_if_empty_optional_env_vars() {
             .read(
                 &who,
                 &TemplatePlanQuery {
-                    spec: Some(Box::new(catalog::spec("n8n"))),
                     name: Some(name.to_owned()),
                     inputs,
-                    ..TemplatePlanQuery::default()
+                    ..TemplatePlanQuery::of(catalog::spec("n8n"))
                 },
             )
             .unwrap();
@@ -254,15 +214,7 @@ fn refuses_cross_service_reference_outside_template() {
     env.insert("STOLEN".to_owned(), env_val("${{ secret-vault.TOKEN }}"));
     let spec = base_spec(vec![image_service("app", env)]);
 
-    let err = store
-        .read(
-            &who,
-            &TemplatePlanQuery {
-                spec: Some(Box::new(spec)),
-                ..TemplatePlanQuery::default()
-            },
-        )
-        .unwrap_err();
+    let err = store.read(&who, &TemplatePlanQuery::of(spec)).unwrap_err();
     assert_eq!(err.code, RpcErrorCode::InvalidArgument);
     assert!(err.message.contains("outside this template"));
 }
@@ -293,15 +245,7 @@ fn refuses_config_file_secret_reference_direct_and_transitive() {
                 path: "/etc/app".to_owned(),
             }],
         });
-        let err = store
-            .read(
-                &who,
-                &TemplatePlanQuery {
-                    spec: Some(Box::new(spec)),
-                    ..TemplatePlanQuery::default()
-                },
-            )
-            .unwrap_err();
+        let err = store.read(&who, &TemplatePlanQuery::of(spec)).unwrap_err();
         assert_eq!(err.code, RpcErrorCode::InvalidArgument);
         assert!(err.message.contains("cannot reference secret"));
     }
@@ -316,15 +260,7 @@ fn refuses_variable_cycle() {
     b_env.insert("Y".to_owned(), env_val("${{ a.X }}"));
     let spec = base_spec(vec![image_service("a", a_env), image_service("b", b_env)]);
 
-    let err = store
-        .read(
-            &who,
-            &TemplatePlanQuery {
-                spec: Some(Box::new(spec)),
-                ..TemplatePlanQuery::default()
-            },
-        )
-        .unwrap_err();
+    let err = store.read(&who, &TemplatePlanQuery::of(spec)).unwrap_err();
     assert_eq!(err.code, RpcErrorCode::InvalidArgument);
     assert!(err.message.contains("Circular"));
 }
@@ -357,9 +293,8 @@ fn refuses_plaintext_secret_in_plan_query_and_supports_client_slots() {
         .read(
             &who,
             &TemplatePlanQuery {
-                spec: Some(Box::new(spec.clone())),
                 inputs: bad_inputs,
-                ..TemplatePlanQuery::default()
+                ..TemplatePlanQuery::of(spec.clone())
             },
         )
         .unwrap_err();
@@ -367,13 +302,7 @@ fn refuses_plaintext_secret_in_plan_query_and_supports_client_slots() {
 
     // 2. Omitted secret input stages without it and reports `missing_secrets`.
     let missing_plan = store
-        .read(
-            &who,
-            &TemplatePlanQuery {
-                spec: Some(Box::new(spec.clone())),
-                ..TemplatePlanQuery::default()
-            },
-        )
+        .read(&who, &TemplatePlanQuery::of(spec.clone()))
         .unwrap();
     assert_eq!(missing_plan.missing_secrets.len(), 1);
     assert_eq!(
@@ -393,9 +322,8 @@ fn refuses_plaintext_secret_in_plan_query_and_supports_client_slots() {
         .read(
             &who,
             &TemplatePlanQuery {
-                spec: Some(Box::new(spec)),
                 secret_inputs_provided: provided,
-                ..TemplatePlanQuery::default()
+                ..TemplatePlanQuery::of(spec)
             },
         )
         .unwrap();
@@ -471,9 +399,8 @@ fn custom_domain_override_goes_to_post_batch_domains_and_none_omits() {
         .read(
             &who,
             &TemplatePlanQuery {
-                spec: Some(Box::new(catalog::spec("n8n"))),
                 domains,
-                ..TemplatePlanQuery::default()
+                ..TemplatePlanQuery::of(catalog::spec("n8n"))
             },
         )
         .unwrap();
@@ -494,21 +421,21 @@ fn custom_domain_override_goes_to_post_batch_domains_and_none_omits() {
         Some("n8n.example.com")
     );
 
-    let gated = |login: Value| {
+    let gated_as = |login: Value, requires: &[&str]| {
         let mut spec = catalog::spec("n8n");
+        spec.requires = requires.iter().map(ToString::to_string).collect();
         for service in &mut spec.services {
             if let Some(public) = &mut service.public {
                 public.login = Some(serde_json::from_value(login.clone()).unwrap());
             }
         }
-        store.read(
-            &who,
-            &TemplatePlanQuery {
-                spec: Some(Box::new(spec)),
-                ..TemplatePlanQuery::default()
-            },
-        )
+        store.read(&who, &TemplatePlanQuery::of(spec))
     };
+    let gated = |login: Value| gated_as(login, &["login"]);
+    assert_eq!(
+        gated_as(json!(true), &[]).unwrap_err().code,
+        RpcErrorCode::InvalidArgument
+    );
     let every = gated(json!(true)).unwrap();
     let logins = every
         .batch
@@ -544,9 +471,8 @@ fn custom_domain_override_goes_to_post_batch_domains_and_none_omits() {
         .read(
             &who,
             &TemplatePlanQuery {
-                spec: Some(Box::new(catalog::spec("n8n"))),
                 domains: refused_none,
-                ..TemplatePlanQuery::default()
+                ..TemplatePlanQuery::of(catalog::spec("n8n"))
             },
         )
         .unwrap_err();
@@ -564,9 +490,8 @@ fn custom_domain_override_goes_to_post_batch_domains_and_none_omits() {
         .read(
             &who,
             &TemplatePlanQuery {
-                spec: Some(Box::new(catalog::spec("umami"))),
                 domains: none_domains,
-                ..TemplatePlanQuery::default()
+                ..TemplatePlanQuery::of(catalog::spec("umami"))
             },
         )
         .unwrap();
@@ -594,9 +519,8 @@ fn sole_input_and_split_token_injection_escape_as_literals() {
         .read(
             &who,
             &TemplatePlanQuery {
-                spec: Some(Box::new(catalog::spec("n8n"))),
                 inputs: n8n_inputs,
-                ..TemplatePlanQuery::default()
+                ..TemplatePlanQuery::of(catalog::spec("n8n"))
             },
         )
         .unwrap();
@@ -645,7 +569,7 @@ fn sole_input_and_split_token_injection_escape_as_literals() {
         },
     );
     let spec = TemplateSpec {
-        schema: 1,
+        requires: Vec::new(),
         id: Some("split-test".to_owned()),
         version: None,
         app_version: None,
@@ -687,6 +611,7 @@ fn sole_input_and_split_token_injection_escape_as_literals() {
             pre_deploy_command: None,
             healthcheck: None,
             replicas: None,
+            pre_deploy_timeout: None,
             stop_grace_period: None,
             stop_signal: None,
             restart_policy: None,
@@ -718,9 +643,8 @@ fn sole_input_and_split_token_injection_escape_as_literals() {
         .read(
             &who,
             &TemplatePlanQuery {
-                spec: Some(Box::new(spec)),
                 inputs,
-                ..TemplatePlanQuery::default()
+                ..TemplatePlanQuery::of(spec)
             },
         )
         .unwrap();
@@ -781,7 +705,7 @@ fn sole_input_and_split_token_injection_escape_as_literals() {
 #[test]
 fn validate_template_spec_rejects_reserved_inputs_service_and_ambiguous_group_members() {
     let inputs_svc = TemplateSpec {
-        schema: 1,
+        requires: Vec::new(),
         id: None,
         version: None,
         app_version: None,
@@ -800,6 +724,7 @@ fn validate_template_spec_rejects_reserved_inputs_service_and_ambiguous_group_me
             pre_deploy_command: None,
             healthcheck: None,
             replicas: None,
+            pre_deploy_timeout: None,
             stop_grace_period: None,
             stop_signal: None,
             restart_policy: None,
@@ -815,7 +740,7 @@ fn validate_template_spec_rejects_reserved_inputs_service_and_ambiguous_group_me
     assert!(err.message.contains("inputs"), "{}", err.message);
 
     let ambiguous_group = TemplateSpec {
-        schema: 1,
+        requires: Vec::new(),
         id: None,
         version: None,
         app_version: None,
@@ -834,6 +759,7 @@ fn validate_template_spec_rejects_reserved_inputs_service_and_ambiguous_group_me
             pre_deploy_command: None,
             healthcheck: None,
             replicas: None,
+            pre_deploy_timeout: None,
             stop_grace_period: None,
             stop_signal: None,
             restart_policy: None,
@@ -862,17 +788,64 @@ fn validate_template_spec_rejects_reserved_inputs_service_and_ambiguous_group_me
 }
 
 #[test]
+fn a_keypair_s_public_key_is_a_plain_variable_other_services_and_configs_read() {
+    let (store, who) = shop();
+    let keypair = r#"${{ keypair("ed25519", "RELAY_PUBLIC_KEY") }}"#;
+    let relay = image_service(
+        "relay",
+        BTreeMap::from([("RELAY_SECRET_KEY".to_owned(), env_val(keypair))]),
+    );
+    let web = image_service(
+        "web",
+        BTreeMap::from([(
+            "TRUSTED_RELAY".to_owned(),
+            env_val("${{ relay.RELAY_PUBLIC_KEY }}"),
+        )]),
+    );
+    let mut spec = base_spec(vec![relay.clone(), web]);
+    spec.configs.push(TemplateConfig {
+        key: "relays".to_owned(),
+        files: vec![TemplateConfigFile {
+            name: ployz_core::ConfigFileName::parse("relays.yml").unwrap(),
+            content: "public_key: ${{ relay.RELAY_PUBLIC_KEY }}".to_owned(),
+            mode: None,
+            uid: None,
+            gid: None,
+        }],
+        mounts: vec![TemplateMount {
+            service: "web".to_owned(),
+            path: "/etc/relays".to_owned(),
+        }],
+    });
+    let planned = store.read(&who, &TemplatePlanQuery::of(spec)).unwrap();
+    let [slot] = planned.secret_slots.as_slice() else {
+        panic!("{:?}", planned.secret_slots);
+    };
+    assert_eq!(slot.env_key, "RELAY_SECRET_KEY");
+    assert_eq!(
+        slot.kind,
+        TemplateSecretKind::Generated {
+            generator: r#"${{ keypair("ed25519", "RELAY_PUBLIC_KEY", "base64url") }}"#.to_owned(),
+        }
+    );
+
+    let mut taken = relay;
+    taken
+        .env
+        .insert("relay_public_key".to_owned(), env_val("chosen"));
+    let error = store
+        .read(&who, &TemplatePlanQuery::of(base_spec(vec![taken])))
+        .unwrap_err();
+    assert_eq!(error.code, RpcErrorCode::InvalidArgument);
+    assert!(error.message.contains("already a variable"), "{error:?}");
+}
+
+#[test]
 fn branch_copy_regenerates_every_generated_secret_cleanly() {
     let (store, who) = shop();
     let (_keypair, trusted) = with_cluster_domain();
     let planned = store
-        .read(
-            &who,
-            &TemplatePlanQuery {
-                spec: Some(Box::new(catalog::spec("n8n"))),
-                ..TemplatePlanQuery::default()
-            },
-        )
+        .read(&who, &TemplatePlanQuery::of(catalog::spec("n8n")))
         .unwrap();
     store.write_trusted(&who, &planned.batch, &trusted).unwrap();
 
@@ -922,8 +895,7 @@ fn branch_copy_regenerates_every_generated_secret_cleanly() {
 fn template_plan_n8n_latency_under_20ms() {
     let (store, who) = shop();
     let query = TemplatePlanQuery {
-        spec: Some(Box::new(catalog::spec("n8n"))),
-        ..TemplatePlanQuery::default()
+        ..TemplatePlanQuery::of(catalog::spec("n8n"))
     };
     // Warm up OnceLock catalog parsing.
     let _ = store.read(&who, &query).unwrap();
@@ -941,7 +913,7 @@ fn template_plan_n8n_latency_under_20ms() {
 
 fn image_input_spec(image: &str, inputs: Vec<TemplateInput>) -> TemplateSpec {
     TemplateSpec {
-        schema: 1,
+        requires: Vec::new(),
         id: Some("postgres-test".to_owned()),
         version: std::num::NonZeroU32::new(1),
         app_version: None,
@@ -960,6 +932,7 @@ fn image_input_spec(image: &str, inputs: Vec<TemplateInput>) -> TemplateSpec {
             pre_deploy_command: None,
             healthcheck: None,
             replicas: None,
+            pre_deploy_timeout: None,
             stop_grace_period: None,
             stop_signal: None,
             restart_policy: None,
@@ -991,13 +964,7 @@ fn select_input_interpolates_service_image_and_rejects_unapproved_option() {
     );
 
     let default_plan = store
-        .read(
-            &who,
-            &TemplatePlanQuery {
-                spec: Some(Box::new(spec.clone())),
-                ..TemplatePlanQuery::default()
-            },
-        )
+        .read(&who, &TemplatePlanQuery::of(spec.clone()))
         .unwrap();
     let default_image = default_plan.batch.commands.iter().find_map(|cmd| {
         if let BatchCommand::CreateService(svc) = cmd {
@@ -1017,9 +984,8 @@ fn select_input_interpolates_service_image_and_rejects_unapproved_option() {
         .read(
             &who,
             &TemplatePlanQuery {
-                spec: Some(Box::new(spec.clone())),
                 inputs: chosen,
-                ..TemplatePlanQuery::default()
+                ..TemplatePlanQuery::of(spec.clone())
             },
         )
         .unwrap();
@@ -1041,9 +1007,8 @@ fn select_input_interpolates_service_image_and_rejects_unapproved_option() {
         .read(
             &who,
             &TemplatePlanQuery {
-                spec: Some(Box::new(spec)),
                 inputs: bogus,
-                ..TemplatePlanQuery::default()
+                ..TemplatePlanQuery::of(spec)
             },
         )
         .unwrap_err();
@@ -1134,4 +1099,83 @@ fn service_image_interpolation_refuses_unsafe_inputs_and_refs() {
             err.message
         );
     }
+}
+
+/// Releases older than the catalog read it: a field one doesn't know is ignored at every
+/// level, and a template requiring a feature it lacks is hidden from the index and refused.
+#[test]
+fn a_catalog_reader_ignores_fields_it_doesnt_know_and_refuses_features_it_lacks() {
+    let read = |path: &str| -> Value {
+        serde_json::from_slice(&std::fs::read(catalog::dir().join(path)).unwrap()).unwrap()
+    };
+    let mut index = read("index.json");
+    let entries = index
+        .get_mut("templates")
+        .and_then(Value::as_array_mut)
+        .unwrap();
+    let mut redis = entries
+        .iter()
+        .find(|entry| entry.get("id") == Some(&json!("redis")))
+        .cloned()
+        .unwrap();
+    redis
+        .as_object_mut()
+        .unwrap()
+        .insert("featured".to_owned(), json!(true));
+    let mut gated = redis.clone();
+    gated.as_object_mut().unwrap().extend([
+        ("id".to_owned(), json!("gated")),
+        ("requires".to_owned(), json!(["auth-gate"])),
+    ]);
+    *entries = vec![redis, gated];
+    let index = template_catalog::parse_index(&serde_json::to_vec(&index).unwrap()).unwrap();
+    let ids: Vec<&str> = index
+        .templates
+        .iter()
+        .map(|entry| entry.id.as_str())
+        .collect();
+    assert_eq!(ids, ["redis"]);
+
+    let entry = template_catalog::find(&index, "redis").unwrap();
+    let mut spec = read(&entry.spec_path());
+    let top = spec.as_object_mut().unwrap();
+    top.insert("successPath".to_owned(), json!("/"));
+    let service = top
+        .get_mut("services")
+        .and_then(Value::as_array_mut)
+        .and_then(|services| services.first_mut())
+        .and_then(Value::as_object_mut)
+        .unwrap();
+    service.insert("firstRunHint".to_owned(), json!("Connect your app"));
+    for value in service
+        .get_mut("env")
+        .and_then(Value::as_object_mut)
+        .unwrap()
+        .values_mut()
+    {
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("label".to_owned(), json!("A label"));
+    }
+    service
+        .get_mut("template")
+        .and_then(Value::as_object_mut)
+        .unwrap()
+        .insert("member".to_owned(), json!("redis"));
+    let parsed = template_catalog::parse_spec(entry, &serde_json::to_vec(&spec).unwrap())
+        .expect("a spec with fields this release doesn't know still reads");
+    let (store, who) = shop();
+    let planned = store
+        .read(&who, &TemplatePlanQuery::of(parsed))
+        .expect("and plans");
+    assert!(planned.missing_secrets.is_empty());
+
+    spec.as_object_mut()
+        .unwrap()
+        .insert("requires".to_owned(), json!(["auth-gate"]));
+    let refused =
+        template_catalog::parse_spec(entry, &serde_json::to_vec(&spec).unwrap()).unwrap_err();
+    assert_eq!(refused.code, RpcErrorCode::InvalidArgument);
+    assert!(refused.message.contains("auth-gate"), "{}", refused.message);
 }

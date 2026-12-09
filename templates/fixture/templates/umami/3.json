@@ -1,76 +1,51 @@
 {
-  "appVersion": "13.0",
-  "category": "observability",
-  "description": "Dashboards and alerts for your metrics and logs, backed by PostgreSQL.",
+  "appVersion": "3",
+  "category": "analytics",
+  "description": "Privacy-friendly website analytics without cookies, backed by PostgreSQL.",
   "groups": [
     {
       "children": [],
       "members": [
-        "grafana",
+        "umami",
         "postgres"
       ],
-      "name": "Grafana"
+      "name": "Umami"
     }
   ],
-  "icon": "grafana",
-  "id": "grafana",
-  "inputs": [
-    {
-      "default": "admin",
-      "key": "ADMIN_USER",
-      "kind": "string",
-      "label": "Admin username",
-      "required": false
-    }
-  ],
-  "name": "Grafana",
-  "schema": 1,
+  "icon": "umami",
+  "id": "umami",
+  "name": "Umami",
   "services": [
     {
       "env": {
-        "GF_DATABASE_HOST": {
-          "value": "${{ postgres.PGHOST }}:${{ postgres.PGPORT }}"
+        "APP_SECRET": {
+          "value": "${{ secret(64, \"0-9a-f\") }}"
         },
-        "GF_DATABASE_NAME": {
-          "value": "${{ postgres.PGDATABASE }}"
+        "DATABASE_TYPE": {
+          "value": "postgresql"
         },
-        "GF_DATABASE_PASSWORD": {
-          "value": "${{ postgres.POSTGRES_PASSWORD }}"
-        },
-        "GF_DATABASE_TYPE": {
-          "value": "postgres"
-        },
-        "GF_DATABASE_USER": {
-          "value": "${{ postgres.PGUSER }}"
-        },
-        "GF_SECURITY_ADMIN_PASSWORD": {
-          "value": "${{ secret(32, \"a-zA-Z0-9\") }}"
-        },
-        "GF_SECURITY_ADMIN_USER": {
-          "value": "${{ inputs.ADMIN_USER }}"
-        },
-        "GF_SERVER_ROOT_URL": {
-          "value": "https://${{ PLOYZ_PUBLIC_DOMAIN }}"
+        "DATABASE_URL": {
+          "value": "${{ postgres.DATABASE_URL }}"
         },
         "PORT": {
           "value": "3000"
         }
       },
       "healthcheck": {
-        "path": "/api/health",
+        "path": "/api/heartbeat",
         "timeoutSeconds": 60
       },
-      "key": "grafana",
+      "key": "umami",
       "public": {
         "port": 3000
       },
       "source": {
-        "image": "grafana/grafana-oss:13.0.2",
+        "image": "ghcr.io/umami-software/umami:3",
         "kind": "image"
       },
       "template": {
-        "id": "grafana",
-        "version": 2
+        "id": "umami",
+        "version": 3
       }
     },
     {
@@ -105,7 +80,7 @@
         },
         "POSTGRES_DB": {
           "exported": true,
-          "value": "grafana"
+          "value": "umami"
         },
         "POSTGRES_PASSWORD": {
           "exported": true,
@@ -130,21 +105,12 @@
       },
       "template": {
         "id": "postgres",
-        "version": 1
+        "version": 2
       }
     }
   ],
-  "version": 2,
+  "version": 3,
   "volumes": [
-    {
-      "key": "grafana-data",
-      "mounts": [
-        {
-          "path": "/var/lib/grafana",
-          "service": "grafana"
-        }
-      ]
-    },
     {
       "key": "postgres-data",
       "mounts": [

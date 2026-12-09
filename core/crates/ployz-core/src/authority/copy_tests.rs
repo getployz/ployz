@@ -67,6 +67,7 @@ fn step(signer: &Signer) -> CopyStep {
             nonce: BirthNonce::from_bytes([3; 16]),
             adopts: None,
         },
+        backup: None,
     }
 }
 

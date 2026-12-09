@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { SettingsRow } from "#/components/settings/settings-section";
+import { SettingsField } from "#/components/settings/settings-group";
 import { ConfirmableInput } from "#/components/store-write/confirmable-input";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
 import type { Write } from "#/modules/config-store/store-write";
@@ -8,8 +9,9 @@ import type { Write } from "#/modules/config-store/store-write";
  * An optional command: an input with a placeholder, blank while unset. Enter or leaving the field saves it (blank
  * unsets it); Escape puts back what's saved. A staged change shows pink, titled with what's deployed.
  */
-export function ServiceCommandField({ label, description, placeholder, value: stored, baselineValue, isChanged, validate, onCommit }: {
+export function ServiceCommandField({ label, groupLabel, description, placeholder, value: stored, baselineValue, isChanged, validate, onCommit }: {
   label: string;
+  groupLabel?: string;
   description?: string;
   placeholder: string;
   value: string | null;
@@ -32,13 +34,14 @@ export function ServiceCommandField({ label, description, placeholder, value: st
     setDraft({ source: next, text: next ?? "", error: null });
   }
 
-  return (
-    <SettingsRow label={label} hint={description} commit="confirm" control={
+  const control = (
       <ConfirmableInput aria-label={label} aria-invalid={current.error ? true : undefined} error={current.error}
         isChanged={isChanged} isDirty={isDirty} placeholder={placeholder}
         title={isChanged && baselineValue !== undefined ? `Deployed: ${baselineValue || "none"}` : undefined}
         value={current.text} onValueChange={(next) => setDraft({ ...current, text: next, error: null })}
         onCancel={() => setDraft({ source: value, text: value ?? "", error: null })} onConfirm={confirm} />
-    } />
   );
+  return groupLabel
+    ? <SettingsField label={groupLabel} commit="confirm" control={control} />
+    : <SettingsRow label={label} hint={description} commit="confirm" control={control} />;
 }

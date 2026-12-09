@@ -9,6 +9,7 @@
 //! The pure cores `ployz-core` already holds (`issuance_gate`, `plan`, `shrink_floor`,
 //! `RestartPolicy`) stay there.
 
+pub mod backup;
 pub mod baton;
 pub mod bound_work;
 pub mod bridge;

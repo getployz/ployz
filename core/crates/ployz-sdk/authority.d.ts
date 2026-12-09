@@ -5,6 +5,7 @@
 export type {
   ApprovedChange,
   AutoDeployRule,
+  BucketRecord,
   BuildPolicy,
   CommitApproval,
   ConfirmationDraft,
@@ -68,6 +69,7 @@ export type {
 } from "./generated/payloads";
 
 import type {
+  BucketRecord,
   ClientSealedValue,
   CommitApproval,
   ConfirmationDraft,
@@ -154,6 +156,9 @@ export function recoveryDeclarationBody(declaration: RecoveryDeclaration): strin
 
 /** `recover` in the canonical form a trusted key signs and a Server checks. Throws an Error for a malformed one. */
 export function recoverBody(recover: Recover): string;
+
+/** A bucket `record` in the canonical form a passkey answers and a Server checks. Throws an Error for a malformed one. */
+export function bucketRecordBody(record: BucketRecord): string;
 
 /**
  * The approval of one Server's removal a passkey answers for `terms`, in canonical form, by the ployz-core code the

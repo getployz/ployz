@@ -10,6 +10,7 @@ import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import type { Signed } from "@ployz/sdk";
 import { type Kept, sendApproved, volumeProblem } from "#/modules/volumes/approval";
 import { restoreSource } from "#/modules/volumes/places";
+import { BackupRestorePending } from "#/modules/backups/backup-restore-pending";
 import { approvedRestore } from "#/modules/volumes/restore";
 import { placesQuery, snapshotsQuery, useRestoreProgress, useRestoreRun } from "#/modules/volumes/volumes.queries";
 
@@ -36,6 +37,10 @@ export function VolumeRestore({ organizationSlug, environment, volume, volumes, 
   });
   if (restore === undefined || restore.state !== "pending" || restore.moved) return null;
   const from = restoreSource(restore);
+  if (restore.backup !== undefined) {
+    return <BackupRestorePending organizationSlug={organizationSlug} environment={environment} volumeId={volume.id} restore={restore} from={from}
+      namespace={namespace} gate={gate} />;
+  }
   if (progress.running) {
     return <Alert>
       <Spinner aria-hidden />

@@ -148,6 +148,10 @@ pub enum CloudQuery {
         namespace: Namespace,
         volume: VolumeName,
     },
+    Backups {
+        namespace: Namespace,
+        volume: VolumeName,
+    },
     Operations(OperationsQuery),
     Events(EventsQuery),
     /// What the Organization's rules decide for this agent's deploy to `environment`, one
@@ -412,6 +416,7 @@ pub enum VolumeRun {
     Rollback {
         snapshot: String,
     },
+    BackUp,
 }
 
 /// Volumes whose data a caller accepted losing, bound to the version it read.

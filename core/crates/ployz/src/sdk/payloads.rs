@@ -259,6 +259,12 @@ fn typescript_declarations() -> String {
     declarations.add::<super::MirrorRemoved>();
     declarations.add::<ployz_core::baton::SnapshotVolumeRequest>();
     declarations.add::<ployz_core::baton::VolumeSnapshotTaken>();
+    declarations.add::<ployz_core::BucketBackups>();
+    declarations.add::<ployz_core::BackupNowRequest>();
+    declarations.add::<ployz_core::BackupNowDone>();
+    declarations.add::<ployz_core::SetBackupBucketRequest>();
+    declarations.add::<ployz_core::BackupBucketSet>();
+    declarations.add::<ployz_core::authority::BucketRecord>();
     declarations.add::<ployz_core::baton::VolumeSnapshots>();
     declarations.add::<super::PreviewsSwept>();
     declarations.add::<super::PreviewHomes>();
@@ -299,6 +305,7 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_agent_tools::cloud::MetricsAnswer>();
     declarations.add::<ployz_agent_tools::cloud::CopiesAnswer>();
     declarations.add::<ployz_agent_tools::cloud::SnapshotsAnswer>();
+    declarations.add::<ployz_agent_tools::cloud::BackupsAnswer>();
     declarations.add::<ployz_agent_tools::cloud::OperationsAnswer>();
     declarations.add::<ployz_agent_tools::cloud::EventsAnswer>();
 
@@ -331,6 +338,7 @@ pub fn generated_files() -> [(&'static str, String); 8] {
 enum Constant {
     Number(i128),
     Text(&'static str),
+    List(&'static [&'static str]),
 }
 
 impl Constant {
@@ -338,12 +346,13 @@ impl Constant {
         match self {
             Self::Number(number) => number.to_string(),
             Self::Text(text) => format!("{text:?}"),
+            Self::List(items) => format!("{items:?}"),
         }
     }
 }
 
 fn cloud_contract_constants() -> Vec<(&'static str, Constant)> {
-    use Constant::{Number, Text};
+    use Constant::{List, Number, Text};
     use ployz_core::cloud_contract as contract;
     vec![
         ("UPLOAD_LIMIT", Number(contract::UPLOAD_LIMIT as i128)),
@@ -372,6 +381,7 @@ fn cloud_contract_constants() -> Vec<(&'static str, Constant)> {
             Number(contract::CLOCK_SKEW_MILLIS.into()),
         ),
         ("ACK_WAIT_MILLIS", Number(contract::ACK_WAIT_MILLIS.into())),
+        ("TEMPLATE_FEATURES", List(ployz_store::TEMPLATE_FEATURES)),
     ]
 }
 
