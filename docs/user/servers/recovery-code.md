@@ -159,7 +159,8 @@ or admin can use it.
 Your servers make a new key, and Ployz forgets the old key, its backup in Ployz Cloud and your
 recovery copies. A [backup bucket](../services/backups.md)'s copy stays, and still opens with
 your old code for anyone who also has the bucket's keys. To stop the old code opening it, delete
-`ployz/sealing-key` from that bucket. A new bucket only keeps future backups away from the old
+`ployz/sealing-key` from that bucket for good, with every version of it if the bucket keeps
+versions. A new bucket only keeps future backups away from the old
 code. The list stays open: set each value again with its value, then deploy. Until you do, a
 deploy that needs one fails with "does not open with this Cluster's Sealing Key".
 
