@@ -181,6 +181,23 @@ describe("CustomDomainDialog", () => {
     );
   });
 
+  it("keeps a login someone else turned on while the dialog was open when only the port changes", async () => {
+    const onSubmit = vi.fn();
+    const dialog = (login: { userHeader?: string } | null) => (
+      <CustomDomainDialog route={{ hostname: "api.example.com", targetPort: 8080 }} login={login} hostnameFixed
+        defaultTargetPort={8080} onClose={vi.fn()} onSubmit={onSubmit} />
+    );
+    const { rerender } = render(dialog(null));
+    rerender(dialog({}));
+    fireEvent.change(screen.getByLabelText("Target port"), { target: { value: "3000" } });
+    const save = screen.getByRole("button", { name: "Save route" });
+    await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ targetPort: 3000, login: { kind: "keep" } }))
+    );
+  });
+
   it("closes as soon as the route is submitted", async () => {
     const onClose = vi.fn();
     const onSubmit = vi.fn();

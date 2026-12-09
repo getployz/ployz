@@ -357,6 +357,23 @@ These `ployz env` commands do what the dashboard's environment controls do. See
 A copy's changes arrive staged, not deployed: run `ployz deploy --env qa` to start it. Its volumes
 start empty. `ployz env --help` lists the rest.
 
+## Require a Ployz login from the CLI
+
+These do what the domain's **Require Ployz login** switch does. See
+[Require a Ployz login](../services/domains.md#require-a-ployz-login).
+
+| In the dashboard | From the CLI |
+| --- | --- |
+| **Require Ployz login** on a new domain | `ployz domain add web grafana.example.com --login` |
+| **Require Ployz login** on a domain you have | `ployz domain set web grafana.example.com --login` |
+| **Open paths** | `--login-open /webhook/*`, once per path |
+| **Login paths**, with **Require login only on these paths** checked | `--login-only /admin/*`, once per path |
+| **User header** | `--login-user-header X-WEBAUTH-USER` |
+| Turning the switch off | `ployz domain set web grafana.example.com --login=off` |
+
+Any login flag replaces the domain's whole login. `ployz get web.domains` shows each domain's
+login, and `ployz open grafana.example.com` opens it signed in with this computer's key when the domain has no user header.
+
 ## Deploy without a key
 
 On a computer with no device key or `PLOYZ_KEY`, `deploy` and `up` print a link when servers

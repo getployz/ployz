@@ -112,6 +112,7 @@ const SPINNER_FILES = {
   "routes/device.tsx": "device approval in flight",
   "modules/ingress/cloudflare-tunnel-dialog.tsx": "Find zones and the zone's own step in flight",
   "routes/_protected/cloud/passkey.tsx": "the browser's passkey prompt and its filing in flight",
+  "routes/_protected/login-gate.tsx": "the sign-in signature and its post to the domain in flight",
   "routes/_protected/cloud/$organizationSlug/_org/~/setup.tsx": "token mint and finishing in flight, then listening for the first server",
   "routes/connect.tsx": "consent answer in flight",
 };

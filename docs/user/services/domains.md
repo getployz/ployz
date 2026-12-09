@@ -145,6 +145,39 @@ DNS records point at the tunnel rather than at your servers. Switching from **Se
 also moves your generated addresses from your organization's domain to your Cloudflare zone, one
 level below it, like `web-prod.example.com`.
 
+## Require a Ployz login
+
+Put a domain behind your organization's sign-in, for an admin tool like Grafana or an internal
+dashboard that shouldn't be open to the internet.
+
+1. Click the edit icon on the domain.
+2. Turn on **Require Ployz login**.
+3. Optionally, open **Login options** to set **Open paths** or a **User header**.
+4. Click **Save domain** (**Save route** on a custom domain), then **Deploy**.
+
+Visitors who aren't signed in see a sign-in page. **Continue with Ployz** takes them to Ployz
+Cloud, where they **Authenticate**, and back to the page they asked for. Members of your
+organization whose keys your servers trust get in, and stay signed in for 24 hours. Removing a
+member's keys locks them out on their next request.
+
+- **Open paths** stay reachable without signing in, like `/webhook/*` for a service that calls
+  your app. A path ending in `/*` covers everything under it. Check **Require login only on
+  these paths** to flip it: the list becomes **Login paths**, and only those ask for the login,
+  like `/ghost/*` for a blog's admin.
+- **User header** sends the email of who signed in to your app in a header you name, like
+  `X-WEBAUTH-USER` for Grafana's auth proxy. Your app also always gets it as `Ployz-User`.
+  Other services on your servers can still reach the app directly and send this header
+  themselves, so the app should trust it only if you trust everything else you run.
+
+It works the same behind a [Cloudflare Tunnel](cloudflare-tunnel.md).
+
+To sign in from a computer you approved with `ployz login`, without a browser session, on a
+domain with no user header:
+
+```sh
+ployz open grafana.example.com
+```
+
 ## Check a domain's status
 
 Each domain's row shows its status after the port, like **→ Uses PORT · Issuing certificate**.

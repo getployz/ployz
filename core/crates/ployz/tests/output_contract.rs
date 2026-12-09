@@ -267,6 +267,7 @@ const CALLS: &[Call] = &[
     call("link", &["link"]),
     call("login", &["login"]),
     call("logout", &["logout"]),
+    call("open", &["open", "grafana.example.com"]),
     call("logs", &["logs", "web"]),
     call("server logs", &["server", "logs"]),
     call("exec", &["exec", "web", "--", "true"]),

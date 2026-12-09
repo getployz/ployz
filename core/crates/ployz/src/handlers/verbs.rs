@@ -10,7 +10,7 @@ use super::debug;
 use super::{
     Error, account, approval, backup, build, catalog, cloud, cluster, completion, config,
     config_item, context, deploy, device, docs, domain, env, events, github, github_rule, ingress,
-    key, link, login, mcp, metrics, operator, permissions, preview, private_access, project,
+    key, link, login, mcp, metrics, open, operator, permissions, preview, private_access, project,
     recovery, region, review, server, service, template, trash, up, volume,
 };
 use crate::ui::{self, Run};
@@ -761,6 +761,8 @@ pub(crate) const METRICS: Verb = Verb::cloud(
     Run::Result(metrics::metrics),
 )
 .docs("observe/metrics.md");
+pub(crate) const OPEN: Verb =
+    Verb::cloud("open", Never, open::command, Run::Result(open::open)).docs("services/domains.md");
 pub(crate) const ORG_BUILD_ORDER: Verb = Verb::cloud(
     "org build-order",
     Depends,
@@ -1413,6 +1415,7 @@ pub(crate) const VERBS: &[Verb] = &[
     LOGS,
     MCP,
     METRICS,
+    OPEN,
     ORG_BUILD_ORDER,
     ORG_LEAVE,
     ORG_LS,

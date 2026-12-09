@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use clap::{ArgAction, ArgMatches, Command};
 use ployz_core::{Hint, RpcErrorCode};
 use ployz_store::{
-    Hostname, TemplateDomainChoice, TemplateIndex, TemplateInput, TemplateInputKind,
+    AddDomain, Hostname, TemplateDomainChoice, TemplateIndex, TemplateInput, TemplateInputKind,
     TemplatePlanQuery, TemplateSpec,
 };
 use serde::Serialize;
@@ -297,12 +297,11 @@ pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
                 .as_ref()
                 .map(ToString::to_string)
                 .unwrap_or_default();
-            let port_flag = domain
-                .port
-                .map_or_else(String::new, |port| format!(" --port {port}"));
-            let retry_cmd = format!(
-                "ployz domain add {} {hostname} --project {} --env {}{port_flag}",
-                domain.service, plan.environment.project, plan.environment.name
+            let retry_cmd = domain_add_command(
+                domain,
+                &hostname,
+                &plan.environment.project.to_string(),
+                &plan.environment.name.to_string(),
             );
             err.hint(Hint::Next(format!(
                 "Staged services ({staged_services}) are already saved; retry only the domain attachment: {retry_cmd}"
@@ -449,6 +448,41 @@ pub(super) fn load_spec(matches: &ArgMatches) -> Result<TemplateSpec, Error> {
     ))
 }
 
+fn domain_add_command(
+    domain: &AddDomain,
+    hostname: &str,
+    project: &str,
+    environment: &str,
+) -> String {
+    let mut words = vec![
+        "ployz".to_owned(),
+        "domain".to_owned(),
+        "add".to_owned(),
+        domain.service.to_string(),
+        hostname.to_owned(),
+        "--project".to_owned(),
+        project.to_owned(),
+        "--env".to_owned(),
+        environment.to_owned(),
+    ];
+    if let Some(port) = domain.port.flatten() {
+        words.extend(["--port".to_owned(), port.to_string()]);
+    }
+    if let Some(Some(login)) = &domain.login {
+        words.push("--login".to_owned());
+        for path in &login.open {
+            words.extend(["--login-open".to_owned(), path.clone()]);
+        }
+        for path in &login.only {
+            words.extend(["--login-only".to_owned(), path.clone()]);
+        }
+        if let Some(header) = &login.user_header {
+            words.push(format!("--login-user-header={header}"));
+        }
+    }
+    shell_words::join(words)
+}
+
 fn split_pair<'a>(raw: &'a str, flag: &str) -> Result<(&'a str, &'a str), Error> {
     raw.split_once('=')
         .ok_or_else(|| Error::usage(format!("{flag} expects KEY=VALUE, got {raw}.")))
@@ -492,5 +526,43 @@ fn trim_trailing_newline(text: &mut String) {
         if text.ends_with('\r') {
             text.pop();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Command;
+    use ployz_core::ServiceName;
+    use ployz_core::config::ServiceRouteLogin;
+    use ployz_store::AddDomain;
+
+    use super::super::domain;
+
+    #[test]
+    fn the_domain_retry_command_keeps_the_whole_login() {
+        let login = ServiceRouteLogin {
+            open: vec!["/hooks/it's here/*".to_owned()],
+            only: Vec::new(),
+            user_header: Some("-User".to_owned()),
+        };
+        let add = AddDomain {
+            environment: Default::default(),
+            service: ServiceName::parse("web").unwrap(),
+            hostname: None,
+            prefix: None,
+            port: Some(Some(3000)),
+            login: Some(Some(login.clone())),
+        };
+        let command = super::domain_add_command(&add, "app.example.com", "acme", "prod");
+        let words = shell_words::split(&command).unwrap();
+        let matches = domain::add_command(Command::new("add"))
+            .try_get_matches_from(words.iter().skip(2))
+            .unwrap();
+        assert_eq!(
+            domain::login_arg(&matches)
+                .ok()
+                .and_then(domain::LoginEdit::field),
+            Some(Some(login))
+        );
     }
 }

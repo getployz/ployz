@@ -199,7 +199,8 @@ fn a_batch_adds_a_generated_domain_after_creating_a_service_and_replays_idempote
                 service: ServiceName::parse("web").unwrap(),
                 hostname: None,
                 prefix: None,
-                port: Some(5678),
+                port: Some(Some(5678)),
+                login: None,
             }),
             BatchCommand::Edit(Edit {
                 environment: EnvironmentRef::default(),
@@ -280,6 +281,7 @@ fn a_batch_refuses_a_custom_domain_and_rolls_back_earlier_commands() {
                 hostname: Some(Hostname::parse("app.example.com").unwrap()),
                 prefix: None,
                 port: None,
+                login: None,
             }),
         ],
         expect: None,

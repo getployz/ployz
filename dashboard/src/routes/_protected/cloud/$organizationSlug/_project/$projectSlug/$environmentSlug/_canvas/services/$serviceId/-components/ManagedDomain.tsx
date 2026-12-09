@@ -18,7 +18,9 @@ import {
 } from "#/form";
 import { parseServiceSetting, type ServiceManagedHostname } from "@ployz/sdk/config";
 import { strictParseOptions } from "#/lib/schema";
+import type { ServiceRouteLogin } from "@ployz/sdk";
 import { domainPortSchema } from "./domain-port";
+import { DomainLoginFields, useDomainLogin, type LoginChange } from "./domain-login";
 
 /** A field core admits: Effect owns the form's envelope, Rust the rule and its message. */
 function coreSetting<T>(parse: <Input>(value: Input) => T) {
@@ -37,17 +39,20 @@ function coreSetting<T>(parse: <Input>(value: Input) => T) {
 const serviceManagedHostnamePrefixSchema = coreSetting((value) => parseServiceSetting("managedHostnamePrefix", value));
 const serviceManagedHostnameSchema = coreSetting((value) => parseServiceSetting("managedHostnameValue", value));
 
+type ManagedDomainMode =
+  | { mode?: "edit"; login?: ServiceRouteLogin | null }
+  | { mode: "generate"; login?: never };
+
 export function ManagedDomainDialog({
-  mode = "edit",
-  choosePrefix = mode === "edit",
+  choosePrefix: asked,
   managed,
   clusterDomain,
   takenPrefixes,
   defaultTargetPort,
   onClose,
   onSubmit,
-}: {
-  mode?: "edit" | "generate";
+  ...editing
+}: ManagedDomainMode & {
   /** Whether the subdomain is asked for: always when editing, and when generating another. */
   choosePrefix?: boolean;
   managed: ServiceManagedHostname;
@@ -55,8 +60,11 @@ export function ManagedDomainDialog({
   takenPrefixes: string[];
   defaultTargetPort: number | null;
   onClose: () => void;
-  onSubmit: (next: ServiceManagedHostname) => void;
+  onSubmit: (next: ServiceManagedHostname, login: LoginChange) => void;
 }) {
+  const mode = editing.mode ?? "edit";
+  const choosePrefix = asked ?? mode === "edit";
+  const loginState = useDomainLogin(editing.login ?? null);
   const taken = new Set(takenPrefixes);
   const schema = Schema.toStandardSchemaV1(
     Schema.Struct({
@@ -90,7 +98,9 @@ export function ManagedDomainDialog({
       validators: [validateOnChangeOrBlur(schema)],
     }),
     onSubmit: ({ schemaOutputs }) => {
-      onSubmit(schemaOutputs[0]);
+      loginState.check();
+      if (loginState.login === null) return;
+      onSubmit(schemaOutputs[0], loginState.login);
       onClose();
     },
   });
@@ -107,7 +117,7 @@ export function ManagedDomainDialog({
               </DialogTitle>
               <DialogDescription>
                 {mode === "edit"
-                  ? "Change its subdomain or the port it reaches."
+                  ? "Change its subdomain, port or who can open it."
                   : choosePrefix
                     ? "Pick its subdomain and the port your app is listening on."
                     : "Enter the port your app is listening on."}
@@ -151,6 +161,7 @@ export function ManagedDomainDialog({
                   />
                 )}
               </form.Field>
+              {mode === "edit" ? <DomainLoginFields state={loginState} /> : null}
             </FieldGroup>
             <DialogFooter>
               <DialogClose

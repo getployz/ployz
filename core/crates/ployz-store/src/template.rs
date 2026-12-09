@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use ployz_core::config::{
-    FileMode, Generator, Replicas, ServiceRestartPolicy, ServiceStopSignal, ServiceTemplate,
-    ValuePart, ValuePartOwner, VolumeKind, parse_variable_template,
+    FileMode, Generator, Replicas, ServiceRestartPolicy, ServiceRouteLogin, ServiceStopSignal,
+    ServiceTemplate, ValuePart, ValuePartOwner, VolumeKind, parse_variable_template,
 };
 use ployz_core::{
     ConfigFileName, ConfigName, ProvisionedVolumeMaximumBytes, RpcError, ServiceName,
@@ -54,7 +54,10 @@ macro_rules! template_features {
     };
 }
 
-template_features! {}
+template_features! {
+    /// A public domain behind a Ployz login (`public.login`).
+    Login = "login",
+}
 
 /// The names in `requires` this release doesn't implement.
 #[must_use]
@@ -155,6 +158,47 @@ pub struct TemplatePublic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub login: Option<TemplateLogin>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+pub enum TemplateLogin {
+    Every(#[ts(type = "true")] EveryPath),
+    Options(ServiceRouteLogin),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EveryPath;
+
+impl Serialize for EveryPath {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bool(true)
+    }
+}
+
+impl<'de> Deserialize<'de> for EveryPath {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if bool::deserialize(deserializer)? {
+            Ok(Self)
+        } else {
+            Err(serde::de::Error::custom(
+                "login is true or its options; leave it out for none",
+            ))
+        }
+    }
+}
+
+impl TemplateLogin {
+    #[must_use]
+    pub fn login(&self) -> ServiceRouteLogin {
+        match self {
+            Self::Every(EveryPath) => ServiceRouteLogin::default(),
+            Self::Options(login) => login.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -793,7 +837,8 @@ pub(crate) fn plan(
                     service: service_name,
                     hostname: None,
                     prefix: None,
-                    port: public.port,
+                    port: public.port.map(Some),
+                    login: public.login.as_ref().map(|login| Some(login.login())),
                 }));
             }
             TemplateDomainChoice::Custom { hostname } => {
@@ -802,7 +847,8 @@ pub(crate) fn plan(
                     service: service_name,
                     hostname: Some(hostname.clone()),
                     prefix: None,
-                    port: public.port,
+                    port: public.port.map(Some),
+                    login: public.login.as_ref().map(|login| Some(login.login())),
                 });
             }
             TemplateDomainChoice::None => {}
@@ -1040,6 +1086,27 @@ pub fn validate_template_spec(spec: &TemplateSpec) -> Result<(), RpcError> {
             ));
         }
         validate_service_image(&service.key, &service.source, &input_defs)?;
+        if let Some(login) = service
+            .public
+            .as_ref()
+            .and_then(|public| public.login.as_ref())
+        {
+            if !spec.requires.iter().any(|name| name == "login") {
+                return Err(error::invalid(
+                    format!(
+                        "Service {} asks for a Ployz login; add \"login\" to requires so an older Ployz refuses the template instead of installing it public",
+                        service.key
+                    ),
+                    json!({ "service": service.key }),
+                ));
+            }
+            login.login().lowered().map_err(|refused| {
+                error::invalid(
+                    format!("Service {} has an {refused}", service.key),
+                    json!({ "service": service.key }),
+                )
+            })?;
+        }
     }
 
     let mut volume_keys = BTreeSet::new();

@@ -46,7 +46,9 @@ are made and sealed on your computer, so Ployz Cloud never sees them.
   sealed on your computer before anything is sent to Ployz Cloud. Missing required secrets prompt
   interactively with echo off when attached to a terminal.
 - `--domain MEMBER=generated|HOST|none`: override a public member's domain. Custom hostnames are
-  attached right after the batch commits.
+  attached right after the batch commits. A member whose template asks for a
+  [Ployz login](../services/domains.md#require-a-ployz-login) (`public.login`) keeps it on
+  either domain.
 - `--file PATH`: install a local `TemplateSpec` JSON file instead of a catalog ID.
   Pass `--file -` to read JSON from stdin. A field this version of Ployz doesn't read is refused,
   so a misspelled field never installs silently.

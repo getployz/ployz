@@ -18,6 +18,8 @@ export type {
   GithubSource,
   HolderRef,
   JoinApproval,
+  LoginApproval,
+  LoginTerms,
   Passkey,
   KeyMember,
   PasskeyDeviceDraft,
@@ -76,6 +78,7 @@ import type {
   CopyTerms,
   HeldContainer,
   JoinApproval,
+  LoginTerms,
   MachineDetails,
   Parent,
   Passkey,
@@ -162,6 +165,13 @@ export function bucketRecordBody(record: BucketRecord): string;
  * Servers run. Throws an Error for malformed terms.
  */
 export function removalApprovalBody(terms: Omit<RemovalTerms, "operation"> & { operation: string }): string;
+
+/**
+ * A sign-in to `terms.hostname` behind a Ployz login, which a passkey or this browser's session answers, in canonical
+ * form, by the ployz-core code the Servers run. Usable for two minutes from `terms.issued_at`. Throws an Error for
+ * malformed terms.
+ */
+export function loginApprovalBody(terms: LoginTerms): string;
 
 /**
  * The grant a passkey answers to let this browser's key `terms.key` act for fifteen minutes from `terms.issued_at`, in

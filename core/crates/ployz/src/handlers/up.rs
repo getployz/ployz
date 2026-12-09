@@ -261,7 +261,9 @@ fn add_service(
             prefix: None,
             port: dockerfile
                 .as_deref()
-                .and_then(|dockerfile| DockerfileFacts::parse(dockerfile).ports.first().copied()),
+                .and_then(|dockerfile| DockerfileFacts::parse(dockerfile).ports.first().copied())
+                .map(Some),
+            login: None,
         })?;
     }
     Ok(())

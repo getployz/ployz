@@ -36,6 +36,7 @@ pub(crate) mod link;
 pub(crate) mod login;
 pub(crate) mod mcp;
 pub(crate) mod metrics;
+mod open;
 pub(crate) mod operator;
 mod permissions;
 mod preview;

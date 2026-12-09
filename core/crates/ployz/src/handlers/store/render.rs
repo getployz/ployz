@@ -236,15 +236,27 @@ pub(crate) fn plain(value: &serde_json::Value) -> String {
     }
 }
 
-/// A Service's domains on one line, `shop.acme.ployz.app, app.example.com (port 3000)`,
-/// or `-` when it has none.
 pub(crate) fn domain_list(domains: &[ployz_store::DomainRow], service: &str) -> String {
     let listed: Vec<String> = domains
         .iter()
         .filter(|row| row.domain.service.as_str() == service)
-        .map(|row| match row.domain.port {
-            Some(port) => format!("{} (port {port})", row.domain.shown()),
-            None => row.domain.shown().to_owned(),
+        .map(|row| {
+            let about: Vec<String> = row
+                .domain
+                .port
+                .map(|port| format!("port {port}"))
+                .into_iter()
+                .chain(
+                    row.domain
+                        .login
+                        .as_ref()
+                        .map(|login| ployz_store::LoginShown(login).to_string()),
+                )
+                .collect();
+            match about.as_slice() {
+                [] => row.domain.shown().to_owned(),
+                about => format!("{} ({})", row.domain.shown(), about.join("; ")),
+            }
         })
         .collect();
     if listed.is_empty() {

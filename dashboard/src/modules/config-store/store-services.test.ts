@@ -153,4 +153,6 @@ it("marks the domains the next Deploy changes: the generated one by its list, a 
   const another = { ...listChanged, before: [{ prefix: "web", targetPort: null }], after: [{ prefix: "web", targetPort: null }, { prefix: "shop", targetPort: null }] };
   expect(domainChanged(new Map([["managedHostnames", another]]), domain({ kind: "generated", prefix: "web", hostname: null }))).toBe(false);
   expect(domainChanged(new Map([["managedHostnames", another]]), domain({ kind: "generated", prefix: "shop", hostname: null }))).toBe(true);
+  const gated = { ...listChanged, before: [{ prefix: "web", targetPort: null }], after: [{ prefix: "web", targetPort: null, login: {} }] };
+  expect(domainChanged(new Map([["managedHostnames", gated]]), domain({ kind: "generated", prefix: "web", hostname: null }))).toBe(true);
 });
