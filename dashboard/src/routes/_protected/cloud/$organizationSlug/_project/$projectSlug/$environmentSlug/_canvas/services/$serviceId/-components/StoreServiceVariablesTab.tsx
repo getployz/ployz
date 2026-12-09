@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import type { BrokenReference, DomainRow, EnvironmentRef, EnvironmentView, ServiceListing } from "@ployz/sdk";
 import { brokenVariables } from "#/modules/config-store/store-broken";
 import { serviceSettingRows } from "#/modules/config-store/store-services";
@@ -48,6 +48,7 @@ export function StoreServiceVariablesTab({ organizationSlug, environment, servic
   const variables = serviceVariables(rows, service.id, changes, brokenVariables(broken, service.name));
   const writer = storeVariableWriter(store, environment, service.name, variables,
     { prepare: sealing.prepare, target: { environment: settings.environment.id, service: service.id } });
+  const referrers = useMemo(() => variableReferrers(settings), [settings]);
 
   return (
     <ServiceVariablesView
@@ -65,7 +66,7 @@ export function StoreServiceVariablesTab({ organizationSlug, environment, servic
       onSetExported={(variable, exported) => writer.export(variable.key, exported)}
       onApplyRaw={({ creates, updates, deletes }) => writer.replace([...creates, ...updates], deletes)}
       onRename={(variable, to, updateReferences) => writer.rename(variable.key, to, updateReferences)}
-      referrersOf={(variable) => variableReferrers(settings, service.name, variable.key)}
+      referrersOf={(variable) => referrers(service.name, variable.key)}
     />
   );
 }
