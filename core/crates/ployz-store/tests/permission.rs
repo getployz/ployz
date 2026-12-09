@@ -659,5 +659,15 @@ fn restoring_a_backup_needs_servers_operate() {
         .write_trusted(&who, &restore, &everything_but(Permission::ServersOperate))
         .unwrap_err();
     needs(&refused, "servers:operate");
+    let created: ployz_store::CreateVolume = serde_json::from_value(json!({
+        "id": "00000000-0000-4000-8000-000000000010",
+        "name": "pgdata-created",
+        "restored_from": { "volume": "a".repeat(64), "at": 1_765_000_000_u64, "backup": "b".repeat(64) },
+    }))
+    .unwrap();
+    let refused = store
+        .write_trusted(&who, &created, &everything_but(Permission::ServersOperate))
+        .unwrap_err();
+    needs(&refused, "servers:operate");
     assert_eq!(revision(&store, &who), before);
 }

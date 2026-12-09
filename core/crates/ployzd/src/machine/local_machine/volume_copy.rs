@@ -220,8 +220,9 @@ impl LocalMachine {
                         },
                     )
                     .await?;
-                if !super::backup_restore::has_landed(&request, &view) {
-                    super::backup_restore::keep(self.owner.data_dir(), &request, step)?;
+                if !super::backup_restore::has_landed(&request, &view)
+                    && super::backup_restore::keep(self.owner.data_dir(), &request, step)?
+                {
                     self.restore_in_background(*request, step);
                 }
                 Ok(view)

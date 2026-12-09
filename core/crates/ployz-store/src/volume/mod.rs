@@ -635,6 +635,13 @@ pub(crate) fn create_volume(
     create: &CreateVolume,
     trusted: &Trusted,
 ) -> Result<VolumeStaged, RpcError> {
+    if create
+        .restored_from
+        .as_ref()
+        .is_some_and(|from| from.backup.is_some())
+    {
+        trusted.admit(crate::Permission::ServersOperate)?;
+    }
     let mut environment = scope::lock(tx, who, &create.environment)?;
     if let Some(from) = &create.restored_from
         && from.backup.is_none()

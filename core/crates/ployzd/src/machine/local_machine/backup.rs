@@ -97,6 +97,8 @@ pub enum BackupError {
         "This restore reads the bucket with a record this Server no longer holds. Approve the restore again."
     )]
     OtherRecord,
+    #[error("Another restore into this Volume is still running. Try again once it ends.")]
+    RestoreRunning,
     #[error("The restore from this backup failed: {0}")]
     Restore(String),
     #[error(

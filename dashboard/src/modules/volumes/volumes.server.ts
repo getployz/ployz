@@ -389,7 +389,12 @@ export const runRestore = Effect.fn("Volumes.runRestore")(function* (
   const { namespace, volumes } = yield* storeVolumes(organization.id, input.environment);
   const restored = volumes.find((volume) => volume.id === input.volumeId);
   const done = restored?.restore?.state === "ready" && !restored.restore.moved ? restored.restore : null;
-  if (done !== null && done.into !== undefined && done.into === Option.getOrUndefined(CopyInto(input.approval.body))?.into) return { copy: "landed" as const };
+  if (done?.into !== undefined && done.into === Option.getOrUndefined(CopyInto(input.approval.body))?.into && restored?.origin !== undefined) {
+    const name = done.into;
+    const held = yield* withSession(organization.id, (session) =>
+      session.volumeSwitch(input.server, { command: "inspect_volume_copy", payload: { name } }));
+    if (held.copy?.kind === "root" && held.copy.origin === restored.origin && held.copy.newest?.guid === input.guid) return { copy: "landed" as const };
+  }
   const pending = restored?.restore?.state === "pending" && !restored.restore.moved ? restored.restore : null;
   const from = volumes.find((volume) => volume.name === pending?.from);
   const source = pending?.source ?? (from === undefined || namespace === null ? undefined : dockerVolumeName(namespace, from.id));

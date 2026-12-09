@@ -1644,6 +1644,7 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             | BackupError::NoSealingKey
             | BackupError::NotWritten
             | BackupError::OtherRecord
+            | BackupError::RestoreRunning
             | BackupError::Restore(_)
             | BackupError::KeyCopyNewer
             | BackupError::NoKeyCopyInBucket
