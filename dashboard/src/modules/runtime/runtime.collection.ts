@@ -111,6 +111,8 @@ export const runtimeMachineRowSchema = Schema.Struct({
   sealing: Schema.NullOr(runtimeSealingSchema),
   /** The storage the Server's record publishes; null while unknown, as from an older daemon. */
   storage: Schema.NullOr(Schema.Literals(["stateless", "ready", "pool"])),
+  /** The subsystem the Server reports stuck, since when in milliseconds; null while it reports none or never reported. */
+  degraded: Schema.NullOr(Schema.Struct({ subsystem: Schema.Literals(["storage"]), since: Schema.Number })),
   membership: Schema.String,
   /** Whether the entry heard from this Server's daemon; null before it probed it. */
   heard: Schema.NullOr(Schema.Literals(["answered", "unanswered"])),

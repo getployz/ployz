@@ -194,6 +194,8 @@ export const rolloutRunning = (latest: readonly LatestUpgrade[], now: number) =>
  * The Server page's Upgrade line. `release` is the newest release on the Server's line. Upgrade and Try again wait
  * while `rolloutRunning`.
  */
+const takesUpgrade = (status: ServerStatus) => status === "online" || status === "degraded";
+
 export function serverUpgradeLine(input: {
   readonly version: string;
   readonly status: ServerStatus;
@@ -211,13 +213,13 @@ export function serverUpgradeLine(input: {
     return outcome === "queued" ? { kind: "queued", target: toward } : { kind: "upgrading", target: toward };
   }
 
-  const canRetry = status === "online" && !input.rolloutRunning;
+  const canRetry = takesUpgrade(status) && !input.rolloutRunning;
   if (latest !== null && outcome !== undefined && outcome !== "succeeded" && target !== null) {
     // A Server that has since reached the target, by any route, has nothing left to report.
     const passed = compareVersions(version, target);
     if (passed === null || passed < 0) {
       if (outcome === "skipped") return { kind: "skipped", target, reason: latest.skipped ?? "busy", canRetry };
-      const online = status === "online" || status === "building";
+      const online = takesUpgrade(status) || status === "building";
       return {
         kind: "failed",
         target,
@@ -229,7 +231,7 @@ export function serverUpgradeLine(input: {
     }
   }
   if (release === null || !isBehind(version, release)) return null;
-  if (status === "online") return { kind: "behind", release, canUpgrade: !input.rolloutRunning };
+  if (takesUpgrade(status)) return { kind: "behind", release, canUpgrade: !input.rolloutRunning };
   return status === "offline" && input.automatic ? { kind: "when-back", release } : null;
 }
 
@@ -374,7 +376,7 @@ export function serversUpgradeLine(input: {
   if (input.automatic && behind.every(({ status }) => status === "offline")) {
     return { kind: "when-back", release };
   }
-  return { kind: "behind", release, canUpgrade: behind.some(({ status }) => status === "online") };
+  return { kind: "behind", release, canUpgrade: behind.some(({ status }) => takesUpgrade(status)) };
 }
 
 export function serverUpgradeLines(input: {

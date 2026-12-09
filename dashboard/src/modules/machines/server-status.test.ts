@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBuilding, offlineServers, serverListState, serverStatus, sortServers } from "./server-status";
+import { isBuilding, offlineServers, serverListState, serverStatus, sortServers, unconfirmedServers } from "./server-status";
 
 describe("serverStatus", () => {
   it("reads membership as one word, and a suspect Server as online", () => {
@@ -9,6 +9,19 @@ describe("serverStatus", () => {
     expect(serverStatus({ membership: "down", building: false, unanswered: false })).toBe("offline");
     expect(serverStatus({ membership: "unknown", building: false, unanswered: false })).toBe("unknown");
     expect(serverStatus({ membership: "a-later-engine-state", building: false, unanswered: false })).toBe("unknown");
+  });
+
+  it("reads a Server whose storage hangs as degraded only while it is up, and still reachable", () => {
+    const degraded = { subsystem: "storage", since: 0 } as const;
+    expect(serverStatus({ membership: "up", building: true, unanswered: false, degraded })).toBe("degraded");
+    expect(serverStatus({ membership: "suspect", building: false, unanswered: false, degraded })).toBe("degraded");
+    expect(serverStatus({ membership: "down", building: false, unanswered: false, degraded })).toBe("offline");
+    expect(serverStatus({ membership: "up", building: false, unanswered: true, degraded })).toBe("offline");
+    expect(serverStatus({ membership: "unknown", building: false, unanswered: false, degraded })).toBe("unknown");
+    expect(unconfirmedServers([
+      { id: "a", membership: "up", building: false, unanswered: false, degraded },
+      { id: "b", membership: "down", building: false, unanswered: false, degraded: null },
+    ])).toEqual(new Set(["b"]));
   });
 
   it("reads a Server whose daemon stopped answering as offline, though gossip still reads it up", () => {
@@ -41,8 +54,9 @@ describe("sortServers", () => {
       { name: "hel-2", status: "online" as const },
       { name: "hel-5", status: "unknown" as const },
       { name: "hel-4", status: "offline" as const },
+      { name: "hel-6", status: "degraded" as const },
     ]);
-    expect(sorted.map((server) => server.name)).toEqual(["hel-4", "hel-5", "hel-2", "hel-3", "hel-10"]);
+    expect(sorted.map((server) => server.name)).toEqual(["hel-4", "hel-5", "hel-6", "hel-2", "hel-3", "hel-10"]);
   });
 });
 

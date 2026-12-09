@@ -4,6 +4,7 @@ import type { ServerUpgradeLine } from "#/modules/server-upgrade/server-upgrade"
 const PARTS = [
   { key: "online", label: "online", dot: "bg-success" },
   { key: "building", label: "building", dot: "bg-info" },
+  { key: "degraded", label: "degraded", dot: "bg-warning" },
   { key: "offline", label: "offline", dot: "bg-destructive" },
   { key: "unknown", label: "unknown", dot: "bg-muted-foreground" },
   { key: "behind", label: "needs upgrade", dot: "bg-warning" },
@@ -13,7 +14,7 @@ type FleetServer = { readonly machine: { readonly id: string }; readonly status:
 
 /** Servers per status, plus those behind their release line. Behind overlaps the status counts. */
 export function fleetHealth(servers: readonly FleetServer[], upgrades: ReadonlyMap<string, ServerUpgradeLine>) {
-  const counts = { online: 0, building: 0, offline: 0, unknown: 0, behind: 0 };
+  const counts = { online: 0, building: 0, degraded: 0, offline: 0, unknown: 0, behind: 0 };
   for (const server of servers) {
     counts[server.status] += 1;
     const line = upgrades.get(server.machine.id);

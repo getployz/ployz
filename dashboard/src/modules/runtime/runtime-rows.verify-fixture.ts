@@ -1,4 +1,4 @@
-import type { RowOp, ServiceObservation } from "@ployz/sdk";
+import type { MachineRow, RowOp, ServiceObservation } from "@ployz/sdk";
 import { FOURS, NORMAL, ONES, TWOS } from "#/modules/metrics/metrics.verify-fixture";
 import { requirements } from "#/modules/runtime/daemon-compat";
 import { applyBrowserOps, rowOpsForBrowser } from "#/modules/runtime/runtime-row-projection";
@@ -48,14 +48,22 @@ export const verifyKinRuntimeRows = (): RuntimeRow[] => {
   return project(ops);
 };
 
+const wedged = (row: MachineRow): MachineRow => ({
+  ...row,
+  machine: {
+    ...row.machine,
+    runtime: { ...row.machine.runtime, health: { storage: { state: "wedged", since_unix_seconds: Math.floor(Date.now() / 1000) - 42 * 60, command: "zfs list" } } },
+  },
+});
+
 export const verifyRuntimeMachineRows = () => [
   machine(NORMAL, "fra-1", "up", "0.3.0", [requirements.liveLogs.capability], "fra"),
   machine(ONES, "fra-2", "down", "0.3.0", [requirements.liveLogs.capability], "fra"),
   machine(TWOS, "syd-1", "up", "0.2.4", [requirements.liveLogs.capability], "syd"),
-  machine(FOURS, "ams-1", "up", "0.3.0", [requirements.liveLogs.capability]),
+  wedged(machine(FOURS, "ams-1", "up", "0.3.0", [requirements.liveLogs.capability])),
 ];
 
-/** The browser rows `FAKE_SERVERS` shows: four Servers, one down and one on an older Ployz, and six Services. */
+/** The browser rows `FAKE_SERVERS` shows: four Servers, one down, one on an older Ployz and one whose storage hangs, and six Services. */
 export const verifyRuntimeRows = (): RuntimeRow[] => {
   const ops: RowOp[] = verifyRuntimeMachineRows().map((row) => ({ op: "put", kind: "machine", row }));
   for (const container of [
