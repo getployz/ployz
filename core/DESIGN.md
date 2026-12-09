@@ -147,9 +147,8 @@ hide failures behind "it will fix itself later."
 work that continues after its command returns. Machine-local loops that only
 observe or extend Docker's restart policy to its own serving infrastructure,
 a `SetVolumeCopy` task that ends when ZFS or Docker answers, a Machine's hourly
-Volume loop, which snapshots and uploads only its own Volumes and prunes expired
-backups in the bucket, and the upload a backup now starts, are the accepted
-exceptions; each states its bound where it is coded.
+Volume loop, and the upload a backup now starts, are the accepted exceptions;
+each states its bound where it is coded.
 
 **Test.** When the command returns, has everything it started either finished
 or been reported?
@@ -319,7 +318,7 @@ Ployz does not provide an authoritative Cluster view, a central scheduler or
 quorum, Cluster-wide atomic operations or general rollback, automatic
 correction of every difference between observations, a single writer inside
 the Cluster, an abstraction over container runtimes, or continuously
-replicated storage. Point-in-time Mirrors, refreshed every 15 minutes, and one
-backup bucket per Cluster are in scope. A feature that needs a boundary is
+replicated storage. Point-in-time Mirrors and one backup bucket per Cluster are
+in scope. A feature that needs a boundary is
 fighting the design, not filling a gap. Add a stronger guarantee only when the product needs it and the
 system can prove it.
