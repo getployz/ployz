@@ -9,12 +9,9 @@ import { resolveCleanDeployNotifications } from "#/modules/config-store/deploy-f
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import { organizationClusterDomain } from "#/modules/cluster-domain/tables";
 import {
-  resolveClusterDomainNotificationIfActive,
   sweepServiceDomainNotifications,
-  syncClusterDomainNotification,
   syncServiceDomainNotifications,
 } from "#/modules/cluster-domain/domain-attention-notifications.server";
-import { recordClusterDomainCheck } from "#/modules/cluster-domain/sync.server";
 import { InngestClient } from "#/modules/inngest/client";
 import { user } from "#/modules/identity/tables";
 import { hashEnrollmentToken } from "#/modules/machines/enrollment.server";
@@ -626,60 +623,20 @@ describe("domain-attention producer", () => {
     expect(feed.resolved).toHaveLength(2);
   });
 
-  it("opens, preserves on unknown probe, clears on Cloudflare switch, and auto-resolves cluster domain alerts", async () => {
-    const now = new Date();
-    const validUntil = new Date(now.getTime() + 60 * 86_400_000);
-    await harness.db.insert(organizationClusterDomain).values({
-      organizationId: ORG_ID,
-      name: "acme.ployz.test",
-      endpoint: "https://dns.test",
-      encryptedToken: ENCRYPTION.encrypt("dns-token"),
-      reservedAt: now,
-      leaseRenewedAt: now,
-      recordsSyncedAt: now,
-      encryptedCertificatePrivateKey: ENCRYPTION.encrypt("test-key"),
-      certificateChain: "test-chain",
-      certificateNotAfter: validUntil,
-    });
+  it("resolves an alert whose hostname is no longer listed only when every domain of the Environment is listed", async () => {
+    const t1 = new Date("2026-10-15T11:00:00Z");
+    const t2 = new Date("2026-10-15T11:05:00Z");
+    const otherEnv = { ...envSummary, id: randomUUID(), name: "staging" };
+    const options = { resolveServiceId: () => Effect.succeed(SERVICE_ID), now: t1 };
+    await run(syncServiceDomainNotifications(ORG_ID, envSummary, [customDomain("sonarr.acme.ployz.test", "needs_attention", "Waiting for DNS")], options));
+    await run(syncServiceDomainNotifications(ORG_ID, otherEnv, [customDomain("staging.acme.com", "needs_attention", "Waiting for DNS")], options));
 
-    await run(recordClusterDomainCheck(ORG_ID, {
-      kind: "probed",
-      reachable: [],
-      unreachable: [{ machineId: MACHINE_1, address: "203.0.113.10" }],
-      taken: [],
-      down: [],
-      unchecked: [],
-      offline: [],
-    }));
-    let feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }));
-    expect(feed.active).toHaveLength(1);
-    expect(feed.active[0]).toMatchObject({
-      kind: "domain-attention",
-      title: "acme.ployz.test needs attention",
-      target: { kind: "server", organizationSlug: "acme" },
-    });
+    const renamed = [customDomain("sonarr.zenploy.dev", "setting_up", "Setting up")];
+    expect(await run(syncServiceDomainNotifications(ORG_ID, envSummary, renamed, { now: t2 }))).toEqual({ emitted: 0, resolved: 0 });
+    expect(await run(syncServiceDomainNotifications(ORG_ID, envSummary, renamed, { now: t2, everyDomainListed: true }))).toEqual({ emitted: 0, resolved: 1 });
 
-    await run(recordClusterDomainCheck(ORG_ID, { kind: "unknown" }));
-    feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }));
-    expect(feed.active).toHaveLength(1);
-
-    await run(recordClusterDomainCheck(ORG_ID, {
-      kind: "probed",
-      reachable: [{ machineId: MACHINE_1, address: "203.0.113.10" }],
-      unreachable: [],
-      taken: [],
-      down: [],
-      unchecked: [],
-      offline: [],
-    }));
-    feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }));
-    expect(feed.active).toHaveLength(0);
-    expect(feed.resolved).toHaveLength(1);
-
-    await run(recordClusterDomainCheck(ORG_ID, { kind: "no_servers" }));
-    expect((await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }))).active).toHaveLength(1);
-    expect(await run(resolveClusterDomainNotificationIfActive(ORG_ID, "acme.ployz.test"))).toBe(1);
-    expect((await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }))).active).toHaveLength(0);
+    const feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, t2));
+    expect(feed.active.map((item) => item.title)).toEqual(["staging.acme.com needs attention"]);
   });
 
   it("resolves domain alerts on domain removal and resolves volume alerts only once removal deploys", async () => {
@@ -881,20 +838,6 @@ describe("healthy tick performance (zero write queries to notification)", () => 
       machineName: "fra-1",
       observeSeenAt: now,
     });
-    const clusterRow = {
-      name: "acme.ployz.test",
-      recordsSyncedAt: now,
-      traffic: {
-        kind: "probed" as const,
-        reachable: [{ machineId: MACHINE_1, address: "203.0.113.10" }],
-        unreachable: [],
-        taken: [],
-        down: [],
-        unchecked: [],
-        offline: [],
-      },
-      certificateNotAfter: new Date(now.getTime() + 60 * 86_400_000),
-    };
 
     const notificationWrites: string[] = [];
     const inspectWrite = (text: string) => {
@@ -952,7 +895,6 @@ describe("healthy tick performance (zero write queries to notification)", () => 
       await runWithSpy(syncServerOfflineNotifications(ORG_ID, healthyMachines, { generation: CLUSTER_KEY, now }));
       await runWithSpy(recordMachineSeen({ organizationId: ORG_ID, machineId: MACHINE_1 }));
       await runWithSpy(syncServiceDomainNotifications(ORG_ID, envSummary, healthyDomains, { now }));
-      await runWithSpy(syncClusterDomainNotification(ORG_ID, clusterRow, now));
       await runWithSpy(syncVolumeSpaceNotifications(ORG_ID, healthyVolumes, { generation: CLUSTER_KEY, now }));
       await runWithSpy(syncVolumeSpaceNotifications(ORG_ID, deadbandVolumes, { generation: CLUSTER_KEY, now }));
     }
@@ -1138,6 +1080,18 @@ describe("healthy tick performance (zero write queries to notification)", () => 
       const postRecoveryResult = yield* sweepWithSpy(new Date("2026-12-07T10:20:00Z"));
       expect(postRecoveryResult).toEqual({ environments: 1, emitted: 0, resolved: 0 });
       expect(notificationWrites).toEqual([]);
+
+      const sweptEnv = { id: envId, project: "shop", name: "production" };
+      yield* provide(syncServiceDomainNotifications(sweepOrgId, sweptEnv, [customDomain("old.acme.com", "needs_attention", "Waiting for DNS")], {
+        resolveServiceId: () => Effect.succeed(svcId),
+        now: new Date("2026-12-07T10:25:00Z"),
+      }));
+      yield* provide(Effect.gen(function* () {
+        const { drizzle } = yield* Database;
+        yield* drizzle.execute(sql`delete from config_applied where environment_id = ${envId}`);
+      }));
+      expect(yield* provide(sweepServiceDomainNotifications(new Date("2026-12-07T10:30:00Z")))).toEqual({ environments: 1, emitted: 0, resolved: 1 });
+      expect(yield* provide(sweepServiceDomainNotifications(new Date("2026-12-07T10:35:00Z")))).toEqual({ environments: 0, emitted: 0, resolved: 0 });
     })));
   });
 });

@@ -1,7 +1,6 @@
 import { Effect, Option } from "effect";
 import { activeCloudflareZone } from "#/modules/ingress/cloudflare.source.server";
 import { loadClusterDomain } from "#/modules/cluster-domain/cluster-domain.server";
-import { resolveClusterDomainNotificationIfActive } from "#/modules/cluster-domain/domain-attention-notifications.server";
 import {
   ensureClusterDomainCertificate,
   listClusterDomainOrganizationIds,
@@ -51,7 +50,6 @@ export async function executeSyncClusterDomain(
   const zone = await step.run("load-cloudflare-zone", () => runEffect(activeCloudflareZone(organizationId)));
   if (zone !== null) {
     await step.run("renew-lease", () => runEffect(renewClusterDomainLease(organizationId)));
-    await step.run("resolve-hosted-domain-alert", () => runEffect(resolveClusterDomainNotificationIfActive(organizationId, name)));
     return { organizationId, name, skipped: "cloudflare" as const };
   }
   const probe = await step.run("probe-ingress-servers", () => runEffect(probeIngressServers(organizationId)));
