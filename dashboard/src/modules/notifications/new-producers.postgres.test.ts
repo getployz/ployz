@@ -1080,6 +1080,18 @@ describe("healthy tick performance (zero write queries to notification)", () => 
       const postRecoveryResult = yield* sweepWithSpy(new Date("2026-12-07T10:20:00Z"));
       expect(postRecoveryResult).toEqual({ environments: 1, emitted: 0, resolved: 0 });
       expect(notificationWrites).toEqual([]);
+
+      const sweptEnv = { id: envId, project: "shop", name: "production" };
+      yield* provide(syncServiceDomainNotifications(sweepOrgId, sweptEnv, [customDomain("old.acme.com", "needs_attention", "Waiting for DNS")], {
+        resolveServiceId: () => Effect.succeed(svcId),
+        now: new Date("2026-12-07T10:25:00Z"),
+      }));
+      yield* provide(Effect.gen(function* () {
+        const { drizzle } = yield* Database;
+        yield* drizzle.execute(sql`delete from config_applied where environment_id = ${envId}`);
+      }));
+      expect(yield* provide(sweepServiceDomainNotifications(new Date("2026-12-07T10:30:00Z")))).toEqual({ environments: 1, emitted: 0, resolved: 1 });
+      expect(yield* provide(sweepServiceDomainNotifications(new Date("2026-12-07T10:35:00Z")))).toEqual({ environments: 0, emitted: 0, resolved: 0 });
     })));
   });
 });

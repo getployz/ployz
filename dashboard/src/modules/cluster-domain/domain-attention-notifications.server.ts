@@ -133,17 +133,17 @@ export const syncServiceDomainNotifications = Effect.fn("DomainAttentionNotifica
   return { emitted, resolved };
 });
 
-type AppliedDomainEnvironment = {
+type SweptDomainEnvironment = {
   readonly organizationId: string;
   readonly environmentId: string;
   readonly project: string;
   readonly environment: string;
 };
 
-const listAppliedDomainEnvironments = Effect.fn("DomainAttentionNotifications.listAppliedDomainEnvironments")(function* () {
+const listSweptDomainEnvironments = Effect.fn("DomainAttentionNotifications.listSweptDomainEnvironments")(function* () {
   const { drizzle } = yield* Database;
-  return yield* drizzle.execute<AppliedDomainEnvironment>(sql`
-    select distinct
+  return yield* drizzle.execute<SweptDomainEnvironment>(sql`
+    select
       a.organization_id as "organizationId",
       e.id as "environmentId",
       p.name as "project",
@@ -156,11 +156,22 @@ const listAppliedDomainEnvironments = Effect.fn("DomainAttentionNotifications.li
         (jsonb_typeof((a.node::jsonb)->'config'->'routes') = 'array' and jsonb_array_length((a.node::jsonb)->'config'->'routes') > 0)
         or (jsonb_typeof((a.node::jsonb)->'config'->'managedHostnames') = 'array' and jsonb_array_length((a.node::jsonb)->'config'->'managedHostnames') > 0)
       )
-    order by a.organization_id, e.id
+    union
+    select
+      e.organization_id as "organizationId",
+      e.id as "environmentId",
+      p.name as "project",
+      e.name as "environment"
+    from notification n
+    join config_environment e on e.organization_id = n.organization_id::text
+      and starts_with(n.dedupe_key, 'domain-attention:' || e.id || ':')
+    join config_project p on p.id = e.project_id
+    where n.kind = 'domain-attention' and n.status = 'active'
+    order by "organizationId", "environmentId"
   `, "objects").pipe(
     Effect.catchIf(
       (error) => parseErrorEvidence(error).code === "42P01",
-      () => Effect.succeed<AppliedDomainEnvironment[]>([]),
+      () => Effect.succeed<SweptDomainEnvironment[]>([]),
     ),
   );
 });
@@ -168,13 +179,13 @@ const listAppliedDomainEnvironments = Effect.fn("DomainAttentionNotifications.li
 export const sweepServiceDomainNotifications = Effect.fn("DomainAttentionNotifications.sweepServiceDomains")(function* (
   now = new Date(),
 ) {
-  const targets = yield* listAppliedDomainEnvironments();
+  const targets = yield* listSweptDomainEnvironments();
   if (targets.length === 0) {
     return { environments: 0, emitted: 0, resolved: 0 };
   }
 
   const store = yield* cloudStore;
-  const byOrg = new Map<string, AppliedDomainEnvironment[]>();
+  const byOrg = new Map<string, SweptDomainEnvironment[]>();
   for (const target of targets) {
     const existing = byOrg.get(target.organizationId);
     if (existing === undefined) {
