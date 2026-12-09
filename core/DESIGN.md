@@ -146,9 +146,10 @@ hide failures behind "it will fix itself later."
 **Red flags.** Controllers, persisted desired state, Cluster-wide reconcilers,
 work that continues after its command returns. Machine-local loops that only
 observe or extend Docker's restart policy to its own serving infrastructure,
-a `SetVolumeCopy` task that ends when ZFS or Docker answers, and a Machine's
-hourly Volume loop, which snapshots, backs up and prunes only its own Volumes,
-are the accepted exceptions; each states its bound where it is coded.
+a `SetVolumeCopy` task that ends when ZFS or Docker answers, a Machine's hourly
+Volume loop, which snapshots and uploads only its own Volumes and prunes expired
+backups in the bucket, and the upload a backup now starts, are the accepted
+exceptions; each states its bound where it is coded.
 
 **Test.** When the command returns, has everything it started either finished
 or been reported?

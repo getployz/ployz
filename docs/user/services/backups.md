@@ -11,11 +11,13 @@ servers encrypt each backup before it leaves them, and only your servers can rea
 Owners and admins add one bucket for the whole cluster. The bucket also keeps a copy of your
 servers' key, locked with your [recovery code](../servers/recovery-code.md), so you can
 [recover from the bucket](../servers/recovery-code.md#recover-from-your-backup-bucket) if you
-lose every server. Make a recovery code first with `ployz recovery rotate`.
+lose every server.
 
 In the dashboard, open **Organization → Backups**, click **Add bucket**, and enter the bucket as
-`https://<endpoint>/<bucket>` with an access key that can read, write and delete in it. From a
-terminal on a server, or with `--connect`:
+`https://<endpoint>/<bucket>` with an access key that can read, write and delete in it. The
+dashboard needs a recovery code first: run `ployz recovery rotate`.
+
+From a computer whose device your servers trust, with `--connect`:
 
 ```sh
 ployz backup add https://<account>.r2.cloudflarestorage.com/backups
@@ -23,8 +25,8 @@ ployz backup add https://<account>.r2.cloudflarestorage.com/backups
 
 It asks for the access key ID and the secret access key without showing them. Pass
 `--credentials-stdin` to read them from stdin instead, one per line, and `--bucket-region` for a
-bucket outside R2. If you aren't signed in to Ployz Cloud, it makes a recovery code for the
-bucket's copy and prints it once.
+bucket outside R2. If Ployz Cloud holds no recovery code for your servers, it makes one and
+prints it once.
 
 The credentials are sealed to your servers before they leave your browser or terminal. Ployz Cloud
 never sees them.
@@ -42,10 +44,11 @@ service:
 | Hourly | Every hour | 2 days |
 | Daily | Every day | 7 days |
 | Weekly | Every week | 4 weeks |
-| Monthly | Every 30 days, in place of that week's weekly | 3 months |
+| Monthly | In place of a weekly, once the last monthly is 30 days old | 3 months |
 
-An hourly or daily backup holds only what changed, and is skipped when nothing did. Weekly and
-monthly backups are always full, so a volume nobody writes to still has a backup you can restore.
+An hourly or daily backup holds only what changed since an earlier backup, or everything when
+there's none to build on, and is skipped when nothing changed. Weekly and monthly backups are
+always full, so a volume nobody writes to still has a backup you can restore.
 A backup that others build on is kept until they're gone too, and its **kept until** date shows
 that.
 
@@ -54,9 +57,9 @@ global service mounts, one in a preview environment, and one no service mounts. 
 backups stay until their **kept until** date, then go. So do a deleted volume's: you can restore
 them until then.
 
-A volume with no backup yet shows **Not protected yet**. If a volume's full backup takes longer than
-14 days to upload, it never finishes, and the volume stays unprotected. Use a faster link or a
-bucket closer to the server.
+A volume with no backup yet shows **Not protected yet**. A backup still uploading after 14 days
+may be dropped, and the volume can stay unprotected. Use a faster link or a bucket closer to the
+server.
 
 ## Back up now
 
@@ -76,9 +79,9 @@ uploaded.
 ployz backup list
 ```
 
-It lists every backup in the bucket, newest first, with when it was taken, until when it's kept,
-and its digest. The dashboard shows the same list in **Organization → Backups**, and each volume's
-own in its **Backups** tab.
+It lists every backup in the bucket by volume, newest first, with when it was taken, until when
+it's kept, and its digest. The dashboard shows each volume in **Organization → Backups**, and its
+backups by tier in its **Backups** tab.
 
 **Checked at upload** means every part of the backup arrived intact when it was written. Anyone
 with your bucket's keys can still delete it later, so keep those keys to yourself.
@@ -96,10 +99,11 @@ From a terminal, use the full digest `ployz backup list` prints:
 ployz volume restore --backup <digest> --into data-restored
 ```
 
-Ployz downloads the backup onto the server `ployz` is connected to, and checks every part before
-it uses any of it. The new volume isn't in use yet: mount it and deploy.
+Ployz downloads the backup onto the server `ployz` is connected to, and checks each part as it
+arrives. The new volume isn't in use yet: move the mount to it and deploy.
 
 ```sh
+ployz unset db.mounts.data
 ployz set db.mounts.data-restored=/var/lib/postgresql/data
 ployz deploy
 ```
