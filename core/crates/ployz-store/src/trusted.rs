@@ -97,6 +97,12 @@ pub struct Trusted {
     #[serde(default)]
     #[ts(as = "Option<bool>", optional)]
     pub from_cli: bool,
+    /// Whether the Servers that run what this Store admits create a Container only under
+    /// a signature, as each does for a runner that isn't root on it: Cloud's. False for
+    /// the hidden local Store, whose CLI runs its Deployments as root on each Server.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub runs_signed: bool,
     /// The Servers a preview may open on, as Cloud read them: each takes Services and
     /// serves previews. A preview whose Server isn't listed closes, and its pull request
     /// opens one on a listed Server. None when Cloud didn't look, which opens no preview

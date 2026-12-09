@@ -1075,7 +1075,7 @@ pub(super) fn lower(
         .filter(|(services, _)| !narrowed || services.iter().any(|name| shipped.contains(*name)))
         .map(|(_, warning)| warning)
         .collect();
-    refuse_pending(environment, saved, &warnings)?;
+    refuse_pending(environment, saved, &warnings, deploys)?;
     Ok(Lowered {
         input: input(with(false, &none)),
         shipped,
@@ -1092,6 +1092,7 @@ fn refuse_pending(
     environment: &EnvironmentId,
     saved: &SavedEnvironmentIntent,
     warnings: &[DeploymentWarning],
+    deploys: impl Fn(&SavedServiceIntent) -> bool,
 ) -> Result<(), RpcError> {
     let mut pending = Vec::new();
     for service in &saved.services {
@@ -1124,10 +1125,43 @@ fn refuse_pending(
         | DeploymentWarning::Deploy { .. }
         | DeploymentWarning::Unrecognized(_) => None,
     };
+    let reads_pending_public = || {
+        saved
+            .services
+            .iter()
+            .filter(|reader| deploys(reader))
+            .flat_map(|reader| {
+                let mounted = reader.config_attachments.iter().flat_map(|mount| {
+                    saved
+                        .configs
+                        .iter()
+                        .filter(move |config| config.resource_id == mount.config_resource_id)
+                        .flat_map(|config| config.files.values())
+                        .flat_map(|file| &file.content)
+                });
+                reader
+                    .variables
+                    .iter()
+                    .flat_map(|variable| variable.value.parts())
+                    .chain(mounted)
+            })
+            .filter_map(ployz_core::config::ValuePart::service_ref)
+            .find_map(|(lineage, key)| {
+                pending.iter().find_map(|(name, owner, _, generator)| {
+                    let ployz_core::config::Generator::Keypair(keypair) = generator else {
+                        return None;
+                    };
+                    (owner.lineage_id == lineage
+                        && keypair.public_variable().eq_ignore_ascii_case(key))
+                    .then(|| name.clone())
+                })
+            })
+    };
     let Some(needed) = warnings
         .iter()
         .filter_map(left_out)
         .find(|name| pending.iter().any(|(pending, ..)| pending == name))
+        .or_else(reads_pending_public)
     else {
         return Ok(());
     };

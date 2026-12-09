@@ -289,7 +289,7 @@ async fn send_stream(
         let _ = child.wait().await;
     });
     let head = futures_util::stream::once(async move {
-        Ok::<_, io::Error>(axum::body::Bytes::copy_from_slice(&record))
+        Ok::<_, io::Error>(axum::body::Bytes::copy_from_slice(record.bytes()))
     });
     let rest = futures_util::StreamExt::map(ReaderStream::new(stdout), move |chunk| {
         if let Ok(bytes) = &chunk {

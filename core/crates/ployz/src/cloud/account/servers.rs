@@ -199,6 +199,7 @@ pub(crate) async fn forget_servers(
 pub(crate) struct BehindServer {
     pub(crate) id: MachineId,
     pub(crate) name: MachineName,
+    pub(crate) attempt: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

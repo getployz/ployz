@@ -5,9 +5,10 @@ import { SettingsRow, SettingsSection, SettingsWorkspace } from "#/components/se
 import type { ServerStatus } from "#/modules/machines/server-status";
 import { type RoleGate, useRoleGate } from "#/modules/organization/members.queries";
 import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
-import { releaseLine, rolloutRunning, serverUpgradeLine, type ServerUpgradeLine } from "#/modules/server-upgrade/server-upgrade";
+import { Spinner } from "#/components/ui/spinner";
+import { releaseLine, rolloutRunning, serverUpgradeLine, type ServerUpgradeLine, skipReason } from "#/modules/server-upgrade/server-upgrade";
 import { UPGRADE_REFUSED, useNow, useRequestUpgrade, useServerUpgradeSettings } from "#/modules/server-upgrade/server-upgrade.hooks";
-import { useChannelRelease, useServerUpgrades } from "#/modules/server-upgrade/server-upgrade.queries";
+import { useChannelReleases, useServerUpgrades } from "#/modules/server-upgrade/server-upgrade.queries";
 
 /** The Ployz release this Server runs, and its one Upgrade line. */
 export function ServerUpgradeSection({ machine, status, organizationSlug }: {
@@ -21,32 +22,32 @@ export function ServerUpgradeSection({ machine, status, organizationSlug }: {
   const everyLatest = Object.values(upgrades.servers);
   const { automatic, channel } = useServerUpgradeSettings(organizationSlug);
   const serverLine = releaseLine(version);
-  const release = useChannelRelease(serverLine === null ? null : { channel, line: serverLine });
-  const { pendingFrom, upgrade } = useRequestUpgrade(organizationSlug, latest?.attemptId ?? null, machine);
-  const now = useNow(everyLatest.some((row) => row.outcome === "running"));
+  const { releases } = useChannelReleases(organizationSlug);
+  const { pending, upgrade } = useRequestUpgrade(organizationSlug, machine);
+  const now = useNow(everyLatest.some((row) => row.outcome === "queued" || row.outcome === "running"));
   const gate = useRoleGate(organizationSlug, "servers:operate", UPGRADE_REFUSED);
 
   const line = serverUpgradeLine({
     version,
     status,
-    // Until the release is read, or when it can't be, nothing new is offered; the latest attempt still shows.
-    release: release.isSuccess ? release.data : null,
+    release: serverLine === null ? null : releases[channel][serverLine] ?? null,
     latest,
-    pendingFrom,
     now,
     automatic,
     rolloutRunning: rolloutRunning(everyLatest, now),
   });
 
-  return <ServerUpgradeRow version={version} line={line} gate={gate} onUpgrade={upgrade} />;
+  return <ServerUpgradeRow version={version} name={machine.name} line={line} gate={gate} pending={pending} onUpgrade={upgrade} />;
 }
 
 /** What the Ployz section shows for one Upgrade line. */
-export function ServerUpgradeRow({ version, line, gate, onUpgrade }: {
+export function ServerUpgradeRow({ version, name, line, gate, pending, onUpgrade }: {
   version: string;
+  name: string;
   line: ServerUpgradeLine;
   /** Whether your role may upgrade. */
   gate: RoleGate;
+  pending: boolean;
   onUpgrade: () => void;
 }) {
   const [showDetails, setShowDetails] = useState(false);
@@ -63,12 +64,17 @@ export function ServerUpgradeRow({ version, line, gate, onUpgrade }: {
                 <><span className="font-mono">{line.release}</span> is out</>
               ) : line.kind === "when-back" ? (
                 <>Upgrades to <span className="font-mono">{line.release}</span> when it’s back</>
-              ) : line.kind === "upgrading" ? (
-                <>Upgrading{line.target === null ? null : <> to <span className="font-mono">{line.target}</span></>}</>
+              ) : line.kind === "upgrading" || line.kind === "queued" ? (
+                <>
+                  {line.kind === "queued" ? "Queued to upgrade" : "Upgrading"}
+                  {line.target === null ? null : <> to <span className="font-mono">{line.target}</span></>}
+                </>
+              ) : line.kind === "skipped" ? (
+                <><span className="font-mono">{line.target}</span> didn’t start: {skipReason(line.reason, name)}.</>
               ) : (
                 <>
                   <span className="font-mono">{line.target}</span>
-                  {line.nothingChanged ? " didn’t install. Nothing changed, and we’re on it." : " didn’t install, and we’re on it."}
+                  {line.outcome === "unknown" ? " may not have installed. It stopped reporting partway through." : line.nothingChanged ? " didn’t install. Nothing changed." : " didn’t install."}
                   {line.details === null ? null : (
                     <>
                       {" "}
@@ -84,9 +90,13 @@ export function ServerUpgradeRow({ version, line, gate, onUpgrade }: {
         </>}
         commit="none"
         control={line?.kind === "behind" && line.canUpgrade ? (
-          <Button variant="outline" disabled={!gate.allowed} title={gate.reason} onClick={onUpgrade}>Upgrade</Button>
-        ) : line?.kind === "failed" && line.canRetry ? (
-          <Button variant="outline" disabled={!gate.allowed} title={gate.reason} onClick={() => { setShowDetails(false); onUpgrade(); }}>Try again</Button>
+          <Button variant="outline" disabled={!gate.allowed || pending} title={gate.reason} onClick={onUpgrade}>
+            {pending ? <Spinner data-icon="inline-start" /> : null}Upgrade
+          </Button>
+        ) : (line?.kind === "failed" || line?.kind === "skipped") && line.canRetry ? (
+          <Button variant="outline" disabled={!gate.allowed || pending} title={gate.reason} onClick={() => { setShowDetails(false); onUpgrade(); }}>
+            {pending ? <Spinner data-icon="inline-start" /> : null}Try again
+          </Button>
         ) : null}
       />
       {line?.kind === "failed" && line.details !== null && showDetails ? (

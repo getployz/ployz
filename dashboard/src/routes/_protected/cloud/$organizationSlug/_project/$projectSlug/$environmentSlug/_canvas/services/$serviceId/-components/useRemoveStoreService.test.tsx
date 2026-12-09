@@ -26,7 +26,7 @@ it.each([
   vi.spyOn(views, "storeViewOptions").mockReturnValue(queryOptions({ queryKey: ["volumes"], queryFn: async () => ({ ok: true,
     value: { view: "volumes", volumes: [{ name: "db-data", mounts: [{ service: "db" }] }, { name: "shared", mounts: [{ service: "db" }, { service: "web" }] }] } }) }) as never);
   vi.spyOn(catalogQueries, "catalogTemplatesOptions").mockReturnValue(queryOptions({ queryKey: ["template-catalog"], queryFn: async () => ({ ok: true,
-    value: [{ id: "postgres", version: 1, schema: 1, name: "PostgreSQL", description: "", category: "database", icon: "icons/postgres.svg", iconUrl: null }] }) }) as never);
+    value: [{ id: "postgres", version: 1, name: "PostgreSQL", description: "", category: "database", icon: "icons/postgres.svg", iconUrl: null }] }) }) as never);
   const commands: { command: string }[] = [];
   const commit = vi.fn((command: { command: string }) => {
     commands.push(command);

@@ -5,7 +5,8 @@ description: Browse and install multi-service application and database templates
 
 Ployz installs application and database templates from the online template catalog at
 [getployz/templates](https://github.com/getployz/templates). The CLI, MCP tools and the dashboard all
-read the same catalog, so a new template shows up everywhere once it's published. You can also install
+read the same catalog, so a new template shows up everywhere once it's published. A template that
+needs a feature your version of Ployz doesn't have is left out of the list until you update. You can also install
 your own local `TemplateSpec` JSON file.
 
 ## List and inspect templates
@@ -33,6 +34,9 @@ ployz template install n8n
 Installing a template stages its Services, Volumes, Configs, and generated public domains in one
 atomic batch. Nothing runs until you run `ployz deploy`.
 
+The passwords and [keypairs](../services/variables.md#generate-a-keypair) a template generates
+are made and sealed on your computer, so Ployz Cloud never sees them.
+
 ### Options
 
 - `--name PREFIX`: prefix staged Service, Volume, and Config names (for example `--name analytics`).
@@ -43,8 +47,9 @@ atomic batch. Nothing runs until you run `ployz deploy`.
   interactively with echo off when attached to a terminal.
 - `--domain MEMBER=generated|HOST|none`: override a public member's domain. Custom hostnames are
   attached right after the batch commits.
-- `--file PATH`: install a local `TemplateSpec` (`schema: 1`) JSON file instead of a catalog ID.
-  Pass `--file -` to read JSON from stdin.
+- `--file PATH`: install a local `TemplateSpec` JSON file instead of a catalog ID.
+  Pass `--file -` to read JSON from stdin. A field this version of Ployz doesn't read is refused,
+  so a misspelled field never installs silently.
 
 Each Service a template installs records the template's ID and version.
 

@@ -562,13 +562,21 @@ If Ployz Cloud doesn't answer after you approve, the sheet says
 
 **Deploy again** after a sync and **Redeploy** on a log card ask the same way.
 
-A [switch to or from a Cloudflare Tunnel](../services/cloudflare-tunnel.md) stops at a service
-that needs your passkey. Deploy that service from the dashboard, then switch again.
+A [switch to or from a Cloudflare Tunnel](../services/cloudflare-tunnel.md) asks for your passkey
+when you click **Switch**, for the services it redeploys under their new addresses.
 
-A server refuses a container from any deploy nothing signed:
+Ployz Cloud refuses a deploy nothing signed before it queues, and names the services:
 
 ```
-Nothing signed this deploy. Deploy from the dashboard, run ployz deploy on an approved device, or push under an automatic deploy rule. To approve this computer, run ployz device approve --this-device --connect ssh://root@HOST.
+Nothing signed what web would run now, so no server would start it. Nothing was deployed.
+```
+
+**Redeploy** of such a deploy is refused the same way. Deploy from the dashboard, run `ployz deploy`
+on an approved device, or push under an automatic deploy rule instead. A server refuses a container
+nothing signed too:
+
+```
+Nothing signed this deploy, so this server won't run it.
 ```
 
 The deployment page shows why, and what already runs keeps running. A service with a volume stops

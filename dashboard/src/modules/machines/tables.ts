@@ -519,6 +519,7 @@ export const organizationSealingKey = pgTable(
       .references(() => organization.id, { onDelete: "cascade" }),
     publicKey: text("public_key").notNull(),
     recoveryBlob: text("recovery_blob"),
+    recoveryGeneration: integer("recovery_generation").default(0).notNull(),
     /** Unused: the backup of a second key, from before Clusters kept one Sealing Key. */
     recipientPublicKey: text("recipient_public_key"),
     recipientBlob: text("recipient_blob"),

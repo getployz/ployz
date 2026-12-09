@@ -35,6 +35,16 @@ pub struct VolumesView {
     pub environment: EnvironmentSummary,
     /// Its Volumes, by name.
     pub volumes: Vec<VolumeListing>,
+    #[serde(default)]
+    pub ever_born: Vec<BornVolume>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct BornVolume {
+    pub id: VolumeId,
+    pub name: String,
+    #[ts(type = "string")]
+    pub origin: ployz_core::VolumeOrigin,
 }
 
 /// One Volume, where it is mounted, and what the next Deploy does to it.
@@ -53,6 +63,9 @@ pub struct VolumeListing {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub born: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "string")]
+    pub origin: Option<ployz_core::VolumeOrigin>,
     /// The size its Servers hold, for a deployed Managed Volume: what a resize moves
     /// and a Deploy accepts at most. Absent for a Docker Volume or before the first
     /// Deploy; `storage` is Working State's, which a staged restore may set lower.
@@ -100,6 +113,17 @@ pub struct RestoreListing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub birth: Option<ployz_core::VolumeBirth>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub backup: Option<RestoredBackup>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct RestoredBackup {
+    #[ts(type = "string")]
+    pub manifest: ployz_core::backup::ManifestDigest,
+    #[ts(type = "string")]
+    pub origin: ployz_core::VolumeOrigin,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -171,9 +195,21 @@ pub(crate) fn volumes(
         .into_iter()
         .map(|(listing, _)| listing)
         .collect();
+    let ever_born = crate::volume::birth::born(tx, &environment.summary.id)?
+        .into_iter()
+        .map(|(id, birth)| {
+            Ok(BornVolume {
+                id: VolumeId::parse(id)?,
+                origin: ployz_core::VolumeOrigin::of(&birth)
+                    .map_err(|error| error::internal(error.to_string()))?,
+                name: birth.name,
+            })
+        })
+        .collect::<Result<_, RpcError>>()?;
     Ok(VolumesView {
         environment: environment.summary,
         volumes,
+        ever_born,
     })
 }
 
@@ -290,6 +326,16 @@ fn listed(
                 volume: volume_summary(&node)?,
                 storage_locked: locked.contains_key(&node.resource_id),
                 born: born.contains_key(&node.resource_id),
+                origin: born
+                    .get(&node.resource_id)
+                    .or_else(|| {
+                        node.restored_from
+                            .as_ref()
+                            .and_then(|from| from.birth.as_ref())
+                    })
+                    .map(ployz_core::VolumeOrigin::of)
+                    .transpose()
+                    .map_err(|error| error::internal(error.to_string()))?,
                 recorded_storage: match locked.get(&node.resource_id) {
                     Some(VolumeKind::Provisioned { maximum_bytes }) => Some(*maximum_bytes),
                     Some(VolumeKind::Docker {}) | None => None,
@@ -330,6 +376,16 @@ fn listed(
                         source_birth: born.get(&from.volume).cloned(),
                         into: physical(&node.resource_id)?,
                         birth: from.birth.clone(),
+                        backup: from
+                            .backup
+                            .map(|manifest| {
+                                Ok::<_, RpcError>(RestoredBackup {
+                                    manifest,
+                                    origin: ployz_core::VolumeOrigin::parse(&from.volume)
+                                        .map_err(|error| error::internal(error.to_string()))?,
+                                })
+                            })
+                            .transpose()?,
                     })
                 })
                 .transpose()?;

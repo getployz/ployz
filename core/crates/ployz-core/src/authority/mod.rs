@@ -10,6 +10,7 @@
 
 pub mod admission;
 pub mod birth;
+pub mod bucket;
 pub mod canonical;
 pub mod confirmation;
 pub mod copy;
@@ -45,6 +46,10 @@ pub use admission::{DataReach, needs_signature, reach};
 pub use birth::{
     Against, Approved, Before, BirthError, Births, Held, HeldContainer, MountLines, Mounts,
     PlannedVolume, PlannedVolumes, StorageView, Unknown,
+};
+pub use bucket::{
+    BucketApproval, BucketFacts, BucketRecord, InstalledBucket, RecordDigest, VerifiedBucket,
+    bucket_challenge,
 };
 pub use canonical::{CanonicalError, Timestamp};
 pub use confirmation::{

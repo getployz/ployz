@@ -439,7 +439,11 @@ fn lower_snapshot(
             "Expand managed hostnames into explicit routes before deploying",
         ));
     }
-    let pre_deploy = lower_hook(config.pre_deploy_command, snapshot.setup_commands)?;
+    let pre_deploy = lower_hook(
+        config.pre_deploy_command,
+        snapshot.setup_commands,
+        config.pre_deploy_timeout,
+    )?;
     let (entrypoint, command) =
         lower_start_command(config.start_command.as_deref(), snapshot.built_with)?;
     let (placement, regions, rows) = lower_placement(
@@ -808,6 +812,7 @@ fn lower_ports(
 fn lower_hook(
     pre_deploy_command: Option<String>,
     setup_commands: Vec<String>,
+    timeout_seconds: Option<u16>,
 ) -> Result<Option<PreDeployHook>, ConfigError> {
     let command = |command: &str| vec!["/bin/sh".into(), "-c".into(), command.into()];
     let mut hook_commands: Vec<String> = pre_deploy_command.into_iter().collect();
@@ -839,7 +844,7 @@ fn lower_hook(
                 command: PreDeployCommand::parse(value).map_err(lowering_error)?,
                 environment: BTreeMap::new(),
                 privileged: None,
-                timeout_millis: None,
+                timeout_millis: timeout_seconds.map(|seconds| u64::from(seconds) * 1000),
                 user: None,
             })
         })

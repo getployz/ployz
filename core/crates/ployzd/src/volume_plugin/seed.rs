@@ -27,7 +27,7 @@ use std::{fs, io, path::PathBuf, process::Stdio};
 use crate::{
     dataset_layout::DatasetLayout,
     machine_pool::MachinePool,
-    volume_copy::{CopyBinding, SeedCopy, StartWindow},
+    volume_copy::{CopyBinding, CopySource, SeedCopy, StartWindow},
     volume_send::begin::{self, READ_BOUND},
 };
 use axum::{Json, extract::State};
@@ -128,6 +128,7 @@ struct Copied {
     parent: String,
     root: String,
     snapshot: String,
+    missing_root_parent: Option<String>,
 }
 
 impl Copied {
@@ -158,6 +159,9 @@ impl Copied {
             .marks(fs)
             .land(guid, copy.map(|copy| &copy.step))
             .await?;
+        if let Some(root_parent) = &self.missing_root_parent {
+            storage.create_root(root_parent).await?;
+        }
         storage.zfs(&["rename", fs, &self.root]).await?;
         Renamed {
             root: self.root,
@@ -279,6 +283,29 @@ impl CopyBinding {
 }
 
 impl VolumeStorage {
+    async fn holds_origin(
+        &self,
+        pool: &MachinePool,
+        origin: ployz_core::VolumeOrigin,
+    ) -> super::Result<bool> {
+        let marks = format!("{},{}", Mark::Origin.name(), Mark::PullOrigin.name());
+        let listed = self
+            .zfs(&[
+                "get",
+                "-H",
+                "-r",
+                "-s",
+                "local,received",
+                "-o",
+                "value",
+                &marks,
+                pool.name(),
+            ])
+            .await?;
+        let origin = origin.to_string();
+        Ok(listed.lines().any(|value| value.trim() == origin))
+    }
+
     fn tombstone(&self, step: StepDigest) -> PathBuf {
         self.copies.join(step.to_string())
     }
@@ -371,7 +398,10 @@ impl VolumeStorage {
                 "a later seed of Volume {into} reached this Machine, at lane {newest}"
             )));
         }
-        let pool = self.one_pool().await?;
+        let pool = match copy.map(|copy| copy.from) {
+            Some(CopySource::Backup { bound }) => self.first_pool(bound, &into).await?,
+            Some(CopySource::Point) | None => self.one_pool().await?,
+        };
         let datasets = self.datasets(&pool).await?;
         // A reply records a run only for a failure its decision answered. A receive ends
         // outside the mutation, so a failure the decision found still running is not shown.
@@ -409,6 +439,11 @@ impl VolumeStorage {
             // Under a Copy step, the step's own slot: the copy starts over in it, inside
             // the bound the slot was admitted with, whatever the window and the source's
             // bound now.
+            SeedProgress::Stale(_)
+                if copy.is_some_and(|copy| matches!(copy.from, CopySource::Backup { .. })) =>
+            {
+                self.seeded(&pool, &into).await
+            }
             SeedProgress::Stale(stale) => {
                 let source = self
                     .seed_source(&pool, &datasets, (request, &name, &into), copy)
@@ -443,6 +478,32 @@ impl VolumeStorage {
                 }
                 if let Some(copy) = copy {
                     copy.may_start(&into, (self.now)())?;
+                }
+                if let Some((copy, CopySource::Backup { bound })) =
+                    copy.map(|copy| (copy, copy.from))
+                {
+                    if self.holds_origin(&pool, copy.birth).await? {
+                        return Err(SwitchError::Precondition.rpc_error(format!(
+                            "A Volume on this Machine already carries the birth of the restore into {into}; approve the restore again"
+                        )));
+                    }
+                    self.ensure_commitment(&pool, &datasets, bound).await?;
+                    self.ensure_mirror_root(&pool, &datasets).await?;
+                    copy.may_start(&into, (self.now)())?;
+                    self.create_marked_slot(
+                        &DatasetLayout::of(&pool).slot_parent(&into),
+                        bound,
+                        &[
+                            copy.slot_marks(&format!("f-{}", copy.taken_at.as_millis() / 1000))
+                                .as_slice(),
+                            &[(Mark::BackupRestore, copy.step.to_string())],
+                        ]
+                        .concat(),
+                    )
+                    .await?;
+                    return Ok(VolumeCopyView::of(
+                        self.receiving(&into, self.seeded(&pool, &into).await?.copy),
+                    ));
                 }
                 let source = self
                     .seed_source(&pool, &datasets, (request, &name, &into), copy)
@@ -489,6 +550,15 @@ impl VolumeStorage {
         let root = DatasetLayout::of(pool).root(into);
         let parent = DatasetLayout::of(pool).slot_parent(into);
         let slot = Self::slot(datasets, pool, into).is_some();
+        if slot {
+            let restoring = self.marks(&parent).local(Mark::BackupRestore).await?;
+            let owner = copy
+                .filter(|copy| matches!(copy.from, CopySource::Backup { .. }))
+                .map(|copy| copy.step.to_string());
+            if restoring.is_some() && restoring != owner {
+                return Ok(SeedProgress::Taken);
+            }
+        }
         if Self::dataset(datasets, pool, into)?.is_some() {
             let seed = self.marks(&root).get(Mark::Seed).await?;
             if seed != Some(guid.to_string()) {
@@ -547,6 +617,9 @@ impl VolumeStorage {
                     parent,
                     root,
                     snapshot: newest.name.to_string(),
+                    missing_root_parent: Some(DatasetLayout::of(pool).root_parent()).filter(
+                        |root_parent| !datasets.iter().any(|dataset| dataset.name == *root_parent),
+                    ),
                 }));
             }
         }
@@ -805,7 +878,7 @@ impl VolumeStorage {
             .expect("zfs receive stdin is piped");
         let exits = {
             let pipe = async move {
-                stdin.write_all(&record).await?;
+                stdin.write_all(record.bytes()).await?;
                 tokio::io::copy(&mut stream, &mut stdin).await.map(drop)
             };
             let all = async { tokio::join!(pipe, exited(send.child()), exited(receive.child())) };

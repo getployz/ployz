@@ -22,7 +22,7 @@ use crate::{
     faults::{Identity, Point, Want},
     machine::has_cluster_identity,
     volume_copy::{
-        CUT_ROUTE, CopyBinding, CopyRequest, CutRequest, DESTROY_ROUTE, DestroyRequest,
+        CUT_ROUTE, CopyBinding, CopyRequest, CopySource, CutRequest, DESTROY_ROUTE, DestroyRequest,
         FORGET_ROUTE, ForgetRequest, INSPECT_ROUTE, PULL_ROUTE, PullRequest, SNAPSHOT_ROUTE,
         SeedCopy, SnapshotRequest, StartWindow, VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE,
         VOLUME_SIZE_SET_ROUTE, WRITER_ROUTE, WriterRequest,
@@ -206,6 +206,43 @@ impl LocalMachine {
         &self,
         request: SeedCopyRequest,
     ) -> Result<VolumeCopyView, Error> {
+        let into = request.seed.into.clone();
+        match self.admit_copy(request, CopySource::Point).await? {
+            Admitted::Seeded(view) => Ok(*view),
+            Admitted::Backup(request, step) => {
+                match self.keep_restore((*request).clone(), step).await? {
+                    super::backup_restore::Kept::Started | super::backup_restore::Kept::Running => {
+                        Ok(VolumeCopyView::of(None))
+                    }
+                    super::backup_restore::Kept::Landed => {
+                        let view = self
+                            .volume_verb::<VolumeCopyView>(
+                                "InspectVolumeCopy",
+                                crate::volume_copy::VOLUME_INSPECT_ROUTE,
+                                &ployz_core::InspectVolumeCopyRequest {
+                                    name: into,
+                                    prove: false,
+                                },
+                            )
+                            .await?;
+                        match super::backup_restore::carries_birth(&request, &view) {
+                            true => Ok(view),
+                            false => Err(super::backup::BackupError::Restore(
+                                "the restored copy is no longer on this Server".to_owned(),
+                            )
+                            .into()),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) async fn admit_copy(
+        &self,
+        request: SeedCopyRequest,
+        from: CopySource,
+    ) -> Result<Admitted, Error> {
         self.admit_preview_arrival(&request.seed.into).await?;
         let switch = self.lock_switch().await?;
         switch.admit_preview_arrival(&request.seed.into).await?;
@@ -239,6 +276,9 @@ impl LocalMachine {
                 switch.open_preview_arrival(&request.seed.into).await?;
                 switch.approvals.take_copy(&verified).await?;
                 let step = &verified.step;
+                if step.backup.is_some() && from == CopySource::Point {
+                    return Ok(Admitted::Backup(Box::new(request), verified.digest));
+                }
                 let seed = SeedCopy {
                     seed: request.seed,
                     copy: CopyBinding {
@@ -252,11 +292,13 @@ impl LocalMachine {
                             },
                             CopyWindow::Closed => StartWindow::Closed,
                         },
+                        from,
                     },
                 };
                 switch
                     .volume_verb::<VolumeCopyView>("SeedCopy", VOLUME_SEED_COPY_ROUTE, &seed)
                     .await
+                    .map(|view| Admitted::Seeded(Box::new(view)))
             })
             .await
     }
@@ -1170,6 +1212,11 @@ fn not_routed(message: String) -> RpcError {
 
 /// When `verified`'s window closes on the plugin's clock, which reads the wall clock
 /// unfloored: earlier by as much as the floored `now` runs ahead of the wall clock `read`.
+pub(super) enum Admitted {
+    Seeded(Box<VolumeCopyView>),
+    Backup(Box<SeedCopyRequest>, ployz_core::authority::StepDigest),
+}
+
 fn plugin_closes(verified: &CopyVerified, (read, now): (Timestamp, Timestamp)) -> Timestamp {
     let ahead = now.as_millis().saturating_sub(read.as_millis());
     Timestamp::from_millis(verified.closes.as_millis().saturating_sub(ahead))

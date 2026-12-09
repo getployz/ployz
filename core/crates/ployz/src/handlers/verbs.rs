@@ -8,10 +8,10 @@ use serde::Serialize;
 #[cfg(feature = "verify-faults")]
 use super::debug;
 use super::{
-    Error, account, approval, build, catalog, cloud, cluster, completion, config, config_item,
-    context, deploy, device, docs, domain, env, events, github, github_rule, ingress, key, link,
-    login, mcp, metrics, operator, permissions, preview, private_access, project, recovery, region,
-    review, server, service, template, trash, up, volume,
+    Error, account, approval, backup, build, catalog, cloud, cluster, completion, config,
+    config_item, context, deploy, device, docs, domain, env, events, github, github_rule, ingress,
+    key, link, login, mcp, metrics, operator, permissions, preview, private_access, project,
+    recovery, region, review, server, service, template, trash, up, volume,
 };
 use crate::ui::{self, Run};
 use Approval::{Always, Depends, Never};
@@ -848,6 +848,36 @@ pub(crate) const PS: Verb = Verb::cloud(
     Run::Result(service::processes),
 )
 .docs("troubleshooting/deployments.md");
+pub(crate) const BACKUP_ADD: Verb = Verb::local(
+    "backup add",
+    Always,
+    backup::add_command,
+    Run::Result(backup::add),
+)
+.docs("services/backups.md")
+.stdin(&[("--credentials-stdin", Stdin::Only)]);
+pub(crate) const BACKUP_ADOPT: Verb = Verb::local(
+    "backup adopt",
+    Always,
+    backup::adopt_command,
+    Run::Result(backup::adopt),
+)
+.docs("servers/recovery-code.md")
+.stdin(&[("--credentials-stdin", Stdin::Only)]);
+pub(crate) const BACKUP_LIST: Verb = Verb::local(
+    "backup list",
+    Never,
+    backup::list_command,
+    Run::Result(backup::list),
+)
+.docs("services/backups.md");
+pub(crate) const BACKUP_NOW: Verb = Verb::cloud(
+    "backup now",
+    Never,
+    volume::backup::now_command,
+    Run::Result(volume::backup::now),
+)
+.docs("services/backups.md");
 pub(crate) const RECOVER: Verb = Verb::local(
     "recover",
     Never,
@@ -891,7 +921,10 @@ pub(crate) const SERVER_ADD: Verb = Verb::cloud(
     server::enroll::command,
     Run::Events(server::enroll::add),
 )
-.stdin(&[("--token-stdin", Stdin::Only)])
+.stdin(&[
+    ("--token-stdin", Stdin::Only),
+    ("--credentials-stdin", Stdin::Only),
+])
 .keeps_running(KeepsRunning::With("--wait"))
 .docs("servers/add-a-server.md");
 pub(crate) const SERVER_BUILD_CACHE_CLEAR: Verb = Verb::local(
@@ -1295,6 +1328,10 @@ pub(crate) const VOLUME_SYNC: Verb = Verb::cloud(
 pub(crate) const VERBS: &[Verb] = &[
     APPROVAL_APPROVE,
     APPROVAL_WAIT,
+    BACKUP_ADD,
+    BACKUP_ADOPT,
+    BACKUP_LIST,
+    BACKUP_NOW,
     BUILD,
     CLOUD_RESET,
     CLUSTER_NAME,
@@ -1466,6 +1503,10 @@ const GROUPS: &[Group] = &[
     Group {
         path: "approval",
         command: deploy::approval_group,
+    },
+    Group {
+        path: "backup",
+        command: backup::group,
     },
     Group {
         path: "cloud",

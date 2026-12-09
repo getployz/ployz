@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { Act, AcceptedLoss, CloudQuery, CopiesAnswer, EnvironmentRef, MachineId, Operation, OperationsAnswer, OwnedNamespace, ServersAnswer, Signed, SnapshotsAnswer, Subject, VolumeRun } from "@ployz/sdk";
+import type { Act, AcceptedLoss, CloudQuery, CopiesAnswer, EnvironmentRef, MachineId, Operation, OperationsAnswer, OwnedNamespace, BackupsAnswer, ServersAnswer, Signed, SnapshotsAnswer, Subject, VolumeRun } from "@ployz/sdk";
 import { Clock, Data, Effect } from "effect";
 import { type StoreResult } from "#/modules/config-store/store.contract";
 import { refused, SERVERS_UNANSWERED_MESSAGE, StoreRefused } from "#/lib/refusal";
@@ -33,7 +33,7 @@ import {
   upgradeBehind,
   upgradeServer,
 } from "#/modules/operations/operations.server";
-import { landsIn } from "#/modules/policy/decide";
+import { decide, landsIn } from "#/modules/policy/decide";
 import { effective } from "#/modules/policy/effective";
 import { hasApprover } from "#/modules/operations/gate.server";
 import { OPERATIONS, VOLUME_OPERATIONS } from "#/modules/operations/operations";
@@ -44,6 +44,7 @@ import type { VolumeRunInput } from "#/modules/volume-run/volume-run";
 import { dockerVolumeName } from "#/modules/runtime/naming";
 import { refreshMirror } from "#/modules/volume-copies/mirror-sync/mirror-sync.refresh.server";
 import { mirrorOnto, mirrorsOf, snapshotsOf } from "#/modules/volumes/volumes.server";
+import { BACK_UP_REQUIRES, backUpVolume, backupsOfVolume } from "#/modules/backups/backups.server";
 import { Conflict, NotFound, Validation } from "#/server/public-error";
 import { unixSeconds } from "#/lib/time-range";
 
@@ -150,6 +151,17 @@ const copies = Effect.fn("CallCloud.copies")(function* (caller: Caller, namespac
       from: "server",
       unanswered: observed.unanswered.map((machine) => names.get(machine) ?? machine),
     },
+  });
+});
+
+const backups = Effect.fn("CallCloud.backups")(function* (caller: Caller, namespace: string, volume: string) {
+  const read = yield* backupsOfVolume(caller, namespace, volume);
+  if (read.state === "refused") return read.refusal;
+  if (read.state === "no_namespace") return noSuch("Namespace");
+  if (read.state === "unreachable") return unreachable();
+  return answer<BackupsAnswer>(read.state === "no_bucket" ? { bucket: null, backups: [] } : {
+    bucket: read.bucket.url,
+    backups: read.backups.map((backup) => ({ digest: backup.manifest, tier: backup.tier, taken_at: backup.snappedAt, kept_until: backup.keptUntil })),
   });
 });
 
@@ -288,6 +300,8 @@ const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQu
       return yield* copies(caller, query.namespace, query.volume);
     case "snapshots":
       return yield* snapshots(caller, query.namespace, query.volume);
+    case "backups":
+      return yield* backups(caller, query.namespace, query.volume);
     case "operations": {
       const operations = yield* operationsOn(organizationId, query.subject, query.attempt, query.limit);
       const settled = query.subject.kind === "server" && query.attempt === null ? yield* settledDrain(organizationId, query.subject.machine, null) : null;
@@ -330,7 +344,7 @@ const deployDecision = Effect.fn("CallCloud.deployDecision")(function* (caller: 
   return { decision: decision.effect, reason, rule: `${decision.rule.id} (${decision.rule.source})` };
 });
 
-const volumeRunInput = (run: Exclude<VolumeRun, { run: "mirror" | "rollback" }>, name: string): VolumeRunInput => {
+const volumeRunInput = (run: Exclude<VolumeRun, { run: "mirror" | "rollback" | "back_up" }>, name: string): VolumeRunInput => {
   switch (run.run) {
     case "resize":
       return { kind: "resize", args: { maximum_bytes: run.maximum_bytes } };
@@ -453,6 +467,7 @@ const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, dig
       const requires = quickSync ? OPERATIONS["volume.sync"].requires
         : run.run === "mirror" ? MIRROR_REQUIRES
         : run.run === "rollback" ? OPERATIONS["volume.rollback"].requires
+        : run.run === "back_up" ? BACK_UP_REQUIRES
         : VOLUME_OPERATIONS[volumeRunInput(run, "").kind].requires;
       const lacking = refusedFor(caller, requires, "store");
       if (lacking !== null) return lacking;
@@ -466,6 +481,21 @@ const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, dig
         return answer<Operation>({
           attempt: dashedAttempt(attempt), run: `mirror ${found.name}`, state: "done", requested_at: now, ended_at: now,
           reason: `${run.to.name} started a mirror of ${found.name} and copies it in the background.`, servers: [], kept: [], unanswered: [],
+        });
+      }
+      if (run.run === "back_up") {
+        const lands = landsIn(found.environmentId);
+        const outside = refusedFor(caller, BACK_UP_REQUIRES, lands);
+        if (outside !== null) return outside;
+        const decision = decide(caller, "volume.backup", { lands });
+        if (decision.effect === "deny") return refused("forbidden", decision.reason);
+        const { name, done } = yield* backUpVolume(organizationId, found.environment, action.volume);
+        const reason = done.state === "started" ? `Backing up ${name}; it shows in its backups once the upload ends.`
+          : done.state === "already_running" ? `${name} is already backing up.`
+          : `Nothing changed in ${name} since its last backup, so nothing was uploaded.`;
+        return answer<Operation>({
+          attempt: dashedAttempt(attempt), run: `backup ${name}`, state: "done", requested_at: now, ended_at: now,
+          reason, servers: [], kept: [], unanswered: [],
         });
       }
       if (run.run === "rollback") {

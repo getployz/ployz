@@ -1556,6 +1556,7 @@ fn reapply(
     store.write_trusted(
         who,
         &Command::Admit(Admit::Reapply(Reapply {
+            versions: Vec::new(),
             id: deployment(n),
             environment: EnvironmentRef::default(),
             services: services
@@ -1790,6 +1791,145 @@ fn only_the_stores_own_automation_reapplies_and_only_what_runs() {
     assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
     let refused = reapply(&store, &who, 2, &["api"], &tunnel()).unwrap_err();
     assert_eq!(refused.code, RpcErrorCode::NotFound, "{refused:?}");
+}
+
+fn signed(trusted: Trusted) -> Trusted {
+    Trusted {
+        runs_signed: true,
+        ..trusted
+    }
+}
+
+fn version(
+    service: &str,
+    digest: ployz_core::authority::PayloadDigest,
+) -> ployz_store::PostedVersion {
+    use ployz_core::authority::{ServiceVersion, Signed, Signer, SignerKey, Timestamp};
+    let signer = Signer::from_seed(&[8; 32]);
+    let statement = Signed::sign(
+        &ServiceVersion {
+            forget_older: false,
+            cluster: ployz_core::SealingPublicKey::from_bytes([9; 32]),
+            namespace: ployz_core::Namespace::parse("shop-production").unwrap(),
+            service: ServiceName::parse(service).unwrap(),
+            digest,
+            signed_at: Timestamp::now(),
+            signer: SignerKey::Device(signer.public().into()),
+            proposal: None,
+            parent: None,
+        },
+        &signer,
+    )
+    .unwrap();
+    ployz_store::PostedVersion {
+        statement,
+        pin: None,
+        births: Default::default(),
+        source: None,
+    }
+}
+
+#[test]
+fn a_reapply_nothing_signed_is_refused_before_it_queues() {
+    let (store, who) = web_with_staged_edits();
+    let refused = reapply(&store, &who, 2, &["web"], &signed(tunnel())).unwrap_err();
+    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
+    assert_eq!(refused.details["unsigned"][0]["service"], "web");
+    assert_eq!(
+        refused.message,
+        "Nothing signed what web would run now, so no server would start it. Nothing was deployed."
+    );
+    let Written::Deployment(queued) = reapply(&store, &who, 3, &["web"], &tunnel()).unwrap() else {
+        panic!("a reapply nothing refuses queues");
+    };
+    assert_eq!(queued.number, Some(2), "the refused reapply took no number");
+}
+
+#[test]
+fn a_reapply_admits_under_versions_signed_for_its_plan() {
+    let (store, who) = web_with_staged_edits();
+    let trusted = signed(tunnel());
+    let web = ServiceName::parse("web").unwrap();
+    let plan = store
+        .read_trusted(
+            &who,
+            &PlanQuery {
+                reapply: vec![web.clone()],
+                target: true,
+                ..PlanQuery::default()
+            },
+            &trusted,
+        )
+        .unwrap();
+    assert_eq!(
+        plan.unsigned
+            .iter()
+            .map(|unsigned| unsigned.service.as_str())
+            .collect::<Vec<_>>(),
+        ["web"]
+    );
+    let spec = plan
+        .target
+        .unwrap()
+        .into_iter()
+        .find(|spec| spec.name == web)
+        .unwrap();
+    assert!(
+        spec.ports.iter().any(|port| matches!(port,
+            ployz_core::PortPublication::Ingress { hostname, .. } if hostname.as_str() == "web.acme-apps.com")),
+        "the plan lowers web under the Cluster Domain it switches to: {:?}",
+        spec.ports
+    );
+    let digest = ployz_core::authority::PayloadDigest::of(&spec, &plan.namespace).unwrap();
+    assert_eq!(plan.sends.get(&web), Some(&digest));
+    let reapply = |id: u8, signed: ployz_core::authority::PayloadDigest| {
+        store.write_trusted(
+            &who,
+            &Command::Admit(Admit::Reapply(Reapply {
+                versions: vec![version("web", signed)],
+                id: deployment(id),
+                environment: EnvironmentRef::default(),
+                services: vec![web.clone()],
+                message: None,
+            })),
+            &trusted,
+        )
+    };
+    let mut other = spec;
+    other.container.image = "nginx:2".into();
+    let stale = ployz_core::authority::PayloadDigest::of(&other, &plan.namespace).unwrap();
+    let refused = reapply(2, stale).unwrap_err();
+    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
+    let admitted = reapply(3, digest).unwrap();
+    assert!(matches!(admitted, Written::Deployment(_)), "{admitted:?}");
+}
+
+#[test]
+fn a_redeploy_of_a_deploy_nothing_signed_is_refused_before_it_queues() {
+    let (store, who) = web_referencing_worker();
+    let refused = store
+        .write_trusted(
+            &who,
+            &Command::Admit(Admit::Retry(Retry {
+                id: deployment(2),
+                deployment: deployment(1),
+                rolls_back: None,
+                version: None,
+                accept_volume_loss: Vec::new(),
+                versions: Vec::new(),
+                copies: Vec::new(),
+            })),
+            &signed(cloud()),
+        )
+        .unwrap_err();
+    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
+    let unsigned: Vec<&str> = refused.details["unsigned"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|unsigned| unsigned["service"].as_str().unwrap())
+        .collect();
+    assert_eq!(unsigned, ["web", "worker"]);
 }
 
 fn deploy_only(store: &ConfigStore, who: &Actor, n: u8, service: &str) {

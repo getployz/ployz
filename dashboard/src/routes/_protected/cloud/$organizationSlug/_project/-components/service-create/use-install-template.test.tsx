@@ -21,7 +21,6 @@ const PG_ID = "00000000-0000-4000-8000-000000000012";
 const VOL_ID = "00000000-0000-4000-8000-000000000013";
 
 const N8N_SPEC: TemplateSpec = {
-  schema: 1,
   id: "n8n",
   version: 1,
   name: "n8n",
@@ -157,7 +156,7 @@ describe("useInstallTemplate", () => {
     );
     const sealerSpy = vi.fn(async () => sealerInstance);
     vi.spyOn(sealingMod, "useSealing").mockReturnValue({ state: "ready", prepare: vi.fn(), sealer: sealerSpy });
-    vi.spyOn(madeSecretMod, "madeSecret").mockResolvedValue("generated-random-value");
+    vi.spyOn(madeSecretMod, "madeSecret").mockResolvedValue({ value: "generated-random-value" });
 
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>

@@ -139,6 +139,7 @@ tools! {
     copies::VolumeMirror,
     copies::VolumeMove,
     copies::VolumeRelease,
+    copies::VolumeBackup,
     copies::VolumeRestore,
     removal::EnvironmentRemove,
     removal::ProjectRemove,

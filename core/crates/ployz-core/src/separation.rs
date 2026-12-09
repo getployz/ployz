@@ -111,11 +111,19 @@ pub const PREVIEW_HOME: &[u8] = b"ployz-preview-home-v1\0";
 /// Hashed before a preview Namespace and a Docker Volume name into a preview birth's nonce.
 pub const PREVIEW_BIRTH: &[u8] = b"ployz-preview-birth-v1\0";
 
+pub const BACKUP_CHUNK_KEY: &[u8] = b"ployz-backup-chunk-key-v1";
+pub const BACKUP_MAC_KEY: &[u8] = b"ployz-backup-mac-key-v1";
+pub const BACKUP_CHUNK: &[u8] = b"ployz-backup-chunk/v1\n";
+pub const BACKUP_MANIFEST: &[u8] = b"ployz-backup-manifest/v1\n";
+pub const BACKUP_CATALOG: &[u8] = b"ployz-backup-catalog/v1\n";
+pub const BACKUP_RECORD_KEY: &[u8] = b"ployz-backup-record-key-v1";
+pub const BACKUP_RECORD: &[u8] = b"ployz-backup-record/v1\n";
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const ALL: [(&str, &[u8]); 34] = [
+    const ALL: [(&str, &[u8]); 41] = [
         ("SEALED_VALUE", SEALED_VALUE),
         ("PLATFORM_SEALED", PLATFORM_SEALED),
         ("REGISTRY_LOGIN", REGISTRY_LOGIN),
@@ -150,6 +158,13 @@ mod tests {
         ("BATON_STAMP", BATON_STAMP),
         ("LOGIN_COOKIE_KEY", LOGIN_COOKIE_KEY),
         ("LOGIN_COOKIE", LOGIN_COOKIE),
+        ("BACKUP_CHUNK_KEY", BACKUP_CHUNK_KEY),
+        ("BACKUP_MAC_KEY", BACKUP_MAC_KEY),
+        ("BACKUP_CHUNK", BACKUP_CHUNK),
+        ("BACKUP_MANIFEST", BACKUP_MANIFEST),
+        ("BACKUP_CATALOG", BACKUP_CATALOG),
+        ("BACKUP_RECORD_KEY", BACKUP_RECORD_KEY),
+        ("BACKUP_RECORD", BACKUP_RECORD),
     ];
 
     #[test]
@@ -166,7 +181,7 @@ mod tests {
 
     #[test]
     fn each_string_is_the_bytes_old_machines_and_stored_rows_know() {
-        let expected: [&[u8]; 34] = [
+        let expected: [&[u8]; 39] = [
             b"ployz-sealed-v1",
             b"ployz-platform-sealed-v1",
             b"ployz-registry-login-v1",
@@ -201,6 +216,11 @@ mod tests {
             b"ployz-baton-stamp/v1\n",
             b"ployz-login-cookie-key-v1",
             b"ployz-login-cookie/v1\n",
+            b"ployz-backup-chunk-key-v1",
+            b"ployz-backup-mac-key-v1",
+            b"ployz-backup-chunk/v1\n",
+            b"ployz-backup-manifest/v1\n",
+            b"ployz-backup-catalog/v1\n",
         ];
         for ((name, string), expected) in ALL.iter().zip(expected) {
             assert_eq!(*string, expected, "{name}");

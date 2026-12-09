@@ -114,9 +114,8 @@ fn database(
     }
     let mut plan = store.read(&TemplatePlanQuery {
         environment,
-        spec: Some(Box::new(spec)),
         name: Some(name.to_string()),
-        ..TemplatePlanQuery::default()
+        ..TemplatePlanQuery::of(spec)
     })?;
     if plan.services.values().all(|planned| *planned != name) {
         return Err(Error::usage(format!(

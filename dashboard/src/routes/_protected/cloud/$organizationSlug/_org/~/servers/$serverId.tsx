@@ -8,7 +8,7 @@ import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "#/components/ui/empty";
 import { Skeleton } from "#/components/ui/skeleton";
 import { useServers } from "#/modules/machines/use-servers";
-import { latestServerUpgradesQueryOptions } from "#/modules/server-upgrade/server-upgrade.queries";
+import { channelReleasesQueryOptions, latestServerUpgradesQueryOptions } from "#/modules/server-upgrade/server-upgrade.queries";
 import { organizationMembersQueryOptions } from "#/modules/organization/members.queries";
 import { serverDrains } from "#/modules/machines/server-drain.queries";
 import { serverWebTraffic } from "#/modules/machines/server-web-traffic.queries";
@@ -38,6 +38,7 @@ export const Route = createFileRoute(
   loader: ({ params, context }) => prefetchRemote(
     context,
     latestServerUpgradesQueryOptions(params.organizationSlug),
+    channelReleasesQueryOptions(params.organizationSlug),
     serverDrains.options(params.organizationSlug),
     serverWebTraffic.options(params.organizationSlug),
     volumePlacementsQueryOptions(params.organizationSlug),

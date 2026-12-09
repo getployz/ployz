@@ -6,6 +6,8 @@ mod acme_issuance;
 #[cfg(test)]
 mod approval_binding;
 #[cfg(test)]
+mod backup_chain;
+#[cfg(test)]
 mod baton_local;
 #[cfg(test)]
 mod baton_mesh;

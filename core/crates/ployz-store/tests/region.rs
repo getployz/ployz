@@ -100,6 +100,7 @@ fn deployable(store: &ConfigStore, who: &Actor) -> String {
         .read(
             who,
             &PlanQuery {
+                reapply: Vec::new(),
                 environment,
                 ..PlanQuery::default()
             },

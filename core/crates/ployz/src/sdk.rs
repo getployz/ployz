@@ -1315,6 +1315,86 @@ impl Session {
         .await
     }
 
+    /// The Cluster's bucket and every backup in it, as `machine` reads them.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] when the session is closed, `machine` is not a
+    /// Machine Target, or the Server refuses.
+    pub async fn list_bucket_backups(
+        &self,
+        machine: &str,
+    ) -> Result<ployz_core::BucketBackups, RpcError> {
+        let target = resolve_target(machine)?;
+        let client = self.client()?;
+        self.until_closed(async {
+            client
+                .call_shared::<op::ListBucketBackups>(
+                    ployz_core::ListBucketBackupsRequest::default(),
+                    Call::once()
+                        .to(&target)
+                        .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
+                )
+                .await
+                .map_err(crate::connect::rpc_error)
+        })
+        .await
+    }
+
+    /// Back up a Volume now on `machine`, the Server that writes it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] when the session is closed, `machine` is not a
+    /// Machine Target, or the Server refuses.
+    pub async fn backup_now(
+        &self,
+        machine: &str,
+        request: ployz_core::BackupNowRequest,
+    ) -> Result<ployz_core::BackupNowDone, RpcError> {
+        let target = resolve_target(machine)?;
+        let client = self.client()?;
+        self.until_closed(async {
+            client
+                .call_shared::<op::BackupNow>(
+                    request,
+                    Call::once()
+                        .to(&target)
+                        .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
+                )
+                .await
+                .map_err(crate::connect::rpc_error)
+        })
+        .await
+    }
+
+    /// Hand `machine` a signed bucket record and the Recovery copy of the Sealing Key it writes to the bucket.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] when the session is closed, `machine` is not a
+    /// Machine Target, or the Server refuses.
+    pub async fn set_backup_bucket(
+        &self,
+        machine: &str,
+        request: ployz_core::SetBackupBucketRequest,
+    ) -> Result<ployz_core::BackupBucketSet, RpcError> {
+        let target = resolve_target(machine)?;
+        let client = self.client()?;
+        self.until_closed(async {
+            client
+                .call_shared::<op::SetBackupBucket>(
+                    request,
+                    Call::once()
+                        .to(&target)
+                        .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
+                )
+                .await
+                .map_err(crate::connect::rpc_error)
+        })
+        .await
+    }
+
     /// A Volume's snapshots on `machine`, the Server that writes it, newest first.
     ///
     /// # Errors

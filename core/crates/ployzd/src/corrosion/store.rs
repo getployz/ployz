@@ -23,7 +23,7 @@ use ployz_core::{
     ContainerKind, ContainerObservation, DockerVolume, DockerVolumeId, DockerVolumeName,
     IngressDoors, IngressHost, IssuanceClock, KeptNames, Machine, MachineId, QualifiedService,
     RecoverySeed, SIGNED_SERVICE_KEY_PREFIX, SealingPublicKey,
-    authority::{GrantDigest, Timestamp},
+    authority::{BucketApproval, GrantDigest, RecordDigest, Timestamp},
     signed_service_key,
 };
 use serde_json::json;
@@ -352,6 +352,7 @@ fn registration_upsert(row: &RegisterRow) -> Result<Statement, Error> {
 
 #[cfg(test)]
 pub(crate) const SEALING_PUBLIC_KEY_CLUSTER_KEY: &str = "sealing_public_key";
+const BACKUP_BUCKET_PREFIX: &str = "backup_bucket/";
 #[cfg(test)]
 pub(crate) const SEALING_AWAITS_RECOVERY_CLUSTER_KEY: &str = "sealing_awaits_recovery";
 
@@ -583,6 +584,44 @@ impl ReplicatedStore {
         Ok(())
     }
 
+    pub(crate) async fn publish_backup_bucket(
+        &self,
+        generation: u64,
+        digest: RecordDigest,
+        approval: &BucketApproval,
+    ) -> Result<(), Error> {
+        let stored = serde_json::to_string(approval).expect("a bucket approval serializes");
+        self.api
+            .execute([Statement::new(
+                "INSERT INTO cluster (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
+                [
+                    json!(format!("{BACKUP_BUCKET_PREFIX}{generation:020}/{digest}")),
+                    json!(stored),
+                ],
+            )])
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn unverified_backup_buckets(&self) -> Result<Vec<BucketApproval>, Error> {
+        let query = self
+            .api
+            .query(Statement::new(
+                "SELECT value FROM cluster WHERE key LIKE 'backup_bucket/%' ORDER BY key DESC",
+                [],
+            ))
+            .await?;
+        query
+            .rows(["value"])?
+            .iter()
+            .map(|[value]| {
+                serde_json::from_str(text(value, "backup bucket")?).map_err(|error| {
+                    Error::Protocol(format!("invalid backup bucket record: {error}"))
+                })
+            })
+            .collect()
+    }
+
     /// Name the Sealing public key a keyless founder waits to recover. The
     /// first write wins and nothing clears it; a published
     /// `sealing_public_key` supersedes it.
@@ -749,28 +788,20 @@ impl ReplicatedStore {
     pub(crate) async fn session_admitted_at(
         &self,
         grant: &GrantDigest,
-        versions: &[String],
+        version: &str,
     ) -> Result<Option<Timestamp>, Error> {
-        let mut earliest: Option<Timestamp> = None;
-        for version in versions {
-            let query = self
-                .api
-                .query(Statement::new(
-                    "SELECT value AS at FROM cluster WHERE key = ?",
-                    [json!(session_admission_key(grant, version))],
-                ))
-                .await?;
-            let Some(at) = query
-                .rows(["at"])?
-                .first()
-                .and_then(|[at]| at.as_u64())
-                .and_then(|at| Timestamp::from_millis(at).ok())
-            else {
-                return Ok(None);
-            };
-            earliest = Some(earliest.map_or(at, |earliest| earliest.min(at)));
-        }
-        Ok(earliest)
+        let query = self
+            .api
+            .query(Statement::new(
+                "SELECT value AS at FROM cluster WHERE key = ?",
+                [json!(session_admission_key(grant, version))],
+            ))
+            .await?;
+        Ok(query
+            .rows(["at"])?
+            .first()
+            .and_then(|[at]| at.as_u64())
+            .and_then(|at| Timestamp::from_millis(at).ok()))
     }
 
     /// Every name this replica holds signed.

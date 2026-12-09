@@ -237,6 +237,7 @@ fn deploying_one_of_two_services_running_an_image_ships_the_other_too() {
         .read(
             &who,
             &PlanQuery {
+                reapply: Vec::new(),
                 services: vec![name("worker")],
                 target: true,
                 ..PlanQuery::default()

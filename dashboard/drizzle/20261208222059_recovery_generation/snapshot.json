@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "d102673d-88b4-4be9-a3ae-12f9373a9465",
+  "prevIds": [
+    "e4a03f65-16ba-40fb-a02c-4a9cecb9bcf0"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "organization_sealing_key",
+        "recovery_generation"
+      ],
+      "writes": [
+        "s|col|public.organization_sealing_key.recovery_generation",
+        "n|col|public.organization_sealing_key.recovery_generation",
+        "e|col|public.organization_sealing_key.recovery_generation"
+      ],
+      "reads": [
+        "n|tbl|public.organization_sealing_key",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_sealing_key",
+        "name": "recovery_generation",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

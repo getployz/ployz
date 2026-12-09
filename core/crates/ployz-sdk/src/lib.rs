@@ -1080,6 +1080,65 @@ impl Client {
         to_json(&taken)
     }
 
+    /// The Cluster's bucket and every backup in it, as `machine` reads them.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when the session is closed, `machine`
+    /// is not visible, or the Server refuses, as it does with no bucket.
+    #[napi(ts_return_type = "Promise<BucketBackups>")]
+    pub async fn list_bucket_backups(&self, machine: String) -> Result<serde_json::Value> {
+        let listed = self
+            .inner
+            .list_bucket_backups(&machine)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&listed)
+    }
+
+    /// Back up a Volume now on `machine`, the Server that writes it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `request` is not a
+    /// `BackupNowRequest`, the session is closed, or the Server refuses.
+    #[napi(ts_return_type = "Promise<BackupNowDone>")]
+    pub async fn backup_now(
+        &self,
+        machine: String,
+        #[napi(ts_arg_type = "BackupNowRequest")] request: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let request = from_js(request).map_err(invalid_argument)?;
+        let done = self
+            .inner
+            .backup_now(&machine, request)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&done)
+    }
+
+    /// Hand `machine` a signed bucket record and the Recovery copy of the Sealing Key it
+    /// writes to the bucket.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `request` is not a
+    /// `SetBackupBucketRequest`, the session is closed, or the Server refuses.
+    #[napi(ts_return_type = "Promise<BackupBucketSet>")]
+    pub async fn set_backup_bucket(
+        &self,
+        machine: String,
+        #[napi(ts_arg_type = "SetBackupBucketRequest")] request: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let request = from_js(request).map_err(invalid_argument)?;
+        let set = self
+            .inner
+            .set_backup_bucket(&machine, request)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&set)
+    }
+
     /// A Volume's snapshots on `machine`, the Server that writes it, newest first.
     ///
     /// # Errors

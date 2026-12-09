@@ -9,12 +9,12 @@ const failure = (id: string) => Effect.runPromise(Effect.flip(catalog.readTempla
 
 const URL_BASE = "https://templates.example.test/";
 
-const entry = (id: string, schema = 1) => ({
-  id, version: 2, schema, name: id, description: `${id} template`, category: "database", icon: `icons/${id}.svg`,
+const entry = (id: string) => ({
+  id, version: 2, name: id, description: `${id} template`, category: "database", icon: `icons/${id}.svg`,
 });
 
 const spec = (id: string, version = 2) => ({
-  schema: 1, id, version, name: id, description: "", category: "database", icon: id,
+  id, version, name: id, description: "", category: "database", icon: id,
   services: [{ key: id, source: { kind: "image", image: `${id}:1` }, env: {} }],
 });
 
@@ -38,9 +38,9 @@ describe("template-catalog.server", () => {
     vi.unstubAllGlobals();
   });
 
-  it("hides a template on another schema or in a shape it can't read, and keeps the rest", async () => {
+  it("ignores fields it doesn't know, hides a template requiring a feature it lacks or in a shape it can't read, and keeps the rest", async () => {
     serve({ "index.json": json({ templates: [
-      entry("postgres"), entry("future", 2), { id: "broken" }, entry("Not_A_Label"), { ...entry("zero"), version: 0 }, { ...entry("huge"), version: 4_294_967_296 },
+      { ...entry("postgres"), featured: true }, { ...entry("gated"), requires: ["auth-gate"] }, { id: "broken" }, entry("Not_A_Label"), { ...entry("zero"), version: 0 }, { ...entry("huge"), version: 4_294_967_296 },
     ] }) });
     expect((await readTemplateIndex()).map(({ id }) => id)).toEqual(["postgres"]);
   });
@@ -55,6 +55,8 @@ describe("template-catalog.server", () => {
   it("reads the version the index names, and refuses a spec that isn't it", async () => {
     serve({ "index.json": json({ templates: [entry("postgres")] }), "templates/postgres/2.json": json(spec("postgres")) });
     await expect(readTemplateSpec("postgres")).resolves.toMatchObject({ id: "postgres", version: 2 });
+    serve({ "index.json": json({ templates: [entry("postgres")] }), "templates/postgres/2.json": json({ ...spec("postgres"), successPath: "/" }) });
+    await expect(readTemplateSpec("postgres")).resolves.toMatchObject({ id: "postgres", successPath: "/" });
     serve({ "index.json": json({ templates: [entry("postgres")] }), "templates/postgres/2.json": json(spec("postgres", 1)) });
     await expect(readTemplateSpec("postgres")).rejects.toThrow("Can't reach the template catalog");
   });
