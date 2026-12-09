@@ -112,32 +112,70 @@ async fn launch(
     deadline: Deadline,
     c_locale: bool,
 ) -> io::Result<Output> {
-    if let Some(call) = fencing_call(program) {
-        return Err(io::Error::new(io::ErrorKind::TimedOut, call));
-    }
-    let since = SystemTime::now();
-    let mut child = spawn(program, args, c_locale).await?;
-    let group = child.id().and_then(|id| Pid::from_raw(id as i32));
-    match tokio::time::timeout(bound(program, deadline), collect(&mut child)).await {
+    let call = NotResponding {
+        command: std::iter::once(program.display().to_string())
+            .chain(args.iter().map(|arg| (*arg).to_owned()))
+            .collect::<Vec<_>>()
+            .join(" "),
+        since: SystemTime::now(),
+        stuck_in_kernel: false,
+    };
+    let mut running = spawn(program, args, c_locale, call).await?;
+    let collected = tokio::time::timeout(bound(program, deadline), async {
+        let child = running
+            .child
+            .as_mut()
+            .expect("the child is held until reaped");
+        let mut stdout_pipe = child.stdout.take().expect("stdout is piped");
+        let mut stderr_pipe = child.stderr.take().expect("stderr is piped");
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let (read_stdout, read_stderr) = tokio::join!(
+            stdout_pipe.read_to_end(&mut stdout),
+            stderr_pipe.read_to_end(&mut stderr),
+        );
+        read_stdout?;
+        read_stderr?;
+        let status = child.wait().await;
+        running.child = None;
+        Ok(Output {
+            status: status?,
+            stdout,
+            stderr,
+        })
+    })
+    .await;
+    match collected {
         Ok(output) => output,
-        Err(_) => {
-            let call = NotResponding {
-                command: std::iter::once(program.display().to_string())
-                    .chain(args.iter().map(|arg| (*arg).to_owned()))
-                    .collect::<Vec<_>>()
-                    .join(" "),
-                since,
-                stuck_in_kernel: false,
-            };
-            if let Some(group) = group {
-                kill_and_fence(child, group, program, call.clone());
-            }
-            Err(io::Error::new(io::ErrorKind::TimedOut, call))
+        Err(_) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            running.call.clone(),
+        )),
+    }
+}
+
+/// A child not yet reaped, so its process group id can't be reused. Dropped before then,
+/// on a deadline or a cancelled caller, it kills the group and fences later calls.
+struct Running {
+    child: Option<Child>,
+    group: Pid,
+    program: PathBuf,
+    call: NotResponding,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(child) = self.child.take() {
+            kill_and_fence(child, self.group, &self.program, self.call.clone());
         }
     }
 }
 
-async fn spawn(program: &Path, args: &[&str], c_locale: bool) -> io::Result<Child> {
+async fn spawn(
+    program: &Path,
+    args: &[&str],
+    c_locale: bool,
+    call: NotResponding,
+) -> io::Result<Running> {
     let mut attempt = 0;
     loop {
         let mut command = Command::new(program);
@@ -151,74 +189,95 @@ async fn spawn(program: &Path, args: &[&str], c_locale: bool) -> io::Result<Chil
         if c_locale {
             command.env("LC_ALL", "C");
         }
-        match command.spawn() {
+        let spawned = {
+            let stuck = stuck_calls();
+            if let Some(fence) = stuck.iter().find(|stuck| fences(&stuck.program, program)) {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, fence.call.clone()));
+            }
+            command.spawn()
+        };
+        match spawned {
             // ETXTBSY means exec never started; only that launch error is safe to retry.
             Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy && attempt < 4 => {
                 tokio::time::sleep(Duration::from_millis(10 << attempt)).await;
                 attempt += 1;
             }
-            child => return child,
+            Err(error) => return Err(error),
+            Ok(child) => {
+                let group = child
+                    .id()
+                    .and_then(|id| Pid::from_raw(id.cast_signed()))
+                    .expect("a spawned child has a pid");
+                return Ok(Running {
+                    child: Some(child),
+                    group,
+                    program: program.to_owned(),
+                    call,
+                });
+            }
         }
     }
 }
 
-async fn collect(child: &mut Child) -> io::Result<Output> {
-    let mut stdout_pipe = child.stdout.take().expect("stdout is piped");
-    let mut stderr_pipe = child.stderr.take().expect("stderr is piped");
-    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-    let (status, read_stdout, read_stderr) = tokio::join!(
-        child.wait(),
-        stdout_pipe.read_to_end(&mut stdout),
-        stderr_pipe.read_to_end(&mut stderr),
-    );
-    read_stdout?;
-    read_stderr?;
-    Ok(Output {
-        status: status?,
-        stdout,
-        stderr,
-    })
-}
-
 fn kill_and_fence(mut child: Child, group: Pid, program: &Path, call: NotResponding) {
-    let _ = rustix::process::kill_process_group(group, Signal::KILL);
-    stuck_calls().push(Stuck {
-        group,
-        program: program.to_owned(),
-        call,
-    });
-    tokio::spawn(async move {
-        let _ = child.wait().await;
+    {
+        let mut stuck = stuck_calls();
+        stuck.push(Stuck {
+            group,
+            program: program.to_owned(),
+            call,
+        });
+        let _ = rustix::process::kill_process_group(group, Signal::KILL);
+    }
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    runtime.spawn(async move {
         loop {
             let _ = rustix::process::kill_process_group(group, Signal::KILL);
-            if rustix::process::test_kill_process_group(group).is_err() {
+            let members = Members::of(group);
+            if !members.alive {
                 break;
             }
-            let stuck_in_kernel = in_uninterruptible_sleep(group);
             if let Some(stuck) = stuck_calls().iter_mut().find(|stuck| stuck.group == group) {
-                stuck.call.stuck_in_kernel = stuck_in_kernel;
+                stuck.call.stuck_in_kernel = members.stuck_in_kernel;
             }
             tokio::time::sleep(REAP_POLL).await;
         }
+        let _ = child.wait().await;
         stuck_calls().retain(|stuck| stuck.group != group);
     });
 }
 
-fn in_uninterruptible_sleep(group: Pid) -> bool {
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return false;
-    };
-    entries.flatten().any(|entry| {
-        std::fs::read_to_string(entry.path().join("stat"))
-            .ok()
-            .and_then(|stat| {
+#[derive(Default)]
+struct Members {
+    alive: bool,
+    stuck_in_kernel: bool,
+}
+
+impl Members {
+    /// The unreaped leader pins the group id, so a zombie leader counts as gone.
+    fn of(group: Pid) -> Self {
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            return Self {
+                alive: true,
+                stuck_in_kernel: false,
+            };
+        };
+        entries
+            .flatten()
+            .filter_map(|entry| {
+                let stat = std::fs::read_to_string(entry.path().join("stat")).ok()?;
                 let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
-                let state = fields.next()?;
+                let state = fields.next()?.to_owned();
                 let process_group = fields.nth(1)?.parse::<i32>().ok()?;
-                Some(state == "D" && process_group == group.as_raw_nonzero().get())
+                (process_group == group.as_raw_nonzero().get()).then_some(state)
             })
-            .unwrap_or(false)
-    })
+            .fold(Self::default(), |members, state| Self {
+                alive: members.alive || !matches!(state.as_str(), "Z" | "X"),
+                stuck_in_kernel: members.stuck_in_kernel || state == "D",
+            })
+    }
 }
 
 fn stuck_calls() -> MutexGuard<'static, Vec<Stuck>> {
@@ -349,6 +408,40 @@ mod tests {
         assert!(
             !pids.lines().any(alive),
             "part of the hung call outlived its deadline: {pids}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_call_kills_its_helpers() {
+        let dir = crate::test_dir::TestDir::new("host-command-cancelled");
+        let pids = dir.0.join("pids");
+        let zfs = program(
+            &dir.0,
+            &format!("sleep 600 & echo $! > {}; wait", pids.display()),
+        );
+
+        let call = tokio::spawn({
+            let zfs = zfs.clone();
+            async move { run(&zfs, &["create", "tank/data"], Deadline::Within300s).await }
+        });
+        while fs::read_to_string(&pids).map_or(true, |pid| pid.trim().is_empty()) {
+            // real-wait: the fake writes its helper's pid on the OS's clock.
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        call.abort();
+        let _ = call.await;
+
+        let helper = fs::read_to_string(&pids).unwrap();
+        for _ in 0..100 {
+            if !alive(helper.trim()) {
+                break;
+            }
+            // real-wait: SIGKILLed processes leave /proc on the kernel's clock.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(
+            !alive(helper.trim()),
+            "the cancelled call's helper still runs"
         );
     }
 

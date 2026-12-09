@@ -757,6 +757,9 @@ impl PoolStorage {
     }
 
     async fn cleanup(&self, failure: PluginError) -> PluginError {
+        if matches!(failure, PluginError::NotResponding(_)) {
+            return failure;
+        }
         let pools = match checked_command(&self.zpool, &["list", "-H", "-o", "name"]).await {
             Ok(pools) => pools,
             Err(error) => {
