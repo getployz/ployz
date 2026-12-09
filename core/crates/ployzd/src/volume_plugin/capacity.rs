@@ -241,7 +241,7 @@ impl VolumeStorage {
                     .create(gate, commitment)
                     .await
                     .map_err(storage_error)?;
-                self.trash_new_pool(created.machine_pool()).await;
+                self.trash_new_pool(&created).await;
             }
         }
         Ok(requested.keys().cloned().collect())

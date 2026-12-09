@@ -205,7 +205,7 @@ impl VolumeStorage {
         };
         match self.pool.create(gate, bound).await {
             Ok(created) => {
-                self.trash_new_pool(created.machine_pool()).await;
+                self.trash_new_pool(&created).await;
                 self.one_pool().await.map_err(RpcError::from)
             }
             Err(error @ PluginError::Capacity(..)) => Err(no_room(bound, name, &error)),
