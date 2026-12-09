@@ -68,7 +68,7 @@ const SPINNER_FILES = {
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/servers-unreachable.tsx": "an Upgrade of every Server, sent and then running",
   "modules/machines/add-server/join-approval.tsx": "a join's approval waiting on the identity step, then on the Server",
   "modules/passkeys/identity-step-dialog.tsx": "the browser's passkey prompt, open",
-  "modules/deploy-approval/deploy-sheet.tsx": "a Deploy waiting on the identity step, then on the Store",
+  "modules/deploy-approval/deploy-sheet.tsx": "a Deploy waiting on its passkey prompt, then on the Store",
   "modules/deploy-approval/save-sheet.tsx": "a Save waiting on the identity step, then on the Store",
   "modules/deploy-approval/approve-deploy.tsx": "an approved Deploy waiting on the identity step, then on Cloud",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/sync/SyncDialog.tsx": "sync in flight",
@@ -175,6 +175,7 @@ const ON_DEMAND_READS = {
   privateAccessQueryOptions: "asks every Server live for its router, so a slow Cluster never holds Integrations; the section shows no hint until it answers",
   lastAnswerOptions: "fetches nothing: it holds the Servers' last answer to a Connect or Turn off made in this tab",
   planDoorsSwitchQueryOptions: "the switch's own review of what changes, read when its Review step opens",
+  deployPlanQueryOptions: "read ahead by the canvas bar only while the Environment holds changes to deploy, and taken by Deploy only while fresh; a Deploy without it reads its plan itself",
 };
 
 /** Hook files outside data files that await the server without making UI wait on it. */

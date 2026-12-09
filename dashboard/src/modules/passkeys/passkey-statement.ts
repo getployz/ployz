@@ -5,7 +5,8 @@
  *
  * Servers take such an answer for an automatic deploy rule, which stands for every future push, for one commit a
  * preview builds, and for a Private Access approval, which names the one sealed key a router may join a tailnet with.
- * Cloud takes one for a Proposal's approval. Every passkey prompt in the dashboard goes through `passkeyAnswer`.
+ * Cloud takes one for a Proposal's approval. Every passkey prompt in the dashboard goes through `passkeyAnswer`, behind
+ * the identity step, except one `direct` from the press that asked for it.
  */
 import type { PasskeyAssertion, Signed } from "@ployz/sdk";
 import { base64url } from "#/lib/bytes";
@@ -67,6 +68,8 @@ export function passkeyAnswer(
   );
 }
 
+function promptPasskey(challenge: Uint8Array<ArrayBuffer>, only?: readonly OnlyPasskey[]): Promise<PasskeyAssertion>;
+function promptPasskey(challenge: Uint8Array<ArrayBuffer>, only?: readonly OnlyPasskey[], prfSalt?: Uint8Array<ArrayBuffer>): Promise<PasskeyAssertion | PrfAnswer>;
 async function promptPasskey(
   challenge: Uint8Array<ArrayBuffer>, only?: readonly OnlyPasskey[], prfSalt?: Uint8Array<ArrayBuffer>,
 ): Promise<PasskeyAssertion | PrfAnswer> {
@@ -93,12 +96,17 @@ async function promptPasskey(
   return { assertion, prf: first === undefined ? null : new Uint8Array(first instanceof ArrayBuffer ? first : first.buffer.slice(first.byteOffset, first.byteOffset + first.byteLength)) };
 }
 
+/** How a passkey prompt opens: behind the identity step, or `direct` from the press that asked for it. */
+export type Opening = "step" | "direct";
+
 /**
  * `body`, a statement of `purpose` in canonical form, answered by the person's passkey with a prompt of its own. The
  * envelope carries no signature and no grant: the answer is the approval.
  */
-export async function signWithPasskey(body: string, purpose: Purpose, only?: readonly OnlyPasskey[]): Promise<Signed> {
-  return { body, signatures: [], assertions: [await passkeyAnswer(await statementChallenge(body, purpose), only)] };
+export async function signWithPasskey(body: string, purpose: Purpose, only?: readonly OnlyPasskey[], opening: Opening = "step"): Promise<Signed> {
+  const challenge = await statementChallenge(body, purpose);
+  const assertion = opening === "direct" ? await promptPasskey(challenge, only) : await passkeyAnswer(challenge, only);
+  return { body, signatures: [], assertions: [assertion] };
 }
 
 /** `prompt`'s answer, or what to tell a person whose passkey didn't give one. */

@@ -58,6 +58,7 @@ import { useVolumeCreator } from "./useVolumeCreator";
 import { useConfigCreator } from "./useConfigCreator";
 import { useCanvasCreator } from "./useCanvasCreator";
 import { ConfigCreatorDialog } from "./ConfigCreatorDialog";
+import { useDeployPlanAhead } from "#/modules/deploy-approval/deploy-plan.queries";
 import { useStoreChangeActions } from "./useStoreChangeActions";
 import { ruleQuery, useCachedStoreView, useStoreDeployments } from "#/modules/config-store/store-view.queries";
 import { deployWaits } from "#/modules/config-store/deploy-waits";
@@ -807,6 +808,7 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const writer = useStoreWriter(params.organizationSlug);
   const stagedCount = placements.groups.reduce((count, group) => count + group.changeCount, draftCount);
   const undeployedSave = draftCount === 0 && diff.total_count > 0 ? diff.saved : null;
+  useDeployPlanAhead(params.organizationSlug, ref, diff.version, stagedCount > 0 || undeployedSave !== null);
   const moved = groups.filter((group) => group.rows.some((row) => row.row === null && /^(commit|image):/.test(row.changeKey))).map((group) => group.nodeName);
   const busy = useStoreBusy(params.organizationSlug, ref);
   const discarding = useStoreDiscarding(params.organizationSlug, ref);

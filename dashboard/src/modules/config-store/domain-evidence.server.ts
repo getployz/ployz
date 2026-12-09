@@ -106,12 +106,15 @@ export function observedOf(frame: RuntimeView) {
   };
 }
 
+/** A read of the Organization's runtime rows, which a caller that reads them too can share. */
+export type RuntimeFrame = ReturnType<typeof firstRuntimeRows>;
+
 /** What one read of the runtime rows gave the domains, with the Machine ids that tell Cloud a fetch reached this Cluster. */
 export type Observed = { readonly seen: ReturnType<typeof observedOf>; readonly machineIds: ReadonlySet<string> };
 
 /** The Cluster's {@link observedOf}; nothing when no Cluster answers, so the Store reads its certificates as unobserved. */
-const observeCluster = Effect.fn("ConfigStore.observeCluster")(function* (organizationId: string) {
-  const frame = yield* firstRuntimeRows(organizationId);
+const observeCluster = Effect.fn("ConfigStore.observeCluster")(function* (read: RuntimeFrame) {
+  const frame = yield* read;
   return frame === null ? null : { seen: observedOf(frame), machineIds: new Set(frame.machines.map(({ machine }) => String(machine.id))) } satisfies Observed;
 }, Effect.catch((error) =>
   Effect.logWarning("No runtime frame for domain statuses; they read as unobserved.", error).pipe(Effect.as(null))));
@@ -120,11 +123,11 @@ const observeCluster = Effect.fn("ConfigStore.observeCluster")(function* (organi
 const observations = new Map<string, { at: number; observed: Observed | null }>();
 
 /** The Cluster as last observed within the TTL, else observed now; a check (`fresh`) always observes now. */
-const observeClusterRecently = (organizationId: string, fresh: boolean) => Effect.gen(function* () {
+const observeClusterRecently = (organizationId: string, fresh: boolean, frame: RuntimeFrame) => Effect.gen(function* () {
   const now = yield* Clock.currentTimeMillis;
   const last = observations.get(organizationId);
   if (!fresh && last !== undefined && now - last.at < OBSERVATION_TTL_MS) return last.observed;
-  const observed = yield* observeCluster(organizationId);
+  const observed = yield* observeCluster(frame);
   observations.set(organizationId, { at: now, observed });
   return observed;
 });
@@ -270,9 +273,10 @@ export const gatherDomainEvidence = Effect.fn("ConfigStore.gatherDomainEvidence"
   organizationId: string,
   call: StoreCall,
   read: StoreRead,
-  options: { readonly freshObservation?: boolean } = {},
+  options: { readonly freshObservation?: boolean; readonly frame?: RuntimeFrame } = {},
 ) {
   const deps = yield* DomainEvidenceDeps;
+  const frame = options.frame ?? firstRuntimeRows(organizationId);
   const asked = call.operation === "read" ? call.query : call.command;
   const adding = Option.getOrUndefined(Schema.decodeUnknownOption(AddDomainAnyHostname)(asked));
   if ((adding?.hostname ?? null) !== null) yield* deps.requireClaimed(organizationId, "add_domain");
@@ -303,7 +307,7 @@ export const gatherDomainEvidence = Effect.fn("ConfigStore.gatherDomainEvidence"
     const generated = Option.getOrUndefined(domains)?.domains.some((domain) => domain.kind === "generated") ?? false;
     // A Deploy refuses a hostname another Namespace publishes: it looks at the Cluster (or a look from seconds ago).
     const deploy: ConfigDomainEvidence = { ...nothing, cluster_domain: yield* clusterDomainOf(organizationId, cloudflare, generated) };
-    const observed = generated ? yield* observeClusterRecently(organizationId, false) : null;
+    const observed = generated ? yield* observeClusterRecently(organizationId, false, frame) : null;
     if (observed) deploy.published = observed.seen.published;
     return deploy;
   }
@@ -311,7 +315,7 @@ export const gatherDomainEvidence = Effect.fn("ConfigStore.gatherDomainEvidence"
   const query = call.operation === "read" ? call.query : null;
   if (query === null || (query.query !== "domains" && query.query !== "domain")) return named;
   const fresh = query.query === "domain";
-  const observed = yield* observeClusterRecently(organizationId, options.freshObservation ?? fresh);
+  const observed = yield* observeClusterRecently(organizationId, options.freshObservation ?? fresh, frame);
   const evidence: ConfigDomainEvidence = { ...named, ...observed?.seen };
   // The Store's own rows name the custom hostnames this read judges; a read without evidence gathers none of its own.
   const rows = Option.getOrUndefined(yield* storeTry(() => read(query)).pipe(Effect.option));
