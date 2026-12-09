@@ -494,6 +494,50 @@ fn custom_domain_override_goes_to_post_batch_domains_and_none_omits() {
         Some("n8n.example.com")
     );
 
+    let gated = |login: Value| {
+        let mut spec = catalog::spec("n8n");
+        for service in &mut spec.services {
+            if let Some(public) = &mut service.public {
+                public.login = Some(serde_json::from_value(login.clone()).unwrap());
+            }
+        }
+        store.read(
+            &who,
+            &TemplatePlanQuery {
+                spec: Some(Box::new(spec)),
+                ..TemplatePlanQuery::default()
+            },
+        )
+    };
+    let every = gated(json!(true)).unwrap();
+    let logins = every
+        .batch
+        .commands
+        .iter()
+        .filter_map(|cmd| match cmd {
+            BatchCommand::AddDomain(add) => Some(add.login.clone()),
+            BatchCommand::CreateService(_)
+            | BatchCommand::CreateVolume(_)
+            | BatchCommand::StageMove(_)
+            | BatchCommand::RestoreVolume(_)
+            | BatchCommand::CreateConfig(_)
+            | BatchCommand::PutConfigFile(_)
+            | BatchCommand::RemoveConfigFile(_)
+            | BatchCommand::RenameConfig(_)
+            | BatchCommand::DeleteConfig(_)
+            | BatchCommand::AttachConfig(_)
+            | BatchCommand::DetachConfig(_)
+            | BatchCommand::Edit(_)
+            | BatchCommand::Discard(_) => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(logins, [Some(Some(Default::default()))]);
+    let refused = gated(json!({ "open": ["/a"], "only": ["/b"] })).unwrap_err();
+    assert_eq!(refused.code, RpcErrorCode::InvalidArgument);
+    assert!(
+        serde_json::from_value::<ployz_store::TemplatePublic>(json!({ "login": false })).is_err()
+    );
+
     let mut refused_none = BTreeMap::new();
     refused_none.insert("n8n".to_owned(), TemplateDomainChoice::None);
     let err = store

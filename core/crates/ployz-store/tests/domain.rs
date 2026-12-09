@@ -343,7 +343,7 @@ fn a_custom_domain_is_added_retargeted_and_held_by_one_service() {
         .unwrap();
     assert_eq!(
         (kept.written.domain.login, kept.written.staged.len()),
-        (Some(gated.clone()), 0)
+        (Some(gated), 0)
     );
     let diff: DiffView = store
         .read_trusted(&who, &DiffQuery::default(), &cloud())

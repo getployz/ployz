@@ -7403,6 +7403,7 @@ fn add_web_domain(store: &ConfigStore, who: &Actor, hostname: &str) {
                 hostname: Some(ployz_store::Hostname::parse(hostname).unwrap()),
                 prefix: None,
                 port: None,
+                login: None,
             },
         )
         .unwrap();
@@ -7508,6 +7509,7 @@ fn a_deploy_tokens_named_deploy_is_refused_when_a_service_it_references_destroys
                 hostname: Some(ployz_store::Hostname::parse("api.example.com").unwrap()),
                 prefix: None,
                 port: None,
+                login: None,
             },
         )
         .unwrap();
