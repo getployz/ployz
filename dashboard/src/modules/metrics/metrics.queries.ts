@@ -28,7 +28,7 @@ export function serverMetricsQueryOptions(input: typeof ReadServerMetricsInput.E
 export function environmentCrashesQueryOptions(scope: { organizationSlug: string; environmentId: string }) {
   const input = { ...scope, ...DEFAULT_RANGE };
   return queryOptions({
-    queryKey: ["metrics", scope.environmentId, "crashes", input.from, input.to] as const,
+    queryKey: ["metrics", "crashes", scope.environmentId, input.from, input.to] as const,
     queryFn: () => readEnvironmentCrashesServerFn({ data: input }),
     staleTime: 60_000,
     refetchInterval: 300_000,
