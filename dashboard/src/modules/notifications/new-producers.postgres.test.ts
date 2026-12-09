@@ -623,6 +623,22 @@ describe("domain-attention producer", () => {
     expect(feed.resolved).toHaveLength(2);
   });
 
+  it("resolves an alert whose hostname is no longer listed only when every domain of the Environment is listed", async () => {
+    const t1 = new Date("2026-10-15T11:00:00Z");
+    const t2 = new Date("2026-10-15T11:05:00Z");
+    const otherEnv = { ...envSummary, id: randomUUID(), name: "staging" };
+    const options = { resolveServiceId: () => Effect.succeed(SERVICE_ID), now: t1 };
+    await run(syncServiceDomainNotifications(ORG_ID, envSummary, [customDomain("sonarr.acme.ployz.test", "needs_attention", "Waiting for DNS")], options));
+    await run(syncServiceDomainNotifications(ORG_ID, otherEnv, [customDomain("staging.acme.com", "needs_attention", "Waiting for DNS")], options));
+
+    const renamed = [customDomain("sonarr.zenploy.dev", "setting_up", "Setting up")];
+    expect(await run(syncServiceDomainNotifications(ORG_ID, envSummary, renamed, { now: t2 }))).toEqual({ emitted: 0, resolved: 0 });
+    expect(await run(syncServiceDomainNotifications(ORG_ID, envSummary, renamed, { now: t2, everyDomainListed: true }))).toEqual({ emitted: 0, resolved: 1 });
+
+    const feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, t2));
+    expect(feed.active.map((item) => item.title)).toEqual(["staging.acme.com needs attention"]);
+  });
+
   it("resolves domain alerts on domain removal and resolves volume alerts only once removal deploys", async () => {
     await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       const testInngest = new Inngest({ id: "pr4-delete-test" });

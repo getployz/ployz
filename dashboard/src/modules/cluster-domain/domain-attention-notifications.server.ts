@@ -18,8 +18,10 @@ import { Database } from "#/server/database.server";
 export const domainKeyOf = (domain: { readonly hostname: string | null; readonly prefix?: string }) =>
   domain.hostname ?? domain.prefix ?? "";
 
+const environmentDomainDedupePrefix = (environmentId: string) => `domain-attention:${environmentId}:`;
+
 export const serviceDomainDedupeKey = (environmentId: string, service: string, domainKey: string) =>
-  `domain-attention:${environmentId}:${service}:${domainKey}`;
+  `${environmentDomainDedupePrefix(environmentId)}${service}:${domainKey}`;
 
 export const serviceDomainResourceId = (environmentId: string, domainKey: string) =>
   `${environmentId}:${domainKey}`;
@@ -37,6 +39,7 @@ const loadOrganizationSlug = Effect.fn("DomainAttentionNotifications.loadOrgSlug
 export type SyncServiceDomainOptions = {
   readonly resolveServiceId?: (serviceName: string) => Effect.Effect<string | null>;
   readonly now?: Date;
+  readonly everyDomainListed?: boolean;
 };
 
 export const syncServiceDomainNotifications = Effect.fn("DomainAttentionNotifications.syncServiceDomains")(function* (
@@ -116,6 +119,15 @@ export const syncServiceDomainNotifications = Effect.fn("DomainAttentionNotifica
     const dedupeKey = serviceDomainDedupeKey(environment.id, domain.service, key);
     if (!active.has(dedupeKey)) continue;
     resolved += yield* resolveNotification(organizationId, dedupeKey, now);
+  }
+
+  if (options.everyDomainListed === true) {
+    const listed = new Set(domains.map((domain) => serviceDomainDedupeKey(environment.id, domain.service, domainKeyOf(domain))));
+    const environmentPrefix = environmentDomainDedupePrefix(environment.id);
+    for (const dedupeKey of active.keys()) {
+      if (!dedupeKey.startsWith(environmentPrefix) || listed.has(dedupeKey)) continue;
+      resolved += yield* resolveNotification(organizationId, dedupeKey, now);
+    }
   }
 
   return { emitted, resolved };
@@ -199,6 +211,7 @@ export const sweepServiceDomainNotifications = Effect.fn("DomainAttentionNotific
         );
         return yield* syncServiceDomainNotifications(organizationId, view.environment, view.domains, {
           now,
+          everyDomainListed: true,
           resolveServiceId: (serviceName) => storeTry(() => read({
             query: "services",
             environment,
