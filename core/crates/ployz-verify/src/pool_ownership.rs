@@ -5,10 +5,11 @@
 //! ownership with `remember_device_pool`, an atomic write of the CONFIRMED marker
 //! (`DevicePoolFiles::confirm` in machine_pool.rs). `install_at` holds the installation gate's exclusive guard throughout
 //! (`install_at` and `install_locked` in installer/mod.rs). The plugin's `VolumeStorage::create`
-//! (`ployzd::volume_plugin::pool::VolumeStorage::create`) takes that gate's shared guard (`admit_mutation`,
-//! `ployzd::volume_plugin::storage::VolumeStorage::admit_mutation`), then the Pool mutation lock, then
-//! runs `one_usable`, `ployzd::volume_plugin::pool::PoolStorage::recover` and, when both find nothing, `create`
-//! (`ployzd::installer::storage::build_zfs_module`), which builds the root-backed `ployz` Pool on a backing file. Copy's `first_pool`
+//! (`ployzd::volume_plugin::pool::VolumeStorage::create`) takes the Pool mutation lock and runs `one_usable`; when it
+//! finds nothing, it takes that gate's shared guard (`ployzd::volume_plugin::storage::VolumeStorage::creation_gate`),
+//! runs `one_usable` again, then `ployzd::volume_plugin::pool::PoolStorage::recover` and, when both find nothing, `create`
+//! (`ployzd::installer::storage::build_zfs_module`), which builds the root-backed `ployz` Pool on a backing file
+//! and drops the guard once the Pool exists (`ployzd::volume_plugin::pool::PoolStorage::create`). Copy's `first_pool`
 //! takes the same path (`ployzd::volume_plugin::copy::VolumeStorage::admit` and `first_pool` in the same file). Meanwhile the disk can go
 //! missing and return, ZFS imports at boot the Pools its cache file lists, and
 //! `local_storage` (ployzd host_facts.rs) reports what `zpool list` shows.
@@ -202,8 +203,8 @@ enum Observed {
 /// The branch the last step took.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Branch {
-    /// `admit_mutation`'s `try_mutation` refused: "a Ployz installation or upgrade is
-    /// active" (`ployzd::volume_plugin::storage::VolumeStorage::admit_mutation`, `ployzd::mutation::MutationGate::try_mutation`).
+    /// `creation_gate`'s `try_mutation` refused: "a Ployz installation or upgrade is
+    /// active" (`ployzd::volume_plugin::storage::VolumeStorage::creation_gate`, `ployzd::mutation::MutationGate::try_mutation`).
     InstallationActive,
     /// `install_at`'s `try_installation` refused at once while a Volume create holds the
     /// shared guard (`ployzd::mutation::MutationGate::try_installation`, `install_at` in installer/mod.rs). The installer
@@ -249,7 +250,7 @@ enum Branch {
     RefusesIntent,
     /// The fix: `recover` removed an intent whose disk is present with no label, for a
     /// caller that holds the installation gate's shared guard, a Volume create or copy
-    /// (`admit_mutation`, `ployzd::volume_plugin::pool::VolumeStorage::create`, `ployzd::volume_plugin::copy::VolumeStorage::admit`). No installer runs
+    /// (`creation_gate`, `ployzd::volume_plugin::pool::VolumeStorage::create`, `ployzd::volume_plugin::copy::VolumeStorage::admit`). No installer runs
     /// while that guard is held (`ployzd::mutation::MutationGate::try_installation`).
     ClearsStale,
     /// The fix: `recover` found an intent whose disk is present with no label, for List or
@@ -365,7 +366,7 @@ struct State {
 struct Broken {
     /// The installation gate admits a Volume create while `install_at` runs, and lets
     /// `install_at` start while a Volume create holds the shared guard (`install_at` in installer/mod.rs,
-    /// `ployzd::volume_plugin::storage::VolumeStorage::admit_mutation`).
+    /// `ployzd::volume_plugin::storage::VolumeStorage::creation_gate`).
     gate_admits_during_install: bool,
     /// `ployzd::volume_plugin::pool::PoolStorage::recover` ignores the marker.
     recover_ignores_marker: bool,

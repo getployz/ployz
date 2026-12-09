@@ -203,7 +203,7 @@ impl VolumeStorage {
             FirstPool::Exists(pool) => return Ok(pool),
             FirstPool::Absent(gate) => gate,
         };
-        match self.pool.create(&gate, bound).await {
+        match self.pool.create(gate, bound).await {
             Ok(created) => {
                 self.trash_new_pool(created.machine_pool()).await;
                 self.one_pool().await.map_err(RpcError::from)

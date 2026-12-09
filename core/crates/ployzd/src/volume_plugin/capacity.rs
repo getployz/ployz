@@ -238,7 +238,7 @@ impl VolumeStorage {
                 }
                 let created = self
                     .pool
-                    .create(&gate, commitment)
+                    .create(gate, commitment)
                     .await
                     .map_err(storage_error)?;
                 self.trash_new_pool(created.machine_pool()).await;

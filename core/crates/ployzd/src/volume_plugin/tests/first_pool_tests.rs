@@ -619,6 +619,7 @@ async fn a_second_process_cannot_use_a_pool_before_its_owner_finishes() {
         copies: first.copies.clone(),
         now: first.now.clone(),
     };
+    let installation = first.installation.clone();
     let first_socket = test.0.join("first-plugin.sock");
     let second_socket = test.0.join("second-plugin.sock");
     let first_server = tokio::spawn(serve(UnixListener::bind(&first_socket).unwrap(), first));
@@ -639,6 +640,11 @@ async fn a_second_process_cannot_use_a_pool_before_its_owner_finishes() {
         test.0.join("pool-visible").exists()
     })
     .await;
+    drop(
+        installation
+            .try_installation()
+            .expect("an installation waited on the first Volume after its Pool existed"),
+    );
     let succeeds = tokio::spawn({
         let socket = second_socket.clone();
         async move {
