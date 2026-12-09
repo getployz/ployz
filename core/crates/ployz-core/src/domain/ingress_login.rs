@@ -1,6 +1,3 @@
-//! A Ployz login in front of an Ingress Hostname: which paths it gates, and the header
-//! that names who signed in.
-
 use std::{fmt, str::FromStr};
 
 use serde::{Deserialize, Serialize};
@@ -11,7 +8,6 @@ use crate::{ValueError, value::validated_string_newtype};
 const MAX_PATHS: usize = 32;
 
 validated_string_newtype!(
-    /// An exact path such as `/api/send`, or every path under a prefix such as `/webhook/*`.
     LoginPath,
     "login path",
     "a path such as /api/send, or a prefix such as /webhook/*",
@@ -19,14 +15,12 @@ validated_string_newtype!(
 );
 
 validated_string_newtype!(
-    /// The request header an app reads the signed-in person's email from.
     UserHeader,
     "user header",
     "an HTTP header name such as X-WEBAUTH-USER",
     |value| is_user_header(value)
 );
 
-/// The login a domain asks for.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(try_from = "IngressLoginWire", into = "IngressLoginWire")]
 #[ts(as = "IngressLoginWire")]
@@ -35,13 +29,10 @@ pub struct IngressLogin {
     pub user_header: Option<UserHeader>,
 }
 
-/// Which paths need the login.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LoginPaths {
     All,
-    /// Every path but these.
     Open(Vec<LoginPath>),
-    /// Only these.
     Only(Vec<LoginPath>),
 }
 
@@ -98,18 +89,20 @@ impl IngressLogin {
     /// doubled slash or a dot segment.
     pub fn gates(&self, raw_path: &str) -> Result<bool, AmbiguousPath> {
         let path = plain_path(raw_path)?;
+        if !matches!(self.paths, LoginPaths::All) && path.contains(';') {
+            return Err(AmbiguousPath);
+        }
         Ok(match &self.paths {
             LoginPaths::All => true,
             LoginPaths::Open(open) => !open.iter().any(|pattern| pattern.covers(&path)),
             LoginPaths::Only(only) => {
                 let lower = path.to_ascii_lowercase();
-                only.iter().any(|pattern| pattern.covers_loosely(&lower))
+                only.iter()
+                    .any(|pattern| pattern.covers_any_case_or_bare_directory(&lower))
             }
         })
     }
 
-    /// What a person reads for this login after a domain's name, such as `requires Ployz
-    /// login, except /webhook/*`.
     #[must_use]
     pub fn shown(&self) -> String {
         let list = |paths: &[LoginPath]| {
@@ -176,7 +169,6 @@ impl LoginPath {
         self.0.strip_suffix('*')
     }
 
-    /// An open path: the exact path, or a path under the prefix, by case.
     fn covers(&self, path: &str) -> bool {
         match self.prefix() {
             Some(prefix) => path.starts_with(prefix),
@@ -184,8 +176,7 @@ impl LoginPath {
         }
     }
 
-    /// A gated path, whatever its case, and a prefix's own directory without its slash.
-    fn covers_loosely(&self, lower_path: &str) -> bool {
+    fn covers_any_case_or_bare_directory(&self, lower_path: &str) -> bool {
         let pattern = self.0.to_ascii_lowercase();
         match pattern.strip_suffix('*') {
             Some(prefix) => {
@@ -194,12 +185,18 @@ impl LoginPath {
                         .strip_suffix('/')
                         .is_some_and(|directory| lower_path == directory)
             }
-            None => lower_path == pattern,
+            None => without_trailing_slash(lower_path) == without_trailing_slash(&pattern),
         }
     }
 }
 
-/// A request path the proxy refuses rather than guess how the app reads it.
+fn without_trailing_slash(path: &str) -> &str {
+    match path.strip_suffix('/') {
+        Some(trimmed) if !trimmed.is_empty() => trimmed,
+        _ => path,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("this path can be read more than one way")]
 pub struct AmbiguousPath;
@@ -248,8 +245,10 @@ fn is_login_path(value: &str) -> bool {
         && plain_path(body).is_ok()
 }
 
+const MAX_USER_HEADER_HYPHENS: usize = 4;
+
 fn is_user_header(value: &str) -> bool {
-    const RESERVED: [&str; 12] = [
+    const RESERVED: [&str; 13] = [
         "host",
         "cookie",
         "authorization",
@@ -261,6 +260,7 @@ fn is_user_header(value: &str) -> bool {
         "upgrade",
         "proxy-authorization",
         "forwarded",
+        "x-real-ip",
         "ployz-user",
     ];
     let lower = value.to_ascii_lowercase();
@@ -268,6 +268,7 @@ fn is_user_header(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        && value.bytes().filter(|byte| *byte == b'-').count() <= MAX_USER_HEADER_HYPHENS
         && !RESERVED.contains(&lower.as_str())
         && !lower.starts_with("x-forwarded-")
         && !lower.starts_with("ployz-")
@@ -314,6 +315,24 @@ mod tests {
         ] {
             assert_eq!(login.gates(path), Ok(gated), "{path}");
         }
+        let exact = IngressLogin::new(vec![], paths(&["/admin"]), None).unwrap();
+        for (path, gated) in [
+            ("/admin", Ok(true)),
+            ("/Admin/", Ok(true)),
+            ("/admin/x", Ok(false)),
+        ] {
+            assert_eq!(exact.gates(path), gated, "{path}");
+        }
+        let exact_directory = IngressLogin::new(vec![], paths(&["/admin/"]), None).unwrap();
+        for path in ["/admin", "/admin/", "/ADMIN"] {
+            assert_eq!(exact_directory.gates(path), Ok(true), "{path}");
+        }
+        let open = IngressLogin::new(paths(&["/public/*"]), vec![], None).unwrap();
+        for path in ["/admin;jsessionid=1", "/ghost;x/api", "/public/..;/admin"] {
+            assert_eq!(exact.gates(path), Err(AmbiguousPath), "{path}");
+            assert_eq!(login.gates(path), Err(AmbiguousPath), "{path}");
+            assert_eq!(open.gates(path), Err(AmbiguousPath), "{path}");
+        }
     }
 
     #[test]
@@ -355,10 +374,12 @@ mod tests {
             "cookie",
             "Authorization",
             "X-Forwarded-User",
+            "X-Real-IP",
             "Ployz-User",
             "Ployz-Anything",
             "X_User",
             "X User",
+            "A-B-C-D-E-F",
         ] {
             assert!(UserHeader::parse(bad).is_err(), "{bad}");
         }

@@ -19,7 +19,6 @@ use super::{
     TUNNEL_NETWORK_NAME, UNREGISTRY_PORT, WIREGUARD_INTERFACE_NAME, WIREGUARD_PORT,
     bridge::retired::{Fenced, Retired},
     docker_firewall::Ipv6Off,
-    login_fence::LoginFence,
 };
 
 const INPUT_CHAIN: &str = "PLOYZ-INPUT";
@@ -31,7 +30,6 @@ const BUILD_FORWARD_CHAIN: &str = "PLOYZ-BUILD-FORWARD";
 /// Hooked first in mangle FORWARD for traffic off the Tunnel Door's bridge.
 const TUNNEL_FORWARD_CHAIN: &str = "PLOYZ-TUNNEL-FORWARD";
 const RETIRED_CHAIN: &str = "PLOYZ-RETIRED";
-const LOGIN_CHAIN: &str = "PLOYZ-LOGIN";
 
 /// Each writer here moves hooks from a listing it read first, and a Build's
 /// fence runs beside the network's periodic re-apply. One writer at a time
@@ -41,14 +39,6 @@ static WRITER: Mutex<u64> = Mutex::new(0);
 
 pub(super) fn writer() -> MutexGuard<'static, u64> {
     WRITER.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// The login fence in the kernel, locked only under [`writer`]. `None` until this process
-/// derives one, so an install keeps the chain an earlier process left.
-static LOGIN: Mutex<Option<LoginFence>> = Mutex::new(None);
-
-fn login() -> MutexGuard<'static, Option<LoginFence>> {
-    LOGIN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Whether the Docker bridge was fenced from the mesh before the firewall is
@@ -100,33 +90,6 @@ impl Installed {
             return Ok(None);
         }
         install(self.subnet, self.management_address, self.fence, &fenced).map(Some)
-    }
-
-    /// Put `next` in the login chains. False when this firewall was removed or replaced
-    /// since, and nothing was written.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when iptables or ip6tables refuses the chain.
-    pub fn write_login(&self, next: LoginFence) -> Result<bool, NetworkError> {
-        let generation = writer();
-        if *generation != self.generation {
-            return Ok(false);
-        }
-        let mut login = login();
-        if login.as_ref() == Some(&next) {
-            return Ok(true);
-        }
-        restore(
-            "iptables",
-            &format!("*filter\n{}COMMIT\n", login_chain_ipv4(&next)),
-        )?;
-        restore(
-            "ip6tables",
-            &format!("*filter\n{}COMMIT\n", login_chain_ipv6(&next)),
-        )?;
-        *login = Some(next);
-        Ok(true)
     }
 }
 
@@ -182,16 +145,9 @@ fn install(
             "-i {DOCKER_NETWORK_NAME} -d {gateway} -p {protocol} --dport {dns_port} -j ACCEPT"
         ));
     }
-    let login = login();
     let mut ipv4_document =
         Chain::input().document("iptables", &ipv4, &[], &mut restored.displaced)?;
     ipv4_document.push_str(&format!("*filter\n{}COMMIT\n", retired_chain(fenced)));
-    match login.as_ref() {
-        Some(login) => {
-            ipv4_document.push_str(&format!("*filter\n{}COMMIT\n", login_chain_ipv4(login)));
-        }
-        None => keep_chain("iptables", LOGIN_CHAIN)?,
-    }
     for hook in placed(Place::BehindDockerNat) {
         ipv4_document.push_str(&hook.document(&mut restored.behind_docker_nat)?);
     }
@@ -221,21 +177,10 @@ fn install(
         &[],
         moved,
     )?;
-    match login.as_ref() {
-        Some(login) => {
-            ipv6_document.push_str(&format!("*filter\n{}COMMIT\n", login_chain_ipv6(login)));
-        }
-        None => keep_chain("ip6tables", LOGIN_CHAIN)?,
-    }
     if keeps_fence(fence, docker_ipv6_firewall())? {
-        let fences: Vec<&Hook> = placed(Place::Fence).collect();
-        let listing = xtables("ip6tables", &["-t", "filter", "-S"])?;
-        ipv6_document.push_str(&table_section(
-            "filter",
-            &String::from_utf8_lossy(&listing.stdout),
-            &fences,
-            moved,
-        ));
+        for hook in placed(Place::Fence) {
+            ipv6_document.push_str(&hook.document(moved)?);
+        }
     }
     ipv6_document.push_str(&sections("ip6tables", &hooks, moved)?);
     // The tunnel's hook first, so the build hook's insert lands above it.
@@ -273,7 +218,7 @@ enum Place {
     BehindDockerNat,
     First,
     /// First in its chain, in its family's restore, while the install keeps the fence
-    /// (see [`keeps_fence`]), in order. Removed while its chain exists.
+    /// (see [`keeps_fence`]). Removed while its chain exists.
     Fence,
     /// Appended outside the restore (see [`Hook::append`]).
     Appended,
@@ -285,7 +230,6 @@ enum Place {
 fn hooks(subnet: MachineSubnet) -> Vec<Hook> {
     let mut hooks = vec![
         retired_hook(),
-        login_hook("iptables", Place::First),
         mesh_into_bridge(),
         Hook {
             program: "ip6tables",
@@ -311,62 +255,7 @@ fn hooks(subnet: MachineSubnet) -> Vec<Hook> {
     }));
     hooks.push(mss_clamp());
     hooks.push(container_mesh_fence());
-    hooks.push(login_hook("ip6tables", Place::Fence));
     hooks
-}
-
-fn login_hook(program: &'static str, place: Place) -> Hook {
-    Hook {
-        program,
-        table: "filter",
-        chain: "DOCKER-USER",
-        rule: format!("-o {DOCKER_NETWORK_NAME} -j {LOGIN_CHAIN}"),
-        place,
-    }
-}
-
-/// Only the proxies reach a fenced port over IPv4. They never dial a Container over IPv6,
-/// and only the address Docker gave it there would tell the fenced Container apart, so over
-/// IPv6 the port drops for every Container on the bridge but where Docker DNATs a visitor in.
-/// Only traffic towards the port matches, so a Container's own connection from that port
-/// still gets its replies.
-fn login_chain_ipv4(fence: &LoginFence) -> String {
-    let mut chain = format!(":{LOGIN_CHAIN} - [0:0]\n");
-    if fence.fenced.is_empty() {
-        return chain;
-    }
-    for proxy in &fence.proxies {
-        chain.push_str(&format!("-A {LOGIN_CHAIN} -s {proxy}/32 -j RETURN\n"));
-    }
-    for (address, port) in &fence.fenced {
-        for protocol in ["tcp", "udp"] {
-            chain.push_str(&format!(
-                "-A {LOGIN_CHAIN} -d {address}/32 -p {protocol} -m {protocol} --dport {port} -m conntrack --ctdir ORIGINAL -j DROP\n"
-            ));
-        }
-    }
-    chain
-}
-
-fn login_chain_ipv6(fence: &LoginFence) -> String {
-    let mut chain = format!(":{LOGIN_CHAIN} - [0:0]\n");
-    let ports: BTreeSet<_> = fence.fenced.iter().map(|(_, port)| port).collect();
-    for port in ports {
-        for protocol in ["tcp", "udp"] {
-            chain.push_str(&format!(
-                "-A {LOGIN_CHAIN} -p {protocol} -m {protocol} --dport {port} -m conntrack ! --ctstate DNAT --ctdir ORIGINAL -j DROP\n"
-            ));
-        }
-    }
-    chain
-}
-
-/// Create `chain` empty when it is missing, and leave the rules it has.
-fn keep_chain(program: &str, chain: &str) -> Result<(), NetworkError> {
-    if !command_succeeds(program, &["-t", "filter", "-n", "-L", chain]) {
-        xtables(program, &["-t", "filter", "-N", chain])?;
-    }
-    Ok(())
 }
 
 fn retired_hook() -> Hook {
@@ -1209,10 +1098,6 @@ pub(super) fn remove_firewall_rules(subnet: MachineSubnet) -> Result<(), Network
         attempt(remove_build_fences(program));
     }
     attempt(remove_retired_chain());
-    for program in ["iptables", "ip6tables"] {
-        attempt(remove_chain(program, LOGIN_CHAIN));
-    }
-    *login() = None;
     if failures.is_empty() {
         Ok(())
     } else {
@@ -1230,13 +1115,9 @@ pub fn remove_unknown_retired(running: &ContractDescription) -> Result<(), Netwo
 }
 
 fn remove_retired_chain() -> Result<(), NetworkError> {
-    remove_chain("iptables", RETIRED_CHAIN)
-}
-
-fn remove_chain(program: &str, chain: &str) -> Result<(), NetworkError> {
-    if command_succeeds(program, &["-t", "filter", "-n", "-L", chain]) {
-        xtables(program, &["-t", "filter", "-F", chain])?;
-        xtables(program, &["-t", "filter", "-X", chain])?;
+    if command_succeeds("iptables", &["-t", "filter", "-n", "-L", RETIRED_CHAIN]) {
+        xtables("iptables", &["-t", "filter", "-F", RETIRED_CHAIN])?;
+        xtables("iptables", &["-t", "filter", "-X", RETIRED_CHAIN])?;
     }
     Ok(())
 }

@@ -8,9 +8,7 @@ use defguard_wireguard_rs::{
     Kernel, WGApi, WireguardInterfaceApi, host::Peer, key::Key, net::IpAddrMask,
 };
 use ployz_core::{CORROSION_GOSSIP_PORT, MACHINE_API_PORT, ManagementAddress, UNREGISTRY_PORT};
-use ployzd::network::{
-    BridgeFence, LoginFence, NetworkError, Retired, apply_firewall_rules, fence_builder,
-};
+use ployzd::network::{BridgeFence, NetworkError, Retired, apply_firewall_rules, fence_builder};
 
 const TEST_NAME: &str = "mesh_firewall_policy";
 const ERROR_TEST_NAME: &str = "firewall_surfaces_command_start_errors";
@@ -775,112 +773,6 @@ fn the_tunnel_connector_reaches_dns_and_the_cloudflare_edge_but_no_origin_a_rout
     }
 }
 
-const LOGIN_TEST_NAME: &str = "only_the_ingress_proxies_reach_a_port_that_receives_who_signed_in";
-const LOGIN_TEST_CHILD: &str = "PLOYZ_LOGIN_FENCE_CHILD";
-
-/// A proxy on another Server reaches a login port across the mesh; another Server's
-/// Container doesn't, though it still reaches the Container's other ports. The fence
-/// outlives a daemon restart and lifts when the setting goes away.
-#[test]
-#[ignore = "requires passwordless sudo and Linux network namespaces"]
-fn only_the_ingress_proxies_reach_a_port_that_receives_who_signed_in() {
-    if let Ok(step) = env::var(LOGIN_TEST_CHILD) {
-        let installed = apply_firewall_rules(
-            "10.210.1.0/24".parse().unwrap(),
-            ManagementAddress("fdcc::1".parse().unwrap()),
-            BridgeFence::IfAvailable,
-            &Retired::off(),
-        )
-        .unwrap();
-        let fenced = match step.as_str() {
-            "on" => [("10.210.1.2".parse().unwrap(), 51510.try_into().unwrap())].into(),
-            "off" => Default::default(),
-            _ => return,
-        };
-        let fence = LoginFence {
-            proxies: ["10.210.2.2".parse().unwrap()].into(),
-            fenced,
-        };
-        assert!(installed.write_login(fence).unwrap());
-        return;
-    }
-
-    sudo(&["-n", "true"]);
-    let suffix = std::process::id();
-    let host = format!("p35-lh-{suffix}");
-    let service = format!("p35-ls-{suffix}");
-    let mesh = format!("p35-lm-{suffix}");
-    let _namespaces = Namespaces::new([&host, &service, &mesh]);
-    for (outside, inside, namespace, name) in [
-        ("lh-svc", "ls-if", &service, "ployz"),
-        ("lh-wg", "lm-if", &mesh, "ployz-wg"),
-    ] {
-        sudo(&[
-            "ip", "link", "add", outside, "type", "veth", "peer", "name", inside,
-        ]);
-        sudo(&["ip", "link", "set", outside, "netns", &host]);
-        sudo(&["ip", "link", "set", inside, "netns", namespace]);
-        ns(&host, "ip", &["link", "set", outside, "name", name]);
-    }
-    for namespace in [&host, &service, &mesh] {
-        ns(namespace, "ip", &["link", "set", "lo", "up"]);
-    }
-    configure_link(&service, "ls-if", "10.210.1.2/24");
-    configure_link(&mesh, "lm-if", "10.210.2.2/24");
-    ns(
-        &mesh,
-        "ip",
-        &["address", "add", "10.210.2.3/24", "dev", "lm-if"],
-    );
-    for (namespace, gateway) in [(&service, "10.210.1.1"), (&mesh, "10.210.2.1")] {
-        ns(
-            namespace,
-            "ip",
-            &["route", "add", "default", "via", gateway],
-        );
-    }
-    configure_link(&host, "ployz", "10.210.1.1/24");
-    configure_link(&host, "ployz-wg", "10.210.2.1/24");
-    ns(&host, "sysctl", &["-q", "-w", "net.ipv4.ip_forward=1"]);
-    ns(&host, "iptables", &["-N", "DOCKER-USER"]);
-    ns(
-        &host,
-        "iptables",
-        &["-I", "FORWARD", "1", "-j", "DOCKER-USER"],
-    );
-    let step = |step: &str| {
-        let status = Command::new("sudo")
-            .args(["-n", "ip", "netns", "exec", &host, "env"])
-            .arg(format!("{LOGIN_TEST_CHILD}={step}"))
-            .arg(env::current_exe().unwrap())
-            .args(["--ignored", "--exact", LOGIN_TEST_NAME])
-            .status()
-            .unwrap();
-        assert!(status.success(), "login fence child failed at {step}");
-    };
-    let reaches = |source: &str, port: u16| {
-        let mut server = stream_server(&service, "10.210.1.2", port);
-        connect(&mesh, source, "10.210.1.2", port);
-        assert_eq!(server.peer(), source);
-    };
-    let denied = |source: &str, port: u16| {
-        let _server = stream_server(&service, "10.210.1.2", port);
-        assert_connection_denied(&mesh, source, "10.210.1.2", port);
-    };
-
-    step("on");
-    reaches("10.210.2.2", 51510);
-    denied("10.210.2.3", 51510);
-    reaches("10.210.2.3", 51511);
-
-    step("restart");
-    reaches("10.210.2.2", 51510);
-    denied("10.210.2.3", 51510);
-
-    step("off");
-    reaches("10.210.2.3", 51510);
-}
-
 #[test]
 #[ignore = "requires passwordless sudo, cgroup v2 and Linux network namespaces"]
 fn the_build_worker_reaches_the_image_servers_and_dns_but_not_the_host_the_mesh_or_a_private_network()
@@ -1264,7 +1156,6 @@ time.sleep(.3); done.set(); t.join(); print(f'{{len(set(range(sent))-got)}} of {
         rules(&namespace, "filter", "DOCKER-USER"),
         [
             "-A DOCKER-USER -o ployz -j PLOYZ-RETIRED",
-            "-A DOCKER-USER -o ployz -j PLOYZ-LOGIN",
             "-A DOCKER-USER -i ployz-wg -o ployz -j ACCEPT",
             "-A DOCKER-USER -p tcp -m conntrack --ctstate NEW --ctorigdstport 80 -j RETURN"
         ]

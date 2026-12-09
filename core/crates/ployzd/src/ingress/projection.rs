@@ -2,12 +2,16 @@
 
 use ployz_core::{
     CertificateHost, ContainerAddress, ContainerId, HttpProtocol, IngressHost, IngressLogin,
-    Machine, MachineId, PortPublication, ProxyRoutes, QualifiedService, ServiceContainer,
-    hostname_owners, published_hostnames,
+    LoginPaths, Machine, MachineId, PortPublication, ProxyRoutes, QualifiedService,
+    ServiceContainer, UserHeader, hostname_owners, published_hostnames,
 };
 use serde::Serialize;
 use std::{
-    collections::BTreeMap, fs, io, num::NonZeroU16, os::unix::fs::PermissionsExt, path::Path,
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    num::NonZeroU16,
+    os::unix::fs::PermissionsExt,
+    path::Path,
 };
 
 use super::publication_trace::{NO_TRACE, PublicationTrace};
@@ -47,9 +51,8 @@ pub(crate) struct IngressPublication {
     pub(super) http: Option<Vec<IngressEndpoint>>,
     /// Ordered Serving Container endpoints published over HTTPS.
     pub(super) https: Option<Vec<IngressEndpoint>>,
-    /// The login of the first Serving Container that asks for one, so a rollout that adds
-    /// or removes it keeps the hostname behind it until no copy asks.
     pub(super) login: Option<IngressLogin>,
+    pub(super) user_headers: BTreeSet<UserHeader>,
 }
 
 /// One Serving Container address and container port.
@@ -198,6 +201,7 @@ impl IngressProjection {
             sites.entry(hostname).or_default().publish(owner, protocol);
         }
 
+        let mut user_headers = BTreeMap::<QualifiedService, BTreeSet<UserHeader>>::new();
         let mut serving: Vec<_> = routes.values().flatten().collect();
         serving.sort_by_key(|serving| container_order(&machine.id, serving.as_container()));
         for serving in serving {
@@ -215,13 +219,17 @@ impl IngressProjection {
                 else {
                     continue;
                 };
+                if let Some(header) = login.as_ref().and_then(|login| login.user_header.clone()) {
+                    user_headers
+                        .entry(owner.clone())
+                        .or_default()
+                        .insert(header);
+                }
                 if owners.get(hostname) == Some(&owner) {
                     let site = sites
                         .get_mut(hostname)
                         .expect("published hostname was collected above");
-                    if site.login.is_none() {
-                        site.login.clone_from(login);
-                    }
+                    site.logins.push(login.clone());
                     site.publish(owner.clone(), *http_protocol)
                         .push(IngressEndpoint {
                             address,
@@ -266,7 +274,7 @@ impl IngressProjection {
         });
         let sites = sites
             .into_iter()
-            .map(|(hostname, site)| site.into_site(hostname))
+            .map(|(hostname, site)| site.into_site(hostname, &user_headers))
             .collect();
         Self {
             machine: machine.clone(),
@@ -281,7 +289,7 @@ struct SiteBuilder {
     owner: Option<QualifiedService>,
     http: Option<Vec<IngressEndpoint>>,
     https: Option<Vec<IngressEndpoint>>,
-    login: Option<IngressLogin>,
+    logins: Vec<Option<IngressLogin>>,
     certificate: Option<ProjectedCertificate>,
 }
 
@@ -299,12 +307,38 @@ impl SiteBuilder {
         }
     }
 
-    fn into_site(self, hostname: IngressHost) -> IngressSite {
+    fn strictest_login(&self) -> Option<IngressLogin> {
+        let first = self.logins.first()?;
+        if self.logins.iter().all(|login| login == first) {
+            return first.clone();
+        }
+        let asked = self.logins.iter().flatten().collect::<Vec<_>>();
+        let user_header = asked
+            .first()
+            .and_then(|login| login.user_header.clone())
+            .filter(|header| {
+                asked
+                    .iter()
+                    .all(|login| login.user_header.as_ref() == Some(header))
+            });
+        Some(IngressLogin {
+            paths: LoginPaths::All,
+            user_header,
+        })
+    }
+
+    fn into_site(
+        self,
+        hostname: IngressHost,
+        user_headers: &BTreeMap<QualifiedService, BTreeSet<UserHeader>>,
+    ) -> IngressSite {
+        let login = self.strictest_login();
         let publication = self.owner.map(|owner| IngressPublication {
+            user_headers: user_headers.get(&owner).cloned().unwrap_or_default(),
             owner,
             http: self.http,
             https: self.https,
-            login: self.login,
+            login,
         });
         IngressSite {
             hostname,
@@ -334,12 +368,15 @@ pub(super) fn prepare_directory(path: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroU16;
+    use std::{collections::BTreeSet, num::NonZeroU16};
 
-    use ployz_core::{ContainerAddress, IngressHost, QualifiedService};
+    use ployz_core::{
+        ContainerAddress, IngressHost, IngressLogin, LoginPath, QualifiedService, UserHeader,
+    };
 
     use super::{
-        IngressEndpoint, IngressPublication, IngressSite, ProjectedCertificate, Serve, Unrouted,
+        IngressEndpoint, IngressPublication, IngressSite, ProjectedCertificate, Serve, SiteBuilder,
+        Unrouted,
     };
     use crate::{
         corrosion::CertificateChallenge, ingress::projection::HttpProtocol,
@@ -383,6 +420,7 @@ mod tests {
                 http,
                 https,
                 login: None,
+                user_headers: BTreeSet::new(),
             }),
             certificate: (material || challenge).then(|| ProjectedCertificate {
                 challenge: challenge.then(|| {
@@ -497,6 +535,61 @@ mod tests {
                 proxied(https),
                 "{name}: proxied https"
             );
+        }
+    }
+
+    #[test]
+    fn copies_that_disagree_on_the_login_gate_every_path_in_any_order() {
+        let login = |open: &[&str], header: Option<&str>| {
+            Some(
+                IngressLogin::new(
+                    open.iter()
+                        .map(|path| LoginPath::parse(*path).unwrap())
+                        .collect(),
+                    vec![],
+                    header.map(|header| UserHeader::parse(header).unwrap()),
+                )
+                .unwrap(),
+            )
+        };
+        let all = |header: Option<&str>| login(&[], header);
+        let cases = [
+            (vec![None, None], None),
+            (
+                vec![login(&["/hook/*"], Some("X-User")); 2],
+                login(&["/hook/*"], Some("X-User")),
+            ),
+            (
+                vec![None, login(&["/hook/*"], Some("X-User"))],
+                all(Some("X-User")),
+            ),
+            (
+                vec![
+                    login(&["/hook/*"], Some("X-User")),
+                    login(&[], Some("X-User")),
+                ],
+                all(Some("X-User")),
+            ),
+            (
+                vec![
+                    login(&["/hook/*"], Some("X-User")),
+                    login(&["/hook/*"], Some("X-Email")),
+                ],
+                all(None),
+            ),
+            (
+                vec![login(&[], Some("X-User")), login(&[], None)],
+                all(None),
+            ),
+        ];
+        for (logins, strictest) in cases {
+            for order in [logins.clone(), logins.iter().rev().cloned().collect()] {
+                let site = SiteBuilder {
+                    logins: order.clone(),
+                    ..SiteBuilder::default()
+                };
+                assert_eq!(site.strictest_login(), strictest, "{order:?}");
+            }
         }
     }
 }

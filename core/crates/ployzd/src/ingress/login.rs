@@ -1,6 +1,3 @@
-//! The login gate: ployzd's answer, on a socket only the Ingress Proxy reaches, to whether
-//! a request to a login domain may reach the app, and the sign-in paths under `/.ployz/`.
-
 use std::{
     collections::HashMap,
     future::Future,
@@ -22,7 +19,7 @@ use ployz_core::{
     IngressHost, IngressLogin,
     authority::{
         Approver, AuthorityRefusal, LoginAccepted, LoginApproval, LoginNonce, PasskeyAccount,
-        Signed, Timestamp, TrustedKeys,
+        Signed, Timestamp, TrustedKeys, validity::CLOCK_SKEW_MILLIS,
     },
 };
 use tokio_util::sync::CancellationToken;
@@ -34,26 +31,17 @@ pub(crate) use cookie::CookieMac;
 use cookie::{Pass, SignedIn};
 use page::Page;
 
-/// The gate's socket under the Ingress Proxy's runtime directory.
 pub(crate) const SOCKET: &str = "login/gate.sock";
-/// Where Caddy asks about a request before it proxies it.
 pub(crate) const CHECK_PATH: &str = "/check";
 pub(crate) const HOST_HEADER: &str = "Ployz-Login-Host";
-/// The site's [`IngressLogin`] as base64url JSON.
 pub(crate) const LOGIN_HEADER: &str = "Ployz-Login";
-/// The request's target as the visitor sent it.
 pub(crate) const URI_HEADER: &str = "Ployz-Login-Uri";
 pub(crate) const REQUEST_HEADER: &str = "Ployz-Request-Id";
-/// Who signed in, as the app gets it.
 pub(crate) const USER_HEADER: &str = "Ployz-User";
-/// The visitor's cookies without the login cookie, which the app gets instead.
-pub(crate) const COOKIE_ANSWER: &str = "Ployz-Cookie";
+pub(crate) const APP_COOKIES_WITHOUT_LOGIN_HEADER: &str = "Ployz-Cookie";
 
-/// What the gate asks of this Server: the keys it trusts, the cookie key every Server
-/// shares, and its verdict on a sign-in.
 pub(crate) trait Authority: Send + Sync + 'static {
     fn trusted(&self) -> TrustedKeys;
-    /// `None` while this Server holds no Sealing Key, which signs no one in.
     fn cookie_mac(&self) -> Option<CookieMac>;
     fn now(&self) -> Timestamp;
     fn admit(
@@ -85,14 +73,9 @@ enum SignInRefused {
 
 struct Gate<A> {
     authority: A,
-    /// Nonces taken, until the sign-in that carried each expires.
     taken: Mutex<HashMap<LoginNonce, Timestamp>>,
 }
 
-/// Serve the gate on `socket` until `shutdown`.
-///
-/// # Errors
-/// Returns when the socket can't be bound or serving fails.
 pub(crate) async fn run<A: Authority>(
     socket: PathBuf,
     authority: A,
@@ -134,7 +117,6 @@ async fn no_store(mut response: Response) -> Response {
     response
 }
 
-/// A login site's request, as Caddy describes it.
 struct Site {
     host: IngressHost,
     login: IngressLogin,
@@ -186,7 +168,7 @@ async fn check<A: Authority>(State(gate): State<Arc<Gate<A>>>, headers: HeaderMa
     if !gated {
         return passed(None, &cookies.rest);
     }
-    let to = target(uri).unwrap_or("/");
+    let to = same_site_path(uri).unwrap_or("/");
     match gate.visitor(&site, &cookies.passes) {
         Visitor::Member(user) => passed(user.as_ref(), &cookies.rest),
         Visitor::Anonymous => site.show(gate.sign_in_page(&site, to, false)),
@@ -225,7 +207,6 @@ fn passed(user: Option<&PasskeyAccount>, cookies: &str) -> Response {
 
 struct Cookies<'a> {
     passes: Vec<&'a str>,
-    /// Every other cookie, as the visitor sent it.
     rest: String,
 }
 
@@ -254,11 +235,8 @@ impl<'a> Cookies<'a> {
 }
 
 enum Visitor {
-    /// Signed in with a key this Server still trusts: a passkey with its account, or a
-    /// Device, which has none.
     Member(Option<PasskeyAccount>),
     Anonymous,
-    /// Signed in with a key this Server no longer trusts.
     Removed,
 }
 
@@ -339,15 +317,17 @@ impl<A: Authority> Gate<A> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         taken.retain(|_, expiry| now <= *expiry);
-        if taken.insert(nonce, expires_at).is_some() {
+        if taken
+            .insert(nonce, expires_at.plus(CLOCK_SKEW_MILLIS))
+            .is_some()
+        {
             return Err(SignInRefused::Replayed);
         }
         Ok(())
     }
 }
 
-/// Where a sign-in may send the visitor: a path on this site, never another site's.
-fn target(to: &str) -> Option<&str> {
+fn same_site_path(to: &str) -> Option<&str> {
     let mut bytes = to.bytes();
     (to.len() <= 4096
         && bytes.next() == Some(b'/')
@@ -373,7 +353,7 @@ async fn login<A: Authority>(
         return unwired();
     };
     let to = query(&uri, "to");
-    let to = to.as_deref().and_then(target).unwrap_or("/");
+    let to = to.as_deref().and_then(same_site_path).unwrap_or("/");
     site.show(gate.sign_in_page(&site, to, false))
 }
 
@@ -391,7 +371,7 @@ async fn callback<A: Authority>(
             .map(|(_, value)| value.into_owned())
     };
     let to = field("to");
-    let Some(to) = to.as_deref().and_then(target) else {
+    let Some(to) = to.as_deref().and_then(same_site_path) else {
         return site.show(Page::BadRequest);
     };
     let Some(approval) = field("approval")

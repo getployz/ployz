@@ -1,5 +1,3 @@
-//! A person's or Device's sign-in to one domain behind a Ployz login.
-
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -14,13 +12,9 @@ use super::{
 };
 use crate::{IngressHost, SealingPublicKey, value::hex_newtype};
 
-/// How long a sign-in stays usable after it is signed. It only has to reach the domain.
 pub const LOGIN_LIFETIME_MILLIS: u64 = 2 * 60 * 1000;
 
-hex_newtype!(
-    /// The signer's random 16 bytes, which a Machine takes once.
-    LoginNonce, "login nonce", 16, ""
-);
+hex_newtype!(LoginNonce, "login nonce", 16, "");
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -73,8 +67,6 @@ pub struct LoginFacts<'a> {
     pub now: Timestamp,
 }
 
-/// A sign-in this Machine took: who signed it, and the nonce it must not take again
-/// before `expires_at`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LoginAccepted {
     pub by: Approver,

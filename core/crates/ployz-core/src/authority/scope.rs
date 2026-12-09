@@ -251,7 +251,6 @@ pub enum Ask<'a> {
     MirrorStop,
     Confirmation,
     Retire,
-    /// Opening a domain behind a Ployz login.
     Login,
 }
 

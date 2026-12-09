@@ -1295,13 +1295,50 @@ fn bind(intent: &DeployIntent, snapshot: &DeploySnapshot) -> Result<BoundIntent,
                 .expect("apply-set names are drawn from the Intent target")
                 .clone()
         })
-        .collect();
+        .collect::<Vec<_>>();
+    refuse_login_on_old_ingress(&requested, snapshot)?;
     Ok(BoundIntent {
         target,
         requested,
         handovers,
         volume_handovers,
         retiring,
+    })
+}
+
+fn refuse_login_on_old_ingress(
+    requested: &[RequestedServiceSpec],
+    snapshot: &DeploySnapshot,
+) -> Result<(), PlanError> {
+    let Some(spec) = requested.iter().find(|spec| {
+        spec.ports.iter().any(|port| {
+            matches!(
+                port,
+                ployz_core::PortPublication::Ingress { login: Some(_), .. }
+            )
+        })
+    }) else {
+        return Ok(());
+    };
+    let names = snapshot
+        .machines
+        .iter()
+        .filter(|machine| {
+            machine.machine.accepts_ingress
+                && machine
+                    .machine
+                    .runtime
+                    .claim(ployz_core::INGRESS_LOGIN_CAPABILITY)
+                    != ployz_core::Claim::Advertises
+        })
+        .map(|machine| machine.machine.name.clone())
+        .collect::<Vec<_>>();
+    if names.is_empty() {
+        return Ok(());
+    }
+    Err(PlanError::IngressLoginUnsupported {
+        service: spec.name.clone(),
+        names,
     })
 }
 

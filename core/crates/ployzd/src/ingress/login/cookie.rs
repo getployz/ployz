@@ -1,6 +1,3 @@
-//! The login cookie: who signed in to which hostname until when, under a MAC every Server
-//! holding the Sealing Key makes alike.
-
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hkdf::hmac::Mac as _;
 use ployz_core::{DeviceCode, DeviceKey, IngressHost, authority::Timestamp};
@@ -20,7 +17,6 @@ pub(super) struct Pass {
     pub(super) expires_at: Timestamp,
 }
 
-/// The key that signed in. A session signs in as the passkey that granted it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum SignedIn {
@@ -38,7 +34,6 @@ impl Pass {
         }
     }
 
-    /// `base64url(payload).base64url(mac)`.
     pub(super) fn seal(&self, mac: &CookieMac) -> String {
         let payload = serde_json::to_vec(self).expect("a pass serializes");
         let mut mac = mac.clone();
@@ -50,8 +45,6 @@ impl Pass {
         )
     }
 
-    /// The pass `value` holds when this Cluster's key made it for `host` and it hasn't
-    /// expired.
     pub(super) fn open(
         mac: &CookieMac,
         value: &str,
