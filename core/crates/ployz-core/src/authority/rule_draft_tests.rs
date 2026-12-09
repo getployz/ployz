@@ -591,6 +591,16 @@ fn every_signed_setting_shows() {
             json!({"TOKEN": "x"}),
             "pre-deploy variables TOKEN=x",
         ),
+        (
+            "/pre_deploy/timeout_millis",
+            json!(1_800_000),
+            "pre-deploy timeout 30 min",
+        ),
+        (
+            "/pre_deploy/timeout_millis",
+            json!(90_500),
+            "pre-deploy timeout 90500 ms",
+        ),
     ] {
         let (parent, field) = path.rsplit_once('/').unwrap();
         let mut spec = spec_json("web", "one");

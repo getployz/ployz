@@ -219,6 +219,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
     deploy: <>
       {field("startCommand")}
       <StoreOptionalField state={state} name="preDeployCommand" addLabel="Pre-deploy command" />
+      {isSet(state, "preDeployCommand") || isSet(state, "preDeployTimeout", "300") ? field("preDeployTimeout") : null}
       <HealthcheckSettings {...healthcheck} />
       {field("restartPolicy")}
       {(restartPolicy?.value ?? restartPolicy?.default) === "on-failure" ? field("maxRetries") : null}
@@ -320,6 +321,7 @@ const HINTS = new Map<ServiceSettingName, string | undefined>([
   ["memLimit", undefined],
   ["startCommand", undefined],
   ["preDeployCommand", undefined],
+  ["preDeployTimeout", undefined],
   ["restartPolicy", undefined],
   ["updateOrder", undefined],
   ["stopGracePeriod", undefined],
@@ -327,12 +329,12 @@ const HINTS = new Map<ServiceSettingName, string | undefined>([
 const hint = (name: ServiceSettingName, setting: SettingSchema) => HINTS.has(name) ? HINTS.get(name) : setting.description;
 /** What an unset limit means, shown in its empty field. */
 const UNSET = new Map<ServiceSettingName, string>([
-  ["cpuLimit", "No limit"], ["memLimit", "No limit"], ["updateOrder", "Automatic"], ["stopSignal", "Auto"], ["stopGracePeriod", "30"],
+  ["cpuLimit", "No limit"], ["memLimit", "No limit"], ["updateOrder", "Automatic"], ["stopSignal", "Auto"], ["stopGracePeriod", "30"], ["preDeployTimeout", "300"],
 ]);
 /** The choice that unsets a Setting whose empty value means something, such as an automatic update order. */
 const UNSET_CHOICE = "unset";
 
-const SUFFIXES = new Map<ServiceSettingName, string>([["memLimit", "GB"], ["cpuLimit", "vCPUs"], ["stopGracePeriod", "s"]]);
+const SUFFIXES = new Map<ServiceSettingName, string>([["memLimit", "GB"], ["cpuLimit", "vCPUs"], ["stopGracePeriod", "s"], ["preDeployTimeout", "s"]]);
 
 /** What the unset choice does, shown under it. */
 const UNSET_HELP = new Map<ServiceSettingName, string>([["updateOrder", "Stop first with a volume, else start first."]]);

@@ -135,6 +135,9 @@ pub struct TemplateService {
     pub pre_deploy_command: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub pre_deploy_timeout: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub healthcheck: Option<TemplateHealthcheck>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -748,6 +751,9 @@ pub(crate) fn plan(
         }
         if let Some(pre_deploy_command) = &service.pre_deploy_command {
             settings.insert("preDeployCommand".to_owned(), json!(pre_deploy_command));
+        }
+        if let Some(pre_deploy_timeout) = service.pre_deploy_timeout {
+            settings.insert("preDeployTimeout".to_owned(), json!(pre_deploy_timeout));
         }
         if let Some(healthcheck) = &service.healthcheck {
             settings.insert(
