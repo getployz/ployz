@@ -63,6 +63,16 @@ export const filedPasskey = (row: { credentialId: string; algorithm: PasskeyKey[
   relying_party: rp,
 });
 
+export const ownPasskeyOfCredential = Effect.fn("Passkeys.ownOfCredential")(function* (userId: string, credentialId: string) {
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.select({
+    code: passkey.code, credentialId: passkey.credentialId, algorithm: passkey.algorithm, publicKey: passkey.publicKey, account: passkey.account,
+  }).from(passkey).where(and(eq(passkey.userId, userId), eq(passkey.credentialId, credentialId))).limit(1);
+  if (row === undefined) return null;
+  const filed = filedPasskey(row, relyingPartyOf((yield* AppConfig).app.url));
+  return { code: row.code, checkCode: passkeyCheckCode(filed.public_key), installLine: installKey(filed) };
+});
+
 /** The passkeys this person filed, newest first, as a browser asks for one and a Server's install line names it. */
 export const ownPasskeys = Effect.fn("Passkeys.own")(function* (userId: string) {
   const { drizzle } = yield* Database;
@@ -345,7 +355,7 @@ const signedInDevices = Effect.fn("Passkeys.signedInDevices")(function* (userId:
   return [...newest.values()];
 });
 
-const approvingDevice = Effect.fn("Passkeys.approvingDevice")(function* (userId: string, trusted: readonly string[]) {
+export const approvingDevice = Effect.fn("Passkeys.approvingDevice")(function* (userId: string, trusted: readonly string[]) {
   if (trusted.length === 0) return null;
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ device: session.deviceCode, lastActiveAt: session.updatedAt }).from(session)

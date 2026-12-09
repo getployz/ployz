@@ -198,7 +198,7 @@ describe("sync-cluster-domain", () => {
     ["the Cluster has no Servers", [], "no_servers"],
     ["no ingress Server has a public IP", [machine("a", null), machine("b", "203.0.113.2", false)], "no_public_ip"],
     ["no Server takes web traffic", [machine("a", "203.0.113.1", false), machine("b", "203.0.113.2", false)], "no_servers"],
-  ] as const)("records why there is no traffic when %s, and still renews the lease", async (_, machines, kind) => {
+  ] as const)("records why there is no traffic when %s, renews the lease, and opens no Inbox notification", async (_, machines, kind) => {
     frame = machines === null ? null : runtimeViewFixture({ machines: [...machines] });
 
     const output = await sync();
@@ -206,6 +206,7 @@ describe("sync-cluster-domain", () => {
     expect(output.result).toMatchObject({ observed: true, recordsPut: false });
     expect(calls()).toEqual(["POST /domains/acme.ployz.test/lease", "POST /domains/acme.ployz.test/certificate"]);
     expect(await row()).toMatchObject({ records_synced_at: null, traffic: { kind }, checked_at: expect.any(Date) });
+    expect((await harness.pool.query(`select title from notification where status = 'active'`)).rows).toEqual([]);
   });
 
   it("leaves a down ingress Server out of the probe and the finding", async () => {

@@ -126,6 +126,13 @@ your passkey and the device it names. A server that's down then doesn't get the 
 `ployz login` again once it's back. While any server still runs a release before 0.4, `login`
 signs you in, approves nothing, and warns with the `ployz server upgrade` command to run first.
 
+If a server doesn't trust the passkey you approved with, `login` names the server and the passkey
+and exits 3. It prints what fixes it: `ployz device approve` with the passkey's code, run from a
+device your servers trust (named when Ployz Cloud knows one), or `sudo ployz key add pk1_…` on each
+server that refused. The page shows the same, with **Ask to be trusted**. That approval is dropped,
+so the next `ployz login` waits for a new one, which you can give with another passkey. With
+`--json`, `device.refusal` holds the servers, the passkey and each fix's command under `next`.
+
 `exec` and `port-forward` use the device only once a server approves it, so a login nobody
 approves leaves them as they were.
 

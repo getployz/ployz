@@ -1,0 +1,124 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "66e1b755-a583-44e7-8cf9-f5939cc7ebcb",
+  "prevIds": [
+    "06de067c-0c53-4752-aa5f-e335af7ac2fa"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "device_request",
+        "requested_by"
+      ],
+      "writes": [
+        "s|col|public.device_request.requested_by",
+        "n|col|public.device_request.requested_by",
+        "e|col|public.device_request.requested_by"
+      ],
+      "reads": [
+        "n|tbl|public.device_request",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "device_request",
+        "refusal"
+      ],
+      "writes": [
+        "s|col|public.device_request.refusal",
+        "n|col|public.device_request.refusal",
+        "e|col|public.device_request.refusal"
+      ],
+      "reads": [
+        "n|tbl|public.device_request",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "device_request"
+      ],
+      "writes": [
+        "s|fk|public.device_request.device_request_requested_by_user_id_fkey",
+        "n|fk|public.device_request.device_request_requested_by_user_id_fkey",
+        "e|fk|public.device_request.device_request_requested_by_user_id_fkey",
+        "n|con|public.device_request.device_request_requested_by_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.device_request",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.device_request.requested_by",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "device_request",
+        "name": "requested_by",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "device_request",
+        "name": "refusal",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "device_request",
+        "name": "device_request_requested_by_user_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "requested_by"
+        ],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    }
+  ]
+}

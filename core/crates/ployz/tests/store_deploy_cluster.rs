@@ -501,7 +501,7 @@ async fn builds_git_services_then_retries() {
                 Ok(ployz::sdk::Sources {
                     checkouts,
                     upload: None,
-                    reader: None,
+                    readers: std::collections::BTreeMap::new(),
                 }),
             )
             .await
@@ -780,7 +780,7 @@ async fn redeploys_sharing_a_dockerfile(reaches_data: bool) {
                 Ok(ployz::sdk::Sources {
                     checkouts,
                     upload: None,
-                    reader: None,
+                    readers: std::collections::BTreeMap::new(),
                 }),
             )
             .await
@@ -1126,7 +1126,7 @@ async fn builds_an_upload_then_reuses_it() {
                 Ok(ployz::sdk::Sources {
                     checkouts: std::collections::BTreeMap::new(),
                     upload: dir,
-                    reader: None,
+                    readers: std::collections::BTreeMap::new(),
                 }),
             )
             .await

@@ -2,8 +2,6 @@ import "@tanstack/react-start/server-only";
 import type { ConfigQuery, DomainRow, EnvironmentSummary } from "@ployz/sdk";
 import { eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
-import { clusterDomainCopy, clusterDomainStatus } from "#/modules/cluster-domain/cluster-domain";
-import type { OrganizationClusterDomain } from "#/modules/cluster-domain/tables";
 import { gatherDomainEvidence } from "#/modules/config-store/domain-evidence.server";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import type { StoreRead } from "#/modules/config-store/store.contract";
@@ -12,7 +10,6 @@ import {
   emitNotification,
   listActiveNotificationsByKind,
   resolveNotification,
-  resolveNotificationIfActive,
 } from "#/modules/notifications/notifications.server";
 import type { NotificationTarget } from "#/modules/notifications/notification-types";
 import { organization } from "#/modules/organization/tables";
@@ -21,15 +18,13 @@ import { Database } from "#/server/database.server";
 export const domainKeyOf = (domain: { readonly hostname: string | null; readonly prefix?: string }) =>
   domain.hostname ?? domain.prefix ?? "";
 
+const environmentDomainDedupePrefix = (environmentId: string) => `domain-attention:${environmentId}:`;
+
 export const serviceDomainDedupeKey = (environmentId: string, service: string, domainKey: string) =>
-  `domain-attention:${environmentId}:${service}:${domainKey}`;
+  `${environmentDomainDedupePrefix(environmentId)}${service}:${domainKey}`;
 
 export const serviceDomainResourceId = (environmentId: string, domainKey: string) =>
   `${environmentId}:${domainKey}`;
-
-export const clusterDomainDedupeKey = (name: string) => `domain-attention:cluster:${name}`;
-
-export const clusterDomainResourceId = (name: string) => `cluster:${name}`;
 
 const loadOrganizationSlug = Effect.fn("DomainAttentionNotifications.loadOrgSlug")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
@@ -44,6 +39,7 @@ const loadOrganizationSlug = Effect.fn("DomainAttentionNotifications.loadOrgSlug
 export type SyncServiceDomainOptions = {
   readonly resolveServiceId?: (serviceName: string) => Effect.Effect<string | null>;
   readonly now?: Date;
+  readonly everyDomainListed?: boolean;
 };
 
 export const syncServiceDomainNotifications = Effect.fn("DomainAttentionNotifications.syncServiceDomains")(function* (
@@ -125,71 +121,29 @@ export const syncServiceDomainNotifications = Effect.fn("DomainAttentionNotifica
     resolved += yield* resolveNotification(organizationId, dedupeKey, now);
   }
 
+  if (options.everyDomainListed === true) {
+    const listed = new Set(domains.map((domain) => serviceDomainDedupeKey(environment.id, domain.service, domainKeyOf(domain))));
+    const environmentPrefix = environmentDomainDedupePrefix(environment.id);
+    for (const dedupeKey of active.keys()) {
+      if (!dedupeKey.startsWith(environmentPrefix) || listed.has(dedupeKey)) continue;
+      resolved += yield* resolveNotification(organizationId, dedupeKey, now);
+    }
+  }
+
   return { emitted, resolved };
 });
 
-export const resolveClusterDomainNotificationIfActive = Effect.fn("DomainAttentionNotifications.resolveClusterDomain")(function* (
-  organizationId: string,
-  name: string,
-  now = new Date(),
-) {
-  return yield* resolveNotificationIfActive(organizationId, clusterDomainDedupeKey(name), now);
-});
-
-export const syncClusterDomainNotification = Effect.fn("DomainAttentionNotifications.syncClusterDomain")(function* (
-  organizationId: string,
-  row: Pick<OrganizationClusterDomain, "name" | "recordsSyncedAt" | "traffic" | "certificateNotAfter">,
-  now = new Date(),
-) {
-  const status = clusterDomainStatus(row, now);
-  const dedupeKey = clusterDomainDedupeKey(row.name);
-
-  if (status.state.kind === "ready") {
-    const resolved = yield* resolveNotificationIfActive(organizationId, dedupeKey, now);
-    return { emitted: 0, resolved };
-  }
-  if (status.state.kind !== "attention") {
-    return { emitted: 0, resolved: 0 };
-  }
-
-  const active = yield* listActiveNotificationsByKind(organizationId, "domain-attention", now);
-  const title = `${row.name} needs attention`;
-  const body = clusterDomainCopy(status).message ?? "Your cluster domain needs attention.";
-  const existing = active.get(dedupeKey);
-  if (existing !== undefined && existing.severity === "warning" && existing.title === title && existing.body === body) {
-    return { emitted: 0, resolved: 0 };
-  }
-
-  const organizationSlug = yield* loadOrganizationSlug(organizationId);
-  if (organizationSlug === null) return { emitted: 0, resolved: 0 };
-
-  yield* emitNotification({
-    organizationId,
-    kind: "domain-attention",
-    dedupeKey,
-    severity: "warning",
-    title,
-    body,
-    target: { kind: "server", organizationSlug },
-    resourceKind: "domain",
-    resourceId: clusterDomainResourceId(row.name),
-    countMode: "keep",
-    now,
-  });
-  return { emitted: 1, resolved: 0 };
-});
-
-type AppliedDomainEnvironment = {
+type SweptDomainEnvironment = {
   readonly organizationId: string;
   readonly environmentId: string;
   readonly project: string;
   readonly environment: string;
 };
 
-const listAppliedDomainEnvironments = Effect.fn("DomainAttentionNotifications.listAppliedDomainEnvironments")(function* () {
+const listSweptDomainEnvironments = Effect.fn("DomainAttentionNotifications.listSweptDomainEnvironments")(function* () {
   const { drizzle } = yield* Database;
-  return yield* drizzle.execute<AppliedDomainEnvironment>(sql`
-    select distinct
+  return yield* drizzle.execute<SweptDomainEnvironment>(sql`
+    select
       a.organization_id as "organizationId",
       e.id as "environmentId",
       p.name as "project",
@@ -202,11 +156,22 @@ const listAppliedDomainEnvironments = Effect.fn("DomainAttentionNotifications.li
         (jsonb_typeof((a.node::jsonb)->'config'->'routes') = 'array' and jsonb_array_length((a.node::jsonb)->'config'->'routes') > 0)
         or (jsonb_typeof((a.node::jsonb)->'config'->'managedHostnames') = 'array' and jsonb_array_length((a.node::jsonb)->'config'->'managedHostnames') > 0)
       )
-    order by a.organization_id, e.id
+    union
+    select
+      e.organization_id as "organizationId",
+      e.id as "environmentId",
+      p.name as "project",
+      e.name as "environment"
+    from notification n
+    join config_environment e on e.organization_id = n.organization_id::text
+      and starts_with(n.dedupe_key, 'domain-attention:' || e.id || ':')
+    join config_project p on p.id = e.project_id
+    where n.kind = 'domain-attention' and n.status = 'active'
+    order by "organizationId", "environmentId"
   `, "objects").pipe(
     Effect.catchIf(
       (error) => parseErrorEvidence(error).code === "42P01",
-      () => Effect.succeed<AppliedDomainEnvironment[]>([]),
+      () => Effect.succeed<SweptDomainEnvironment[]>([]),
     ),
   );
 });
@@ -214,13 +179,13 @@ const listAppliedDomainEnvironments = Effect.fn("DomainAttentionNotifications.li
 export const sweepServiceDomainNotifications = Effect.fn("DomainAttentionNotifications.sweepServiceDomains")(function* (
   now = new Date(),
 ) {
-  const targets = yield* listAppliedDomainEnvironments();
+  const targets = yield* listSweptDomainEnvironments();
   if (targets.length === 0) {
     return { environments: 0, emitted: 0, resolved: 0 };
   }
 
   const store = yield* cloudStore;
-  const byOrg = new Map<string, AppliedDomainEnvironment[]>();
+  const byOrg = new Map<string, SweptDomainEnvironment[]>();
   for (const target of targets) {
     const existing = byOrg.get(target.organizationId);
     if (existing === undefined) {
@@ -257,6 +222,7 @@ export const sweepServiceDomainNotifications = Effect.fn("DomainAttentionNotific
         );
         return yield* syncServiceDomainNotifications(organizationId, view.environment, view.domains, {
           now,
+          everyDomainListed: true,
           resolveServiceId: (serviceName) => storeTry(() => read({
             query: "services",
             environment,

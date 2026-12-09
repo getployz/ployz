@@ -300,7 +300,7 @@ impl ConfigStore {
         runner: String,
         #[napi(ts_arg_type = "Connections")] connections: serde_json::Value,
         #[napi(
-            ts_arg_type = "{ checkouts?: Record<string, string>; upload?: string; failure?: string; reader?: string }"
+            ts_arg_type = "{ checkouts?: Record<string, string>; upload?: string; failure?: string; readers?: Record<string, string> }"
         )]
         sources: Option<serde_json::Value>,
         #[napi(ts_arg_type = "ExpectedCluster | null")] expect: Option<serde_json::Value>,
@@ -312,7 +312,8 @@ impl ConfigStore {
             checkouts: BTreeMap<ServiceName, std::path::PathBuf>,
             upload: Option<std::path::PathBuf>,
             failure: Option<String>,
-            reader: Option<String>,
+            #[serde(default)]
+            readers: BTreeMap<ServiceName, String>,
         }
         let who = actor(organization, None)?;
         let (deployment, runner) = ids(deployment, runner)?;
@@ -332,7 +333,9 @@ impl ConfigStore {
             None => Ok(ployz::sdk::Sources {
                 checkouts: sources.checkouts,
                 upload: sources.upload,
-                reader: sources.reader.map(ployz_core::GithubToken::new),
+                readers: (sources.readers.into_iter())
+                    .map(|(service, token)| (service, ployz_core::GithubToken::new(token)))
+                    .collect(),
             }),
         };
         // Only a Deployment of this Organization runs here.

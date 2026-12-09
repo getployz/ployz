@@ -287,7 +287,8 @@ it("holds the picker until the Servers are read, so a new project isn't made wit
 it("blocks template installs when the Organization has 0 enrolled Servers", async () => {
   const { sent } = setup({ project: saved, database: saved, sealingState: "no_server" });
 
-  expect(await screen.findByText("Add a server first.")).toBeTruthy();
+  expect(await screen.findByText("You need a server to deploy a template")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Add server" })).toBeTruthy();
   const n8n = await screen.findByRole("option", { name: /n8n/ });
   expect(n8n.getAttribute("aria-disabled")).toBe("true");
   await act(async () => fireEvent.click(n8n));
