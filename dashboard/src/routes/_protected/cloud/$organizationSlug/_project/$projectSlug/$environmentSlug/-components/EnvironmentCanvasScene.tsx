@@ -11,6 +11,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { eq, useLiveSuspenseQuery } from "@tanstack/react-db";
+import { useStructurallyShared } from "#/lib/structural-sharing";
 import { Outlet, useLoaderData, useParams } from "@tanstack/react-router";
 import { getCanvasGroupsCollection, getCanvasPositionsCollection } from "#/collections/collections";
 import { useCollectionScope } from "#/collections/use-collection-scope";
@@ -26,6 +27,7 @@ import { CanvasFlow } from "./canvas/CanvasFlow";
 import { buildScopedServiceEdges } from "./canvas/group-layout";
 import { arrivingNodes, buildStoreNodes, canvasPlacements, volumeTrays } from "./canvas/nodes";
 import type { StoreCanvas } from "./canvas/types";
+import type { EnvironmentRef } from "@ployz/sdk";
 import { configTrays } from "#/modules/config-store/store-configs";
 import { configsQuery, diffQuery, environmentSettingsQuery, namespaceQuery, requireView, servicesQuery, useStoreViews, volumesQuery } from "#/modules/config-store/store-view.queries";
 import { desiredReplicas } from "#/modules/config-store/replica-rows";
@@ -65,32 +67,17 @@ export function PendingCanvas() {
   );
 }
 
-/** The canvas over the Config Store: its Services, Volumes and Configs, where the canvas last put them. */
-function CanvasWithData() {
-  const scope = useCollectionScope();
-  const { organizationSlug, projectSlug, environmentSlug } = useParams({ from: ENVIRONMENT_ROUTE_FROM });
-  const { store: ref, environmentId } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
-  const { organizationId } = useLoaderData({ from: "/_protected/cloud/$organizationSlug" });
-  const [servicesResult, settingsResult, diffResult, volumesResult, namespace, configsResult] = useStoreViews(organizationSlug,
-    [servicesQuery(ref), environmentSettingsQuery(ref), diffQuery(ref), volumesQuery(ref), namespaceQuery(ref), configsQuery(ref)] as const);
-  const { selectedNodeId } = useCanvasInspectorSelection();
-  const positions = getCanvasPositionsCollection(organizationSlug, scope);
-  const { data: positionRows } = useLiveSuspenseQuery({
-    queryKey: ["canvas-positions", positions.id, environmentId],
-    query: (q) => q.from({ position: positions }).where(({ position }) => eq(position.environmentId, environmentId))
-      .select(({ position }) => position),
-  });
-  const groupsCollection = getCanvasGroupsCollection(organizationSlug, scope);
-  const { data: groupRows } = useLiveSuspenseQuery({
-    queryKey: ["canvas-groups", groupsCollection.id, environmentId],
-    query: (q) => q.from({ group: groupsCollection }).where(({ group }) => eq(group.environmentId, environmentId))
-      .select(({ group }) => group),
-  });
-  const canvasGroups = useMemo(() => groupRows.map((row) => parseLiveQueryRow(canvasGroupSchema, row)), [groupRows]);
-  const pending = useStorePendingNodes(organizationSlug, ref);
+const storeViewQueries = (ref: EnvironmentRef) =>
+  [servicesQuery(ref), environmentSettingsQuery(ref), diffQuery(ref), volumesQuery(ref), namespaceQuery(ref), configsQuery(ref)] as const;
+type StoreViewResults = ReturnType<typeof useStoreViews<ReturnType<typeof storeViewQueries>>>;
+
+function canvasStore(
+  [servicesResult, settingsResult, diffResult, volumesResult, namespace, configsResult]: StoreViewResults,
+  pending: ReturnType<typeof useStorePendingNodes>,
+): StoreCanvas | null {
   // A deleted Environment goes from under the open page; the canvas just stops drawing.
   if ([servicesResult, settingsResult, diffResult, volumesResult, configsResult].some((r) => !r.ok && r.refusal.code === "not_found")) {
-    return <PendingCanvas />;
+    return null;
   }
   const services = requireView(servicesResult);
   const settings = requireView(settingsResult);
@@ -98,10 +85,9 @@ function CanvasWithData() {
   const volumes = { ...requireView(volumesResult), volumes: effectiveVolumes(requireView(volumesResult).volumes, services.services, settings) };
   const configListings = requireView(configsResult).configs;
   const configs = configTrays(services.services, configListings, diff);
-  const canvasPositions = positionRows.map((row) => parseLiveQueryRow(canvasPositionSchema, row));
   const { trays, unmounted } = volumeTrays(services.services, volumes.volumes, diff,
     (name) => replicaCount(serviceSettingRows(settings, name).get("replicas")));
-  const store: StoreCanvas = {
+  return {
     services: services.services.map((service) => {
       const changes = serviceChanges(diff, service.id);
       // What runs asks for the deployed count, not one the next Deploy would set.
@@ -128,6 +114,33 @@ function CanvasWithData() {
     region: settings.region ?? DEFAULT_REGION,
     arriving: arrivingNodes(pending.arriving, [...services.services, ...volumes.volumes, ...configListings]),
   };
+}
+
+function CanvasWithData() {
+  const scope = useCollectionScope();
+  const { organizationSlug, projectSlug, environmentSlug } = useParams({ from: ENVIRONMENT_ROUTE_FROM });
+  const { store: ref, environmentId } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
+  const { organizationId } = useLoaderData({ from: "/_protected/cloud/$organizationSlug" });
+  const views = useStoreViews(organizationSlug, storeViewQueries(ref));
+  const { selectedNodeId } = useCanvasInspectorSelection();
+  const positions = getCanvasPositionsCollection(organizationSlug, scope);
+  const { data: positionRows } = useLiveSuspenseQuery({
+    queryKey: ["canvas-positions", positions.id, environmentId],
+    query: (q) => q.from({ position: positions }).where(({ position }) => eq(position.environmentId, environmentId))
+      .select(({ position }) => position),
+  });
+  const groupsCollection = getCanvasGroupsCollection(organizationSlug, scope);
+  const { data: groupRows } = useLiveSuspenseQuery({
+    queryKey: ["canvas-groups", groupsCollection.id, environmentId],
+    query: (q) => q.from({ group: groupsCollection }).where(({ group }) => eq(group.environmentId, environmentId))
+      .select(({ group }) => group),
+  });
+  const pending = useStorePendingNodes(organizationSlug, ref);
+  const canvasPositions = useMemo(() => positionRows.map((row) => parseLiveQueryRow(canvasPositionSchema, row)), [positionRows]);
+  const canvasGroups = useMemo(() => groupRows.map((row) => parseLiveQueryRow(canvasGroupSchema, row)), [groupRows]);
+  const store = useStructurallyShared(canvasStore(views, pending));
+  const placements = useMemo(() => store === null ? null : canvasPlacements(store, canvasPositions), [store, canvasPositions]);
+  if (store === null || placements === null) return <PendingCanvas />;
   const initialNodes = buildStoreNodes(store, canvasPositions, environmentId, { groups: canvasGroups });
   const initialEdges = buildScopedServiceEdges(store.services, canvasGroups, canvasPositions, null);
 
@@ -148,7 +161,7 @@ function CanvasWithData() {
         environmentId={environmentId}
         canvasPositions={canvasPositions}
         canvasGroups={canvasGroups}
-        placements={canvasPlacements(store, canvasPositions)}
+        placements={placements}
         store={store}
       />
     </ReactFlowProvider>

@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, lazy, memo, Suspense, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useUnchangedNodes } from "./stable-nodes";
 import {
   Background,
@@ -110,7 +110,7 @@ type DragVisualState = {
   overrides: Map<string, FlowPosition>;
 };
 
-export function CanvasFlow({
+export const CanvasFlow = memo(function CanvasFlow({
   organizationId,
   environmentId,
   canvasPositions,
@@ -772,7 +772,7 @@ export function CanvasFlow({
     </LitVolumeProvider>
     </CanvasGroupsContext.Provider>
   );
-}
+});
 
 function useSameMapWhileEqual<K, V>(next: ReadonlyMap<K, V>): ReadonlyMap<K, V> {
   const last = useRef(next);
