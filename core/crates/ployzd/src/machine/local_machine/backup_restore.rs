@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -9,7 +9,7 @@ use std::{
 use futures_util::TryStreamExt as _;
 use ployz_core::{
     DockerVolumeName, SeedCopyRequest, SwitchError, VolumeCopy, VolumeCopyView, VolumeOrigin,
-    authority::StepDigest,
+    authority::StepDigest, backup::ManifestDigest,
 };
 use serde::{Deserialize, Serialize};
 
@@ -24,8 +24,9 @@ use crate::volume_copy::{
 const RESTORES_DIR: &str = "backup-restores";
 const RETRY_FIRST: Duration = Duration::from_secs(5);
 const RETRY_MOST: Duration = Duration::from_secs(300);
+const TRIES: u32 = 20;
 
-static RESTORING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+static RESTORING: Mutex<BTreeMap<String, StepDigest>> = Mutex::new(BTreeMap::new());
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -34,6 +35,17 @@ struct PendingRestore {
     step: StepDigest,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     failed: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    landed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    manifest: Option<ManifestDigest>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum Kept {
+    Landed,
+    Started,
+    Running,
 }
 
 fn path(data_dir: &Path, into: &DockerVolumeName) -> PathBuf {
@@ -59,19 +71,41 @@ fn write(data_dir: &Path, kept: &PendingRestore) -> Result<(), Error> {
     Ok(())
 }
 
-pub(super) fn keep(
+fn restoring() -> std::sync::MutexGuard<'static, BTreeMap<String, StepDigest>> {
+    RESTORING
+        .lock()
+        .expect("the restores running are not poisoned")
+}
+
+fn keep(
     data_dir: &Path,
     request: &SeedCopyRequest,
     step: StepDigest,
-) -> Result<(), Error> {
-    if let Some(PendingRestore {
-        step: kept,
-        failed: Some(failure),
-        ..
-    }) = read(&path(data_dir, &request.seed.into))?
-        && kept == step
-    {
-        return Err(BackupError::Restore(failure).into());
+    manifest: Option<ManifestDigest>,
+) -> Result<Kept, Error> {
+    let mut running = restoring();
+    let into = request.seed.into.to_string();
+    match running.get(&into) {
+        Some(held) if *held == step => return Ok(Kept::Running),
+        Some(_) => return Err(BackupError::RestoreRunning.into()),
+        None => {}
+    }
+    match read(&path(data_dir, &request.seed.into))? {
+        Some(held) if held.landed => {
+            return match held.request.seed.guid == request.seed.guid && held.manifest == manifest {
+                true => Ok(Kept::Landed),
+                false => Err(BackupError::Restore(
+                    "this Volume already holds another restore".to_owned(),
+                )
+                .into()),
+            };
+        }
+        Some(PendingRestore {
+            step: kept,
+            failed: Some(failure),
+            ..
+        }) if kept == step => return Err(BackupError::Restore(failure).into()),
+        _ => {}
     }
     write(
         data_dir,
@@ -79,8 +113,77 @@ pub(super) fn keep(
             request: request.clone(),
             step,
             failed: None,
+            landed: false,
+            manifest,
         },
-    )
+    )?;
+    running.insert(into, step);
+    Ok(Kept::Started)
+}
+
+fn claim_kept(data_dir: &Path) -> Vec<(SeedCopyRequest, StepDigest)> {
+    let mut running = restoring();
+    let Ok(entries) = std::fs::read_dir(data_dir.join(RESTORES_DIR)) else {
+        return Vec::new();
+    };
+    let mut claimed = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|extension| extension != "json") {
+            continue;
+        }
+        match read(&path) {
+            Ok(Some(PendingRestore {
+                request,
+                step,
+                failed: None,
+                landed: false,
+                ..
+            })) => {
+                let into = request.seed.into.to_string();
+                if path != self::path(data_dir, &request.seed.into) || running.contains_key(&into) {
+                    continue;
+                }
+                running.insert(into, step);
+                claimed.push((request, step));
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(error = %ployz_core::error_chain::inline(&error), "could not read a kept restore");
+            }
+        }
+    }
+    claimed
+}
+
+fn settle(data_dir: &Path, request: &SeedCopyRequest, step: StepDigest, ended: Ended) {
+    let mut running = restoring();
+    let kept = path(data_dir, &request.seed.into);
+    let settled = match (read(&kept), ended) {
+        (Ok(Some(held)), _) if held.step != step => Ok(()),
+        (Ok(Some(held)), Ended::Landed) => write(
+            data_dir,
+            &PendingRestore {
+                landed: true,
+                ..held
+            },
+        ),
+        (Ok(Some(held)), Ended::Failed(failure)) => write(
+            data_dir,
+            &PendingRestore {
+                failed: Some(failure),
+                ..held
+            },
+        ),
+        (other, _) => other.map(drop),
+    };
+    if let Err(error) = settled {
+        tracing::warn!(error = %ployz_core::error_chain::inline(&error), "could not settle a kept restore");
+    }
+    let into = request.seed.into.to_string();
+    if running.get(&into) == Some(&step) {
+        running.remove(&into);
+    }
 }
 
 enum Ended {
@@ -89,40 +192,47 @@ enum Ended {
 }
 
 impl LocalMachine {
-    pub(super) fn resume_backup_restores(&self) {
-        let Ok(entries) = std::fs::read_dir(self.owner.data_dir().join(RESTORES_DIR)) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            match read(&entry.path()) {
-                Ok(Some(PendingRestore {
-                    request,
-                    step,
-                    failed: None,
-                })) => self.restore_in_background(request, step),
-                Ok(_) => {}
-                Err(error) => {
-                    tracing::warn!(error = %ployz_core::error_chain::inline(&error), "could not read a kept restore");
-                }
+    pub(super) async fn keep_restore(
+        &self,
+        request: SeedCopyRequest,
+        step: StepDigest,
+    ) -> Result<Kept, Error> {
+        let local = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let manifest = ployz_core::authority::copy::open_listed(&request.step)
+                .ok()
+                .and_then(|opened| opened.backup)
+                .map(|source| source.manifest);
+            let kept = keep(local.owner.data_dir(), &request, step, manifest)?;
+            if kept == Kept::Started {
+                local.restore_in_background(request, step);
             }
+            Ok(kept)
+        })
+        .await
+        .map_err(|error| BackupError::File(io::Error::other(error)))?
+    }
+
+    pub(super) async fn resume_backup_restores(&self) {
+        let data_dir = self.owner.data_dir().to_path_buf();
+        let claimed = tokio::task::spawn_blocking(move || claim_kept(&data_dir))
+            .await
+            .unwrap_or_default();
+        for (request, step) in claimed {
+            self.restore_in_background(request, step);
         }
     }
 
     pub(super) fn restore_in_background(&self, request: SeedCopyRequest, step: StepDigest) {
-        let into = request.seed.into.to_string();
-        if !RESTORING
-            .lock()
-            .expect("the restores running are not poisoned")
-            .insert(into.clone())
-        {
-            return;
-        }
         let local = self.clone();
         tokio::spawn(async move {
             let mut wait = RETRY_FIRST;
+            let mut tries = 0;
             let ended = loop {
+                tries += 1;
                 match local.restore(&request, step).await {
                     Ok(()) => break Ended::Landed,
+                    Err(Retry::Again(error)) if tries >= TRIES => break Ended::Failed(error),
                     Err(Retry::Again(error)) => {
                         tracing::warn!(volume = %request.seed.into, error, "a restore from a backup will try again");
                         tokio::time::sleep(wait).await;
@@ -131,34 +241,20 @@ impl LocalMachine {
                     Err(Retry::Never(failure)) => break Ended::Failed(failure),
                 }
             };
-            let data_dir = local.owner.data_dir();
-            let kept = path(data_dir, &request.seed.into);
-            let settled = match ended {
+            match &ended {
                 Ended::Landed => {
                     tracing::info!(volume = %request.seed.into, "restored a Volume from a backup");
-                    std::fs::remove_file(&kept).map_err(|error| BackupError::File(error).into())
                 }
                 Ended::Failed(failure) => {
                     tracing::warn!(volume = %request.seed.into, failure, "a restore from a backup failed");
-                    match read(&kept) {
-                        Ok(Some(held)) => write(
-                            data_dir,
-                            &PendingRestore {
-                                failed: Some(failure),
-                                ..held
-                            },
-                        ),
-                        other => other.map(drop),
-                    }
                 }
-            };
-            if let Err(error) = settled {
-                tracing::warn!(error = %ployz_core::error_chain::inline(&error), "could not settle a kept restore");
             }
-            RESTORING
-                .lock()
-                .expect("the restores running are not poisoned")
-                .remove(&into);
+            let data_dir = local.owner.data_dir().to_path_buf();
+            let settled =
+                tokio::task::spawn_blocking(move || settle(&data_dir, &request, step, ended)).await;
+            if let Err(error) = settled {
+                tracing::warn!(%error, "could not settle a kept restore");
+            }
         });
     }
 
@@ -259,6 +355,13 @@ impl LocalMachine {
     }
 }
 
+pub(super) fn carries_birth(request: &SeedCopyRequest, view: &VolumeCopyView) -> bool {
+    ployz_core::authority::copy::open_listed(&request.step)
+        .ok()
+        .and_then(|step| VolumeOrigin::of(&step.birth).ok())
+        .is_some_and(|birth| landed(view, birth))
+}
+
 fn landed(view: &VolumeCopyView, birth: VolumeOrigin) -> bool {
     matches!(&view.copy, Some(VolumeCopy::Root { origin: Some(origin), .. }) if *origin == birth)
 }
@@ -283,19 +386,20 @@ impl From<Error> for Retry {
             &error,
             Error::CopyRefused(_)
                 | Error::Backup(BackupError::Restore(_) | BackupError::OtherRecord)
-        ) || matches!(
-            &error,
-            Error::StoragePreparation(rpc) if matches!(
-                rpc.evidence::<SwitchError>(),
-                Some(
-                    SwitchError::Precondition
-                        | SwitchError::NoWriter
-                        | SwitchError::RestorePointGone
-                        | SwitchError::Foreign
-                        | SwitchError::Expired
+        ) || matches!(&error, Error::Backup(BackupError::Bucket(bucket)) if bucket.lasting())
+            || matches!(
+                &error,
+                Error::StoragePreparation(rpc) if matches!(
+                    rpc.evidence::<SwitchError>(),
+                    Some(
+                        SwitchError::Precondition
+                            | SwitchError::NoWriter
+                            | SwitchError::RestorePointGone
+                            | SwitchError::Foreign
+                            | SwitchError::Expired
+                    )
                 )
-            )
-        );
+            );
         let message = ployz_core::error_chain::inline(&error);
         match refused {
             true => Self::Never(message),
@@ -303,3 +407,7 @@ impl From<Error> for Retry {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "backup_restore_tests.rs"]
+mod tests;

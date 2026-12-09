@@ -64,7 +64,18 @@ export type TemplateConfigFile = { name: ConfigFileName, content: string, mode?:
 
 export type TemplateDomain = { hostname: Hostname, port?: number, };
 
-export type TemplateEnvEntry = { value: string, exported?: boolean, secret?: boolean, };
+export type TemplateEnvEntry = {
+/**
+ * Text with `${{ service.KEY }}` references, `${{ inputs.KEY }}`, or a generated
+ * secret as the whole value: `${{ secret(32, "a-zA-Z0-9") }}` for random
+ * characters, or `${{ keypair("ed25519", "PUBLIC_KEY") }}` for an Ed25519 private
+ * key whose public key goes in the plain variable `PUBLIC_KEY` of this Service,
+ * which other Services can reference. A keypair's optional third argument is the
+ * encoding of both halves: `"base64url"` (the default, unpadded), `"base64"` or
+ * `"hex"`. Both are made and the private key sealed where the template is
+ * installed, never in Ployz Cloud.
+ */
+value: string, exported?: boolean, secret?: boolean, };
 
 export type TemplateFeature = "repository" | "domains" | "limits";
 
@@ -94,7 +105,7 @@ export type TemplateMount = { service: string, path: string, };
 
 export type TemplatePublic = { port?: number, };
 
-export type TemplateService = { key: string, source: TemplateSource, build?: TemplateBuild, template?: ServiceTemplate, startCommand?: string, preDeployCommand?: string, healthcheck?: TemplateHealthcheck, replicas?: Replicas, stopGracePeriod?: number, stopSignal?: ServiceStopSignal, restartPolicy?: ServiceRestartPolicy, public?: TemplatePublic, domains?: Array<TemplateDomain>,
+export type TemplateService = { key: string, source: TemplateSource, build?: TemplateBuild, template?: ServiceTemplate, startCommand?: string, preDeployCommand?: string, preDeployTimeout?: number, healthcheck?: TemplateHealthcheck, replicas?: Replicas, stopGracePeriod?: number, stopSignal?: ServiceStopSignal, restartPolicy?: ServiceRestartPolicy, public?: TemplatePublic, domains?: Array<TemplateDomain>,
 /**
  * Most vCPUs each replica may use.
  */

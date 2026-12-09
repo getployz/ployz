@@ -894,6 +894,16 @@ impl Seen {
                 409,
                 json!({ "_tag": "PublicError", "code": "CONFLICT", "message": "Your servers aren't answering. Try again once they are." }),
             ),
+            ("POST", ["upgrade-servers"]) => (
+                200,
+                json!({
+                    "channel": "stable",
+                    "servers": [
+                        { "id": CLOUD_SERVER, "name": "web-1", "attempt": "upg_1" },
+                        { "id": BUSY_SERVER, "name": "web-3", "attempt": "upg_busy" },
+                    ],
+                }),
+            ),
             ("POST", ["servers", BUSY_SERVER, "upgrade"]) => (202, json!({ "id": "upg_busy" })),
             ("GET", ["server-upgrades", "upg_busy"]) => (
                 200,
@@ -1059,6 +1069,7 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
                 "web.memLimit",
                 "web.placement",
                 "web.preDeployCommand",
+                "web.preDeployTimeout",
                 "web.privateDns",
                 "web.replicas",
                 "web.restartPolicy",
@@ -1088,14 +1099,14 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
         let got = ok(store, &["get", "web"]);
         assert_eq!(
             got.pointer("/settings").unwrap().as_array().unwrap().len(),
-            18
+            19
         );
         // Read beside a Service, its domains show even when it has none.
         assert_eq!(got.get("domains"), Some(&json!([])));
         // Service names are lowercase, so `WEB` reads Service `web` with its domains.
         assert_eq!(ok(store, &["get", "WEB"]).get("domains"), Some(&json!([])));
         assert_eq!(
-            got.pointer("/settings/9"),
+            got.pointer("/settings/10"),
             Some(&json!({ "path": "web.replicas", "value": 3, "default": 1, "apply": "staged" }))
         );
         assert_eq!(
@@ -1109,6 +1120,7 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
                 "restartPolicy": "unless-stopped",
                 "startCommand": "nginx -g 'daemon off;'",
                 "stopGracePeriod": 30,
+                "preDeployTimeout": 300,
             }))
         );
 
@@ -1190,6 +1202,27 @@ fn a_service_takes_a_stop_signal_and_grace_period() {
         ok(store, &["unset", "web.stopSignal", "web.stopGracePeriod"]);
         assert_eq!(setting(store, "web.stopSignal"), Value::Null);
         assert_eq!(setting(store, "web.stopGracePeriod"), json!(30));
+    }
+}
+
+#[test]
+fn a_service_takes_a_pre_deploy_timeout_up_to_an_hour() {
+    for store in &targets() {
+        shop_with_web(store);
+        assert_eq!(setting(store, "web.preDeployTimeout"), json!(300));
+        let set = ok(store, &["set", "web.preDeployTimeout=1800"]);
+        assert_eq!(set.get("staged"), Some(&json!(["web.preDeployTimeout"])));
+        assert_eq!(setting(store, "web.preDeployTimeout"), json!(1800));
+        for assignment in ["web.preDeployTimeout=0", "web.preDeployTimeout=3601"] {
+            let refused = error(store, &["set", assignment]);
+            assert_eq!(refused["code"], "invalid_argument", "{refused}");
+            assert_eq!(
+                refused["message"],
+                "preDeployTimeout: Use 1 to 3600 seconds."
+            );
+        }
+        ok(store, &["unset", "web.preDeployTimeout"]);
+        assert_eq!(setting(store, "web.preDeployTimeout"), json!(300));
     }
 }
 
@@ -3780,11 +3813,11 @@ fn get_patch_get_round_trips_and_the_environment_shows_only_what_is_set() {
         assert_eq!(whole.get("values"), None);
         assert_eq!(
             whole["hidden_defaults"],
-            json!(13),
-            "the 18 Settings less the 5 shown"
+            json!(14),
+            "the 19 Settings less the 5 shown"
         );
         let all = ok(store, &["get", "--all"]);
-        assert_eq!(all["settings"].as_array().unwrap().len(), 18);
+        assert_eq!(all["settings"].as_array().unwrap().len(), 19);
         assert_eq!(all.get("hidden_defaults"), None);
 
         ok(store, &["set", "web.memLimit=1GiB"]);
@@ -7461,6 +7494,41 @@ fn signed_in_an_upgrade_runs_in_cloud_along_the_release_channel() {
     let exact = error(&target, &["server", "upgrade", "0.3.1", CLOUD_SERVER]);
     assert_eq!(exact["code"], json!("invalid_argument"), "{exact}");
     assert_eq!(seen.runs().len(), 3, "an exact version never reaches Cloud");
+}
+
+#[test]
+fn upgrading_every_server_behind_follows_each_to_its_outcome_and_names_the_one_that_never_started()
+{
+    let (target, seen) = running();
+    let (code, upgraded) = ployz(Some(&target), &["server", "upgrade", "--all"]);
+    assert_eq!(
+        code,
+        Some(3),
+        "a Server that took no upgrade makes it partial: {upgraded}"
+    );
+    assert_eq!(
+        upgraded["attempts"][0]["server"],
+        json!(CLOUD_SERVER),
+        "{upgraded}"
+    );
+    assert_eq!(upgraded["attempts"][0]["outcome"], json!("succeeded"));
+    assert_eq!(
+        upgraded["skipped"],
+        json!([{ "server": BUSY_SERVER, "reason": "The Server was busy with a build or another Upgrade, or went offline, so it took no Upgrade." }])
+    );
+    assert_eq!(
+        upgraded["follow_up_error"]["message"],
+        json!("Skipped Server web-3; it took no Upgrade."),
+        "{upgraded}"
+    );
+    assert_eq!(
+        seen.runs(),
+        [
+            "POST upgrade-servers".to_owned(),
+            "GET server-upgrades/upg_1".to_owned(),
+            "GET server-upgrades/upg_busy".to_owned(),
+        ]
+    );
 }
 
 #[test]

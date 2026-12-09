@@ -1,9 +1,14 @@
-use std::{io, process::Stdio};
+use std::{
+    io,
+    process::Stdio,
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
 
 use axum::{Json, body::Body, extract::State, http::HeaderMap};
 use futures_util::TryStreamExt as _;
 use ployz_core::{RpcError, SnapshotGuid, SwitchError};
-use tokio::io::AsyncWriteExt as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio_util::io::StreamReader;
 
 use super::{
@@ -159,21 +164,58 @@ impl VolumeStorage {
             .stdin
             .take()
             .expect("zfs receive stdin is piped");
+        let start = tokio::time::Instant::now();
+        let moved = AtomicU64::new(0);
         let exits = {
+            let moved = &moved;
             let pipe = async move {
                 stdin.write_all(record.bytes()).await?;
-                tokio::io::copy(&mut stream, &mut stdin).await.map(drop)
+                let mut chunk = vec![0; 1 << 17];
+                loop {
+                    let read = stream.read(&mut chunk).await?;
+                    if read == 0 {
+                        return Ok::<_, io::Error>(());
+                    }
+                    stdin
+                        .write_all(chunk.get(..read).unwrap_or_default())
+                        .await?;
+                    moved.store(millis_since(start), Ordering::Relaxed);
+                }
+            };
+            let stalled = async {
+                loop {
+                    tokio::time::sleep(STALL / 10).await;
+                    if millis_since(start).saturating_sub(moved.load(Ordering::Relaxed))
+                        > millis(STALL)
+                    {
+                        return;
+                    }
+                }
             };
             let all = async { tokio::join!(pipe, exited(receive.child())) };
             tokio::select! {
                 biased;
-                () = stop.cancelled() => None,
-                exits = all => Some(exits),
+                () = stop.cancelled() => Err(None),
+                () = stalled => Err(Some(STALL)),
+                exits = all => Ok(exits),
             }
         };
-        receive.reap().await;
-        let Some((piped, received)) = exits else {
-            return Err(format!("the restore into {fs} was stopped"));
+        let (piped, received) = match exits {
+            Ok(exits) => {
+                receive.reap().await;
+                exits
+            }
+            Err(None) => {
+                drop(receive);
+                return Err(format!("the restore into {fs} was stopped"));
+            }
+            Err(Some(stall)) => {
+                drop(receive);
+                return Err(format!(
+                    "the restore into {fs} moved no data for {} minutes",
+                    stall.as_secs() / 60
+                ));
+            }
         };
         piped.map_err(|error| format!("the backup stream into {fs} broke: {error}"))?;
         let (received, stderr) =
@@ -188,4 +230,14 @@ impl VolumeStorage {
             .await
             .map_err(|error| error.to_string())
     }
+}
+
+const STALL: Duration = Duration::from_secs(600);
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn millis_since(start: tokio::time::Instant) -> u64 {
+    millis(start.elapsed())
 }

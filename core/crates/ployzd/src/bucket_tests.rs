@@ -121,6 +121,30 @@ async fn a_bucket_never_follows_a_redirect_away_from_its_endpoint() {
     assert!(followed.try_recv().is_err());
 }
 
+#[tokio::test]
+async fn a_refused_key_shows_one_sentence_and_none_of_the_provider_body() {
+    let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>SignatureDoesNotMatch</Code><StringToSign>AWS4-HMAC-SHA256 account.r2.cloudflarestorage.com</StringToSign></Error>";
+    let (endpoint, _asked) = answering(format!(
+        "HTTP/1.1 403 Forbidden\r\ncontent-type: application/xml\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    ))
+    .await;
+    let bucket = Bucket::at(
+        &endpoint,
+        "backups",
+        "auto",
+        &BucketCredentials {
+            access_key_id: "id".into(),
+            secret_access_key: "wrong".into(),
+        },
+    )
+    .unwrap();
+
+    let refused = bucket.read(&key_copy_key()).await.unwrap_err();
+    assert!(matches!(refused, BucketError::Refused));
+    assert_eq!(refused.to_string(), "The bucket refused this key.");
+}
+
 #[test]
 fn a_bucket_opens_only_on_https() {
     let credentials = BucketCredentials {

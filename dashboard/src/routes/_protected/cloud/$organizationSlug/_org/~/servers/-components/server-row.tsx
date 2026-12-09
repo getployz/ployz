@@ -11,25 +11,25 @@ import { runsHere, serviceNames } from "./runs-here";
 import { ServerMeters } from "./server-meters";
 
 /** What a Server row says about itself: a dot always, a visible word only when someone should look. */
-export type ServerRowState = "online" | "building" | "offline" | "unknown" | "upgrading" | "upgrade-failed";
+export type ServerRowState = "online" | "building" | "offline" | "unknown" | "queued" | "upgrading" | "upgrade-failed" | "upgrade-skipped";
 
 const STATES = {
   online: { word: null, dot: "bg-success", tone: "" },
   building: { word: "Building", dot: "bg-info", tone: "text-muted-foreground" },
   offline: { word: "Offline", dot: "bg-destructive", tone: "text-destructive" },
   unknown: { word: "Unknown", dot: "bg-muted-foreground", tone: "text-muted-foreground" },
+  queued: { word: "Queued", dot: "bg-info", tone: "text-muted-foreground" },
   upgrading: { word: "Upgrading", dot: "animate-pulse bg-info", tone: "text-info" },
   "upgrade-failed": { word: "Upgrade failed", dot: "bg-warning", tone: "text-warning" },
+  "upgrade-skipped": { word: "Didn’t upgrade", dot: "bg-warning", tone: "text-warning" },
 } satisfies Record<ServerRowState, { word: string | null; dot: string; tone: string }>;
 
-/**
- * A running upgrade explains whatever the Server reports meanwhile, so it wins. Offline and Unknown outrank a failed
- * upgrade. Behind and when-back show only in the top bar.
- */
 export function serverRowState(status: ServerStatus, line: ServerUpgradeLine): ServerRowState {
   if (line?.kind === "upgrading") return "upgrading";
+  if (line?.kind === "queued") return "queued";
   if (status === "offline" || status === "unknown") return status;
   if (line?.kind === "failed") return "upgrade-failed";
+  if (line?.kind === "skipped" && line.reason !== "stopped") return "upgrade-skipped";
   return status;
 }
 

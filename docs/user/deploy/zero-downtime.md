@@ -25,7 +25,8 @@ Your app keeps serving the whole time.
   first, so two never write the same files. To change that, see
   [Choose how a deploy replaces replicas](#choose-how-a-deploy-replaces-replicas).
 - **Migrations run first.** A **Pre-deploy command**, like `npm run migrate`, runs once with the
-  new code before any replica is replaced. If it fails or runs past 5 minutes, the deployment
+  new code before any replica is replaced. If it fails or runs past its
+  [timeout](../services/settings.md#pre-deploy-timeout), 5 minutes by default, the deployment
   fails and the old version keeps running.
 - **Services that depend on each other start in order.** If `web`'s
   [variables](../services/variables.md) reference `${{ postgres.DATABASE_URL }}`, `postgres`

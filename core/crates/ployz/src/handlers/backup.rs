@@ -66,7 +66,14 @@ pub(super) fn adopt_command(command: Command) -> Command {
 }
 
 pub(super) fn list_command(command: Command) -> Command {
-    base(command, "List the backups in this Cluster's bucket")
+    base(
+        command,
+        "List the backups in this Cluster's bucket, newest first",
+    )
+    .long_about(
+        "Lists every backup the bucket holds, including those of deleted Volumes, until Ployz \
+         prunes them. Restore one with ployz volume restore --backup DIGEST --into NAME.",
+    )
 }
 
 pub(super) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
@@ -210,20 +217,32 @@ pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
     let listed = runtime.block_on(listed(&mut client, "ployz backup list"))?;
     let now = chrono::Utc::now();
     let mut table = Table::new(
-        ["VOLUME", "BACKUP", "TIER", "TAKEN", "SIZE LIMIT", "DIGEST"],
-        "The bucket holds no backups yet.".to_owned(),
+        [
+            "VOLUME",
+            "TIER",
+            "TAKEN",
+            "KEPT UNTIL",
+            "SIZE LIMIT",
+            "DIGEST",
+        ],
+        "No backups in the bucket yet.".to_owned(),
     );
+    let at = |seconds: u64| {
+        i64::try_from(seconds)
+            .ok()
+            .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+    };
     for volume in &listed.volumes {
+        let origin = volume.volume.to_string();
         for backup in &volume.backups {
-            let taken = i64::try_from(backup.snapped)
-                .ok()
-                .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
-                .map_or_else(String::new, |at| ui::ago(at, now));
             table.row([
-                Cell::from(volume.volume.to_string()),
-                Cell::from(backup.upload.to_string()),
+                Cell::from(origin.get(..12).unwrap_or(&origin).to_owned()),
                 Cell::from(tier(backup.tier)),
-                Cell::from(taken),
+                Cell::from(at(backup.snapped).map_or_else(String::new, |at| ui::ago(at, now))),
+                Cell::from(
+                    at(backup.kept_until)
+                        .map_or_else(String::new, |at| at.format("%-d %b %H:%M").to_string()),
+                ),
                 Cell::from(super::shared::disk::size(backup.bound)),
                 Cell::from(backup.manifest.to_string()),
             ]);

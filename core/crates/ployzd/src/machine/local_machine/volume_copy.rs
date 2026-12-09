@@ -210,16 +210,30 @@ impl LocalMachine {
         match self.admit_copy(request, CopySource::Point).await? {
             Admitted::Seeded(view) => Ok(*view),
             Admitted::Backup(request, step) => {
-                self.restore_in_background(*request, step);
-                self.volume_verb(
-                    "InspectVolumeCopy",
-                    crate::volume_copy::VOLUME_INSPECT_ROUTE,
-                    &ployz_core::InspectVolumeCopyRequest {
-                        name: into,
-                        prove: false,
-                    },
-                )
-                .await
+                match self.keep_restore((*request).clone(), step).await? {
+                    super::backup_restore::Kept::Started | super::backup_restore::Kept::Running => {
+                        Ok(VolumeCopyView::of(None))
+                    }
+                    super::backup_restore::Kept::Landed => {
+                        let view = self
+                            .volume_verb::<VolumeCopyView>(
+                                "InspectVolumeCopy",
+                                crate::volume_copy::VOLUME_INSPECT_ROUTE,
+                                &ployz_core::InspectVolumeCopyRequest {
+                                    name: into,
+                                    prove: false,
+                                },
+                            )
+                            .await?;
+                        match super::backup_restore::carries_birth(&request, &view) {
+                            true => Ok(view),
+                            false => Err(super::backup::BackupError::Restore(
+                                "the restored copy is no longer on this Server".to_owned(),
+                            )
+                            .into()),
+                        }
+                    }
+                }
             }
         }
     }
@@ -263,11 +277,6 @@ impl LocalMachine {
                 switch.approvals.take_copy(&verified).await?;
                 let step = &verified.step;
                 if step.backup.is_some() && from == CopySource::Point {
-                    super::backup_restore::keep(
-                        switch.owner.data_dir(),
-                        &request,
-                        verified.digest,
-                    )?;
                     return Ok(Admitted::Backup(Box::new(request), verified.digest));
                 }
                 let seed = SeedCopy {
