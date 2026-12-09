@@ -84,6 +84,18 @@ pub const SEND_POINT_ROUTE: &str = "Volume.SendPoint";
 pub const BACKUP_SNAP_ROUTE: &str = "Ployz.Backup.Snap";
 pub const BACKUP_SINCE_ROUTE: &str = "Ployz.Backup.Since";
 pub const BACKUP_KEEP_ROUTE: &str = "Ployz.Backup.Keep";
+pub const BACKUP_RECEIVE_ROUTE: &str = "Ployz.Backup.Receive";
+pub const BACKUP_RECEIVE_HEADER: &str = "x-ployz-backup-receive";
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackupReceiveRequest {
+    pub into: DockerVolumeName,
+    pub step: ployz_core::authority::StepDigest,
+    pub guid: SnapshotGuid,
+    pub base: Option<SnapshotGuid>,
+    pub snapshot: SnapshotName,
+}
 
 /// A seed the daemon admitted under a Copy step, and what the step binds it to.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -110,6 +122,18 @@ pub struct CopyBinding {
     /// Whether the call may make a new copy into an absent Volume. A copy starting over in
     /// the slot the step made, which carries the step and its birth, does not read it.
     pub window: StartWindow,
+    #[serde(default)]
+    pub from: CopySource,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CopySource {
+    #[default]
+    Point,
+    Backup {
+        bound: u64,
+    },
 }
 
 /// Whether a Copy may still make its new Volume's slot, as the daemon found its window when
@@ -255,6 +279,7 @@ pub struct BackupSnapped {
     pub guid: Option<SnapshotGuid>,
     #[serde(default)]
     pub origin: Option<ployz_core::VolumeOrigin>,
+    pub bound: u64,
 }
 
 /// Every backup snapshot on this Server loses its backup hold but those a Volume written

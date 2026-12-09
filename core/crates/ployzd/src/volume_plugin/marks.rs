@@ -67,6 +67,9 @@ pub(super) enum Mark {
     /// On a slot parent a Copy step's seed made: the step's digest, set as ZFS makes the
     /// parent. Only a slot carrying it is that step's copy ([`super::seed`]).
     CopyStep,
+    /// On a slot parent a restore from a backup made: its copy is whole only once the
+    /// restore lands it, so nothing else promotes it.
+    BackupRestore,
     /// On a root restored from the Trash until Docker's Create of its name registers it.
     /// Get and List hide a marked root, as they hide a promoted one; unlike
     /// `ployz:promote`, it says nothing about seeds or Forget.
@@ -138,6 +141,7 @@ impl Mark {
             Self::Origin => "ployz:origin",
             Self::PullOrigin => "ployz:pull-origin",
             Self::CopyStep => "ployz:copy-step",
+            Self::BackupRestore => "ployz:backup-restore",
             Self::Restored => "ployz:restored",
             Self::TrashName => "ployz:trash-name",
             Self::TrashPlace => "ployz:trash-place",

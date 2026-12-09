@@ -12,6 +12,7 @@ use object_store::{
 use ployz_core::{VolumeOrigin, backup::BucketCredentials};
 use uuid::Uuid;
 
+#[derive(Clone)]
 pub(crate) struct Bucket {
     store: Arc<dyn ObjectStore>,
 }

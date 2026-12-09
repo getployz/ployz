@@ -1177,6 +1177,7 @@ async fn a_refused_seed_or_seed_copy_opens_no_preview() {
         birth: ployz_core::PreviewNamespace::of(&namespace)
             .unwrap()
             .birth("data"),
+        backup: None,
     };
     let request = ployz_core::SeedCopyRequest {
         seed: ployz_core::SeedVolumeRequest {

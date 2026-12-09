@@ -493,6 +493,7 @@ fn a_volume_restores_only_from_a_volume_in_its_environment() {
                     moved: None,
                     birth: None,
                     took_over_mounts: false,
+                    backup: None,
                 }),
                 storage: VolumeKind::Docker {},
                 id: VolumeId::parse("00000000-0000-4000-8000-000000000009").unwrap(),

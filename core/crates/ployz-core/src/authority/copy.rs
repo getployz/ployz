@@ -26,7 +26,7 @@ use super::{
 };
 use crate::{
     DockerVolumeName, MachineId, Namespace, OperationId, SealingPublicKey, SeedVolumeRequest,
-    SnapshotGuid, VolumeBirth, VolumeOrigin,
+    SnapshotGuid, VolumeBirth, VolumeOrigin, authority::RecordDigest, backup::ManifestDigest,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -36,7 +36,7 @@ pub struct CopyStep {
     pub namespace: Namespace,
     pub proposal: ProposalRef,
     pub signer: SignerKey,
-    /// The Machine that holds the source's Writer, where the copy is made.
+    /// Where the copy is made: the Machine that holds the source's Writer, for a point.
     pub machine: MachineId,
     /// The source Volume's physical name.
     pub source: DockerVolumeName,
@@ -49,6 +49,21 @@ pub struct CopyStep {
     /// The new Volume's physical name.
     pub into: DockerVolumeName,
     pub birth: VolumeBirth,
+    /// The backup the copy is made from, read from the bucket instead of `source`'s
+    /// snapshot. `point` and `taken_at` are then the backup's, and `machine` any Server
+    /// of the Cluster.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub backup: Option<BackupSource>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct BackupSource {
+    #[ts(type = "string")]
+    pub manifest: ManifestDigest,
+    #[ts(type = "string")]
+    pub record: RecordDigest,
 }
 
 impl Statement for CopyStep {
@@ -72,7 +87,10 @@ impl StepBody for CopyStep {
         Some(&self.namespace)
     }
     fn ask(&self) -> Ask<'_> {
-        Ask::Copy
+        match self.backup {
+            Some(_) => Ask::Restore,
+            None => Ask::Copy,
+        }
     }
 }
 
@@ -93,6 +111,9 @@ pub struct CopyTerms {
     pub taken_at: Timestamp,
     pub into: DockerVolumeName,
     pub birth: VolumeBirth,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub backup: Option<BackupSource>,
     pub operation: OperationId,
     pub issued_at: Timestamp,
     pub expires_at: Timestamp,
@@ -132,6 +153,7 @@ impl CopyStep {
             taken_at: terms.taken_at,
             into: terms.into.clone(),
             birth: terms.birth.clone(),
+            backup: terms.backup,
         };
         let bundle = ProposalApproval {
             cluster: terms.cluster,

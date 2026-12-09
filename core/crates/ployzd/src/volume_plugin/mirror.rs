@@ -113,6 +113,7 @@ impl VolumeStorage {
                 (self.enter(admitted, pool).await?, Some(bound))
             }
         };
+        scope.not_restoring()?;
         let name = &scope.name;
         let parent = DatasetLayout::of(&scope.pool).slot_parent(name);
         if self
@@ -199,6 +200,7 @@ impl VolumeStorage {
         let Some(scope) = self.scope(wire).await? else {
             return Ok(None);
         };
+        scope.not_restoring()?;
         let parent = DatasetLayout::of(&scope.pool).slot_parent(&scope.name);
         if scope.slot().is_none() || self.slot_id(&parent).await? != slot {
             return Ok(None);
@@ -290,6 +292,7 @@ impl VolumeStorage {
                 "this Server has no Machine Pool".to_owned(),
             ))
         })?;
+        scope.not_restoring()?;
         let layout = DatasetLayout::of(&scope.pool);
         let parent = layout.slot_parent(&scope.name);
         let root = layout.root(&into);
@@ -459,6 +462,9 @@ impl VolumeStorage {
         let Some(scope) = self.scope(wire).await? else {
             return Ok(None);
         };
+        if scope.not_restoring().is_err() {
+            return Ok(None);
+        }
         if scope.slot().is_none() {
             return self.landed_baton(&scope).await;
         }

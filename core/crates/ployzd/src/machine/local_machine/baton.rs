@@ -892,6 +892,7 @@ impl LocalMachine {
     /// written since its newest, and every Volume's snapshots pruned as the Pool's room
     /// calls for, never letting go of a point a Baton record here names.
     pub(crate) async fn snapshot_hourly(self, shutdown: CancellationToken) {
+        self.resume_backup_restores();
         let mut ticks = tokio::time::interval(Duration::from_secs(3600));
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
