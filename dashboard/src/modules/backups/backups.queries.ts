@@ -5,8 +5,8 @@ import type { ConfigCommand, EnvironmentRef, MachineId, RestoreListing, RestoreS
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { invalidateViews } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
-import { mountChange } from "#/modules/config-store/store-volumes";
-import { approvedBackupRestore, restoreBackupCommand, type RestoreTerms, undoRestoreCommand } from "#/modules/volumes/restore";
+import { approvedBackupRestore, restoreBackupCommand, type RestoreTerms } from "#/modules/volumes/restore";
+import { StoreRefused } from "#/lib/refusal";
 import { runRestoreServerFn } from "#/modules/volumes/volumes.functions";
 import { restoreKey } from "#/modules/volumes/volumes.queries";
 import type { Backup } from "./backups";
@@ -52,8 +52,7 @@ export type BackupRestore = {
   readonly backup: Backup;
   readonly server: MachineId;
   readonly name: string;
-  readonly moves: { readonly from: string; readonly mounts: readonly { readonly service: string; readonly path: string }[] } | null;
-  readonly reviewed: number | null;
+  readonly replaces: { readonly volume: string; readonly reviewed: number | null } | null;
 };
 
 const FOLLOW_COPY_FOR_MS = 10 * 60_000;
@@ -104,7 +103,8 @@ function useCommandPerRestore() {
   return {
     reuseOrMint: (restore: BackupRestore) => {
       const command = minted.current.get(choice(restore))
-        ?? restoreBackupCommand(restore.environment, restore.name, { origin: restore.origin, manifest: restore.backup.manifest, snappedAt: restore.backup.snappedAt });
+        ?? restoreBackupCommand(restore.environment, restore.name, { origin: restore.origin, manifest: restore.backup.manifest, snappedAt: restore.backup.snappedAt },
+          restore.replaces === null || restore.replaces.reviewed === null ? undefined : { replaces: restore.replaces.volume, reviewed: restore.replaces.reviewed });
       minted.current.set(choice(restore), command);
       return command;
     },
@@ -118,21 +118,11 @@ export function useBackupRestore(organizationSlug: string) {
   const commands = useCommandPerRestore();
   const run = useBackupRestoreRun(organizationSlug);
   return async (restore: BackupRestore) => {
-    const command = commands.reuseOrMint(restore);
-    const staged = await writer.commit(command);
+    if (restore.replaces !== null && restore.replaces.reviewed === null) throw new EnvironmentMoved();
+    const staged = await writer.commit(commands.reuseOrMint(restore), ["conflict"]).catch((error: Error) => {
+      throw error instanceof StoreRefused && error.code === "conflict" ? new EnvironmentMoved() : error;
+    });
     if (staged.written !== "restored") throw new Error("The restore wasn't staged. Try again.");
-    const { moves } = restore;
-    if (moves !== null && moves.mounts.length > 0) {
-      const undo = async (error: Error) => {
-        commands.forget(restore);
-        await writer.commit(undoRestoreCommand(restore.environment, staged, moves.from)).catch(() => undefined);
-        throw error;
-      };
-      if (restore.reviewed === null || staged.environment.revision !== restore.reviewed + 1) await undo(new EnvironmentMoved());
-      await writer.edit({ environment: restore.environment, changes: moves.mounts.flatMap((mount) => [
-        mountChange(mount.service, moves.from, null), mountChange(mount.service, staged.volume.name, mount.path),
-      ]) }).catch(undo);
-    }
     commands.forget(restore);
     await signAndRun(queryClient, run, organizationSlug, restore.environment, staged.volume.id, staged, restore.server, restore.origin, restore.record, restore.backup);
     return staged.volume;

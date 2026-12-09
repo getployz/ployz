@@ -86,7 +86,7 @@ function RestoreBackupDialog({ target, backup, onClose }: { target: RestoreTarge
     setPending(true);
     setProblem(null);
     restore({ environment, origin: target.origin, record: target.record, backup, server, name: name.trim(),
-      moves: target.mounts.length === 0 ? null : { from: target.volumeName, mounts: target.mounts }, reviewed })
+      replaces: target.mounts.length === 0 ? null : { volume: target.volumeName, reviewed } })
       .then((volume) => {
         toast(`Restoring into ${volume.name}`);
         onClose();

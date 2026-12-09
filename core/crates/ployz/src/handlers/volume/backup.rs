@@ -218,6 +218,8 @@ pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
         at: taken_at,
         made_at,
         nonce,
+        replaces: None,
+        reviewed: None,
     })?;
     let namespace = staged.namespace.clone();
     let (into, source, birth) = minted(

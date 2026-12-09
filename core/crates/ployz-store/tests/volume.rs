@@ -2924,6 +2924,58 @@ fn a_restore_records_whether_it_took_over_its_volume() {
 }
 
 #[test]
+fn a_backup_restore_takes_the_mounts_only_at_the_revision_they_were_chosen_at() {
+    let (store, who) = shop();
+    let at = |store: &ConfigStore| {
+        let query = EnvironmentQuery {
+            environment: EnvironmentRef::default(),
+            path: None,
+            all: false,
+        };
+        store.read(&who, &query).unwrap().environment.revision.0
+    };
+    let chosen = at(&store);
+    let restore = |reviewed: u64| -> ployz_store::RestoreBackup {
+        serde_json::from_value(json!({
+            "id": "00000000-0000-4000-8000-000000000009",
+            "name": "data-restored",
+            "origin": "a".repeat(64),
+            "manifest": "b".repeat(64),
+            "at": 1_765_000_000_000_u64,
+            "made_at": 1_765_000_100_000_u64,
+            "nonce": "c".repeat(32),
+            "replaces": "data",
+            "reviewed": reviewed,
+        }))
+        .unwrap()
+    };
+    let web = [Mount {
+        service: ServiceName::parse("web").unwrap(),
+        path: "/data".into(),
+    }];
+
+    assert_eq!(
+        code(store.write(&who, &restore(chosen - 1))),
+        RpcErrorCode::Conflict
+    );
+    assert_eq!(at(&store), chosen, "a refused restore writes nothing");
+    assert_eq!(mounts_of(&store, &who, "data"), web);
+
+    let staged = store.write(&who, &restore(chosen)).unwrap();
+    assert_eq!(mounts_of(&store, &who, "data-restored"), web);
+    assert!(mounts_of(&store, &who, "data").is_empty());
+
+    let later: CreateVolume = serde_json::from_value(
+        json!({ "id": "00000000-0000-4000-8000-000000000010", "name": "later" }),
+    )
+    .unwrap();
+    store.write(&who, &later).unwrap();
+    let replayed = store.write(&who, &restore(chosen)).unwrap();
+    assert_eq!(replayed, staged, "a resent restore answers as it first did");
+    assert_eq!(mounts_of(&store, &who, "data-restored"), web);
+}
+
+#[test]
 fn a_restore_kept_as_new_leaves_the_service_on_its_volume() {
     let (store, who) = shop();
     restore(&store, &who, true);
