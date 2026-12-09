@@ -147,6 +147,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
   const navigate = useNavigate({ from: ENVIRONMENT_SERVICE_ROUTE_TO });
   const service = services.find((candidate) => candidate.id === params.serviceId);
   const { machines, volumeCopies } = useRuntimeLens(organizationSlug);
+  const catalog = useCatalogTemplates();
   const act = useServiceAct({ organizationSlug, environmentId, service: service?.name ?? "" });
   const move = useServiceMove({ organizationSlug, environmentId, service: service?.name ?? "" });
   const shownName = useStorePendingName(organizationSlug, store, "service", service?.name ?? "");
@@ -169,7 +170,6 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
     edit,
     set: (name, value) => edit(value === null ? { op: "unset", path: path(name) } : { op: "set", path: path(name), value }),
   };
-  const catalog = useCatalogTemplates();
   const database = isDatabaseTemplate(service.template, catalog);
   const replicasOf = (name: string) => replicaCount(serviceSettingRows(settings, name).get("replicas"));
   const home = settings.region ?? DEFAULT_REGION;
