@@ -116,7 +116,6 @@ function canvasStore(
   };
 }
 
-/** The canvas over the Config Store: its Services, Volumes and Configs, where the canvas last put them. */
 function CanvasWithData() {
   const scope = useCollectionScope();
   const { organizationSlug, projectSlug, environmentSlug } = useParams({ from: ENVIRONMENT_ROUTE_FROM });
