@@ -166,7 +166,6 @@ jobs:
             exit 1
           fi
 
-  # Runs getployz/templates' code, so it gets no cache keys and no token.
   template-catalog:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'rust-tests')
