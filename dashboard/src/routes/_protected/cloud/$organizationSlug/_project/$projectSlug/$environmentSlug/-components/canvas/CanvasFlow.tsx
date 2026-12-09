@@ -53,7 +53,6 @@ import {
   type GroupRemovalLeafNode,
 } from "./group-layout";
 import { ServiceEdge } from "./ServiceEdge";
-import { CanvasKeepOut, RoutedStepEdge, useKeepOut, useRoutedEdges } from "#/modules/canvas/routed-edges";
 import { LitVolumeProvider } from "./VolumeTray";
 import { useVolumeCreator } from "./useVolumeCreator";
 import { useConfigCreator } from "./useConfigCreator";
@@ -90,7 +89,7 @@ const arrowIn = (color: string) => ({ type: MarkerType.ArrowClosed, color, width
 const DEFAULT_EDGE_OPTIONS = { markerEnd: arrowIn(SERVICE_EDGE_COLOR) };
 const SHOWN_ARROW = arrowIn(SERVICE_EDGE_SHOWN_COLOR);
 
-const canvasEdgeTypes = { service: ServiceEdge, routed: RoutedStepEdge };
+const canvasEdgeTypes = { service: ServiceEdge };
 
 type ActiveDragSession = {
   nodeId: string;
@@ -161,8 +160,7 @@ export function CanvasFlow({
     [store.services, canvasGroups, canvasPositions, effectiveActiveGroupId],
   );
 
-  const { keepOut, keepOutRef } = useKeepOut();
-  const edges = useRoutedEdges(scopedEdges, keepOut).map((edge) => edge.type === "service" && (edge.id === hoveredEdge || edge.id === pickedEdge)
+  const edges = scopedEdges.map((edge) => edge.type === "service" && (edge.id === hoveredEdge || edge.id === pickedEdge)
     ? { ...edge, markerEnd: SHOWN_ARROW, data: { ...edge.data, shown: true } } : edge);
 
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
@@ -613,7 +611,6 @@ export function CanvasFlow({
 
   return (
     <CanvasGroupsContext.Provider value={groupsContextValue}>
-    <CanvasKeepOut value={keepOutRef}>
     <LitVolumeProvider>
       <div className="canvas-graph aria-busy:opacity-60" inert={selectedNodeId !== null || renaming} aria-busy={renaming}>
       <div className="hidden h-full min-[861px]:block">
@@ -660,7 +657,6 @@ export function CanvasFlow({
       <CanvasNodeList store={store} selectedNodeId={selectedNodeId} />
       {breadcrumbChain.length > 0 && (
         <div
-          ref={keepOutRef}
           className="absolute top-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-border bg-background/95 px-3 py-1.5 shadow-sm backdrop-blur-xs"
         >
           <Breadcrumb>
@@ -707,7 +703,7 @@ export function CanvasFlow({
           </Breadcrumb>
         </div>
       )}
-      <div ref={keepOutRef} className="pointer-events-none absolute top-4 right-4 flex items-center gap-2">
+      <div className="pointer-events-none absolute top-4 right-4 flex items-center gap-2">
         <SyncButton />
         <CanvasFinder nodes={findableNodes} />
         <Button
@@ -748,7 +744,6 @@ export function CanvasFlow({
       <ConfigCreatorDialog open={creator.open === "config"} onOpenChange={(open) => creator.setOpen("config", open)}
         onCreate={(name) => createConfig(name, creator.position)} />
     </LitVolumeProvider>
-    </CanvasKeepOut>
     </CanvasGroupsContext.Provider>
   );
 }
