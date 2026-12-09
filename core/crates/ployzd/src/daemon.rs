@@ -394,6 +394,10 @@ impl Daemon {
                     || tokio::sync::watch::channel(None).1,
                     ContainerRuntime::docker_disk_flags,
                 ),
+                containers.as_ref().map_or_else(
+                    || tokio::sync::watch::channel(None).1,
+                    ContainerRuntime::health,
+                ),
             ),
             shutdown.clone(),
         );

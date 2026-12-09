@@ -568,7 +568,7 @@ fn names_a_missing_snapshot<'a>(
 }
 
 async fn lines(program: &Path, args: &[&str], exit: Exit) -> Result<Vec<String>, Refusal> {
-    let output = host_command::run(program, args)
+    let output = host_command::run(program, args, host_command::Deadline::of(args))
         .await
         .map_err(|error| Refusal::Zfs(format!("could not run {}: {error}", program.display())))?;
     if exit.judge(&output) != Ran::Succeeded {

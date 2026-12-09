@@ -214,6 +214,14 @@ pub enum StorageCapacityError {
     #[error("This Server's storage pool is missing")]
     /// The Machine has held a Pool that isn't imported, so it can't say what it holds.
     PoolMissing,
+    #[error("{}", not_responding(command, *stuck_in_kernel))]
+    /// A `zfs` or `zpool` call hung, as on a suspended Pool or a stuck import.
+    StorageNotResponding {
+        command: String,
+        since_unix_seconds: u64,
+        /// It still runs after SIGKILL, blocked in the kernel.
+        stuck_in_kernel: bool,
+    },
     #[error("Storage capacity is unknown: {message}")]
     /// Capacity cannot be established from the available evidence.
     StorageCapacityUnknown {
@@ -234,6 +242,14 @@ impl StorageCapacityError {
     #[must_use]
     pub fn pool_missing(error: &RpcError) -> bool {
         error.evidence::<Self>() == Some(Self::PoolMissing)
+    }
+
+    #[must_use]
+    pub fn not_responding(error: &RpcError) -> bool {
+        matches!(
+            error.evidence::<Self>(),
+            Some(Self::StorageNotResponding { .. })
+        )
     }
 
     /// A readable RPC failure with stable, machine-readable capacity details.
@@ -282,13 +298,24 @@ impl CodedRefusal for StorageCapacityError {
     fn code(&self) -> RpcErrorCode {
         if matches!(
             self,
-            Self::StorageCapacityUnknown { .. } | Self::PoolMissing
+            Self::StorageCapacityUnknown { .. }
+                | Self::PoolMissing
+                | Self::StorageNotResponding { .. }
         ) {
             RpcErrorCode::Unavailable
         } else {
             RpcErrorCode::Conflict
         }
     }
+}
+
+fn not_responding(command: &str, stuck_in_kernel: bool) -> String {
+    let fix = if stuck_in_kernel {
+        "Run zpool status there; zpool clear or a reboot frees a suspended pool"
+    } else {
+        "Run zpool status there to see why"
+    };
+    format!("This Server's storage is not responding: `{command}` hung. {fix}")
 }
 
 fn readable_shortfall(growth: u64, available: u64, reserve: u64) -> String {
