@@ -491,6 +491,17 @@ fn template_install_file_validates_locally_before_any_cloud_request() {
             "env": { "TOKEN": { "value": "plain", "secrte": true } }
         }]
     });
+    let misspelled_nested = json!({
+        "name": "Misspelled",
+        "description": "A field inside a source or healthcheck must fail locally too",
+        "category": "test",
+        "icon": "box",
+        "services": [{
+            "key": "web",
+            "source": { "kind": "image", "image": "alpine:3.21", "tag": "3" },
+            "healthcheck": { "path": "/", "timeotSeconds": 4 }
+        }]
+    });
 
     for (label, bad_spec, expected_msg) in [
         ("secret-default", secret_with_default, "default"),
@@ -499,6 +510,11 @@ fn template_install_file_validates_locally_before_any_cloud_request() {
             "misspelled-field",
             misspelled_secret,
             "services.0.env.TOKEN.secrte",
+        ),
+        (
+            "misspelled-nested",
+            misspelled_nested,
+            "services.0.healthcheck.timeotSeconds, services.0.source.tag",
         ),
     ] {
         let mut child = isolated(home.path())

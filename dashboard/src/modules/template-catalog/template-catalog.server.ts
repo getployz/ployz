@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { TemplateIndexEntry, TemplateSpec } from "@ployz/sdk";
+import type { TemplateFeature, TemplateIndexEntry, TemplateSpec } from "@ployz/sdk";
 import { TEMPLATE_FEATURES } from "@ployz/sdk/cloud-contract";
 import { Data, Effect, Option, Schema } from "effect";
 import type { StoreRefusal } from "#/lib/refusal";
@@ -41,7 +41,11 @@ const get = (url: URL) => Effect.tryPromise({
 /** One DNS label, as the Store's ServiceTemplateId. */
 const TemplateId = Schema.String.check(Schema.isPattern(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/));
 /** A template's `requires`: every name must be a feature this Cloud implements. */
-const Requires = Schema.Array(Schema.String).check(Schema.makeFilter((names) => names.every((name) => (TEMPLATE_FEATURES as readonly string[]).includes(name))));
+const known: readonly string[] = TEMPLATE_FEATURES;
+const isNames = Schema.is(Schema.Array(Schema.String));
+const Requires = Schema.declare<TemplateFeature[]>(
+  (value): value is TemplateFeature[] => isNames(value) && value.every((name) => known.includes(name)),
+);
 const Entry = Schema.Struct({
   id: TemplateId,
   version: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4_294_967_295 })),
