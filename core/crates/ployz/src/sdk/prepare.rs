@@ -115,7 +115,7 @@ const UNEXPLAINED_CHECK: &str =
 #[derive(Clone, Copy, Debug)]
 pub enum BuildRoute {
     Upload,
-    Source,
+    Source { command_modes: bool },
 }
 
 /// Select the first capable observed Machine in [`rank`] order.
@@ -138,20 +138,40 @@ pub async fn select_build_machine(
             break;
         }
         let machine = &observed.machine;
+        let outdated = matches!(
+            route,
+            BuildRoute::Source {
+                command_modes: true
+            }
+        ) && !machine
+            .runtime
+            .claim(ployz_core::SERVICE_COMMAND_MODES_CAPABILITY)
+            .may_ask();
         let category = if !observed.invites_rpc() {
             "membership unavailable"
         } else if !machine.accepts_builds {
             "builds disabled"
+        } else if outdated {
+            "needs upgrade"
         } else {
             "capability unverified"
         };
-        let (rejection, public) = if !observed.invites_rpc() {
+        let (rejection, public): (String, String) = if !observed.invites_rpc() {
             (
                 format!("membership is {:?}", observed.membership),
-                "is not online",
+                "is not online".into(),
             )
         } else if !machine.accepts_builds {
-            ("does not accept Builds".into(), "builds are turned off")
+            (
+                "does not accept Builds".into(),
+                "builds are turned off".into(),
+            )
+        } else if outdated {
+            let public = format!(
+                "runs Ployz {}, which can't build a service that uses Start after, Replace entrypoint or a command list. Upgrade Ployz on it",
+                machine.runtime.daemon_version
+            );
+            (public.clone(), public)
         } else {
             match client
                 .call_shared::<op::DescribeContract>(
@@ -168,20 +188,20 @@ pub async fn select_build_machine(
                         "contract identifies a different Machine ({})",
                         contract.machine_id
                     ),
-                    "answered as a different Machine",
+                    "answered as a different Machine".into(),
                 ),
                 Ok(contract)
                     if !contract.supports(match route {
                         BuildRoute::Upload => ployz_core::BUILD_CAPABILITY,
-                        BuildRoute::Source => ployz_core::BUILD_SOURCE_CAPABILITY,
+                        BuildRoute::Source { .. } => ployz_core::BUILD_SOURCE_CAPABILITY,
                     }) =>
                 {
                     (
                         "does not support remote Builds".into(),
-                        "lacks the Build capability",
+                        "lacks the Build capability".into(),
                     )
                 }
-                Ok(_) if matches!(route, BuildRoute::Source) => {
+                Ok(_) if matches!(route, BuildRoute::Source { .. }) => {
                     return Ok(SelectedBuilder {
                         machine: machine.clone(),
                         reason,
@@ -211,7 +231,8 @@ pub async fn select_build_machine(
                             blocker.public()
                         } else {
                             UNEXPLAINED_CHECK
-                        },
+                        }
+                        .into(),
                     ),
                 },
                 Err(error) => (
@@ -223,7 +244,8 @@ pub async fn select_build_machine(
                         "did not answer"
                     } else {
                         UNEXPLAINED_CHECK
-                    },
+                    }
+                    .into(),
                 ),
             }
         };
@@ -512,7 +534,11 @@ pub(super) async fn build_images(
             (
                 &targets,
                 match source {
-                    Some(_) => BuildRoute::Source,
+                    Some(source) => BuildRoute::Source {
+                        command_modes: ployz_build::preparation::needs_command_modes(
+                            &source.deployment,
+                        ),
+                    },
                     None => BuildRoute::Upload,
                 },
             ),

@@ -2406,3 +2406,57 @@ async fn an_outside_build_reuses_an_image_only_where_every_service_running_it_ca
     server.abort();
     fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn a_source_build_with_command_modes_skips_a_server_too_old_to_read_them() {
+    let (root, service, _builds) = fixture();
+    let (mut old, mut new) = (machine('a', "old"), machine('b', "new"));
+    for observed in [&mut old, &mut new] {
+        observed.machine.runtime.daemon_version = "0.4.2".into();
+        observed.machine.runtime.capabilities =
+            [ployz_core::BUILD_SOURCE_CAPABILITY.to_owned()].into();
+    }
+    new.machine
+        .runtime
+        .capabilities
+        .insert(ployz_core::SERVICE_COMMAND_MODES_CAPABILITY.to_owned());
+    let (mut client, server) = connected(service.with_machines(vec![old, new])).await;
+    let visible = client.machines().await.unwrap();
+    let targets = build_targets(&["linux/amd64"]);
+    let route = (
+        targets.as_slice(),
+        crate::sdk::prepare::BuildRoute::Source {
+            command_modes: true,
+        },
+    );
+    let refused = crate::sdk::prepare::select_build_machine(
+        &mut client,
+        route,
+        &visible,
+        Default::default(),
+        &Default::default(),
+    )
+    .await
+    .err()
+    .unwrap();
+    let error = crate::sdk::preparation_error(
+        crate::sdk::prepare::PreparationError::Selection(refused),
+        false,
+    );
+    let cause = ployz_store::Failure::from(&error)
+        .cause
+        .last()
+        .cloned()
+        .unwrap();
+    let (old, new) = cause.split_once("; ").unwrap();
+    assert!(
+        old.starts_with("Server old") && old.contains("runs Ployz 0.4.2, which can't build"),
+        "{cause}"
+    );
+    assert!(
+        new.starts_with("Server new") && !new.contains("runs Ployz"),
+        "{cause}"
+    );
+    server.abort();
+    fs::remove_dir_all(root).unwrap();
+}

@@ -507,6 +507,30 @@ fn freeze(
     })
 }
 
+/// Whether a Service in `deployment` sets what a Builder needs
+/// [`SERVICE_COMMAND_MODES_CAPABILITY`](ployz_core::SERVICE_COMMAND_MODES_CAPABILITY) to read.
+#[must_use]
+pub fn needs_command_modes(deployment: &Value) -> bool {
+    deployment
+        .get("snapshots")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|snapshot| snapshot.get("config"))
+        .any(|config| {
+            config.get("after").is_some()
+                || config.get("replaceEntrypoint").is_some()
+                || [
+                    config.get("startCommand"),
+                    config.get("preDeployCommand"),
+                    config.pointer("/healthcheck/command"),
+                ]
+                .into_iter()
+                .flatten()
+                .any(Value::is_array)
+        })
+}
+
 pub fn image_builders(deployment: &Value) -> Result<BTreeMap<ServiceName, ServiceName>, RpcError> {
     let snapshots = deployment
         .get("snapshots")
@@ -1220,5 +1244,29 @@ mod tests {
                 vec![]
             )
         );
+    }
+
+    #[test]
+    fn a_builder_needs_command_modes_only_for_what_an_older_one_refuses() {
+        let deployment =
+            |config: Value| json!({"snapshots": [{"config": {"image": "a"}}, {"config": config}]});
+        for config in [
+            json!({"after": ["db"]}),
+            json!({"replaceEntrypoint": false}),
+            json!({"startCommand": ["serve"]}),
+            json!({"preDeployCommand": ["migrate"]}),
+            json!({"healthcheck": {"type": "command", "command": ["check"]}}),
+        ] {
+            assert!(needs_command_modes(&deployment(config.clone())), "{config}");
+        }
+        for config in [
+            json!({"startCommand": "serve", "preDeployCommand": "migrate"}),
+            json!({"healthcheck": {"type": "command", "command": "check"}}),
+        ] {
+            assert!(
+                !needs_command_modes(&deployment(config.clone())),
+                "{config}"
+            );
+        }
     }
 }
