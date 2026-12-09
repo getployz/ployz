@@ -276,8 +276,8 @@ describe("server-offline producer", () => {
     expect(await sync([withStorage(MACHINE_1, "fra-1", wedged), withStorage(MACHINE_2, "fra-2", stuck)], t0)).toEqual({ emitted: 2, resolved: 0 });
     let feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, t0));
     expect(feed.active.map(({ kind, severity, title, target }) => ({ kind, severity, title, target })).sort((a, b) => a.title.localeCompare(b.title))).toEqual([
-      { kind: "server-offline", severity: "warning", title: "fra-1's storage stopped answering", target: { kind: "server", organizationSlug: "acme", machineId: MACHINE_1 } },
-      { kind: "server-offline", severity: "warning", title: "fra-2's storage stopped answering", target: { kind: "server", organizationSlug: "acme", machineId: MACHINE_2 } },
+      { kind: "server-offline", severity: "warning", title: "fra-1 is degraded", target: { kind: "server", organizationSlug: "acme", machineId: MACHINE_1 } },
+      { kind: "server-offline", severity: "warning", title: "fra-2 is degraded", target: { kind: "server", organizationSlug: "acme", machineId: MACHINE_2 } },
     ]);
 
     expect(await sync([withStorage(MACHINE_1, "fra-1", wedged), withStorage(MACHINE_2, "fra-2", wedged)], t1)).toEqual({ emitted: 0, resolved: 0 });
@@ -286,9 +286,9 @@ describe("server-offline producer", () => {
     feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, tSilent));
     expect(feed.active.map((item) => item.title).sort()).toEqual([
       "fra-1 is offline",
-      "fra-1's storage stopped answering",
+      "fra-1 is degraded",
       "fra-2 is offline",
-      "fra-2's storage stopped answering",
+      "fra-2 is degraded",
     ]);
 
     expect(await sync([withStorage(MACHINE_1, "fra-1", { state: "ok" }), withStorage(MACHINE_2, "fra-2", undefined)], t2)).toEqual({ emitted: 0, resolved: 4 });
