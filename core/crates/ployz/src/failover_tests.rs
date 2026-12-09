@@ -385,6 +385,7 @@ fn listing(
         deployed: true,
         storage_locked: true,
         born: false,
+        origin: None,
         recorded_storage: None,
         change: None,
         restore,

@@ -49,7 +49,7 @@ async function openDrawer(url: string, volume: Partial<VolumeListing>, copy: Mac
     .map((name) => asTestDouble<ServiceListing>()({ id: name, name, private_dns: name, change: null }));
   function read(query: ConfigQuery): ConfigView {
     switch (query.query) {
-      case "volumes": return { view: "volumes", environment: env, volumes: [listing] };
+      case "volumes": return { view: "volumes", environment: env, volumes: [listing], born: [] };
       case "services": return { view: "services", environment: env, services };
       case "environment": return { view: "environment", environment: env, settings: [] };
       case "diff": return { view: "diff", environment: env, version: "1", saved: 0, holds_staged: false, total_count: 0,

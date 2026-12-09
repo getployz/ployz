@@ -2935,6 +2935,7 @@ fn start_anyway_names_the_mounted_volume_the_last_move_made() {
         deployed: true,
         storage_locked: true,
         born: false,
+        origin: None,
         recorded_storage: None,
         change: None,
         restore: from.map(|from| ployz_store::RestoreListing {

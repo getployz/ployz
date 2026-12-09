@@ -1642,7 +1642,6 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             BackupError::Older { .. }
             | BackupError::Forked(_)
             | BackupError::NoSealingKey
-            | BackupError::NoBucket
             | BackupError::NotWritten
             | BackupError::OtherRecord
             | BackupError::Restore(_)
@@ -1650,6 +1649,9 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             | BackupError::NoKeyCopyInBucket
             | BackupError::NotThisCluster,
         ) => Ok(RpcError::caused(RpcErrorCode::Conflict, &error)),
+        LocalMachineError::Backup(BackupError::NoBucket) => {
+            Ok(RpcError::caused(RpcErrorCode::NotFound, &error))
+        }
         LocalMachineError::Backup(BackupError::CloudRouted) => {
             Ok(RpcError::caused(RpcErrorCode::Unsupported, &error))
         }

@@ -1,5 +1,9 @@
 import "@tanstack/react-start/server-only";
 import type {
+  BackupBucketSet,
+  BackupNowDone,
+  BucketBackups,
+  SetBackupBucketRequest,
   RecoverWithCopyRequest,
   SealingKeyRecovered,
   WrapRecoveryCopyRequest,
@@ -167,6 +171,12 @@ export interface PloyzSession {
   readonly endSession: (end: Signed) => Effect.Effect<SessionEndAnswer[], PloyzSdkError>;
   readonly snapshotVolume: (machine: MachineTarget, dockerVolume: string, request: string) => Effect.Effect<VolumeSnapshotTaken, PloyzSdkError>;
   readonly listSnapshots: (machine: MachineTarget, dockerVolume: string) => Effect.Effect<VolumeSnapshots, PloyzSdkError>;
+  /** The Cluster's bucket and every backup in it, as one Server reads them. */
+  readonly listBucketBackups: (machine: MachineTarget) => Effect.Effect<BucketBackups, PloyzSdkError>;
+  /** Back up a Volume now on the Server that writes it. */
+  readonly backupNow: (machine: MachineTarget, volume: string) => Effect.Effect<BackupNowDone, PloyzSdkError>;
+  /** Hand one Server a passkey-signed bucket record and the Recovery copy it writes to the bucket. */
+  readonly setBackupBucket: (machine: MachineTarget, request: SetBackupBucketRequest) => Effect.Effect<BackupBucketSet, PloyzSdkError>;
   /** One Server's Trash as it lists it now. */
   readonly listTrash: (machine: MachineTarget) => Effect.Effect<TrashList, PloyzSdkError>;
   /** Restore each entry a person's passkey approved on `machine`; each refused entry is one of the result's failures. */
@@ -471,6 +481,9 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     snapshotVolume: (machine, name, request) =>
       sdkPromise("snapshot volume", () => client.snapshotVolume(machine, { name, ask: { kind: "manual", request } })),
     listSnapshots: (machine, dockerVolume) => sdkPromise("list snapshots", () => client.listSnapshots(machine, dockerVolume)),
+    listBucketBackups: (machine) => sdkPromise("list bucket backups", () => client.listBucketBackups(machine)),
+    backupNow: (machine, volume) => sdkPromise("back up now", () => client.backupNow(machine, { volume })),
+    setBackupBucket: (machine, request) => sdkPromise("set backup bucket", () => client.setBackupBucket(machine, request)),
     listTrash: (machine) => sdkPromise("list trash", () => client.listTrash(machine)),
     restoreTrash: (machine, approval) => sdkPromise("restore trash", () => client.restoreTrash(machine, approval)),
     emptyTrash: (machine, approval) => sdkPromise("empty trash", () => client.emptyTrash(machine, approval)),

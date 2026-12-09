@@ -28,8 +28,8 @@ pub use crate::service::query::{
 pub use crate::settings::query::{EnvironmentQuery, EnvironmentView, SettingRow};
 pub use crate::template::{TemplatePlanQuery, TemplatePlanView};
 pub use crate::volume::query::{
-    RemovalsQuery, RemovalsView, RestoreListing, RestoreState, VolumeListing, VolumeQuery,
-    VolumeView, VolumesQuery, VolumesView,
+    BornVolume, RemovalsQuery, RemovalsView, RestoreListing, RestoreState, VolumeListing,
+    VolumeQuery, VolumeView, VolumesQuery, VolumesView,
 };
 
 use crate::Call;

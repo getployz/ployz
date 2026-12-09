@@ -223,6 +223,32 @@ pub fn prune<B: Copy + Eq>(
     }
 }
 
+/// When [`prune`] removes each listed backup: once its own tier's time is up and every
+/// backup built on it is gone.
+#[must_use]
+pub fn kept_until<B: Copy + Eq>(schedule: &Schedule, listed: &[Listed<B>]) -> Vec<SystemTime> {
+    fn until<B: Copy + Eq>(
+        schedule: &Schedule,
+        listed: &[Listed<B>],
+        backup: &Listed<B>,
+        depth: usize,
+    ) -> SystemTime {
+        let own = backup.snapped + schedule.kept(backup.tier);
+        if depth > listed.len() {
+            return own;
+        }
+        listed
+            .iter()
+            .filter(|other| other.base == Some(backup.backup))
+            .map(|other| until(schedule, listed, other, depth + 1))
+            .fold(own, SystemTime::max)
+    }
+    listed
+        .iter()
+        .map(|backup| until(schedule, listed, backup, 0))
+        .collect()
+}
+
 #[cfg(feature = "verify-mutations")]
 #[must_use]
 pub fn prune_ignoring_dependents<B: Copy + Eq>(
@@ -331,6 +357,71 @@ mod tests {
                 }
             ),
             Ok(Accept::Take)
+        );
+    }
+
+    #[test]
+    fn a_backup_is_kept_until_prune_removes_it() {
+        let schedule = Schedule::FIXED;
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_765_000_000);
+        let listed = [
+            Listed {
+                backup: 1,
+                tier: Tier::Weekly,
+                snapped: start,
+                base: None,
+            },
+            Listed {
+                backup: 2,
+                tier: Tier::Daily,
+                snapped: start + DAY * 20,
+                base: Some(1),
+            },
+            Listed {
+                backup: 3,
+                tier: Tier::Hourly,
+                snapped: start + DAY * 26,
+                base: Some(2),
+            },
+            Listed {
+                backup: 4,
+                tier: Tier::Monthly,
+                snapped: start + DAY,
+                base: None,
+            },
+        ];
+        let kept = kept_until(&schedule, &listed);
+        assert_eq!(kept.get(..2), Some(&[start + DAY * 28; 2][..]));
+        for (backup, until) in listed.iter().zip(&kept) {
+            let second = Duration::from_secs(1);
+            assert!(
+                !prune(&schedule, &listed, &[], *until - second)
+                    .removed
+                    .contains(&backup.backup)
+            );
+            assert!(
+                prune(&schedule, &listed, &[], *until)
+                    .removed
+                    .contains(&backup.backup)
+            );
+        }
+        let held = [
+            Listed {
+                backup: 1,
+                tier: Tier::Hourly,
+                snapped: start,
+                base: None,
+            },
+            Listed {
+                backup: 2,
+                tier: Tier::Weekly,
+                snapped: start + HOUR,
+                base: Some(1),
+            },
+        ];
+        assert_eq!(
+            kept_until(&schedule, &held).first(),
+            Some(&(start + HOUR + DAY * 28))
         );
     }
 }

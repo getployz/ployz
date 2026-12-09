@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use clap::ArgMatches;
 use ployz_core::{
-    BirthNonce, DockerVolumeName, InspectRequest, MachineTarget, RpcErrorCode, SeedCopyRequest,
-    SeedVolumeRequest, SnapshotGuid, VolumeBirth, VolumeCopy, VolumeOrigin,
+    BackupNowDone, BackupNowRequest, BirthNonce, DockerVolumeName, InspectRequest, MachineTarget,
+    RpcErrorCode, SeedCopyRequest, SeedVolumeRequest, VolumeBirth, VolumeCopy, VolumeOrigin,
     authority::{CopyStep, CopyTerms, Signed, SignerKey, Timestamp, copy::BackupSource},
     backup::ManifestDigest,
     op,
@@ -11,10 +11,58 @@ use ployz_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::cli::value;
+use crate::cli::{positional, value};
 use crate::cluster::{Call, Deadline, Wait};
 use crate::connect::TARGET_RPC_TIMEOUT;
 use crate::handlers::{Error, leaf_matches, store};
+
+pub(in crate::handlers) fn now_command(command: clap::Command) -> clap::Command {
+    store::scoped(command.about("Back up a Volume to the bucket now"))
+        .arg(positional("volume", true).help("Volume name"))
+}
+
+pub(in crate::handlers) fn now(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
+    let matches = leaf_matches(root);
+    let volume = store::volume_name(matches, "volume")?;
+    let view = store::store(root)?.read(&ployz_store::VolumeQuery {
+        environment: store::environment(matches)?,
+        volume: volume.clone(),
+    })?;
+    let origin = view.volume.origin.ok_or_else(|| {
+        Error::conflict(format!(
+            "{volume} isn't deployed yet, so there's nothing to back up."
+        ))
+    })?;
+    let (_, docker) = super::snapshot::located(root)?;
+    let (server, done) = crate::handlers::runtime()?.block_on(async {
+        let writer = super::snapshot::writer(matches, &volume, &docker).await?;
+        let done = writer
+            .client
+            .call_shared::<op::BackupNow>(
+                BackupNowRequest { volume: origin },
+                Call::once()
+                    .to(&MachineTarget::from(&writer.id))
+                    .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+            )
+            .await
+            .map_err(crate::connect::rpc_error)?;
+        Ok::<_, Error>((writer.name, done))
+    })?;
+    let words = match done {
+        BackupNowDone::Started { .. } => format!("Backing up {volume} from {server}."),
+        BackupNowDone::AlreadyRunning => format!("{volume} is already backing up."),
+        BackupNowDone::UpToDate { .. } => {
+            format!("Nothing changed in {volume} since its last backup.")
+        }
+    };
+    out.reply(
+        &json!({ "volume": volume, "server": server, "backup": done }),
+        || crate::ui::stream(format_args!("{words}")),
+    )
+}
 
 pub(super) fn restore_args() -> [clap::Arg; 2] {
     [
@@ -191,7 +239,7 @@ pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
         machine: details.id,
         source: source.clone(),
         source_birth: None,
-        point: SnapshotGuid::new(backup.guid),
+        point: backup.guid,
         taken_at,
         into: into.clone(),
         birth,
@@ -216,7 +264,7 @@ pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
         seed: SeedVolumeRequest {
             name: source,
             into,
-            guid: SnapshotGuid::new(backup.guid),
+            guid: backup.guid,
             r#gen: None,
         },
         step: step.clone(),

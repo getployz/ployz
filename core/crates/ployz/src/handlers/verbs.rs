@@ -854,6 +854,7 @@ pub(crate) const BACKUP_ADD: Verb = Verb::local(
     backup::add_command,
     Run::Result(backup::add),
 )
+.docs("services/backups.md")
 .stdin(&[("--credentials-stdin", Stdin::Only)]);
 pub(crate) const BACKUP_ADOPT: Verb = Verb::local(
     "backup adopt",
@@ -867,7 +868,15 @@ pub(crate) const BACKUP_LIST: Verb = Verb::local(
     Never,
     backup::list_command,
     Run::Result(backup::list),
-);
+)
+.docs("services/backups.md");
+pub(crate) const BACKUP_NOW: Verb = Verb::cloud(
+    "backup now",
+    Never,
+    volume::backup::now_command,
+    Run::Result(volume::backup::now),
+)
+.docs("services/backups.md");
 pub(crate) const RECOVER: Verb = Verb::local(
     "recover",
     Never,
@@ -1321,6 +1330,7 @@ pub(crate) const VERBS: &[Verb] = &[
     BACKUP_ADD,
     BACKUP_ADOPT,
     BACKUP_LIST,
+    BACKUP_NOW,
     BUILD,
     CLOUD_RESET,
     CLUSTER_NAME,

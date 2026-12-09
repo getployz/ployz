@@ -15,6 +15,7 @@ import { ResizeVolumeInput } from "#/modules/volume-run/resize";
 import { VolumeInput } from "#/modules/volume-run/volume-run";
 import { MoveServiceInput } from "#/modules/service-move/service-move";
 import { ActServiceInput } from "#/modules/service-act/service-act";
+import { BackUpVolumeInput } from "#/modules/backups/backups";
 
 /** How one surface carries an option: the field (or fields, together) that holds it, or why it has none. */
 type Carried = { readonly via: string | readonly [string, ...string[]] } | { readonly omitted: string };
@@ -415,6 +416,14 @@ export const OPERATION_PARITY = {
         options: { volume: { via: "volume" }, environment: AGENT_ENVIRONMENT, snapshot: { via: "snapshot" } },
       },
       ui: { absent: "The dashboard's Roll back stages the restore (volume.seed) and the person signs it on the page." },
+    },
+  }),
+  "volume.backup": operation({
+    options: Schema.Struct({ volume: Name, environment: Name }),
+    surfaces: {
+      cli: { absent: "`ployz backup now` reaches the Servers through Server Access, not a Cloud run." },
+      agent: { tool: "volume_backup", options: { volume: { via: "volume" }, environment: AGENT_ENVIRONMENT } },
+      ui: { fn: "backUpNowServerFn", input: BackUpVolumeInput, ungated: "The human presses Back up now.", options: { volume: { via: "volumeId" }, environment: { via: "environment" } } },
     },
   }),
   "service.restart": serviceStopping(),
