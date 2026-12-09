@@ -146,7 +146,7 @@
         ],
         "environment": {},
         "privileged": null,
-        "timeout_millis": null,
+        "timeout_millis": 1800000,
         "user": null
       },
       "update": {

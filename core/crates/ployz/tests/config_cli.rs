@@ -1059,6 +1059,7 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
                 "web.memLimit",
                 "web.placement",
                 "web.preDeployCommand",
+                "web.preDeployTimeout",
                 "web.privateDns",
                 "web.replicas",
                 "web.restartPolicy",
@@ -1088,14 +1089,14 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
         let got = ok(store, &["get", "web"]);
         assert_eq!(
             got.pointer("/settings").unwrap().as_array().unwrap().len(),
-            18
+            19
         );
         // Read beside a Service, its domains show even when it has none.
         assert_eq!(got.get("domains"), Some(&json!([])));
         // Service names are lowercase, so `WEB` reads Service `web` with its domains.
         assert_eq!(ok(store, &["get", "WEB"]).get("domains"), Some(&json!([])));
         assert_eq!(
-            got.pointer("/settings/9"),
+            got.pointer("/settings/10"),
             Some(&json!({ "path": "web.replicas", "value": 3, "default": 1, "apply": "staged" }))
         );
         assert_eq!(
@@ -1109,6 +1110,7 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
                 "restartPolicy": "unless-stopped",
                 "startCommand": "nginx -g 'daemon off;'",
                 "stopGracePeriod": 30,
+                "preDeployTimeout": 300,
             }))
         );
 
@@ -1190,6 +1192,27 @@ fn a_service_takes_a_stop_signal_and_grace_period() {
         ok(store, &["unset", "web.stopSignal", "web.stopGracePeriod"]);
         assert_eq!(setting(store, "web.stopSignal"), Value::Null);
         assert_eq!(setting(store, "web.stopGracePeriod"), json!(30));
+    }
+}
+
+#[test]
+fn a_service_takes_a_pre_deploy_timeout_up_to_an_hour() {
+    for store in &targets() {
+        shop_with_web(store);
+        assert_eq!(setting(store, "web.preDeployTimeout"), json!(300));
+        let set = ok(store, &["set", "web.preDeployTimeout=1800"]);
+        assert_eq!(set.get("staged"), Some(&json!(["web.preDeployTimeout"])));
+        assert_eq!(setting(store, "web.preDeployTimeout"), json!(1800));
+        for assignment in ["web.preDeployTimeout=0", "web.preDeployTimeout=3601"] {
+            let refused = error(store, &["set", assignment]);
+            assert_eq!(refused["code"], "invalid_argument", "{refused}");
+            assert_eq!(
+                refused["message"],
+                "preDeployTimeout: Use 1 to 3600 seconds."
+            );
+        }
+        ok(store, &["unset", "web.preDeployTimeout"]);
+        assert_eq!(setting(store, "web.preDeployTimeout"), json!(300));
     }
 }
 
@@ -3780,11 +3803,11 @@ fn get_patch_get_round_trips_and_the_environment_shows_only_what_is_set() {
         assert_eq!(whole.get("values"), None);
         assert_eq!(
             whole["hidden_defaults"],
-            json!(13),
-            "the 18 Settings less the 5 shown"
+            json!(14),
+            "the 19 Settings less the 5 shown"
         );
         let all = ok(store, &["get", "--all"]);
-        assert_eq!(all["settings"].as_array().unwrap().len(), 18);
+        assert_eq!(all["settings"].as_array().unwrap().len(), 19);
         assert_eq!(all.get("hidden_defaults"), None);
 
         ok(store, &["set", "web.memLimit=1GiB"]);

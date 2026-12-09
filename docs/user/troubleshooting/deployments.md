@@ -288,8 +288,9 @@ None of the service's replicas were replaced, so the old version keeps running. 
 starts, Ployz runs its pre-deploy command, and when it fails the deploy stops.
 
 - Read the service's card on the deployment's page: the command's output is there.
-- `timed out` means it ran longer than 5 minutes. Make it faster, or run the slow part outside
-  the deploy.
+- `timed out` means it ran longer than its timeout, 5 minutes by default. Raise the service's
+  [Pre-deploy timeout](../services/settings.md#pre-deploy-timeout) up to an hour, make it faster,
+  or run the slow part outside the deploy.
 - To try the command in a running replica, use the CLI (CLI-only for now):
 
   ```sh

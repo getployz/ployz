@@ -132,6 +132,7 @@ fn an_image_service_shows_every_setting_with_its_default() {
             "web.memLimit",
             "web.placement",
             "web.preDeployCommand",
+            "web.preDeployTimeout",
             "web.privateDns",
             "web.replicas",
             "web.restartPolicy",
@@ -154,6 +155,7 @@ fn an_image_service_shows_every_setting_with_its_default() {
             { "path": "web.memLimit", "value": null, "default": null, "apply": "staged" },
             { "path": "web.placement", "value": null, "default": null, "apply": "staged" },
             { "path": "web.preDeployCommand", "value": null, "default": null, "apply": "staged" },
+            { "path": "web.preDeployTimeout", "value": 300, "default": 300, "apply": "staged" },
             { "path": "web.privateDns", "value": "web", "default": "web", "apply": "staged" },
             { "path": "web.registryCredential", "value": null, "default": null, "apply": "immediate" },
             { "path": "web.replicas", "value": 1, "default": 1, "apply": "staged" },
@@ -169,7 +171,7 @@ fn an_image_service_shows_every_setting_with_its_default() {
     );
     assert_eq!(
         json!(view.values),
-        json!({ "autoDeploy": false, "image": "nginx:1", "maxRetries": 10, "privateDns": "web", "replicas": 1, "restartPolicy": "unless-stopped", "stopGracePeriod": 30 })
+        json!({ "autoDeploy": false, "image": "nginx:1", "maxRetries": 10, "privateDns": "web", "replicas": 1, "restartPolicy": "unless-stopped", "stopGracePeriod": 30, "preDeployTimeout": 300 })
     );
 }
 
@@ -192,7 +194,7 @@ fn the_whole_environment_shows_only_what_is_set_unless_all() {
         ..EnvironmentQuery::default()
     };
     let all = store.read(&who, &query).unwrap();
-    assert_eq!(all.settings.len(), 18);
+    assert_eq!(all.settings.len(), 19);
     assert_eq!(get(&store, &who, Some("web.cpuLimit")).settings.len(), 1);
 }
 
@@ -683,6 +685,7 @@ fn wrong_paths_and_values_name_the_fix() {
             "memLimit",
             "placement",
             "preDeployCommand",
+            "preDeployTimeout",
             "privateDns",
             "registryCredential",
             "replicas",

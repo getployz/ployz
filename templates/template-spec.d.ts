@@ -82,7 +82,7 @@ export type TemplateMount = { service: string, path: string, };
 
 export type TemplatePublic = { port?: number, };
 
-export type TemplateService = { key: string, source: TemplateSource, template?: ServiceTemplate, startCommand?: string, preDeployCommand?: string, healthcheck?: TemplateHealthcheck, replicas?: Replicas, stopGracePeriod?: number, stopSignal?: ServiceStopSignal, restartPolicy?: ServiceRestartPolicy, public?: TemplatePublic, env: { [key in string]: TemplateEnvEntry }, };
+export type TemplateService = { key: string, source: TemplateSource, template?: ServiceTemplate, startCommand?: string, preDeployCommand?: string, preDeployTimeout?: number, healthcheck?: TemplateHealthcheck, replicas?: Replicas, stopGracePeriod?: number, stopSignal?: ServiceStopSignal, restartPolicy?: ServiceRestartPolicy, public?: TemplatePublic, env: { [key in string]: TemplateEnvEntry }, };
 
 export type TemplateSource = { "kind": "image", image: string, };
 

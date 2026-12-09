@@ -713,6 +713,17 @@
                 "title": "Pre-deploy command",
                 "type": "string"
               },
+              "preDeployTimeout": {
+                "default": 300,
+                "description": "Seconds the pre-deploy command may run before the Deploy fails.",
+                "examples": [
+                  1800
+                ],
+                "maximum": 3600,
+                "minimum": 1,
+                "title": "Pre-deploy timeout",
+                "type": "integer"
+              },
               "preferredBuilder": {
                 "anyOf": [
                   {
@@ -990,6 +1001,7 @@
                     "memLimit",
                     "placement",
                     "preDeployCommand",
+                    "preDeployTimeout",
                     "preferredBuilder",
                     "privateDns",
                     "replicas",

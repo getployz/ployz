@@ -921,6 +921,10 @@ pub fn settings(spec: &RequestedServiceSpec, mounted: MountLines) -> Vec<Shown> 
             hook.remove("environment"),
             true,
         );
+        lines.extend(
+            hook.remove("timeout_millis")
+                .map(|millis| hook_timeout(&millis)),
+        );
     }
     lines.extend(mounted.lines);
     leave_out_mounts(spec, &mut fields, &mounted.targets);
@@ -965,6 +969,10 @@ pub(super) fn others(spec: &RequestedServiceSpec, lined: &[String], scoped: bool
             hook.remove("environment"),
             scoped,
         );
+        lines.extend(
+            hook.remove("timeout_millis")
+                .map(|millis| hook_timeout(&millis)),
+        );
         changed(&mut lines, "pre-deploy ", hook, &defaults.hook);
     }
     leave_out_mounts(spec, &mut fields, lined);
@@ -996,6 +1004,22 @@ pub(super) fn others(spec: &RequestedServiceSpec, lined: &[String], scoped: bool
     }
     changed(&mut lines, "", container, &defaults.container);
     lines
+}
+
+fn hook_timeout(millis: &Value) -> Shown {
+    let Some(millis) = millis.as_u64() else {
+        return Shown::words("pre-deploy timeout_millis ").and_value(millis);
+    };
+    let (count, unit) = match millis {
+        0 => (0, " s"),
+        millis if millis % 3_600_000 == 0 => (millis / 3_600_000, " h"),
+        millis if millis % 60_000 == 0 => (millis / 60_000, " min"),
+        millis if millis % 1000 == 0 => (millis / 1000, " s"),
+        millis => (millis, " ms"),
+    };
+    Shown::words("pre-deploy timeout ")
+        .and_text(&count.to_string())
+        .and_words(unit)
 }
 
 /// Hide the fixed values clearing leaves that no person set: a Provisioned Volume's
