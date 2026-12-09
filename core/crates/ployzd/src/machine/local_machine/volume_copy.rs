@@ -220,19 +220,21 @@ impl LocalMachine {
                         },
                     )
                     .await?;
-                if super::backup_restore::has_landed(&request, &view) {
-                    return Ok(view);
-                }
-                if super::backup_restore::kept(
+                match super::backup_restore::kept(
                     self.owner.data_dir().to_path_buf(),
                     (*request).clone(),
                     step,
+                    &view,
                 )
                 .await?
                 {
-                    self.restore_in_background(*request, step);
+                    super::backup_restore::Kept::Landed => Ok(view),
+                    super::backup_restore::Kept::Started => {
+                        self.restore_in_background(*request, step);
+                        Ok(VolumeCopyView::of(None))
+                    }
+                    super::backup_restore::Kept::Running => Ok(VolumeCopyView::of(None)),
                 }
-                Ok(VolumeCopyView::of(None))
             }
         }
     }

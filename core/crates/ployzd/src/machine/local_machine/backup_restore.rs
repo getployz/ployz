@@ -35,6 +35,15 @@ struct PendingRestore {
     step: StepDigest,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     failed: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    landed: bool,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum Kept {
+    Landed,
+    Started,
+    Running,
 }
 
 fn path(data_dir: &Path, into: &DockerVolumeName) -> PathBuf {
@@ -70,28 +79,43 @@ pub(super) async fn kept(
     data_dir: PathBuf,
     request: SeedCopyRequest,
     step: StepDigest,
-) -> Result<bool, Error> {
-    tokio::task::spawn_blocking(move || keep(&data_dir, &request, step))
+    view: &VolumeCopyView,
+) -> Result<Kept, Error> {
+    let carried = carries_birth(&request, view);
+    tokio::task::spawn_blocking(move || keep(&data_dir, &request, step, carried))
         .await
         .map_err(|error| BackupError::File(io::Error::other(error)))?
 }
 
-fn keep(data_dir: &Path, request: &SeedCopyRequest, step: StepDigest) -> Result<bool, Error> {
+fn keep(
+    data_dir: &Path,
+    request: &SeedCopyRequest,
+    step: StepDigest,
+    carried: bool,
+) -> Result<Kept, Error> {
     let mut running = restoring();
     let into = request.seed.into.to_string();
     match running.get(&into) {
-        Some(held) if *held == step => return Ok(false),
+        Some(held) if *held == step => return Ok(Kept::Running),
         Some(_) => return Err(BackupError::RestoreRunning.into()),
         None => {}
     }
-    if let Some(PendingRestore {
-        step: kept,
-        failed: Some(failure),
-        ..
-    }) = read(&path(data_dir, &request.seed.into))?
-        && kept == step
-    {
-        return Err(BackupError::Restore(failure).into());
+    match read(&path(data_dir, &request.seed.into))? {
+        Some(held) if held.landed => {
+            return match held.request.seed.guid == request.seed.guid && carried {
+                true => Ok(Kept::Landed),
+                false => Err(BackupError::Restore(
+                    "this Volume already holds another restore".to_owned(),
+                )
+                .into()),
+            };
+        }
+        Some(PendingRestore {
+            step: kept,
+            failed: Some(failure),
+            ..
+        }) if kept == step => return Err(BackupError::Restore(failure).into()),
+        _ => {}
     }
     write(
         data_dir,
@@ -99,10 +123,11 @@ fn keep(data_dir: &Path, request: &SeedCopyRequest, step: StepDigest) -> Result<
             request: request.clone(),
             step,
             failed: None,
+            landed: false,
         },
     )?;
     running.insert(into, step);
-    Ok(true)
+    Ok(Kept::Started)
 }
 
 fn claim_kept(data_dir: &Path) -> Vec<(SeedCopyRequest, StepDigest)> {
@@ -121,6 +146,7 @@ fn claim_kept(data_dir: &Path) -> Vec<(SeedCopyRequest, StepDigest)> {
                 request,
                 step,
                 failed: None,
+                landed: false,
             })) => {
                 let into = request.seed.into.to_string();
                 if path != self::path(data_dir, &request.seed.into) || running.contains_key(&into) {
@@ -143,9 +169,13 @@ fn settle(data_dir: &Path, request: &SeedCopyRequest, step: StepDigest, ended: E
     let kept = path(data_dir, &request.seed.into);
     let settled = match (read(&kept), ended) {
         (Ok(Some(held)), _) if held.step != step => Ok(()),
-        (Ok(Some(_)), Ended::Landed) => {
-            std::fs::remove_file(&kept).map_err(|error| BackupError::File(error).into())
-        }
+        (Ok(Some(held)), Ended::Landed) => write(
+            data_dir,
+            &PendingRestore {
+                landed: true,
+                ..held
+            },
+        ),
         (Ok(Some(held)), Ended::Failed(failure)) => write(
             data_dir,
             &PendingRestore {
@@ -312,19 +342,11 @@ impl LocalMachine {
     }
 }
 
-pub(super) fn has_landed(request: &SeedCopyRequest, view: &VolumeCopyView) -> bool {
-    let newest = match &view.copy {
-        Some(VolumeCopy::Root {
-            newest: Some(newest),
-            ..
-        }) => newest.guid,
-        _ => return false,
-    };
-    newest == request.seed.guid
-        && ployz_core::authority::copy::open_listed(&request.step)
-            .ok()
-            .and_then(|step| VolumeOrigin::of(&step.birth).ok())
-            .is_some_and(|birth| landed(view, birth))
+fn carries_birth(request: &SeedCopyRequest, view: &VolumeCopyView) -> bool {
+    ployz_core::authority::copy::open_listed(&request.step)
+        .ok()
+        .and_then(|step| VolumeOrigin::of(&step.birth).ok())
+        .is_some_and(|birth| landed(view, birth))
 }
 
 fn landed(view: &VolumeCopyView, birth: VolumeOrigin) -> bool {

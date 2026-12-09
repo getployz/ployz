@@ -284,9 +284,8 @@ pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
             match seeded.copy {
                 Some(VolumeCopy::Root {
                     origin: Some(landed),
-                    newest: Some(newest),
                     ..
-                }) if landed == born && newest.guid == backup.guid => return Ok::<_, Error>(()),
+                }) if landed == born => return Ok::<_, Error>(()),
                 Some(VolumeCopy::Root { .. }) => {
                     return Err(Error::conflict(format!(
                         "{name} on the Server is another Volume than this restore made."

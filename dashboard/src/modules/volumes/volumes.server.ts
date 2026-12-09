@@ -248,7 +248,7 @@ export const sendRestoreStep = Effect.fn("Volumes.sendRestoreStep")(function* (o
   if (seeded.copy === null && restore.backupLandsAs !== null) return "copying" as const;
   if (seeded.copy === null) return yield* refuse("The Server no longer holds this restore's copy. Discard the restored volume, then restore again.");
   if (seeded.copy.kind !== "root") return "copying" as const;
-  if (restore.backupLandsAs !== null && (seeded.copy.origin !== restore.backupLandsAs || seeded.copy.newest?.guid !== restore.seed.guid)) {
+  if (restore.backupLandsAs !== null && seeded.copy.origin !== restore.backupLandsAs) {
     return yield* refuse("Another volume on that Server already has this name. Discard the restored volume, then restore again.");
   }
   return "landed" as const;
@@ -393,7 +393,7 @@ export const runRestore = Effect.fn("Volumes.runRestore")(function* (
     const name = done.into;
     const held = yield* withSession(organization.id, (session) =>
       session.volumeSwitch(input.server, { command: "inspect_volume_copy", payload: { name } }));
-    if (held.copy?.kind === "root" && held.copy.origin === restored.origin && held.copy.newest?.guid === input.guid) return { copy: "landed" as const };
+    if (held.copy?.kind === "root" && held.copy.origin === restored.origin) return { copy: "landed" as const };
   }
   const pending = restored?.restore?.state === "pending" && !restored.restore.moved ? restored.restore : null;
   const from = volumes.find((volume) => volume.name === pending?.from);
