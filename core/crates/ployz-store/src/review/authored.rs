@@ -109,10 +109,11 @@ impl Compared {
 }
 /// In the order a Service's rows list them, but for managed hostnames, which list
 /// after its routes.
-const COMPARED: [Compared; 18] = [
+const COMPARED: [Compared; 20] = [
     Compared::of(ServiceSetting::PreDeployCommand),
     Compared::of(ServiceSetting::PreDeployTimeout),
     Compared::of(ServiceSetting::StartCommand),
+    Compared::of(ServiceSetting::ReplaceEntrypoint),
     Compared::of(ServiceSetting::Healthcheck),
     Compared::of(ServiceSetting::RestartPolicy),
     Compared::of(ServiceSetting::MaxRetries),
@@ -120,6 +121,7 @@ const COMPARED: [Compared; 18] = [
     Compared::of(ServiceSetting::StopSignal),
     Compared::of(ServiceSetting::StopGracePeriod),
     Compared::of(ServiceSetting::SnapshotBeforeStart),
+    Compared::of(ServiceSetting::After),
     Compared::of(ServiceSetting::Replicas),
     Compared::of(ServiceSetting::Placement),
     Compared::of(ServiceSetting::CpuLimit),
@@ -742,6 +744,8 @@ fn service_changes(
         pre_deploy_command: _,
         pre_deploy_timeout: _,
         start_command: _,
+        replace_entrypoint: _,
+        after: _,
         healthcheck: _,
         restart_policy: _,
         max_retries: _,
@@ -2768,9 +2772,10 @@ mod tests {
             config: AuthoredServiceConfig {
                 version: 2,
                 source,
-                pre_deploy_command: Some("migrate".to_owned()),
+                pre_deploy_command: Some("migrate".into()),
                 pre_deploy_timeout: None,
-                start_command: Some("serve".to_owned()),
+                start_command: Some("serve".into()),
+                replace_entrypoint: None,
                 healthcheck: ServiceHealthcheck::None,
                 restart_policy: ServiceRestartPolicy(RestartPolicy::UnlessStopped),
                 max_retries: 10,
@@ -2778,6 +2783,7 @@ mod tests {
                 stop_signal: None,
                 stop_grace_period: None,
                 snapshot_before_start: Vec::new(),
+                after: Vec::new(),
                 replicas: Replicas::Count(1),
                 placement: None,
                 cpu_limit: None,

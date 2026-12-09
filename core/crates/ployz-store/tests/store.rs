@@ -125,6 +125,7 @@ fn an_image_service_shows_every_setting_with_its_default() {
     assert_eq!(
         paths(&created.staged),
         [
+            "web.after",
             "web.cpuLimit",
             "web.healthcheck",
             "web.image",
@@ -134,6 +135,7 @@ fn an_image_service_shows_every_setting_with_its_default() {
             "web.preDeployCommand",
             "web.preDeployTimeout",
             "web.privateDns",
+            "web.replaceEntrypoint",
             "web.replicas",
             "web.restartPolicy",
             "web.snapshotBeforeStart",
@@ -148,6 +150,7 @@ fn an_image_service_shows_every_setting_with_its_default() {
     assert_eq!(
         serde_json::to_value(&view.settings).unwrap(),
         json!([
+            { "path": "web.after", "value": null, "default": null, "apply": "staged" },
             { "path": "web.cpuLimit", "value": null, "default": null, "apply": "staged" },
             { "path": "web.healthcheck", "value": null, "default": null, "apply": "staged" },
             { "path": "web.image", "value": "nginx:1", "default": null, "apply": "staged" },
@@ -158,6 +161,7 @@ fn an_image_service_shows_every_setting_with_its_default() {
             { "path": "web.preDeployTimeout", "value": 300, "default": 300, "apply": "staged" },
             { "path": "web.privateDns", "value": "web", "default": "web", "apply": "staged" },
             { "path": "web.registryCredential", "value": null, "default": null, "apply": "immediate" },
+            { "path": "web.replaceEntrypoint", "value": null, "default": null, "apply": "staged" },
             { "path": "web.replicas", "value": 1, "default": 1, "apply": "staged" },
             { "path": "web.restartPolicy", "value": "unless-stopped", "default": "unless-stopped", "apply": "staged" },
             { "path": "web.snapshotBeforeStart", "value": null, "default": null, "apply": "staged" },
@@ -194,7 +198,7 @@ fn the_whole_environment_shows_only_what_is_set_unless_all() {
         ..EnvironmentQuery::default()
     };
     let all = store.read(&who, &query).unwrap();
-    assert_eq!(all.settings.len(), 19);
+    assert_eq!(all.settings.len(), 21);
     assert_eq!(get(&store, &who, Some("web.cpuLimit")).settings.len(), 1);
 }
 
@@ -510,6 +514,73 @@ fn set_stages_text_values_and_unset_restores_the_default() {
 }
 
 #[test]
+fn a_new_start_command_keeps_the_image_entrypoint_until_told_to_replace_it() {
+    let (store, who) = shop();
+    store
+        .write(
+            &who,
+            &edit(
+                None,
+                vec![set(
+                    "web.startCommand",
+                    json!("postgres -c shared_buffers=256MB"),
+                )],
+            ),
+        )
+        .unwrap();
+    assert_eq!(value(&store, &who, "web.replaceEntrypoint"), Value::Null);
+
+    store
+        .write(
+            &who,
+            &edit(None, vec![set("web.replaceEntrypoint", json!(true))]),
+        )
+        .unwrap();
+    assert_eq!(value(&store, &who, "web.replaceEntrypoint"), json!(true));
+
+    store
+        .write(
+            &who,
+            &edit(
+                None,
+                vec![Change::Unset {
+                    path: path("web.replaceEntrypoint"),
+                }],
+            ),
+        )
+        .unwrap();
+    assert_eq!(value(&store, &who, "web.replaceEntrypoint"), Value::Null);
+}
+
+#[test]
+fn a_command_given_as_a_json_list_runs_as_arguments() {
+    let (store, who) = shop();
+    store
+        .write(
+            &who,
+            &edit(
+                None,
+                vec![set(
+                    "web.preDeployCommand",
+                    json!(r#"["snuba", "bootstrap", "--force"]"#),
+                )],
+            ),
+        )
+        .unwrap();
+    assert_eq!(
+        value(&store, &who, "web.preDeployCommand"),
+        json!(["snuba", "bootstrap", "--force"])
+    );
+    let refused = store
+        .write(
+            &who,
+            &edit(None, vec![set("web.preDeployCommand", json!(["", "x"]))]),
+        )
+        .unwrap_err();
+    assert_eq!(refused.code, RpcErrorCode::InvalidArgument);
+}
+
+#[test]
 fn an_edit_that_changes_nothing_keeps_the_revision() {
     let (store, who) = shop();
     let edited = store
@@ -677,6 +748,7 @@ fn wrong_paths_and_values_name_the_fix() {
     assert_eq!(
         error.details["valid_children"],
         json!([
+            "after",
             "cpuLimit",
             "healthcheck",
             "image",
@@ -688,6 +760,7 @@ fn wrong_paths_and_values_name_the_fix() {
             "preDeployTimeout",
             "privateDns",
             "registryCredential",
+            "replaceEntrypoint",
             "replicas",
             "restartPolicy",
             "snapshotBeforeStart",

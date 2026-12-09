@@ -8,6 +8,7 @@ import { Field, FieldContent, FieldDescription, FieldLabel } from "#/components/
 import { InputGroupButton } from "#/components/ui/input-group";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
 import { SettingsDisclosure } from "./settings-disclosure";
+import { CommandPrefix, NeedsShell, SHELL_MODE } from "./CommandPrefix";
 import { SettingsField, SettingsGroup } from "#/components/settings/settings-group";
 import { serviceSetting, settingError } from "#/modules/config-store/catalog";
 import { healthcheckOf, healthcheckValue, type Healthcheck, type HealthcheckKind } from "#/modules/config-store/healthcheck";
@@ -17,6 +18,7 @@ import type { Write } from "#/modules/config-store/store-write";
 import { ServiceSettingInput } from "#/components/settings/ServiceSettingInput";
 
 const { path, command, timeoutSeconds } = serviceSetting("healthcheck").properties;
+const commandLine = command.anyOf.find((alternative) => alternative.type === "string");
 
 const KINDS = {
   path: {
@@ -26,13 +28,13 @@ const KINDS = {
   },
   command: {
     add: "Command", label: "Healthcheck command", field: "Command", chip: "CMD",
-    validate: (raw) => settingError({ ...command, title: "command", description: "", type: "string" }, raw),
+    validate: (raw) => settingError({ ...commandLine, title: "command", description: "", type: "string" }, raw),
   },
 } satisfies Record<HealthcheckKind, { add: string; label: string; field: string; chip: ReactNode; validate: (raw: string) => string | null }>;
 
 const shown = (value: JsonValue) => shownValue(value) || "off";
 
-type Draft = { kind: HealthcheckKind; text: string; error: string | null };
+type Draft = { kind: HealthcheckKind; text: string; error: string | null; direct?: boolean };
 
 export type HealthcheckSetting = {
   value: JsonValue | undefined;
@@ -73,7 +75,7 @@ function HealthcheckFields({ check, change, set, label = "Healthcheck", descript
     }
     const error = KINDS[kind].validate(next);
     if (error) return setDraft({ kind, text, error });
-    set(healthcheckValue({ kind, text: next, timeoutSeconds: check?.timeoutSeconds ?? timeoutSeconds.default }));
+    set(healthcheckValue({ kind, text: next, timeoutSeconds: check?.timeoutSeconds ?? timeoutSeconds.default, direct: check?.kind === kind && check.direct }));
     setDraft({ kind, text: next, error: null });
   }
 
@@ -130,15 +132,19 @@ export function HealthcheckSettings(props: HealthcheckSetting) {
   const check = healthcheckOf(props.value);
   return (
     <SettingsDisclosure label="Healthcheck" hint={HINT} addLabel="Healthcheck" configured={check !== null}>
-      {(close) => <HealthcheckGroup key={check ? `${check.kind}:${check.text}` : ""} check={check} close={close} {...props} />}
+      {(close) => <HealthcheckGroup key={check?.kind ?? ""} check={check} close={close} {...props} />}
     </SettingsDisclosure>
   );
 }
 
 function HealthcheckGroup({ check, change, set, close }: HealthcheckSetting & { check: Healthcheck | null; close: () => void }) {
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const source = check ? `${check.text}:${check.direct === true}` : "";
+  const [edit, setEdit] = useState<{ source: string; draft: Draft | null }>({ source, draft: null });
+  const draft = edit.source === source ? edit.draft : null;
+  const setDraft = (next: Draft | null) => setEdit({ source, draft: next });
   const kind = draft?.kind ?? check?.kind ?? "path";
   const text = draft?.text ?? check?.text ?? "";
+  const direct = draft?.direct ?? (check?.kind === "command" && check.direct === true);
   const isDirty = draft !== null && (check === null || draft.kind !== check.kind || draft.text !== check.text);
 
   function confirm() {
@@ -148,9 +154,14 @@ function HealthcheckGroup({ check, change, set, close }: HealthcheckSetting & { 
       return setDraft(null);
     }
     const error = KINDS[kind].validate(next);
-    if (error) return setDraft({ kind, text, error });
-    set(healthcheckValue({ kind, text: next, timeoutSeconds: check?.timeoutSeconds ?? timeoutSeconds.default }));
-    setDraft({ kind, text: next, error: null });
+    if (error) return setDraft({ kind, text, error, direct });
+    set(healthcheckValue({ kind, text: next, timeoutSeconds: check?.timeoutSeconds ?? timeoutSeconds.default, direct }));
+    setDraft({ kind, text: next, error: null, direct });
+  }
+
+  function runDirect(next: boolean) {
+    setDraft({ kind, text, error: null, direct: next });
+    if (check?.kind === "command" && !isDirty && next !== direct) set(healthcheckValue({ ...check, direct: next }));
   }
 
   return (
@@ -174,9 +185,12 @@ function HealthcheckGroup({ check, change, set, close }: HealthcheckSetting & { 
         <ConfirmableInput key={kind} autoFocus={draft !== null} aria-label={KINDS[kind].label} aria-invalid={draft?.error ? true : undefined} error={draft?.error}
           isChanged={change !== undefined} isDirty={isDirty} title={change ? `Deployed: ${shown(change.before)}` : undefined}
           placeholder={kind === "path" ? "/health" : "pg_isready"}
-          value={text} onValueChange={(next) => setDraft({ kind, text: next, error: null })}
+          startAddon={kind === "command" && (text !== "" || direct) ? <CommandPrefix field={KINDS.command.label} mode={{ ...SHELL_MODE, on: !direct, onChange: (on) => runDirect(!on) }} /> : undefined}
+          value={text} onValueChange={(next) => setDraft({ kind, text: next, error: null, direct })}
           onCancel={() => setDraft(null)} onConfirm={confirm} />
-      } />
+      }>
+        {kind === "command" ? <NeedsShell text={text} direct={direct} onShell={() => runDirect(false)} /> : null}
+      </SettingsField>
       {check ? (
         <SettingsField label="Timeout" commit="confirm" control={
           <ServiceSettingInput ariaLabel="Healthcheck timeout" inputMode="numeric" suffix="seconds" placeholder={String(timeoutSeconds.default)}

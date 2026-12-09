@@ -21,16 +21,16 @@ export type CanvasInspectorSelection = {
  * inspector route type only means editing this hook.
  */
 export function useCanvasInspectorSelection(): CanvasInspectorSelection {
-  const serviceMatch = useMatch({
+  const selectedServiceId = useMatch({
     from: ENVIRONMENT_SERVICE_ROUTE_ID,
     shouldThrow: false,
-  });
-  const resourceMatch = useMatch({
+    select: (match) => match.params.serviceId,
+  }) ?? null;
+  const selectedResourceId = useMatch({
     from: ENVIRONMENT_RESOURCE_ROUTE_ID,
     shouldThrow: false,
-  });
-  const selectedServiceId = serviceMatch?.params.serviceId ?? null;
-  const selectedResourceId = resourceMatch?.params.resourceId ?? null;
+    select: (match) => match.params.resourceId,
+  }) ?? null;
   const selectedNodeId = selectedServiceId ?? selectedResourceId;
 
   return {

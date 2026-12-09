@@ -21,7 +21,7 @@ function container(id: string, state: string, health = "healthy"): RuntimeContai
 }
 
 function runtimeService(identity: string, containers: RuntimeContainerRecord[], hookContainers: RuntimeContainerRecord[] = []): RuntimeServiceRecord {
-  return { id: identity, identity, serviceId: identity, containers, hookContainers, observedAt: "2026-09-23T00:00:00Z" };
+  return { id: identity, identity, serviceId: identity, containers, hookContainers };
 }
 
 it("counts working services once, excluding stopped containers, hooks, and other environments", () => {

@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    BuildMethod, ConfigError, FileMode, ServiceConfig, ServiceEnvValue, ServiceHealthcheck,
-    ServiceSource, ValuePart, VolumeKind, parse_service_config,
+    BuildMethod, ConfigError, FileMode, ServiceCommand, ServiceConfig, ServiceEnvValue,
+    ServiceHealthcheck, ServiceSource, ValuePart, VolumeKind, parse_service_config,
 };
 use crate::{
     ByteQuantity, ConfigFileName, ConfigMount, ConfigName, ConfigSpec, ConfiguredHealthcheck,
@@ -265,7 +265,7 @@ pub fn lower_deployment(input: LowerDeploymentInput) -> Result<DeployIntent, Con
         .into_iter()
         .map(|mut snapshot| Ok((parse_service_config(snapshot.config.take())?, snapshot)))
         .collect::<Result<Vec<_>, ConfigError>>()?;
-    let dependencies = deployment_dependencies(&snapshots, &input.lineages, &config_sources);
+    let dependencies = deployment_dependencies(&snapshots, &input.lineages, &config_sources)?;
     let namespace = &input.namespace;
     let sources = Sources {
         namespace,
@@ -440,12 +440,17 @@ fn lower_snapshot(
         ));
     }
     let pre_deploy = lower_hook(
-        config.pre_deploy_command,
+        config.pre_deploy_command.as_ref(),
         snapshot.setup_commands,
         config.pre_deploy_timeout,
     )?;
-    let (entrypoint, command) =
-        lower_start_command(config.start_command.as_deref(), snapshot.built_with)?;
+    let (entrypoint, command) = lower_start_command(
+        config.start_command.as_ref(),
+        config.replaces_entrypoint(),
+        snapshot.built_with,
+    )?;
+    let runs_image_entrypoint =
+        entrypoint.is_empty() && snapshot.built_with != Some(BuildMethod::Railpack);
     let (placement, regions, rows) = lower_placement(
         &limits.replicas,
         &sources.region.cloned().unwrap_or_default(),
@@ -518,7 +523,11 @@ fn lower_snapshot(
     };
     spec.container.stop_signal = stop_signal
         .map(super::ServiceStopSignal::name)
-        .or_else(|| spec.container.default_stop_signal())
+        .or_else(|| {
+            (!runs_image_entrypoint)
+                .then(|| spec.container.default_stop_signal())
+                .flatten()
+        })
         .map(str::to_owned);
     spec.set_volume_graph(ServiceVolumeGraph::parse(volumes, mounts).map_err(lowering_error)?)
         .map_err(mount_error)?;
@@ -810,21 +819,27 @@ fn lower_ports(
 
 /// The pre-deploy hook: the Service's own command, then each setup command.
 fn lower_hook(
-    pre_deploy_command: Option<String>,
+    pre_deploy_command: Option<&ServiceCommand>,
     setup_commands: Vec<String>,
     timeout_seconds: Option<u16>,
 ) -> Result<Option<PreDeployHook>, ConfigError> {
-    let command = |command: &str| vec!["/bin/sh".into(), "-c".into(), command.into()];
-    let mut hook_commands: Vec<String> = pre_deploy_command.into_iter().collect();
+    let shell = |command: &str| vec!["/bin/sh".into(), "-c".into(), command.into()];
+    let mut setups = Vec::new();
     for mut setup in setup_commands {
         super::validation::trimmed(&mut setup, "setupCommands", 2000)?;
-        hook_commands.push(setup);
+        setups.push(setup);
     }
-    // Each command is its own positional argument run by its own shell, so a
-    // trailing comment or quote in one can never swallow or change the next.
-    let hook_command = match hook_commands.as_slice() {
-        [] => None,
-        [only] => Some(command(only)),
+    let own = pre_deploy_command.map(|command| match command {
+        ServiceCommand::Line(line) => line.clone(),
+        ServiceCommand::Args(args) => shell_quoted(args),
+    });
+    let hook_command = match (pre_deploy_command, setups.as_slice()) {
+        (None, []) => None,
+        (Some(ServiceCommand::Args(args)), []) => Some(args.clone()),
+        (Some(ServiceCommand::Line(line)), []) => Some(shell(line)),
+        (None, [only]) => Some(shell(only)),
+        // Each command is its own positional argument run by its own shell, so a
+        // trailing comment or quote in one can never swallow or change the next.
         _ => Some(
             [
                 "/bin/sh",
@@ -834,7 +849,8 @@ fn lower_hook(
             ]
             .into_iter()
             .map(String::from)
-            .chain(hook_commands)
+            .chain(own)
+            .chain(setups)
             .collect(),
         ),
     };
@@ -851,21 +867,34 @@ fn lower_hook(
         .transpose()
 }
 
+fn shell_quoted(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| format!("'{}'", arg.replace('\'', r"'\''")))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The entrypoint and command a start command sets.
 ///
-/// Railway's start command rules: Railpack's `/bin/bash -c` ENTRYPOINT runs the
-/// command as one shell string; any other image has it replace ENTRYPOINT and
-/// CMD, split into argv without a shell. An empty split keeps the image's own.
+/// Railpack's `/bin/bash -c` ENTRYPOINT runs a line as one shell string.
 fn lower_start_command(
-    start_command: Option<&str>,
+    start_command: Option<&ServiceCommand>,
+    replaces_entrypoint: bool,
     built_with: Option<BuildMethod>,
 ) -> Result<(Vec<String>, Vec<String>), ConfigError> {
-    Ok(match start_command {
-        None => (Vec::new(), Vec::new()),
-        Some(start) if built_with == Some(BuildMethod::Railpack) => {
-            (Vec::new(), vec![start.to_owned()])
+    let railpack = built_with == Some(BuildMethod::Railpack);
+    let args = match start_command {
+        None => return Ok((Vec::new(), Vec::new())),
+        Some(ServiceCommand::Line(line)) if railpack => {
+            return Ok((Vec::new(), vec![line.clone()]));
         }
-        Some(start) => (super::split_start_command(start)?, Vec::new()),
+        Some(ServiceCommand::Line(line)) => super::split_start_command(line)?,
+        Some(ServiceCommand::Args(args)) => args.clone(),
+    };
+    Ok(if replaces_entrypoint || railpack {
+        (args, Vec::new())
+    } else {
+        (Vec::new(), args)
     })
 }
 
@@ -887,11 +916,17 @@ const HEALTHCHECK_TIMEOUT_MILLIS: u64 = 5_000;
 const HEALTHCHECK_START_INTERVAL_MILLIS: u64 = 1_000;
 const HEALTHCHECK_RETRIES: u32 = 3;
 
-fn command_healthcheck(command: &str, timeout_seconds: u16) -> HealthcheckSpec {
+fn command_healthcheck(command: &ServiceCommand, timeout_seconds: u16) -> HealthcheckSpec {
     let timeout = u64::from(timeout_seconds) * 1_000;
+    let test = match command {
+        ServiceCommand::Line(line) => vec!["CMD-SHELL".to_owned(), line.clone()],
+        ServiceCommand::Args(args) => std::iter::once("CMD".to_owned())
+            .chain(args.iter().cloned())
+            .collect(),
+    };
     HealthcheckSpec::Configured(ConfiguredHealthcheck {
-        test: HealthcheckCommand::parse(["CMD-SHELL", command])
-            .expect("a CMD-SHELL test never begins with NONE"),
+        test: HealthcheckCommand::parse(test)
+            .expect("a CMD or CMD-SHELL test never begins with NONE"),
         interval_millis: Some(HEALTHCHECK_INTERVAL_MILLIS),
         timeout_millis: Some(HEALTHCHECK_TIMEOUT_MILLIS),
         start_period_millis: Some(timeout),
@@ -905,7 +940,7 @@ fn deployment_dependencies(
     snapshots: &[(ServiceConfig, LowerDeploymentSnapshot)],
     lineages: &BTreeMap<String, String>,
     configs: &BTreeMap<&str, &LowerDeploymentConfig>,
-) -> BTreeMap<ServiceName, Vec<ServiceDependency>> {
+) -> Result<BTreeMap<ServiceName, Vec<ServiceDependency>>, ConfigError> {
     let deployed = || {
         snapshots
             .iter()
@@ -941,6 +976,17 @@ fn deployment_dependencies(
             .collect();
         graph.insert(name, (config, references));
     }
+    let names: BTreeSet<&ServiceName> = graph.keys().copied().collect();
+    for (config, _) in deployed() {
+        for after in &config.settings.after {
+            let Some(after) = names.get(after) else {
+                continue;
+            };
+            if let Some((_, references)) = graph.get_mut(&config.settings.private_dns) {
+                references.insert(after);
+            }
+        }
+    }
     // ponytail: per-edge reachability keeps this small; use SCCs if large environments make it costly.
     let reaches = |from: &ServiceName, target: &ServiceName| {
         let mut pending = vec![from];
@@ -955,7 +1001,20 @@ fn deployment_dependencies(
         }
         false
     };
-    graph
+    for (name, (config, _)) in &graph {
+        if let Some(after) = config
+            .settings
+            .after
+            .iter()
+            .find(|after| reaches(after, name))
+        {
+            return Err(ConfigError::at(
+                "after",
+                format!("{name} can't start after {after}: {after} already waits for {name}."),
+            ));
+        }
+    }
+    Ok(graph
         .iter()
         .filter_map(|(name, (_, references))| {
             let edges: Vec<_> = references
@@ -980,7 +1039,7 @@ fn deployment_dependencies(
                 .collect();
             (!edges.is_empty()).then(|| ((*name).clone(), edges))
         })
-        .collect()
+        .collect())
 }
 
 fn lowering_error(_: impl std::fmt::Display) -> ConfigError {
