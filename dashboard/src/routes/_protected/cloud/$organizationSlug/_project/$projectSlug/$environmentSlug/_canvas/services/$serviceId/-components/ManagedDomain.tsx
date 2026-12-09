@@ -20,7 +20,7 @@ import { parseServiceSetting, type ServiceManagedHostname } from "@ployz/sdk/con
 import { strictParseOptions } from "#/lib/schema";
 import type { ServiceRouteLogin } from "@ployz/sdk";
 import { domainPortSchema } from "./domain-port";
-import { DomainLoginFields, useDomainLogin } from "./domain-login";
+import { DomainLoginFields, useDomainLogin, type LoginChange } from "./domain-login";
 
 /** A field core admits: Effect owns the form's envelope, Rust the rule and its message. */
 function coreSetting<T>(parse: <Input>(value: Input) => T) {
@@ -39,30 +39,32 @@ function coreSetting<T>(parse: <Input>(value: Input) => T) {
 const serviceManagedHostnamePrefixSchema = coreSetting((value) => parseServiceSetting("managedHostnamePrefix", value));
 const serviceManagedHostnameSchema = coreSetting((value) => parseServiceSetting("managedHostnameValue", value));
 
+type ManagedDomainMode =
+  | { mode?: "edit"; login?: ServiceRouteLogin | null }
+  | { mode: "generate"; login?: never };
+
 export function ManagedDomainDialog({
-  mode = "edit",
-  choosePrefix = mode === "edit",
+  choosePrefix: asked,
   managed,
-  login = null,
   clusterDomain,
   takenPrefixes,
   defaultTargetPort,
   onClose,
   onSubmit,
-}: {
-  mode?: "edit" | "generate";
+  ...editing
+}: ManagedDomainMode & {
   /** Whether the subdomain is asked for: always when editing, and when generating another. */
   choosePrefix?: boolean;
   managed: ServiceManagedHostname;
-  /** Editing shows the domain's Ployz login; generating leaves it off. */
-  login?: ServiceRouteLogin | null;
   clusterDomain: string | null;
   takenPrefixes: string[];
   defaultTargetPort: number | null;
   onClose: () => void;
-  onSubmit: (next: ServiceManagedHostname, login: ServiceRouteLogin | null | undefined) => void;
+  onSubmit: (next: ServiceManagedHostname, login: LoginChange) => void;
 }) {
-  const loginState = useDomainLogin(login);
+  const mode = editing.mode ?? "edit";
+  const choosePrefix = asked ?? mode === "edit";
+  const loginState = useDomainLogin(editing.login ?? null);
   const taken = new Set(takenPrefixes);
   const schema = Schema.toStandardSchemaV1(
     Schema.Struct({
@@ -98,7 +100,7 @@ export function ManagedDomainDialog({
     onSubmit: ({ schemaOutputs }) => {
       loginState.check();
       if (loginState.login === null) return;
-      onSubmit(schemaOutputs[0], loginState.login.value);
+      onSubmit(schemaOutputs[0], loginState.login);
       onClose();
     },
   });

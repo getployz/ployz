@@ -174,7 +174,6 @@ It works the same behind a [Cloudflare Tunnel](cloudflare-tunnel.md).
 To sign in from a computer you approved with `ployz login`, without a browser session:
 
 ```sh
-# CLI-only: opens grafana.example.com signed in with this computer's key
 ployz open grafana.example.com
 ```
 

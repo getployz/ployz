@@ -224,7 +224,7 @@ const withLogin = ({ login }: { login?: unknown }) => login === undefined || log
 
 /**
  * A diff value as a cell shows it: text as is, a sealed one as Sealed or needing a value, a route by its hostname, a
- * healthcheck by its path or command and timeout, domains by name and port and whether they need a Ployz login, a Volume's storage by its limit;
+ * healthcheck by its path or command and timeout, generated domains by name and port, a Volume's storage by its limit;
  * else its JSON.
  */
 export function shownValue(value: JsonValue): string {

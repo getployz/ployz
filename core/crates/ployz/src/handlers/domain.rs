@@ -88,9 +88,23 @@ fn login_args() -> [clap::Arg; 4] {
     ]
 }
 
-/// The login the flags ask for: `None` leaves the domain's own, `Some(None)` removes it.
-/// Any login flag replaces the whole login.
-fn login_arg(matches: &ArgMatches) -> Result<Option<Option<ServiceRouteLogin>>, Error> {
+enum LoginEdit {
+    Keep,
+    Remove,
+    Set(ServiceRouteLogin),
+}
+
+impl LoginEdit {
+    fn field(self) -> Option<Option<ServiceRouteLogin>> {
+        match self {
+            Self::Keep => None,
+            Self::Remove => Some(None),
+            Self::Set(login) => Some(Some(login)),
+        }
+    }
+}
+
+fn login_arg(matches: &ArgMatches) -> Result<LoginEdit, Error> {
     if let Some(patch) = matches.try_get_one::<String>("patch").ok().flatten() {
         let mut patch: serde_json::Map<String, serde_json::Value> = serde_json::from_str(patch)
             .map_err(|_| {
@@ -102,15 +116,13 @@ fn login_arg(matches: &ArgMatches) -> Result<Option<Option<ServiceRouteLogin>>, 
                 "--patch takes only login; use --port for the port",
             ));
         }
-        return login
-            .map(|login| {
-                serde_json::from_value(login).map_err(|_| {
-                    Error::usage(
-                        "A login is null or an object with open or only paths and a userHeader",
-                    )
-                })
-            })
-            .transpose();
+        let Some(login) = login else {
+            return Ok(LoginEdit::Keep);
+        };
+        let login: Option<ServiceRouteLogin> = serde_json::from_value(login).map_err(|_| {
+            Error::usage("A login is null or an object with open or only paths and a userHeader")
+        })?;
+        return Ok(login.map_or(LoginEdit::Remove, LoginEdit::Set));
     }
     let paths = |name| {
         matches
@@ -130,10 +142,10 @@ fn login_arg(matches: &ArgMatches) -> Result<Option<Option<ServiceRouteLogin>>, 
         Some("off") if options => Err(Error::usage(
             "--login=off takes no login options: leave out --login-open, --login-only and --login-user-header",
         )),
-        Some("off") => Ok(Some(None)),
-        Some(_) => Ok(Some(Some(login))),
-        None if options => Ok(Some(Some(login))),
-        None => Ok(None),
+        Some("off") => Ok(LoginEdit::Remove),
+        Some(_) => Ok(LoginEdit::Set(login)),
+        None if options => Ok(LoginEdit::Set(login)),
+        None => Ok(LoginEdit::Keep),
     }
 }
 
@@ -176,7 +188,7 @@ pub(super) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
         hostname,
         prefix,
         port: matches.get_one::<u16>("port").copied(),
-        login: login_arg(matches)?,
+        login: login_arg(matches)?.field(),
     };
     let store = store::store(root)?;
     // Only Cloud reserves the Cluster Domain a generated one lives under, so without
@@ -249,7 +261,7 @@ pub(super) fn set(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
     );
     let named = required(matches, "prefix")?;
     let port = matches.get_one::<u16>("port").copied();
-    let login = login_arg(matches)?;
+    let login = login_arg(matches)?.field();
     let store = store::store(root)?;
     let edited = match matches.get_one::<String>("domain") {
         Some(_) => None,

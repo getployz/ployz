@@ -326,8 +326,6 @@ fn a_custom_domain_is_added_retargeted_and_held_by_one_service() {
         .unwrap();
     assert_eq!(retarget.written.domain.port, Some(3000));
 
-    // A login goes on with the edit that names it, stays through one that leaves it
-    // out, and comes off with null.
     let gated = login(json!({ "open": ["/webhook/*"], "userHeader": "X-WEBAUTH-USER" }));
     let with_login = |value: Option<Option<ployz_core::config::ServiceRouteLogin>>| AddDomain {
         login: value,
@@ -1204,7 +1202,6 @@ fn a_generated_prefix_changes_to_a_free_dns_label() {
     assert_eq!(cleared.staged.len(), 1);
     assert_eq!(cleared.domain.port, None);
     assert_eq!(cleared.domain.shown(), "shop.acme.ployz.app");
-    // A login rides the same edit: leaving it out keeps it, null removes it.
     let gated = login(json!({ "only": ["/ghost/*"] }));
     let set_login = |value| SetGeneratedDomain {
         login: Some(value),

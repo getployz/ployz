@@ -37,8 +37,10 @@ function loginOf(draft: LoginDraft): ServiceRouteLogin | null {
 const loginKey = (login: ServiceRouteLogin | null) =>
   login === null ? null : JSON.stringify([login.open ?? [], login.only ?? [], login.userHeader ?? ""]);
 
-const changed = (initial: ServiceRouteLogin | null, next: ServiceRouteLogin | null) =>
-  loginKey(initial) === loginKey(next) ? undefined : next;
+export type LoginChange = { kind: "keep" } | { kind: "remove" } | { kind: "set"; login: ServiceRouteLogin };
+
+const changed = (initial: ServiceRouteLogin | null, next: ServiceRouteLogin | null): LoginChange =>
+  loginKey(initial) === loginKey(next) ? { kind: "keep" } : next === null ? { kind: "remove" } : { kind: "set", login: next };
 
 function problems(draft: LoginDraft) {
   const paths = lines(draft.paths);
@@ -64,7 +66,7 @@ export function useDomainLogin(initial: ServiceRouteLogin | null) {
     shown: checked ? found : { paths: undefined, header: undefined },
     change: (next: Partial<LoginDraft>) => setDraft({ ...draft, ...next }),
     check: () => setChecked(true),
-    login: valid ? { value: changed(initial, loginOf(draft)) } : null,
+    login: valid ? changed(initial, loginOf(draft)) : null,
   };
 }
 

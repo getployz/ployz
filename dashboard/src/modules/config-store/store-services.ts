@@ -135,7 +135,7 @@ const decodeManaged = Schema.decodeUnknownOption(Schema.Array(Schema.Struct({
 
 /**
  * Whether the next Deploy changes a domain: a generated one whose prefix or port its Service's `managedHostnames`
- * didn't have or whose login changed, a custom one with the route row whose value before or after has its hostname.
+ * didn't have, a custom one with the route row whose value before or after has its hostname.
  */
 export function domainChanged(changes: Map<string, ServiceSettingChange>, domain: DomainRow) {
   if (domain.kind === "generated") {

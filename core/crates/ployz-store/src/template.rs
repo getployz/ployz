@@ -110,7 +110,6 @@ pub struct TemplatePublic {
     pub login: Option<TemplateLogin>,
 }
 
-/// The Ployz login in front of the Service's generated domain: `true` gates every path.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum TemplateLogin {
@@ -118,7 +117,6 @@ pub enum TemplateLogin {
     Options(ServiceRouteLogin),
 }
 
-/// The literal `true`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EveryPath;
 

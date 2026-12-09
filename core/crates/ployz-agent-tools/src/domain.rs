@@ -39,7 +39,6 @@ fn login(login: &ServiceRouteLogin) -> Value {
     })
 }
 
-/// A Ployz login visitors pass before they reach the domain.
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct LoginInput {

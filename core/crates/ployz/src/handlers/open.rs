@@ -1,5 +1,3 @@
-//! `ployz open`: sign in to a domain behind a Ployz login with this computer's Device key.
-
 use base64::Engine as _;
 use clap::{ArgMatches, Command};
 use ployz_core::IngressHost;
@@ -76,7 +74,6 @@ pub(super) fn open(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
     out.done(&opened, format_args!("Opening {}", opened.hostname))
 }
 
-/// `approval=<base64url JSON>&to=<path>`, the fragment the domain's callback page posts back.
 fn fragment(approval: &Signed<LoginApproval>, to: &str) -> Result<String, Error> {
     let json = serde_json::to_vec(approval).map_err(Error::command)?;
     Ok(url::form_urlencoded::Serializer::new(String::new())

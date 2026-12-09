@@ -1,6 +1,6 @@
 import { Suspense, useState } from "react";
 import { ZapIcon } from "lucide-react";
-import type { ConfigCommand, DomainRow, JsonValue, ServiceRouteLogin, ServiceSettingChange } from "@ployz/sdk";
+import type { ConfigCommand, DomainRow, JsonValue, ServiceSettingChange } from "@ployz/sdk";
 import { useQueryErrorResetBoundary } from "@tanstack/react-query";
 import { CatchBoundary, Link, type ErrorComponentProps } from "@tanstack/react-router";
 import { RouteErrorAlert } from "#/components/route-error-alert";
@@ -21,6 +21,7 @@ import { failureReason } from "#/components/store-write/use-commit-hold";
 import { CustomDomainDialog, type CustomDomain } from "./CustomDomainDialog";
 import { DomainTitle, PendingActions, PublicDomainRow, storeStatusView } from "./domain-row";
 import { ManagedDomainDialog } from "./ManagedDomain";
+import type { LoginChange } from "./domain-login";
 
 type Editor =
   | { kind: "generate" }
@@ -39,9 +40,13 @@ const portLabel = (domain: DomainRow) =>
   `${domain.port === null ? "Uses PORT" : `Port ${domain.port}`}${domain.login === undefined ? "" : " · Ployz login"}`;
 
 function withLogin<C extends Extract<ConfigCommand, { command: "add_domain" | "set_generated_domain" }>>(
-  command: C, login: ServiceRouteLogin | null | undefined,
+  command: C, change: LoginChange,
 ): C {
-  return login === undefined ? command : { ...command, login };
+  switch (change.kind) {
+    case "keep": return command;
+    case "remove": return { ...command, login: null };
+    case "set": return { ...command, login: change.login };
+  }
 }
 
 const Route = Schema.Struct({ hostname: Schema.String });

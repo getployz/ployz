@@ -20,7 +20,7 @@ import { strictParseOptions } from "#/lib/schema";
 import { NOT_A_HOSTNAME, storedHostname } from "#/modules/config-store/store-hostname";
 import type { ServiceRouteLogin } from "@ployz/sdk";
 import { domainPortSchema } from "./domain-port";
-import { DomainLoginFields, useDomainLogin } from "./domain-login";
+import { DomainLoginFields, useDomainLogin, type LoginChange } from "./domain-login";
 
 /** A public DNS name with a dot: labels of letters, digits and inner hyphens. The Store checks the rest. */
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/u;
@@ -34,8 +34,8 @@ const isUnicodeNameForTheStore = (hostname: string) => !isAscii(hostname) && hos
 const isHostname = (hostname: string) =>
   !NOT_A_HOSTNAME.test(hostname) && (isAsciiHostname(hostname) || isUnicodeNameForTheStore(hostname));
 
-/** A custom domain as the dialog edits it: a blank port follows the container's PORT, and `login` is set only when it changed. */
-export type CustomDomain = { hostname: string; targetPort: number | null; login?: ServiceRouteLogin | null };
+/** A custom domain as the dialog edits it: a blank port follows the container's PORT. */
+export type CustomDomain = { hostname: string; targetPort: number | null };
 
 /** ASCII lowercase; the Store turns the rest to punycode itself. */
 const submittedHostname = (hostname: string) => isAscii(hostname) ? hostname.toLowerCase() : hostname;
@@ -96,7 +96,7 @@ export function CustomDomainDialog({
   takenHostnames?: readonly string[];
   defaultTargetPort: number | null;
   onClose: () => void;
-  onSubmit: (next: CustomDomain) => void;
+  onSubmit: (next: CustomDomain & { login: LoginChange }) => void;
 }) {
   const loginState = useDomainLogin(login);
   const form = useAppForm({
@@ -111,8 +111,7 @@ export function CustomDomainDialog({
     onSubmit: ({ schemaOutputs }) => {
       loginState.check();
       if (loginState.login === null) return;
-      const login = loginState.login.value;
-      onSubmit(login === undefined ? schemaOutputs[0] : { ...schemaOutputs[0], login });
+      onSubmit({ ...schemaOutputs[0], login: loginState.login });
       onClose();
     },
   });

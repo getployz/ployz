@@ -26,7 +26,7 @@ pub enum DomainEdit {
     LoginRemoved,
 }
 
-/// One domain a staged change adds, removes, repoints or puts behind a Ployz login.
+/// One domain a staged change adds, removes or repoints.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DomainChange {
     /// Its full hostname; a generated domain without a known Cluster Domain reads
@@ -143,8 +143,6 @@ impl fmt::Display for DomainChange {
     }
 }
 
-/// A domain's Ployz login in the deploy summary's words: `requires Ployz login, except
-/// /webhook/*, and sends who signed in as X-WEBAUTH-USER`.
 pub struct LoginShown<'a>(pub &'a ServiceRouteLogin);
 
 impl fmt::Display for LoginShown<'_> {
