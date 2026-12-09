@@ -1315,8 +1315,6 @@ impl Stored {
     }
 }
 
-/// What a Deployment of `nodes` that targets `targeting` lowers from `saved`, its held
-/// revision, as [`Stored::lowering`] says.
 pub(crate) fn ships(
     nodes: &[TargetNode],
     targeting: Targeting<&[ServiceName]>,

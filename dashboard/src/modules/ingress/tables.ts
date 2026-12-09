@@ -15,7 +15,6 @@ import {
   type DoorsWant,
 } from "#/modules/ingress/doors.states";
 
-/** The versions a person signed for a switch to redeploy, by the `project/environment` each ships in. */
 export type SwitchSigned = Readonly<Record<string, readonly PostedVersion[]>>;
 
 const timestamptz = (name: string) => timestamp(name, { mode: "date", withTimezone: true });
@@ -47,8 +46,7 @@ export const organizationCloudflareIngress = pgTable("organization_cloudflare_in
 /**
  * One switch of the Cluster's web traffic between the Public Door and the Tunnel Door. The request writes `pending`
  * under the id the tab minted; the run binds itself, claims it `running` right before it asks the Engine, moves
- * `stage` as the switch goes, and ends it `finished` or `failed` with why. `signed` holds the versions the person
- * signed for each Environment its redeploy ships, by `project/environment`.
+ * `stage` as the switch goes, and ends it `finished` or `failed` with why.
  */
 export const ingressDoorsAttempt = pgTable("ingress_doors_attempt", {
   id: uuid("id").primaryKey(),

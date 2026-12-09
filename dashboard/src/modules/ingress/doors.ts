@@ -23,7 +23,6 @@ export const SwitchDoorsInput = Schema.Struct({
 });
 export type SwitchDoorsInput = typeof SwitchDoorsInput.Type;
 
-/** A confirmed switch, with the versions the person signed for each Environment it redeploys, by `project/environment`. */
 export const RequestSwitchInput = Schema.Struct({
   ...SwitchDoorsInput.fields,
   signed: Schema.Record(Schema.String, Schema.Array(Schema.declare<PostedVersion>((value): value is PostedVersion => typeof value === "object" && value !== null))),

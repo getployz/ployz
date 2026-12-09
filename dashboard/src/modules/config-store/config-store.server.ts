@@ -30,6 +30,7 @@ import { variablesResealRequested } from "#/modules/sealing/sealing.events";
 import { type ConfigDeploymentAdmittedEventData, type DeploymentTrigger, configDeploymentAdmitted, configSweepRequested, createConfigDeploymentStartedEvent, createConfigPrCheckRequestedEvent } from "#/modules/config-store/config-store.events";
 import { Database } from "#/server/database.server";
 import { countOrganizationMachines } from "#/modules/runtime/connections.server";
+import { runsPloyz03 } from "#/modules/runtime/daemon-compat";
 import { firstRuntimeRows } from "#/modules/runtime/organization-runtime.server";
 import { readClusterSealing } from "#/modules/sealing/cluster-sealing.server";
 import { writeAdmitted } from "#/modules/volume-placement/volume-placement.server";
@@ -180,9 +181,8 @@ export const gatherTrusted = Effect.fn("ConfigStore.gatherTrusted")(function* (
     || (call.command.command === "deploy_preview" && call.command.approval != null));
   const signers = signs ? yield* gatherSigners(organizationId) : undefined;
   const sealing = call.operation === "write" ? yield* readClusterSealing(organizationId) : undefined;
-  // A Server on Ployz 0.3 runs what Cloud's runner hands it unsigned, so only a Cluster that has none refuses an unsigned Deploy here.
   const legacy = admits ? yield* firstRuntimeRows(organizationId).pipe(
-    Effect.map((frame) => frame?.machines.some(({ machine }) => machine.runtime.device_enforcement === false) ?? false),
+    Effect.map((frame) => frame?.machines.some(({ machine }) => runsPloyz03(machine.runtime)) ?? false),
     Effect.orElseSucceed(() => false),
   ) : false;
   const trusted: ConfigTrusted = { ...git, domains, runs_signed: !legacy };
@@ -277,8 +277,7 @@ const afterWrite = Effect.fn("ConfigStore.afterWrite")(function* (
  * One Store read or write by user `userId` (null: Cloud itself) as `organizationId`: the answer, or the Store's refusal verbatim. It first
  * gathers the trusted evidence the call needs (`gatherTrusted`), and a Deploy meets the Volume copies it takes
  * (`writeAdmitted`) before the Store sees it; `gate` is what a human approved and which Deploys ask, which only a CLI
- * or agent write in an Organization that asks before destructive actions carries, and the Cluster Domain a switch
- * plans under (`domains`). Anything else (the Store failing to open, a broken
+ * or agent write in an Organization that asks before destructive actions carries. Anything else (the Store failing to open, a broken
  * binding) is a defect.
  */
 export const callStore = <C extends StoreCall>(

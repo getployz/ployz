@@ -5,10 +5,6 @@ import { prepareSwitchTapServerFn } from "#/modules/ingress/doors.functions";
 import type { SessionOwner } from "#/modules/passkeys/browser-session";
 import { passkeyDeclined } from "#/modules/passkeys/passkey-statement";
 
-/**
- * The versions a switch to `to` carries for what it redeploys under the addresses it moves to, signed with one passkey
- * prompt, or none in a live session. Throws why it can't switch.
- */
 export async function signSwitch(organizationSlug: string, to: DoorsWant, owner: SessionOwner | null) {
   const tap = await prepareSwitchTapServerFn({ data: { organizationSlug, to } });
   if (tap.kind === "refused") throw new Error(tap.message);

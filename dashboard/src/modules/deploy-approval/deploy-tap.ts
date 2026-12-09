@@ -362,10 +362,6 @@ export async function deployWith(steps: DeploySteps, command: AdmitDeploy, handl
   steps.held(prepared.held);
 }
 
-/**
- * Versions of each Service `plan` ships that a Server would run only signed, answered with one passkey prompt or the
- * session it granted. A plan that ships none signed asks nothing.
- */
 export async function signPlanned(plan: PlanView, tap: Extract<DeployTap, { kind: "ready" }>, owner: SessionOwner | null, now = Date.now()): Promise<PostedVersion[]> {
   const names = new Set((plan.unsigned ?? []).filter(({ needs }) => needs === "version").map(({ service }) => service));
   if (names.size === 0) return [];

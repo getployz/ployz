@@ -4,7 +4,6 @@ import { Effect } from "effect";
 import { readStore } from "#/modules/config-store/config-store.server";
 import { CLUSTER } from "#/modules/deploy-approval/rule-view.test-fixture";
 
-/** The versions of each Service `plan` ships that a Server runs only signed, as a passkey's tap posts them. */
 export function versionsFor(plan: PlanView): PostedVersion[] {
   const names = new Set((plan.unsigned ?? []).filter(({ needs }) => needs === "version").map(({ service }) => service));
   const services = (plan.target ?? []).filter((spec) => names.has(spec.name));
@@ -23,7 +22,6 @@ export function versionsFor(plan: PlanView): PostedVersion[] {
   });
 }
 
-/** The versions a Deploy of `services` (every one when empty) of `environment` carries once a passkey signed it. */
 export const signedVersions = (
   organizationId: string, environment: EnvironmentRef, services: readonly string[] = [], plan: Partial<Extract<ConfigQuery, { query: "plan" }>> = {},
 ) => readStore(organizationId, { query: "plan", environment, services: [...services], target: true, ...plan }).pipe(Effect.map(versionsFor));

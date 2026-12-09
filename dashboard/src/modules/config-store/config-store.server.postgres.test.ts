@@ -130,7 +130,6 @@ const send = Effect.fn(function* (path: string, headers: Headers, body: Body | u
 const request = (path: string, session: string | undefined, body: Body | undefined, method = "POST") =>
   send(path, session === undefined ? new Headers() : signedIn(session), body, method);
 
-/** What a Deploy of `here` carries once the session's passkey signed it. */
 const signedOver = (session: string) => request("read", session, { query: "plan", environment: here, services: [], target: true }).pipe(
   Effect.map(({ json }) => versionsFor(asTestDouble<PlanView>()(json))),
 );

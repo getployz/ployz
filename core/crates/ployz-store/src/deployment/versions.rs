@@ -976,7 +976,6 @@ pub(super) fn pinned(
         .collect()
 }
 
-/// `recorded` with what each Service of `target` runs added, as [`pinned`] resolves it.
 fn resolved(
     tx: &mut dyn Tx,
     (recorded, environment, organization, namespace): (&Record, &str, &str, &Namespace),
@@ -1016,13 +1015,6 @@ fn resolved(
     Ok(record)
 }
 
-/// Refuse Deployment `id`, just admitted, when a Service it creates runs a spec no
-/// Server would take: no version kept for what it runs, and no live rule that approves
-/// it. The Servers would refuse each such Service once the Deployment started; refused
-/// here, nothing was deployed and the refusal names what to sign.
-///
-/// # Errors
-/// Returns `forbidden` naming each such Service, a storage error, or `corrupt`.
 pub(crate) fn refuse_unsigned(tx: &mut dyn Tx, id: &DeploymentId) -> Result<(), RpcError> {
     let stored = super::load(tx, id)?;
     let saved = super::held_revision(tx, &stored)?;
@@ -1473,11 +1465,6 @@ pub(crate) fn unsigned(
     })
 }
 
-/// [`unsigned`] for a reapply, which runs each Service of `pins` at the image its tag
-/// runs as now.
-///
-/// # Errors
-/// Returns a storage error, or `corrupt` for a row that doesn't read.
 pub(crate) fn unsigned_pinned(
     tx: &mut dyn Tx,
     keys: (&crate::id::EnvironmentId, &str, &Namespace),
@@ -1493,10 +1480,6 @@ pub(crate) fn unsigned_pinned(
     })
 }
 
-/// [`unsigned`] for a redeploy of `source`, which runs what `source` ran.
-///
-/// # Errors
-/// Returns a storage error, or `corrupt` for a row that doesn't read.
 pub(crate) fn unsigned_replay(
     tx: &mut dyn Tx,
     source: &super::Stored,
@@ -1530,8 +1513,6 @@ pub(crate) fn unsigned_replay(
     )
 }
 
-/// [`unsigned`], with what each Service runs when it differs from its spec as written
-/// read by `runs`.
 fn uncovered(
     tx: &mut dyn Tx,
     (environment, organization, namespace): (&crate::id::EnvironmentId, &str, &Namespace),

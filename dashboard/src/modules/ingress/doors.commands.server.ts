@@ -33,8 +33,6 @@ export const webTrafficUse = defineCommand({
   idempotent: true,
   gate: {
     gate: "ask",
-    // A switch that redeploys a Service only a person's signature lets a Server run is signed in the dashboard's review.
-    // A Store Cloud can't open is Cloud's own failure, not a refusal the caller can act on.
     asked: (caller, input) => Effect.gen(function* () {
       const to = input.to === "cloudflare" ? "tunnel" : "public";
       const read = yield* switchSigns(caller.organization.id, to);

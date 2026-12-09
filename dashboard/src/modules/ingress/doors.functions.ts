@@ -88,13 +88,12 @@ export const openPublicPortsServerFn = createServerFn({ method: "POST" })
     return yield* openPublicPorts(organization.id);
   })));
 
-/** What the switch redeploys, planned under the addresses it moves to, for the person to sign as they confirm it. */
 export const prepareSwitchTapServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
   .validator(strictValidator(SwitchDoorsInput))
   .handler(({ context, data }) => runActor(context, prepareSwitchTap(context.actor, data.organizationSlug, data.to)));
 
-/** Switch the Cluster's web traffic. The human confirmed the review the page showed, and signed what it redeploys. */
+/** Switch the Cluster's web traffic. The human confirmed the review the page showed. */
 export const switchDoorsServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
   .validator(strictValidator(RequestSwitchInput))

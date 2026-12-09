@@ -532,10 +532,6 @@ pub(crate) fn plan(
     })
 }
 
-/// A reapply of `query.reapply` in `environment`: what [`Reapply`](crate::Reapply) ships,
-/// each Service as it runs and its generated domains under the Cluster Domain the caller
-/// holds, lowered with the image each tag runs as now. It saves nothing and lists no
-/// changes.
 fn reapply_plan(
     tx: &mut dyn Tx,
     who: &Actor,

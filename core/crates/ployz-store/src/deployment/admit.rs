@@ -782,10 +782,6 @@ fn pick(
     )
 }
 
-/// What a reapply of some deployed Services ships: the Services named or sharing an
-/// image with one, and the newest Saved revision that ships them all as Applied State
-/// holds them, frozen under `cluster_domain`. Its admission and its plan both read it
-/// here, so a plan asks to sign what the admission ships.
 pub(crate) struct Reapplied {
     pub(crate) services: Vec<ServiceName>,
     running: Vec<SavedServiceIntent>,
@@ -794,9 +790,6 @@ pub(crate) struct Reapplied {
     pub(crate) frozen: deployment::Frozen,
 }
 
-/// [`Reapplied`] for `names` in `environment`. Refused while a Deployment is in flight,
-/// since that may still change Applied State, and when no Saved revision ships them all
-/// unchanged.
 pub(crate) fn reapplied(
     tx: &mut dyn Tx,
     who: &Actor,
@@ -895,8 +888,6 @@ pub(crate) fn reapplied(
     })
 }
 
-/// Queue a Deployment of `admit`'s Services as Applied State holds them, with their
-/// generated domains under the Cluster Domain now, under the versions it posts.
 fn reapply(
     tx: &mut dyn Tx,
     who: &Actor,

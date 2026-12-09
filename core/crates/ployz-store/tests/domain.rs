@@ -1785,7 +1785,7 @@ fn a_person_reapplies_only_what_runs() {
     let (store, who) = web_with_staged_edits();
     let person = Actor {
         principal: Some(ployz_store::Principal::parse("user:ada").unwrap()),
-        ..who.clone()
+        ..who
     };
     let trusted = Trusted {
         permissions: Some(ployz_store::Permission::ALL.iter().copied().collect()),
@@ -1797,7 +1797,6 @@ fn a_person_reapplies_only_what_runs() {
     assert!(matches!(reapplied, Written::Deployment(_)), "{reapplied:?}");
 }
 
-/// `trusted`, as Cloud sends it: its runner creates a Container only under a signature.
 fn signed(trusted: Trusted) -> Trusted {
     Trusted {
         runs_signed: true,
@@ -1805,7 +1804,6 @@ fn signed(trusted: Trusted) -> Trusted {
     }
 }
 
-/// A Device's signed version of `service` in `shop-production` at `digest`.
 fn version(
     service: &str,
     digest: ployz_core::authority::PayloadDigest,

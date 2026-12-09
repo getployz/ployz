@@ -273,10 +273,6 @@ export const planDoorsSwitch = Effect.fn("IngressDoors.plan")(function* (organiz
 
 const placeOf = ({ project, environment }: { readonly project: string; readonly environment: string }) => `${project}/${environment}`;
 
-/**
- * What each Environment in `redeploys` would run once the Cluster Domain moves to `zone` (the Hosted name when null), as
- * the Store plans the switch's redeploy of it, or the Store's refusal.
- */
 const switchPlans = Effect.fn("IngressDoors.switchPlans")(function* (
   organizationId: string, userId: string | null, zone: string | null, redeploys: readonly PlannedRedeploy[],
   access: Pick<ConfigTrusted, "permissions" | "environment"> = {},
@@ -293,7 +289,6 @@ const switchPlans = Effect.fn("IngressDoors.switchPlans")(function* (
   return { kind: "planned", plans } as const;
 });
 
-/** Why a Service the switch redeploys can't ship as it runs under the new names, or null when a passkey can sign each. */
 const unsignable = (place: string, plan: PlanView) => {
   const unsigned = (plan.unsigned ?? []).filter(({ needs }) => needs !== "rebuild");
   const ruled = unsigned.find(({ needs }) => needs === "rule");
@@ -301,15 +296,10 @@ const unsignable = (place: string, plan: PlanView) => {
   return blocked(unsigned);
 };
 
-/** What each Environment a switch redeploys needs signed before it starts: its plan under the new names, and the tap to sign it with. */
 export type SwitchTap =
   | { readonly kind: "refused"; readonly message: string }
   | { readonly kind: "ready"; readonly environments: readonly { readonly place: string; readonly plan: PlanView; readonly tap: DeployTap }[] };
 
-/**
- * What a switch to `to` redeploys, planned under the addresses it moves to, for `actor` to sign before it starts. Only
- * Environments with a Service to sign are listed; a switch that redeploys nothing signed lists none.
- */
 export const prepareSwitchTap = Effect.fn("IngressDoors.prepareTap")(function* (actor: Actor, organizationSlug: string, to: DoorsWant) {
   const access = yield* requireOperator(actor, organizationSlug);
   const organizationId = access.organization.id;
@@ -333,11 +323,6 @@ export const prepareSwitchTap = Effect.fn("IngressDoors.prepareTap")(function* (
   return { kind: "ready", environments } satisfies SwitchTap;
 });
 
-/**
- * What a switch to `want` redeploys, as the Servers show the names it moves now, each Environment planned under the
- * addresses it moves to, or why it can't redeploy them. A `gap` is what the switch can't trust yet, which the run
- * itself stops on once it looks again with both Doors open. Read before any Door opens.
- */
 const switchScope = Effect.fn("IngressDoors.switchScope")(function* (
   organizationId: string, userId: string | null, want: DoorsWant, access: Pick<ConfigTrusted, "permissions" | "environment"> = {},
 ) {
@@ -350,7 +335,6 @@ const switchScope = Effect.fn("IngressDoors.switchScope")(function* (
   return yield* switchPlans(organizationId, userId, want === "tunnel" ? looked.setup?.zone ?? null : null, environments, access);
 });
 
-/** What a switch to `want` redeploys that a Server would run only signed, by Environment, or why it can't redeploy it. */
 export const switchSigns = Effect.fn("IngressDoors.signs")(function* (organizationId: string, want: DoorsWant) {
   const planned = yield* switchScope(organizationId, null, want);
   if (planned.kind === "gap") return { kind: "signs", signs: [] } as const;
@@ -364,7 +348,6 @@ export const switchSigns = Effect.fn("IngressDoors.signs")(function* (organizati
   return { kind: "signs", signs } as const;
 });
 
-/** Why the switch can't redeploy what it moves with what `signed` carries, such as a Service deployed since the review or a switch no one reviewed. */
 const unsignedNow = Effect.fn("IngressDoors.unsignedNow")(function* (organizationId: string, want: DoorsWant, signed: SwitchSigned) {
   const read = yield* switchSigns(organizationId, want);
   if (read.kind === "refused") return read.message;
@@ -383,9 +366,7 @@ const enqueueSwitch = (row: AttemptRow, delivery: "await" | "detach") =>
  */
 export const requestDoorsSwitch = Effect.fn("IngressDoors.request")(function* (
   input: {
-    readonly organizationId: string; readonly userId: string | null; readonly to: DoorsWant; readonly delivery?: "await" | "detach";
-    /** The versions the person signed for what the switch redeploys. */
-    readonly signed?: SwitchSigned;
+    readonly organizationId: string; readonly userId: string | null; readonly to: DoorsWant; readonly delivery?: "await" | "detach"; readonly signed?: SwitchSigned;
   },
 ) {
   const { organizationId } = input;
@@ -472,7 +453,6 @@ const movingNow = Effect.fn("IngressDoors.moving")(function* (organizationId: st
   return gap === null ? { moves: looked.moving } : { failure: gap };
 });
 
-/** The Environments a switch redeploys for `moving`, with the Services publishing a moved name, and the moves none owns. */
 const scopeOf = Effect.fn("IngressDoors.scope")(function* (organizationId: string, moving: readonly MovedHostname[]) {
   if (moving.length === 0) return { environments: [], left: [] };
   const owned = yield* owners(organizationId);
