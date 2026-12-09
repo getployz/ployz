@@ -10,11 +10,11 @@ use ployz_store::testing::{backend, catalog};
 use ployz_store::{
     Actor, BatchCommand, Change, ClusterDomain, ClusterDomainStatus, ConfigStore,
     CreateEnvironment, CreateProject, DiffQuery, DomainEvidence, EnvironmentId, EnvironmentName,
-    EnvironmentQuery, EnvironmentRef, Hostname, OrganizationId, ProjectId, ProjectName,
-    SealingRecipient, SettingPath, TemplateConfig, TemplateConfigFile, TemplateDomainChoice,
-    TemplateEnvEntry, TemplateGroup, TemplateInput, TemplateInputKind, TemplateMount,
-    TemplatePlanQuery, TemplateSecretKind, TemplateService, TemplateSource, TemplateSpec,
-    TemplateVolume, Trusted, template_catalog, validate_template_spec,
+    EnvironmentQuery, EnvironmentRef, Hostname, MissingTemplateSecret, OrganizationId, ProjectId,
+    ProjectName, SealingRecipient, SettingPath, TemplateConfig, TemplateConfigFile,
+    TemplateDomainChoice, TemplateEnvEntry, TemplateGroup, TemplateInput, TemplateInputKind,
+    TemplateMount, TemplatePlanQuery, TemplateSecretKind, TemplateService, TemplateSource,
+    TemplateSpec, TemplateVolume, Trusted, template_catalog, validate_template_spec,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -105,36 +105,75 @@ fn env_val(value: &str) -> TemplateEnvEntry {
 
 #[test]
 fn every_catalog_template_plans_commits_and_lowers_cleanly() {
-    let (_keypair, trusted) = with_cluster_domain();
     for spec in catalog::specs() {
-        let id = spec.id.as_deref().expect("catalog template has id");
-        let (store, who) = shop();
-        let planned = store
-            .read(&who, &TemplatePlanQuery::of(spec.clone()))
-            .unwrap_or_else(|err| panic!("template {id} failed to plan: {err:?}"));
+        let id = spec.id.clone().expect("catalog template has id");
+        let missing = plan_commit_and_lower(spec);
         assert!(
-            planned.missing_secrets.is_empty(),
+            missing.is_empty(),
             "catalog template {id} has unexpected missing secrets"
         );
-        store
-            .write_trusted(&who, &planned.batch, &trusted)
-            .unwrap_or_else(|err| panic!("template {id} batch failed to commit: {err:?}"));
-
-        let diff = store
-            .read_trusted(
-                &who,
-                &DiffQuery {
-                    environment: EnvironmentRef::default(),
-                },
-                &trusted,
-            )
-            .unwrap_or_else(|err| panic!("template {id} diff failed: {err:?}"));
-        assert!(
-            diff.broken.is_empty(),
-            "template {id} had broken references: {:?}",
-            diff.broken
-        );
     }
+}
+
+#[test]
+#[ignore = "needs PLOYZ_BUILT_CATALOG, a getployz/templates dist/; CI builds one"]
+fn every_template_in_the_built_catalog_plans_commits_and_lowers_cleanly() {
+    let dir = std::env::var_os("PLOYZ_BUILT_CATALOG")
+        .expect("PLOYZ_BUILT_CATALOG names a built getployz/templates dist/");
+    let specs = catalog::specs_in(std::path::Path::new(&dir));
+    assert!(!specs.is_empty(), "the built catalog has no templates");
+    for spec in specs {
+        plan_commit_and_lower(spec);
+    }
+}
+
+fn plan_commit_and_lower(spec: TemplateSpec) -> Vec<MissingTemplateSecret> {
+    let (_keypair, trusted) = with_cluster_domain();
+    let id = spec.id.clone().expect("catalog template has id");
+    let inputs = spec
+        .inputs
+        .iter()
+        .filter(|input| input.required && input.default.is_none())
+        .filter_map(|input| {
+            let value = match input.kind {
+                TemplateInputKind::Secret => return None,
+                TemplateInputKind::String => json!("sample"),
+                TemplateInputKind::Number => json!(input.min.unwrap_or(1.0)),
+                TemplateInputKind::Boolean => json!(false),
+                TemplateInputKind::Select => json!(input.options.first()),
+            };
+            Some((input.key.clone(), value))
+        })
+        .collect();
+    let (store, who) = shop();
+    let planned = store
+        .read(
+            &who,
+            &TemplatePlanQuery {
+                inputs,
+                ..TemplatePlanQuery::of(spec)
+            },
+        )
+        .unwrap_or_else(|err| panic!("template {id} failed to plan: {err:?}"));
+    store
+        .write_trusted(&who, &planned.batch, &trusted)
+        .unwrap_or_else(|err| panic!("template {id} batch failed to commit: {err:?}"));
+
+    let diff = store
+        .read_trusted(
+            &who,
+            &DiffQuery {
+                environment: EnvironmentRef::default(),
+            },
+            &trusted,
+        )
+        .unwrap_or_else(|err| panic!("template {id} diff failed: {err:?}"));
+    assert!(
+        diff.broken.is_empty(),
+        "template {id} had broken references: {:?}",
+        diff.broken
+    );
+    planned.missing_secrets
 }
 
 #[test]

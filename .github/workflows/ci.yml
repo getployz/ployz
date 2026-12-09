@@ -251,6 +251,31 @@ jobs:
         env:
           PLOYZ_CONFIG: ${{ runner.temp }}/hostile-ployz-config.yaml
         run: cargo test --doc ${{ matrix.packages }} --all-features --locked
+      # getployz/templates' main, built against this commit's template types, so a change here that breaks a
+      # published template fails here instead of on install.
+      - name: Check out the template catalog
+        if: matrix.group == 'store' && matrix.half == 1 && !cancelled()
+        uses: actions/checkout@v4
+        with:
+          repository: getployz/templates
+          ref: main
+          path: templates-catalog
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        if: matrix.group == 'store' && matrix.half == 1 && !cancelled()
+        with:
+          package_json_file: templates-catalog/package.json
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        if: matrix.group == 'store' && matrix.half == 1 && !cancelled()
+        with:
+          node-version: 24
+      - name: Plan every template in the catalog built against this commit
+        if: matrix.group == 'store' && matrix.half == 1 && !cancelled()
+        env:
+          PLOYZ_CHECKOUT: ${{ github.workspace }}
+          PLOYZ_BUILT_CATALOG: ${{ github.workspace }}/templates-catalog/dist
+        run: |
+          (cd ../templates-catalog && pnpm install --frozen-lockfile && pnpm typecheck && pnpm build)
+          cargo nextest run -p ployz-store --test template --run-ignored only --all-features --locked built_catalog
       # A throwaway server: durability only slows each test's new database.
       - name: Stop the test Postgres syncing to disk
         if: matrix.postgres && needs.changes.outputs.postgres == 'true'

@@ -1,7 +1,7 @@
 //! The template catalog fixture at `templates/fixture`: a copy of what getployz/templates publishes,
 //! so tests never reach the network.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::{TemplateIndex, TemplateSpec, template_catalog};
 
@@ -12,25 +12,54 @@ pub fn dir() -> PathBuf {
 
 /// The fixture's `index.json`.
 pub fn index() -> TemplateIndex {
-    let bytes = std::fs::read(dir().join("index.json")).expect("the fixture has index.json");
-    template_catalog::parse_index(&bytes).expect("the fixture's index parses")
+    index_in(&dir())
 }
 
 /// Template `id`'s latest spec in the fixture.
 pub fn spec(id: &str) -> TemplateSpec {
-    let index = index();
-    let entry = template_catalog::find(&index, id).expect("the fixture has the template");
-    let bytes = std::fs::read(dir().join(entry.spec_path())).expect("the fixture has the spec");
-    template_catalog::parse_spec(entry, &bytes).expect("the fixture's spec parses")
+    spec_in(&dir(), &index(), id)
 }
 
 /// Every template's latest spec in the fixture.
 pub fn specs() -> Vec<TemplateSpec> {
-    index()
+    specs_in(&dir())
+}
+
+/// Every template's latest spec in the catalog at `dir`, failing on an entry this release would
+/// leave out of its picker.
+pub fn specs_in(dir: &Path) -> Vec<TemplateSpec> {
+    #[derive(serde::Deserialize)]
+    struct Listed {
+        templates: Vec<serde_json::Value>,
+    }
+    let bytes = std::fs::read(dir.join("index.json"))
+        .unwrap_or_else(|err| panic!("{} has no index.json: {err}", dir.display()));
+    let listed: Listed = serde_json::from_slice(&bytes).expect("index.json lists templates");
+    let index = index_in(dir);
+    assert_eq!(
+        index.templates.len(),
+        listed.templates.len(),
+        "this release hides catalog entries: {:?}",
+        listed.templates
+    );
+    index
         .templates
         .iter()
-        .map(|entry| spec(entry.id.as_str()))
+        .map(|entry| spec_in(dir, &index, entry.id.as_str()))
         .collect()
+}
+
+fn index_in(dir: &Path) -> TemplateIndex {
+    let bytes = std::fs::read(dir.join("index.json"))
+        .unwrap_or_else(|err| panic!("{} has no index.json: {err}", dir.display()));
+    template_catalog::parse_index(&bytes).expect("the index parses")
+}
+
+fn spec_in(dir: &Path, index: &TemplateIndex, id: &str) -> TemplateSpec {
+    let entry = template_catalog::find(index, id).expect("the catalog has the template");
+    let bytes = std::fs::read(dir.join(entry.spec_path()))
+        .unwrap_or_else(|err| panic!("{id}'s spec is missing: {err}"));
+    template_catalog::parse_spec(entry, &bytes).unwrap_or_else(|err| panic!("{err:?}"))
 }
 
 /// The URL of the fixture's `index.json`, served over HTTP on this machine for as long as the
