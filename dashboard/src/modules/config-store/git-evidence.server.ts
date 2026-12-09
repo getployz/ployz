@@ -21,11 +21,6 @@ const GitCommand = Schema.Union([
     changes: Schema.Array(Schema.Struct({ op: Text, path: Text, value: Schema.optional(Schema.Unknown) })),
   }),
 ]);
-const Batch = Schema.Struct({
-  command: Schema.Literal("batch"),
-  environment: Schema.optional(EnvironmentRef),
-  commands: Schema.Array(Schema.Unknown),
-});
 const SourceSettings = Schema.Struct({ repository: Schema.optional(Text), branch: Schema.optional(Text) });
 
 /** What one Service's part of a command asks of GitHub; `stored` means read what the Service has now for the rest. */
@@ -84,9 +79,10 @@ export function gitSourceEnvironment(command: ConfigCommand | BatchCommand): typ
 }
 
 /** What each Service in `command`, or in each command of its Batch, asks of GitHub, with the Environment it's in. */
-export function gitWants(command: unknown) {
-  const batch = Option.getOrUndefined(Schema.decodeUnknownOption(Batch)(command));
-  return (batch?.commands ?? [command])
+export function gitWants(command: ConfigCommand) {
+  const batch = command.command === "batch" ? command : undefined;
+  const commands: ReadonlyArray<ConfigCommand | BatchCommand> = batch?.commands ?? [command];
+  return commands
     .flatMap((inner) => Option.toArray(Schema.decodeUnknownOption(GitCommand)(inner)))
     .flatMap((git) => [...wanted(git)].map(([service, want]) => ({
       environment: batch?.environment ?? git.environment,
