@@ -1290,6 +1290,19 @@ async fn a_version_admitted_in_its_session_is_placed_again_after_it_ends_and_a_r
         .unwrap();
 
     end(&operator, &grant).await;
+    let asked = [&admitted[0], &replayed[0]]
+        .map(|version| ployz_core::authority::SessionAdmission::of(version).unwrap());
+    let answered = operator
+        .admitted_versions(ployz_core::AdmittedVersionsRequest {
+            versions: asked.to_vec(),
+        })
+        .await
+        .unwrap()
+        .admitted_at;
+    assert!(
+        matches!(answered[..], [Some(_), None]),
+        "the version admitted while live, and not its replay: {answered:?}"
+    );
     let placed = admit(&admitted).await;
     assert!(placed.is_ok(), "{placed:?}");
     assert!(

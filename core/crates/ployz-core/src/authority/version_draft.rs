@@ -414,6 +414,9 @@ pub enum Parent {
     Signed {
         statement: Signed<ServiceVersion>,
         spec: Box<RequestedServiceSpec>,
+        /// When a Server admitted `statement` while its session was live.
+        #[serde(default)]
+        admitted_at: Option<Timestamp>,
     },
     /// No Deployment ran one. `deployed` when the Service runs anyway.
     Missing { deployed: bool },
@@ -449,11 +452,16 @@ impl Relayed {
                 let before = match parent {
                     Parent::Missing { deployed: false } => Before::New,
                     Parent::Missing { deployed: true } => Before::Unknown(Unknown::NoRecord),
-                    Parent::Signed { statement, spec } => Approved::verify(
+                    Parent::Signed {
+                        statement,
+                        spec,
+                        admitted_at,
+                    } => Approved::verify(
                         &statement,
                         (*spec).clone(),
                         (&trusted, cluster),
                         (namespace, &service),
+                        admitted_at,
                     )
                     .map_or(Before::Claimed(Unknown::Unchecked, spec), Before::Approved),
                 };

@@ -11,6 +11,7 @@ use super::{
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
     trusted_key::TrustedKeys,
     validity::{self, MAX_LIFETIME_MILLIS},
+    version::ServiceVersion,
 };
 use crate::{DeviceCode, SealingPublicKey, value::hex_newtype};
 
@@ -59,6 +60,32 @@ impl GrantDigest {
     #[must_use]
     pub fn of(grant: &Signed<SessionGrant>) -> Self {
         Self(Sha256::digest(grant.body.as_bytes()).into())
+    }
+}
+
+hex_newtype!(
+    /// SHA-256 of a signed version's body, written as 64 lowercase hex digits.
+    VersionBodyDigest, "version body digest", 32, "", "64 lowercase hex digits"
+);
+
+/// A session-signed version as Servers keep its admission.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SessionAdmission {
+    pub grant: GrantDigest,
+    pub version: VersionBodyDigest,
+}
+
+impl SessionAdmission {
+    /// `version`'s, when a session signed it or the bundle it rides in.
+    #[must_use]
+    pub fn of(version: &Signed<ServiceVersion>) -> Option<Self> {
+        let grant = (version.session.as_deref())
+            .or_else(|| version.proposal.as_deref()?.session.as_deref())?;
+        Some(Self {
+            grant: GrantDigest::of(grant),
+            version: VersionBodyDigest(Sha256::digest(version.body.as_bytes()).into()),
+        })
     }
 }
 

@@ -231,6 +231,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "AdmittedVersions",
+        "admitted_versions",
+        "ployz.authority.admitted-versions.v1",
+        "Cluster",
+        "Operator",
+        "Unary",
+    ),
+    (
         "ListContainers",
         "list_containers",
         "ployz.container.list.v1",

@@ -1013,3 +1013,120 @@ fn legacy_data_one_server_lists_is_adopted_there_and_reads_as_before() {
         assert_eq!(&target, spec);
     }
 }
+
+mod session_parent {
+    use super::*;
+    use crate::authority::{
+        OwnSession, SessionGrant, SessionTerms, SignerKey,
+        keys::Signer,
+        trusted_key::tests::{Answer, Authenticator, HONEST},
+        trusted_key::{PasskeyApprover, TrustedPasskey},
+    };
+
+    const MINUTE: u64 = 60_000;
+    const ISSUED: u64 = MADE;
+
+    fn cluster() -> SealingPublicKey {
+        SealingPublicKey::from_bytes([9; 32])
+    }
+
+    fn trusting(passkey: &Authenticator) -> TrustedKeys {
+        TrustedKeys::new(
+            [],
+            [TrustedPasskey {
+                passkey: passkey.passkey(),
+                approved_by: PasskeyApprover::Server,
+            }],
+            [],
+        )
+    }
+
+    fn in_session(
+        passkey: &Authenticator,
+        spec: &RequestedServiceSpec,
+        signed_at: u64,
+    ) -> Signed<ServiceVersion> {
+        let browser = Signer::from_seed(&[21; 32]);
+        let grant = Signed::unsigned(&SessionGrant::drafted(&SessionTerms {
+            cluster: cluster(),
+            key: browser.public(),
+            issued_at: at(ISSUED),
+        }))
+        .unwrap();
+        let assertion = passkey.answer(&Answer {
+            challenge: &grant.challenge(),
+            ..HONEST
+        });
+        let version = ServiceVersion {
+            cluster: cluster(),
+            namespace: namespace(),
+            service: spec.name.clone(),
+            digest: PayloadDigest::of(spec, &namespace()).unwrap(),
+            signed_at: at(signed_at),
+            signer: SignerKey::Session(OwnSession::Session),
+            proposal: None,
+            forget_older: false,
+            parent: None,
+        };
+        Signed::in_session(&version, &browser, grant.answered(assertion)).unwrap()
+    }
+
+    fn verified(
+        passkey: &Authenticator,
+        statement: &Signed<ServiceVersion>,
+        spec: &RequestedServiceSpec,
+        admitted: Option<u64>,
+    ) -> bool {
+        Approved::verify(
+            statement,
+            spec.clone(),
+            (&trusting(passkey), cluster()),
+            (&namespace(), &spec.name),
+            admitted.map(at),
+        )
+        .is_some()
+    }
+
+    #[test]
+    fn a_version_a_server_admitted_in_its_session_is_the_approved_parent_after_the_session_lapses()
+    {
+        let passkey = Authenticator::es256(4);
+        let spec = files(None);
+        let parent = in_session(&passkey, &spec, ISSUED + MINUTE);
+        assert!(verified(
+            &passkey,
+            &parent,
+            &spec,
+            Some(ISSUED + 2 * MINUTE)
+        ));
+    }
+
+    #[test]
+    fn a_session_signed_version_no_server_admitted_approves_nothing() {
+        let passkey = Authenticator::es256(4);
+        let spec = files(None);
+        let parent = in_session(&passkey, &spec, ISSUED + MINUTE);
+        assert!(!verified(&passkey, &parent, &spec, None));
+    }
+
+    #[test]
+    fn an_admission_outside_the_session_or_a_version_signed_outside_it_approves_nothing() {
+        let passkey = Authenticator::es256(4);
+        let spec = files(None);
+        let parent = in_session(&passkey, &spec, ISSUED + MINUTE);
+        assert!(!verified(
+            &passkey,
+            &parent,
+            &spec,
+            Some(ISSUED + 16 * MINUTE)
+        ));
+        let late = in_session(&passkey, &spec, ISSUED + 16 * MINUTE);
+        assert!(!verified(&passkey, &late, &spec, Some(ISSUED + 2 * MINUTE)));
+        assert!(!verified(
+            &Authenticator::es256(5),
+            &parent,
+            &spec,
+            Some(ISSUED + 2 * MINUTE)
+        ));
+    }
+}
