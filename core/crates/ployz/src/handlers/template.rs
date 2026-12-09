@@ -426,7 +426,7 @@ fn domain_add_command(
             words.extend(["--login-only".to_owned(), path.clone()]);
         }
         if let Some(header) = &login.user_header {
-            words.extend(["--login-user-header".to_owned(), header.clone()]);
+            words.push(format!("--login-user-header={header}"));
         }
     }
     shell_words::join(words)
@@ -492,7 +492,7 @@ mod tests {
         let login = ServiceRouteLogin {
             open: vec!["/hooks/it's here/*".to_owned()],
             only: Vec::new(),
-            user_header: Some("X-WEBAUTH-USER".to_owned()),
+            user_header: Some("-User".to_owned()),
         };
         let add = AddDomain {
             environment: Default::default(),
