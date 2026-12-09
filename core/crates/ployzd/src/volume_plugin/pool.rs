@@ -48,23 +48,6 @@ pub(super) struct PoolStorage {
     sys_dev_block: PathBuf,
 }
 
-/// A Pool created by the current request and therefore safe to clean up.
-pub(super) struct CreatedPool<'storage> {
-    pool: MachinePool,
-    storage: &'storage PoolStorage,
-}
-
-impl CreatedPool<'_> {
-    pub(super) fn machine_pool(&self) -> &MachinePool {
-        &self.pool
-    }
-
-    /// Destroys this newly created Pool and returns the original failure, with cleanup evidence.
-    pub(super) async fn cleanup(self, failure: PluginError) -> PluginError {
-        self.storage.cleanup(failure).await
-    }
-}
-
 impl VolumeStorage {
     /// Grows the Pool for `commitment` after opting a managed Pool out of periodic trim.
     /// Growth counts live data only: a Pool that holds the request only once its Trash is
@@ -159,19 +142,8 @@ impl VolumeStorage {
         };
 
         let pool = self.pool.create(gate, requested).await?;
-        match self
-            .create_volume(
-                pool.machine_pool(),
-                name,
-                requested,
-                CapacityAdmission::Ensured,
-                origin,
-            )
+        self.create_volume(&pool, name, requested, CapacityAdmission::Ensured, origin)
             .await
-        {
-            Ok(()) => Ok(()),
-            Err(error) => Err(pool.cleanup(error).await),
-        }
     }
 }
 
@@ -564,7 +536,7 @@ impl PoolStorage {
         &self,
         _gate: crate::mutation::MutationGuard,
         requested: u64,
-    ) -> Result<CreatedPool<'_>> {
+    ) -> Result<MachinePool> {
         if self.has_device_pool()? {
             return Err(
                 "device Machine Pool is unavailable; refusing to create a root-backed Pool".into(),
@@ -626,10 +598,7 @@ impl PoolStorage {
                 if let Err(error) = self.ensure_capacity(&pool, requested, 0).await {
                     return Err(self.cleanup(error).await);
                 }
-                Ok(CreatedPool {
-                    pool,
-                    storage: self,
-                })
+                Ok(pool)
             }
             Ok(Some(pool)) => Err(self
                 .cleanup(
