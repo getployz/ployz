@@ -791,15 +791,7 @@ fn a_keypair_s_public_key_is_a_plain_variable_other_services_and_configs_read() 
             path: "/etc/relays".to_owned(),
         }],
     });
-    let planned = store
-        .read(
-            &who,
-            &TemplatePlanQuery {
-                spec: Some(Box::new(spec)),
-                ..TemplatePlanQuery::default()
-            },
-        )
-        .unwrap();
+    let planned = store.read(&who, &TemplatePlanQuery::of(spec)).unwrap();
     let [slot] = planned.secret_slots.as_slice() else {
         panic!("{:?}", planned.secret_slots);
     };
@@ -816,13 +808,7 @@ fn a_keypair_s_public_key_is_a_plain_variable_other_services_and_configs_read() 
         .env
         .insert("relay_public_key".to_owned(), env_val("chosen"));
     let error = store
-        .read(
-            &who,
-            &TemplatePlanQuery {
-                spec: Some(Box::new(base_spec(vec![taken]))),
-                ..TemplatePlanQuery::default()
-            },
-        )
+        .read(&who, &TemplatePlanQuery::of(base_spec(vec![taken])))
         .unwrap_err();
     assert_eq!(error.code, RpcErrorCode::InvalidArgument);
     assert!(error.message.contains("already a variable"), "{error:?}");
