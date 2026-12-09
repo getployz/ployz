@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 import type { MachineId, RuntimeView } from "@ployz/sdk";
 import { and, eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
-import { serverStatus } from "#/modules/machines/server-status";
+import { degradedSubsystem, serverStatus } from "#/modules/machines/server-status";
 import { organizationMachine } from "#/modules/machines/tables";
 import {
   emitNotification,
@@ -19,6 +19,7 @@ export const SERVER_OFFLINE_SWEEP_BATCH_LIMIT = 500;
 
 export const serverOfflineDedupeKey = (machineId: string) => `server-offline:${machineId}`;
 const legacyServerHeartbeatDedupeKey = (machineId: string) => `server-offline:heartbeat:${machineId}`;
+export const serverDegradedDedupeKey = (machineId: string) => `server-degraded:${machineId}`;
 
 const loadOrganizationSlug = Effect.fn("ServerOfflineNotifications.loadOrgSlug")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
@@ -57,20 +58,24 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
   const incomplete = new Set<string>(incompleteKeys(rows, "machine"));
   const offline: Array<{ readonly machineId: MachineId; readonly name: string; readonly unanswered: boolean }> = [];
   const online: MachineId[] = [];
+  const degraded: Array<{ readonly machineId: MachineId; readonly name: string }> = [];
+  const healthy: MachineId[] = [];
 
   for (const row of rows.machines) {
     if (incomplete.has(row.machine.id)) continue;
     const unanswered = row.heard === "unanswered";
-    const status = serverStatus({ membership: row.membership, building: false, unanswered });
+    const status = serverStatus({ membership: row.membership, building: false, unanswered, degraded: degradedSubsystem(row.machine.runtime) });
     if (status === "offline") {
       offline.push({ machineId: row.machine.id, name: row.machine.name || row.machine.id, unanswered });
-    } else if (status === "online" || status === "building") {
+    } else if (status !== "unknown") {
       online.push(row.machine.id);
+      if (status === "degraded") degraded.push({ machineId: row.machine.id, name: row.machine.name || row.machine.id });
+      else healthy.push(row.machine.id);
     }
   }
 
   const active = yield* listActiveNotificationsByKind(organizationId, "server-offline", now);
-  if (offline.length === 0 && active.size === 0) {
+  if (offline.length === 0 && degraded.length === 0 && active.size === 0) {
     return { emitted: 0, resolved: 0 };
   }
 
@@ -78,6 +83,14 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
   let enrolledInGeneration: ReadonlySet<string> | undefined;
   let emitted = 0;
   let resolved = 0;
+  const targetSlug = (machineId: string) => Effect.gen(function* () {
+    if (generation !== undefined) {
+      enrolledInGeneration ??= yield* loadEnrolledGenerationMachines(organizationId, generation);
+      if (!enrolledInGeneration.has(machineId)) return null;
+    }
+    organizationSlug ??= yield* loadOrganizationSlug(organizationId);
+    return organizationSlug;
+  });
 
   for (const server of offline) {
     const dedupeKey = serverOfflineDedupeKey(server.machineId);
@@ -93,16 +106,8 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
       }
       continue;
     }
-    if (generation !== undefined) {
-      if (enrolledInGeneration === undefined) {
-        enrolledInGeneration = yield* loadEnrolledGenerationMachines(organizationId, generation);
-      }
-      if (!enrolledInGeneration.has(server.machineId)) continue;
-    }
-    if (organizationSlug === undefined) {
-      organizationSlug = yield* loadOrganizationSlug(organizationId);
-    }
-    if (organizationSlug === null) break;
+    const slug = yield* targetSlug(server.machineId);
+    if (slug === null) continue;
     yield* emitNotification({
       organizationId,
       kind: "server-offline",
@@ -110,7 +115,7 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
       severity: "destructive",
       title,
       body,
-      target: { kind: "server", organizationSlug, machineId: server.machineId },
+      target: { kind: "server", organizationSlug: slug, machineId: server.machineId },
       resourceKind: "server",
       resourceId: server.machineId,
       countMode: "keep",
@@ -122,11 +127,39 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
     emitted += 1;
   }
 
+  for (const server of degraded) {
+    const dedupeKey = serverDegradedDedupeKey(server.machineId);
+    const title = `${server.name}'s storage stopped answering`;
+    const existing = active.get(dedupeKey);
+    if (existing !== undefined && existing.severity === "warning" && existing.title === title) continue;
+    const slug = yield* targetSlug(server.machineId);
+    if (slug === null) continue;
+    yield* emitNotification({
+      organizationId,
+      kind: "server-offline",
+      dedupeKey,
+      severity: "warning",
+      title,
+      body: "",
+      target: { kind: "server", organizationSlug: slug, machineId: server.machineId },
+      resourceKind: "server",
+      resourceId: server.machineId,
+      countMode: "keep",
+      now,
+    });
+    emitted += 1;
+  }
+
   for (const machineId of online) {
     for (const dedupeKey of [serverOfflineDedupeKey(machineId), legacyServerHeartbeatDedupeKey(machineId)]) {
       if (!active.has(dedupeKey)) continue;
       resolved += yield* resolveNotification(organizationId, dedupeKey, now);
     }
+  }
+
+  for (const machineId of healthy) {
+    if (!active.has(serverDegradedDedupeKey(machineId))) continue;
+    resolved += yield* resolveNotification(organizationId, serverDegradedDedupeKey(machineId), now);
   }
 
   return { emitted, resolved };
@@ -184,9 +217,7 @@ export const sweepSilentServers = Effect.fn("ServerOfflineNotifications.sweepSil
         select 1
         from notification n
         where n.organization_id = m.organization_id
-          and n.kind = 'server-offline'
-          and n.resource_kind = 'server'
-          and n.resource_id = m.machine_id
+          and n.dedupe_key in ('server-offline:' || m.machine_id, 'server-offline:heartbeat:' || m.machine_id)
           and n.status = 'active'
       )
     order by m.observe_seen_at asc, m.organization_id asc, m.machine_id asc

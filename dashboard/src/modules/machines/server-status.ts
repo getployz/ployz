@@ -1,7 +1,7 @@
 import type { MachineRuntime } from "@ployz/sdk";
 import type { RuntimeLensStatus, RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
 
-export type ServerStatus = "online" | "building" | "offline" | "unknown";
+export type ServerStatus = "online" | "building" | "degraded" | "offline" | "unknown";
 
 /** Storage support as observed, separate from whether the Server is online. */
 export function volumeSupportText(storage: RuntimeMachineRecord["storage"]) {
@@ -12,7 +12,18 @@ export function volumeSupportText(storage: RuntimeMachineRecord["storage"]) {
 export const isBuilding = (runtime: Pick<MachineRuntime, "building" | "running_builds">): boolean =>
   runtime.building ?? (runtime.running_builds ?? 0) > 0;
 
-type StatusEvidence = Pick<RuntimeMachineRecord, "membership" | "building" | "unanswered">;
+/** The subsystem a Server reports stuck, from its own health reading. An absent or later reading claims nothing. */
+export function degradedSubsystem(runtime: Pick<MachineRuntime, "health">): RuntimeMachineRecord["degraded"] {
+  const storage = runtime.health?.storage;
+  return storage?.state === "wedged" || storage?.state === "stuck_in_kernel"
+    ? { subsystem: "storage", since: storage.since_unix_seconds * 1000 }
+    : null;
+}
+
+/** Callers that only ask whether a Server is reachable leave `degraded` out: a Degraded Server still runs its containers. */
+type StatusEvidence = Pick<RuntimeMachineRecord, "membership" | "building" | "unanswered"> & {
+  readonly degraded?: RuntimeMachineRecord["degraded"];
+};
 
 /**
  * The one word a Server's status shows. A `suspect` Server still reads online: SWIM settles suspicion to up or
@@ -24,7 +35,7 @@ export function serverStatus(machine: StatusEvidence): ServerStatus {
   switch (machine.membership) {
     case "up":
     case "suspect":
-      return machine.building ? "building" : "online";
+      return machine.degraded ? "degraded" : machine.building ? "building" : "online";
     case "down":
       return "offline";
     default:
@@ -36,10 +47,10 @@ export function serverStatus(machine: StatusEvidence): ServerStatus {
 export const offlineServers = (machines: readonly (StatusEvidence & Pick<RuntimeMachineRecord, "id">)[]): ReadonlySet<string> =>
   new Set(machines.filter((machine) => serverStatus(machine) === "offline").map((machine) => machine.id));
 
-const RANK = { offline: 0, unknown: 1, building: 2, online: 2 } satisfies Record<ServerStatus, number>;
+const RANK = { offline: 0, unknown: 1, degraded: 2, building: 3, online: 3 } satisfies Record<ServerStatus, number>;
 
-/** Offline and Unknown need someone; a Server that is building is online. */
-export const needsAttention = (status: ServerStatus) => RANK[status] < RANK.online;
+/** Offline and Unknown need someone; a Server that is building or degraded is still reachable. */
+export const needsAttention = (status: ServerStatus) => status === "offline" || status === "unknown";
 
 export const unconfirmedServers = (machines: readonly (StatusEvidence & Pick<RuntimeMachineRecord, "id">)[]): ReadonlySet<string> =>
   new Set(machines.filter((machine) => needsAttention(serverStatus(machine))).map((machine) => machine.id));

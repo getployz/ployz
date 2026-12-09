@@ -15,7 +15,7 @@ Pick the mode from what the change shows. UI that reads a running Server (runtim
 scripts/verify/up.sh          # free port; BILLING=1 scripts/verify/up.sh turns billing on
 scripts/verify/up.sh --fresh  # restart vite and Postgres instead of reseeding in place
 SERVERS=2 scripts/verify/up.sh   # also real Servers paired through Cloud; DAEMON=stable (default), beta, checkout or a version
-FAKE_SERVERS=1 scripts/verify/up.sh   # no real Servers; the Servers list shows fra-1, fra-2, syd-1 and ams-1 from a fixture
+FAKE_SERVERS=1 scripts/verify/up.sh   # no real Servers; the Servers list shows fra-1, fra-2, syd-1 and ams-1 (Degraded) from a fixture
 FAKE_GITHUB=1 scripts/verify/up.sh    # Cloud talks to a fake GitHub; connecting a repository works end to end
 MAIL=1 scripts/verify/up.sh           # Cloud sends mail into a local Mailpit inbox; nothing leaves the machine
 ```
