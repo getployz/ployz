@@ -49,7 +49,7 @@ export function BackupsSettings({ organizationSlug }: { organizationSlug: string
       <Bucket bucket={read.bucket} replace={operate.allowed ? () => setAdding(true) : null} />
       {dialog}
     </SettingsSection>
-    <BackedUpVolumes organizationSlug={organizationSlug} volumes={read.volumes} record={read.bucket.record} canRestore={operate.allowed} />
+    <BackedUpVolumes organizationSlug={organizationSlug} volumes={read.volumes.filter((row) => row.volume !== null || row.backups.length > 0)} record={read.bucket.record} canRestore={operate.allowed} />
   </div>;
 }
 
@@ -104,7 +104,7 @@ function DeletedVolumeSheet({ organizationSlug, volume, record, canRestore, onCl
   onClose: () => void;
 }) {
   const servers = useRestoreServers(organizationSlug);
-  const last = volume === null ? null : Math.max(...volume.backups.map((backup) => backup.keptUntil));
+  const last = volume === null || volume.backups.length === 0 ? null : Math.max(...volume.backups.map((backup) => backup.keptUntil));
   return <Sheet open={volume !== null} onOpenChange={(next) => { if (!next) onClose(); }}>
     <SheetContent className="gap-0 data-[side=right]:sm:max-w-3xl">
       <SheetHeader>

@@ -48,6 +48,7 @@ export type VolumeStatus = { readonly label: string; readonly tone: "success" | 
 
 export function volumeStatus(volume: BackedUpVolume): VolumeStatus {
   if (volume.volume === null) {
+    if (volume.backups.length === 0) return { label: "Deleted", tone: "outline" };
     const last = Math.max(...volume.backups.map((backup) => backup.keptUntil));
     return { label: `Deleted · ${keptUntil(last)}`, tone: "outline" };
   }

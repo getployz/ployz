@@ -10,7 +10,9 @@ import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
-import { projectsQuery, useStoreView } from "#/modules/config-store/store-view.queries";
+import { useQueryClient } from "@tanstack/react-query";
+import { cachedRevision, projectsQuery, useStoreView } from "#/modules/config-store/store-view.queries";
+import { environmentKey } from "#/modules/config-store/environment-ref";
 import { Schema } from "effect";
 import type { MachineId } from "@ployz/sdk";
 import { rustMachineIdSchema } from "#/lib/schema";
@@ -70,6 +72,8 @@ function RestoreBackupDialog({ target, backup, onClose }: { target: RestoreTarge
   const [picked, setPicked] = useState<EnvironmentRef | null>(null);
   const environment = target.environment ?? picked;
   const restore = useBackupRestore(target.organizationSlug);
+  const queryClient = useQueryClient();
+  const [reviewed] = useState(() => target.environment === null ? null : cachedRevision(queryClient, target.organizationSlug, environmentKey(target.environment)));
   const moved = target.mounts.length === 0 ? null : [...new Set(target.mounts.map((mount) => mount.service))].join(", ");
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -82,7 +86,7 @@ function RestoreBackupDialog({ target, backup, onClose }: { target: RestoreTarge
     setPending(true);
     setProblem(null);
     restore({ environment, origin: target.origin, record: target.record, backup, server, name: name.trim(),
-      moves: target.mounts.length === 0 ? null : { from: target.volumeName, mounts: target.mounts } })
+      moves: target.mounts.length === 0 ? null : { from: target.volumeName, mounts: target.mounts }, reviewed })
       .then((volume) => {
         toast(`Restoring into ${volume.name}`);
         onClose();

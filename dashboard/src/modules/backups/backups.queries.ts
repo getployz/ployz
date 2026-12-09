@@ -6,7 +6,7 @@ import { environmentKey } from "#/modules/config-store/environment-ref";
 import { invalidateViews } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { mountChange } from "#/modules/config-store/store-volumes";
-import { approvedBackupRestore, restoreBackupCommand, type RestoreTerms } from "#/modules/volumes/restore";
+import { approvedBackupRestore, restoreBackupCommand, type RestoreTerms, undoRestoreCommand } from "#/modules/volumes/restore";
 import { runRestoreServerFn } from "#/modules/volumes/volumes.functions";
 import { restoreKey } from "#/modules/volumes/volumes.queries";
 import type { Backup } from "./backups";
@@ -53,7 +53,16 @@ export type BackupRestore = {
   readonly server: MachineId;
   readonly name: string;
   readonly moves: { readonly from: string; readonly mounts: readonly { readonly service: string; readonly path: string }[] } | null;
+  readonly reviewed: number | null;
 };
+
+const FOLLOW_COPY_FOR_MS = 10 * 60_000;
+
+export class EnvironmentMoved extends Error {
+  constructor() {
+    super("This environment changed while you were choosing. Check its mounts and restore again.");
+  }
+}
 
 type BackupRestoreRun = { readonly volumeId: string; readonly environment: EnvironmentRef; readonly terms: RestoreTerms; readonly step: Signed; readonly expiresAt: number };
 
@@ -62,10 +71,12 @@ function useBackupRestoreRun(organizationSlug: string) {
   return useMutation({
     mutationKey: restoreKey(organizationSlug),
     mutationFn: async ({ volumeId, environment, terms, step }: BackupRestoreRun) => {
-      for (;;) {
+      const until = Date.now() + FOLLOW_COPY_FOR_MS;
+      while (Date.now() < until) {
         const { copy } = await runRestoreServerFn({ data: { organizationSlug, environment, volumeId, server: terms.machine, guid: terms.point.guid, approval: JSON.stringify(step) } });
         if (copy === "landed") return;
       }
+      throw new Error("Still copying on its server. Try again to follow it.");
     },
     onSettled: (_, __, { environment }) => Promise.all([
       queryClient.invalidateQueries({ queryKey: backupsKey(organizationSlug) }),
@@ -77,10 +88,9 @@ function useBackupRestoreRun(organizationSlug: string) {
 type Staged = Pick<RestoreStaged, "namespace" | "source" | "into" | "birth">;
 
 async function signAndRun(queryClient: QueryClient, run: ReturnType<typeof useBackupRestoreRun>, organizationSlug: string, environment: EnvironmentRef,
-  volumeId: string, staged: Staged, server: MachineId, origin: string, record: string, backup: Backup, signed: () => Promise<void> = async () => undefined) {
+  volumeId: string, staged: Staged, server: MachineId, origin: string, record: string, backup: Backup) {
   const approved = await approvedBackupRestore(queryClient, organizationSlug, staged, server,
     { origin, manifest: backup.manifest, record, guid: backup.guid, snappedAt: backup.snappedAt });
-  await signed();
   const terms: RestoreTerms = {
     namespace: staged.namespace, machine: server, source: staged.source, sourceBirth: null, into: staged.into, birth: staged.birth,
     point: { guid: backup.guid, takenAtSeconds: Math.floor(backup.snappedAt / 1000) },
@@ -112,11 +122,19 @@ export function useBackupRestore(organizationSlug: string) {
     const staged = await writer.commit(command);
     if (staged.written !== "restored") throw new Error("The restore wasn't staged. Try again.");
     const { moves } = restore;
-    await signAndRun(queryClient, run, organizationSlug, restore.environment, staged.volume.id, staged, restore.server, restore.origin, restore.record, restore.backup,
-      moves === null || moves.mounts.length === 0 ? undefined : () => writer.edit({ environment: restore.environment, changes: moves.mounts.flatMap((mount) => [
+    if (moves !== null && moves.mounts.length > 0) {
+      const undo = async (error: Error) => {
+        commands.forget(restore);
+        await writer.commit(undoRestoreCommand(restore.environment, staged, moves.from)).catch(() => undefined);
+        throw error;
+      };
+      if (restore.reviewed === null || staged.environment.revision !== restore.reviewed + 1) await undo(new EnvironmentMoved());
+      await writer.edit({ environment: restore.environment, changes: moves.mounts.flatMap((mount) => [
         mountChange(mount.service, moves.from, null), mountChange(mount.service, staged.volume.name, mount.path),
-      ]) }).then(() => undefined));
+      ]) }).catch(undo);
+    }
     commands.forget(restore);
+    await signAndRun(queryClient, run, organizationSlug, restore.environment, staged.volume.id, staged, restore.server, restore.origin, restore.record, restore.backup);
     return staged.volume;
   };
 }
