@@ -9,7 +9,7 @@ use std::{
 use futures_util::TryStreamExt as _;
 use ployz_core::{
     DockerVolumeName, SeedCopyRequest, SwitchError, VolumeCopy, VolumeCopyView, VolumeOrigin,
-    authority::StepDigest,
+    authority::StepDigest, backup::ManifestDigest,
 };
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +37,8 @@ struct PendingRestore {
     failed: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     landed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    manifest: Option<ManifestDigest>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -75,7 +77,12 @@ fn restoring() -> std::sync::MutexGuard<'static, BTreeMap<String, StepDigest>> {
         .expect("the restores running are not poisoned")
 }
 
-fn keep(data_dir: &Path, request: &SeedCopyRequest, step: StepDigest) -> Result<Kept, Error> {
+fn keep(
+    data_dir: &Path,
+    request: &SeedCopyRequest,
+    step: StepDigest,
+    manifest: Option<ManifestDigest>,
+) -> Result<Kept, Error> {
     let mut running = restoring();
     let into = request.seed.into.to_string();
     match running.get(&into) {
@@ -85,7 +92,7 @@ fn keep(data_dir: &Path, request: &SeedCopyRequest, step: StepDigest) -> Result<
     }
     match read(&path(data_dir, &request.seed.into))? {
         Some(held) if held.landed => {
-            return match held.request.seed.guid == request.seed.guid {
+            return match held.request.seed.guid == request.seed.guid && held.manifest == manifest {
                 true => Ok(Kept::Landed),
                 false => Err(BackupError::Restore(
                     "this Volume already holds another restore".to_owned(),
@@ -107,6 +114,7 @@ fn keep(data_dir: &Path, request: &SeedCopyRequest, step: StepDigest) -> Result<
             step,
             failed: None,
             landed: false,
+            manifest,
         },
     )?;
     running.insert(into, step);
@@ -130,6 +138,7 @@ fn claim_kept(data_dir: &Path) -> Vec<(SeedCopyRequest, StepDigest)> {
                 step,
                 failed: None,
                 landed: false,
+                ..
             })) => {
                 let into = request.seed.into.to_string();
                 if path != self::path(data_dir, &request.seed.into) || running.contains_key(&into) {
@@ -190,7 +199,11 @@ impl LocalMachine {
     ) -> Result<Kept, Error> {
         let local = self.clone();
         tokio::task::spawn_blocking(move || {
-            let kept = keep(local.owner.data_dir(), &request, step)?;
+            let manifest = ployz_core::authority::copy::open_listed(&request.step)
+                .ok()
+                .and_then(|opened| opened.backup)
+                .map(|source| source.manifest);
+            let kept = keep(local.owner.data_dir(), &request, step, manifest)?;
             if kept == Kept::Started {
                 local.restore_in_background(request, step);
             }

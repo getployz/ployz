@@ -349,6 +349,10 @@ export const unstageRollback = Effect.fn("Volumes.unstageRollback")(function* (b
 });
 
 const CopyInto = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ into: Schema.String })));
+const CopyBackup = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
+  origin: Schema.String,
+  backup: Schema.Struct({ manifest: Schema.String }),
+})));
 
 /**
  * Land the restore `copy` signs on its Server and record it; answers the new Volume's name. Run again once landed, it
@@ -391,6 +395,10 @@ export const runRestore = Effect.fn("Volumes.runRestore")(function* (
   const done = restored?.restore?.state === "ready" && !restored.restore.moved ? restored.restore : null;
   const replays = done?.into !== undefined && done.into === Option.getOrUndefined(CopyInto(input.approval.body))?.into && restored?.origin !== undefined;
   if (replays && done?.backup !== undefined && done.source !== undefined && done.into !== undefined && restored?.origin !== undefined) {
+    const signed = Option.getOrUndefined(CopyBackup(input.approval.body));
+    if (signed?.backup.manifest !== done.backup.manifest || signed.origin !== done.backup.origin) {
+      return yield* refuse("That approval restores another backup. Discard the restored volume, then restore again.");
+    }
     const replay: SignedRestore = {
       environment: input.environment, server: input.server, seed: { name: done.source, into: done.into, guid: input.guid }, step: input.approval, backupLandsAs: restored.origin,
     };
