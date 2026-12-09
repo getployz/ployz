@@ -39,6 +39,7 @@ export function restoreBackupCommand(
   environment: EnvironmentRef,
   name: string,
   backup: { readonly origin: string; readonly manifest: string; readonly snappedAt: number },
+  mounts?: { readonly replaces: string; readonly reviewed: number },
   now = Date.now(),
 ): ConfigCommand {
   const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -52,13 +53,14 @@ export function restoreBackupCommand(
     at: backup.snappedAt,
     made_at: now,
     nonce,
+    ...mounts,
   };
 }
 
 export async function approvedBackupRestore(
   queryClient: QueryClient,
   organizationSlug: string,
-  staged: RestoreStaged,
+  staged: Pick<RestoreStaged, "namespace" | "source" | "into" | "birth">,
   machine: MachineId,
   backup: { readonly origin: string; readonly manifest: string; readonly record: string; readonly guid: string; readonly snappedAt: number },
 ): Promise<Approved<Signed>> {

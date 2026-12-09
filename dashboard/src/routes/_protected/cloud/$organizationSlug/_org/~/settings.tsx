@@ -21,6 +21,7 @@ import { SupportAccessSection } from "#/routes/_protected/cloud/$organizationSlu
 import { OrganizationNameSection } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/organization-name-section";
 import { EnrollmentSection } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/enrollment-section";
 import { StoreOrganizationDanger } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/store-organization-danger";
+import { BackupsSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/backups-settings";
 import { TrashSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/trash-settings";
 
 const settingsSectionSchema = Schema.Literals(ORGANIZATION_SETTINGS_SECTIONS.map(({ id }) => id));
@@ -65,6 +66,7 @@ const SECTION_PAGES = {
       <GithubSettings organizationSlug={organizationSlug} notice={connect} offer={offer} clearConnectSearch={clearConnectSearch} />
     ),
   },
+  backups: { prefetch: () => Promise.resolve(), component: ({ organizationSlug }) => <BackupsSettings organizationSlug={organizationSlug} /> },
   trash: { prefetch: () => Promise.resolve(), component: ({ organizationSlug }) => <TrashSettings organizationSlug={organizationSlug} /> },
 } satisfies Record<OrganizationSettingsSection, {
   prefetch: (context: Parameters<typeof prefetchRemote>[0], organizationSlug: string, offer: string | undefined) => Promise<void>;

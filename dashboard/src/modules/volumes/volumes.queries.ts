@@ -131,7 +131,7 @@ export function useVolumePlaces(organizationSlug: string, environment: Environme
   return { status: "read", places: data.places[volumeId] ?? null };
 }
 
-const restoreKey = (organizationSlug: string) => ["volume-restore", organizationSlug] as const;
+export const restoreKey = (organizationSlug: string) => ["volume-restore", organizationSlug] as const;
 type RestoreRun = { readonly volumeId: string; readonly terms: RestoreTerms; readonly step: Signed; readonly expiresAt: number };
 
 export function useRestoreRun(organizationSlug: string, environment: EnvironmentRef) {

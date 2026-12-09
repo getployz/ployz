@@ -15,7 +15,7 @@ import { dockerVolumeName } from "#/modules/runtime/naming";
 import { heldSealingKey } from "#/modules/sealing/awaited-key";
 import { readSealingRecovery } from "#/modules/sealing/sealing-key.server";
 import { NotFound, Unavailable, Validation } from "#/server/public-error";
-import { type BackedUpVolume, type BackupNowDone, type BackupsOverview, type BucketTerms, type PasskeyBucketApproval, type VolumeBackups, backupOf, bucketOf } from "./backups";
+import { type BackedUpVolume, type BackupNowDone, type BackupsOverview, type BucketTerms, type EligibleVolume, type PasskeyBucketApproval, type VolumeBackups, backupOf, bucketOf, eligibleVolumes, withUnprotected } from "./backups";
 
 export const BACK_UP_REQUIRES = OPERATIONS["volume.backup"].requires;
 
@@ -30,18 +30,20 @@ const holders = Effect.fn("Backups.holders")(function* (organizationId: string) 
   return {
     cluster: heldSealingKey(machines.map((machine) => machine.runtime.sealing)),
     holders: machines.filter((machine) => machine.runtime.sealing?.kind === "held").map(({ id }): MachineId => id),
+    global: new Set(rows?.containers.filter((container) => container.resolved_spec.mode.mode === "global")
+      .flatMap((container) => container.resolved_spec.volumes.flatMap(({ source }) => source.kind === "provisioned" ? [source.name] : []))),
   };
 });
 
-type Listed = { readonly state: "no_bucket" } | { readonly state: "unreachable" } | { readonly state: "ready"; readonly listed: BucketBackups };
+type Listed = { readonly state: "no_bucket" } | { readonly state: "unreachable" } | { readonly state: "ready"; readonly listed: BucketBackups; readonly global: ReadonlySet<string> };
 
 const listed = Effect.fn("Backups.listed")(function* (organizationId: string) {
-  const { holders: asked } = yield* holders(organizationId);
+  const { holders: asked, global } = yield* holders(organizationId);
   if (asked.length === 0) return { state: "unreachable" } satisfies Listed;
   const opened = yield* (yield* OrganizationRuntime).open(organizationId);
   if (opened.status !== "connected") return { state: "unreachable" } satisfies Listed;
   const answers = asked.map((machine) => opened.connected.listBucketBackups(machine).pipe(
-    Effect.map((answer): Listed => ({ state: "ready", listed: answer })),
+    Effect.map((answer): Listed => ({ state: "ready", listed: answer, global })),
     Effect.catch((error) => rpcErrorCode(error) === "not_found"
       ? Effect.succeed<Listed>({ state: "no_bucket" })
       : Effect.fail(error)),
@@ -51,17 +53,19 @@ const listed = Effect.fn("Backups.listed")(function* (organizationId: string) {
 
 type Label = { readonly name: string; readonly environment: { readonly project: string; readonly environment: string }; readonly live: { readonly id: string; readonly name: string } | null };
 
-const labels = Effect.fn("Backups.labels")(function* (organizationId: string) {
+const labels = Effect.fn("Backups.labels")(function* (organizationId: string, global: ReadonlySet<string>) {
   const named = new Map<string, Label>();
+  const eligible: EligibleVolume[] = [];
   for (const owned of yield* owners(organizationId)) {
     const environment = { project: owned.project, environment: owned.environment };
     const { volumes, ever_born: everBorn } = yield* readStore(organizationId, { query: "volumes", environment });
+    eligible.push(...eligibleVolumes(owned.namespace, environment, volumes, global));
     for (const volume of everBorn) named.set(volume.origin, { name: volume.name, environment, live: null });
     for (const volume of volumes) {
       if (volume.origin !== undefined) named.set(volume.origin, { name: volume.name, environment, live: { id: volume.id, name: volume.name } });
     }
   }
-  return named;
+  return { named, eligible };
 });
 
 const hasRecoveryCode = (organizationId: string) =>
@@ -75,11 +79,11 @@ export const readBackups = Effect.fn("Backups.read")(function* (actor: Actor, in
   const read = yield* listed(organization.id);
   if (read.state === "unreachable") return { state: "unreachable" } satisfies BackupsOverview;
   if (read.state === "no_bucket") return { state: "no_bucket", recoveryCode: yield* hasRecoveryCode(organization.id) } satisfies BackupsOverview;
-  const named = yield* labels(organization.id);
+  const { named, eligible } = yield* labels(organization.id, read.global);
   return {
     state: "ready",
     bucket: bucketOf(read.listed),
-    volumes: read.listed.volumes.map((volume): BackedUpVolume => {
+    volumes: withUnprotected(read.listed.volumes.map((volume): BackedUpVolume => {
       const label = named.get(volume.volume);
       return {
         origin: volume.volume,
@@ -88,7 +92,7 @@ export const readBackups = Effect.fn("Backups.read")(function* (actor: Actor, in
         volume: label?.live === null || label === undefined ? null : { environment: label.environment, ...label.live },
         backups: volume.backups.map(backupOf),
       };
-    }),
+    }), eligible),
   } satisfies BackupsOverview;
 });
 
