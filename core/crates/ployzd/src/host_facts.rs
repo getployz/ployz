@@ -72,6 +72,7 @@ pub fn local_runtime_blocking(data_dir: &Path) -> MachineRuntime {
         storage: None,
         docker_disk_flags: None,
         legacy_docker_disk: None,
+        health: None,
     }
 }
 

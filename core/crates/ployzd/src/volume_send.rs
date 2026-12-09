@@ -484,12 +484,13 @@ async fn stream_args(
         )));
     }
     if let SendSource::Resume { token, .. } = &stream.source {
-        let output = Command::new(&programs.zfs)
-            .args(["send", "-nvP", "-t", token])
-            .env("LC_ALL", "C")
-            .output()
-            .await
-            .map_err(|error| Refusal::Zfs(format!("could not inspect resume token: {error}")))?;
+        let output = host_command::run_c(
+            &programs.zfs,
+            &["send", "-nvP", "-t", token],
+            host_command::Deadline::Listing,
+        )
+        .await
+        .map_err(|error| Refusal::Zfs(format!("could not inspect resume token: {error}")))?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         if !output.status.success() {
@@ -533,11 +534,11 @@ async fn stream_args(
 }
 
 async fn estimate(programs: &Programs, args: &[String]) -> Option<u64> {
-    let output = Command::new(&programs.zfs)
-        .args(["send", "-nP"])
-        .args(args)
-        .env("LC_ALL", "C")
-        .output()
+    let args: Vec<&str> = ["send", "-nP"]
+        .into_iter()
+        .chain(args.iter().map(String::as_str))
+        .collect();
+    let output = host_command::run_c(&programs.zfs, &args, host_command::Deadline::Listing)
         .await
         .ok()?;
     String::from_utf8_lossy(&output.stdout)
@@ -568,7 +569,7 @@ fn names_a_missing_snapshot<'a>(
 }
 
 async fn lines(program: &Path, args: &[&str], exit: Exit) -> Result<Vec<String>, Refusal> {
-    let output = host_command::run(program, args)
+    let output = host_command::run(program, args, host_command::Deadline::Listing)
         .await
         .map_err(|error| Refusal::Zfs(format!("could not run {}: {error}", program.display())))?;
     if exit.judge(&output) != Ran::Succeeded {

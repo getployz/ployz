@@ -357,6 +357,44 @@ pub struct MachineRuntime {
     #[serde(rename = "docker_disk", skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub legacy_docker_disk: Option<DockerDiskReading>,
+    /// How this Machine's own subsystems answer it, republished only when one changes.
+    /// Live, never persisted. Absent from older daemons and before the first reading.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub health: Option<MachineHealth>,
+}
+
+/// How each of a Machine's subsystems answers it. A subsystem without a reading claims
+/// nothing.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(default)]
+pub struct MachineHealth {
+    /// The volume plugin and the `zfs` and `zpool` calls it makes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub storage: Option<SubsystemHealth>,
+}
+
+/// How one subsystem answers its Machine.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum SubsystemHealth {
+    Ok,
+    /// A call into it hung past its deadline and was killed.
+    Wedged {
+        since_unix_seconds: u64,
+        /// The call that hung.
+        what: String,
+    },
+    /// A call that hung outlived SIGKILL, blocked in the kernel: only clearing what it
+    /// waits on, such as a suspended Pool, or a reboot frees it.
+    NeedsReboot {
+        since_unix_seconds: u64,
+        what: String,
+    },
+    /// A value introduced after this build.
+    #[serde(other)]
+    Unrecognized,
 }
 
 #[expect(

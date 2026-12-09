@@ -32,6 +32,7 @@ pub(super) struct ObservationSink {
     rescan_interval: Duration,
     storage: tokio::sync::watch::Sender<Option<ployz_core::StorageReading>>,
     docker_disk: tokio::sync::watch::Sender<Option<ployz_core::DockerDiskFlags>>,
+    health: tokio::sync::watch::Sender<Option<ployz_core::MachineHealth>>,
     build_policy: Option<std::sync::Arc<ployz_build::HostPolicy>>,
 }
 
@@ -51,6 +52,7 @@ impl ContainerRuntime {
                 rescan_interval: RESCAN_INTERVAL,
                 storage: tokio::sync::watch::Sender::new(None),
                 docker_disk: tokio::sync::watch::Sender::new(None),
+                health: tokio::sync::watch::Sender::new(None),
                 build_policy: None,
             });
         })
@@ -82,6 +84,13 @@ impl ContainerRuntime {
         self.settings.sink.as_ref().map_or_else(
             || tokio::sync::watch::channel(None).1,
             |sink| sink.docker_disk.subscribe(),
+        )
+    }
+
+    pub(crate) fn health(&self) -> tokio::sync::watch::Receiver<Option<ployz_core::MachineHealth>> {
+        self.settings.sink.as_ref().map_or_else(
+            || tokio::sync::watch::channel(None).1,
+            |sink| sink.health.subscribe(),
         )
     }
 
@@ -421,11 +430,18 @@ impl ContainerRuntime {
             failures,
             ..
         } = self.volumes().list_volumes(&machine_id).await?;
-        match sink
+        let inspected = sink
             .plugin
             .call::<ployz_core::StorageCapacity>(crate::volume_copy::STORAGE_INSPECT_ROUTE, &())
-            .await
-        {
+            .await;
+        let storage = storage_health(inspected.as_ref().map(|_| ()));
+        sink.health.send_if_modified(|published| {
+            let read = Some(ployz_core::MachineHealth {
+                storage: storage.clone(),
+            });
+            std::mem::replace(published, read.clone()) != read
+        });
+        match inspected {
             Ok(capacity) => observe_copies(&machine_id, &mut volumes, &capacity.copies),
             Err(error) => {
                 eprintln!("Volume copies unobserved, Docker Volumes stay writers: {error}");
@@ -571,6 +587,34 @@ fn local_volume_changes(
             .map(|(name, _)| name)
             .cloned()
             .collect(),
+    }
+}
+
+/// How the volume plugin's answer to an inspection reads as storage health. A refusal
+/// other than a hung call says nothing about whether storage answers.
+fn storage_health(
+    inspected: Result<(), &ployz_core::RpcError>,
+) -> Option<ployz_core::SubsystemHealth> {
+    match inspected {
+        Ok(()) => Some(ployz_core::SubsystemHealth::Ok),
+        Err(error) => match error.evidence::<ployz_core::StorageCapacityError>() {
+            Some(ployz_core::StorageCapacityError::StorageNotResponding {
+                command,
+                since_unix_seconds,
+                in_kernel,
+            }) => Some(if in_kernel {
+                ployz_core::SubsystemHealth::NeedsReboot {
+                    since_unix_seconds,
+                    what: command,
+                }
+            } else {
+                ployz_core::SubsystemHealth::Wedged {
+                    since_unix_seconds,
+                    what: command,
+                }
+            }),
+            _ => None,
+        },
     }
 }
 
