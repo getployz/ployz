@@ -1532,23 +1532,20 @@ async fn a_copy_never_makes_its_deleted_volume_again() {
     }
 }
 
-/// A call that fails before any effect, here refused by an upgrade holding storage, leaves
-/// the step free: the same Copy resent begins the copy.
 #[tokio::test]
 async fn a_copy_refused_before_any_effect_begins_on_resend() {
     let test = fixture(&[]);
     let (zpool, zfs) = fake_zfs(&test.0, USABLE_POOL);
     let storage = VolumeStorage::with_programs(zpool, zfs);
-    let installation = storage.installation.clone();
     let socket = test.0.join("plugin.sock");
     let _server = tokio::spawn(serve(UnixListener::bind(&socket).unwrap(), storage));
-    installation.mark_active("upgrade").unwrap();
+    fs::write(test.0.join("list-fails"), "").unwrap();
     let log = commands(&test);
 
     let refused_first = post(&socket, "/Volume.SeedCopy", copy(open(OPEN))).await;
     assert!(refused_first.get("Err").is_some(), "{refused_first}");
     assert_eq!(effects_since(&test, &log), Vec::<String>::new());
-    installation.clear_active("upgrade").unwrap();
+    fs::remove_file(test.0.join("list-fails")).unwrap();
 
     let landed = copy_settled(&socket, &copy(open(OPEN))).await;
     assert_eq!(landed.pointer("/Ok/copy/kind").unwrap(), "root", "{landed}");

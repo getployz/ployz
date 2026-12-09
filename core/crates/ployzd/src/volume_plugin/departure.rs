@@ -65,7 +65,7 @@ impl VolumeStorage {
         now_unix_seconds: i64,
         mirrors: Mirrors,
     ) -> super::Result<StorageDeparture> {
-        let (held, _installation) = self.admit_mutation().await?;
+        let held = self.admit_mutation().await?;
         let _pool_guard = self.pool.lock_mutation().await?;
         // The seal covers the Pool this Machine knows is its own. One it held but can't
         // tell apart now may hold a root that would come back as a writer, so the

@@ -26,6 +26,7 @@ use super::{
     inspect::answering,
     marks::{Mark, Marks, Write},
     pool::UnlabeledBacking,
+    storage::FirstPool,
     storage::Holds,
     transfer::{Busy, Proof, ReceiveFailure, Stop, pulling},
 };
@@ -90,18 +91,13 @@ pub(super) async fn destroy(
     Json(storage.copy_destroy(&request).await)
 }
 
-/// The plugin's mutation and the daemon's installation, held before the route looks
-/// for the Pool.
 pub(super) struct Admitted {
     held: super::storage::HeldMutation,
-    installation: crate::mutation::MutationGuard,
     pub(super) name: VolumeName,
 }
 
-/// What a route sees once it holds the plugin's mutation and the daemon's installation.
 pub(super) struct Scope {
     held: super::storage::HeldMutation,
-    _installation: crate::mutation::MutationGuard,
     pub(super) pool: MachinePool,
     pub(super) datasets: Vec<Dataset>,
     pub(super) name: VolumeName,
@@ -165,12 +161,8 @@ pub(super) fn no_room(bound: u64, name: &VolumeName, error: &PluginError) -> Rpc
 impl VolumeStorage {
     pub(super) async fn admit(&self, wire: &WireName) -> Result<Admitted, RpcError> {
         let name = VolumeName::try_from(wire)?;
-        let (held, installation) = self.admit_mutation().await?;
-        Ok(Admitted {
-            held,
-            installation,
-            name,
-        })
+        let held = self.admit_mutation().await?;
+        Ok(Admitted { held, name })
     }
 
     pub(super) async fn enter(
@@ -185,7 +177,6 @@ impl VolumeStorage {
         };
         Ok(Scope {
             held: admitted.held,
-            _installation: admitted.installation,
             pool,
             datasets,
             name: admitted.name,
@@ -208,15 +199,13 @@ impl VolumeStorage {
         name: &VolumeName,
     ) -> Result<MachinePool, RpcError> {
         let _pool_guard = self.pool.lock_mutation().await?;
-        if let Some(pool) = self.pool.one_usable().await? {
-            return Ok(pool);
-        }
-        if let Some(pool) = self.pool.recover(UnlabeledBacking::Remove).await? {
-            return Ok(pool);
-        }
-        match self.pool.create(bound).await {
+        let gate = match self.pool_or_gate(UnlabeledBacking::Remove).await? {
+            FirstPool::Exists(pool) => return Ok(pool),
+            FirstPool::Absent(gate) => gate,
+        };
+        match self.pool.create(gate, bound).await {
             Ok(created) => {
-                self.trash_new_pool(created.machine_pool()).await;
+                self.trash_new_pool(&created).await;
                 self.one_pool().await.map_err(RpcError::from)
             }
             Err(error @ PluginError::Capacity(..)) => Err(no_room(bound, name, &error)),

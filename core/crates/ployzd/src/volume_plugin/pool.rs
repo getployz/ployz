@@ -14,7 +14,7 @@ use ployz_core::MachineLayout;
 use super::{
     CapacityAdmission, PluginError, Result, VolumeName, VolumeStorage, checked_command,
     checked_output,
-    storage::{Commitment, CreateOptions, checked_listing, listed_output, parse_create},
+    storage::{Commitment, CreateOptions, FirstPool, checked_listing, listed_output, parse_create},
 };
 
 /// Filename of the root-backed Machine Pool vdev.
@@ -46,23 +46,6 @@ pub(super) struct PoolStorage {
     volume_root: PathBuf,
     host_root: PathBuf,
     sys_dev_block: PathBuf,
-}
-
-/// A Pool created by the current request and therefore safe to clean up.
-pub(super) struct CreatedPool<'storage> {
-    pool: MachinePool,
-    storage: &'storage PoolStorage,
-}
-
-impl CreatedPool<'_> {
-    pub(super) fn machine_pool(&self) -> &MachinePool {
-        &self.pool
-    }
-
-    /// Destroys this newly created Pool and returns the original failure, with cleanup evidence.
-    pub(super) async fn cleanup(self, failure: PluginError) -> PluginError {
-        self.storage.cleanup(failure).await
-    }
 }
 
 impl VolumeStorage {
@@ -147,29 +130,20 @@ impl VolumeStorage {
             size: requested,
             origin,
         } = parse_create(options)?;
-        let _guard = self.admit_mutation().await?;
+        let _held = self.admit_mutation().await?;
         let _pool_guard = self.pool.lock_mutation().await?;
-        let existing = self.pool.admit(UnlabeledBacking::Remove).await?;
-        if let Some(pool) = existing {
-            return self
-                .create_volume(&pool, name, requested, CapacityAdmission::Required, origin)
-                .await;
-        }
+        let gate = match self.pool_or_gate(UnlabeledBacking::Remove).await? {
+            FirstPool::Exists(pool) => {
+                return self
+                    .create_volume(&pool, name, requested, CapacityAdmission::Required, origin)
+                    .await;
+            }
+            FirstPool::Absent(gate) => gate,
+        };
 
-        let pool = self.pool.create(requested).await?;
-        match self
-            .create_volume(
-                pool.machine_pool(),
-                name,
-                requested,
-                CapacityAdmission::Ensured,
-                origin,
-            )
+        let pool = self.pool.create(gate, requested).await?;
+        self.create_volume(&pool, name, requested, CapacityAdmission::Ensured, origin)
             .await
-        {
-            Ok(()) => Ok(()),
-            Err(error) => Err(pool.cleanup(error).await),
-        }
     }
 }
 
@@ -558,7 +532,11 @@ impl PoolStorage {
     /// # Errors
     ///
     /// Returns an error when reserve, allocation, Pool creation, or verification fails.
-    pub(super) async fn create(&self, requested: u64) -> Result<CreatedPool<'_>> {
+    pub(super) async fn create(
+        &self,
+        _gate: crate::mutation::MutationGuard,
+        requested: u64,
+    ) -> Result<MachinePool> {
         if self.has_device_pool()? {
             return Err(
                 "device Machine Pool is unavailable; refusing to create a root-backed Pool".into(),
@@ -620,10 +598,7 @@ impl PoolStorage {
                 if let Err(error) = self.ensure_capacity(&pool, requested, 0).await {
                     return Err(self.cleanup(error).await);
                 }
-                Ok(CreatedPool {
-                    pool,
-                    storage: self,
-                })
+                Ok(pool)
             }
             Ok(Some(pool)) => Err(self
                 .cleanup(
@@ -1047,6 +1022,12 @@ fn path_exists(path: &Path, what: &str) -> Result<bool> {
 mod tests {
     use super::*;
 
+    fn gate(root: &Path) -> crate::mutation::MutationGuard {
+        crate::mutation::MutationGate::new(root.join("run"), root.join("data"))
+            .try_mutation()
+            .unwrap()
+    }
+
     #[test]
     fn default_backing_file_survives_machine_state_reset() {
         let storage = PoolStorage::new("zpool");
@@ -1112,7 +1093,7 @@ esac
                 .contains("device Machine Pool is unavailable"),
             "{failure}"
         );
-        let failure = storage.create(1024).await.err().unwrap();
+        let failure = storage.create(gate(root.path()), 1024).await.err().unwrap();
         assert!(
             failure
                 .to_string()
@@ -1456,7 +1437,7 @@ esac
         .unwrap();
         assert!(storage.has_held_a_pool().unwrap());
         assert!(storage.recover(UnlabeledBacking::Remove).await.is_err());
-        let failure = storage.create(1024).await.err().unwrap();
+        let failure = storage.create(gate(root.path()), 1024).await.err().unwrap();
         assert!(failure.to_string().contains("device"), "{failure}");
         assert!(!storage.backing().exists());
     }

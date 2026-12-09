@@ -619,6 +619,7 @@ async fn a_second_process_cannot_use_a_pool_before_its_owner_finishes() {
         copies: first.copies.clone(),
         now: first.now.clone(),
     };
+    let installation = first.installation.clone();
     let first_socket = test.0.join("first-plugin.sock");
     let second_socket = test.0.join("second-plugin.sock");
     let first_server = tokio::spawn(serve(UnixListener::bind(&first_socket).unwrap(), first));
@@ -639,6 +640,11 @@ async fn a_second_process_cannot_use_a_pool_before_its_owner_finishes() {
         test.0.join("pool-visible").exists()
     })
     .await;
+    drop(
+        installation
+            .try_installation()
+            .expect("an installation waited on the first Volume after its Pool existed"),
+    );
     let succeeds = tokio::spawn({
         let socket = second_socket.clone();
         async move {
@@ -660,8 +666,8 @@ async fn a_second_process_cannot_use_a_pool_before_its_owner_finishes() {
     second_server.abort();
 
     let log = fs::read_to_string(test.0.join("commands")).unwrap();
-    assert_eq!(log.matches("zpool create ").count(), 2);
-    assert_eq!(log.matches("zpool destroy -f ployz").count(), 1);
+    assert_eq!(log.matches("zpool create ").count(), 1);
+    assert!(!log.contains("zpool destroy"));
     assert!(test.0.join("pool").exists());
     assert!(test.0.join("other").exists());
 }
@@ -852,7 +858,7 @@ async fn failed_pool_creation_removes_the_partial_pool_and_backing_file() {
 }
 
 #[tokio::test]
-async fn failed_first_volume_removes_the_new_pool_and_backing_file() {
+async fn a_failed_first_volume_keeps_its_new_pool() {
     let test = test_dir();
     fs::write(test.0.join("fail-volume"), "").unwrap();
 
@@ -860,9 +866,9 @@ async fn failed_first_volume_removes_the_new_pool_and_backing_file() {
 
     assert!(!error(&response).is_empty());
     let log = fs::read_to_string(test.0.join("commands")).unwrap();
-    assert_eq!(log.matches("zpool destroy -f ployz").count(), 1);
-    assert!(!test.0.join(POOL_BACKING_FILE).exists());
-    assert!(!test.0.join("pool").exists());
+    assert!(!log.contains("zpool destroy"));
+    assert!(test.0.join(POOL_BACKING_FILE).exists());
+    assert!(test.0.join("pool").exists());
 }
 
 async fn create_first_volume(test: &TestDir, physical_block_size: u64, size: &str) -> Value {
