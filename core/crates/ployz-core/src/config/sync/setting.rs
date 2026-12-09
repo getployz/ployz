@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use super::Why;
 use crate::config::{
     AuthoredServiceConfig, BuildMethod, ServiceGitBranch, ServiceHealthcheck,
-    ServiceImageCredentials, ServiceRestartPolicy, ServiceSource, default_max_retries,
-    default_replicas,
+    ServiceImageCredentials, ServiceManagedHostname, ServiceRestartPolicy, ServiceSource,
+    default_max_retries, default_replicas,
 };
 
 /// A Service setting a row can address. Declaration order is landing order, and row `i`
@@ -116,7 +116,14 @@ const TABLE: &[Def; 21] = &[
                 config
                     .managed_hostnames
                     .iter()
-                    .map(|h| json!({"prefix": h.prefix.strip_suffix(suffix).unwrap_or(&h.prefix), "targetPort": h.target_port}))
+                    .map(|h| ServiceManagedHostname {
+                        prefix: h
+                            .prefix
+                            .strip_suffix(suffix)
+                            .unwrap_or(&h.prefix)
+                            .to_owned(),
+                        ..h.clone()
+                    })
                     .collect::<Vec<_>>()
             )
         },
@@ -553,7 +560,7 @@ mod tests {
             "build": {"buildMethod": "dockerfile", "dockerfilePath": "Dockerfile.prod", "command": "make"},
             "routes": [{"id": "00000000-0000-4000-8000-000000000001", "hostname": "b.example.com", "targetPort": null},
                 {"id": "00000000-0000-4000-8000-000000000002", "hostname": "a.example.com", "targetPort": 80}],
-            "managedHostnames": [{"prefix": "api-prod", "targetPort": 8080}]
+            "managedHostnames": [{"prefix": "api-prod", "targetPort": 8080, "login": {"only": ["/admin/*"]}}]
         }))
         .unwrap()
         .settings
@@ -581,7 +588,7 @@ mod tests {
         );
         assert_eq!(
             Setting::ManagedHostnames.read(&config, "-prod"),
-            json!([{"prefix": "api", "targetPort": 8080}])
+            json!([{"prefix": "api", "targetPort": 8080, "login": {"only": ["/admin/*"]}}])
         );
     }
 
