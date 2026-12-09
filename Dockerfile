@@ -25,10 +25,8 @@ RUN cargo chef cook --release --locked --recipe-path recipe.json -p ployz-sdk \
        --target-dir target/config-wasm
 # Dashboard edits must not invalidate this layer.
 COPY core/ ./
-# ployz-agent-tools' build script embeds the user docs for the agent's docs tool,
-# and ployz-store embeds the compiled application templates.
+# ployz-agent-tools' build script embeds the user docs for the agent's docs tool.
 COPY docs/user/ /app/docs/user/
-COPY templates/compiled/ /app/templates/compiled/
 RUN bash scripts/build-cloud-sdk.sh
 
 FROM node AS dashboard

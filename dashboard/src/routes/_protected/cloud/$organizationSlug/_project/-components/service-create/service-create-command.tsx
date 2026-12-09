@@ -3,10 +3,10 @@ import { useStillHere } from "#/hooks/use-still-here";
 import { preloadGithubRepos } from "#/modules/github/github.collection";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Command as CommandPrimitive } from "cmdk";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TemplateSpec } from "@ployz/sdk";
 import { sealingQueryOptions } from "#/modules/sealing/sealing.queries";
-import { ChevronRightIcon } from "lucide-react";
+import { BlocksIcon, ChevronRightIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert";
@@ -31,7 +31,6 @@ import {
   type CreatePanel,
   getCreateMenuItems,
 } from "./create-menu-items";
-import { templateIcon } from "./database-logos";
 import { Spinner } from "#/components/ui/spinner";
 import { isUnauthorized, toErrorMessage } from "#/lib/error-message";
 import {
@@ -56,9 +55,9 @@ import {
   environmentsQuery,
   fetchStoreView,
   projectsQuery,
-  storeViewOptions,
-  templatesQuery,
 } from "#/modules/config-store/store-view.queries";
+import { catalogTemplatesOptions, templateSpecOptions } from "#/modules/template-catalog/template-catalog.queries";
+import type { CatalogTemplate } from "#/modules/template-catalog/template-catalog";
 import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
 import { useNewEnvironmentRegion } from "#/modules/machines/server-regions.hooks";
 
@@ -179,23 +178,22 @@ function TemplateOption({
   onSelect,
   onCustomize,
 }: {
-  template: TemplateSpec;
+  template: CatalogTemplate;
   disabled: boolean;
   onSelect: () => void;
   onCustomize: () => void;
 }) {
-  const Icon = templateIcon(template.icon);
   return (
     <CommandItem
-      key={template.id ?? template.name}
+      key={template.id}
       value={template.name}
-      keywords={[template.id ?? "", template.category, template.description]}
+      keywords={[template.id, template.category, template.description]}
       disabled={disabled}
       onSelect={onSelect}
       className="flex items-center justify-between gap-2"
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <Icon className="shrink-0" />
+        {template.iconUrl ? <img src={template.iconUrl} alt="" className="size-4 shrink-0" /> : <BlocksIcon className="shrink-0" />}
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className="truncate">{template.name}</span>
@@ -229,21 +227,20 @@ function TemplateOption({
 }
 
 function TemplatePanel({
-  organizationSlug,
   disabled,
   blocked,
   onSelectTemplate,
   onCustomizeTemplate,
 }: {
-  organizationSlug: string;
   disabled: boolean;
   blocked: string | null;
   onSelectTemplate: (template: TemplateSpec) => void;
   onCustomizeTemplate: (template: TemplateSpec) => void;
 }) {
-  const scope = useCollectionScope();
-  const { data, isLoading, isError } = useQuery(storeViewOptions(organizationSlug, scope, templatesQuery()));
-  const unavailable = disabled || blocked !== null;
+  const queryClient = useQueryClient();
+  const { data, isLoading, isError } = useQuery(catalogTemplatesOptions());
+  const [picking, setPicking] = useState<string | null>(null);
+  const unavailable = disabled || blocked !== null || picking !== null;
 
   if (isLoading) {
     return (
@@ -256,21 +253,30 @@ function TemplatePanel({
   if (isError || !data?.ok) {
     return (
       <div className="px-2 py-4 text-center text-sm text-muted-foreground">
-        Couldn’t load templates. Try again.
+        {data && !data.ok ? data.message : "Couldn’t load templates. Try again."}
       </div>
     );
   }
 
-  const templates = data.value.templates;
+  const templates = data.value;
   const apps = templates.filter((template) => template.category !== "database");
   const databases = templates.filter((template) => template.category === "database");
 
-  const handleSelect = (template: TemplateSpec) => {
-    if (requiresConfigureForm(template)) {
-      onCustomizeTemplate(template);
-    } else {
-      onSelectTemplate(template);
-    }
+  // The index lists templates; a spec is fetched only once a person picks one.
+  const pick = (template: CatalogTemplate, customize: boolean) => {
+    setPicking(template.id);
+    void queryClient.fetchQuery(templateSpecOptions(template.id)).then(
+      (result) => {
+        if (!result.ok) {
+          toast.error(result.message);
+        } else if (customize || requiresConfigureForm(result.value)) {
+          onCustomizeTemplate(result.value);
+        } else {
+          onSelectTemplate(result.value);
+        }
+      },
+      (error: Error) => toast.error(toErrorMessage(error, "Can’t reach the template catalog. Try again.")),
+    ).finally(() => setPicking(null));
   };
 
   return (
@@ -279,32 +285,20 @@ function TemplatePanel({
         <p className="px-2 py-1 text-xs text-muted-foreground">{blocked}</p>
       ) : null}
       <CommandEmpty>No matching templates.</CommandEmpty>
-      {apps.length > 0 ? (
-        <CommandGroup heading="Apps">
-          {apps.map((template) => (
-            <TemplateOption
-              key={template.id ?? template.name}
-              template={template}
-              disabled={unavailable}
-              onSelect={() => handleSelect(template)}
-              onCustomize={() => onCustomizeTemplate(template)}
-            />
-          ))}
-        </CommandGroup>
-      ) : null}
-      {databases.length > 0 ? (
-        <CommandGroup heading="Databases">
-          {databases.map((template) => (
-            <TemplateOption
-              key={template.id ?? template.name}
-              template={template}
-              disabled={unavailable}
-              onSelect={() => handleSelect(template)}
-              onCustomize={() => onCustomizeTemplate(template)}
-            />
-          ))}
-        </CommandGroup>
-      ) : null}
+      {[{ heading: "Apps", list: apps }, { heading: "Databases", list: databases }].map(({ heading, list }) =>
+        list.length > 0 ? (
+          <CommandGroup key={heading} heading={heading}>
+            {list.map((template) => (
+              <TemplateOption
+                key={template.id}
+                template={template}
+                disabled={unavailable}
+                onSelect={() => pick(template, false)}
+                onCustomize={() => pick(template, true)}
+              />
+            ))}
+          </CommandGroup>
+        ) : null)}
     </>
   );
 }
@@ -523,17 +517,16 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
     createServiceFromSource,
     createTemplate,
   } = useServiceCreateActions({ props, setPanel, setQuery });
-  const scope = useCollectionScope();
-  const { data: templates } = useQuery({
-    ...storeViewOptions(props.organizationSlug, scope, templatesQuery()),
+  const { data: linked } = useQuery({
+    ...templateSpecOptions(linkedTemplate ?? ""),
     enabled: linkedTemplate !== undefined,
   });
   useEffect(() => {
-    if (linkedTemplate === undefined || !templates?.ok) return;
+    if (linkedTemplate === undefined || linked === undefined) return;
     setLinkedTemplate(undefined);
-    const template = templates.value.templates.find(({ id }) => id === linkedTemplate);
-    if (template) openTemplateConfigure(template);
-  }, [linkedTemplate, templates, openTemplateConfigure]);
+    if (linked.ok) openTemplateConfigure(linked.value);
+    else toast.error(linked.message);
+  }, [linkedTemplate, linked, openTemplateConfigure]);
 
   return (
     <div
@@ -623,7 +616,6 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
           ) : null}
           {panel.kind === "template" ? (
             <TemplatePanel
-              organizationSlug={props.organizationSlug}
               disabled={isPending}
               blocked={sealingBlocked}
               onSelectTemplate={(template) => void createTemplate(template)}

@@ -50,6 +50,7 @@ mod sealing_pin;
 pub mod service_move;
 mod setup_report;
 mod setup_retry;
+mod template_catalog;
 mod trace;
 pub mod ui;
 mod volume_recovery;

@@ -50,7 +50,7 @@ class Kind:
 SDK = "crates/ployz-sdk"
 SDK_FILES = ("ployz-sdk.node", "generated/payloads.d.ts", "generated/capabilities.d.ts", "generated/capabilities.js",
              "generated/capabilities.mjs", "generated/cloud-contract.d.ts", "generated/cloud-contract.js",
-             "generated/cloud-contract.mjs", "generated/catalog.json", "generated/database-presets.d.ts", "generated/database-presets.js", "generated/database-presets.mjs", "generated/config-wasm.mjs", "generated/config_wasm_bg.wasm",
+             "generated/cloud-contract.mjs", "generated/catalog.json", "generated/config-wasm.mjs", "generated/config_wasm_bg.wasm",
              "generated/native.d.ts")
 KINDS = {
     "sdk": Kind("cloud-sdk", ("ployz-sdk", "ployz-config-wasm"), SDK_FILES,
@@ -58,7 +58,7 @@ KINDS = {
                 tuple(f"{SDK}/{name}" for name in SDK_FILES if name.startswith("generated/")),
                 (f"{SDK}/src", f"{SDK}/index.d.ts", f"{SDK}/index.js", f"{SDK}/wrap.js",
                  f"{SDK}/scripts/native-dts.mjs", f"{SDK}/config.d.ts",
-                 "crates/ployz-store/src/settings", "crates/ployz-store/src/variables.rs", "crates/ployz-store/src/database.rs", "crates/ployz-store/src/template.rs",
+                 "crates/ployz-store/src/settings", "crates/ployz-store/src/variables.rs", "crates/ployz-store/src/template_catalog.rs", "crates/ployz-store/src/template.rs",
                  "crates/ployz-core/src/rpc_catalog.rs", "crates/ployz-core/src/cloud_contract.rs",
                  "crates/ployz-core/src/authority/session.rs", "crates/ployz-core/src/authority/validity.rs"),
                 ("config-wasm",), ("ts_rs", "TS")),
@@ -72,7 +72,6 @@ WORKSPACE = ("Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain.toml")
 # Files outside core/ a crate's build script embeds, keyed by crate.
 EMBEDDED = {
     "ployz-agent-tools": ("../docs/user",),
-    "ployz-store": ("../templates/compiled",),
 }
 # A Linux host's Incus VMs share its arch; every Boat sandbox is x86_64.
 MACHINE_ARCH = platform.machine() if platform.system() == "Linux" else "x86_64"

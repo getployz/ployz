@@ -1,5 +1,5 @@
 {
-  "appVersion": "8.2",
+  "appVersion": "8",
   "category": "database",
   "description": "An in-memory data store for caching, queues and sessions.",
   "icon": "redis",
@@ -39,17 +39,17 @@
       },
       "key": "redis",
       "source": {
-        "image": "redis:8.2",
+        "image": "redis:8",
         "kind": "image"
       },
       "startCommand": "sh -c 'exec docker-entrypoint.sh redis-server --requirepass \"$REDIS_PASSWORD\" --save 60 1 --dir /data'",
       "template": {
         "id": "redis",
-        "version": 1
+        "version": 2
       }
     }
   ],
-  "version": 1,
+  "version": 2,
   "volumes": [
     {
       "key": "redis-data",

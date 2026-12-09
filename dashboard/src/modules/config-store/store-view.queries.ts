@@ -3,7 +3,7 @@ import { infiniteQueryOptions, queryOptions, useQueries, useSuspenseInfiniteQuer
 import type {
   BuildLogQuery, ConfigItemQuery, ConfigQuery, ConfigsQuery, ConfigView, HistoryAction, DeploymentQuery, DeploymentsQuery,
   DiffQuery, DomainsQuery, EnvironmentQuery, EnvironmentRef, EnvironmentsQuery, NamespaceQuery,
-  ProjectsQuery, RemovalsQuery, RuleQuery, ServicesQuery, SyncQuery, TemplatePlanQuery, TemplatesQuery, TrashQuery, VolumesQuery,
+  ProjectsQuery, RemovalsQuery, RuleQuery, ServicesQuery, SyncQuery, TemplatePlanQuery, TrashQuery, VolumesQuery,
 } from "@ployz/sdk";
 import { Schema } from "effect";
 import type { CollectionScope } from "#/collections/scope";
@@ -289,11 +289,6 @@ export function buildLogQuery(deployment: string, service: string): { query: "bu
 /** What a Sync from `from` into `into` (by name) would carry, when the Store lands it: the Sync dialog's rows. */
 export function syncQuery(from: EnvironmentRef, into: string): { query: "sync" } & SyncQuery {
   return { query: "sync", from, into: { project: from.project, environment: into } };
-}
-
-/** The embedded catalog of Application and Database templates from `ployz-store`. */
-export function templatesQuery(): { query: "templates" } & TemplatesQuery {
-  return { query: "templates" };
 }
 
 /** Plans a template install in `query.environment` (atomic Batch, secret slots, canvas groups, post-batch custom domains). */

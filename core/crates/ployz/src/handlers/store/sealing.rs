@@ -522,7 +522,7 @@ mod tests {
         use ployz_core::Keypair;
         use ployz_core::config::{ClientSealedValue, Generator};
         use ployz_store::{
-            Change, CreateService, DATABASE_PASSWORD, EnvironmentId, EnvironmentName,
+            Change, CreateService, DEFAULT_SECRET_GENERATOR, EnvironmentId, EnvironmentName,
             EnvironmentRef, ProjectName, Revision, SecretInput, ServiceLineageId, SettingPath,
         };
         use serde_json::{Value, json};
@@ -692,7 +692,7 @@ mod tests {
             db_pass.chars().all(|c| c.is_ascii_alphabetic()),
             "{db_pass}"
         );
-        assert_eq!(db_gen.as_deref(), Some(DATABASE_PASSWORD));
+        assert_eq!(db_gen.as_deref(), Some(DEFAULT_SECRET_GENERATOR));
 
         let (api_token, token_gen) = open(db_patch.pointer("/env/API_TOKEN").unwrap(), created_id);
         assert_eq!(api_token, "super-secret-plaintext");
@@ -729,7 +729,7 @@ mod tests {
         };
         let (auto_pass, auto_gen) = open(auto_val, existing_id);
         assert_eq!(auto_pass.len(), 32);
-        assert_eq!(auto_gen.as_deref(), Some(DATABASE_PASSWORD));
+        assert_eq!(auto_gen.as_deref(), Some(DEFAULT_SECRET_GENERATOR));
     }
 
     #[test]

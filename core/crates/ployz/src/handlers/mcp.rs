@@ -284,6 +284,7 @@ impl Backend<'_> {
             ),
             (Self::Local(..), Ask::Command(_)) => Err(cloud_only()),
             (Self::Cloud(cloud), Ask::Command(run)) => called(cloud.run(run).await),
+            (_, Ask::Catalog(query)) => catalog(query).await,
         }
     }
 
@@ -310,6 +311,16 @@ impl Cloud {
             .await
             .map(|ran| ran.output)
     }
+}
+
+/// The template catalog's answer, read from this computer whichever Store the call reaches.
+async fn catalog(query: &tools::CatalogQuery) -> Result<Value, RpcError> {
+    let catalog = crate::template_catalog::Catalog::from_env()?;
+    let answer = match query {
+        tools::CatalogQuery::Index => serde_json::to_value(catalog.index().await?),
+        tools::CatalogQuery::Template { id } => serde_json::to_value(catalog.spec(id).await?),
+    };
+    answer.map_err(|err| RpcError::new(RpcErrorCode::Internal, err.to_string()))
 }
 
 fn called(answer: Result<Value, StoreCallError>) -> Result<Value, RpcError> {

@@ -264,6 +264,7 @@ fn ployz(home: &std::path::Path, args: &[&str], json: bool) -> Output {
         .args(args)
         .current_dir(home)
         .env("HOME", home)
+        .env("PLOYZ_TEMPLATES_URL", ployz_store::testing::catalog::url())
         .env("AI_AGENT", "off")
         .env(
             "PLOYZ_STORE",

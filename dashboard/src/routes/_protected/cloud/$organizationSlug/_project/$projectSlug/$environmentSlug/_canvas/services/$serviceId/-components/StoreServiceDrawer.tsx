@@ -23,7 +23,8 @@ import { sourceText } from "#/modules/config-store/store-branches";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { scalarSetting, serviceSetting, settingChange, settingError, type ServiceSettingName, type SettingSchema } from "#/modules/config-store/catalog";
-import { isDatabaseTemplate, templateLabel } from "#/modules/config-store/database-presets";
+import { isDatabaseTemplate, templateLabel } from "#/modules/template-catalog/template-catalog";
+import { useCatalogTemplates } from "#/modules/template-catalog/template-catalog.queries";
 import { changedProps, deployedVcpuLimit, serviceChanges, serviceSettingRows, settingText } from "#/modules/config-store/store-services";
 import { diffQuery, domainsQuery, environmentSettingsQuery, namespaceQuery, requireView, servicesQuery, useCachedStoreView, useStoreViews, volumesQuery } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter, type Write } from "#/modules/config-store/store-write";
@@ -168,7 +169,8 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
     edit,
     set: (name, value) => edit(value === null ? { op: "unset", path: path(name) } : { op: "set", path: path(name), value }),
   };
-  const database = isDatabaseTemplate(service.template);
+  const catalog = useCatalogTemplates();
+  const database = isDatabaseTemplate(service.template, catalog);
   const replicasOf = (name: string) => replicaCount(serviceSettingRows(settings, name).get("replicas"));
   const home = settings.region ?? DEFAULT_REGION;
   // A volume without shared writes holds this service to one replica. More than one already (from before the rule)
@@ -616,6 +618,7 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
   const [credentials, setCredentials] = useState(false);
   const [versioning, setVersioning] = useState(false);
   const githubWeb = useGithubWebOrigin();
+  const catalog = useCatalogTemplates();
   const set = (name: SourceKind | "branch", value: string | null) => state.set(name, value);
   const close = (open: boolean) => { if (!open) setPicking(null); };
   const kind = kindOf(state.source);
@@ -690,7 +693,7 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
           : <span className={kind === "image" ? "truncate font-mono" : "truncate"} title={change ? deployed : undefined}>{value}</span>}
         hint={connecting ? "Connects on your next deploy." : (
           <StoreSourceRunning organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id}
-            fallback={state.service.template ? `From the ${templateLabel(state.service.template)} template.` : undefined} />
+            fallback={state.service.template ? `From the ${templateLabel(state.service.template, catalog)} template.` : undefined} />
         )}
         tone={connecting ? "new" : change ? "changed" : undefined}
         commit="change"

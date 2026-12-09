@@ -1,0 +1,77 @@
+import { Effect } from "effect";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as catalog from "./template-catalog.server";
+
+const readTemplateIndex = () => Effect.runPromise(catalog.readTemplateIndex());
+const readTemplateSpec = (id: string) => Effect.runPromise(catalog.readTemplateSpec(id));
+const readCatalogTemplates = () => Effect.runPromise(catalog.readCatalogTemplates());
+const failure = (id: string) => Effect.runPromise(Effect.flip(catalog.readTemplateSpec(id)));
+
+const URL_BASE = "https://templates.example.test/";
+
+const entry = (id: string, schema = 1) => ({
+  id, version: 2, schema, name: id, description: `${id} template`, category: "database", icon: `icons/${id}.svg`,
+});
+
+const spec = (id: string, version = 2) => ({
+  schema: 1, id, version, name: id, description: "", category: "database", icon: id,
+  services: [{ key: id, source: { kind: "image", image: `${id}:1` }, env: {} }],
+});
+
+const json = JSON.stringify;
+
+function serve(files: Record<string, string>) {
+  const fetchMock = vi.fn(async (url: URL) => {
+    const body = files[url.href.slice(URL_BASE.length)];
+    return body === undefined ? new Response("not found", { status: 404 }) : new Response(body, { status: 200 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+describe("template-catalog.server", () => {
+  beforeEach(() => {
+    process.env["PLOYZ_TEMPLATES_URL"] = `${URL_BASE}index.json`;
+  });
+  afterEach(() => {
+    delete process.env["PLOYZ_TEMPLATES_URL"];
+    vi.unstubAllGlobals();
+  });
+
+  it("hides a template on another schema or in a shape it can't read, and keeps the rest", async () => {
+    serve({ "index.json": json({ templates: [entry("postgres"), entry("future", 2), { id: "broken" }] }) });
+    expect((await readTemplateIndex()).map(({ id }) => id)).toEqual(["postgres"]);
+  });
+
+  it("fails with a person's message when the catalog can't be reached", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("fetch failed"); }));
+    await expect(readTemplateIndex()).rejects.toThrow("Can't reach the template catalog. Try again.");
+    serve({});
+    await expect(readTemplateSpec("postgres")).rejects.toThrow("Can't reach the template catalog. Try again.");
+  });
+
+  it("reads the version the index names, and refuses a spec that isn't it", async () => {
+    serve({ "index.json": json({ templates: [entry("postgres")] }), "templates/postgres/2.json": json(spec("postgres")) });
+    await expect(readTemplateSpec("postgres")).resolves.toMatchObject({ id: "postgres", version: 2 });
+    serve({ "index.json": json({ templates: [entry("postgres")] }), "templates/postgres/2.json": json(spec("postgres", 1)) });
+    await expect(readTemplateSpec("postgres")).rejects.toThrow("Can't reach the template catalog");
+  });
+
+  it("names the templates there are for an unknown ID", async () => {
+    serve({ "index.json": json({ templates: [entry("postgres"), entry("redis")] }) });
+    expect(catalog.catalogRefusal(await failure("oracle"))).toEqual({
+      code: "not_found", message: "There is no oracle template.", details: { valid_children: ["postgres", "redis"] },
+    });
+  });
+
+  it("inlines an SVG icon and drops anything else", async () => {
+    serve({
+      "index.json": json({ templates: [entry("postgres"), entry("redis")] }),
+      "icons/postgres.svg": "<svg viewBox=\"0 0 24 24\"></svg>",
+      "icons/redis.svg": "<html>nope</html>",
+    });
+    const [postgres, redis] = await readCatalogTemplates();
+    expect(postgres?.iconUrl).toMatch(/^data:image\/svg\+xml;base64,/);
+    expect(redis?.iconUrl).toBeNull();
+  });
+});

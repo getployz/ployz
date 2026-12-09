@@ -955,6 +955,16 @@ fn plaintext_secret(value: &Value) -> Option<&str> {
     }
 }
 
+/// What `{"secret":{"generate":true}}` generates: 32 letters.
+pub const DEFAULT_SECRET_GENERATOR: &str = r#"${{ secret(32, "a-zA-Z") }}"#;
+
+fn default_secret_generator() -> Generator {
+    Generator::parse(DEFAULT_SECRET_GENERATOR)
+        .ok()
+        .flatten()
+        .expect("DEFAULT_SECRET_GENERATOR is a secret() call")
+}
+
 fn input(key: &VariableKey, value: Value) -> Result<Input, RpcError> {
     if let Some(plaintext) = plaintext_secret(&value) {
         return Ok(Input::Seal(plaintext.to_owned()));
@@ -969,7 +979,7 @@ fn input(key: &VariableKey, value: Value) -> Result<Input, RpcError> {
             Some(Value::Bool(_)) => Ok(Input::Keep),
             Some(Value::Object(asked)) if asked.len() == 1 && asked.contains_key("generate") => {
                 match asked.get("generate") {
-                    Some(Value::Bool(true)) => Ok(Input::Generate(crate::password_generator())),
+                    Some(Value::Bool(true)) => Ok(Input::Generate(default_secret_generator())),
                     Some(Value::String(spec)) => match Generator::parse(spec) {
                         Ok(Some(generator)) => Ok(Input::Generate(generator)),
                         Ok(None) => Err(invalid(

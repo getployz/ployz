@@ -54,15 +54,49 @@ impl TypeVisitor for Declarations {
     }
 }
 
+impl Declarations {
+    fn new() -> Self {
+        Self {
+            config: Config::new()
+                .with_large_int("number")
+                .with_array_tuple_limit(0),
+            seen: BTreeSet::new(),
+            by_name: BTreeMap::new(),
+        }
+    }
+
+    fn render(&self, header: &str) -> String {
+        let mut out = String::from(header);
+        for declaration in self.by_name.values() {
+            out.push_str("export ");
+            out.push_str(
+                &declaration
+                    .lines()
+                    .map(str::trim_end)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+            out.push_str("\n\n");
+        }
+        out
+    }
+}
+
+/// The template catalog's format, as getployz/templates compiles its templates against it:
+/// committed at `templates/template-spec.d.ts` so that repository can fetch it by commit.
+#[must_use]
+pub fn template_spec_declarations() -> String {
+    let mut declarations = Declarations::new();
+    declarations.add::<ployz_store::TemplateSpec>();
+    declarations.add::<ployz_store::TemplateIndex>();
+    declarations.render(
+        "// Generated from ployz-store's template types. Rerun the test that checks it with PLOYZ_BLESS=1.\n\n",
+    )
+}
+
 /// Every declaration the SDK package exports, in name order.
 fn typescript_declarations() -> String {
-    let mut declarations = Declarations {
-        config: Config::new()
-            .with_large_int("number")
-            .with_array_tuple_limit(0),
-        seen: BTreeSet::new(),
-        by_name: BTreeMap::new(),
-    };
+    let mut declarations = Declarations::new();
     declarations.add::<ployz_core::BuildGrantInspected>();
     declarations.add::<ployz_core::BuildGrantMinted>();
     declarations.add::<ClusterTeardown>();
@@ -197,7 +231,7 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_store::LegacyCount>();
     declarations.add::<ployz_store::SealedVariable>();
     declarations.add::<ployz_store::Resealed>();
-    declarations.add::<ployz_store::DatabasePreset>();
+    declarations.add::<ployz_store::TemplateIndex>();
     declarations.add::<ployz_store::GitSource>();
     declarations.add::<ployz_store::SystemEvent>();
     declarations.add::<ployz_store::GithubBuild>();
@@ -266,19 +300,7 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_agent_tools::cloud::OperationsAnswer>();
     declarations.add::<ployz_agent_tools::cloud::EventsAnswer>();
 
-    let mut out = String::from(HEADER);
-    for declaration in declarations.by_name.values() {
-        out.push_str("export ");
-        out.push_str(
-            &declaration
-                .lines()
-                .map(str::trim_end)
-                .collect::<Vec<_>>()
-                .join("\n"),
-        );
-        out.push_str("\n\n");
-    }
-    out
+    declarations.render(HEADER)
 }
 
 /// Every file the SDK package's `generated/` directory holds, by file name: the payload
@@ -286,12 +308,11 @@ fn typescript_declarations() -> String {
 /// modules listing every capability the daemon serves, the settings catalog, and
 /// `@ployz/sdk/cloud-contract` as the constants Cloud chooses and the CLI matches.
 #[must_use]
-pub fn generated_files() -> [(&'static str, String); 11] {
+pub fn generated_files() -> [(&'static str, String); 8] {
     let catalog = ployz_store::catalog::schema(None).expect("the whole catalog always renders");
     let catalog = serde_json::to_string_pretty(&catalog).expect("a JSON value serializes");
     let [declarations, esm, cjs] = capabilities_files();
     let [contract_declarations, contract_esm, contract_cjs] = cloud_contract_files();
-    let [presets_declarations, presets_esm, presets_cjs] = database_preset_files();
     [
         ("payloads.d.ts", typescript_declarations()),
         declarations,
@@ -301,35 +322,6 @@ pub fn generated_files() -> [(&'static str, String); 11] {
         contract_declarations,
         contract_esm,
         contract_cjs,
-        presets_declarations,
-        presets_esm,
-        presets_cjs,
-    ]
-}
-
-fn database_preset_files() -> [(&'static str, String); 3] {
-    let presets = ployz_store::DatabaseTemplate::ALL.map(ployz_store::DatabaseTemplate::preset);
-    let presets = serde_json::to_string_pretty(&presets).expect("a preset serializes");
-    let password = ployz_store::DATABASE_PASSWORD;
-    [
-        (
-            "database-presets.d.ts",
-            format!(
-                "{HEADER}import type {{ DatabasePreset }} from \"./payloads\";\n\nexport declare const DATABASE_PASSWORD: {password:?};\nexport declare const DATABASE_PRESETS: readonly DatabasePreset[];\n"
-            ),
-        ),
-        (
-            "database-presets.mjs",
-            format!(
-                "{HEADER}export const DATABASE_PASSWORD = {password:?};\nexport const DATABASE_PRESETS = Object.freeze({presets});\n"
-            ),
-        ),
-        (
-            "database-presets.js",
-            format!(
-                "{HEADER}\"use strict\";\n\nexports.DATABASE_PASSWORD = {password:?};\nexports.DATABASE_PRESETS = Object.freeze({presets});\n"
-            ),
-        ),
     ]
 }
 
@@ -433,4 +425,23 @@ fn capabilities_files() -> [(&'static str, String); 3] {
             ),
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_committed_template_spec_matches_the_rust_types() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../templates/template-spec.d.ts");
+        let text = super::template_spec_declarations();
+        if std::env::var_os("PLOYZ_BLESS").is_some() {
+            std::fs::write(&path, &text).unwrap();
+        }
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap_or_default(),
+            text,
+            "rerun with PLOYZ_BLESS=1 and commit {}",
+            path.display()
+        );
+    }
 }

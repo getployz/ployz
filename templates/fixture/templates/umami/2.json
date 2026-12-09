@@ -1,88 +1,52 @@
 {
-  "appVersion": "1.123",
-  "category": "automation",
-  "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
+  "appVersion": "3",
+  "category": "analytics",
+  "description": "Privacy-friendly website analytics without cookies, backed by PostgreSQL.",
   "groups": [
     {
       "children": [],
       "members": [
-        "n8n",
+        "umami",
         "postgres"
       ],
-      "name": "n8n"
+      "name": "Umami"
     }
   ],
-  "icon": "n8n",
-  "id": "n8n",
-  "inputs": [
-    {
-      "hint": "Optional IANA timezone for scheduled workflows (e.g. America/New_York).",
-      "key": "TIMEZONE",
-      "kind": "string",
-      "label": "Timezone",
-      "required": false
-    }
-  ],
-  "name": "n8n",
+  "icon": "umami",
+  "id": "umami",
+  "name": "Umami",
   "schema": 1,
   "services": [
     {
       "env": {
-        "DB_POSTGRESDB_DATABASE": {
-          "value": "${{ postgres.PGDATABASE }}"
-        },
-        "DB_POSTGRESDB_HOST": {
-          "value": "${{ postgres.PGHOST }}"
-        },
-        "DB_POSTGRESDB_PASSWORD": {
-          "value": "${{ postgres.POSTGRES_PASSWORD }}"
-        },
-        "DB_POSTGRESDB_PORT": {
-          "value": "${{ postgres.PGPORT }}"
-        },
-        "DB_POSTGRESDB_USER": {
-          "value": "${{ postgres.PGUSER }}"
-        },
-        "DB_TYPE": {
-          "value": "postgresdb"
-        },
-        "GENERIC_TIMEZONE": {
-          "value": "${{ inputs.TIMEZONE }}"
-        },
-        "N8N_ENCRYPTION_KEY": {
+        "APP_SECRET": {
           "value": "${{ secret(64, \"0-9a-f\") }}"
         },
-        "N8N_HOST": {
-          "value": "${{ PLOYZ_PUBLIC_DOMAIN }}"
+        "DATABASE_TYPE": {
+          "value": "postgresql"
         },
-        "N8N_PORT": {
-          "value": "5678"
-        },
-        "N8N_PROTOCOL": {
-          "value": "https"
+        "DATABASE_URL": {
+          "value": "${{ postgres.DATABASE_URL }}"
         },
         "PORT": {
-          "value": "5678"
-        },
-        "WEBHOOK_URL": {
-          "value": "https://${{ PLOYZ_PUBLIC_DOMAIN }}/"
+          "value": "3000"
         }
       },
       "healthcheck": {
-        "path": "/healthz",
+        "path": "/api/heartbeat",
         "timeoutSeconds": 60
       },
-      "key": "n8n",
+      "key": "umami",
       "public": {
-        "port": 5678
+        "port": 3000
       },
       "source": {
-        "image": "docker.io/n8nio/n8n:1.123.32",
+        "image": "ghcr.io/umami-software/umami:3",
         "kind": "image"
       },
       "template": {
-        "id": "n8n",
-        "version": 1
+        "id": "umami",
+        "version": 2
       }
     },
     {
@@ -117,7 +81,7 @@
         },
         "POSTGRES_DB": {
           "exported": true,
-          "value": "n8n"
+          "value": "umami"
         },
         "POSTGRES_PASSWORD": {
           "exported": true,
@@ -146,17 +110,8 @@
       }
     }
   ],
-  "version": 1,
+  "version": 2,
   "volumes": [
-    {
-      "key": "n8n-data",
-      "mounts": [
-        {
-          "path": "/home/node/.n8n",
-          "service": "n8n"
-        }
-      ]
-    },
     {
       "key": "postgres-data",
       "mounts": [

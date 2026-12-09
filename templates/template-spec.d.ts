@@ -1,0 +1,86 @@
+// Generated from ployz-store's template types. Rerun the test that checks it with PLOYZ_BLESS=1.
+
+export type ConfigFileName = string;
+
+export type FileMode = string;
+
+export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
+
+export type Pool = string;
+
+export type Region = string;
+
+export type RegionReplicas = { [region in string]: number };
+
+export type ReplicaRow = {
+/**
+ * The Servers' `region` label. None is the Environment's region.
+ */
+region?: Region,
+/**
+ * The Servers' `pool` label. None runs only on Servers in no pool.
+ */
+pool?: Pool,
+/**
+ * Labels each Server carries with these values, compared without case.
+ */
+labels?: { [key in string]: string },
+/**
+ * Labels no Server of the row carries.
+ */
+without?: Array<string>, count: number, };
+
+export type ReplicaRows = Array<ReplicaRow>;
+
+export type Replicas = number | RegionReplicas | ReplicaRows;
+
+export type ServiceRestartPolicy = 'unless-stopped' | 'always' | 'on-failure' | 'no';
+
+export type ServiceStopSignal = "SIGTERM" | "SIGINT" | "SIGQUIT" | "SIGHUP" | "SIGUSR1" | "SIGUSR2" | "SIGWINCH";
+
+export type ServiceTemplate = { id: ServiceTemplateId,
+/**
+ * Starts at 1; zero is rejected.
+ */
+version: number, };
+
+export type ServiceTemplateId = string;
+
+export type TemplateCommandHealthcheck = { command: string, timeoutSeconds?: number, };
+
+export type TemplateConfig = { key: string, files: Array<TemplateConfigFile>, mounts: Array<TemplateMount>, };
+
+export type TemplateConfigFile = { name: ConfigFileName, content: string, mode?: FileMode, uid?: number, gid?: number, };
+
+export type TemplateEnvEntry = { value: string, exported?: boolean, secret?: boolean, };
+
+export type TemplateGroup = { name: string, members: Array<string>, children?: Array<TemplateGroup>, };
+
+export type TemplateHealthcheck = TemplateHttpHealthcheck | TemplateCommandHealthcheck;
+
+export type TemplateHttpHealthcheck = { path: string, timeoutSeconds?: number, };
+
+export type TemplateIndex = { templates: Array<TemplateIndexEntry>, };
+
+export type TemplateIndexEntry = { id: string, version: number, schema: number, name: string, description: string, category: string, appVersion?: string,
+/**
+ * The icon's path, relative to `index.json`.
+ */
+icon: string, };
+
+export type TemplateInput = { key: string, label: string, hint?: string, kind: TemplateInputKind, required: boolean, default?: JsonValue, min?: number, max?: number, options?: Array<string>, };
+
+export type TemplateInputKind = "string" | "number" | "boolean" | "select" | "secret";
+
+export type TemplateMount = { service: string, path: string, };
+
+export type TemplatePublic = { port?: number, };
+
+export type TemplateService = { key: string, source: TemplateSource, template?: ServiceTemplate, startCommand?: string, preDeployCommand?: string, healthcheck?: TemplateHealthcheck, replicas?: Replicas, stopGracePeriod?: number, stopSignal?: ServiceStopSignal, restartPolicy?: ServiceRestartPolicy, public?: TemplatePublic, env: { [key in string]: TemplateEnvEntry }, };
+
+export type TemplateSource = { "kind": "image", image: string, };
+
+export type TemplateSpec = { schema: number, id?: string, version?: number, appVersion?: string, name: string, description: string, category: string, icon: string, inputs?: Array<TemplateInput>, services: Array<TemplateService>, volumes?: Array<TemplateVolume>, configs?: Array<TemplateConfig>, groups?: Array<TemplateGroup>, };
+
+export type TemplateVolume = { key: string, sizeGb?: number, sharedWrites?: boolean, mounts: Array<TemplateMount>, };
+

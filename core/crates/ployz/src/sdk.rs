@@ -24,7 +24,7 @@ use ployz_core::{
     RuntimeChangesRequest, VolumeRemoval, op,
 };
 
-pub use payloads::generated_files;
+pub use payloads::{generated_files, template_spec_declarations};
 
 pub mod agent;
 mod build;

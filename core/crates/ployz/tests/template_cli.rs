@@ -24,6 +24,7 @@ fn isolated(home: &std::path::Path) -> Command {
         .env_remove("PLOYZ_STORE")
         .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
+        .env("PLOYZ_TEMPLATES_URL", ployz_store::testing::catalog::url())
         .env_remove("PLOYZ_PROJECT")
         .env_remove("PLOYZ_ENV");
     command
@@ -191,7 +192,7 @@ fn pin_sealing_key(home: &std::path::Path, keypair: &Keypair) {
 }
 
 #[test]
-fn template_ls_and_show_work_offline() {
+fn template_ls_and_show_read_the_catalog() {
     let home = tempfile::tempdir().unwrap();
     let ls = isolated(home.path())
         .args(["template", "ls", "--json"])
@@ -207,7 +208,10 @@ fn template_ls_and_show_work_offline() {
         .get("templates")
         .and_then(Value::as_array)
         .expect("templates array");
-    assert_eq!(templates.len(), 8);
+    assert_eq!(
+        templates.len(),
+        ployz_store::testing::catalog::index().templates.len()
+    );
 
     let show = isolated(home.path())
         .args(["template", "show", "n8n", "--json"])
@@ -229,6 +233,78 @@ fn template_ls_and_show_work_offline() {
         .output()
         .unwrap();
     assert!(!missing.status.success());
+}
+
+#[test]
+fn an_unreachable_catalog_fails_the_read_and_names_the_url() {
+    let home = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/index.json", listener.local_addr().unwrap());
+    drop(listener);
+    for args in [
+        &["template", "ls"][..],
+        &["template", "show", "postgres"],
+        &["template", "install", "postgres"],
+    ] {
+        let output = isolated(home.path())
+            .env("PLOYZ_TEMPLATES_URL", &url)
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{args:?}");
+        assert!(
+            stderr.contains(&format!("Can't reach the template catalog at {url}")),
+            "{args:?}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn a_catalog_template_on_an_unknown_schema_is_hidden() {
+    let home = tempfile::tempdir().unwrap();
+    let mut index: Value = serde_json::from_slice(
+        &std::fs::read(ployz_store::testing::catalog::dir().join("index.json")).unwrap(),
+    )
+    .unwrap();
+    let templates = index["templates"].as_array_mut().unwrap();
+    templates[0]["schema"] = json!(2);
+    templates[0]["services"] = json!("a shape schema 1 never had");
+    let hidden = templates[0]["id"].as_str().unwrap().to_owned();
+    let shown = templates.len() - 1;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/index.json", listener.local_addr().unwrap());
+    let body = index.to_string();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut buffer = [0u8; 4096];
+            let _ = stream.read(&mut buffer);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let ls = isolated(home.path())
+        .env("PLOYZ_TEMPLATES_URL", &url)
+        .args(["template", "ls", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        ls.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ls.stderr)
+    );
+    let listed: Value = serde_json::from_slice(&ls.stdout).unwrap();
+    let ids: Vec<&str> = listed["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), shown, "{ids:?}");
+    assert!(!ids.contains(&hidden.as_str()), "{ids:?}");
 }
 
 #[test]

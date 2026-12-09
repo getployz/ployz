@@ -47,11 +47,13 @@ struct Scripted {
     answer: Answered,
 }
 
-fn asked(ask: &Ask) -> (String, Value) {
+/// The request Cloud sees for `ask`; none for the template catalog, which this computer reads.
+fn asked(ask: &Ask) -> Option<(String, Value)> {
     match ask {
-        Ask::Store(query) => ("/api/config/read".to_owned(), json!(query)),
-        Ask::Cloud(query) => ("/api/cli/agent/ask".to_owned(), json!({ "ask": query })),
-        Ask::Command(run) => ran(run),
+        Ask::Store(query) => Some(("/api/config/read".to_owned(), json!(query))),
+        Ask::Cloud(query) => Some(("/api/cli/agent/ask".to_owned(), json!({ "ask": query }))),
+        Ask::Command(run) => Some(ran(run)),
+        Ask::Catalog(_) => None,
     }
 }
 
@@ -78,13 +80,15 @@ fn script(transcript: &Transcript) -> Vec<Scripted> {
                 Step::Read { asks } | Step::Wait { then: asks, .. } => {
                     asks.iter().map(asked).collect()
                 }
-                Step::Write { write } => vec![written(write)],
+                Step::Write { write } => vec![Some(written(write))],
                 Step::Done { .. } => Vec::new(),
             };
             requests
                 .into_iter()
                 .zip(turn.answers.iter().cloned())
-                .map(|((path, body), answer)| Scripted { path, body, answer })
+                .filter_map(|(request, answer)| {
+                    request.map(|(path, body)| Scripted { path, body, answer })
+                })
         })
         .collect()
 }

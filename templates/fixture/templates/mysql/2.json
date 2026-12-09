@@ -1,5 +1,5 @@
 {
-  "appVersion": "9.4",
+  "appVersion": "9",
   "category": "database",
   "description": "A relational database for apps such as Ghost, WordPress and Laravel.",
   "icon": "mysql",
@@ -47,17 +47,17 @@
       },
       "key": "mysql",
       "source": {
-        "image": "mysql:9.4",
+        "image": "mysql:9",
         "kind": "image"
       },
       "startCommand": "docker-entrypoint.sh mysqld --innodb-use-native-aio=0 --disable-log-bin --performance_schema=0",
       "template": {
         "id": "mysql",
-        "version": 1
+        "version": 2
       }
     }
   ],
-  "version": 1,
+  "version": 2,
   "volumes": [
     {
       "key": "mysql-data",

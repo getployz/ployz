@@ -11,6 +11,7 @@ import * as regionHooks from "#/modules/machines/server-regions.hooks";
 import { sealingQueryOptions } from "#/modules/sealing/sealing.queries";
 import type { StoreWriteResult } from "#/modules/config-store/store.contract";
 import * as functions from "#/modules/config-store/store.functions";
+import * as catalog from "#/modules/template-catalog/template-catalog.functions";
 import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
 import * as creators from "./useServiceCreator";
 import * as installer from "./use-install-template";
@@ -95,9 +96,17 @@ function setup({
   vi.spyOn(scopes, "useCollectionScope").mockReturnValue(scope);
   vi.spyOn(github, "preloadGithubRepos").mockImplementation(() => {});
   vi.spyOn(regionHooks, "useNewEnvironmentRegion").mockReturnValue(servers);
-  vi.spyOn(functions, "readStoreViewServerFn").mockResolvedValue({
+  vi.spyOn(catalog, "readCatalogTemplatesServerFn").mockResolvedValue({
     ok: true,
-    value: { view: "templates", templates },
+    value: templates.map((template) => ({
+      id: template.id ?? template.name, version: template.version ?? 1, schema: template.schema, name: template.name,
+      description: template.description, category: template.category, icon: `icons/${template.icon}.svg`,
+      appVersion: template.appVersion, iconUrl: null,
+    })),
+  });
+  vi.spyOn(catalog, "readTemplateSpecServerFn").mockImplementation(async ({ data }) => {
+    const template = templates.find(({ id }) => id === data.id);
+    return template ? { ok: true, value: template } : { ok: false, message: `There is no ${data.id} template.` };
   });
   const sent: ConfigCommand["command"][] = [];
   const commands: ConfigCommand[] = [];

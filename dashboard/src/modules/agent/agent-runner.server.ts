@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { Act, Answer, Ask, ConfigCommand, ConfigWritten, JsonValue, Place, CommandRun, ToolResult, Write } from "@ployz/sdk";
+import type { Act, Answer, Ask, CatalogQuery, ConfigCommand, ConfigWritten, JsonValue, Place, CommandRun, ToolResult, Write } from "@ployz/sdk";
 import { Cause, Effect, Schema } from "effect";
 import type { ToolOutcome } from "#/modules/agent/agent";
 import { agentResume, agentStart, CATALOG, finish, GATED, COMPILED_TOOLS, untilWrite } from "#/modules/agent/agent-tools";
@@ -12,6 +12,7 @@ import { AppConfig } from "#/server/config.server";
 import type { Called } from "#/modules/commands/define";
 import { runCommand } from "#/modules/commands/commands.server";
 import { callStore } from "#/modules/config-store/config-store.server";
+import { catalogRefusal, readTemplateIndex, readTemplateSpec, type TemplateCatalogError } from "#/modules/template-catalog/template-catalog.server";
 import { agentSecretRefusal } from "#/modules/agent/agent-secrets";
 import type { StoreAnswer, StoreCall, StoreResult } from "#/modules/config-store/store.contract";
 import { refused, type StoreRefusal } from "#/lib/refusal";
@@ -248,9 +249,21 @@ const storeAnswer = <C extends StoreCall>(caller: AgentCaller, call: C) => Effec
   return answered(shownTo(caller, call, result));
 });
 
+/** The template catalog's answer to an agent's read, as the CLI's MCP host reads it. */
+const catalogAnswer = (query: CatalogQuery): Effect.Effect<StoreResult<unknown>> => {
+  const read: Effect.Effect<unknown, TemplateCatalogError> = query.query === "index"
+    ? readTemplateIndex().pipe(Effect.map((templates) => ({ templates })))
+    : readTemplateSpec(query.id);
+  return read.pipe(
+    Effect.map((value): StoreResult<unknown> => ({ ok: true, value })),
+    Effect.catch((error) => Effect.succeed<StoreResult<unknown>>({ ok: false, refusal: catalogRefusal(error) })),
+  );
+};
+
 const agentRead = (caller: AgentCaller) => (ask: Ask) => Effect.gen(function* () {
   if (ask.at === "store") return yield* storeAnswer(caller, { operation: "read", query: ask.ask });
   if (ask.at === "command") return yield* ran(caller, ask.ask);
+  if (ask.at === "catalog") return answered(yield* catalogAnswer(ask.ask));
   return answered(yield* callCloud(caller, { ask: ask.ask }));
 });
 

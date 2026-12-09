@@ -1,76 +1,88 @@
 {
-  "appVersion": "11.6",
-  "category": "observability",
-  "description": "Dashboards and alerts for your metrics and logs, backed by PostgreSQL.",
+  "appVersion": "2",
+  "category": "automation",
+  "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
   "groups": [
     {
       "children": [],
       "members": [
-        "grafana",
+        "n8n",
         "postgres"
       ],
-      "name": "Grafana"
+      "name": "n8n"
     }
   ],
-  "icon": "grafana",
-  "id": "grafana",
+  "icon": "n8n",
+  "id": "n8n",
   "inputs": [
     {
-      "default": "admin",
-      "key": "ADMIN_USER",
+      "hint": "Optional IANA timezone for scheduled workflows (e.g. America/New_York).",
+      "key": "TIMEZONE",
       "kind": "string",
-      "label": "Admin username",
+      "label": "Timezone",
       "required": false
     }
   ],
-  "name": "Grafana",
+  "name": "n8n",
   "schema": 1,
   "services": [
     {
       "env": {
-        "GF_DATABASE_HOST": {
-          "value": "${{ postgres.PGHOST }}:${{ postgres.PGPORT }}"
-        },
-        "GF_DATABASE_NAME": {
+        "DB_POSTGRESDB_DATABASE": {
           "value": "${{ postgres.PGDATABASE }}"
         },
-        "GF_DATABASE_PASSWORD": {
+        "DB_POSTGRESDB_HOST": {
+          "value": "${{ postgres.PGHOST }}"
+        },
+        "DB_POSTGRESDB_PASSWORD": {
           "value": "${{ postgres.POSTGRES_PASSWORD }}"
         },
-        "GF_DATABASE_TYPE": {
-          "value": "postgres"
+        "DB_POSTGRESDB_PORT": {
+          "value": "${{ postgres.PGPORT }}"
         },
-        "GF_DATABASE_USER": {
+        "DB_POSTGRESDB_USER": {
           "value": "${{ postgres.PGUSER }}"
         },
-        "GF_SECURITY_ADMIN_PASSWORD": {
-          "value": "${{ secret(32, \"a-zA-Z0-9\") }}"
+        "DB_TYPE": {
+          "value": "postgresdb"
         },
-        "GF_SECURITY_ADMIN_USER": {
-          "value": "${{ inputs.ADMIN_USER }}"
+        "GENERIC_TIMEZONE": {
+          "value": "${{ inputs.TIMEZONE }}"
         },
-        "GF_SERVER_ROOT_URL": {
-          "value": "https://${{ PLOYZ_PUBLIC_DOMAIN }}"
+        "N8N_ENCRYPTION_KEY": {
+          "value": "${{ secret(64, \"0-9a-f\") }}"
+        },
+        "N8N_HOST": {
+          "value": "${{ PLOYZ_PUBLIC_DOMAIN }}"
+        },
+        "N8N_PORT": {
+          "value": "5678"
+        },
+        "N8N_PROTOCOL": {
+          "value": "https"
         },
         "PORT": {
-          "value": "3000"
+          "value": "5678"
+        },
+        "WEBHOOK_URL": {
+          "value": "https://${{ PLOYZ_PUBLIC_DOMAIN }}/"
         }
       },
       "healthcheck": {
-        "path": "/api/health",
+        "path": "/healthz",
         "timeoutSeconds": 60
       },
-      "key": "grafana",
+      "key": "n8n",
       "public": {
-        "port": 3000
+        "port": 5678
       },
       "source": {
-        "image": "grafana/grafana-oss:11.6.0",
+        "image": "docker.io/n8nio/n8n:2",
         "kind": "image"
       },
       "template": {
-        "id": "grafana",
-        "version": 1
+        "id": "n8n",
+        "version": 2
       }
     },
     {
@@ -105,7 +117,7 @@
         },
         "POSTGRES_DB": {
           "exported": true,
-          "value": "grafana"
+          "value": "n8n"
         },
         "POSTGRES_PASSWORD": {
           "exported": true,
@@ -134,14 +146,14 @@
       }
     }
   ],
-  "version": 1,
+  "version": 2,
   "volumes": [
     {
-      "key": "grafana-data",
+      "key": "n8n-data",
       "mounts": [
         {
-          "path": "/var/lib/grafana",
-          "service": "grafana"
+          "path": "/home/node/.n8n",
+          "service": "n8n"
         }
       ]
     },

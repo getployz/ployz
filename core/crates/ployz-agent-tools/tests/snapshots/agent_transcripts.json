@@ -1968,114 +1968,167 @@
     "turns": [
       {
         "step": {
+          "step": "read",
+          "asks": [
+            {
+              "at": "catalog",
+              "ask": {
+                "query": "index"
+              }
+            }
+          ]
+        },
+        "answers": [
+          {
+            "value": {
+              "templates": [
+                {
+                  "appVersion": "6",
+                  "category": "cms",
+                  "description": "Publish a blog, newsletter or membership site, backed by MySQL.",
+                  "icon": "icons/ghost.svg",
+                  "id": "ghost",
+                  "name": "Ghost",
+                  "schema": 1,
+                  "version": 2
+                },
+                {
+                  "appVersion": "13.0",
+                  "category": "observability",
+                  "description": "Dashboards and alerts for your metrics and logs, backed by PostgreSQL.",
+                  "icon": "icons/grafana.svg",
+                  "id": "grafana",
+                  "name": "Grafana",
+                  "schema": 1,
+                  "version": 2
+                },
+                {
+                  "appVersion": "8",
+                  "category": "database",
+                  "description": "A document database for apps that store flexible JSON-like data.",
+                  "icon": "icons/mongodb.svg",
+                  "id": "mongodb",
+                  "name": "MongoDB",
+                  "schema": 1,
+                  "version": 2
+                },
+                {
+                  "appVersion": "9",
+                  "category": "database",
+                  "description": "A relational database for apps such as Ghost, WordPress and Laravel.",
+                  "icon": "icons/mysql.svg",
+                  "id": "mysql",
+                  "name": "MySQL",
+                  "schema": 1,
+                  "version": 2
+                },
+                {
+                  "appVersion": "2",
+                  "category": "automation",
+                  "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
+                  "icon": "icons/n8n.svg",
+                  "id": "n8n",
+                  "name": "n8n",
+                  "schema": 1,
+                  "version": 2
+                },
+                {
+                  "appVersion": "18",
+                  "category": "database",
+                  "description": "A relational database for most web apps, with SSL on by default.",
+                  "icon": "icons/postgres.svg",
+                  "id": "postgres",
+                  "name": "PostgreSQL",
+                  "schema": 1,
+                  "version": 1
+                },
+                {
+                  "appVersion": "8",
+                  "category": "database",
+                  "description": "An in-memory data store for caching, queues and sessions.",
+                  "icon": "icons/redis.svg",
+                  "id": "redis",
+                  "name": "Redis",
+                  "schema": 1,
+                  "version": 2
+                },
+                {
+                  "appVersion": "3",
+                  "category": "analytics",
+                  "description": "Privacy-friendly website analytics without cookies, backed by PostgreSQL.",
+                  "icon": "icons/umami.svg",
+                  "id": "umami",
+                  "name": "Umami",
+                  "schema": 1,
+                  "version": 2
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "step": {
           "step": "done",
           "result": {
             "ok": true,
             "value": {
               "templates": [
                 {
+                  "app_version": "6",
+                  "category": "cms",
+                  "description": "Publish a blog, newsletter or membership site, backed by MySQL.",
+                  "id": "ghost",
+                  "name": "Ghost"
+                },
+                {
+                  "app_version": "13.0",
+                  "category": "observability",
+                  "description": "Dashboards and alerts for your metrics and logs, backed by PostgreSQL.",
+                  "id": "grafana",
+                  "name": "Grafana"
+                },
+                {
+                  "app_version": "8",
+                  "category": "database",
+                  "description": "A document database for apps that store flexible JSON-like data.",
+                  "id": "mongodb",
+                  "name": "MongoDB"
+                },
+                {
+                  "app_version": "9",
+                  "category": "database",
+                  "description": "A relational database for apps such as Ghost, WordPress and Laravel.",
+                  "id": "mysql",
+                  "name": "MySQL"
+                },
+                {
+                  "app_version": "2",
+                  "category": "automation",
+                  "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
+                  "id": "n8n",
+                  "name": "n8n"
+                },
+                {
                   "app_version": "18",
                   "category": "database",
                   "description": "A relational database for most web apps, with SSL on by default.",
                   "id": "postgres",
-                  "inputs": [],
-                  "name": "PostgreSQL",
-                  "services": [
-                    "postgres"
-                  ]
+                  "name": "PostgreSQL"
                 },
                 {
-                  "app_version": "8.2",
+                  "app_version": "8",
                   "category": "database",
                   "description": "An in-memory data store for caching, queues and sessions.",
                   "id": "redis",
-                  "inputs": [],
-                  "name": "Redis",
-                  "services": [
-                    "redis"
-                  ]
+                  "name": "Redis"
                 },
                 {
-                  "app_version": "8.0",
-                  "category": "database",
-                  "description": "A document database for apps that store flexible JSON-like data.",
-                  "id": "mongodb",
-                  "inputs": [],
-                  "name": "MongoDB",
-                  "services": [
-                    "mongodb"
-                  ]
-                },
-                {
-                  "app_version": "9.4",
-                  "category": "database",
-                  "description": "A relational database for apps such as Ghost, WordPress and Laravel.",
-                  "id": "mysql",
-                  "inputs": [],
-                  "name": "MySQL",
-                  "services": [
-                    "mysql"
-                  ]
-                },
-                {
-                  "app_version": "1.123",
-                  "category": "automation",
-                  "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
-                  "id": "n8n",
-                  "inputs": [
-                    {
-                      "key": "TIMEZONE",
-                      "kind": "string",
-                      "required": false
-                    }
-                  ],
-                  "name": "n8n",
-                  "services": [
-                    "n8n",
-                    "postgres"
-                  ]
-                },
-                {
-                  "app_version": "2.17",
+                  "app_version": "3",
                   "category": "analytics",
                   "description": "Privacy-friendly website analytics without cookies, backed by PostgreSQL.",
                   "id": "umami",
-                  "inputs": [],
-                  "name": "Umami",
-                  "services": [
-                    "umami",
-                    "postgres"
-                  ]
-                },
-                {
-                  "app_version": "5.118",
-                  "category": "cms",
-                  "description": "Publish a blog, newsletter or membership site, backed by MySQL.",
-                  "id": "ghost",
-                  "inputs": [],
-                  "name": "Ghost",
-                  "services": [
-                    "ghost",
-                    "mysql"
-                  ]
-                },
-                {
-                  "app_version": "11.6",
-                  "category": "observability",
-                  "description": "Dashboards and alerts for your metrics and logs, backed by PostgreSQL.",
-                  "id": "grafana",
-                  "inputs": [
-                    {
-                      "key": "ADMIN_USER",
-                      "kind": "string",
-                      "required": false
-                    }
-                  ],
-                  "name": "Grafana",
-                  "services": [
-                    "grafana",
-                    "postgres"
-                  ]
+                  "name": "Umami"
                 }
               ]
             }
@@ -2098,114 +2151,167 @@
     "turns": [
       {
         "step": {
+          "step": "read",
+          "asks": [
+            {
+              "at": "catalog",
+              "ask": {
+                "query": "index"
+              }
+            }
+          ]
+        },
+        "answers": [
+          {
+            "value": {
+              "templates": [
+                {
+                  "appVersion": "6",
+                  "category": "cms",
+                  "description": "Publish a blog, newsletter or membership site, backed by MySQL.",
+                  "icon": "icons/ghost.svg",
+                  "id": "ghost",
+                  "name": "Ghost",
+                  "schema": 1,
+                  "version": 2
+                },
+                {
+                  "appVersion": "13.0",
+                  "category": "observability",
+                  "description": "Dashboards and alerts for your metrics and logs, backed by PostgreSQL.",
+                  "icon": "icons/grafana.svg",
+                  "id": "grafana",
+                  "name": "Grafana",
+                  "schema": 1,
+                  "version": 2
+                },
+                {
+                  "appVersion": "8",
+                  "category": "database",
+                  "description": "A document database for apps that store flexible JSON-like data.",
+                  "icon": "icons/mongodb.svg",
+                  "id": "mongodb",
+                  "name": "MongoDB",
+                  "schema": 1,
+                  "version": 2
+                },
+                {
+                  "appVersion": "9",
+                  "category": "database",
+                  "description": "A relational database for apps such as Ghost, WordPress and Laravel.",
+                  "icon": "icons/mysql.svg",
+                  "id": "mysql",
+                  "name": "MySQL",
+                  "schema": 1,
+                  "version": 2
+                },
+                {
+                  "appVersion": "2",
+                  "category": "automation",
+                  "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
+                  "icon": "icons/n8n.svg",
+                  "id": "n8n",
+                  "name": "n8n",
+                  "schema": 1,
+                  "version": 2
+                },
+                {
+                  "appVersion": "18",
+                  "category": "database",
+                  "description": "A relational database for most web apps, with SSL on by default.",
+                  "icon": "icons/postgres.svg",
+                  "id": "postgres",
+                  "name": "PostgreSQL",
+                  "schema": 1,
+                  "version": 1
+                },
+                {
+                  "appVersion": "8",
+                  "category": "database",
+                  "description": "An in-memory data store for caching, queues and sessions.",
+                  "icon": "icons/redis.svg",
+                  "id": "redis",
+                  "name": "Redis",
+                  "schema": 1,
+                  "version": 2
+                },
+                {
+                  "appVersion": "3",
+                  "category": "analytics",
+                  "description": "Privacy-friendly website analytics without cookies, backed by PostgreSQL.",
+                  "icon": "icons/umami.svg",
+                  "id": "umami",
+                  "name": "Umami",
+                  "schema": 1,
+                  "version": 2
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "step": {
           "step": "done",
           "result": {
             "ok": true,
             "value": {
               "templates": [
                 {
+                  "app_version": "6",
+                  "category": "cms",
+                  "description": "Publish a blog, newsletter or membership site, backed by MySQL.",
+                  "id": "ghost",
+                  "name": "Ghost"
+                },
+                {
+                  "app_version": "13.0",
+                  "category": "observability",
+                  "description": "Dashboards and alerts for your metrics and logs, backed by PostgreSQL.",
+                  "id": "grafana",
+                  "name": "Grafana"
+                },
+                {
+                  "app_version": "8",
+                  "category": "database",
+                  "description": "A document database for apps that store flexible JSON-like data.",
+                  "id": "mongodb",
+                  "name": "MongoDB"
+                },
+                {
+                  "app_version": "9",
+                  "category": "database",
+                  "description": "A relational database for apps such as Ghost, WordPress and Laravel.",
+                  "id": "mysql",
+                  "name": "MySQL"
+                },
+                {
+                  "app_version": "2",
+                  "category": "automation",
+                  "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
+                  "id": "n8n",
+                  "name": "n8n"
+                },
+                {
                   "app_version": "18",
                   "category": "database",
                   "description": "A relational database for most web apps, with SSL on by default.",
                   "id": "postgres",
-                  "inputs": [],
-                  "name": "PostgreSQL",
-                  "services": [
-                    "postgres"
-                  ]
+                  "name": "PostgreSQL"
                 },
                 {
-                  "app_version": "8.2",
+                  "app_version": "8",
                   "category": "database",
                   "description": "An in-memory data store for caching, queues and sessions.",
                   "id": "redis",
-                  "inputs": [],
-                  "name": "Redis",
-                  "services": [
-                    "redis"
-                  ]
+                  "name": "Redis"
                 },
                 {
-                  "app_version": "8.0",
-                  "category": "database",
-                  "description": "A document database for apps that store flexible JSON-like data.",
-                  "id": "mongodb",
-                  "inputs": [],
-                  "name": "MongoDB",
-                  "services": [
-                    "mongodb"
-                  ]
-                },
-                {
-                  "app_version": "9.4",
-                  "category": "database",
-                  "description": "A relational database for apps such as Ghost, WordPress and Laravel.",
-                  "id": "mysql",
-                  "inputs": [],
-                  "name": "MySQL",
-                  "services": [
-                    "mysql"
-                  ]
-                },
-                {
-                  "app_version": "1.123",
-                  "category": "automation",
-                  "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
-                  "id": "n8n",
-                  "inputs": [
-                    {
-                      "key": "TIMEZONE",
-                      "kind": "string",
-                      "required": false
-                    }
-                  ],
-                  "name": "n8n",
-                  "services": [
-                    "n8n",
-                    "postgres"
-                  ]
-                },
-                {
-                  "app_version": "2.17",
+                  "app_version": "3",
                   "category": "analytics",
                   "description": "Privacy-friendly website analytics without cookies, backed by PostgreSQL.",
                   "id": "umami",
-                  "inputs": [],
-                  "name": "Umami",
-                  "services": [
-                    "umami",
-                    "postgres"
-                  ]
-                },
-                {
-                  "app_version": "5.118",
-                  "category": "cms",
-                  "description": "Publish a blog, newsletter or membership site, backed by MySQL.",
-                  "id": "ghost",
-                  "inputs": [],
-                  "name": "Ghost",
-                  "services": [
-                    "ghost",
-                    "mysql"
-                  ]
-                },
-                {
-                  "app_version": "11.6",
-                  "category": "observability",
-                  "description": "Dashboards and alerts for your metrics and logs, backed by PostgreSQL.",
-                  "id": "grafana",
-                  "inputs": [
-                    {
-                      "key": "ADMIN_USER",
-                      "kind": "string",
-                      "required": false
-                    }
-                  ],
-                  "name": "Grafana",
-                  "services": [
-                    "grafana",
-                    "postgres"
-                  ]
+                  "name": "Umami"
                 }
               ]
             }
@@ -2231,12 +2337,199 @@
     "turns": [
       {
         "step": {
+          "step": "read",
+          "asks": [
+            {
+              "at": "catalog",
+              "ask": {
+                "query": "template",
+                "id": "n8n"
+              }
+            }
+          ]
+        },
+        "answers": [
+          {
+            "value": {
+              "appVersion": "2",
+              "category": "automation",
+              "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
+              "groups": [
+                {
+                  "members": [
+                    "n8n",
+                    "postgres"
+                  ],
+                  "name": "n8n"
+                }
+              ],
+              "icon": "n8n",
+              "id": "n8n",
+              "inputs": [
+                {
+                  "hint": "Optional IANA timezone for scheduled workflows (e.g. America/New_York).",
+                  "key": "TIMEZONE",
+                  "kind": "string",
+                  "label": "Timezone",
+                  "required": false
+                }
+              ],
+              "name": "n8n",
+              "schema": 1,
+              "services": [
+                {
+                  "env": {
+                    "DB_POSTGRESDB_DATABASE": {
+                      "value": "${{ postgres.PGDATABASE }}"
+                    },
+                    "DB_POSTGRESDB_HOST": {
+                      "value": "${{ postgres.PGHOST }}"
+                    },
+                    "DB_POSTGRESDB_PASSWORD": {
+                      "value": "${{ postgres.POSTGRES_PASSWORD }}"
+                    },
+                    "DB_POSTGRESDB_PORT": {
+                      "value": "${{ postgres.PGPORT }}"
+                    },
+                    "DB_POSTGRESDB_USER": {
+                      "value": "${{ postgres.PGUSER }}"
+                    },
+                    "DB_TYPE": {
+                      "value": "postgresdb"
+                    },
+                    "GENERIC_TIMEZONE": {
+                      "value": "${{ inputs.TIMEZONE }}"
+                    },
+                    "N8N_ENCRYPTION_KEY": {
+                      "value": "${{ secret(64, \"0-9a-f\") }}"
+                    },
+                    "N8N_HOST": {
+                      "value": "${{ PLOYZ_PUBLIC_DOMAIN }}"
+                    },
+                    "N8N_PORT": {
+                      "value": "5678"
+                    },
+                    "N8N_PROTOCOL": {
+                      "value": "https"
+                    },
+                    "PORT": {
+                      "value": "5678"
+                    },
+                    "WEBHOOK_URL": {
+                      "value": "https://${{ PLOYZ_PUBLIC_DOMAIN }}/"
+                    }
+                  },
+                  "healthcheck": {
+                    "path": "/healthz",
+                    "timeoutSeconds": 60
+                  },
+                  "key": "n8n",
+                  "public": {
+                    "port": 5678
+                  },
+                  "source": {
+                    "image": "docker.io/n8nio/n8n:2",
+                    "kind": "image"
+                  },
+                  "template": {
+                    "id": "n8n",
+                    "version": 2
+                  }
+                },
+                {
+                  "env": {
+                    "DATABASE_URL": {
+                      "exported": true,
+                      "value": "postgresql://${{ PGUSER }}:${{ POSTGRES_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:5432/${{ PGDATABASE }}"
+                    },
+                    "PGDATA": {
+                      "exported": true,
+                      "value": "/var/lib/postgresql/data/pgdata"
+                    },
+                    "PGDATABASE": {
+                      "exported": true,
+                      "value": "${{ POSTGRES_DB }}"
+                    },
+                    "PGHOST": {
+                      "exported": true,
+                      "value": "${{ PLOYZ_PRIVATE_DOMAIN }}"
+                    },
+                    "PGPASSWORD": {
+                      "exported": true,
+                      "value": "${{ POSTGRES_PASSWORD }}"
+                    },
+                    "PGPORT": {
+                      "exported": true,
+                      "value": "5432"
+                    },
+                    "PGUSER": {
+                      "exported": true,
+                      "value": "${{ POSTGRES_USER }}"
+                    },
+                    "POSTGRES_DB": {
+                      "exported": true,
+                      "value": "n8n"
+                    },
+                    "POSTGRES_PASSWORD": {
+                      "exported": true,
+                      "value": "${{ secret(32, \"a-zA-Z\") }}"
+                    },
+                    "POSTGRES_USER": {
+                      "exported": true,
+                      "value": "postgres"
+                    },
+                    "SSL_CERT_DAYS": {
+                      "exported": true,
+                      "value": "820"
+                    }
+                  },
+                  "healthcheck": {
+                    "command": "pg_isready -h 127.0.0.1 -p 5432"
+                  },
+                  "key": "postgres",
+                  "source": {
+                    "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
+                    "kind": "image"
+                  },
+                  "template": {
+                    "id": "postgres",
+                    "version": 1
+                  }
+                }
+              ],
+              "version": 2,
+              "volumes": [
+                {
+                  "key": "n8n-data",
+                  "mounts": [
+                    {
+                      "path": "/home/node/.n8n",
+                      "service": "n8n"
+                    }
+                  ]
+                },
+                {
+                  "key": "postgres-data",
+                  "mounts": [
+                    {
+                      "path": "/var/lib/postgresql/data",
+                      "service": "postgres"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "step": {
           "step": "done",
           "result": {
             "ok": true,
             "value": {
               "template": {
-                "appVersion": "1.123",
+                "appVersion": "2",
                 "category": "automation",
                 "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
                 "groups": [
@@ -2313,12 +2606,12 @@
                       "port": 5678
                     },
                     "source": {
-                      "image": "docker.io/n8nio/n8n:1.123.32",
+                      "image": "docker.io/n8nio/n8n:2",
                       "kind": "image"
                     },
                     "template": {
                       "id": "n8n",
-                      "version": 1
+                      "version": 2
                     }
                   },
                   {
@@ -2382,7 +2675,7 @@
                     }
                   }
                 ],
-                "version": 1,
+                "version": 2,
                 "volumes": [
                   {
                     "key": "n8n-data",
@@ -2426,12 +2719,199 @@
     "turns": [
       {
         "step": {
+          "step": "read",
+          "asks": [
+            {
+              "at": "catalog",
+              "ask": {
+                "query": "template",
+                "id": "n8n"
+              }
+            }
+          ]
+        },
+        "answers": [
+          {
+            "value": {
+              "appVersion": "2",
+              "category": "automation",
+              "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
+              "groups": [
+                {
+                  "members": [
+                    "n8n",
+                    "postgres"
+                  ],
+                  "name": "n8n"
+                }
+              ],
+              "icon": "n8n",
+              "id": "n8n",
+              "inputs": [
+                {
+                  "hint": "Optional IANA timezone for scheduled workflows (e.g. America/New_York).",
+                  "key": "TIMEZONE",
+                  "kind": "string",
+                  "label": "Timezone",
+                  "required": false
+                }
+              ],
+              "name": "n8n",
+              "schema": 1,
+              "services": [
+                {
+                  "env": {
+                    "DB_POSTGRESDB_DATABASE": {
+                      "value": "${{ postgres.PGDATABASE }}"
+                    },
+                    "DB_POSTGRESDB_HOST": {
+                      "value": "${{ postgres.PGHOST }}"
+                    },
+                    "DB_POSTGRESDB_PASSWORD": {
+                      "value": "${{ postgres.POSTGRES_PASSWORD }}"
+                    },
+                    "DB_POSTGRESDB_PORT": {
+                      "value": "${{ postgres.PGPORT }}"
+                    },
+                    "DB_POSTGRESDB_USER": {
+                      "value": "${{ postgres.PGUSER }}"
+                    },
+                    "DB_TYPE": {
+                      "value": "postgresdb"
+                    },
+                    "GENERIC_TIMEZONE": {
+                      "value": "${{ inputs.TIMEZONE }}"
+                    },
+                    "N8N_ENCRYPTION_KEY": {
+                      "value": "${{ secret(64, \"0-9a-f\") }}"
+                    },
+                    "N8N_HOST": {
+                      "value": "${{ PLOYZ_PUBLIC_DOMAIN }}"
+                    },
+                    "N8N_PORT": {
+                      "value": "5678"
+                    },
+                    "N8N_PROTOCOL": {
+                      "value": "https"
+                    },
+                    "PORT": {
+                      "value": "5678"
+                    },
+                    "WEBHOOK_URL": {
+                      "value": "https://${{ PLOYZ_PUBLIC_DOMAIN }}/"
+                    }
+                  },
+                  "healthcheck": {
+                    "path": "/healthz",
+                    "timeoutSeconds": 60
+                  },
+                  "key": "n8n",
+                  "public": {
+                    "port": 5678
+                  },
+                  "source": {
+                    "image": "docker.io/n8nio/n8n:2",
+                    "kind": "image"
+                  },
+                  "template": {
+                    "id": "n8n",
+                    "version": 2
+                  }
+                },
+                {
+                  "env": {
+                    "DATABASE_URL": {
+                      "exported": true,
+                      "value": "postgresql://${{ PGUSER }}:${{ POSTGRES_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:5432/${{ PGDATABASE }}"
+                    },
+                    "PGDATA": {
+                      "exported": true,
+                      "value": "/var/lib/postgresql/data/pgdata"
+                    },
+                    "PGDATABASE": {
+                      "exported": true,
+                      "value": "${{ POSTGRES_DB }}"
+                    },
+                    "PGHOST": {
+                      "exported": true,
+                      "value": "${{ PLOYZ_PRIVATE_DOMAIN }}"
+                    },
+                    "PGPASSWORD": {
+                      "exported": true,
+                      "value": "${{ POSTGRES_PASSWORD }}"
+                    },
+                    "PGPORT": {
+                      "exported": true,
+                      "value": "5432"
+                    },
+                    "PGUSER": {
+                      "exported": true,
+                      "value": "${{ POSTGRES_USER }}"
+                    },
+                    "POSTGRES_DB": {
+                      "exported": true,
+                      "value": "n8n"
+                    },
+                    "POSTGRES_PASSWORD": {
+                      "exported": true,
+                      "value": "${{ secret(32, \"a-zA-Z\") }}"
+                    },
+                    "POSTGRES_USER": {
+                      "exported": true,
+                      "value": "postgres"
+                    },
+                    "SSL_CERT_DAYS": {
+                      "exported": true,
+                      "value": "820"
+                    }
+                  },
+                  "healthcheck": {
+                    "command": "pg_isready -h 127.0.0.1 -p 5432"
+                  },
+                  "key": "postgres",
+                  "source": {
+                    "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
+                    "kind": "image"
+                  },
+                  "template": {
+                    "id": "postgres",
+                    "version": 1
+                  }
+                }
+              ],
+              "version": 2,
+              "volumes": [
+                {
+                  "key": "n8n-data",
+                  "mounts": [
+                    {
+                      "path": "/home/node/.n8n",
+                      "service": "n8n"
+                    }
+                  ]
+                },
+                {
+                  "key": "postgres-data",
+                  "mounts": [
+                    {
+                      "path": "/var/lib/postgresql/data",
+                      "service": "postgres"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "step": {
           "step": "done",
           "result": {
             "ok": true,
             "value": {
               "template": {
-                "appVersion": "1.123",
+                "appVersion": "2",
                 "category": "automation",
                 "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
                 "groups": [
@@ -2508,12 +2988,12 @@
                       "port": 5678
                     },
                     "source": {
-                      "image": "docker.io/n8nio/n8n:1.123.32",
+                      "image": "docker.io/n8nio/n8n:2",
                       "kind": "image"
                     },
                     "template": {
                       "id": "n8n",
-                      "version": 1
+                      "version": 2
                     }
                   },
                   {
@@ -2577,7 +3057,7 @@
                     }
                   }
                 ],
-                "version": 1,
+                "version": 2,
                 "volumes": [
                   {
                     "key": "n8n-data",
@@ -2625,6 +3105,193 @@
           "step": "read",
           "asks": [
             {
+              "at": "catalog",
+              "ask": {
+                "query": "template",
+                "id": "n8n"
+              }
+            }
+          ]
+        },
+        "answers": [
+          {
+            "value": {
+              "appVersion": "2",
+              "category": "automation",
+              "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
+              "groups": [
+                {
+                  "members": [
+                    "n8n",
+                    "postgres"
+                  ],
+                  "name": "n8n"
+                }
+              ],
+              "icon": "n8n",
+              "id": "n8n",
+              "inputs": [
+                {
+                  "hint": "Optional IANA timezone for scheduled workflows (e.g. America/New_York).",
+                  "key": "TIMEZONE",
+                  "kind": "string",
+                  "label": "Timezone",
+                  "required": false
+                }
+              ],
+              "name": "n8n",
+              "schema": 1,
+              "services": [
+                {
+                  "env": {
+                    "DB_POSTGRESDB_DATABASE": {
+                      "value": "${{ postgres.PGDATABASE }}"
+                    },
+                    "DB_POSTGRESDB_HOST": {
+                      "value": "${{ postgres.PGHOST }}"
+                    },
+                    "DB_POSTGRESDB_PASSWORD": {
+                      "value": "${{ postgres.POSTGRES_PASSWORD }}"
+                    },
+                    "DB_POSTGRESDB_PORT": {
+                      "value": "${{ postgres.PGPORT }}"
+                    },
+                    "DB_POSTGRESDB_USER": {
+                      "value": "${{ postgres.PGUSER }}"
+                    },
+                    "DB_TYPE": {
+                      "value": "postgresdb"
+                    },
+                    "GENERIC_TIMEZONE": {
+                      "value": "${{ inputs.TIMEZONE }}"
+                    },
+                    "N8N_ENCRYPTION_KEY": {
+                      "value": "${{ secret(64, \"0-9a-f\") }}"
+                    },
+                    "N8N_HOST": {
+                      "value": "${{ PLOYZ_PUBLIC_DOMAIN }}"
+                    },
+                    "N8N_PORT": {
+                      "value": "5678"
+                    },
+                    "N8N_PROTOCOL": {
+                      "value": "https"
+                    },
+                    "PORT": {
+                      "value": "5678"
+                    },
+                    "WEBHOOK_URL": {
+                      "value": "https://${{ PLOYZ_PUBLIC_DOMAIN }}/"
+                    }
+                  },
+                  "healthcheck": {
+                    "path": "/healthz",
+                    "timeoutSeconds": 60
+                  },
+                  "key": "n8n",
+                  "public": {
+                    "port": 5678
+                  },
+                  "source": {
+                    "image": "docker.io/n8nio/n8n:2",
+                    "kind": "image"
+                  },
+                  "template": {
+                    "id": "n8n",
+                    "version": 2
+                  }
+                },
+                {
+                  "env": {
+                    "DATABASE_URL": {
+                      "exported": true,
+                      "value": "postgresql://${{ PGUSER }}:${{ POSTGRES_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:5432/${{ PGDATABASE }}"
+                    },
+                    "PGDATA": {
+                      "exported": true,
+                      "value": "/var/lib/postgresql/data/pgdata"
+                    },
+                    "PGDATABASE": {
+                      "exported": true,
+                      "value": "${{ POSTGRES_DB }}"
+                    },
+                    "PGHOST": {
+                      "exported": true,
+                      "value": "${{ PLOYZ_PRIVATE_DOMAIN }}"
+                    },
+                    "PGPASSWORD": {
+                      "exported": true,
+                      "value": "${{ POSTGRES_PASSWORD }}"
+                    },
+                    "PGPORT": {
+                      "exported": true,
+                      "value": "5432"
+                    },
+                    "PGUSER": {
+                      "exported": true,
+                      "value": "${{ POSTGRES_USER }}"
+                    },
+                    "POSTGRES_DB": {
+                      "exported": true,
+                      "value": "n8n"
+                    },
+                    "POSTGRES_PASSWORD": {
+                      "exported": true,
+                      "value": "${{ secret(32, \"a-zA-Z\") }}"
+                    },
+                    "POSTGRES_USER": {
+                      "exported": true,
+                      "value": "postgres"
+                    },
+                    "SSL_CERT_DAYS": {
+                      "exported": true,
+                      "value": "820"
+                    }
+                  },
+                  "healthcheck": {
+                    "command": "pg_isready -h 127.0.0.1 -p 5432"
+                  },
+                  "key": "postgres",
+                  "source": {
+                    "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
+                    "kind": "image"
+                  },
+                  "template": {
+                    "id": "postgres",
+                    "version": 1
+                  }
+                }
+              ],
+              "version": 2,
+              "volumes": [
+                {
+                  "key": "n8n-data",
+                  "mounts": [
+                    {
+                      "path": "/home/node/.n8n",
+                      "service": "n8n"
+                    }
+                  ]
+                },
+                {
+                  "key": "postgres-data",
+                  "mounts": [
+                    {
+                      "path": "/var/lib/postgresql/data",
+                      "service": "postgres"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "step": {
+          "step": "read",
+          "asks": [
+            {
               "at": "store",
               "ask": {
                 "query": "template_plan",
@@ -2632,7 +3299,175 @@
                   "project": "shop",
                   "environment": null
                 },
-                "templateId": "n8n",
+                "spec": {
+                  "schema": 1,
+                  "id": "n8n",
+                  "version": 2,
+                  "appVersion": "2",
+                  "name": "n8n",
+                  "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
+                  "category": "automation",
+                  "icon": "n8n",
+                  "inputs": [
+                    {
+                      "key": "TIMEZONE",
+                      "label": "Timezone",
+                      "hint": "Optional IANA timezone for scheduled workflows (e.g. America/New_York).",
+                      "kind": "string",
+                      "required": false
+                    }
+                  ],
+                  "services": [
+                    {
+                      "key": "n8n",
+                      "source": {
+                        "kind": "image",
+                        "image": "docker.io/n8nio/n8n:2"
+                      },
+                      "template": {
+                        "id": "n8n",
+                        "version": 2
+                      },
+                      "healthcheck": {
+                        "path": "/healthz",
+                        "timeoutSeconds": 60
+                      },
+                      "public": {
+                        "port": 5678
+                      },
+                      "env": {
+                        "DB_POSTGRESDB_DATABASE": {
+                          "value": "${{ postgres.PGDATABASE }}"
+                        },
+                        "DB_POSTGRESDB_HOST": {
+                          "value": "${{ postgres.PGHOST }}"
+                        },
+                        "DB_POSTGRESDB_PASSWORD": {
+                          "value": "${{ postgres.POSTGRES_PASSWORD }}"
+                        },
+                        "DB_POSTGRESDB_PORT": {
+                          "value": "${{ postgres.PGPORT }}"
+                        },
+                        "DB_POSTGRESDB_USER": {
+                          "value": "${{ postgres.PGUSER }}"
+                        },
+                        "DB_TYPE": {
+                          "value": "postgresdb"
+                        },
+                        "GENERIC_TIMEZONE": {
+                          "value": "${{ inputs.TIMEZONE }}"
+                        },
+                        "N8N_ENCRYPTION_KEY": {
+                          "value": "${{ secret(64, \"0-9a-f\") }}"
+                        },
+                        "N8N_HOST": {
+                          "value": "${{ PLOYZ_PUBLIC_DOMAIN }}"
+                        },
+                        "N8N_PORT": {
+                          "value": "5678"
+                        },
+                        "N8N_PROTOCOL": {
+                          "value": "https"
+                        },
+                        "PORT": {
+                          "value": "5678"
+                        },
+                        "WEBHOOK_URL": {
+                          "value": "https://${{ PLOYZ_PUBLIC_DOMAIN }}/"
+                        }
+                      }
+                    },
+                    {
+                      "key": "postgres",
+                      "source": {
+                        "kind": "image",
+                        "image": "ghcr.io/railwayapp-templates/postgres-ssl:18"
+                      },
+                      "template": {
+                        "id": "postgres",
+                        "version": 1
+                      },
+                      "healthcheck": {
+                        "command": "pg_isready -h 127.0.0.1 -p 5432"
+                      },
+                      "env": {
+                        "DATABASE_URL": {
+                          "value": "postgresql://${{ PGUSER }}:${{ POSTGRES_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:5432/${{ PGDATABASE }}",
+                          "exported": true
+                        },
+                        "PGDATA": {
+                          "value": "/var/lib/postgresql/data/pgdata",
+                          "exported": true
+                        },
+                        "PGDATABASE": {
+                          "value": "${{ POSTGRES_DB }}",
+                          "exported": true
+                        },
+                        "PGHOST": {
+                          "value": "${{ PLOYZ_PRIVATE_DOMAIN }}",
+                          "exported": true
+                        },
+                        "PGPASSWORD": {
+                          "value": "${{ POSTGRES_PASSWORD }}",
+                          "exported": true
+                        },
+                        "PGPORT": {
+                          "value": "5432",
+                          "exported": true
+                        },
+                        "PGUSER": {
+                          "value": "${{ POSTGRES_USER }}",
+                          "exported": true
+                        },
+                        "POSTGRES_DB": {
+                          "value": "n8n",
+                          "exported": true
+                        },
+                        "POSTGRES_PASSWORD": {
+                          "value": "${{ secret(32, \"a-zA-Z\") }}",
+                          "exported": true
+                        },
+                        "POSTGRES_USER": {
+                          "value": "postgres",
+                          "exported": true
+                        },
+                        "SSL_CERT_DAYS": {
+                          "value": "820",
+                          "exported": true
+                        }
+                      }
+                    }
+                  ],
+                  "volumes": [
+                    {
+                      "key": "n8n-data",
+                      "mounts": [
+                        {
+                          "service": "n8n",
+                          "path": "/home/node/.n8n"
+                        }
+                      ]
+                    },
+                    {
+                      "key": "postgres-data",
+                      "mounts": [
+                        {
+                          "service": "postgres",
+                          "path": "/var/lib/postgresql/data"
+                        }
+                      ]
+                    }
+                  ],
+                  "groups": [
+                    {
+                      "name": "n8n",
+                      "members": [
+                        "n8n",
+                        "postgres"
+                      ]
+                    }
+                  ]
+                },
                 "inputs": {},
                 "secretInputsProvided": [],
                 "domains": {}
@@ -2651,12 +3486,12 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "9e66ca0a-6aca-4e26-b4b7-1be5f00bae84",
-                    "image": "docker.io/n8nio/n8n:1.123.32",
+                    "id": "1dd9a3db-03aa-46e7-a822-9b163addf62a",
+                    "image": "docker.io/n8nio/n8n:2",
                     "name": "n8n",
                     "template": {
                       "id": "n8n",
-                      "version": 1
+                      "version": 2
                     }
                   },
                   {
@@ -2665,7 +3500,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "007b407e-f936-4cb4-af08-bb0df6dcac9b",
+                    "id": "23f7c264-ca9c-491f-8e28-56ed82328055",
                     "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
                     "name": "n8n-postgres",
                     "template": {
@@ -2679,7 +3514,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "577d7c9c-06ac-4f61-bbf3-a6a6d4adc0c4",
+                    "id": "18cf97a4-6ae2-4f0d-a8d5-ab9bb1b8350d",
                     "mounts": [
                       {
                         "path": "/home/node/.n8n",
@@ -2700,7 +3535,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "0023174c-4a5f-46b5-96fe-19c6337197f1",
+                    "id": "313f3788-578e-4836-93c1-31f91665f0b3",
                     "mounts": [
                       {
                         "path": "/var/lib/postgresql/data",
@@ -2842,8 +3677,8 @@
                   "configIds": [],
                   "name": "n8n",
                   "serviceIds": [
-                    "9e66ca0a-6aca-4e26-b4b7-1be5f00bae84",
-                    "007b407e-f936-4cb4-af08-bb0df6dcac9b"
+                    "1dd9a3db-03aa-46e7-a822-9b163addf62a",
+                    "23f7c264-ca9c-491f-8e28-56ed82328055"
                   ],
                   "volumeIds": []
                 }
@@ -2858,7 +3693,7 @@
                     "generator": "${{ secret(64, \"0-9a-f\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "9e66ca0a-6aca-4e26-b4b7-1be5f00bae84",
+                  "serviceId": "1dd9a3db-03aa-46e7-a822-9b163addf62a",
                   "serviceName": "n8n"
                 },
                 {
@@ -2868,7 +3703,7 @@
                     "generator": "${{ secret(32, \"a-zA-Z\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "007b407e-f936-4cb4-af08-bb0df6dcac9b",
+                  "serviceId": "23f7c264-ca9c-491f-8e28-56ed82328055",
                   "serviceName": "n8n-postgres"
                 }
               ],
@@ -2899,21 +3734,21 @@
               "commands": [
                 {
                   "command": "create_service",
-                  "id": "9e66ca0a-6aca-4e26-b4b7-1be5f00bae84",
+                  "id": "1dd9a3db-03aa-46e7-a822-9b163addf62a",
                   "environment": {
                     "project": "shop",
                     "environment": null
                   },
                   "name": "n8n",
-                  "image": "docker.io/n8nio/n8n:1.123.32",
+                  "image": "docker.io/n8nio/n8n:2",
                   "template": {
                     "id": "n8n",
-                    "version": 1
+                    "version": 2
                   }
                 },
                 {
                   "command": "create_service",
-                  "id": "007b407e-f936-4cb4-af08-bb0df6dcac9b",
+                  "id": "23f7c264-ca9c-491f-8e28-56ed82328055",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -2927,7 +3762,7 @@
                 },
                 {
                   "command": "create_volume",
-                  "id": "577d7c9c-06ac-4f61-bbf3-a6a6d4adc0c4",
+                  "id": "18cf97a4-6ae2-4f0d-a8d5-ab9bb1b8350d",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -2948,7 +3783,7 @@
                 },
                 {
                   "command": "create_volume",
-                  "id": "0023174c-4a5f-46b5-96fe-19c6337197f1",
+                  "id": "313f3788-578e-4836-93c1-31f91665f0b3",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -3133,6 +3968,193 @@
           "step": "read",
           "asks": [
             {
+              "at": "catalog",
+              "ask": {
+                "query": "template",
+                "id": "n8n"
+              }
+            }
+          ]
+        },
+        "answers": [
+          {
+            "value": {
+              "appVersion": "2",
+              "category": "automation",
+              "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
+              "groups": [
+                {
+                  "members": [
+                    "n8n",
+                    "postgres"
+                  ],
+                  "name": "n8n"
+                }
+              ],
+              "icon": "n8n",
+              "id": "n8n",
+              "inputs": [
+                {
+                  "hint": "Optional IANA timezone for scheduled workflows (e.g. America/New_York).",
+                  "key": "TIMEZONE",
+                  "kind": "string",
+                  "label": "Timezone",
+                  "required": false
+                }
+              ],
+              "name": "n8n",
+              "schema": 1,
+              "services": [
+                {
+                  "env": {
+                    "DB_POSTGRESDB_DATABASE": {
+                      "value": "${{ postgres.PGDATABASE }}"
+                    },
+                    "DB_POSTGRESDB_HOST": {
+                      "value": "${{ postgres.PGHOST }}"
+                    },
+                    "DB_POSTGRESDB_PASSWORD": {
+                      "value": "${{ postgres.POSTGRES_PASSWORD }}"
+                    },
+                    "DB_POSTGRESDB_PORT": {
+                      "value": "${{ postgres.PGPORT }}"
+                    },
+                    "DB_POSTGRESDB_USER": {
+                      "value": "${{ postgres.PGUSER }}"
+                    },
+                    "DB_TYPE": {
+                      "value": "postgresdb"
+                    },
+                    "GENERIC_TIMEZONE": {
+                      "value": "${{ inputs.TIMEZONE }}"
+                    },
+                    "N8N_ENCRYPTION_KEY": {
+                      "value": "${{ secret(64, \"0-9a-f\") }}"
+                    },
+                    "N8N_HOST": {
+                      "value": "${{ PLOYZ_PUBLIC_DOMAIN }}"
+                    },
+                    "N8N_PORT": {
+                      "value": "5678"
+                    },
+                    "N8N_PROTOCOL": {
+                      "value": "https"
+                    },
+                    "PORT": {
+                      "value": "5678"
+                    },
+                    "WEBHOOK_URL": {
+                      "value": "https://${{ PLOYZ_PUBLIC_DOMAIN }}/"
+                    }
+                  },
+                  "healthcheck": {
+                    "path": "/healthz",
+                    "timeoutSeconds": 60
+                  },
+                  "key": "n8n",
+                  "public": {
+                    "port": 5678
+                  },
+                  "source": {
+                    "image": "docker.io/n8nio/n8n:2",
+                    "kind": "image"
+                  },
+                  "template": {
+                    "id": "n8n",
+                    "version": 2
+                  }
+                },
+                {
+                  "env": {
+                    "DATABASE_URL": {
+                      "exported": true,
+                      "value": "postgresql://${{ PGUSER }}:${{ POSTGRES_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:5432/${{ PGDATABASE }}"
+                    },
+                    "PGDATA": {
+                      "exported": true,
+                      "value": "/var/lib/postgresql/data/pgdata"
+                    },
+                    "PGDATABASE": {
+                      "exported": true,
+                      "value": "${{ POSTGRES_DB }}"
+                    },
+                    "PGHOST": {
+                      "exported": true,
+                      "value": "${{ PLOYZ_PRIVATE_DOMAIN }}"
+                    },
+                    "PGPASSWORD": {
+                      "exported": true,
+                      "value": "${{ POSTGRES_PASSWORD }}"
+                    },
+                    "PGPORT": {
+                      "exported": true,
+                      "value": "5432"
+                    },
+                    "PGUSER": {
+                      "exported": true,
+                      "value": "${{ POSTGRES_USER }}"
+                    },
+                    "POSTGRES_DB": {
+                      "exported": true,
+                      "value": "n8n"
+                    },
+                    "POSTGRES_PASSWORD": {
+                      "exported": true,
+                      "value": "${{ secret(32, \"a-zA-Z\") }}"
+                    },
+                    "POSTGRES_USER": {
+                      "exported": true,
+                      "value": "postgres"
+                    },
+                    "SSL_CERT_DAYS": {
+                      "exported": true,
+                      "value": "820"
+                    }
+                  },
+                  "healthcheck": {
+                    "command": "pg_isready -h 127.0.0.1 -p 5432"
+                  },
+                  "key": "postgres",
+                  "source": {
+                    "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
+                    "kind": "image"
+                  },
+                  "template": {
+                    "id": "postgres",
+                    "version": 1
+                  }
+                }
+              ],
+              "version": 2,
+              "volumes": [
+                {
+                  "key": "n8n-data",
+                  "mounts": [
+                    {
+                      "path": "/home/node/.n8n",
+                      "service": "n8n"
+                    }
+                  ]
+                },
+                {
+                  "key": "postgres-data",
+                  "mounts": [
+                    {
+                      "path": "/var/lib/postgresql/data",
+                      "service": "postgres"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "step": {
+          "step": "read",
+          "asks": [
+            {
               "at": "store",
               "ask": {
                 "query": "template_plan",
@@ -3140,7 +4162,175 @@
                   "project": "shop",
                   "environment": null
                 },
-                "templateId": "n8n",
+                "spec": {
+                  "schema": 1,
+                  "id": "n8n",
+                  "version": 2,
+                  "appVersion": "2",
+                  "name": "n8n",
+                  "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
+                  "category": "automation",
+                  "icon": "n8n",
+                  "inputs": [
+                    {
+                      "key": "TIMEZONE",
+                      "label": "Timezone",
+                      "hint": "Optional IANA timezone for scheduled workflows (e.g. America/New_York).",
+                      "kind": "string",
+                      "required": false
+                    }
+                  ],
+                  "services": [
+                    {
+                      "key": "n8n",
+                      "source": {
+                        "kind": "image",
+                        "image": "docker.io/n8nio/n8n:2"
+                      },
+                      "template": {
+                        "id": "n8n",
+                        "version": 2
+                      },
+                      "healthcheck": {
+                        "path": "/healthz",
+                        "timeoutSeconds": 60
+                      },
+                      "public": {
+                        "port": 5678
+                      },
+                      "env": {
+                        "DB_POSTGRESDB_DATABASE": {
+                          "value": "${{ postgres.PGDATABASE }}"
+                        },
+                        "DB_POSTGRESDB_HOST": {
+                          "value": "${{ postgres.PGHOST }}"
+                        },
+                        "DB_POSTGRESDB_PASSWORD": {
+                          "value": "${{ postgres.POSTGRES_PASSWORD }}"
+                        },
+                        "DB_POSTGRESDB_PORT": {
+                          "value": "${{ postgres.PGPORT }}"
+                        },
+                        "DB_POSTGRESDB_USER": {
+                          "value": "${{ postgres.PGUSER }}"
+                        },
+                        "DB_TYPE": {
+                          "value": "postgresdb"
+                        },
+                        "GENERIC_TIMEZONE": {
+                          "value": "${{ inputs.TIMEZONE }}"
+                        },
+                        "N8N_ENCRYPTION_KEY": {
+                          "value": "${{ secret(64, \"0-9a-f\") }}"
+                        },
+                        "N8N_HOST": {
+                          "value": "${{ PLOYZ_PUBLIC_DOMAIN }}"
+                        },
+                        "N8N_PORT": {
+                          "value": "5678"
+                        },
+                        "N8N_PROTOCOL": {
+                          "value": "https"
+                        },
+                        "PORT": {
+                          "value": "5678"
+                        },
+                        "WEBHOOK_URL": {
+                          "value": "https://${{ PLOYZ_PUBLIC_DOMAIN }}/"
+                        }
+                      }
+                    },
+                    {
+                      "key": "postgres",
+                      "source": {
+                        "kind": "image",
+                        "image": "ghcr.io/railwayapp-templates/postgres-ssl:18"
+                      },
+                      "template": {
+                        "id": "postgres",
+                        "version": 1
+                      },
+                      "healthcheck": {
+                        "command": "pg_isready -h 127.0.0.1 -p 5432"
+                      },
+                      "env": {
+                        "DATABASE_URL": {
+                          "value": "postgresql://${{ PGUSER }}:${{ POSTGRES_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:5432/${{ PGDATABASE }}",
+                          "exported": true
+                        },
+                        "PGDATA": {
+                          "value": "/var/lib/postgresql/data/pgdata",
+                          "exported": true
+                        },
+                        "PGDATABASE": {
+                          "value": "${{ POSTGRES_DB }}",
+                          "exported": true
+                        },
+                        "PGHOST": {
+                          "value": "${{ PLOYZ_PRIVATE_DOMAIN }}",
+                          "exported": true
+                        },
+                        "PGPASSWORD": {
+                          "value": "${{ POSTGRES_PASSWORD }}",
+                          "exported": true
+                        },
+                        "PGPORT": {
+                          "value": "5432",
+                          "exported": true
+                        },
+                        "PGUSER": {
+                          "value": "${{ POSTGRES_USER }}",
+                          "exported": true
+                        },
+                        "POSTGRES_DB": {
+                          "value": "n8n",
+                          "exported": true
+                        },
+                        "POSTGRES_PASSWORD": {
+                          "value": "${{ secret(32, \"a-zA-Z\") }}",
+                          "exported": true
+                        },
+                        "POSTGRES_USER": {
+                          "value": "postgres",
+                          "exported": true
+                        },
+                        "SSL_CERT_DAYS": {
+                          "value": "820",
+                          "exported": true
+                        }
+                      }
+                    }
+                  ],
+                  "volumes": [
+                    {
+                      "key": "n8n-data",
+                      "mounts": [
+                        {
+                          "service": "n8n",
+                          "path": "/home/node/.n8n"
+                        }
+                      ]
+                    },
+                    {
+                      "key": "postgres-data",
+                      "mounts": [
+                        {
+                          "service": "postgres",
+                          "path": "/var/lib/postgresql/data"
+                        }
+                      ]
+                    }
+                  ],
+                  "groups": [
+                    {
+                      "name": "n8n",
+                      "members": [
+                        "n8n",
+                        "postgres"
+                      ]
+                    }
+                  ]
+                },
                 "inputs": {},
                 "secretInputsProvided": [],
                 "domains": {}
@@ -3159,12 +4349,12 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "f66745f1-a3ea-43aa-9629-a48b28c3a958",
-                    "image": "docker.io/n8nio/n8n:1.123.32",
+                    "id": "703c466a-eb6d-4a93-8cad-67237e469fcc",
+                    "image": "docker.io/n8nio/n8n:2",
                     "name": "n8n",
                     "template": {
                       "id": "n8n",
-                      "version": 1
+                      "version": 2
                     }
                   },
                   {
@@ -3173,7 +4363,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "e67fe66b-2122-4e93-89ca-e2ad1944e4b5",
+                    "id": "d80124e8-1d21-44d4-a4e2-0131641704fe",
                     "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
                     "name": "n8n-postgres",
                     "template": {
@@ -3187,7 +4377,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "6f045de8-362c-4b8b-b85a-e097289a277f",
+                    "id": "a726a165-aaba-41e4-8c8f-6ca8c9c8ebad",
                     "mounts": [
                       {
                         "path": "/home/node/.n8n",
@@ -3208,7 +4398,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "5ec4cb70-a0ed-469b-b6b0-6b5174ae4209",
+                    "id": "6d82fa6f-2395-4400-9f62-bc0662a4d74a",
                     "mounts": [
                       {
                         "path": "/var/lib/postgresql/data",
@@ -3350,8 +4540,8 @@
                   "configIds": [],
                   "name": "n8n",
                   "serviceIds": [
-                    "f66745f1-a3ea-43aa-9629-a48b28c3a958",
-                    "e67fe66b-2122-4e93-89ca-e2ad1944e4b5"
+                    "703c466a-eb6d-4a93-8cad-67237e469fcc",
+                    "d80124e8-1d21-44d4-a4e2-0131641704fe"
                   ],
                   "volumeIds": []
                 }
@@ -3366,7 +4556,7 @@
                     "generator": "${{ secret(64, \"0-9a-f\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "f66745f1-a3ea-43aa-9629-a48b28c3a958",
+                  "serviceId": "703c466a-eb6d-4a93-8cad-67237e469fcc",
                   "serviceName": "n8n"
                 },
                 {
@@ -3376,7 +4566,7 @@
                     "generator": "${{ secret(32, \"a-zA-Z\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "e67fe66b-2122-4e93-89ca-e2ad1944e4b5",
+                  "serviceId": "d80124e8-1d21-44d4-a4e2-0131641704fe",
                   "serviceName": "n8n-postgres"
                 }
               ],
@@ -3407,21 +4597,21 @@
               "commands": [
                 {
                   "command": "create_service",
-                  "id": "f66745f1-a3ea-43aa-9629-a48b28c3a958",
+                  "id": "703c466a-eb6d-4a93-8cad-67237e469fcc",
                   "environment": {
                     "project": "shop",
                     "environment": null
                   },
                   "name": "n8n",
-                  "image": "docker.io/n8nio/n8n:1.123.32",
+                  "image": "docker.io/n8nio/n8n:2",
                   "template": {
                     "id": "n8n",
-                    "version": 1
+                    "version": 2
                   }
                 },
                 {
                   "command": "create_service",
-                  "id": "e67fe66b-2122-4e93-89ca-e2ad1944e4b5",
+                  "id": "d80124e8-1d21-44d4-a4e2-0131641704fe",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -3435,7 +4625,7 @@
                 },
                 {
                   "command": "create_volume",
-                  "id": "6f045de8-362c-4b8b-b85a-e097289a277f",
+                  "id": "a726a165-aaba-41e4-8c8f-6ca8c9c8ebad",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -3456,7 +4646,7 @@
                 },
                 {
                   "command": "create_volume",
-                  "id": "5ec4cb70-a0ed-469b-b6b0-6b5174ae4209",
+                  "id": "6d82fa6f-2395-4400-9f62-bc0662a4d74a",
                   "environment": {
                     "project": "shop",
                     "environment": null
