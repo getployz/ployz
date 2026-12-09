@@ -3,9 +3,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { CrashMarker, MetricRead, ServiceHistory } from "#/modules/metrics/metrics";
+import type { CrashMarker, EnvironmentMarkers, MetricRead } from "#/modules/metrics/metrics";
 import * as functions from "#/modules/metrics/metrics.functions";
-import { serviceMarkersQueryOptions } from "#/modules/metrics/metrics.queries";
+import { environmentMarkersQueryOptions } from "#/modules/metrics/metrics.queries";
 import { machineId } from "#/test/ids";
 import { useContainerTrouble } from "./use-container-trouble";
 
@@ -20,23 +20,32 @@ const machine = machineId("a");
 
 const oomAt = (at: number): CrashMarker => ({ kind: "oom", at, machine, replica: "web-1" });
 const exitAt = (at: number): CrashMarker => ({ kind: "exit", at, machine, replica: "web-1", exitCode: 1 });
-const readWith = (first: CrashMarker, ...rest: CrashMarker[]): MetricRead<ServiceHistory> => {
+const readWith = (first: CrashMarker, ...rest: CrashMarker[]): Extract<MetricRead<EnvironmentMarkers>, { type: "history" }> => {
   const last = rest.at(-1) ?? first;
   return {
     type: "history",
     window: { from: first.at - MINUTE, to: last.at + MINUTE },
     at: last.at,
-    history: { stepMs: 60 * MINUTE, points: [], servers: [{ machine, points: [], gaps: [], markers: [first, ...rest] }] },
+    history: {
+      web: { stepMs: 60 * MINUTE, points: [], servers: [{ machine, points: [], gaps: [], markers: [first, ...rest] }] },
+    },
   };
 };
 
-function render(read: MetricRead<ServiceHistory>, updatedAt: number) {
+function render(read: MetricRead<EnvironmentMarkers>, updatedAt: number) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(serviceMarkersQueryOptions(scope, "web").queryKey, read, { updatedAt });
-  const failed = vi.spyOn(functions, "readServiceMetricsServerFn").mockRejectedValue(new Error("unavailable"));
+  client.setQueryData(environmentMarkersQueryOptions(scope).queryKey, read, { updatedAt });
+  const failed = vi.spyOn(functions, "readEnvironmentMarkersServerFn").mockRejectedValue(new Error("unavailable"));
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   return { failed, ...renderHook(() => useContainerTrouble(scope, "web"), { wrapper }) };
 }
+
+it("shows only its own Service's markers from the Environment's read", () => {
+  const now = Date.now();
+  const { history, ...read } = readWith(oomAt(now - MINUTE));
+  const { result } = render({ ...read, history: { api: history["web"] ?? { stepMs: 0, points: [], servers: [] } } }, now);
+  expect(result.current).toBeNull();
+});
 
 it("drops a cached OOM from over an hour ago when the read that would replace it fails", async () => {
   const now = Date.now();

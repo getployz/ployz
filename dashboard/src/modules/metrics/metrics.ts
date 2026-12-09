@@ -8,10 +8,16 @@ export const ReadServiceMetricsInput = Schema.Struct({
   service: Schema.NonEmptyString,
   from: RangeEdge,
   to: RangeEdge,
-  /** One bucket for the whole range, for a caller that reads only the markers. Every Server still answers. */
-  markersOnly: Schema.optional(Schema.Boolean),
 });
 export type ReadServiceMetricsInput = typeof ReadServiceMetricsInput.Type;
+
+export const ReadEnvironmentMarkersInput = Schema.Struct({
+  organizationSlug: Schema.NonEmptyString,
+  environmentId: Schema.NonEmptyString,
+  from: RangeEdge,
+  to: RangeEdge,
+});
+export type ReadEnvironmentMarkersInput = typeof ReadEnvironmentMarkersInput.Type;
 
 /** A Service by the namespace and name the Engine runs it under, for pages that list what runs on a Server. */
 export const ReadRuntimeServiceMetricsInput = Schema.Struct({
@@ -78,6 +84,9 @@ export type ServiceOnServer = { readonly machine: string; readonly points: reado
 
 /** A Service's history: `points` sum every Server's, and each Server's own sit beside them. */
 export type ServiceHistory = { readonly stepMs: number; readonly points: readonly ServicePoint[]; readonly servers: readonly ServiceOnServer[] };
+
+/** Each Service's markers in an Environment, by the Service's name. */
+export type EnvironmentMarkers = Readonly<Record<string, ServiceHistory>>;
 
 export type HostHistory = { readonly stepMs: number; readonly points: readonly HostPoint[]; readonly gaps: readonly Gap[] };
 
