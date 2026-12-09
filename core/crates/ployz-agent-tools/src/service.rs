@@ -81,7 +81,7 @@ tool_input! {
         #[serde(default)]
         #[schemars(with = "Option<String>", length(min = 1))]
         branch: Option<BranchName>,
-        /// Database template to create instead, e.g. `postgres`: its image, data Volume, healthcheck, exported connection variables such as DATABASE_URL and a sealed generated password.
+        /// Catalog template to add as this Service instead, e.g. `postgres` or `redis`. It must hold one Service.
         #[serde(default)]
         #[schemars(length(min = 1), example = &"postgres")]
         template: Option<String>,

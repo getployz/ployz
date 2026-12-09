@@ -217,7 +217,7 @@
             "type": "string"
           },
           "template": {
-            "description": "Database template to create instead, e.g. `postgres`: its image, data Volume, healthcheck, exported connection variables such as DATABASE_URL and a sealed generated password.",
+            "description": "Catalog template to add as this Service instead, e.g. `postgres` or `redis`. It must hold one Service.",
             "examples": [
               "postgres"
             ],

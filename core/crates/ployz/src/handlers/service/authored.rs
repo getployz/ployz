@@ -35,7 +35,7 @@ pub(crate) fn add_command(command: Command) -> Command {
             value("template", None)
                 .value_name("DATABASE")
                 .conflicts_with_all(["image", "repo"])
-                .help("Database template to create, such as postgres, with its data Volume, healthcheck, connection variables and a sealed generated password"),
+                .help("Template to add as this Service, such as postgres or redis"),
         )
 }
 

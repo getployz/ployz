@@ -39,9 +39,11 @@ const get = (url: URL) => Effect.tryPromise({
   catch: () => new TemplateCatalogUnavailable(),
 });
 
+/** One DNS label, as the Store's ServiceTemplateId. */
+const TemplateId = Schema.String.check(Schema.isPattern(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/));
 const Entry = Schema.Struct({
-  id: Schema.NonEmptyString,
-  version: Schema.Int,
+  id: TemplateId,
+  version: Schema.Int.check(Schema.isGreaterThan(0)),
   schema: Schema.Literal(TEMPLATE_SCHEMA),
   name: Schema.String,
   description: Schema.String,
@@ -72,7 +74,8 @@ export const readTemplateIndex = Effect.fn("readTemplateIndex")(function* () {
 export const readCatalogTemplates = Effect.fn("readCatalogTemplates")(function* () {
   const base = yield* catalogUrl;
   const entries = yield* readTemplateIndex();
-  return yield* Effect.forEach(entries, (entry) => get(new URL(entry.icon, base)).pipe(
+  return yield* Effect.forEach(entries, (entry) => Effect.try({ try: () => new URL(entry.icon, base), catch: () => new TemplateCatalogUnavailable() }).pipe(
+    Effect.flatMap(get),
     Effect.flatMap((response) => Effect.tryPromise({ try: () => response.text(), catch: () => new TemplateCatalogUnavailable() })),
     Effect.map((svg): CatalogTemplate => ({
       ...entry,

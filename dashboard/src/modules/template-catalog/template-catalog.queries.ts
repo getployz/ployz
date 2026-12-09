@@ -1,4 +1,4 @@
-/** @data-source remote: the online template catalog, read through Cloud on demand; the list is kept five minutes, a spec is read fresh when a person picks it */
+/** @data-source remote: the online template catalog, read through Cloud on demand; read fresh on each use */
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { readCatalogTemplatesServerFn, readTemplateSpecServerFn } from "./template-catalog.functions";
 
@@ -6,7 +6,6 @@ import { readCatalogTemplatesServerFn, readTemplateSpecServerFn } from "./templa
 export const catalogTemplatesOptions = () => queryOptions({
   queryKey: ["template-catalog"],
   queryFn: () => readCatalogTemplatesServerFn(),
-  staleTime: 5 * 60_000,
 });
 
 /** The catalog's templates once read; undefined while loading or when the catalog can't be reached. */
