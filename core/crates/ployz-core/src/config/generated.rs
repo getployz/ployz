@@ -1,8 +1,3 @@
-//! Generated variables: a value written `${{ secret(32, "a-zA-Z") }}` that the Config
-//! Store fills with random characters, once per Environment, and a sealed private key
-//! written `${{ keypair("ed25519", "PUBLIC_KEY") }}` whose public half lands in the
-//! plain variable it names, made only where the private half is sealed.
-
 use std::fmt;
 
 use base64::Engine as _;
@@ -32,7 +27,6 @@ pub struct Characters {
     charset: String,
 }
 
-/// [`Characters`] as stored, checked as `secret` checks them before they are.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StoredCharacters {
@@ -302,7 +296,9 @@ impl KeyEncoding {
             Self::Base64url => URL_SAFE_NO_PAD.decode(text).ok(),
             Self::Base64 => STANDARD.decode(text).ok(),
             Self::Hex => {
-                if text.len() % 2 != 0 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                if !text.len().is_multiple_of(2)
+                    || !text.bytes().all(|byte| byte.is_ascii_hexdigit())
+                {
                     return None;
                 }
                 (0..text.len())
@@ -348,19 +344,16 @@ enum Function {
     Keypair,
 }
 
-/// The function and arguments of `${{ secret(…) }}` or `${{ keypair(…) }}` when it is
-/// the whole of `text`.
 fn whole_call(text: &str) -> Option<(Function, &str)> {
     let body = text.strip_prefix("${{")?.strip_suffix("}}")?.trim();
     if body.contains("{{") || body.contains("}}") {
         return None;
     }
-    let (function, rest) = called(body)?;
+    let (function, rest) = generator_call(body)?;
     Some((function, rest.strip_suffix(')')?))
 }
 
-/// The generator function `text` opens with, and what follows its `(`.
-fn called(text: &str) -> Option<(Function, &str)> {
+fn generator_call(text: &str) -> Option<(Function, &str)> {
     [("secret", Function::Secret), ("keypair", Function::Keypair)]
         .into_iter()
         .find_map(|(name, function)| {
@@ -369,12 +362,11 @@ fn called(text: &str) -> Option<(Function, &str)> {
         })
 }
 
-/// Whether an unescaped `${{` in `text` opens a `secret` or `keypair` call.
 fn calls_generator(text: &str) -> bool {
     text.match_indices("${{").any(|(at, _)| {
         let escaped = at > 0 && text.as_bytes().get(at - 1) == Some(&b'$');
         let after = text.get(at + 3..).unwrap_or_default().trim_start();
-        !escaped && called(after).is_some()
+        !escaped && generator_call(after).is_some()
     })
 }
 
@@ -523,8 +515,6 @@ mod tests {
         );
     }
 
-    /// Sentry Relay's own credentials: its secret key is the 32-byte seed and its
-    /// public key the Ed25519 point, both URL-safe base64 without padding.
     #[test]
     fn an_ed25519_keypair_matches_sentry_relays_credentials() {
         let relay = keypair("${{ keypair(\"ed25519\", \"RELAY_PUBLIC_KEY\") }}");

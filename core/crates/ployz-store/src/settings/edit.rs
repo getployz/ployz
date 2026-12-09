@@ -118,9 +118,7 @@ impl Edit {
     pub fn map_generated_secrets<E>(
         &mut self,
         refuse: impl Fn(RpcError) -> E,
-        mut seal: impl FnMut(
-            GeneratedSecret<'_>,
-        ) -> Result<Option<(ClientSealedValue, Option<String>)>, E>,
+        mut seal: impl FnMut(GeneratedSecret<'_>) -> Result<Option<variables::SealedGenerated>, E>,
     ) -> Result<(), E> {
         for found in self.generated_secrets().map_err(&refuse)? {
             let secret = GeneratedSecret {
@@ -128,7 +126,7 @@ impl Edit {
                 key: &found.key,
                 generator: found.secret.generator(),
             };
-            let Some((sealed, public)) = seal(secret)? else {
+            let Some(variables::SealedGenerated { sealed, public }) = seal(secret)? else {
                 continue;
             };
             let Some(slot) = found.origin.slot(&mut self.changes) else {
@@ -421,7 +419,7 @@ impl GeneratedSecret<'_> {
     /// # Errors
     /// `unavailable` when there is no randomness to draw from.
     pub fn generate(&self) -> Result<variables::MadeSecret, RpcError> {
-        variables::made(self.generator)
+        variables::make_secret(self.generator)
     }
 }
 

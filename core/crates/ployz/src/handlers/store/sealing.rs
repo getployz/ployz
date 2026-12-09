@@ -357,7 +357,10 @@ fn seal_edit_in(
         let made = secret.generate().map_err(refused)?;
         let key = SealingService::spelling(context.services, secret.service(), secret.key());
         let sealed = seal(context.recipient, &identity, key, &made.secret)?;
-        Ok(Some((sealed, made.public)))
+        Ok(Some(ployz_store::SealedGenerated {
+            sealed,
+            public: made.public,
+        }))
     })?;
     edit.map_plaintext_logins(refused, |service, set, login| {
         // Docker sends a login only with a username, so one without would pull as

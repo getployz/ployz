@@ -379,7 +379,6 @@ fn a_client_sealed_generated_secret_respects_fill_vs_replace_and_keeps_sealed() 
 
 const RELAY_KEYPAIR: &str = r#"${{ keypair("ed25519", "RELAY_PUBLIC_KEY") }}"#;
 
-/// The public half a keypair makes from a seed of `n`s, in base64url.
 fn public_key(n: u8) -> String {
     let Ok(Some(ployz_core::config::Generator::Keypair(keypair))) =
         ployz_core::config::Generator::parse(RELAY_KEYPAIR)
@@ -389,7 +388,6 @@ fn public_key(n: u8) -> String {
     keypair.made_from(&[n; 32]).1
 }
 
-/// `web.env.KEY` sealed in the browser as a keypair's private half, with `public` beside it.
 fn private_key(key: &str, generated: &str, n: u8, public: Option<&str>, replace: bool) -> Value {
     let mut value = json!({ "secret": backend::client_sealed(&uuid(2), &uuid(3), key, n) });
     value["secret"]["generated"] = json!(generated);
@@ -457,7 +455,6 @@ fn a_keypair_s_private_key_is_only_ever_sealed_and_its_public_key_lands_beside_i
         json!(public_key(1))
     );
 
-    // A retried write keeps the stored pair, both halves.
     let retried = edit(
         &store,
         path,
@@ -477,8 +474,6 @@ fn a_keypair_s_private_key_is_only_ever_sealed_and_its_public_key_lands_beside_i
     );
 }
 
-/// The Store never makes a private key, even with the Cluster's key to seal it to: one
-/// it is asked to generate waits, Pending, for a person's browser to make and seal it.
 #[test]
 fn a_keypair_the_store_is_asked_to_generate_waits_for_the_browser() {
     let store = backend::open();
@@ -516,7 +511,6 @@ fn a_keypair_the_store_is_asked_to_generate_waits_for_the_browser() {
     );
     assert_eq!(value(&store, "web.env.SIGNING_PUBLIC"), json!(public));
 
-    // A second browser's late fill keeps the pair the first one wrote.
     let late = private_key(
         "SIGNING_KEY",
         generated,

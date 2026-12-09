@@ -6,9 +6,6 @@
 //! its value never leaves the Store; a variable that already holds a sealed secret keeps it.
 //! `${{ secret(32, "a-zA-Z") }}` as the whole value has the Store make a plain value,
 //! once per Environment: a copy, Sync or Follow brings only the [`Generator`].
-//! A `keypair(…)` private key is only ever sealed, made where it is sealed: the Store
-//! leaves one it is asked to generate Pending, and a client that seals one sends its
-//! public half beside it, which the Store writes to the plain variable the keypair names.
 //! `exported` marks a variable other Services are meant to reference.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,16 +65,15 @@ impl fmt::Display for VariableKey {
     }
 }
 
-/// A client-sealed generated secret: its generator, how it treats an existing value,
-/// and, for a keypair, the public half it writes beside it.
 struct GeneratedWrite {
     generator: Generator,
-    /// Without `replace`, a dashboard fill: fills only a new or `Pending` value so a
-    /// delayed fill never overwrites a value set since. With it, from CLI sealing
-    /// `generate`: replaces plaintext and `Pending` values while keeping an existing
-    /// `Sealed` value on retry.
-    replace: bool,
+    overwrites: Overwrites,
     public: Option<String>,
+}
+
+enum Overwrites {
+    OnlyPending,
+    AnyUnsealed,
 }
 
 /// What a new value asks for.
@@ -86,9 +82,6 @@ enum Input {
     /// `{"secret": true}` or `{"secret": false}`: keep the stored secret.
     Keep,
     Seal(String),
-    /// `{"secret": {"sealedFor": ..., "value": ..., "generated"?: ..., "replace"?: true,
-    /// "public"?: ...}}`: a value sealed on the client for this Environment, with optional
-    /// generator metadata and a keypair's public half.
     ClientSealed(ClientSealedValue, Option<GeneratedWrite>),
     /// `{"secret": {"generate": true | "${{ secret(…) }}"}}`: a random secret, unless a
     /// sealed one is stored already.
@@ -217,8 +210,6 @@ pub(crate) fn set(
         {
             kept(current)
         }
-        // A private key is made only where it is sealed, never by the Store: a person's
-        // browser makes this one at their next dashboard Deploy.
         (Some(Input::Generate(generator @ Generator::Keypair(_))), _) => {
             (VariableValue::Pending { generator }, None)
         }
@@ -289,13 +280,25 @@ pub(crate) fn set(
         // A made value fills only a new or Pending one: two browsers filling it, or a
         // stale fill over a value set since, keeps what is already stored.
         (
-            Some(Input::ClientSealed(_, Some(GeneratedWrite { replace: false, .. }))),
+            Some(Input::ClientSealed(
+                _,
+                Some(GeneratedWrite {
+                    overwrites: Overwrites::OnlyPending,
+                    ..
+                }),
+            )),
             Some(current),
         ) if !matches!(current.value, VariableValue::Pending { .. }) => kept(current),
         // An explicit client-sealed generate never rotates a sealed secret that referrers
         // or a database already use, while replacing plain text and Pending values.
         (
-            Some(Input::ClientSealed(_, Some(GeneratedWrite { replace: true, .. }))),
+            Some(Input::ClientSealed(
+                _,
+                Some(GeneratedWrite {
+                    overwrites: Overwrites::AnyUnsealed,
+                    ..
+                }),
+            )),
             Some(current),
         ) if matches!(current.value, VariableValue::Sealed { .. }) => kept(current),
         (Some(Input::ClientSealed(value, generated)), _) => {
@@ -348,7 +351,6 @@ pub(crate) fn set(
     Ok((true, typed))
 }
 
-/// Set the plain variable `public` of `service` to a keypair's public half `value`.
 fn put_public(
     environment: &mut Environment,
     service: &ServiceName,
@@ -1108,7 +1110,11 @@ fn input(key: &VariableKey, value: Value) -> Result<Input, RpcError> {
                 let generated = match (generator, replace) {
                     (Some(generator), replace) => Some(GeneratedWrite {
                         generator,
-                        replace,
+                        overwrites: if replace {
+                            Overwrites::AnyUnsealed
+                        } else {
+                            Overwrites::OnlyPending
+                        },
                         public,
                     }),
                     (None, true) => {
@@ -1131,7 +1137,6 @@ fn input(key: &VariableKey, value: Value) -> Result<Input, RpcError> {
     }
 }
 
-/// A new value `characters` makes, with its fingerprint.
 fn generated_value(characters: Characters) -> Result<VariableValue, RpcError> {
     let value = generate(&characters)?;
     let fingerprint = made_fingerprint(plain_fingerprint(&[ValuePart::Text {
@@ -1192,16 +1197,17 @@ pub(crate) fn refuse_awaiting(
 }
 
 /// A secret `generator` makes, and for a keypair the public half it writes beside it.
+pub struct SealedGenerated {
+    pub sealed: ClientSealedValue,
+    pub public: Option<String>,
+}
+
 pub struct MadeSecret {
     pub secret: Zeroizing<String>,
     pub public: Option<String>,
 }
 
-/// What `generator` makes where its secret is sealed, never in Cloud.
-///
-/// # Errors
-/// `unavailable` when there is no randomness to make it from.
-pub(crate) fn made(generator: &Generator) -> Result<MadeSecret, RpcError> {
+pub(crate) fn make_secret(generator: &Generator) -> Result<MadeSecret, RpcError> {
     match generator {
         Generator::Characters(characters) => Ok(MadeSecret {
             secret: Zeroizing::new(generate(characters)?),
@@ -1221,7 +1227,6 @@ pub(crate) fn made(generator: &Generator) -> Result<MadeSecret, RpcError> {
     }
 }
 
-/// A value `characters` makes: each character drawn uniformly from its alphabet.
 pub(crate) fn generate(characters: &Characters) -> Result<String, RpcError> {
     let alphabet = characters.alphabet();
     let length = usize::from(characters.length());
