@@ -514,7 +514,7 @@ mod keys {
             let sealed = keys().seal(&manifest()).unwrap();
             assert_eq!(
                 String::from_utf8(sealed.clone()).unwrap(),
-                "032db7b179131b65d636210468a693bbd6f0a063b50b43d48df881ebb389a218\n{\"volume\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"upload\":3,\"tier\":\"hourly\",\"snapped\":1765000000,\"attempt\":\"00000000-0000-0000-0000-000000000005\",\"guid\":11,\"base\":{\"upload\":2,\"manifest\":\"cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2\",\"guid\":10},\"record\":\"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"chunks\":[64,17]}"
+                "b5c6b708663908cead8ebb77ca9cbfa14ea2fc45cc810d589bdef5883dc3eef3\n{\"volume\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"upload\":3,\"tier\":\"hourly\",\"snapped\":1765000000,\"attempt\":\"00000000-0000-0000-0000-000000000005\",\"guid\":11,\"base\":{\"upload\":2,\"manifest\":\"cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2\",\"guid\":10},\"record\":\"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"bound\":1073741824,\"chunks\":[64,17]}"
             );
             assert_eq!(keys().open::<Manifest>(&origin(1), &sealed), Ok(manifest()));
         }
