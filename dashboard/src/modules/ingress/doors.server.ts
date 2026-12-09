@@ -354,7 +354,6 @@ export const switchSigns = Effect.fn("IngressDoors.signs")(function* (organizati
   return { kind: "signs", signs: needed, sends } as const;
 });
 
-/** The refusal when something the switch redeploys has no live signature, else what of `signed` still signs what it sends. */
 const unsignedNow = Effect.fn("IngressDoors.unsignedNow")(function* (organizationId: string, want: DoorsWant, signed: SwitchSigned) {
   const read = yield* switchSigns(organizationId, want);
   if (read.kind === "refused") return { kind: "refused", message: read.message } as const;
