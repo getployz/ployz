@@ -10,8 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use ployz_core::config::{
-    FileMode, Generator, Replicas, ServiceRestartPolicy, ServiceRouteLogin, ServiceStopSignal,
-    ServiceTemplate, ValuePart, ValuePartOwner, VolumeKind, parse_variable_template,
+    BuildMethod, FileMode, Generator, Replicas, ServiceRestartPolicy, ServiceRouteLogin,
+    ServiceStopSignal, ServiceTemplate, ValuePart, ValuePartOwner, VolumeKind,
+    parse_variable_template,
 };
 use ployz_core::{
     ConfigFileName, ConfigName, ProvisionedVolumeMaximumBytes, RpcError, ServiceName,
@@ -23,7 +24,9 @@ use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::error;
-use crate::id::{ConfigId, Hostname, ServiceLineageId, VolumeId, VolumeName};
+use crate::id::{
+    BranchName, ConfigId, Hostname, RepositoryName, ServiceLineageId, VolumeId, VolumeName,
+};
 use crate::scope::{self, Environment, EnvironmentRef, EnvironmentSummary};
 use crate::settings::{SecretInput, SettingPath};
 use crate::storage::Tx;
@@ -55,6 +58,12 @@ macro_rules! template_features {
 }
 
 template_features! {
+    /// A service builds from a GitHub repository instead of pulling an image.
+    Repository = "repository",
+    /// A service names its own custom domains.
+    Domains = "domains",
+    /// A service caps its CPU or memory.
+    Limits = "limits",
     /// A public domain behind a Ployz login (`public.login`).
     Login = "login",
 }
@@ -122,9 +131,48 @@ pub struct TemplateInput {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
 pub enum TemplateSource {
-    Image { image: String },
+    Image {
+        image: String,
+    },
+    Repository {
+        repository: RepositoryName,
+        /// None is the repository's default branch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        branch: Option<BranchName>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        root_dir: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateBuild {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub method: Option<BuildMethod>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub dockerfile_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub command: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateDomain {
+    pub hostname: Hostname,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub port: Option<u16>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -226,6 +274,9 @@ pub struct TemplateEnvEntry {
 pub struct TemplateService {
     pub key: String,
     pub source: TemplateSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub build: Option<TemplateBuild>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -263,6 +314,17 @@ pub struct TemplateService {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub public: Option<TemplatePublic>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<TemplateDomain>>")]
+    pub domains: Vec<TemplateDomain>,
+    /// Most vCPUs each replica may use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cpu_limit: Option<f64>,
+    /// Most memory each replica may use, in GB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mem_limit: Option<f64>,
     /// Keys of the template's services this one starts after.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
@@ -722,7 +784,7 @@ pub(crate) fn plan(
             id,
             environment: env_ref.clone(),
             name,
-            image: Some(image),
+            image,
             template: service.template.clone(),
         }));
     }
@@ -862,6 +924,22 @@ pub(crate) fn plan(
         }
     }
 
+    for service in &spec.services {
+        let service_name = service_names
+            .get(&service.key)
+            .ok_or_else(|| error::internal("missing service name"))?;
+        for domain in &service.domains {
+            post_batch_domains.push(AddDomain {
+                environment: env_ref.clone(),
+                service: service_name.clone(),
+                hostname: Some(domain.hostname.clone()),
+                prefix: None,
+                port: domain.port.map(Some),
+                login: None,
+            });
+        }
+    }
+
     let mut edit_changes = Vec::new();
     for service in &spec.services {
         let service_id = service_ids
@@ -873,6 +951,37 @@ pub(crate) fn plan(
             .ok_or_else(|| error::internal("missing service name"))?
             .clone();
         let mut settings = Map::new();
+        if let TemplateSource::Repository {
+            repository,
+            branch,
+            root_dir,
+        } = &service.source
+        {
+            settings.insert("repository".to_owned(), json!(repository));
+            if let Some(branch) = branch {
+                settings.insert("branch".to_owned(), json!(branch));
+            }
+            if let Some(root_dir) = root_dir {
+                settings.insert("rootDir".to_owned(), json!(root_dir));
+            }
+        }
+        if let Some(build) = &service.build {
+            if let Some(method) = build.method {
+                settings.insert("buildMethod".to_owned(), json!(method));
+            }
+            if let Some(path) = &build.dockerfile_path {
+                settings.insert("dockerfilePath".to_owned(), json!(path));
+            }
+            if let Some(command) = &build.command {
+                settings.insert("buildCommand".to_owned(), json!(command));
+            }
+        }
+        if let Some(cpu_limit) = service.cpu_limit {
+            settings.insert("cpuLimit".to_owned(), json!(cpu_limit));
+        }
+        if let Some(mem_limit) = service.mem_limit {
+            settings.insert("memLimit".to_owned(), json!(mem_limit));
+        }
         if let Some(replace_entrypoint) = service.replace_entrypoint {
             settings.insert("replaceEntrypoint".to_owned(), json!(replace_entrypoint));
         }
@@ -1110,7 +1219,7 @@ pub fn validate_template_spec(spec: &TemplateSpec) -> Result<(), RpcError> {
                 json!({ "service": service.key }),
             ));
         }
-        validate_service_image(&service.key, &service.source, &input_defs)?;
+        validate_service_requires_and_source(spec, service, &input_defs)?;
         if let Some(login) = service
             .public
             .as_ref()
@@ -2077,12 +2186,49 @@ fn propagate_secret_taint(
     tainted
 }
 
-fn validate_service_image(
-    service_key: &str,
-    source: &TemplateSource,
+fn validate_service_requires_and_source(
+    spec: &TemplateSpec,
+    service: &TemplateService,
     input_defs: &BTreeMap<&str, &TemplateInput>,
 ) -> Result<(), RpcError> {
-    let TemplateSource::Image { image } = source;
+    let key = service.key.as_str();
+    let needs = |feature: &str, what: &str| {
+        if spec.requires.iter().any(|name| name == feature) {
+            Ok(())
+        } else {
+            Err(error::invalid(
+                format!("{key} {what}, so the template must list \"{feature}\" in requires"),
+                json!({ "service": key, "feature": feature }),
+            ))
+        }
+    };
+    if !service.domains.is_empty() {
+        needs("domains", "names custom domains")?;
+    }
+    if service.cpu_limit.is_some() || service.mem_limit.is_some() {
+        needs("limits", "sets a CPU or memory limit")?;
+    }
+    match &service.source {
+        TemplateSource::Image { image } => {
+            if service.build.is_some() {
+                return Err(error::invalid(
+                    format!(
+                        "{key}.build: an image service isn't built; build needs a repository source"
+                    ),
+                    json!({ "service": key }),
+                ));
+            }
+            validate_service_image(key, image, input_defs)
+        }
+        TemplateSource::Repository { .. } => needs("repository", "builds from a repository"),
+    }
+}
+
+fn validate_service_image(
+    service_key: &str,
+    image: &str,
+    input_defs: &BTreeMap<&str, &TemplateInput>,
+) -> Result<(), RpcError> {
     if image.trim().is_empty() {
         return Err(error::invalid(
             format!("{service_key}.source.image cannot be empty"),
@@ -2175,8 +2321,10 @@ fn resolve_service_image(
     service_key: &str,
     source: &TemplateSource,
     ctx: &ResolveContext<'_>,
-) -> Result<String, RpcError> {
-    let TemplateSource::Image { image } = source;
+) -> Result<Option<String>, RpcError> {
+    let TemplateSource::Image { image } = source else {
+        return Ok(None);
+    };
     let parsed = parse_variable_template(image, |owner, _| {
         (owner == "inputs").then(|| owner.to_owned())
     });
@@ -2215,7 +2363,7 @@ fn resolve_service_image(
             json!({ "service": service_key }),
         ));
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
 fn plan_group(

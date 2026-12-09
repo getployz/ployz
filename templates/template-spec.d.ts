@@ -1,8 +1,14 @@
 // Generated from ployz-store's template types. Rerun the test that checks it with PLOYZ_BLESS=1.
 
+export type BranchName = string;
+
+export type BuildMethod = "dockerfile" | "railpack";
+
 export type ConfigFileName = string;
 
 export type FileMode = string;
+
+export type Hostname = string;
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 
@@ -34,6 +40,8 @@ export type ReplicaRows = Array<ReplicaRow>;
 
 export type Replicas = number | RegionReplicas | ReplicaRows;
 
+export type RepositoryName = string;
+
 export type ServiceCommand = string | Array<string>;
 
 export type ServiceRestartPolicy = 'unless-stopped' | 'always' | 'on-failure' | 'no';
@@ -62,11 +70,15 @@ version: number, };
 
 export type ServiceTemplateId = string;
 
+export type TemplateBuild = { method?: BuildMethod, dockerfilePath?: string, command?: string, };
+
 export type TemplateCommandHealthcheck = { command: ServiceCommand, timeoutSeconds?: number, };
 
 export type TemplateConfig = { key: string, files: Array<TemplateConfigFile>, mounts: Array<TemplateMount>, };
 
 export type TemplateConfigFile = { name: ConfigFileName, content: string, mode?: FileMode, uid?: number, gid?: number, };
+
+export type TemplateDomain = { hostname: Hostname, port?: number, };
 
 export type TemplateEnvEntry = {
 /**
@@ -81,7 +93,7 @@ export type TemplateEnvEntry = {
  */
 value: string, exported?: boolean, secret?: boolean, };
 
-export type TemplateFeature = "login";
+export type TemplateFeature = "repository" | "domains" | "limits" | "login";
 
 export type TemplateGroup = { name: string, members: Array<string>, children?: Array<TemplateGroup>, };
 
@@ -111,13 +123,25 @@ export type TemplateMount = { service: string, path: string, };
 
 export type TemplatePublic = { port?: number, login?: TemplateLogin, };
 
-export type TemplateService = { key: string, source: TemplateSource, template?: ServiceTemplate, startCommand?: ServiceCommand, replaceEntrypoint?: boolean, preDeployCommand?: ServiceCommand, preDeployTimeout?: number, healthcheck?: TemplateHealthcheck, replicas?: Replicas, stopGracePeriod?: number, stopSignal?: ServiceStopSignal, restartPolicy?: ServiceRestartPolicy, public?: TemplatePublic,
+export type TemplateService = { key: string, source: TemplateSource, build?: TemplateBuild, template?: ServiceTemplate, startCommand?: ServiceCommand, replaceEntrypoint?: boolean, preDeployCommand?: ServiceCommand, preDeployTimeout?: number, healthcheck?: TemplateHealthcheck, replicas?: Replicas, stopGracePeriod?: number, stopSignal?: ServiceStopSignal, restartPolicy?: ServiceRestartPolicy, public?: TemplatePublic, domains?: Array<TemplateDomain>,
+/**
+ * Most vCPUs each replica may use.
+ */
+cpuLimit?: number,
+/**
+ * Most memory each replica may use, in GB.
+ */
+memLimit?: number,
 /**
  * Keys of the template's services this one starts after.
  */
 after?: Array<string>, env: { [key in string]: TemplateEnvEntry }, };
 
-export type TemplateSource = { "kind": "image", image: string, };
+export type TemplateSource = { "kind": "image", image: string, } | { "kind": "repository", repository: RepositoryName,
+/**
+ * None is the repository's default branch.
+ */
+branch?: BranchName, rootDir?: string, };
 
 export type TemplateSpec = {
 /**
