@@ -2,8 +2,7 @@
   "templates": [
     {
       "id": "ghost",
-      "version": 2,
-      "schema": 1,
+      "version": 4,
       "name": "Ghost",
       "description": "Publish a blog, newsletter or membership site, backed by MySQL.",
       "category": "cms",
@@ -12,8 +11,7 @@
     },
     {
       "id": "grafana",
-      "version": 2,
-      "schema": 1,
+      "version": 4,
       "name": "Grafana",
       "description": "Dashboards and alerts for your metrics and logs, backed by PostgreSQL.",
       "category": "observability",
@@ -22,8 +20,7 @@
     },
     {
       "id": "mongodb",
-      "version": 2,
-      "schema": 1,
+      "version": 3,
       "name": "MongoDB",
       "description": "A document database for apps that store flexible JSON-like data.",
       "category": "database",
@@ -32,8 +29,7 @@
     },
     {
       "id": "mysql",
-      "version": 2,
-      "schema": 1,
+      "version": 3,
       "name": "MySQL",
       "description": "A relational database for apps such as Ghost, WordPress and Laravel.",
       "category": "database",
@@ -42,8 +38,7 @@
     },
     {
       "id": "n8n",
-      "version": 2,
-      "schema": 1,
+      "version": 3,
       "name": "n8n",
       "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
       "category": "automation",
@@ -52,8 +47,7 @@
     },
     {
       "id": "postgres",
-      "version": 1,
-      "schema": 1,
+      "version": 2,
       "name": "PostgreSQL",
       "description": "A relational database for most web apps, with SSL on by default.",
       "category": "database",
@@ -62,8 +56,7 @@
     },
     {
       "id": "redis",
-      "version": 2,
-      "schema": 1,
+      "version": 3,
       "name": "Redis",
       "description": "An in-memory data store for caching, queues and sessions.",
       "category": "database",
@@ -72,8 +65,7 @@
     },
     {
       "id": "umami",
-      "version": 2,
-      "schema": 1,
+      "version": 3,
       "name": "Umami",
       "description": "Privacy-friendly website analytics without cookies, backed by PostgreSQL.",
       "category": "analytics",

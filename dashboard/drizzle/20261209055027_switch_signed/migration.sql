@@ -1,0 +1,1 @@
+ALTER TABLE "ingress_doors_attempt" ADD COLUMN "signed" jsonb DEFAULT '{}' NOT NULL;

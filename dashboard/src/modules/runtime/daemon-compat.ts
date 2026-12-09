@@ -3,6 +3,8 @@ import type { Machine, RuntimeView } from "@ployz/sdk";
 import type { CapabilityName } from "@ployz/sdk/capabilities";
 import { Data } from "effect";
 
+export const runsPloyz03 = ({ device_enforcement }: { readonly device_enforcement?: boolean | null }) => device_enforcement === false;
+
 export type Requirement = { readonly capability: CapabilityName; readonly feature: string; readonly plural?: true };
 
 export const requirements = {

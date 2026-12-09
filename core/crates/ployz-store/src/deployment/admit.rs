@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use ts_rs::TS;
 
-use crate::deployment::{self, DeploymentSummary, PostedVersion, TargetNode, UploadedSource};
+use crate::deployment::{
+    self, DeploymentStatus, DeploymentSummary, PostedVersion, TargetNode, UploadedSource,
+};
 use crate::domain;
 use crate::error;
 use crate::followup::{FollowUp, Place};
@@ -217,6 +219,10 @@ pub struct Reapply {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub message: Option<String>,
+    /// As [`Deploy::versions`], over what its plan lowered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<PostedVersion>>")]
+    pub versions: Vec<PostedVersion>,
 }
 
 /// Deploy Git Services at their branches' newest commit, as Saved State holds them. It
@@ -256,6 +262,19 @@ pub struct Start {
 }
 
 pub(crate) fn admit(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    admit: &Admit,
+    trusted: &Trusted,
+) -> Result<DeploymentSummary, RpcError> {
+    let summary = queued(tx, who, admit, trusted)?;
+    if trusted.runs_signed && summary.status == DeploymentStatus::Queued && !summary.remove {
+        deployment::versions::refuse_unsigned(tx, &summary.id)?;
+    }
+    Ok(summary)
+}
+
+fn queued(
     tx: &mut dyn Tx,
     who: &Actor,
     admit: &Admit,
@@ -764,26 +783,20 @@ fn pick(
     )
 }
 
-/// Queue a Deployment of `admit`'s Services as Applied State holds them, with their
-/// generated domains under the Cluster Domain now. Refused while a Deployment is in
-/// flight, since that may still change Applied State, and when no Saved revision
-/// ships them all unchanged.
-fn reapply(
+pub(crate) struct Reapplied {
+    pub(crate) services: Vec<ServiceName>,
+    running: Vec<SavedServiceIntent>,
+    revision: Revision,
+    pub(crate) saved: SavedEnvironmentIntent,
+    pub(crate) frozen: deployment::Frozen,
+}
+
+pub(crate) fn reapplied(
     tx: &mut dyn Tx,
     who: &Actor,
-    admit: &Reapply,
-    trusted: &Trusted,
-) -> Result<DeploymentSummary, RpcError> {
-    if who.principal.is_some() {
-        return Err(error::forbidden(
-            "Only Ployz Cloud redeploys services unchanged. Deploy them instead.",
-            json!({}),
-        ));
-    }
-    trusted.runnable()?;
-    let environment = scope::lock(tx, who, &admit.environment)?;
-    trusted.writes(&environment.summary.id)?;
-    crate::removal::marked(tx, &environment)?;
+    (environment, names): (&scope::Environment, &[ServiceName]),
+    (namespace, cluster_domain): (&Namespace, Option<&Hostname>),
+) -> Result<Reapplied, RpcError> {
     let id = &environment.summary.id;
     if let Some(flying) = deployment::in_flight(tx, id)? {
         return Err(error::conflict(
@@ -794,7 +807,7 @@ fn reapply(
             json!({ "deployment": flying.id }),
         ));
     }
-    let head = deployment::head(tx, &environment)?;
+    let head = deployment::head(tx, environment)?;
     let landing = deployment::Landing::of(&head);
     let goes_by = |applied: &SavedServiceIntent, name: &ServiceName| {
         environment
@@ -806,7 +819,7 @@ fn reapply(
             == name.as_str()
     };
     let mut running: Vec<&SavedServiceIntent> = Vec::new();
-    for name in &admit.services {
+    for name in names {
         let applied = head
             .applied
             .services
@@ -841,18 +854,12 @@ fn reapply(
         .iter()
         .map(|service| crate::scope::service_name(service))
         .collect::<Result<Vec<_>, _>>()?;
-    let namespace = deployment::reserve_namespace(tx, who, &environment.summary)?;
-    let cluster_domain = trusted
-        .domains
-        .cluster_domain
-        .as_ref()
-        .map(|cluster| &cluster.name);
     let Some((revision, saved, frozen)) = unchanged(
         tx,
         who,
         (id, &running),
         (&services, &landing),
-        (&namespace, cluster_domain),
+        (namespace, cluster_domain),
     )?
     else {
         return Err(error::conflict(
@@ -873,6 +880,50 @@ fn reapply(
             json!({ "services": services }),
         ));
     };
+    Ok(Reapplied {
+        services,
+        running: running.into_iter().cloned().collect(),
+        revision,
+        saved,
+        frozen,
+    })
+}
+
+fn reapply(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    admit: &Reapply,
+    trusted: &Trusted,
+) -> Result<DeploymentSummary, RpcError> {
+    if who.principal.is_some() {
+        return Err(error::forbidden(
+            "Only Ployz Cloud redeploys services unchanged. Deploy them instead.",
+            json!({}),
+        ));
+    }
+    trusted.runnable()?;
+    let environment = scope::lock(tx, who, &admit.environment)?;
+    trusted.writes(&environment.summary.id)?;
+    crate::removal::marked(tx, &environment)?;
+    let id = &environment.summary.id;
+    let namespace = deployment::reserve_namespace(tx, who, &environment.summary)?;
+    let cluster_domain = trusted
+        .domains
+        .cluster_domain
+        .as_ref()
+        .map(|cluster| &cluster.name);
+    let Reapplied {
+        services,
+        running,
+        revision,
+        saved,
+        frozen,
+    } = reapplied(
+        tx,
+        who,
+        (&environment, &admit.services),
+        (&namespace, cluster_domain),
+    )?;
     // The gate checks the Services the runner gets, named or referenced: an older
     // revision may give one it doesn't get a hostname released since.
     let shipping = SavedEnvironmentIntent {
@@ -921,6 +972,15 @@ fn reapply(
         }
     }
     deployment::versions::record_picks(tx, &summary.id, kept)?;
+    let shipped: Vec<PostedVersion> = (admit.versions.iter())
+        .filter(|version| {
+            version.statement.open().map_or(true, |body| {
+                (shipping.services.iter()).any(|service| service.config.private_dns == body.service)
+            })
+        })
+        .cloned()
+        .collect();
+    deployment::versions::post(tx, &summary.id, (&shipped, &[]))?;
     Ok(summary)
 }
 

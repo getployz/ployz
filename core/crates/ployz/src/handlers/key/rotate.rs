@@ -771,6 +771,7 @@ fn redeploy(
         .map(|service| service.authored.clone())
         .collect();
     let plan = store.read(&PlanQuery {
+        reapply: Vec::new(),
         environment: carried.environment.clone(),
         services: services.clone(),
         target: true,

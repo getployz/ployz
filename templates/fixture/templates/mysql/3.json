@@ -5,7 +5,6 @@
   "icon": "mysql",
   "id": "mysql",
   "name": "MySQL",
-  "schema": 1,
   "services": [
     {
       "env": {
@@ -53,11 +52,11 @@
       "startCommand": "docker-entrypoint.sh mysqld --innodb-use-native-aio=0 --disable-log-bin --performance_schema=0",
       "template": {
         "id": "mysql",
-        "version": 2
+        "version": 3
       }
     }
   ],
-  "version": 2,
+  "version": 3,
   "volumes": [
     {
       "key": "mysql-data",

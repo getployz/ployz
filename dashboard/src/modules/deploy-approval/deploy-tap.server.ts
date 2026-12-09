@@ -1,4 +1,5 @@
 import "@tanstack/react-start/server-only";
+import { runsPloyz03 } from "#/modules/runtime/daemon-compat";
 import type { EnvironmentRef, JsonValue, Parent, PlanView, RuleView } from "@ployz/sdk";
 import { type Against, type CommitAsked, reopens, sourceNeed } from "@ployz/sdk/authority";
 import { Effect, Fiber } from "effect";
@@ -21,14 +22,12 @@ import type { SourceOn } from "#/modules/deploy-approval/source-step";
 import { incompleteKeys } from "#/modules/runtime/runtime-view";
 
 /** What a Server needs to check a passkey's versions. */
-const SIGNS = ["ployz.container.signed-version.proposal.v1", "ployz.authority.scoped-keys.v1"];
+export const SIGNS = ["ployz.container.signed-version.proposal.v1", "ployz.authority.scoped-keys.v1"];
 
 /** What it also needs to take an automatic deploy rule a passkey signed as a step of a bundle. */
 const SIGNS_RULE = [...SIGNS, "ployz.container.deploy-rule.v1"];
 
 export const SIGNS_PICK = [...SIGNS_RULE, "ployz.container.selected-commit.v1"];
-
-const runsPloyz03 = ({ device_enforcement }: { readonly device_enforcement?: boolean | null }) => device_enforcement === false;
 
 export function outdated(servers: readonly { readonly name: string; readonly runtime: { readonly capabilities?: readonly string[]; readonly device_enforcement?: boolean | null } }[], needs: readonly string[]) {
   const older = servers.find(({ runtime }) =>

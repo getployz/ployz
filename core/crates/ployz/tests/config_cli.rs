@@ -1243,7 +1243,7 @@ fn service_add_creates_a_database_from_its_template_with_a_sealed_password() {
     );
     assert_eq!(
         setting(cloud, "db.template"),
-        json!({ "id": "postgres", "version": 1 })
+        json!({ "id": "postgres", "version": 2 })
     );
     assert_eq!(
         setting(cloud, "db.mounts.db-data-2"),

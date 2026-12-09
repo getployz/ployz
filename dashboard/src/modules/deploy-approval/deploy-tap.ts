@@ -35,6 +35,8 @@ export function moved(version: string | null | undefined, written: number | null
 }
 
 const decodeBody = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ service: Schema.String })));
+const decodeSigned = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ namespace: Schema.String, service: Schema.String, digest: Schema.String })));
+const decodeWindow = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ expires_at: Schema.Number })));
 const decodePicked = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
   builder_service: Schema.String, commit: Schema.String, run_services: Schema.Array(Schema.String),
 })));
@@ -42,6 +44,19 @@ const decodePicked = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Str
 /** The Service a posted version signs, or null for a body that doesn't read: the Store refuses that one itself. */
 export const versionService = (version: PostedVersion): string | null =>
   Option.getOrNull(Option.map(decodeBody(version.statement.body), ({ service }) => service));
+
+/** What `version` signs, or null for a body that doesn't read. */
+export const signedAs = (version: PostedVersion) => Option.getOrNull(decodeSigned(version.statement.body));
+
+/** Whether `version` signs `service` of `namespace` as `digest`, the spec its runner will send, under a session still open at `now`. */
+export const signs = (version: PostedVersion, place: { readonly namespace: string; readonly service: string; readonly digest: string | undefined }, now = Date.now()): boolean => {
+  const grant = version.statement.proposal?.session?.body;
+  const open = grant === undefined || Option.match(decodeWindow(grant), { onNone: () => false, onSome: ({ expires_at }) => expires_at > now });
+  return open && Option.match(decodeSigned(version.statement.body), {
+    onNone: () => false,
+    onSome: (body) => body.namespace === place.namespace && body.service === place.service && body.digest === place.digest,
+  });
+};
 
 export type PlannedPick = NonNullable<PlanView["picks"]>[number];
 
@@ -273,7 +288,9 @@ const onlyVersions = (draft: VersionsDraft) => draft.source === undefined && (dr
 
 export type Answer = { readonly versions: PostedVersion[]; readonly rule?: SavedRule; readonly selected?: SignedPick[] };
 
-async function answerBundle(ask: Ask & { readonly draft: VersionsDraft }, owner: SessionOwner | null) {
+type Signing = Pick<Ask, "draft" | "inSession" | "passkeys" | "prior">;
+
+async function answerBundle(ask: Signing & { readonly draft: VersionsDraft }, owner: SessionOwner | null) {
   const place = owner === null || ask.inSession === null ? null : { ...owner, cluster: ask.inSession.cluster };
   const session = place === null ? null : await sessionFor(place, ask.passkeys);
   if (session === null || ask.inSession === null) return { draft: ask.draft, proposal: await signWithPasskey(ask.draft.bundle, "workflow", ask.passkeys) };
@@ -284,7 +301,7 @@ async function answerBundle(ask: Ask & { readonly draft: VersionsDraft }, owner:
   return { draft, proposal: await signInSession(session, draft.bundle, "workflow") };
 }
 
-export async function signVersions(ask: Ask, owner: SessionOwner | null = null): Promise<Answer> {
+export async function signVersions(ask: Signing, owner: SessionOwner | null = null): Promise<Answer> {
   if (ask.draft === null) return { versions: [] };
   const { draft, proposal } = await answerBundle({ ...ask, draft: ask.draft }, owner);
   const versions = draft.steps.map((step) => {
@@ -358,4 +375,29 @@ export async function deployWith(steps: DeploySteps, command: AdmitDeploy, handl
   if (prepared.kind === "ask") return steps.ask(prepared.ask, handles);
   await steps.commit(prepared.command, handles);
   steps.held(prepared.held);
+}
+
+export async function signPlanned(plan: PlanView, tap: Extract<DeployTap, { kind: "ready" }>, owner: SessionOwner | null, now = Date.now()): Promise<PostedVersion[]> {
+  const names = new Set((plan.unsigned ?? []).filter(({ needs }) => needs === "version").map(({ service }) => service));
+  const groups: { services: NonNullable<PlanView["target"]>[number][]; pins: Record<string, string> }[] = [];
+  for (const spec of (plan.target ?? []).filter(({ name }) => names.has(name))) {
+    const pin = plan.pins?.[spec.name];
+    const fits = groups.find((group) => pin === undefined || (group.pins[pin.tag] ?? pin.image) === pin.image);
+    const group = fits ?? { services: [], pins: {} };
+    if (fits === undefined) groups.push(group);
+    group.services.push(spec);
+    if (pin !== undefined) group.pins[pin.tag] = pin.image;
+  }
+  const { versionSteps } = await import("@ployz/sdk/authority");
+  const versions: PostedVersion[] = [];
+  for (const { services, pins } of groups) {
+    const asked: VersionsAsked = {
+      cluster: tap.cluster, namespace: plan.namespace, volumes: plan.volumes, services, pins,
+      operation: crypto.randomUUID().replaceAll("-", ""), issued_at: now, expires_at: now + WINDOW_MS,
+      seed: [...crypto.getRandomValues(new Uint8Array(16))], against: tap.against, commits: [],
+    };
+    const draft = versionSteps(asked);
+    if (draft !== null) versions.push(...(await signVersions({ draft, inSession: asked, passkeys: tap.passkeys, prior: null }, owner)).versions);
+  }
+  return versions;
 }
