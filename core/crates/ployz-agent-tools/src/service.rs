@@ -301,7 +301,7 @@ const NESTED: &[(&str, &[(&str, &str)])] = &[
             ("path", "HTTP path the check requests, e.g. `/health`."),
             (
                 "command",
-                "Shell command the check runs, e.g. `pg_isready`.",
+                "Command to run: a string in /bin/sh, an array without a shell.",
             ),
             ("timeoutSeconds", "How many seconds the check may take."),
         ],

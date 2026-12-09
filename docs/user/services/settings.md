@@ -236,9 +236,15 @@ once**, from the next build. See
 
 Empty by default, so the service runs what the image or the build sets. Set one, like
 `npm run worker`, to run something else from the same code. On a Railpack build it runs in a
-shell, so `$PORT` and `&&` work. On an image or a Dockerfile build it replaces the `ENTRYPOINT`
-and runs without a shell; wrap it in `sh -c '…'` to get one. See
+shell, so `$PORT` and `&&` work. On an image or a Dockerfile build it goes to the image's
+`ENTRYPOINT` as its arguments, so an image like `postgres` still runs its own setup first. Pick
+**Replace entrypoint** in the menu before the command to run it instead. See
 [Override the start command](../deploy/docker-image.md#override-the-start-command).
+
+```sh
+ployz set db.startCommand='postgres -c shared_buffers=256MB'
+ployz set worker.replaceEntrypoint=true
+```
 
 ### Pre-deploy command
 
@@ -247,6 +253,13 @@ fails or runs past its [timeout](#pre-deploy-timeout), the deploy fails and the 
 running, but Ployz doesn't undo what it changed. Turn it off and the next deploy removes the service's old pre-deploy
 containers once they have finished, so `ployz ps` stops listing them. See
 [Deploy without downtime](../deploy/zero-downtime.md#keep-your-app-serving-through-a-deploy).
+
+It runs in a shell (`sh -c`), so `$VARS`, `&&` and pipes work. On an image with no shell, pick
+**Direct** in the menu before the command. In the CLI or a spec, a list runs directly:
+
+```sh
+ployz set api.preDeployCommand='["snuba", "bootstrap", "--force"]'
+```
 
 ### Pre-deploy timeout
 
@@ -268,7 +281,9 @@ also ignores a `HEALTHCHECK` in the image.
   the port your domains send traffic to; a redirect fails it. With no domain, or domains on
   different ports, it checks `PORT`.
 - **Command.** Enter a command like `pg_isready -h 127.0.0.1`. It runs in a shell inside the
-  container and passes when it exits 0. The databases Ployz creates come with one.
+  container and passes when it exits 0. Pick **Direct** in the menu before it for an image with
+  no shell; a list, like `["/bin/grpc_health_probe", "-addr=:9000"]`, does the same in the CLI.
+  The databases Ployz creates come with one.
 
 In the CLI, `ployz set web.healthcheck=/up` sets a path. A command, or a timeout, takes an object:
 
@@ -314,7 +329,8 @@ time, so a failure leaves the later servers on the old version. A service with a
 
 ### Stop signal
 
-**Auto** by default: SIGTERM with a start command, otherwise the image's own, such as SIGQUIT for
+**Auto** by default: SIGTERM when a start command replaces the image's entrypoint, otherwise the
+image's own, such as SIGQUIT for
 `php:fpm`. Pick SIGTERM for a queue worker like Laravel Horizon, so it finishes its job and exits.
 
 ```sh
@@ -333,6 +349,19 @@ ployz set worker.stopGracePeriod=120
 Both apply from the next deploy. Replicas started before these settings existed keep the image's
 signal and 10 seconds until a deploy replaces them for another reason, or you change either one
 from its default.
+
+### Start after
+
+Services in this environment this one waits for before it starts, by their private name. A deploy
+starts it once they have started, and passed their healthcheck if they have one. Use it when a
+service needs another that its variables don't reference, like a worker that needs the queue.
+None by default; services a variable references are waited for already.
+
+```sh
+ployz set worker.after=queue
+```
+
+A service can't wait for itself, or for a service that waits for it.
 
 ### Snapshot before start
 

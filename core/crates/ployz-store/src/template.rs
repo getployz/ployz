@@ -139,7 +139,7 @@ pub struct TemplateHttpHealthcheck {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TemplateCommandHealthcheck {
-    pub command: String,
+    pub command: ployz_core::config::ServiceCommand,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub timeout_seconds: Option<u16>,
@@ -235,10 +235,13 @@ pub struct TemplateService {
     pub template: Option<ServiceTemplate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub start_command: Option<String>,
+    pub start_command: Option<ployz_core::config::ServiceCommand>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub pre_deploy_command: Option<String>,
+    pub replace_entrypoint: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pre_deploy_command: Option<ployz_core::config::ServiceCommand>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub pre_deploy_timeout: Option<u16>,
@@ -260,6 +263,10 @@ pub struct TemplateService {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub public: Option<TemplatePublic>,
+    /// Keys of the template's services this one starts after.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub after: Vec<String>,
     #[serde(default)]
     pub env: BTreeMap<String, TemplateEnvEntry>,
 }
@@ -866,8 +873,26 @@ pub(crate) fn plan(
             .ok_or_else(|| error::internal("missing service name"))?
             .clone();
         let mut settings = Map::new();
+        if let Some(replace_entrypoint) = service.replace_entrypoint {
+            settings.insert("replaceEntrypoint".to_owned(), json!(replace_entrypoint));
+        }
         if let Some(start_command) = &service.start_command {
             settings.insert("startCommand".to_owned(), json!(start_command));
+        }
+        if !service.after.is_empty() {
+            let after = service
+                .after
+                .iter()
+                .map(|key| {
+                    service_names.get(key).cloned().ok_or_else(|| {
+                        error::invalid(
+                            format!("after: no service with key {key}"),
+                            json!({ "after": key }),
+                        )
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            settings.insert("after".to_owned(), json!(after));
         }
         if let Some(pre_deploy_command) = &service.pre_deploy_command {
             settings.insert("preDeployCommand".to_owned(), json!(pre_deploy_command));

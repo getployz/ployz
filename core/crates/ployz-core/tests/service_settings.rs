@@ -32,7 +32,12 @@ fn service_comparison_keeps_the_git_branch_with_its_source() {
         rows.iter()
             .map(|(row, _)| row.path.as_str())
             .collect::<Vec<_>>(),
-        ["source", "source.branch", "startCommand"]
+        [
+            "source",
+            "source.branch",
+            "startCommand",
+            "replaceEntrypoint"
+        ]
     );
     assert_eq!(
         rows.iter()
@@ -365,6 +370,7 @@ fn a_created_service_lists_each_setting_it_sets_beyond_its_default() {
             "memLimit": {"kind": "add", "before": null, "after": 256.0, "at": "memLimit"},
             "preDeployCommand": {"kind": "add", "before": null, "after": "migrate", "at": "preDeployCommand"},
             "privateDns": {"kind": "add", "before": null, "after": "api", "at": "privateDns"},
+            "replaceEntrypoint": {"kind": "add", "before": null, "after": true, "at": "replaceEntrypoint"},
             "replicas": {"kind": "add", "before": null, "after": 2, "at": "replicas"},
             "restartPolicy": {"kind": "add", "before": null, "after": "always", "at": "restartPolicy"},
             "routes.00000000-0000-4000-8000-000000000001": {"kind": "add", "before": null,

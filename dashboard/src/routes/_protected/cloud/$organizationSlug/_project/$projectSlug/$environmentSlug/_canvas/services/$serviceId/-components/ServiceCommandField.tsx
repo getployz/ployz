@@ -1,15 +1,16 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { SettingsRow } from "#/components/settings/settings-section";
 import { SettingsField } from "#/components/settings/settings-group";
 import { ConfirmableInput } from "#/components/store-write/confirmable-input";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
 import type { Write } from "#/modules/config-store/store-write";
+import { CommandPrefix, type CommandMode } from "./CommandPrefix";
 
 /**
  * An optional command: an input with a placeholder, blank while unset. Enter or leaving the field saves it (blank
  * unsets it); Escape puts back what's saved. A staged change shows pink, titled with what's deployed.
  */
-export function ServiceCommandField({ label, groupLabel, description, placeholder, value: stored, baselineValue, isChanged, validate, onCommit }: {
+export function ServiceCommandField({ label, groupLabel, description, placeholder, value: stored, baselineValue, isChanged, mode, modeChanged, validate, onCommit, children }: {
   label: string;
   groupLabel?: string;
   description?: string;
@@ -17,8 +18,12 @@ export function ServiceCommandField({ label, groupLabel, description, placeholde
   value: string | null;
   baselineValue?: string;
   isChanged: boolean;
+  /** How the command runs, chosen from a prefix in front of it once it has text. */
+  mode?: CommandMode;
+  modeChanged?: boolean;
   validate: (raw: string) => string | null;
   onCommit: (value: string | null) => Write;
+  children?: (text: string) => ReactNode;
 }) {
   const [value, hold] = useCommitHold(stored);
   // The draft follows `value` until edited.
@@ -37,11 +42,12 @@ export function ServiceCommandField({ label, groupLabel, description, placeholde
   const control = (
       <ConfirmableInput aria-label={label} aria-invalid={current.error ? true : undefined} error={current.error}
         isChanged={isChanged} isDirty={isDirty} placeholder={placeholder}
+        startAddon={mode && (current.text !== "" || !mode.on) ? <CommandPrefix field={label} mode={mode} changed={modeChanged} /> : undefined}
         title={isChanged && baselineValue !== undefined ? `Deployed: ${baselineValue || "none"}` : undefined}
         value={current.text} onValueChange={(next) => setDraft({ ...current, text: next, error: null })}
         onCancel={() => setDraft({ source: value, text: value ?? "", error: null })} onConfirm={confirm} />
   );
   return groupLabel
-    ? <SettingsField label={groupLabel} commit="confirm" control={control} />
-    : <SettingsRow label={label} hint={description} commit="confirm" control={control} />;
+    ? <SettingsField label={groupLabel} commit="confirm" control={control}>{children?.(current.text)}</SettingsField>
+    : <SettingsRow label={label} hint={description} commit="confirm" control={control}>{children?.(current.text)}</SettingsRow>;
 }

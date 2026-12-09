@@ -112,8 +112,17 @@ pub(crate) enum Needs {
 }
 
 /// A command's schema.
-pub(crate) fn command() -> Value {
+pub(crate) fn command_line() -> Value {
     json!({ "type": "string", "pattern": "^[^\\u0000]*$", "minLength": 1, "maxLength": COMMAND_MAX })
+}
+
+pub(crate) fn command() -> Value {
+    json!({
+        "anyOf": [
+            command_line(),
+            { "type": "array", "items": { "type": "string", "pattern": "^[^\\u0000]*$" }, "minItems": 1 },
+        ],
+    })
 }
 
 /// One Setting of one Service. Names are the dashboard's field names, so `diff`,
@@ -130,6 +139,10 @@ pub(crate) enum ServiceSetting {
     Placement,
     PreDeployCommand,
     PreDeployTimeout,
+    /// Whether the start command replaces the image's ENTRYPOINT.
+    ReplaceEntrypoint,
+    /// Services a Deploy starts before this one.
+    After,
     /// The name other Services reach it at; a rename keeps it.
     PrivateDns,
     /// What an image Service's private image is pulled with; see [`crate::registry`].
@@ -151,7 +164,8 @@ pub(crate) enum ServiceSetting {
 
 impl ServiceSetting {
     /// Every Setting, in the order `get` lists them.
-    pub(crate) const ALL: [Self; 29] = [
+    pub(crate) const ALL: [Self; 31] = [
+        Self::After,
         Self::CpuLimit,
         Self::Healthcheck,
         Self::Image,
@@ -163,6 +177,7 @@ impl ServiceSetting {
         Self::PreDeployTimeout,
         Self::PrivateDns,
         Self::RegistryCredential,
+        Self::ReplaceEntrypoint,
         Self::Replicas,
         Self::RestartPolicy,
         Self::SnapshotBeforeStart,
@@ -203,7 +218,7 @@ impl ServiceSetting {
             Self::Healthcheck => Spec {
                 name: "healthcheck",
                 label: "Healthcheck",
-                description: "A check a new replica must pass before it takes traffic: an HTTP path on the port the domains send traffic to (PORT with no domains, or when they differ) or a shell command, and how many seconds it may take (default 300). Text sets the path. Unset turns it off, along with the image's own check.",
+                description: "A check a new replica must pass before it takes traffic: an HTTP path on the port the domains send traffic to (PORT with no domains, or when they differ) or a command, and how many seconds it may take (default 300). Text sets the path. Unset turns it off, along with the image's own check.",
                 field: "healthcheck",
                 access: Some(access!(healthcheck)),
                 core: Some(Setting::Healthcheck),
@@ -218,12 +233,7 @@ impl ServiceSetting {
                         "minLength": 1,
                         "maxLength": HEALTHCHECK_PATH_MAX,
                     });
-                    let command = json!({
-                        "type": "string",
-                        "pattern": "^[^\\u0000]*$",
-                        "minLength": 1,
-                        "maxLength": COMMAND_MAX,
-                    });
+                    let command = command();
                     let timeout = json!({
                         "type": "integer",
                         "minimum": 1,
@@ -231,9 +241,10 @@ impl ServiceSetting {
                         "default": HEALTHCHECK_TIMEOUT_DEFAULT,
                     });
                     // Each alternative names its own fields, so a path and a command together match neither.
-                    let only = |field: &str, schema: &Value| {
+                    // Their types come from the shared properties.
+                    let only = |field: &str| {
                         json!({
-                            "properties": { field: schema, "timeoutSeconds": timeout },
+                            "properties": { field: {}, "timeoutSeconds": {} },
                             "required": [field],
                             "additionalProperties": false,
                         })
@@ -241,7 +252,7 @@ impl ServiceSetting {
                     json!({
                         "type": "object",
                         "properties": { "path": path, "command": command, "timeoutSeconds": timeout },
-                        "anyOf": [only("path", &path), only("command", &command)],
+                        "anyOf": [only("path"), only("command")],
                         "additionalProperties": false,
                     })
                 },
@@ -249,6 +260,7 @@ impl ServiceSetting {
                     json!([
                         { "path": "/health", "timeoutSeconds": 30 },
                         { "command": "pg_isready -h 127.0.0.1", "timeoutSeconds": 60 },
+                        { "command": ["snuba", "health"] },
                     ])
                 },
             },
@@ -348,7 +360,7 @@ impl ServiceSetting {
             Self::PreDeployCommand => Spec {
                 name: "preDeployCommand",
                 label: "Pre-deploy command",
-                description: "Runs once in a new replica before a Deploy starts the Service.",
+                description: "Runs once in a new replica before a Deploy starts the Service. A string runs in /bin/sh, an array without a shell.",
                 field: "preDeployCommand",
                 access: Some(access!(pre_deploy_command)),
                 core: Some(Setting::PreDeployCommand),
@@ -357,7 +369,58 @@ impl ServiceSetting {
                 default: |_| Value::Null,
                 unset: None,
                 expected: command,
-                examples: || json!(["npm run migrate"]),
+                examples: || json!(["npm run migrate", ["snuba", "bootstrap"]]),
+            },
+            Self::ReplaceEntrypoint => Spec {
+                name: "replaceEntrypoint",
+                label: "Replace entrypoint",
+                description: "Run the start command in place of the ENTRYPOINT.",
+                field: "replaceEntrypoint",
+                access: Some(Access {
+                    read: |config| {
+                        let replaces =
+                            (config.replace_entrypoint).unwrap_or(config.start_command.is_some());
+                        if replaces { json!(true) } else { Value::Null }
+                    },
+                    restore: |config, value| {
+                        let replaces =
+                            serde_json::from_value::<Option<bool>>(value)?.unwrap_or(false);
+                        config.replace_entrypoint =
+                            (replaces != config.start_command.is_some()).then_some(replaces);
+                        Ok(())
+                    },
+                }),
+                core: Some(Setting::ReplaceEntrypoint),
+                apply: Apply::Staged,
+                needs: Needs::Any,
+                default: |_| Value::Null,
+                unset: None,
+                expected: || json!({ "type": "boolean" }),
+                examples: || json!([true]),
+            },
+            Self::After => Spec {
+                name: "after",
+                label: "Start after",
+                description: "Services, by private address, that start healthy before this one.",
+                field: "after",
+                access: Some(Access {
+                    read: |config| match config.after.as_slice() {
+                        [] => Value::Null,
+                        names => json!(names),
+                    },
+                    restore: |config, value| {
+                        config.after =
+                            serde_json::from_value::<Option<_>>(value)?.unwrap_or_default();
+                        Ok(())
+                    },
+                }),
+                core: Some(Setting::After),
+                apply: Apply::Staged,
+                needs: Needs::Any,
+                default: |_| Value::Null,
+                unset: Some("None"),
+                expected: || json!({ "type": "array", "items": { "type": "string" } }),
+                examples: || json!([["snuba-api"]]),
             },
             Self::PreDeployTimeout => Spec {
                 name: "preDeployTimeout",
@@ -477,7 +540,7 @@ impl ServiceSetting {
             Self::StartCommand => Spec {
                 name: "startCommand",
                 label: "Start command",
-                description: "Overrides the image's command. Unset runs the image's own.",
+                description: "Arguments to the image's ENTRYPOINT, or its replacement with replaceEntrypoint. Unset runs the image's own.",
                 field: "startCommand",
                 access: Some(access!(start_command)),
                 core: Some(Setting::StartCommand),
@@ -486,7 +549,7 @@ impl ServiceSetting {
                 default: |_| Value::Null,
                 unset: None,
                 expected: command,
-                examples: || json!(["npm start"]),
+                examples: || json!(["npm start", ["postgres", "-c", "shared_buffers=256MB"]]),
             },
             Self::Template => Spec {
                 name: "template",
@@ -554,7 +617,7 @@ impl ServiceSetting {
             Self::StopSignal => Spec {
                 name: "stopSignal",
                 label: "Stop signal",
-                description: "Auto: SIGTERM with a start command, otherwise the image's. Any case, with or without SIG.",
+                description: "Auto: SIGTERM when the start command replaces the ENTRYPOINT, otherwise the image's. Any case, with or without SIG.",
                 field: "stopSignal",
                 access: Some(access!(stop_signal)),
                 core: Some(Setting::StopSignal),
@@ -663,6 +726,8 @@ impl ServiceSetting {
             | Self::StopGracePeriod
             | Self::PreDeployTimeout
             | Self::SnapshotBeforeStart
+            | Self::ReplaceEntrypoint
+            | Self::After
             | Self::Git(_) => None,
         }
     }
@@ -755,7 +820,9 @@ impl ServiceSetting {
                 | Self::StopSignal
                 | Self::StopGracePeriod
                 | Self::PreDeployTimeout
-                | Self::SnapshotBeforeStart,
+                | Self::SnapshotBeforeStart
+                | Self::ReplaceEntrypoint
+                | Self::After,
                 _,
             ) => Value::Null,
         }
@@ -810,7 +877,9 @@ impl ServiceSetting {
             | Self::StopSignal
             | Self::StopGracePeriod
             | Self::PreDeployTimeout
-            | Self::SnapshotBeforeStart => value,
+            | Self::SnapshotBeforeStart
+            | Self::ReplaceEntrypoint
+            | Self::After => value,
         }
     }
 
@@ -862,6 +931,12 @@ impl ServiceSetting {
             return self.store(config, value);
         }
         let value = self.validated(self.name(), value)?;
+        if self == Self::StartCommand
+            && config.start_command.is_none()
+            && config.replace_entrypoint.is_none()
+        {
+            config.replace_entrypoint = Some(false);
+        }
         if let (Self::Replicas, Some(regions)) = (self, &trusted.regions) {
             let replicas: Replicas = self.decode(value.clone())?;
             for region in replicas.regions() {
@@ -903,10 +978,13 @@ impl ServiceSetting {
                         path,
                         timeout_seconds,
                     },
-                    (None, Some(Value::String(command))) => ServiceHealthcheck::Command {
-                        command,
-                        timeout_seconds,
-                    },
+                    (None, Some(command @ (Value::String(_) | Value::Array(_)))) => {
+                        ServiceHealthcheck::Command {
+                            command: serde_json::from_value(command)
+                                .map_err(|_| self.invalid(EXPECTED))?,
+                            timeout_seconds,
+                        }
+                    }
                     _ => return Err(self.invalid(EXPECTED)),
                 }
             }
@@ -958,9 +1036,12 @@ impl ServiceSetting {
             Self::CpuLimit | Self::MaxRetries | Self::StopGracePeriod | Self::PreDeployTimeout => {
                 Ok(self.coerce_number(value))
             }
-            Self::Replicas | Self::Placement | Self::StopSignal | Self::SnapshotBeforeStart => {
-                Ok(self.coerce(value))
-            }
+            Self::Replicas
+            | Self::Placement
+            | Self::StopSignal
+            | Self::SnapshotBeforeStart
+            | Self::After
+            | Self::ReplaceEntrypoint => Ok(self.coerce(value)),
             Self::ImageFrom => {
                 return value
                     .as_str()
@@ -989,7 +1070,8 @@ impl ServiceSetting {
             (Self::Replicas, Value::Object(counts)) => counts.iter().all(|(region, count)| {
                 crate::region::RegionName::parse(region.as_str()).is_ok() && count.is_number()
             }),
-            (Self::Replicas | Self::SnapshotBeforeStart, Value::Array(_))
+            (Self::Replicas | Self::SnapshotBeforeStart | Self::After, Value::Array(_))
+            | (Self::ReplaceEntrypoint, Value::Bool(_))
             | (Self::Placement, Value::Object(_)) => true,
             (
                 Self::RestartPolicy | Self::UpdateOrder | Self::StopSignal | Self::Image,
@@ -1055,8 +1137,18 @@ impl ServiceSetting {
         if self == Self::StopSignal {
             return Self::signal_name(value);
         }
-        if self == Self::SnapshotBeforeStart {
+        if matches!(self, Self::SnapshotBeforeStart | Self::After) {
             return Self::service_names(value);
+        }
+        if matches!(self, Self::StartCommand | Self::PreDeployCommand) {
+            return Self::command_args(value);
+        }
+        if self == Self::ReplaceEntrypoint {
+            return match value.as_str().map(str::trim) {
+                Some("true") => Value::Bool(true),
+                Some("false") => Value::Bool(false),
+                _ => value,
+            };
         }
         match self.expected().get("type").and_then(Value::as_str) {
             Some("integer" | "number") => self.coerce_number(value),
@@ -1085,6 +1177,15 @@ impl ServiceSetting {
                     .collect(),
             ),
             None => value,
+        }
+    }
+
+    /// Text that is a JSON array of strings, `["snuba","bootstrap"]`, as those arguments;
+    /// any other text is a command line.
+    fn command_args(value: Value) -> Value {
+        match value.as_str().map(serde_json::from_str::<Vec<String>>) {
+            Some(Ok(args)) => json!(args),
+            _ => value,
         }
     }
 

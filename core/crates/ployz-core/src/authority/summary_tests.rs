@@ -122,7 +122,7 @@ fn a_new_service_reads_in_words_from_the_spec_its_exact_lines_sign() {
     assert_eq!(
         summary.health.as_deref(),
         Some(
-            "pg_isready -h 127.0.0.1 -p 5432 every 10 s, 5 s timeout, 3 retries, up to 5 min to start"
+            "sh -c \"pg_isready -h 127.0.0.1 -p 5432\" every 10 s, 5 s timeout, 3 retries, up to 5 min to start"
         )
     );
     assert!(summary.other.is_empty(), "{:?}", summary.other);
