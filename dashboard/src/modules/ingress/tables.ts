@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
-import { check, index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import type { PostedVersion } from "@ployz/sdk";
+import { check, index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { createdAt, sqlStringLiterals, updatedAt } from "#/db/tables";
 import { user } from "#/modules/identity/tables";
 import { organization } from "#/modules/organization/tables";
@@ -13,6 +14,9 @@ import {
   type DoorsState,
   type DoorsWant,
 } from "#/modules/ingress/doors.states";
+
+/** The versions a person signed for a switch to redeploy, by the `project/environment` each ships in. */
+export type SwitchSigned = Readonly<Record<string, readonly PostedVersion[]>>;
 
 const timestamptz = (name: string) => timestamp(name, { mode: "date", withTimezone: true });
 
@@ -43,7 +47,8 @@ export const organizationCloudflareIngress = pgTable("organization_cloudflare_in
 /**
  * One switch of the Cluster's web traffic between the Public Door and the Tunnel Door. The request writes `pending`
  * under the id the tab minted; the run binds itself, claims it `running` right before it asks the Engine, moves
- * `stage` as the switch goes, and ends it `finished` or `failed` with why.
+ * `stage` as the switch goes, and ends it `finished` or `failed` with why. `signed` holds the versions the person
+ * signed for each Environment its redeploy ships, by `project/environment`.
  */
 export const ingressDoorsAttempt = pgTable("ingress_doors_attempt", {
   id: uuid("id").primaryKey(),
@@ -54,6 +59,7 @@ export const ingressDoorsAttempt = pgTable("ingress_doors_attempt", {
   stage: text("stage").$type<DoorsStage>(),
   inngestRunId: text("inngest_run_id"),
   failure: text("failure"),
+  signed: jsonb("signed").$type<SwitchSigned>().default({}).notNull(),
   requestedAt: timestamptz("requested_at").defaultNow().notNull(),
   startedAt: timestamptz("started_at"),
   endedAt: timestamptz("ended_at"),

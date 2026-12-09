@@ -1,14 +1,17 @@
 import { it } from "@effect/vitest";
 import type { ConfigCommand } from "@ployz/sdk";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { Effect, Fiber } from "effect";
 import { expect, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { callStore, readStore } from "#/modules/config-store/config-store.server";
 import { bindDoorsRun, executeDoorsOnce, requestDoorsSwitch } from "#/modules/ingress/doors.server";
+import { ingressDoorsAttempt } from "#/modules/ingress/tables";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
+import { switchedDomainEvidence } from "#/modules/config-store/domain-evidence.server";
+import { signedVersions, versionsFor } from "#/test/signed-versions";
 import { enrollStoreServer, seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 import { withRows } from "#/test/organization-runtime";
 
@@ -44,8 +47,12 @@ const servers = asTestDouble<PloyzSession>()({
     })),
     Effect.orDie,
   ),
-  setIngressDoors: (doors: readonly string[]) => Effect.succeed({ machines: [{ server: "s1", doors: [...doors] }], failures: [] }),
+  setIngressDoors: (doors: readonly string[]) => Effect.sync(() => {
+    opened.push([...doors]);
+    return { machines: [{ server: "s1", doors: [...doors] }], failures: [] };
+  }),
 });
+const opened: string[][] = [];
 
 const write = (command: ConfigCommand) => callStore(ORG, null, { operation: "write", command }).pipe(
   Effect.flatMap((result) => result.ok ? Effect.void : Effect.die(new Error(result.refusal.message))),
@@ -72,7 +79,8 @@ it.live("a switch redeploys the moving Service as it runs, and leaves every stag
     yield* write({ command: "add_domain", environment: production, service: "web", hostname: null, prefix: "web", port: 80 });
     yield* write({ command: "add_domain", environment: production, service: "web", hostname: "shop.example.org", port: 80 });
     yield* write({ command: "edit", environment: production, expect: null, changes: [{ op: "set", path: "web.env.WORKER", value: "${{ worker.PLOYZ_PRIVATE_DOMAIN }}" }] });
-    yield* write({ command: "admit", admit: "deploy", id: FIRST, environment: production, services: [], version: null, accept_volume_loss: [] });
+    const versions = yield* signedVersions(ORG, production);
+    yield* write({ command: "admit", admit: "deploy", id: FIRST, environment: production, services: [], version: null, accept_volume_loss: [], versions });
     yield* applied(FIRST);
 
     yield* write({ command: "remove_domain", environment: production, domain: "shop.example.org" });
@@ -80,7 +88,12 @@ it.live("a switch redeploys the moving Service as it runs, and leaves every stag
     const staged = yield* readStore(ORG, { query: "diff", environment: production });
     expect(staged.changes.length).toBeGreaterThan(0);
 
-    const { change } = yield* requestDoorsSwitch({ organizationId: ORG, userId, to: "tunnel" });
+    const domains = yield* switchedDomainEvidence(ORG, "example.com");
+    const planned = yield* callStore(ORG, null, {
+      operation: "read", query: { query: "plan", environment: production, services: [], reapply: ["web"], target: true },
+    }, { approval: "not_required", domains });
+    const signed = { "shop/production": planned.ok ? versionsFor(planned.value) : expect.fail(planned.refusal.message) };
+    const { change } = yield* requestDoorsSwitch({ organizationId: ORG, userId, to: "tunnel", signed });
     yield* bindDoorsRun({ attemptId: change.attemptId, organizationId: ORG }, RUN);
     const switching = yield* Effect.forkChild(executeDoorsOnce({ attemptId: change.attemptId, organizationId: ORG }, RUN));
     const listed = readStore(ORG, { query: "deployments", environment: production, cursor: null, limit: null });
@@ -98,5 +111,38 @@ it.live("a switch redeploys the moving Service as it runs, and leaves every stag
     expect({ saved: after.saved, changes: after.changes }).toEqual({ saved: staged.saved, changes: staged.changes });
     const routes = (yield* readStore(ORG, { query: "namespace", environment: production })).routes?.map(({ hostname }) => hostname).sort();
     expect(routes).toEqual(["shop.example.org", "web.example.com"]);
+  }));
+}), 60_000);
+
+it.live("a switch nothing signed for what it redeploys stops before any Door opens", () => Effect.gen(function* () {
+  const services = yield* storeTestCloud();
+  const provided = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(
+    Effect.provideService(OrganizationRuntime, withRows({ cancel: () => Effect.void, attach: () => Effect.void, open: () => Effect.succeed({ status: "connected" as const, connected: servers }) })),
+    Effect.provide(services),
+  );
+  yield* provided(Effect.gen(function* () {
+    const userId = yield* seedStoreOrganization(ORG);
+    yield* enrollStoreServer(ORG);
+    const { drizzle } = yield* Database;
+    yield* drizzle.execute(sql`insert into organization_cluster_domain (organization_id, endpoint, name, encrypted_token, reserved_at, lease_renewed_at)
+      values (${ORG}, 'https://dns.example.test/', 'acme.ployz.test', '{}', now(), now())`);
+    yield* drizzle.execute(sql`insert into organization_cloudflare_ingress (organization_id, zone, tunnel_id, tunnel_name, state)
+      values (${ORG}, 'example.com', 't1', 'ployz-shop', 'set_up')`);
+    yield* write({ command: "create_project", id: PROJECT, name: "shop", default_environment: ENVIRONMENT });
+    yield* write({ command: "create_service", id: "00000000-0000-4000-8000-00000000d405", environment: production, name: "web", image: "nginx:1" });
+    yield* write({ command: "add_domain", environment: production, service: "web", hostname: null, prefix: "web", port: 80 });
+    const versions = yield* signedVersions(ORG, production);
+    yield* write({ command: "admit", admit: "deploy", id: FIRST, environment: production, services: [], version: null, accept_volume_loss: [], versions });
+    yield* applied(FIRST);
+    opened.length = 0;
+
+    const { change } = yield* requestDoorsSwitch({ organizationId: ORG, userId, to: "tunnel" });
+    yield* bindDoorsRun({ attemptId: change.attemptId, organizationId: ORG }, RUN);
+    expect(yield* executeDoorsOnce({ attemptId: change.attemptId, organizationId: ORG }, RUN)).toMatchObject({ state: "failed" });
+    const [attempt] = yield* drizzle.select({ failure: ingressDoorsAttempt.failure }).from(ingressDoorsAttempt).where(eq(ingressDoorsAttempt.id, change.attemptId));
+    expect(attempt?.failure).toBe("Nothing signed web in shop/production under its new address, so the switch didn't start. Switch again.");
+    expect(opened).toEqual([]);
+    const listed = yield* readStore(ORG, { query: "deployments", environment: production, cursor: null, limit: null });
+    expect(listed.deployments.map(({ id }) => id)).toEqual([FIRST]);
   }));
 }), 60_000);

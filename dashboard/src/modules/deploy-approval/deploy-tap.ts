@@ -273,7 +273,9 @@ const onlyVersions = (draft: VersionsDraft) => draft.source === undefined && (dr
 
 export type Answer = { readonly versions: PostedVersion[]; readonly rule?: SavedRule; readonly selected?: SignedPick[] };
 
-async function answerBundle(ask: Ask & { readonly draft: VersionsDraft }, owner: SessionOwner | null) {
+type Signing = Pick<Ask, "draft" | "inSession" | "passkeys" | "prior">;
+
+async function answerBundle(ask: Signing & { readonly draft: VersionsDraft }, owner: SessionOwner | null) {
   const place = owner === null || ask.inSession === null ? null : { ...owner, cluster: ask.inSession.cluster };
   const session = place === null ? null : await sessionFor(place, ask.passkeys);
   if (session === null || ask.inSession === null) return { draft: ask.draft, proposal: await signWithPasskey(ask.draft.bundle, "workflow", ask.passkeys) };
@@ -284,7 +286,7 @@ async function answerBundle(ask: Ask & { readonly draft: VersionsDraft }, owner:
   return { draft, proposal: await signInSession(session, draft.bundle, "workflow") };
 }
 
-export async function signVersions(ask: Ask, owner: SessionOwner | null = null): Promise<Answer> {
+export async function signVersions(ask: Signing, owner: SessionOwner | null = null): Promise<Answer> {
   if (ask.draft === null) return { versions: [] };
   const { draft, proposal } = await answerBundle({ ...ask, draft: ask.draft }, owner);
   const versions = draft.steps.map((step) => {
@@ -358,4 +360,21 @@ export async function deployWith(steps: DeploySteps, command: AdmitDeploy, handl
   if (prepared.kind === "ask") return steps.ask(prepared.ask, handles);
   await steps.commit(prepared.command, handles);
   steps.held(prepared.held);
+}
+
+/**
+ * Versions of each Service `plan` ships that a Server would run only signed, answered with one passkey prompt or the
+ * session it granted. A plan that ships none signed asks nothing.
+ */
+export async function signPlanned(plan: PlanView, tap: Extract<DeployTap, { kind: "ready" }>, owner: SessionOwner | null, now = Date.now()): Promise<PostedVersion[]> {
+  const names = new Set((plan.unsigned ?? []).filter(({ needs }) => needs === "version").map(({ service }) => service));
+  if (names.size === 0) return [];
+  const asked: VersionsAsked = {
+    cluster: tap.cluster, namespace: plan.namespace, volumes: plan.volumes, services: (plan.target ?? []).filter((spec) => names.has(spec.name)),
+    pins: tap.pins, operation: crypto.randomUUID().replaceAll("-", ""), issued_at: now, expires_at: now + WINDOW_MS,
+    seed: [...crypto.getRandomValues(new Uint8Array(16))], against: tap.against, commits: [],
+  };
+  const draft = (await import("@ployz/sdk/authority")).versionSteps(asked);
+  if (draft === null) return [];
+  return (await signVersions({ draft, inSession: asked, passkeys: tap.passkeys, prior: null }, owner)).versions;
 }

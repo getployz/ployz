@@ -21,7 +21,7 @@ import type { SourceOn } from "#/modules/deploy-approval/source-step";
 import { incompleteKeys } from "#/modules/runtime/runtime-view";
 
 /** What a Server needs to check a passkey's versions. */
-const SIGNS = ["ployz.container.signed-version.proposal.v1", "ployz.authority.scoped-keys.v1"];
+export const SIGNS = ["ployz.container.signed-version.proposal.v1", "ployz.authority.scoped-keys.v1"];
 
 /** What it also needs to take an automatic deploy rule a passkey signed as a step of a bundle. */
 const SIGNS_RULE = [...SIGNS, "ployz.container.deploy-rule.v1"];

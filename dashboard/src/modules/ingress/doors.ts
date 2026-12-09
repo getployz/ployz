@@ -1,4 +1,4 @@
-import type { OwnedNamespace, PublishedHostname } from "@ployz/sdk";
+import type { OwnedNamespace, PostedVersion, PublishedHostname } from "@ployz/sdk";
 import { Schema } from "effect";
 import { PLAUSIBLE_API_TOKEN } from "#/modules/ingress/cloudflare.zone";
 import { DOORS_WANTS, type DoorsStage, type DoorsWant } from "#/modules/ingress/doors.states";
@@ -22,6 +22,12 @@ export const SwitchDoorsInput = Schema.Struct({
   to: Schema.Literals(DOORS_WANTS),
 });
 export type SwitchDoorsInput = typeof SwitchDoorsInput.Type;
+
+/** A confirmed switch, with the versions the person signed for each Environment it redeploys, by `project/environment`. */
+export const RequestSwitchInput = Schema.Struct({
+  ...SwitchDoorsInput.fields,
+  signed: Schema.Record(Schema.String, Schema.Array(Schema.declare<PostedVersion>((value): value is PostedVersion => typeof value === "object" && value !== null))),
+});
 
 export const SetUpCloudflareInput = Schema.Struct({
   organizationSlug: Schema.String.check(Schema.isNonEmpty()),

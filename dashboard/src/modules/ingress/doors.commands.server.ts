@@ -4,7 +4,9 @@ import { refused } from "#/lib/refusal";
 import { defineCommand } from "#/modules/commands/define";
 import type { CloudStore } from "#/modules/config-store/store-sdk.server";
 import { wantWords } from "#/modules/ingress/doors";
-import { requestDoorsSwitch, switchAsked } from "#/modules/ingress/doors.server";
+import { requestDoorsSwitch, switchAsked, switchSigns } from "#/modules/ingress/doors.server";
+import { AppConfig } from "#/server/config.server";
+import { StoreRefused } from "#/lib/refusal";
 import { OPERATIONS } from "#/modules/operations/operations";
 import type { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { refusalFor } from "#/modules/organization/permissions";
@@ -31,9 +33,21 @@ export const webTrafficUse = defineCommand({
   idempotent: true,
   gate: {
     gate: "ask",
+    // A switch that redeploys a Service only a person's signature lets a Server run is signed in the dashboard's review.
     // A Store Cloud can't open is Cloud's own failure, not a refusal the caller can act on.
-    asked: (caller, input) => switchAsked(caller.organization.id, input.to === "cloudflare" ? "tunnel" : "public").pipe(
-      Effect.catchTag("ConfigStoreOpenFailure", (failure) => Effect.die(failure)),
+    asked: (caller, input) => Effect.gen(function* () {
+      const to = input.to === "cloudflare" ? "tunnel" : "public";
+      const read = yield* switchSigns(caller.organization.id, to);
+      if (read.kind === "refused") return yield* new StoreRefused({ code: "conflict", message: read.message, details: null });
+      if (read.signs.length > 0) {
+        const url = new URL(`/cloud/${caller.organization.slug}/~/servers/public-networking/switch?to=${to}`, (yield* AppConfig).app.url).href;
+        const names = [...new Set(read.signs.map(({ service }) => service))].join(", ");
+        return yield* new StoreRefused({ code: "conflict", message: `Switching redeploys ${names}, which you sign in Ployz Cloud. Switch there: ${url}`, details: { url } });
+      }
+      return yield* switchAsked(caller.organization.id, to);
+    }).pipe(
+      Effect.catchTag("GithubDisconnected", (failure) => Effect.fail(new StoreRefused({ code: "unavailable", message: failure.message, details: null }))),
+      Effect.catchTag(["ConfigStoreOpenFailure", "PairingSecretDecryptFailure"], (failure) => Effect.die(failure)),
     ),
   },
   agents: true,

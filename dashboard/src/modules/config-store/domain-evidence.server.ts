@@ -149,6 +149,13 @@ export const systemDomainEvidence = Effect.fn("ConfigStore.systemDomainEvidence"
   return evidence;
 });
 
+/** What a read checks names under once a switch moves the Cluster Domain to `zone`, or back to the Hosted name when null. */
+export const switchedDomainEvidence = Effect.fn("ConfigStore.switchedDomainEvidence")(function* (organizationId: string, zone: string | null) {
+  const deps = yield* DomainEvidenceDeps;
+  const cluster_domain = zone === null ? clusterDomain(yield* deps.loadClusterDomain(organizationId)) : { name: zone, status: { kind: "ready" } } as const;
+  return { ...nothing, cluster_domain } satisfies ConfigDomainEvidence;
+});
+
 /** The Cluster Domain as Cloud knows it now, reserving none: null until a generated domain reserves one. */
 const clusterDomainNow = Effect.fn("ConfigStore.clusterDomainNow")(function* (organizationId: string) {
   const deps = yield* DomainEvidenceDeps;

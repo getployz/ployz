@@ -2,17 +2,22 @@ import "@tanstack/react-start/server-only";
 import { hasFirstServer } from "#/modules/organization-setup/organization-setup.server";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, exists, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import type { PublishedHostname, RuntimeView } from "@ployz/sdk";
+import type { ConfigTrusted, PlanView, PublishedHostname, RuntimeView } from "@ployz/sdk";
 import { Effect, Schedule } from "effect";
 import type { OperationAsked } from "#/modules/operations/asked";
 import { loadClusterDomain } from "#/modules/cluster-domain/cluster-domain.server";
 import { doorsOpenOn, publicSpecifiedAnywhere } from "#/modules/ingress/door-frames";
 import { loadCloudflareSetup } from "#/modules/ingress/cloudflare.source.server";
-import { planSwitch } from "#/modules/ingress/addresses";
+import { type PlannedRedeploy, planSwitch } from "#/modules/ingress/addresses";
 import { listPublicAddresses } from "#/modules/ingress/addresses.server";
 import { machineEnrollmentToken } from "#/modules/machines/tables";
 import { organizationPairing } from "#/modules/runtime/tables";
 import { callStore, readStore } from "#/modules/config-store/config-store.server";
+import { switchedDomainEvidence } from "#/modules/config-store/domain-evidence.server";
+import { blocked, versionService } from "#/modules/deploy-approval/deploy-tap";
+import { type DeployTap, gate, SIGNS } from "#/modules/deploy-approval/deploy-tap.server";
+import type { Actor } from "#/modules/identity/actor";
+import { requireOperator } from "#/modules/ingress/doors.access.server";
 import { publishedOf } from "#/modules/runtime/published-hostnames";
 import { owners } from "#/modules/config-store/store-lookup.server";
 import { SERVERS_UNANSWERED_MESSAGE, StoreRefused } from "#/lib/refusal";
@@ -40,7 +45,7 @@ import {
 import type { DoorsState, DoorsWant } from "#/modules/ingress/doors.states";
 import { activeDoorsAttempt, lockIngressRows } from "#/modules/ingress/doors.lock.server";
 import { type RedeployPorts, redeployMoved, runSwitch } from "#/modules/ingress/doors.run";
-import { ingressDoorsAttempt, organizationCloudflareIngress } from "#/modules/ingress/tables";
+import { ingressDoorsAttempt, organizationCloudflareIngress, type SwitchSigned } from "#/modules/ingress/tables";
 import { type IngressDoorsRequestedEventData, ingressDoorsRequested } from "#/modules/ingress/ingress.events";
 import { observeClusterEnrollment } from "#/modules/machines/enrollment.server";
 import { isBuilding, unconfirmedServers } from "#/modules/machines/server-status";
@@ -266,6 +271,107 @@ export const planDoorsSwitch = Effect.fn("IngressDoors.plan")(function* (organiz
   });
 });
 
+const placeOf = ({ project, environment }: { readonly project: string; readonly environment: string }) => `${project}/${environment}`;
+
+/**
+ * What each Environment in `redeploys` would run once the Cluster Domain moves to `zone` (the Hosted name when null), as
+ * the Store plans the switch's redeploy of it, or the Store's refusal.
+ */
+const switchPlans = Effect.fn("IngressDoors.switchPlans")(function* (
+  organizationId: string, userId: string | null, zone: string | null, redeploys: readonly PlannedRedeploy[],
+  access: Pick<ConfigTrusted, "permissions" | "environment"> = {},
+) {
+  const domains = yield* switchedDomainEvidence(organizationId, zone);
+  const plans: { readonly place: string; readonly plan: PlanView }[] = [];
+  for (const { project, environment, services } of redeploys) {
+    const read = yield* callStore(organizationId, userId, {
+      operation: "read", query: { query: "plan", environment: { project, environment }, services: [], reapply: [...services], target: true },
+    }, { approval: "not_required", ...access, domains });
+    if (!read.ok) return { kind: "refused", message: `${project}/${environment}: ${read.refusal.message}` } as const;
+    plans.push({ place: placeOf({ project, environment }), plan: read.value });
+  }
+  return { kind: "planned", plans } as const;
+});
+
+/** Why a Service the switch redeploys can't ship as it runs under the new names, or null when a passkey can sign each. */
+const unsignable = (place: string, plan: PlanView) => {
+  const unsigned = (plan.unsigned ?? []).filter(({ needs }) => needs !== "rebuild");
+  const ruled = unsigned.find(({ needs }) => needs === "rule");
+  if (ruled !== undefined) return `${ruled.service} in ${place} deploys from Git, and its automatic deploy rule doesn't approve it under the new addresses. Deploy it, then switch again.`;
+  return blocked(unsigned);
+};
+
+/** What each Environment a switch redeploys needs signed before it starts: its plan under the new names, and the tap to sign it with. */
+export type SwitchTap =
+  | { readonly kind: "refused"; readonly message: string }
+  | { readonly kind: "ready"; readonly environments: readonly { readonly place: string; readonly plan: PlanView; readonly tap: DeployTap }[] };
+
+/**
+ * What a switch to `to` redeploys, planned under the addresses it moves to, for `actor` to sign before it starts. Only
+ * Environments with a Service to sign are listed; a switch that redeploys nothing signed lists none.
+ */
+export const prepareSwitchTap = Effect.fn("IngressDoors.prepareTap")(function* (actor: Actor, organizationSlug: string, to: DoorsWant) {
+  const access = yield* requireOperator(actor, organizationSlug);
+  const organizationId = access.organization.id;
+  const held = { permissions: access.permissions, environment: access.environment };
+  const planned = yield* switchScope(organizationId, actor.userId, to, held);
+  if (planned.kind !== "planned") return { kind: "refused", message: planned.message } satisfies SwitchTap;
+  const environments: { place: string; plan: PlanView; tap: DeployTap }[] = [];
+  for (const { place, plan } of planned.plans) {
+    const signs = (plan.unsigned ?? []).filter(({ needs }) => needs === "version").map(({ service }) => service);
+    const stops = unsignable(place, plan);
+    if (stops !== null) return { kind: "refused", message: stops } satisfies SwitchTap;
+    if (signs.length === 0) continue;
+    const [project = "", environment = ""] = place.split("/");
+    const parents = callStore(organizationId, actor.userId, {
+      operation: "read", query: { query: "parent", environment: { project, environment }, services: signs },
+    }, { approval: "not_required", ...held }).pipe(Effect.map((read) => read.ok ? read.value.services : {}));
+    const tap = yield* gate(actor.userId, organizationId, Effect.succeed(Object.values(plan.pins ?? {})), { namespace: plan.namespace, parents, needs: SIGNS });
+    if (tap.kind === "refused") return { kind: "refused", message: tap.message } satisfies SwitchTap;
+    environments.push({ place, plan, tap });
+  }
+  return { kind: "ready", environments } satisfies SwitchTap;
+});
+
+/**
+ * What a switch to `want` redeploys, as the Servers show the names it moves now, each Environment planned under the
+ * addresses it moves to, or why it can't redeploy them. A `gap` is what the switch can't trust yet, which the run
+ * itself stops on once it looks again with both Doors open. Read before any Door opens.
+ */
+const switchScope = Effect.fn("IngressDoors.switchScope")(function* (
+  organizationId: string, userId: string | null, want: DoorsWant, access: Pick<ConfigTrusted, "permissions" | "environment"> = {},
+) {
+  const looked = yield* switchSeen(organizationId, want);
+  const gap = switchGap(looked);
+  if (gap !== null) return { kind: "gap", message: gap } as const;
+  const { environments, left } = yield* scopeOf(organizationId, looked.moving);
+  const [orphan] = left;
+  if (orphan !== undefined) return { kind: "refused", message: orphanWords(orphan) } as const;
+  return yield* switchPlans(organizationId, userId, want === "tunnel" ? looked.setup?.zone ?? null : null, environments, access);
+});
+
+/** What a switch to `want` redeploys that a Server would run only signed, by Environment, or why it can't redeploy it. */
+export const switchSigns = Effect.fn("IngressDoors.signs")(function* (organizationId: string, want: DoorsWant) {
+  const planned = yield* switchScope(organizationId, null, want);
+  if (planned.kind === "gap") return { kind: "signs", signs: [] } as const;
+  if (planned.kind === "refused") return planned;
+  const signs: { readonly place: string; readonly service: string }[] = [];
+  for (const { place, plan } of planned.plans) {
+    const stops = unsignable(place, plan);
+    if (stops !== null) return { kind: "refused", message: stops } as const;
+    for (const { needs, service } of plan.unsigned ?? []) if (needs === "version") signs.push({ place, service });
+  }
+  return { kind: "signs", signs } as const;
+});
+
+/** Why the switch can't redeploy what it moves with what `signed` carries, such as a Service deployed since the review or a switch no one reviewed. */
+const unsignedNow = Effect.fn("IngressDoors.unsignedNow")(function* (organizationId: string, want: DoorsWant, signed: SwitchSigned) {
+  const read = yield* switchSigns(organizationId, want);
+  if (read.kind === "refused") return read.message;
+  const missing = read.signs.find(({ place, service }) => !(signed[place] ?? []).some((version) => versionService(version) === service));
+  return missing === undefined ? null : `Nothing signed ${missing.service} in ${missing.place} under its new address, so the switch didn't start. Switch again.`;
+});
+
 const enqueueSwitch = (row: AttemptRow, delivery: "await" | "detach") =>
   enqueueEvent(ingressDoorsRequested.create({ attemptId: row.id, organizationId: row.organizationId }), delivery);
 
@@ -276,7 +382,11 @@ const enqueueSwitch = (row: AttemptRow, delivery: "await" | "detach") =>
  * A caller whose own work must not outlive its commit on a slow send passes `detach`: the sweep sends what the send misses.
  */
 export const requestDoorsSwitch = Effect.fn("IngressDoors.request")(function* (
-  input: { readonly organizationId: string; readonly userId: string | null; readonly to: DoorsWant; readonly delivery?: "await" | "detach" },
+  input: {
+    readonly organizationId: string; readonly userId: string | null; readonly to: DoorsWant; readonly delivery?: "await" | "detach";
+    /** The versions the person signed for what the switch redeploys. */
+    readonly signed?: SwitchSigned;
+  },
 ) {
   const { organizationId } = input;
   const database = yield* Database;
@@ -292,7 +402,7 @@ export const requestDoorsSwitch = Effect.fn("IngressDoors.request")(function* (
     if (problem !== null) return yield* new Conflict({ userFacing: true, message: problem });
     const { drizzle } = yield* Database;
     const [inserted] = yield* drizzle.insert(ingressDoorsAttempt).values({
-      id: randomUUID(), organizationId, requestedByUserId: input.userId, want: input.to,
+      id: randomUUID(), organizationId, requestedByUserId: input.userId, want: input.to, signed: input.signed ?? {},
     }).returning();
     if (inserted === undefined) return yield* Effect.die(new Error("The switch row was not written."));
     yield* enqueueSwitch(inserted, input.delivery ?? "await");
@@ -362,8 +472,9 @@ const movingNow = Effect.fn("IngressDoors.moving")(function* (organizationId: st
   return gap === null ? { moves: looked.moving } : { failure: gap };
 });
 
-const redeployMoving = Effect.fn("IngressDoors.redeploy")(function* (organizationId: string, moving: readonly MovedHostname[]) {
-  if (moving.length === 0) return null;
+/** The Environments a switch redeploys for `moving`, with the Services publishing a moved name, and the moves none owns. */
+const scopeOf = Effect.fn("IngressDoors.scope")(function* (organizationId: string, moving: readonly MovedHostname[]) {
+  if (moving.length === 0) return { environments: [], left: [] };
   const owned = yield* owners(organizationId);
   const named = yield* Effect.forEach([...new Set(moving.map(({ namespace }) => namespace))], (namespace) => {
     const owner = owned.find((candidate) => candidate.namespace === namespace);
@@ -371,14 +482,24 @@ const redeployMoving = Effect.fn("IngressDoors.redeploy")(function* (organizatio
     return readStore(organizationId, { query: "namespace", environment: { project: owner.project, environment: owner.environment } })
       .pipe(Effect.map((view) => [namespace, view.services] as const));
   });
-  const { environments, left } = redeployScope(moving, owned, new Map(named.filter((entry) => entry !== null)));
+  return redeployScope(moving, owned, new Map(named.filter((entry) => entry !== null)));
+});
+
+const orphanWords = ({ from, namespace, service }: MovedHostname) =>
+  `${from} is served by ${namespace}/${service}, which Ployz Cloud can't redeploy. Remove it, then switch again.`;
+
+const redeployMoving = Effect.fn("IngressDoors.redeploy")(function* (organizationId: string, moving: readonly MovedHostname[], signed: SwitchSigned) {
+  if (moving.length === 0) return null;
+  const { environments, left } = yield* scopeOf(organizationId, moving);
   const [orphan] = left;
-  if (orphan !== undefined) return `${orphan.from} is served by ${orphan.namespace}/${orphan.service}, which Ployz Cloud can't redeploy. Remove it, then switch again.`;
+  if (orphan !== undefined) return orphanWords(orphan);
   const ports: RedeployPorts<RedeployError, RedeployServices> = {
     reapply: ({ project, environment, services }) => Effect.gen(function* () {
       const id = randomUUID();
+      const shipping = new Set(services);
+      const versions = (signed[placeOf({ project, environment })] ?? []).filter((version) => shipping.has(versionService(version) ?? ""));
       const admission = yield* callStore(organizationId, null, { operation: "write", command: {
-        command: "admit", admit: "reapply", id, environment: { project, environment }, services: [...services], message: null,
+        command: "admit", admit: "reapply", id, environment: { project, environment }, services: [...services], message: null, versions,
       } });
       return admission.ok ? { id } : { refused: admission.refusal.message };
     }),
@@ -394,7 +515,7 @@ type Ending = ReturnType<typeof deploymentEnd>;
 type RedeployError = Effect.Error<Admission> | Effect.Error<Ending> | Effect.Error<Observation>;
 type RedeployServices = Effect.Services<Admission> | Effect.Services<Ending> | Effect.Services<Observation>;
 
-const applySwitch = Effect.fn("IngressDoors.apply")(function* (session: PloyzSession, request: DoorsRequest, runId: string, want: DoorsWant) {
+const applySwitch = Effect.fn("IngressDoors.apply")(function* (session: PloyzSession, request: DoorsRequest, runId: string, want: DoorsWant, signed: SwitchSigned) {
   const database = yield* Database;
   const { drizzle } = database;
   const owned = and(eq(ingressDoorsAttempt.id, request.attemptId), eq(ingressDoorsAttempt.inngestRunId, runId));
@@ -415,9 +536,11 @@ const applySwitch = Effect.fn("IngressDoors.apply")(function* (session: PloyzSes
         )).returning({ organizationId: organizationCloudflareIngress.organizationId });
       return flipped === undefined ? "The Cluster was removed." : null;
     })).pipe(Effect.orDie),
-    blocked: () => blockedNow(request.organizationId, want),
+    blocked: () => Effect.gen(function* () {
+      return (yield* blockedNow(request.organizationId, want)) ?? (yield* unsignedNow(request.organizationId, want, signed));
+    }),
     moving: () => movingNow(request.organizationId, want),
-    redeploy: (moves) => redeployMoving(request.organizationId, moves),
+    redeploy: (moves) => redeployMoving(request.organizationId, moves, signed),
   }, founding.kind === "closed");
 });
 
@@ -436,7 +559,7 @@ export const executeDoorsOnce = Effect.fn("IngressDoors.execute")(function* (req
     return yield* stateOf(request.attemptId);
   }
   if (current.state !== "pending") return current;
-  const [row] = yield* drizzle.select({ want: ingressDoorsAttempt.want }).from(ingressDoorsAttempt).where(eq(ingressDoorsAttempt.id, request.attemptId));
+  const [row] = yield* drizzle.select({ want: ingressDoorsAttempt.want, signed: ingressDoorsAttempt.signed }).from(ingressDoorsAttempt).where(eq(ingressDoorsAttempt.id, request.attemptId));
   if (row === undefined) return yield* new NotFound({ message: "The switch was not found." });
   const session = yield* openSession(request.organizationId);
   const [claimed] = yield* drizzle.update(ingressDoorsAttempt).set({ state: "running", startedAt: sql`now()` })
@@ -444,7 +567,7 @@ export const executeDoorsOnce = Effect.fn("IngressDoors.execute")(function* (req
   if (claimed === undefined) return yield* stateOf(request.attemptId);
   const end = session === null
     ? failed(SERVERS_UNANSWERED_MESSAGE)
-    : yield* applySwitch(session, request, runId, row.want).pipe(
+    : yield* applySwitch(session, request, runId, row.want, row.signed).pipe(
       Effect.map((ended) => ended.ok ? finished() : failed(ended.failure)),
       Effect.catch((error) => Effect.succeed(failed(failureWords(error)))),
       Effect.catchDefect((defect) => Effect.as(Effect.logError("Door switch died", defect), failed("The switch stopped partway. Switch again to finish it."))),

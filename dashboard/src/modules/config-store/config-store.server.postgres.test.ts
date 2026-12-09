@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { expect, vi } from "vitest";
-import { type ConfigCommand, type ConfigQuery, type MachineId } from "@ployz/sdk";
+import { type ConfigCommand, type ConfigQuery, type MachineId, type PlanView } from "@ployz/sdk";
+import { versionsFor } from "#/test/signed-versions";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -128,6 +129,11 @@ const send = Effect.fn(function* (path: string, headers: Headers, body: Body | u
 /** One CLI request, signed in as `session` unless it's undefined. */
 const request = (path: string, session: string | undefined, body: Body | undefined, method = "POST") =>
   send(path, session === undefined ? new Headers() : signedIn(session), body, method);
+
+/** What a Deploy of `here` carries once the session's passkey signed it. */
+const signedOver = (session: string) => request("read", session, { query: "plan", environment: here, services: [], target: true }).pipe(
+  Effect.map(({ json }) => versionsFor(asTestDouble<PlanView>()(json))),
+);
 
 /** A new account's session, as the CLI's bearer token and as the browser's cookie. */
 const signUpBoth = Effect.fn(function* (name: string) {
@@ -502,6 +508,7 @@ it.live(
         yield* request("write", alice, web);
         const admit: ConfigCommand = {
           command: "admit", admit: "deploy", id: "00000000-0000-4000-8000-000000000101", environment: here, services: [], version: null, accept_volume_loss: [],
+          versions: yield* signedOver(alice),
         };
         assert.strictEqual((yield* request("write", alice, admit)).status, 200);
         // A retried request replays the admission and sends the same event, which Inngest drops.
@@ -950,7 +957,7 @@ it.live(
 
         const admit: ConfigCommand = {
           command: "admit", admit: "deploy", id: "00000000-0000-4000-8000-000000000101", environment: here, services: [], version: null,
-          accept_volume_loss: [],
+          accept_volume_loss: [], versions: yield* signedOver(alice),
         };
         assert.strictEqual((yield* request("write", alice, admit)).status, 200);
         assert.strictEqual(reservations(), before, "admitting under a reserved Cluster Domain reserves nothing more");
