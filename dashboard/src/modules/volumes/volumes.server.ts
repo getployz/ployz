@@ -248,7 +248,7 @@ export const sendRestoreStep = Effect.fn("Volumes.sendRestoreStep")(function* (o
   if (seeded.copy === null && restore.backupLandsAs !== null) return "copying" as const;
   if (seeded.copy === null) return yield* refuse("The Server no longer holds this restore's copy. Discard the restored volume, then restore again.");
   if (seeded.copy.kind !== "root") return "copying" as const;
-  if (restore.backupLandsAs !== null && seeded.copy.origin !== restore.backupLandsAs) {
+  if (restore.backupLandsAs !== null && (seeded.copy.origin !== restore.backupLandsAs || seeded.copy.newest?.guid !== restore.seed.guid)) {
     return yield* refuse("Another volume on that Server already has this name. Discard the restored volume, then restore again.");
   }
   return "landed" as const;

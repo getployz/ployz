@@ -195,16 +195,28 @@ impl VolumeStorage {
             let all = async { tokio::join!(pipe, exited(receive.child())) };
             tokio::select! {
                 biased;
-                () = stop.cancelled() => Err(format!("the restore into {fs} was stopped")),
-                () = stalled => Err(format!(
-                    "the restore into {fs} moved no data for {} minutes",
-                    STALL.as_secs() / 60
-                )),
+                () = stop.cancelled() => Err(None),
+                () = stalled => Err(Some(STALL)),
                 exits = all => Ok(exits),
             }
         };
-        receive.reap().await;
-        let (piped, received) = exits?;
+        let (piped, received) = match exits {
+            Ok(exits) => {
+                receive.reap().await;
+                exits
+            }
+            Err(None) => {
+                receive.reap().await;
+                return Err(format!("the restore into {fs} was stopped"));
+            }
+            Err(Some(stall)) => {
+                drop(receive);
+                return Err(format!(
+                    "the restore into {fs} moved no data for {} minutes",
+                    stall.as_secs() / 60
+                ));
+            }
+        };
         piped.map_err(|error| format!("the backup stream into {fs} broke: {error}"))?;
         let (received, stderr) =
             received.map_err(|error| format!("zfs receive did not finish: {error}"))?;
