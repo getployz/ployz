@@ -816,7 +816,7 @@ pub(super) async fn checked_command(program: &Path, args: &[&str]) -> Result<Str
     checked_output(
         program,
         args,
-        host_command::run(program, args, Deadline::Within300s).await,
+        host_command::run(program, args, Deadline::of(args)).await,
     )
 }
 
@@ -826,7 +826,7 @@ pub(super) async fn checked_listing(program: &Path, args: &[&str]) -> Result<Str
     listed_output(
         program,
         args,
-        host_command::run(program, args, Deadline::Within60s).await,
+        host_command::run(program, args, Deadline::of(args)).await,
     )
 }
 

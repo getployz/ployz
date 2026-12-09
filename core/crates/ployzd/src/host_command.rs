@@ -22,6 +22,14 @@ pub(crate) enum Deadline {
 }
 
 impl Deadline {
+    /// A read of state answers quickly; a change, an import or a device scan may not.
+    pub(crate) fn of(args: &[&str]) -> Self {
+        match args.first() {
+            Some(&("list" | "get" | "status" | "holds")) => Self::Within60s,
+            _ => Self::Within300s,
+        }
+    }
+
     fn bound(self) -> Duration {
         match self {
             Self::Within60s => Duration::from_secs(60),
