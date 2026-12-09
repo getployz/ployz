@@ -75,15 +75,18 @@ describe("ServiceSettingInput commit", () => {
     expect(screen.getByRole("alert").textContent).toBe("Enter a whole number from 0 to 50.");
   });
 
-  it("puts the stored value back on Escape, and leaving then stages nothing", () => {
+  it("puts the stored value back on Escape and leaves the field, staging nothing", () => {
     const onCommit = vi.fn(saved);
-    render(<ServiceSettingInput ariaLabel="Replicas" value="1" isChanged={false} onCommit={onCommit} />);
+    render(<section aria-label="Panel" tabIndex={-1}>
+      <ServiceSettingInput ariaLabel="Replicas" value="1" isChanged={false} onCommit={onCommit} />
+    </section>);
     const input = screen.getByLabelText<HTMLInputElement>("Replicas");
+    input.focus();
     fireEvent.change(input, { target: { value: "2" } });
     fireEvent.keyDown(input, { key: "Escape" });
-    fireEvent.blur(input);
 
     expect(input.value).toBe("1");
+    expect(document.activeElement).toBe(screen.getByRole("region", { name: "Panel" }));
     expect(onCommit).not.toHaveBeenCalled();
   });
 
