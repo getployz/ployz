@@ -413,8 +413,6 @@ pub(super) fn host_sensitive(spec: &RequestedServiceSpec) -> Vec<Shown> {
     host
 }
 
-/// The fields behind [`host_sensitive`], in full, so a change its short lines don't show
-/// still reads as a change.
 pub(super) fn host_fields(spec: &RequestedServiceSpec) -> Value {
     let container = &spec.container;
     let volumes: Vec<&ServiceVolume> = (spec.volume_graph().volumes().iter())
