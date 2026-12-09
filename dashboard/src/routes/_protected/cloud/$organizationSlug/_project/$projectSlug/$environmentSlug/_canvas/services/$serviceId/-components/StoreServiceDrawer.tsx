@@ -219,7 +219,9 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
     deploy: <>
       {field("startCommand")}
       <StoreOptionalField state={state} name="preDeployCommand" addLabel="Pre-deploy command" />
-      {isSet(state, "preDeployCommand") || isSet(state, "preDeployTimeout", "300") ? field("preDeployTimeout") : null}
+      {isSet(state, "preDeployCommand") || isSet(state, "preDeployTimeout", "300")
+        ? <StoreOptionalField state={state} name="preDeployTimeout" addLabel="Timeout" unset="300" />
+        : null}
       <HealthcheckSettings {...healthcheck} />
       {field("restartPolicy")}
       {(restartPolicy?.value ?? restartPolicy?.default) === "on-failure" ? field("maxRetries") : null}
