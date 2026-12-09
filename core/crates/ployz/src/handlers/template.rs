@@ -272,8 +272,7 @@ pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
     let store = store::store(root)?;
     let mut plan = store.read(&TemplatePlanQuery {
         environment,
-        template_id: None,
-        spec: Some(Box::new(spec.clone())),
+        spec: Box::new(spec.clone()),
         name: matches.get_one::<String>("name").cloned(),
         inputs,
         secret_inputs_provided,
@@ -383,9 +382,20 @@ pub(super) fn load_spec(matches: &ArgMatches) -> Result<TemplateSpec, Error> {
             | InputError::TooLong { .. }
             | InputError::NotText { .. }) => other.into(),
         })?;
-        let spec: TemplateSpec = serde_json::from_str(&text).map_err(|err| {
-            Error::caused(RpcErrorCode::InvalidArgument, "Invalid template JSON", err)
-        })?;
+        let mut unknown = Vec::new();
+        let spec: TemplateSpec =
+            serde_ignored::deserialize(&mut serde_json::Deserializer::from_str(&text), |field| {
+                unknown.push(field.to_string())
+            })
+            .map_err(|err| {
+                Error::caused(RpcErrorCode::InvalidArgument, "Invalid template JSON", err)
+            })?;
+        if !unknown.is_empty() {
+            return Err(Error::usage(format!(
+                "--file {path} sets {}, which this version of Ployz doesn't read. Fix the spelling, or update Ployz.",
+                unknown.join(", ")
+            )));
+        }
         ployz_store::validate_template_spec(&spec).map_err(|err| Error::usage(err.message))?;
         return Ok(spec);
     }

@@ -169,8 +169,7 @@ impl Tool for TemplateInstall {
 
         let planned = cx.one(&TemplatePlanQuery {
             environment: scope.clone(),
-            template_id: None,
-            spec: Some(Box::new(spec)),
+            spec: Box::new(spec),
             name: self.name,
             inputs: self.inputs,
             secret_inputs_provided: BTreeSet::new(),

@@ -261,7 +261,7 @@ fn an_unreachable_catalog_fails_the_read_and_names_the_url() {
 }
 
 #[test]
-fn a_catalog_template_on_an_unknown_schema_is_hidden() {
+fn a_catalog_template_requiring_an_unknown_feature_is_hidden_and_unknown_fields_are_not() {
     let home = tempfile::tempdir().unwrap();
     let mut index: Value = serde_json::from_slice(
         &std::fs::read(ployz_store::testing::catalog::dir().join("index.json")).unwrap(),
@@ -276,9 +276,14 @@ fn a_catalog_template_on_an_unknown_schema_is_hidden() {
         .first_mut()
         .and_then(Value::as_object_mut)
         .unwrap();
-    first.insert("schema".to_owned(), json!(2));
-    first.insert("services".to_owned(), json!("a shape schema 1 never had"));
+    first.insert("requires".to_owned(), json!(["auth-gate"]));
     let hidden = first.get("id").and_then(Value::as_str).unwrap().to_owned();
+    for entry in templates.iter_mut().skip(1) {
+        entry
+            .as_object_mut()
+            .unwrap()
+            .insert("featured".to_owned(), json!(true));
+    }
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/index.json", listener.local_addr().unwrap());
     let body = index.to_string();
@@ -325,7 +330,6 @@ fn template_install_from_stdin_refuses_argv_secret_and_seals_secret_file_with_cu
     let test_key = "0123456789abcdef".repeat(4);
 
     let spec = json!({
-        "schema": 1,
         "id": "demo",
         "version": 1,
         "name": "Demo",
@@ -446,7 +450,6 @@ fn template_install_file_validates_locally_before_any_cloud_request() {
     let test_key = "0123456789abcdef".repeat(4);
 
     let secret_with_default = json!({
-        "schema": 1,
         "name": "Bad Secret Default",
         "description": "Secret input with default must fail locally",
         "category": "test",
@@ -464,7 +467,6 @@ fn template_install_file_validates_locally_before_any_cloud_request() {
         }]
     });
     let duplicate_inputs = json!({
-        "schema": 1,
         "name": "Duplicate Inputs",
         "description": "Duplicate input keys must fail locally",
         "category": "test",
@@ -478,10 +480,26 @@ fn template_install_file_validates_locally_before_any_cloud_request() {
             "source": { "kind": "image", "image": "alpine:3.21" }
         }]
     });
+    let misspelled_secret = json!({
+        "name": "Misspelled",
+        "description": "A field this release doesn't read must fail locally",
+        "category": "test",
+        "icon": "box",
+        "services": [{
+            "key": "web",
+            "source": { "kind": "image", "image": "alpine:3.21" },
+            "env": { "TOKEN": { "value": "plain", "secrte": true } }
+        }]
+    });
 
     for (label, bad_spec, expected_msg) in [
         ("secret-default", secret_with_default, "default"),
         ("duplicate-inputs", duplicate_inputs, "Duplicate"),
+        (
+            "misspelled-field",
+            misspelled_secret,
+            "services.0.env.TOKEN.secrte",
+        ),
     ] {
         let mut child = isolated(home.path())
             .env("PLOYZ_CLOUD_URL", &url)

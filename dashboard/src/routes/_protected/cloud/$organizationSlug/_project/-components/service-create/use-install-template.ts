@@ -249,7 +249,7 @@ export function useInstallTemplate(organizationSlug: string) {
       scope,
       templatePlanQuery({
         environment: target.store,
-        templateId: template.id,
+        spec: template,
         name: name?.trim() || undefined,
         inputs,
         secretInputsProvided,
