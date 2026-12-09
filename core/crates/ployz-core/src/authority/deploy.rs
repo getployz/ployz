@@ -413,6 +413,32 @@ pub(super) fn host_sensitive(spec: &RequestedServiceSpec) -> Vec<Shown> {
     host
 }
 
+/// The fields behind [`host_sensitive`], in full, so a change its short lines don't show
+/// still reads as a change.
+pub(super) fn host_fields(spec: &RequestedServiceSpec) -> Value {
+    let container = &spec.container;
+    let volumes: Vec<&ServiceVolume> = (spec.volume_graph().volumes().iter())
+        .filter(|volume| !reach(spec, std::slice::from_ref(*volume)).is_empty())
+        .collect();
+    let ports: Vec<&PortPublication> = (spec.ports.iter())
+        .filter(|port| matches!(port, PortPublication::Host { .. }))
+        .collect();
+    serde_json::json!([
+        container.privileged,
+        container.resources.devices,
+        container.resources.device_reservations,
+        container.cap_add,
+        container.pid_mode,
+        container.sysctls,
+        ports,
+        volumes,
+        container.network,
+        spec.pre_deploy
+            .as_ref()
+            .map(|hook| (&hook.command, hook.privileged)),
+    ])
+}
+
 /// What `spec` reaches on its Machine beyond its own Environment: privileges, devices and
 /// device reservations, capabilities, PID mode, sysctls, host ports, Bind Mounts, Docker
 /// volumes it names itself or that are not [`plain_local`], the Ingress

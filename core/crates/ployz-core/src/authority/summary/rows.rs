@@ -170,9 +170,10 @@ impl SummaryRow {
         if let Some(subpath) = &mount.subpath {
             words.push_str(&format!(", subpath {}", Shown::text(subpath)));
         }
-        if mount.read_only {
-            words.push_str(", read-only");
-        }
+        words.push_str(match mount.read_only {
+            true => ", read-only",
+            false => ", read-write",
+        });
         words.push_str(&format!(", {data}"));
         Self::new("Volume", risk, plain(None, words)).about(&mount.volume)
     }
@@ -250,8 +251,14 @@ fn opens_sealed(value: &EnvValue) -> bool {
     }
 }
 
-pub(super) fn host(prior: Option<Vec<String>>, now: Vec<String>) -> Option<SummaryRow> {
-    let was = prior.as_deref();
+pub(super) fn host(prior: Option<(Vec<String>, bool)>, now: Vec<String>) -> Option<SummaryRow> {
+    let (was, changed) = match &prior {
+        None => (None, true),
+        Some((was, changed)) => (Some(was.as_slice()), *changed),
+    };
+    if !changed {
+        return None;
+    }
     let mut chips: Vec<RowChip> = (now.iter())
         .filter(|line| was.is_none_or(|was| !was.contains(line)))
         .map(|line| RowChip {
@@ -260,10 +267,6 @@ pub(super) fn host(prior: Option<Vec<String>>, now: Vec<String>) -> Option<Summa
             sealed: false,
         })
         .collect();
-    let risk = match chips.is_empty() {
-        true => RowRisk::None,
-        false => RowRisk::Warning,
-    };
     chips.extend(
         (was.unwrap_or_default().iter())
             .filter(|line| !now.contains(line))
@@ -273,6 +276,19 @@ pub(super) fn host(prior: Option<Vec<String>>, now: Vec<String>) -> Option<Summa
                 sealed: false,
             }),
     );
+    if chips.is_empty() {
+        chips = (now.iter())
+            .map(|line| RowChip {
+                text: line.clone(),
+                mark: Some(VariableChange::Changed),
+                sealed: false,
+            })
+            .collect();
+    }
+    let risk = match now.is_empty() {
+        true => RowRisk::None,
+        false => RowRisk::Warning,
+    };
     SummaryRow::chips("Host access", chips).map(|row| row.risking(risk))
 }
 

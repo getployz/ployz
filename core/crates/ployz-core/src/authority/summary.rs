@@ -251,7 +251,11 @@ impl ChangeSummary {
                 SummaryRow::value(label, before, after, fallback)
             }),
         );
-        rows.extend(rows::host(prior.map(host_lines), host.clone()));
+        let host_was = prior.map(|prior| {
+            let changed = super::deploy::host_fields(prior) != super::deploy::host_fields(spec);
+            (host_lines(prior), changed)
+        });
+        rows.extend(rows::host(host_was, host.clone()));
         let settings = |spec: &RequestedServiceSpec| settings_by_path(spec, &mounted.targets);
         rows.extend(rows::settings(
             prior.map(settings).as_ref(),

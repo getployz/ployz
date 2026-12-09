@@ -138,7 +138,10 @@ fn a_new_service_reads_in_words_from_the_spec_its_exact_lines_sign() {
         ),
         ("postgres-data", "/var/lib/postgresql/data", true)
     );
-    assert_eq!(value(summary, "Volume").1, "/var/lib/postgresql/data, new");
+    assert_eq!(
+        value(summary, "Volume").1,
+        "/var/lib/postgresql/data, read-write, new"
+    );
     assert_eq!(summary.placement.as_deref(), Some("Default region"));
     assert_eq!(
         summary.health.as_deref(),
@@ -700,6 +703,20 @@ fn every_other_setting_reads_in_words() {
         (Some("30 s"), "90 s", None)
     );
     assert_eq!(value(&summary, "Label"), (Some("web"), "shop", None));
+    assert_eq!(chips(&summary, "Host access"), ["+adds NET_ADMIN"]);
+    assert_eq!(row(&summary, "Host access").risk, RowRisk::Warning);
+
+    let host_port = |bind: Value| {
+        let mut spec = no_volume("18");
+        spec["ports"] = json!([{"mode": "host", "bind": bind, "published_port": 9000, "container_port": 9000, "transport_protocol": "tcp"}]);
+        approved(spec)
+    };
+    let all = json!({"kind": "all"});
+    let loopback = json!({"kind": "address", "address": "127.0.0.1"});
+    let widened = summary_against(host_port(all.clone()), as_approved(host_port(loopback)));
+    assert_eq!(chips(&widened, "Host access"), ["~host port 9000"]);
+    assert_eq!(row(&widened, "Host access").risk, RowRisk::Warning);
+    assert!(summary_against(host_port(all.clone()), as_approved(host_port(all))).is_unchanged());
     assert_eq!(row(&summary, "Label").subject.as_deref(), Some("team"));
     assert_eq!(chips(&summary, "Host access")[0].chars().next(), Some('+'));
     assert_eq!(summary.rows[0].label, "Host access");
