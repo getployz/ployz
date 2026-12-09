@@ -355,7 +355,8 @@ from its default.
 Services in this environment this one waits for before it starts, by their private name. A deploy
 starts it once they have started, and passed their healthcheck if they have one. Use it when a
 service needs another that its variables don't reference, like a worker that needs the queue.
-None by default; services a variable references are waited for already.
+None by default; services a variable references are waited for already. Deploying only this
+service doesn't wait for a repository service the deploy leaves out.
 
 ```sh
 ployz set worker.after=queue
