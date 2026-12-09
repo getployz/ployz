@@ -800,6 +800,10 @@ impl Daemon {
 /// cgroup, so only a systemctl that never ran or never returned is reported: the job may then
 /// be missing, and RestartSec restarts the daemon instead.
 async fn request_restart_job() {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "systemctl --no-block returns at once, and SYSTEMCTL_BOUND kills one that doesn't"
+    )]
     let submit = tokio::process::Command::new("systemctl")
         .args([
             "--no-block",

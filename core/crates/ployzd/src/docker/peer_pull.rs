@@ -79,6 +79,10 @@ pub(crate) struct DockerCli {
 }
 
 impl DockerCli {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "each call races its caller's gone or the sweep's PASS_DEADLINE and dies by kill_on_drop; only the publish-point tag runs to its end, by design, holding just the retention lock"
+    )]
     async fn output(&self, args: &[&str]) -> Result<Output, Error> {
         Command::new(&self.path)
             .arg("--host")
@@ -99,6 +103,10 @@ impl DockerCli {
     ) -> Result<Output, Error> {
         let failed =
             |error: std::io::Error| Error::PeerPull(ployz_core::error_chain::inline(&error));
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the pull races its caller's gone and dies by kill_on_drop, and its relay drops after RELAY_IDLE of silence"
+        )]
         let mut child = Command::new(&self.path)
             .arg("--host")
             .arg(&self.host)
@@ -1087,6 +1095,8 @@ impl Drop for ImageProxy {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
+
     use super::*;
 
     /// A holder's slot frees on this report, so it must wait for the last of the

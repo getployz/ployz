@@ -265,6 +265,10 @@ async fn send_stream(
     }
     let args = stream_args(programs, stream, &point.dataset).await?;
     let counted = SendProgressGuard::start(&stream.name, peer, estimate(programs, &args).await);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a streaming send: begin::READ_BOUND bounds its first record, then the handler has returned and the puller's RECEIVE_STALL hangs up on a stall"
+    )]
     let mut child = Command::new(&programs.zfs)
         .arg("send")
         .args(&args)
@@ -484,10 +488,8 @@ async fn stream_args(
         )));
     }
     if let SendSource::Resume { token, .. } = &stream.source {
-        let output = Command::new(&programs.zfs)
-            .args(["send", "-nvP", "-t", token])
-            .env("LC_ALL", "C")
-            .output()
+        let args = ["send", "-nvP", "-t", token];
+        let output = host_command::run_c(&programs.zfs, &args, host_command::Deadline::of(&args))
             .await
             .map_err(|error| Refusal::Zfs(format!("could not inspect resume token: {error}")))?;
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -533,11 +535,11 @@ async fn stream_args(
 }
 
 async fn estimate(programs: &Programs, args: &[String]) -> Option<u64> {
-    let output = Command::new(&programs.zfs)
-        .args(["send", "-nP"])
-        .args(args)
-        .env("LC_ALL", "C")
-        .output()
+    let args: Vec<&str> = ["send", "-nP"]
+        .into_iter()
+        .chain(args.iter().map(String::as_str))
+        .collect();
+    let output = host_command::run_c(&programs.zfs, &args, host_command::Deadline::of(&args))
         .await
         .ok()?;
     String::from_utf8_lossy(&output.stdout)

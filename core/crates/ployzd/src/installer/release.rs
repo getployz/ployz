@@ -346,6 +346,10 @@ pub(super) fn verify_checksum(bytes: &[u8], archive: &str, expected: &str) -> Re
 }
 
 fn extract_archive(archive: &Path, destination: &Path) -> Result<(), Error> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+    )]
     let mut command = std::process::Command::new("tar");
     command
         // Release archives are produced by a different build user. The daemon must not inherit
@@ -389,6 +393,10 @@ async fn version_command(
     stage: &str,
     limit: Duration,
 ) -> Result<std::process::Output, Error> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the caller's limit, and kill_on_drop past it"
+    )]
     let mut command = Command::new(path);
     command.arg("version").kill_on_drop(true);
     match timeout(limit, command.output()).await {
@@ -559,6 +567,10 @@ async fn replace_older_cli(bin_dir: &Path) -> Result<(), Error> {
     let stage = staging_directory(bin_dir)?;
     let archive_path = stage.path().join(archive);
     write_private(&archive_path, &bytes, "stage CLI archive")?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "update_cli's timeout, and kill_on_drop past it"
+    )]
     let extracted = Command::new("tar")
         .args(["--no-same-owner", "-xzf"])
         .arg(&archive_path)
@@ -596,6 +608,10 @@ async fn replace_older_cli(bin_dir: &Path) -> Result<(), Error> {
 }
 
 async fn cli_version(path: &Path) -> Option<MachineVersion> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a 10s timeout, and kill_on_drop past it"
+    )]
     let mut command = Command::new(path);
     command.arg("--version").kill_on_drop(true);
     let output = timeout(Duration::from_secs(10), command.output())

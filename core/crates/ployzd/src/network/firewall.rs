@@ -319,6 +319,10 @@ pub(super) fn rebuild_retired(
         fenced.set(BTreeSet::new());
         return Ok(());
     };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "-w LOCK_WAIT bounds iptables' wait for the xtables lock, and it waits on nothing else"
+    )]
     let output = Command::new("iptables")
         .args(waiting(&["-t", "filter", "-S", RETIRED_CHAIN]))
         .output()?;
@@ -514,6 +518,10 @@ fn filter_bridged() -> Result<(), NetworkError> {
     let sysctl = |family| format!("/proc/sys/net/bridge/bridge-nf-call-{family}");
     let mut turned_on = Vec::new();
     if !Path::new(&sysctl("iptables")).exists() {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "modprobe br_netfilter returns once the kernel has loaded the module, and runs only when it is missing"
+        )]
         let cause = match Command::new("modprobe").arg("br_netfilter").output() {
             Ok(output) if output.status.success() => None,
             Ok(output) => Some(format!(
@@ -1056,6 +1064,10 @@ fn move_behind(
 
 pub(super) fn restore(program: &str, document: &str) -> Result<(), NetworkError> {
     let program = format!("{program}-restore");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "--wait=LOCK_WAIT bounds iptables-restore's wait for the xtables lock, and it waits on nothing else"
+    )]
     let mut child = Command::new(&program)
         .args(["--noflush", &format!("--wait={LOCK_WAIT}")])
         .stdin(Stdio::piped())
@@ -1180,6 +1192,10 @@ pub(super) fn xtables(program: &str, args: &[&str]) -> Result<Output, NetworkErr
     super::checked_command(program, &waiting(args))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "-w LOCK_WAIT bounds iptables' wait for the xtables lock, and it waits on nothing else"
+)]
 pub(super) fn command_succeeds(program: &str, args: &[&str]) -> bool {
     Command::new(program)
         .args(waiting(args))
@@ -1205,6 +1221,10 @@ fn rule_exists(
 ) -> Result<bool, NetworkError> {
     let mut args = waiting(&["-t", table, "-C", chain]);
     args.extend_from_slice(rule);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "-w LOCK_WAIT bounds iptables' wait for the xtables lock, and it waits on nothing else"
+    )]
     let output = Command::new(program).args(&args).output()?;
     match output.status.code() {
         Some(0) => Ok(true),
@@ -1215,6 +1235,8 @@ fn rule_exists(
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
+
     use super::*;
 
     fn fence(image_ports: Vec<u16>) -> ployz_build::Fence {

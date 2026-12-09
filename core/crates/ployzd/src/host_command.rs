@@ -176,6 +176,10 @@ async fn spawn(
 ) -> io::Result<Running> {
     let mut attempt = 0;
     loop {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the seam itself: every call through host_command spawns here, under its Deadline and the fence"
+        )]
         let mut command = Command::new(program);
         command
             .args(args)

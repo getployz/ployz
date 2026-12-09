@@ -425,6 +425,10 @@ fn map_upgrade_reconciliation(error: upgrade::Error) -> Error {
 }
 
 fn require_root() -> Result<(), Error> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+    )]
     let mut command = Command::new("id");
     command.arg("-u");
     let output = run_command("check installation privilege", &mut command)?;
@@ -517,6 +521,10 @@ pub(super) fn failure(output: &Output) -> String {
 }
 
 pub(super) fn systemctl<const N: usize>(stage: &str, args: [&str; N]) -> Result<Output, Error> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+    )]
     let mut command = Command::new("systemctl");
     command.args(args);
     run_command(stage, &mut command)
@@ -527,12 +535,20 @@ pub(super) fn run_host<const N: usize>(
     program: &str,
     args: [&str; N],
 ) -> Result<Output, Error> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+    )]
     let mut command = Command::new(program);
     command.args(args);
     run_command(stage, &mut command)
 }
 
 pub(super) fn apt_get() -> Command {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "DPkg::Lock::Timeout=300 bounds the wait for the dpkg lock; the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+    )]
     let mut command = Command::new("apt-get");
     command
         .args(["-o", "DPkg::Lock::Timeout=300"])
@@ -555,6 +571,8 @@ pub(super) fn run_apt<const N: usize>(
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
+
     use std::{
         env,
         ffi::OsString,

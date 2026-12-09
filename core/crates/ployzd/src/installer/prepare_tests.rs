@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
+
 use super::*;
 use crate::installer::packages::{deb_installed, dpkg_status_installed, rpm_provided};
 use crate::installer::test_support::{fixture, run_contract_child_with_environment, write_script};
