@@ -32,8 +32,10 @@ use crate::{
     },
 };
 
+mod login;
 mod trace;
 
+use login::{LoginSite, strip_user_headers};
 pub(super) use trace::ployz_headers;
 use trace::{Trace, client_ip_route, prepare_trace, stamp_requests};
 
@@ -591,6 +593,7 @@ struct SiteAnswer {
     log_fields: Vec<Value>,
     trace: Value,
     redirect: Option<Value>,
+    login: Option<Value>,
     answer: Vec<Value>,
     logger: Logger,
 }
@@ -612,7 +615,18 @@ impl SiteAnswer {
                 "upstream",
                 "{http.reverse_proxy.upstream.hostport}",
             ));
-            answer.answer = vec![json!({"handle": [reverse_proxy(endpoints, door)]})];
+            answer.answer = strip_user_headers(site).into_iter().collect();
+            if let Some(login) = site.login() {
+                let login = LoginSite {
+                    host: &site.hostname,
+                    login,
+                };
+                answer.login = Some(login.reserved());
+                answer.answer.push(json!({"handle": [login.check()]}));
+            }
+            answer
+                .answer
+                .push(json!({"handle": [reverse_proxy(endpoints, door)]}));
         }
         answer
     }
@@ -635,6 +649,7 @@ impl SiteAnswer {
             trace: Trace::published(&projection.machine.id, projection.trace(owner), endpoints)
                 .route(),
             redirect: None,
+            login: None,
             answer: Vec::new(),
             logger: Logger::Requests,
         }
@@ -643,6 +658,7 @@ impl SiteAnswer {
     fn with(self, mut handles: Vec<Value>) -> SiteRoutes {
         handles.push(self.trace);
         handles.extend(self.redirect);
+        handles.extend(self.login);
         SiteRoutes {
             log_fields: self.log_fields,
             handles,
@@ -673,6 +689,7 @@ fn answer(
             log_fields: Vec::new(),
             trace: Trace::unpublished(&projection.machine.id).route(),
             redirect: None,
+            login: None,
             answer: vec![ErrorPage::NotDeployed.route()],
             logger: Logger::Default,
         },

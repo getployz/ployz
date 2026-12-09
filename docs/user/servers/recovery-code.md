@@ -82,12 +82,17 @@ access key. When the bucket's region isn't `auto`, pass `--bucket-region` to `pl
 3. Use the bucket from this cluster, and see what it holds.
 
    ```sh
-   ployz backup adopt https://<endpoint>/<bucket>
-   ployz backup list
+   ployz backup adopt https://<endpoint>/<bucket> --context recovered
+   ployz backup list --context recovered
    ```
 
 Restoring a volume needs Ployz Cloud: sign in with `ployz login`, then
-[restore](../services/backups.md#restore-a-backup) each volume you need into an environment.
+[restore](../services/backups.md#restore-a-backup) each volume you need into an environment on
+the new server:
+
+```sh
+ployz volume restore --backup <digest> --into data-restored --context recovered
+```
 
 `ployz recovery rotate` moves the bucket's copy to the new code too. If it can't, it says to keep
 your old code as well. It works only when Ployz Cloud knows your servers' key, so it

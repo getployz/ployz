@@ -5,11 +5,12 @@
 use ployz_core::OperationId;
 use ployz_core::authority::{
     AutoDeployRule, CommitApproval, ConfirmationStep, ConfirmationTerms, CopyStep, CopyTerms,
-    EndSession, GrantDigest, JoinApproval, KeyMember, KeyRef, KeyStep, MirrorStopStep,
-    MirrorStopTerms, OwnSession, Passkey, PasskeyPublicKey, PreviewBasis, PrivateAccessApproval,
-    PrivateAccessTerms, Recover, RecoveryDeclaration, RemovalApproval, RemovalTerms, RetireStep,
-    RetireTerms, RuleBasis, RuleTerms, SessionGrant, SessionTerms, Signed, SignerKey, Timestamp,
-    TrashApproval, TrashTerms, version_draft, version_draft::VersionsAsked,
+    EndSession, GrantDigest, JoinApproval, KeyMember, KeyRef, KeyStep, LoginApproval, LoginTerms,
+    MirrorStopStep, MirrorStopTerms, OwnSession, Passkey, PasskeyPublicKey, PreviewBasis,
+    PrivateAccessApproval, PrivateAccessTerms, Recover, RecoveryDeclaration, RemovalApproval,
+    RemovalTerms, RetireStep, RetireTerms, RuleBasis, RuleTerms, SessionGrant, SessionTerms,
+    Signed, SignerKey, Timestamp, TrashApproval, TrashTerms, version_draft,
+    version_draft::VersionsAsked,
 };
 use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
@@ -248,6 +249,19 @@ pub fn removal_approval_body(input: &str) -> Result<String, JsError> {
     let terms: RemovalTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
     ployz_core::authority::canonical::to_canonical(&RemovalApproval::drafted(&terms))
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// A sign-in to one domain behind a Ployz login a passkey or session answers for `terms`, in
+/// canonical form, by the ployz-core code the Servers run.
+///
+/// # Errors
+/// Rejects malformed terms.
+#[wasm_bindgen]
+pub fn login_approval_body(input: &str) -> Result<String, JsError> {
+    let terms: LoginTerms =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    ployz_core::authority::canonical::to_canonical(&LoginApproval::drafted(&terms))
         .map_err(|error| JsError::new(&error.to_string()))
 }
 

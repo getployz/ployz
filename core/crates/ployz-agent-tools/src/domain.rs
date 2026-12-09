@@ -1,3 +1,4 @@
+use ployz_core::config::ServiceRouteLogin;
 use ployz_core::{DomainPrefix, RpcErrorCode, ServiceName};
 use serde_json::{Value, json};
 
@@ -26,7 +27,40 @@ fn domain(domain: &Domain) -> Value {
         "prefix": prefix,
         "hostname": hostname,
         "port": domain.port,
+        "login": domain.login.as_ref().map(login),
     })
+}
+
+fn login(login: &ServiceRouteLogin) -> Value {
+    json!({
+        "open": login.open,
+        "only": login.only,
+        "user_header": login.user_header,
+    })
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct LoginInput {
+    /// Public paths, e.g. `/webhook/*`.
+    #[serde(default)]
+    open: Vec<String>,
+    /// Only these need it. Not with open.
+    #[serde(default)]
+    only: Vec<String>,
+    /// Gets the signed-in email.
+    #[serde(default)]
+    user_header: Option<String>,
+}
+
+impl From<LoginInput> for ServiceRouteLogin {
+    fn from(input: LoginInput) -> Self {
+        Self {
+            open: input.open,
+            only: input.only,
+            user_header: input.user_header,
+        }
+    }
 }
 
 pub(crate) fn row(row: &DomainRow) -> Value {
@@ -38,6 +72,7 @@ pub(crate) fn row(row: &DomainRow) -> Value {
     json!({
         "domain": row.domain.shown(),
         "port": row.domain.port,
+        "login": row.domain.login.as_ref().map(login),
         "status": status,
         "reason": row.reason,
         "dns": dns(row),
@@ -106,6 +141,12 @@ tool_input! {
         /// When changing a domain, go back to the container's PORT. Not with port.
         #[serde(default)]
         default_port: bool,
+        /// Ployz login; `{}` gates every path.
+        #[serde(default)]
+        login: Option<LoginInput>,
+        /// Drop the login.
+        #[serde(default)]
+        no_login: bool,
         @revision,
         @place(named),
     }
@@ -114,7 +155,7 @@ tool_input! {
 impl Tool for DomainSet {
     const NAME: &'static str = "domain_set";
     const TITLE: &'static str = "Add or change a public domain";
-    const DESCRIPTION: &'static str = "Give a Service a public domain (a hostname the member owns, or on Ployz Cloud a generated one under the Cluster Domain), or change the port a domain reaches or a generated domain's prefix, which changes its hostname. Staged until the next deploy. A custom hostname also needs DNS records, which the result lists. After the deploy, `domain_check` shows whether it is ready.";
+    const DESCRIPTION: &'static str = "Give a Service a public domain (a hostname the member owns, or on Ployz Cloud a generated one under the Cluster Domain), or change the port a domain reaches, a generated domain's prefix (which changes its hostname), or its Ployz login. Staged until the next deploy. A custom hostname also needs DNS records, which the result lists. After the deploy, `domain_check` shows whether it is ready.";
     const EFFECT: Effect = Effect::Change { idempotent: true };
 
     fn example() -> Value {
@@ -141,11 +182,22 @@ impl Tool for DomainSet {
                     )
                     .into());
                 }
+                let login = match (self.login, self.no_login) {
+                    (Some(_), true) => {
+                        return Err(
+                            Refusal::invalid("Give login or no_login, not both", "login").into(),
+                        );
+                    }
+                    (Some(login), false) => Some(Some(login.into())),
+                    (None, true) => Some(None),
+                    (None, false) => None,
+                };
                 DomainUpdate {
                     domain,
                     prefix: self.prefix,
                     port: self.port,
                     default_port: self.default_port,
+                    login,
                     expect_revision: self.expect_revision,
                     project: self.project,
                     environment: self.environment,
@@ -157,11 +209,17 @@ impl Tool for DomainSet {
                 "default_port",
             )
             .into()),
+            (None, Some(_)) if self.no_login => Err(Refusal::invalid(
+                "A new domain has no Ployz login unless you give one; leave out no_login",
+                "no_login",
+            )
+            .into()),
             (None, Some(service)) => DomainAdd {
                 service,
                 prefix: self.prefix,
                 hostname: self.hostname,
                 port: self.port,
+                login: self.login.map(Into::into),
                 expect_revision: self.expect_revision,
                 project: self.project,
                 environment: self.environment,
@@ -176,6 +234,7 @@ struct DomainAdd {
     prefix: Option<DomainPrefix>,
     hostname: Option<Hostname>,
     port: Option<u16>,
+    login: Option<ServiceRouteLogin>,
     expect_revision: Option<u64>,
     project: Option<ployz_store::ProjectName>,
     environment: Option<ployz_store::EnvironmentName>,
@@ -223,7 +282,8 @@ impl DomainAdd {
             service: self.service.clone(),
             hostname: self.hostname,
             prefix: self.prefix,
-            port: self.port,
+            port: self.port.map(Some),
+            login: self.login.map(Some),
         })?;
         let view = cx.one(&DomainsQuery {
             environment: scope,
@@ -287,6 +347,7 @@ struct DomainUpdate {
     prefix: Option<DomainPrefix>,
     port: Option<u16>,
     default_port: bool,
+    login: Option<Option<ServiceRouteLogin>>,
     expect_revision: Option<u64>,
     project: Option<ployz_store::ProjectName>,
     environment: Option<ployz_store::EnvironmentName>,
@@ -314,41 +375,47 @@ impl DomainUpdate {
             (None, true) => Some(None),
             (None, false) => None,
         };
-        let staged = match (self.prefix, port, &found.name) {
-            (None, None, _) => {
-                return Err(Refusal::invalid("Give prefix, port or default_port", "prefix").into());
-            }
-            (Some(_), _, DomainName::Custom { .. }) => {
+        if self.prefix.is_none() && port.is_none() && self.login.is_none() {
+            return Err(Refusal::invalid(
+                "Give prefix, port, default_port, login or no_login",
+                "prefix",
+            )
+            .into());
+        }
+        let staged = match (self.prefix, &found.name) {
+            (Some(_), DomainName::Custom { .. }) => {
                 return Err(
                     Refusal::invalid("Only a generated domain has a prefix", "prefix").into(),
                 );
             }
-            (Some(prefix), port, DomainName::Generated { .. }) => {
+            (
+                prefix,
+                DomainName::Generated {
+                    prefix: current, ..
+                },
+            ) => {
+                let prefix = match prefix {
+                    Some(prefix) => prefix,
+                    None => DomainPrefix::parse(current.clone())
+                        .map_err(|_| Refusal::internal("A stored prefix did not parse"))?,
+                };
                 cx.write(&SetGeneratedDomain {
                     environment: scope,
                     service: found.service.clone(),
                     domain: Some(self.domain),
                     prefix,
                     port,
+                    login: self.login,
                 })?
             }
-            (None, Some(port), DomainName::Generated { prefix, .. }) => {
-                cx.write(&SetGeneratedDomain {
-                    environment: scope,
-                    service: found.service.clone(),
-                    domain: Some(self.domain),
-                    prefix: DomainPrefix::parse(prefix.clone())
-                        .map_err(|_| Refusal::internal("A stored prefix did not parse"))?,
-                    port: Some(port),
-                })?
-            }
-            (None, Some(port), DomainName::Custom { hostname }) => {
+            (None, DomainName::Custom { hostname }) => {
                 cx.write(&AddDomain {
                     environment: scope,
                     service: found.service.clone(),
                     hostname: Some(hostname.clone()),
                     prefix: None,
                     port,
+                    login: self.login,
                 })?
                 .written
             }

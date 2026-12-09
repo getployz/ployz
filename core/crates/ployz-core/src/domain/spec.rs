@@ -21,8 +21,8 @@ use super::{
 };
 use crate::{
     ContainerHostname, ContainerLabels, ContainerPath, EnvValue, ExtraHost, IngressHost,
-    MachinePath, PidMode, RestartPolicy, SealedIdentity, ServiceId, ServiceMount, ServiceName,
-    ServiceVolume, ServiceVolumeReference, ValueError,
+    IngressLogin, MachinePath, PidMode, RestartPolicy, SealedIdentity, ServiceId, ServiceMount,
+    ServiceName, ServiceVolume, ServiceVolumeReference, ValueError,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -65,13 +65,15 @@ pub enum HostBind {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case", tag = "mode")]
+#[serde(from = "PortPublicationWire", into = "PortPublicationWire")]
+#[ts(as = "PortPublicationWire")]
 pub enum PortPublication {
     Ingress {
         hostname: IngressHost,
         load_balancer_port: NonZeroU16,
         container_port: NonZeroU16,
         http_protocol: HttpProtocol,
+        login: Option<IngressLogin>,
     },
     Host {
         bind: HostBind,
@@ -79,6 +81,117 @@ pub enum PortPublication {
         container_port: NonZeroU16,
         transport_protocol: TransportProtocol,
     },
+}
+
+#[derive(Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", tag = "mode")]
+#[ts(rename = "PortPublication")]
+enum PortPublicationWire {
+    Ingress {
+        hostname: IngressHost,
+        load_balancer_port: NonZeroU16,
+        container_port: NonZeroU16,
+        http_protocol: HttpProtocol,
+    },
+    IngressLogin {
+        hostname: IngressHost,
+        load_balancer_port: NonZeroU16,
+        container_port: NonZeroU16,
+        http_protocol: HttpProtocol,
+        login: IngressLogin,
+    },
+    Host {
+        bind: HostBind,
+        published_port: NonZeroU16,
+        container_port: NonZeroU16,
+        transport_protocol: TransportProtocol,
+    },
+}
+
+impl From<PortPublicationWire> for PortPublication {
+    fn from(wire: PortPublicationWire) -> Self {
+        match wire {
+            PortPublicationWire::Ingress {
+                hostname,
+                load_balancer_port,
+                container_port,
+                http_protocol,
+            } => Self::Ingress {
+                hostname,
+                load_balancer_port,
+                container_port,
+                http_protocol,
+                login: None,
+            },
+            PortPublicationWire::IngressLogin {
+                hostname,
+                load_balancer_port,
+                container_port,
+                http_protocol,
+                login,
+            } => Self::Ingress {
+                hostname,
+                load_balancer_port,
+                container_port,
+                http_protocol,
+                login: Some(login),
+            },
+            PortPublicationWire::Host {
+                bind,
+                published_port,
+                container_port,
+                transport_protocol,
+            } => Self::Host {
+                bind,
+                published_port,
+                container_port,
+                transport_protocol,
+            },
+        }
+    }
+}
+
+impl From<PortPublication> for PortPublicationWire {
+    fn from(publication: PortPublication) -> Self {
+        match publication {
+            PortPublication::Ingress {
+                hostname,
+                load_balancer_port,
+                container_port,
+                http_protocol,
+                login: None,
+            } => Self::Ingress {
+                hostname,
+                load_balancer_port,
+                container_port,
+                http_protocol,
+            },
+            PortPublication::Ingress {
+                hostname,
+                load_balancer_port,
+                container_port,
+                http_protocol,
+                login: Some(login),
+            } => Self::IngressLogin {
+                hostname,
+                load_balancer_port,
+                container_port,
+                http_protocol,
+                login,
+            },
+            PortPublication::Host {
+                bind,
+                published_port,
+                container_port,
+                transport_protocol,
+            } => Self::Host {
+                bind,
+                published_port,
+                container_port,
+                transport_protocol,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Eq, PartialEq, Serialize, Deserialize, TS)]

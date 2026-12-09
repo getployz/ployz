@@ -650,6 +650,7 @@ fn restoring_a_backup_needs_servers_operate() {
         "name": "pgdata-restored",
         "origin": "a".repeat(64),
         "manifest": "b".repeat(64),
+        "bound": 5_000_000_000_u64,
         "at": 1_765_000_000_000_u64,
         "made_at": 1_765_000_100_000_u64,
         "nonce": "c".repeat(32),

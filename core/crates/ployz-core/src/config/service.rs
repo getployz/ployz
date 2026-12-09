@@ -16,13 +16,18 @@ pub struct AuthoredServiceConfig {
     #[ts(type = "2")]
     pub version: u8,
     pub source: ServiceSource,
-    pub pre_deploy_command: Option<String>,
+    pub pre_deploy_command: Option<ServiceCommand>,
     /// Seconds the pre-deploy command may run. None is
     /// [`PRE_DEPLOY_TIMEOUT_DEFAULT`](super::PRE_DEPLOY_TIMEOUT_DEFAULT).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub pre_deploy_timeout: Option<u16>,
-    pub start_command: Option<String>,
+    pub start_command: Option<ServiceCommand>,
+    /// Whether the start command replaces the image's ENTRYPOINT instead of being its
+    /// arguments. None on a document from before this choice existed, which replaced it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub replace_entrypoint: Option<bool>,
     pub healthcheck: ServiceHealthcheck,
     pub restart_policy: ServiceRestartPolicy,
     #[serde(default = "default_max_retries")]
@@ -47,6 +52,11 @@ pub struct AuthoredServiceConfig {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<ServiceName>>")]
     pub snapshot_before_start: Vec<ServiceName>,
+    /// Services in this Environment, by private address, whose start a Deploy waits for
+    /// before this one starts. Skipped when empty, so documents without it hash the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ServiceName>>")]
+    pub after: Vec<ServiceName>,
     #[serde(default = "default_replicas")]
     pub replicas: Replicas,
     /// Where new replicas go first and which Servers they skip, within the Servers their
@@ -565,9 +575,42 @@ pub enum ServiceHealthcheck {
         timeout_seconds: u16,
     },
     Command {
-        command: String,
+        command: ServiceCommand,
         timeout_seconds: u16,
     },
+}
+
+/// A command a person writes: a string runs as a line (in a shell, or split like a
+/// start command), an array runs exactly as those arguments.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+pub enum ServiceCommand {
+    Line(String),
+    Args(Vec<String>),
+}
+
+impl ServiceCommand {
+    /// The command as one line, arguments joined by spaces.
+    #[must_use]
+    pub fn text(&self) -> String {
+        match self {
+            Self::Line(line) => line.clone(),
+            Self::Args(args) => args.join(" "),
+        }
+    }
+}
+
+impl From<&str> for ServiceCommand {
+    fn from(line: &str) -> Self {
+        Self::Line(line.to_owned())
+    }
+}
+
+impl AuthoredServiceConfig {
+    #[must_use]
+    pub fn replaces_entrypoint(&self) -> bool {
+        self.replace_entrypoint.unwrap_or(true)
+    }
 }
 
 /// Cloud's retry count is authored separately; parsing reuses Docker policy admission.
@@ -654,6 +697,47 @@ pub struct ServiceRoute {
     pub id: String,
     pub hostname: String,
     pub target_port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub login: Option<ServiceRouteLogin>,
+}
+
+/// The Ployz login a domain asks for. Present with no paths, it gates every path.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServiceRouteLogin {
+    /// Paths anyone reaches without signing in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub open: Vec<String>,
+    /// The only paths that need the login.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub only: Vec<String>,
+    /// The header the app reads the signed-in person's email from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub user_header: Option<String>,
+}
+
+impl ServiceRouteLogin {
+    /// # Errors
+    /// Names the first path or header that isn't one, or both kinds of paths.
+    pub fn lowered(&self) -> Result<crate::IngressLogin, crate::ValueError> {
+        let paths = |list: &[String]| {
+            list.iter()
+                .map(|path| crate::LoginPath::parse(path.trim()))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        crate::IngressLogin::new(
+            paths(&self.open)?,
+            paths(&self.only)?,
+            self.user_header
+                .as_deref()
+                .map(|header| crate::UserHeader::parse(header.trim()))
+                .transpose()?,
+        )
+    }
 }
 
 /// A managed hostname label. A null target follows container PORT.
@@ -662,6 +746,9 @@ pub struct ServiceRoute {
 pub struct ServiceManagedHostname {
     pub prefix: String,
     pub target_port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub login: Option<ServiceRouteLogin>,
 }
 
 /// How a repository source's image is described for building.

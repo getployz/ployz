@@ -200,8 +200,8 @@ function sameReviewRow(left: ChangeRow, right: ChangeRow): boolean {
 
 /** The diff values a cell words: text, a sealed value (the Store never sends its plaintext) or one still unset, a route. */
 const decodeShown = Schema.decodeUnknownOption(Schema.Union([
-  Schema.String, Schema.Struct({ secret: Schema.Boolean }), Schema.Struct({ hostname: Schema.String }),
-  Schema.Array(Schema.Struct({ prefix: Schema.String, targetPort: Schema.NullOr(Schema.Number) })),
+  Schema.String, Schema.Struct({ secret: Schema.Boolean }), Schema.Struct({ hostname: Schema.String, login: Schema.optional(Schema.Unknown) }),
+  Schema.Array(Schema.Struct({ prefix: Schema.String, targetPort: Schema.NullOr(Schema.Number), login: Schema.optional(Schema.Unknown) })),
   // A Volume's storage.
   Schema.Struct({ kind: Schema.Literal("provisioned"), maximumBytes: Schema.Number }), Schema.Struct({ kind: Schema.Literal("docker") }),
 ]));
@@ -220,6 +220,8 @@ function cpuCount(value: JsonValue): string {
   return `${value} ${value === 1 ? "vCPU" : "vCPUs"}`;
 }
 
+const withLogin = ({ login }: { login?: unknown }) => login === undefined || login === null ? "" : " · Ployz login";
+
 /**
  * A diff value as a cell shows it: text as is, a sealed one as Sealed or needing a value, a route by its hostname, a
  * healthcheck by its path or command and timeout, generated domains by name and port, a Volume's storage by its limit;
@@ -233,10 +235,10 @@ export function shownValue(value: JsonValue): string {
     onNone: () => JSON.stringify(value),
     onSome: (shown) => {
       if (Schema.is(Schema.String)(shown)) return shown;
-      if ("hostname" in shown) return shown.hostname;
+      if ("hostname" in shown) return `${shown.hostname}${withLogin(shown)}`;
       if ("secret" in shown) return shown.secret ? "Sealed" : "Not set";
       if ("kind" in shown) return volumeStorageText(shown);
-      return shown.map(({ prefix, targetPort }) => targetPort === null ? prefix : `${prefix} → port ${targetPort}`).join(", ");
+      return shown.map((managed) => `${managed.targetPort === null ? managed.prefix : `${managed.prefix} → port ${managed.targetPort}`}${withLogin(managed)}`).join(", ");
     },
   });
 }

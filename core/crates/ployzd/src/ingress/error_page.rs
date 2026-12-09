@@ -18,6 +18,19 @@ pub(super) enum ErrorPage {
     NotRunning,
 }
 
+pub(super) fn stylesheet() -> &'static str {
+    let start = ERROR_PAGE
+        .find("<style>")
+        .expect("the error page has a stylesheet");
+    let end = ERROR_PAGE
+        .find("</style>")
+        .expect("the error page has a stylesheet")
+        + "</style>".len();
+    ERROR_PAGE
+        .get(start..end)
+        .expect("the stylesheet lies within the page")
+}
+
 impl ErrorPage {
     const ALL: [Self; 2] = [Self::NotRunning, Self::NotDeployed];
 

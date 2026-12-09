@@ -20,6 +20,7 @@ import { Route as McpRouteImport } from './routes/mcp'
 import { Route as DotwellKnownMcpRegistryAuthRouteImport } from './routes/[.]well-known/mcp-registry-auth'
 import { Route as ProtectedCloudRouteRouteImport } from './routes/_protected/cloud/route'
 import { Route as ProtectedDashboardRouteImport } from './routes/_protected/dashboard'
+import { Route as ProtectedLoginGateRouteImport } from './routes/_protected/login-gate'
 import { Route as ProtectedNewRouteImport } from './routes/_protected/new'
 import { Route as PublicAuthRouteImport } from './routes/_public/auth'
 import { Route as ApiSplatRouteImport } from './routes/api/$'
@@ -173,6 +174,11 @@ const ProtectedCloudRouteRoute = ProtectedCloudRouteRouteImport.update({
 const ProtectedDashboardRoute = ProtectedDashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
+  getParentRoute: () => ProtectedRouteRoute,
+} as any)
+const ProtectedLoginGateRoute = ProtectedLoginGateRouteImport.update({
+  id: '/login-gate',
+  path: '/login-gate',
   getParentRoute: () => ProtectedRouteRoute,
 } as any)
 const ProtectedNewRoute = ProtectedNewRouteImport.update({
@@ -806,6 +812,7 @@ export interface FileRoutesByFullPath {
   '/cloud': typeof ProtectedCloudRouteRouteWithChildren
   '/.well-known/mcp-registry-auth': typeof DotwellKnownMcpRegistryAuthRoute
   '/dashboard': typeof ProtectedDashboardRoute
+  '/login-gate': typeof ProtectedLoginGateRoute
   '/new': typeof ProtectedNewRoute
   '/auth': typeof PublicAuthRoute
   '/api/$': typeof ApiSplatRoute
@@ -913,6 +920,7 @@ export interface FileRoutesByTo {
   '/mcp': typeof McpRoute
   '/.well-known/mcp-registry-auth': typeof DotwellKnownMcpRegistryAuthRoute
   '/dashboard': typeof ProtectedDashboardRoute
+  '/login-gate': typeof ProtectedLoginGateRoute
   '/new': typeof ProtectedNewRoute
   '/auth': typeof PublicAuthRoute
   '/api/$': typeof ApiSplatRoute
@@ -1019,6 +1027,7 @@ export interface FileRoutesById {
   '/_protected/cloud': typeof ProtectedCloudRouteRouteWithChildren
   '/.well-known/mcp-registry-auth': typeof DotwellKnownMcpRegistryAuthRoute
   '/_protected/dashboard': typeof ProtectedDashboardRoute
+  '/_protected/login-gate': typeof ProtectedLoginGateRoute
   '/_protected/new': typeof ProtectedNewRoute
   '/_public/auth': typeof PublicAuthRoute
   '/api/$': typeof ApiSplatRoute
@@ -1132,6 +1141,7 @@ export interface FileRouteTypes {
     | '/cloud'
     | '/.well-known/mcp-registry-auth'
     | '/dashboard'
+    | '/login-gate'
     | '/new'
     | '/auth'
     | '/api/$'
@@ -1239,6 +1249,7 @@ export interface FileRouteTypes {
     | '/mcp'
     | '/.well-known/mcp-registry-auth'
     | '/dashboard'
+    | '/login-gate'
     | '/new'
     | '/auth'
     | '/api/$'
@@ -1344,6 +1355,7 @@ export interface FileRouteTypes {
     | '/_protected/cloud'
     | '/.well-known/mcp-registry-auth'
     | '/_protected/dashboard'
+    | '/_protected/login-gate'
     | '/_protected/new'
     | '/_public/auth'
     | '/api/$'
@@ -1587,6 +1599,13 @@ declare module '@tanstack/react-router' {
       path: '/dashboard'
       fullPath: '/dashboard'
       preLoaderRoute: typeof ProtectedDashboardRouteImport
+      parentRoute: typeof ProtectedRouteRoute
+    }
+    '/_protected/login-gate': {
+      id: '/_protected/login-gate'
+      path: '/login-gate'
+      fullPath: '/login-gate'
+      preLoaderRoute: typeof ProtectedLoginGateRouteImport
       parentRoute: typeof ProtectedRouteRoute
     }
     '/_protected/new': {
@@ -2535,12 +2554,14 @@ const ProtectedCloudRouteRouteWithChildren =
 interface ProtectedRouteRouteChildren {
   ProtectedCloudRouteRoute: typeof ProtectedCloudRouteRouteWithChildren
   ProtectedDashboardRoute: typeof ProtectedDashboardRoute
+  ProtectedLoginGateRoute: typeof ProtectedLoginGateRoute
   ProtectedNewRoute: typeof ProtectedNewRoute
 }
 
 const ProtectedRouteRouteChildren: ProtectedRouteRouteChildren = {
   ProtectedCloudRouteRoute: ProtectedCloudRouteRouteWithChildren,
   ProtectedDashboardRoute: ProtectedDashboardRoute,
+  ProtectedLoginGateRoute: ProtectedLoginGateRoute,
   ProtectedNewRoute: ProtectedNewRoute,
 }
 

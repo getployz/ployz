@@ -180,6 +180,7 @@ impl ChangeSummary {
             serde_json::to_value(&spec.container.healthcheck).unwrap_or(Value::Null)
         });
         let placed = prior.is_some_and(|prior| placement(prior) != placement(spec));
+        let logins = login_changes(prior, spec);
         let image_default = || Some("Image default".to_owned());
         let (placement, command, health, other) = match prior {
             None => (
@@ -233,14 +234,16 @@ impl ChangeSummary {
             .map(String::from)
             .collect();
         let changes = match base {
-            SummaryBase::New => vec!["New service".to_owned()],
-            SummaryBase::Unknown => vec!["No approved version to compare".to_owned()],
+            SummaryBase::New => [vec!["New service".to_owned()], logins].concat(),
+            SummaryBase::Unknown => {
+                [vec!["No approved version to compare".to_owned()], logins].concat()
+            }
             SummaryBase::Update => changes(
                 imaged,
                 &variables,
                 &storage,
                 (placed, checked, started),
-                other.len(),
+                (&logins, other.len()),
             ),
         };
         Self {
@@ -258,6 +261,34 @@ impl ChangeSummary {
             other,
         }
     }
+}
+
+fn login_changes(prior: Option<&RequestedServiceSpec>, spec: &RequestedServiceSpec) -> Vec<String> {
+    let logins = |spec: &RequestedServiceSpec| -> BTreeMap<String, Option<crate::IngressLogin>> {
+        spec.ports
+            .iter()
+            .filter_map(|port| match port {
+                crate::PortPublication::Ingress {
+                    hostname, login, ..
+                } => Some((hostname.to_string(), login.clone())),
+                crate::PortPublication::Host { .. } => None,
+            })
+            .collect()
+    };
+    let was = prior.map(logins).unwrap_or_default();
+    logins(spec)
+        .into_iter()
+        .filter_map(|(hostname, login)| {
+            let before = was.get(&hostname).cloned().flatten();
+            match (before, login) {
+                (before, Some(login)) if before.as_ref() != Some(&login) => {
+                    Some(format!("{hostname} {}", login.shown()))
+                }
+                (Some(_), None) => Some(format!("{hostname} no longer requires Ployz login")),
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 fn split_image(image: &str) -> (String, Option<String>, Option<String>) {
@@ -465,7 +496,9 @@ fn health(spec: &RequestedServiceSpec) -> Option<String> {
         HealthcheckSpec::Configured(check) => {
             let test = check.test.as_slice();
             let mut words = match (test.first().map(String::as_str), test.get(1..)) {
-                (Some("CMD-SHELL"), Some(shell)) => shell.join(" "),
+                (Some("CMD-SHELL"), Some(shell)) => {
+                    format!("sh -c {}", Shown::text(&shell.join(" ")))
+                }
                 (Some("CMD"), Some(argv)) => argv
                     .iter()
                     .map(|word| Shown::text(word).to_string())
@@ -513,7 +546,7 @@ fn changes(
     variables: &[VariableView],
     storage: &[StorageView],
     (placed, checked, started): (bool, bool, bool),
-    other: usize,
+    (logins, other): (&[String], usize),
 ) -> Vec<String> {
     let mut changes: Vec<String> = image.into_iter().collect();
     let count = |change: VariableChange| {
@@ -549,6 +582,7 @@ fn changes(
     if checked {
         changes.push("Health check changed".to_owned());
     }
+    changes.extend(logins.iter().cloned());
     match other {
         0 => {}
         1 => changes.push("1 other setting changed".to_owned()),

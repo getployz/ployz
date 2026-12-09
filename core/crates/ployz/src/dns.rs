@@ -265,6 +265,7 @@ mod tests {
             load_balancer_port: NonZeroU16::new(80).unwrap(),
             container_port: NonZeroU16::new(8080).unwrap(),
             http_protocol,
+            login: None,
         }
     }
 

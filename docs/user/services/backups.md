@@ -23,7 +23,8 @@ From a computer whose device your servers trust:
 ployz backup add https://<account>.r2.cloudflarestorage.com/backups --connect ssh://root@203.0.113.10
 ```
 
-It asks for the access key ID and the secret access key without showing them. Pass
+It never goes through Ployz Cloud, so run it on a server or pass `--connect`. It asks for the
+access key ID and the secret access key without showing them. Pass
 `--credentials-stdin` to read them from stdin instead, one per line, and `--bucket-region` for a
 bucket outside R2.
 
@@ -91,7 +92,8 @@ with your bucket's keys can still delete it later, so keep those keys to yoursel
 
 ## Restore a backup
 
-A restore always makes a new volume and leaves the original as it is. Owners and admins restore
+A restore always makes a new volume and leaves the original as it is. The new volume keeps the
+size limit the backup lists. Owners and admins restore
 from the volume's **Backups** tab: pick a backup, choose **Restore…**, and pick the server and the
 new volume's name. The services that mount the original switch to the new volume on your next
 deploy.
@@ -103,7 +105,7 @@ ployz volume restore --backup <digest> --into data-restored
 ```
 
 Ployz downloads the backup onto the server `ployz` is connected to, and checks each part as it
-arrives. The new volume isn't in use yet: move the mount to it and deploy.
+arrives. To pick the server, add `--connect ssh://root@<server>`. The new volume isn't in use yet: move the mount to it and deploy.
 
 ```sh
 ployz unset db.mounts.data

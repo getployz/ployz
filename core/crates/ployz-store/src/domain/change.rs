@@ -4,12 +4,14 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use ployz_core::config::{ServiceManagedHostname, ServiceRoute, ServiceSettingChange};
+use ployz_core::config::{
+    ServiceManagedHostname, ServiceRoute, ServiceRouteLogin, ServiceSettingChange,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
 /// What happens to one domain.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DomainEdit {
     /// The container port it reaches; `None` follows the container's `PORT`.
     Added {
@@ -19,6 +21,9 @@ pub enum DomainEdit {
     Repointed {
         to: Option<u16>,
     },
+    LoginRequired(ServiceRouteLogin),
+    LoginChanged(ServiceRouteLogin),
+    LoginRemoved,
 }
 
 /// One domain a staged change adds, removes or repoints.
@@ -35,14 +40,14 @@ impl DomainChange {
     #[must_use]
     pub fn of(row: &ServiceSettingChange) -> Option<Vec<Self>> {
         let (_, field) = row.path.split_once('.')?;
-        let read: fn(&Value) -> BTreeMap<String, Option<u16>> = if field == "managedHostnames" {
+        let read: fn(&Value) -> Domains = if field == "managedHostnames" {
             |value| {
                 Option::<Vec<ServiceManagedHostname>>::deserialize(value)
                     .ok()
                     .flatten()
                     .into_iter()
                     .flatten()
-                    .map(|one| (one.prefix, one.target_port))
+                    .map(|one| (one.prefix, (one.target_port, one.login)))
                     .collect()
             }
         } else if field.starts_with("routes.") {
@@ -50,26 +55,26 @@ impl DomainChange {
                 Option::<ServiceRoute>::deserialize(value)
                     .ok()
                     .flatten()
-                    .map(|one| (one.hostname, one.target_port))
+                    .map(|one| (one.hostname, (one.target_port, one.login)))
                     .into_iter()
                     .collect()
             }
         } else {
             return None;
         };
-        let named = |domains: BTreeMap<String, Option<u16>>| -> BTreeMap<String, Option<u16>> {
+        let named = |domains: Domains| -> Domains {
             if field != "managedHostnames" {
                 return domains;
             }
             domains
                 .into_iter()
-                .map(|(prefix, port)| {
+                .map(|(prefix, reached)| {
                     let hostname = row
                         .hostnames
                         .as_ref()
                         .and_then(|hostnames| hostnames.get(&prefix).cloned())
                         .unwrap_or_else(|| format!("{prefix}.<cluster domain>"));
-                    (hostname, port)
+                    (hostname, reached)
                 })
                 .collect()
         };
@@ -79,13 +84,29 @@ impl DomainChange {
             .keys()
             .filter(|domain| !after.contains_key(*domain))
             .map(|domain| (domain, DomainEdit::Removed));
-        let changed = after
-            .iter()
-            .filter_map(|(domain, &port)| match before.get(domain) {
-                None => Some((domain, DomainEdit::Added { port })),
-                Some(&from) if from != port => Some((domain, DomainEdit::Repointed { to: port })),
-                Some(_) => None,
-            });
+        let changed = after.iter().flat_map(|(domain, (port, login))| {
+            let (moved, login) = match before.get(domain) {
+                None => (
+                    Some(DomainEdit::Added { port: *port }),
+                    login.clone().map(DomainEdit::LoginRequired),
+                ),
+                Some((from, was)) => (
+                    (from != port).then_some(DomainEdit::Repointed { to: *port }),
+                    match (was, login) {
+                        (None, Some(login)) => Some(DomainEdit::LoginRequired(login.clone())),
+                        (Some(_), None) => Some(DomainEdit::LoginRemoved),
+                        (Some(was), Some(login)) if was != login => {
+                            Some(DomainEdit::LoginChanged(login.clone()))
+                        }
+                        (Some(_), Some(_)) | (None, None) => None,
+                    },
+                ),
+            };
+            [moved, login]
+                .into_iter()
+                .flatten()
+                .map(move |edit| (domain, edit))
+        });
         Some(
             removed
                 .chain(changed)
@@ -98,10 +119,12 @@ impl DomainChange {
     }
 }
 
+type Domains = BTreeMap<String, (Option<u16>, Option<ServiceRouteLogin>)>;
+
 impl fmt::Display for DomainChange {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let domain = &self.domain;
-        match self.edit {
+        match &self.edit {
             DomainEdit::Added { port: None } => write!(f, "added {domain}"),
             DomainEdit::Added { port: Some(port) } => write!(f, "added {domain} on port {port}"),
             DomainEdit::Removed => write!(f, "removed {domain}"),
@@ -109,6 +132,24 @@ impl fmt::Display for DomainChange {
             DomainEdit::Repointed { to: Some(port) } => {
                 write!(f, "{domain} now reaches port {port}")
             }
+            DomainEdit::LoginRequired(login) => {
+                write!(f, "{domain} {}", LoginShown(login))
+            }
+            DomainEdit::LoginChanged(login) => {
+                write!(f, "{domain} now {}", LoginShown(login))
+            }
+            DomainEdit::LoginRemoved => write!(f, "{domain} no longer requires Ployz login"),
+        }
+    }
+}
+
+pub struct LoginShown<'a>(pub &'a ServiceRouteLogin);
+
+impl fmt::Display for LoginShown<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0.lowered() {
+            Ok(login) => f.write_str(&login.shown()),
+            Err(_) => f.write_str("requires Ployz login"),
         }
     }
 }
@@ -181,6 +222,33 @@ mod tests {
             json!([{ "prefix": "web", "targetPort": null }]),
         );
         assert_eq!(lines(&row), ["added web.<cluster domain>"]);
+    }
+
+    #[test]
+    fn a_login_reads_as_what_visitors_pass() {
+        let route = |login: Value| json!({ "id": "r1", "hostname": "grafana.acme.com", "targetPort": 3000, "login": login });
+        let open = json!({ "open": ["/webhook/*", "/api/health"], "userHeader": "X-WEBAUTH-USER" });
+        let only = json!({ "only": ["/ghost/*"] });
+        let added = row("grafana.routes.r1", Value::Null, route(open.clone()));
+        assert_eq!(
+            lines(&added),
+            [
+                "added grafana.acme.com on port 3000",
+                "grafana.acme.com requires Ployz login, except /webhook/*, /api/health, and sends who signed in as X-WEBAUTH-USER",
+            ]
+        );
+        let required = row("grafana.routes.r1", route(Value::Null), route(json!({})));
+        assert_eq!(lines(&required), ["grafana.acme.com requires Ployz login"]);
+        let changed = row("grafana.routes.r1", route(open.clone()), route(only));
+        assert_eq!(
+            lines(&changed),
+            ["grafana.acme.com now requires Ployz login, only /ghost/*"]
+        );
+        let removed = row("grafana.routes.r1", route(open), route(Value::Null));
+        assert_eq!(
+            lines(&removed),
+            ["grafana.acme.com no longer requires Ployz login"]
+        );
     }
 
     #[test]

@@ -16,7 +16,7 @@ use crate::cli::{Rerun, base, switch, value};
 use crate::cloud::account::Credential;
 use crate::cloud::login::LoginError;
 use crate::connect::{Client, ConnectError};
-use crate::context::Transport;
+use crate::context::{ContextError, Transport};
 use crate::enrollment::recovery::{
     KEEP_THE_CODE, RECOVERY_CODE_NOT_SAVED, shows_code, wrap_sealing_key,
 };
@@ -339,7 +339,14 @@ pub(super) async fn dial(matches: &ArgMatches, verb: &str) -> Result<Client, Err
             .flatten()
             .map(String::as_str),
         &MachineLayout::production().socket(),
-    )?;
+    )
+    .map_err(|error| {
+        if matches!(error, ConnectError::Context(ContextError::NoConfig)) {
+            cloud_routed(verb)
+        } else {
+            error.into()
+        }
+    })?;
     if selected
         .connections
         .iter()
@@ -816,10 +823,60 @@ mod tests {
                 "volume", "restore", "--backup", &backup, "--into", "db-data",
             ],
         );
+        let leaf = leaf_matches(&root);
         runtime()
             .unwrap()
-            .block_on(dial(leaf_matches(&root), "ployz volume restore"))
+            .block_on(route::connect(
+                leaf,
+                crate::handlers::volume::snapshot::context(leaf),
+            ))
             .unwrap();
+    }
+
+    #[test]
+    fn signed_in_a_backup_list_enters_through_cloud() {
+        let asked = Arc::new(Mutex::new(0));
+        let counted = asked.clone();
+        let url = fake_cloud(move |route, _| match route {
+            "POST /api/cli/server-access" => {
+                *counted.lock().unwrap() += 1;
+                (200, json!({ "connections": [], "unreachable": [] }))
+            }
+            other => panic!("unexpected {other}"),
+        });
+        let dir = config_dir(Some(&url), "");
+        std::fs::remove_file(dir.path().join("config.yaml")).unwrap();
+        let list = root(dir.path(), None, &["backup", "list"]);
+        let _mode = ui::test_mode(true);
+        let (result, _) = ui::captured(|| super::super::backup::list(&list, ui::Answer::granted()));
+        let error = result.unwrap_err();
+        assert!(error.to_string().contains("no Servers"), "{error}");
+        assert_eq!(*asked.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_direct_only_verb_without_a_config_names_connect() {
+        let cloud = cloud(|route, _| panic!("unexpected {route}"));
+        let dir = config_dir(Some(&cloud.url), "");
+        std::fs::remove_file(dir.path().join("config.yaml")).unwrap();
+        let url = "https://account.r2.cloudflarestorage.com/backups";
+        for (tail, verb) in [
+            (&["backup", "add", url][..], "ployz backup add"),
+            (&["backup", "adopt", url][..], "ployz backup adopt"),
+            (&["recover"][..], "ployz recover"),
+        ] {
+            let root = root(dir.path(), None, tail);
+            let Err(error) = runtime().unwrap().block_on(dial(leaf_matches(&root), verb)) else {
+                panic!("{verb} dialed without a connection");
+            };
+            assert_eq!(
+                error.report().code,
+                RpcErrorCode::InvalidArgument,
+                "{error}"
+            );
+            assert!(error.to_string().contains("--connect"), "{error}");
+        }
+        assert!(cloud.routes().is_empty());
     }
 
     fn rotate_json(root: &ArgMatches) -> (Result<ui::Done, Error>, Option<Value>) {

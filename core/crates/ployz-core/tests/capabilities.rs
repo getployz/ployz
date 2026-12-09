@@ -48,6 +48,10 @@ const FIELD_FLOOR: &[&str] = &[
 /// Each capability above the floor, and what a caller does when a Machine lacks it.
 const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
+        "ployz.authority.admitted-versions.v1",
+        "falls back: an older daemon refuses the unknown call, and a session-signed parent reads as unchecked as before",
+    ),
+    (
         "ployz.backup.bucket.v1",
         "refused legibly: nothing sends a backup bucket yet; Cloud must send it only to a Server advertising it, and an older daemon refuses the unknown call",
     ),
@@ -158,6 +162,14 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
         "ployz.container.retired-fence.v1",
         "gated: a downgrade to a release lacking it takes the reset fence out once that release runs, since its daemon would never clear an address it hands out again",
+    ),
+    (
+        "ployz.ingress.login.v1",
+        "gated: a Deploy of a Service with a Ployz login domain is refused while any ingress Server lacks it, naming those Servers to upgrade, since an older Ingress Proxy can't read the publication and keeps serving its last config",
+    ),
+    (
+        "ployz.service.command-modes.v1",
+        "gated: Builder selection for a source Build of a Service that sets `after`, `replaceEntrypoint` or a command as a list considers only Machines advertising it, and refuses naming each Machine that lacks it with its version, since an older daemon refuses those settings mid-build",
     ),
     (
         "ployz.volume.remove-exact.v1",

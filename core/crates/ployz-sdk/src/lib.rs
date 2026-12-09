@@ -370,6 +370,27 @@ impl Client {
         to_json(&self.inner.pending_joins().await.map_err(rpc_to_napi)?)
     }
 
+    /// When a Server admitted each of `versions` while its session was live, in order: null
+    /// for one no session signed or none admitted.
+    ///
+    /// # Errors
+    /// Returns `invalid_argument` for a malformed version, or transport errors.
+    #[napi(ts_return_type = "Promise<(Timestamp | null)[]>")]
+    pub async fn admitted_at(
+        &self,
+        #[napi(ts_arg_type = "Signed[]")] versions: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let versions: Vec<ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>> =
+            from_js(versions).map_err(invalid_argument)?;
+        to_json(
+            &self
+                .inner
+                .admitted_at(&versions)
+                .await
+                .map_err(rpc_to_napi)?,
+        )
+    }
+
     /// Hand the entry Machine `approval`, a signed approval of a join waiting there.
     ///
     /// # Errors

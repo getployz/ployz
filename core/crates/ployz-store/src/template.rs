@@ -10,8 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use ployz_core::config::{
-    BuildMethod, FileMode, Generator, Replicas, ServiceRestartPolicy, ServiceStopSignal,
-    ServiceTemplate, ValuePart, ValuePartOwner, VolumeKind, parse_variable_template,
+    BuildMethod, FileMode, Generator, Replicas, ServiceRestartPolicy, ServiceRouteLogin,
+    ServiceStopSignal, ServiceTemplate, ValuePart, ValuePartOwner, VolumeKind,
+    parse_variable_template,
 };
 use ployz_core::{
     ConfigFileName, ConfigName, ProvisionedVolumeMaximumBytes, RpcError, ServiceName,
@@ -63,6 +64,8 @@ template_features! {
     Domains = "domains",
     /// A service caps its CPU or memory.
     Limits = "limits",
+    /// A public domain behind a Ployz login (`public.login`).
+    Login = "login",
 }
 
 /// The names in `requires` this release doesn't implement.
@@ -184,7 +187,7 @@ pub struct TemplateHttpHealthcheck {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TemplateCommandHealthcheck {
-    pub command: String,
+    pub command: ployz_core::config::ServiceCommand,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub timeout_seconds: Option<u16>,
@@ -203,6 +206,47 @@ pub struct TemplatePublic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub login: Option<TemplateLogin>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+pub enum TemplateLogin {
+    Every(#[ts(type = "true")] EveryPath),
+    Options(ServiceRouteLogin),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EveryPath;
+
+impl Serialize for EveryPath {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bool(true)
+    }
+}
+
+impl<'de> Deserialize<'de> for EveryPath {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if bool::deserialize(deserializer)? {
+            Ok(Self)
+        } else {
+            Err(serde::de::Error::custom(
+                "login is true or its options; leave it out for none",
+            ))
+        }
+    }
+}
+
+impl TemplateLogin {
+    #[must_use]
+    pub fn login(&self) -> ServiceRouteLogin {
+        match self {
+            Self::Every(EveryPath) => ServiceRouteLogin::default(),
+            Self::Options(login) => login.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -242,10 +286,13 @@ pub struct TemplateService {
     pub template: Option<ServiceTemplate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub start_command: Option<String>,
+    pub start_command: Option<ployz_core::config::ServiceCommand>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub pre_deploy_command: Option<String>,
+    pub replace_entrypoint: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pre_deploy_command: Option<ployz_core::config::ServiceCommand>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub pre_deploy_timeout: Option<u16>,
@@ -278,6 +325,10 @@ pub struct TemplateService {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub mem_limit: Option<f64>,
+    /// Keys of the template's services this one starts after.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub after: Vec<String>,
     #[serde(default)]
     pub env: BTreeMap<String, TemplateEnvEntry>,
 }
@@ -855,7 +906,8 @@ pub(crate) fn plan(
                     service: service_name,
                     hostname: None,
                     prefix: None,
-                    port: public.port,
+                    port: public.port.map(Some),
+                    login: public.login.as_ref().map(|login| Some(login.login())),
                 }));
             }
             TemplateDomainChoice::Custom { hostname } => {
@@ -864,7 +916,8 @@ pub(crate) fn plan(
                     service: service_name,
                     hostname: Some(hostname.clone()),
                     prefix: None,
-                    port: public.port,
+                    port: public.port.map(Some),
+                    login: public.login.as_ref().map(|login| Some(login.login())),
                 });
             }
             TemplateDomainChoice::None => {}
@@ -881,7 +934,8 @@ pub(crate) fn plan(
                 service: service_name.clone(),
                 hostname: Some(domain.hostname.clone()),
                 prefix: None,
-                port: domain.port,
+                port: domain.port.map(Some),
+                login: None,
             });
         }
     }
@@ -928,8 +982,26 @@ pub(crate) fn plan(
         if let Some(mem_limit) = service.mem_limit {
             settings.insert("memLimit".to_owned(), json!(mem_limit));
         }
+        if let Some(replace_entrypoint) = service.replace_entrypoint {
+            settings.insert("replaceEntrypoint".to_owned(), json!(replace_entrypoint));
+        }
         if let Some(start_command) = &service.start_command {
             settings.insert("startCommand".to_owned(), json!(start_command));
+        }
+        if !service.after.is_empty() {
+            let after = service
+                .after
+                .iter()
+                .map(|key| {
+                    service_names.get(key).cloned().ok_or_else(|| {
+                        error::invalid(
+                            format!("after: no service with key {key}"),
+                            json!({ "after": key }),
+                        )
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            settings.insert("after".to_owned(), json!(after));
         }
         if let Some(pre_deploy_command) = &service.pre_deploy_command {
             settings.insert("preDeployCommand".to_owned(), json!(pre_deploy_command));
@@ -1148,6 +1220,27 @@ pub fn validate_template_spec(spec: &TemplateSpec) -> Result<(), RpcError> {
             ));
         }
         validate_service_requires_and_source(spec, service, &input_defs)?;
+        if let Some(login) = service
+            .public
+            .as_ref()
+            .and_then(|public| public.login.as_ref())
+        {
+            if !spec.requires.iter().any(|name| name == "login") {
+                return Err(error::invalid(
+                    format!(
+                        "Service {} asks for a Ployz login; add \"login\" to requires so an older Ployz refuses the template instead of installing it public",
+                        service.key
+                    ),
+                    json!({ "service": service.key }),
+                ));
+            }
+            login.login().lowered().map_err(|refused| {
+                error::invalid(
+                    format!("Service {} has an {refused}", service.key),
+                    json!({ "service": service.key }),
+                )
+            })?;
+        }
     }
 
     let mut volume_keys = BTreeSet::new();

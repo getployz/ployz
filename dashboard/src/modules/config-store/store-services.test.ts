@@ -62,20 +62,20 @@ describe("catalog fields", () => {
     expect(settingError(serviceSetting("rootDir"), "app")).toBe("That isn't a valid root directory.");
     expect(settingError(replicas, "")).toBeNull();
     for (const field of ["startCommand", "preDeployCommand", "buildCommand", "dockerfilePath", "image", "branch"] as const) {
-      expect(settingError(serviceSetting(field), "private\u0000value")).not.toBeNull();
+      expect(settingError(scalarSetting(field), "private\u0000value")).not.toBeNull();
     }
-    expect(settingError(serviceSetting("startCommand"), "echo café\nprintf ok")).toBeNull();
+    expect(settingError(scalarSetting("startCommand"), "echo café\nprintf ok")).toBeNull();
     const unicodeCommand = `echo ${"💾".repeat(1995)}`;
-    expect(settingError(serviceSetting("startCommand"), unicodeCommand)).toBeNull();
-    expect(settingError(serviceSetting("startCommand"), `${unicodeCommand}💾`)).toBe("Use at most 2000 characters.");
-    expect(settingError(serviceSetting("startCommand"), "a".repeat(10000))).toBe("Use at most 2000 characters.");
+    expect(settingError(scalarSetting("startCommand"), unicodeCommand)).toBeNull();
+    expect(settingError(scalarSetting("startCommand"), `${unicodeCommand}💾`)).toBe("Use at most 2000 characters.");
+    expect(settingError(scalarSetting("startCommand"), "a".repeat(10000))).toBe("Use at most 2000 characters.");
     const healthcheckPath = { title: "Healthcheck path", description: serviceSetting("healthcheck").description, ...serviceSetting("healthcheck").properties.path };
     for (const path of ["/ready\u0001probe", "/ready\tprobe", "/ready\nprobe", "/ready\u0085probe"]) {
       expect(settingError(healthcheckPath, path)).not.toBeNull();
     }
     expect(settingError(healthcheckPath, "/café?escaped=%0A")).toBeNull();
     expect(settingChange("web.replicas", replicas, "3")).toEqual({ op: "set", path: "web.replicas", value: 3 });
-    expect(settingChange("web.startCommand", serviceSetting("startCommand"), "npm start")).toEqual({ op: "set", path: "web.startCommand", value: "npm start" });
+    expect(settingChange("web.startCommand", scalarSetting("startCommand"), "npm start")).toEqual({ op: "set", path: "web.startCommand", value: "npm start" });
     expect(settingChange("web.replicas", replicas, "")).toEqual({ op: "unset", path: "web.replicas" });
     // Memory takes GB or a size with a unit; its field edits GB.
     const memory = scalarSetting("memLimit");
@@ -153,4 +153,6 @@ it("marks the domains the next Deploy changes: the generated one by its list, a 
   const another = { ...listChanged, before: [{ prefix: "web", targetPort: null }], after: [{ prefix: "web", targetPort: null }, { prefix: "shop", targetPort: null }] };
   expect(domainChanged(new Map([["managedHostnames", another]]), domain({ kind: "generated", prefix: "web", hostname: null }))).toBe(false);
   expect(domainChanged(new Map([["managedHostnames", another]]), domain({ kind: "generated", prefix: "shop", hostname: null }))).toBe(true);
+  const gated = { ...listChanged, before: [{ prefix: "web", targetPort: null }], after: [{ prefix: "web", targetPort: null, login: {} }] };
+  expect(domainChanged(new Map([["managedHostnames", gated]]), domain({ kind: "generated", prefix: "web", hostname: null }))).toBe(true);
 });

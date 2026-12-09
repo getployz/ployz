@@ -763,6 +763,27 @@ pub(super) fn lower(
             variables::refuse_too_big(service.config.private_dns.as_str(), env)?;
         }
     }
+    let names: BTreeSet<&ServiceName> = saved
+        .services
+        .iter()
+        .map(|service| &service.config.private_dns)
+        .collect();
+    for service in &saved.services {
+        if let Some(after) = service
+            .config
+            .after
+            .iter()
+            .find(|after| !names.contains(after))
+        {
+            return Err(error::invalid(
+                format!(
+                    "This Environment can't deploy: {} starts after {after}, which isn't a Service in this Environment.",
+                    service.config.private_dns
+                ),
+                json!({ "path": "after" }),
+            ));
+        }
+    }
     let snapshots: Vec<(ServiceConfig, LowerDeploymentSnapshot)> = compiled
         .node_snapshots
         .into_iter()

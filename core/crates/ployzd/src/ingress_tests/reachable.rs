@@ -49,6 +49,7 @@ fn copy(suffix: u8, machine: MachineId, rotation: CopyRotation) -> ContainerObse
             load_balancer_port: 80.try_into().unwrap(),
             container_port: 80.try_into().unwrap(),
             http_protocol: HttpProtocol::Http,
+            login: None,
         }],
     }))
     .unwrap();

@@ -185,12 +185,19 @@ describe("canvas inspector presentation", () => {
     expect(screen.getByRole("link", { name: /Database data/ }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("closes on Escape inside the inspector after nested controls have handled it", async () => {
+  it("leaves a field on the first Escape and closes on the next, after nested controls have handled it", async () => {
     const router = await openInspector();
     fireEvent.keyDown(document.body, { key: "Escape" });
     fireEvent.keyDown(screen.getByRole("button", { name: "Nested menu" }), { key: "Escape" });
     expect(router.state.location.pathname).toBe("/cloud/acme/shop/production/services/api");
-    fireEvent.keyDown(screen.getByLabelText("Draft setting"), { key: "Escape" });
+    const draft = screen.getByLabelText<HTMLInputElement>("Draft setting");
+    draft.focus();
+    fireEvent.change(draft, { target: { value: "staged" } });
+    fireEvent.keyDown(draft, { key: "Escape" });
+    expect(document.activeElement).toBe(screen.getByRole("region", { name: "Resource inspector" }));
+    expect(draft.value).toBe("staged");
+    expect(router.state.location.pathname).toBe("/cloud/acme/shop/production/services/api");
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     await waitFor(() => expect(router.state.location.pathname).toBe("/cloud/acme/shop/production"));
     expect(document.activeElement).toBe(screen.getByText("API node"));
   });

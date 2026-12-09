@@ -545,6 +545,7 @@ fn ingress_web(hostname: IngressHost) -> RequestedServiceSpec {
         load_balancer_port: NonZeroU16::new(80).unwrap(),
         container_port: NonZeroU16::new(80).unwrap(),
         http_protocol: HttpProtocol::Http,
+        login: None,
     }];
     spec
 }
@@ -566,4 +567,36 @@ fn snapshot_with(containers: Vec<ContainerObservation>) -> DeploySnapshot {
         containers,
         ..Default::default()
     }
+}
+
+#[test]
+fn a_login_domain_waits_for_every_ingress_server_to_serve_it() {
+    let mut spec = custom_web();
+    let Some(PortPublication::Ingress { login, .. }) = spec.ports.first_mut() else {
+        panic!("an ingress publication")
+    };
+    *login = Some(ployz_core::IngressLogin::new(Vec::new(), Vec::new(), None).unwrap());
+    let with = |capabilities: &[&str], hex, name, ingress| {
+        let mut server = machine(hex, name);
+        server.machine.accepts_ingress = ingress;
+        server.machine.runtime.capabilities =
+            capabilities.iter().map(|c| (*c).to_owned()).collect();
+        server
+    };
+    let new = with(&[ployz_core::INGRESS_LOGIN_CAPABILITY], '1', "new", true);
+    let old = |ingress| with(&["ployz.container.replaces.v1"], '2', "old", ingress);
+    let snapshot = |machines| DeploySnapshot {
+        machines,
+        ..Default::default()
+    };
+
+    let refused = plan_ingress([&spec], &snapshot(vec![new.clone(), old(true)])).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "Upgrade old first. web has a domain that requires Ployz login, which needs a newer Ployz on every ingress server."
+    );
+    plan_ingress([&spec], &snapshot(vec![new.clone(), old(false)]))
+        .expect("a Server that serves no ingress can stay older");
+    plan_ingress([&custom_web()], &snapshot(vec![new, old(true)]))
+        .expect("a public domain needs nothing new");
 }

@@ -408,6 +408,7 @@ fn the_policy_table_per_way() {
     let mut from = parent();
     let api = svc(&mut from, API);
     api["config"]["startCommand"] = json!("start");
+    api["config"]["replaceEntrypoint"] = json!(false);
     api["variables"]
         .as_array_mut()
         .unwrap()
@@ -1100,7 +1101,7 @@ fn put_refuses_what_a_row_cannot_hold() {
     let at = |row: String| row.parse::<RowId>().unwrap();
     let start = at(format!("{API}:startCommand"));
     let set = put(&parent, &start, &val(json!("x"))).unwrap();
-    assert_eq!(set.services[0].config.start_command.as_deref(), Some("x"));
+    assert_eq!(set.services[0].config.start_command, Some("x".into()));
     let unset = put(&set, &start, &Cell::Absent).unwrap();
     assert_eq!(unset.services[0].config.start_command, None);
     let removed = put(&parent, &at(format!("{API}:node")), &Cell::Absent).unwrap();

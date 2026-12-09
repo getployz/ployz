@@ -1,15 +1,11 @@
-import type { ReactElement } from "react";
 import { CheckIcon, FolderIcon, FolderMinusIcon, PlusIcon } from "lucide-react";
 import {
-  ContextMenu,
-  ContextMenuContent,
   ContextMenuGroup,
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuSub,
   ContextMenuSubContent,
   ContextMenuSubTrigger,
-  ContextMenuTrigger,
 } from "#/components/ui/context-menu";
 import {
   DropdownMenuGroup,
@@ -170,28 +166,5 @@ export function GroupDropdownSubmenu({ groupId }: { groupId: string }) {
         )}
       </DropdownMenuSubContent>
     </DropdownMenuSub>
-  );
-}
-
-/** Wraps a Volume or Config card with a right-click `Group ▸` context menu when inside the canvas. */
-export function ResourceGroupContextMenu({
-  member,
-  children,
-}: {
-  member: CanvasGroupMemberRef;
-  children: ReactElement;
-}) {
-  const ctx = useCanvasGroups();
-  if (!ctx) return children;
-
-  return (
-    <ContextMenu>
-      <ContextMenuTrigger render={children} />
-      <ContextMenuContent>
-        <ContextMenuGroup>
-          <GroupContextSubmenu target={{ kind: "node", member }} />
-        </ContextMenuGroup>
-      </ContextMenuContent>
-    </ContextMenu>
   );
 }

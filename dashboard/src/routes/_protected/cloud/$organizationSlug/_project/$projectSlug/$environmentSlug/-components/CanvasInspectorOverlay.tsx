@@ -4,6 +4,7 @@ import {
 } from "react";
 import { useHydrated, useNavigate, useParams } from "@tanstack/react-router";
 import { cn } from "#/lib/utils";
+import { leaveFieldOnEscape } from "#/lib/escape-field";
 import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import { CanvasInspectorPending } from "./CanvasInspectorRouteStates";
 import { InspectorPresentation, inspectorExit } from "./CanvasInspectorHeader";
@@ -82,6 +83,7 @@ export function CanvasInspectorOverlay({
           onKeyDown={(event) => {
             if (event.key !== "Escape" || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
             if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
+            if (leaveFieldOnEscape(event, event.currentTarget)) return;
             event.preventDefault();
             event.stopPropagation();
             closeInspector();

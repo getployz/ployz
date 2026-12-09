@@ -355,6 +355,7 @@ impl MachineRpc for MachineService {
         leave,
         forget,
         end_session,
+        admitted_versions,
         prune_images,
         list_kept_volumes,
         remove_kept_volumes,

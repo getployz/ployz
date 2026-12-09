@@ -42,7 +42,23 @@ export type Replicas = number | RegionReplicas | ReplicaRows;
 
 export type RepositoryName = string;
 
+export type ServiceCommand = string | Array<string>;
+
 export type ServiceRestartPolicy = 'unless-stopped' | 'always' | 'on-failure' | 'no';
+
+export type ServiceRouteLogin = {
+/**
+ * Paths anyone reaches without signing in.
+ */
+open?: Array<string>,
+/**
+ * The only paths that need the login.
+ */
+only?: Array<string>,
+/**
+ * The header the app reads the signed-in person's email from.
+ */
+userHeader?: string, };
 
 export type ServiceStopSignal = "SIGTERM" | "SIGINT" | "SIGQUIT" | "SIGHUP" | "SIGUSR1" | "SIGUSR2" | "SIGWINCH";
 
@@ -56,7 +72,7 @@ export type ServiceTemplateId = string;
 
 export type TemplateBuild = { method?: BuildMethod, dockerfilePath?: string, command?: string, };
 
-export type TemplateCommandHealthcheck = { command: string, timeoutSeconds?: number, };
+export type TemplateCommandHealthcheck = { command: ServiceCommand, timeoutSeconds?: number, };
 
 export type TemplateConfig = { key: string, files: Array<TemplateConfigFile>, mounts: Array<TemplateMount>, };
 
@@ -77,7 +93,7 @@ export type TemplateEnvEntry = {
  */
 value: string, exported?: boolean, secret?: boolean, };
 
-export type TemplateFeature = "repository" | "domains" | "limits";
+export type TemplateFeature = "repository" | "domains" | "limits" | "login";
 
 export type TemplateGroup = { name: string, members: Array<string>, children?: Array<TemplateGroup>, };
 
@@ -101,11 +117,13 @@ export type TemplateInput = { key: string, label: string, hint?: string, kind: T
 
 export type TemplateInputKind = "string" | "number" | "boolean" | "select" | "secret";
 
+export type TemplateLogin = true | ServiceRouteLogin;
+
 export type TemplateMount = { service: string, path: string, };
 
-export type TemplatePublic = { port?: number, };
+export type TemplatePublic = { port?: number, login?: TemplateLogin, };
 
-export type TemplateService = { key: string, source: TemplateSource, build?: TemplateBuild, template?: ServiceTemplate, startCommand?: string, preDeployCommand?: string, preDeployTimeout?: number, healthcheck?: TemplateHealthcheck, replicas?: Replicas, stopGracePeriod?: number, stopSignal?: ServiceStopSignal, restartPolicy?: ServiceRestartPolicy, public?: TemplatePublic, domains?: Array<TemplateDomain>,
+export type TemplateService = { key: string, source: TemplateSource, build?: TemplateBuild, template?: ServiceTemplate, startCommand?: ServiceCommand, replaceEntrypoint?: boolean, preDeployCommand?: ServiceCommand, preDeployTimeout?: number, healthcheck?: TemplateHealthcheck, replicas?: Replicas, stopGracePeriod?: number, stopSignal?: ServiceStopSignal, restartPolicy?: ServiceRestartPolicy, public?: TemplatePublic, domains?: Array<TemplateDomain>,
 /**
  * Most vCPUs each replica may use.
  */
@@ -113,7 +131,11 @@ cpuLimit?: number,
 /**
  * Most memory each replica may use, in GB.
  */
-memLimit?: number, env: { [key in string]: TemplateEnvEntry }, };
+memLimit?: number,
+/**
+ * Keys of the template's services this one starts after.
+ */
+after?: Array<string>, env: { [key in string]: TemplateEnvEntry }, };
 
 export type TemplateSource = { "kind": "image", image: string, } | { "kind": "repository", repository: RepositoryName,
 /**

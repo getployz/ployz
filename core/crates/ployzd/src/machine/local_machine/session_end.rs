@@ -1,5 +1,5 @@
 use ployz_core::{
-    EndSessionRequest, SessionEnded,
+    AdmittedVersionsRequest, EndSessionRequest, SessionEnded, VersionsAdmitted,
     authority::{AuthorityRefusal, Ending, Timestamp, session},
 };
 
@@ -28,5 +28,21 @@ impl LocalMachine {
             }
             Ending::Over => SessionEnded::Over,
         })
+    }
+
+    pub(crate) async fn admitted_versions(
+        &self,
+        request: AdmittedVersionsRequest,
+    ) -> Result<VersionsAdmitted, Error> {
+        let replicated = self.replicated()?;
+        let mut admitted_at = Vec::new();
+        for asked in &request.versions {
+            admitted_at.push(
+                replicated
+                    .session_admitted_at(&asked.grant, &asked.version.to_string())
+                    .await?,
+            );
+        }
+        Ok(VersionsAdmitted { admitted_at })
     }
 }

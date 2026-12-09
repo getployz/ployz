@@ -1062,6 +1062,7 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
         assert_eq!(
             added.get("staged"),
             Some(&json!([
+                "web.after",
                 "web.cpuLimit",
                 "web.healthcheck",
                 "web.image",
@@ -1071,6 +1072,7 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
                 "web.preDeployCommand",
                 "web.preDeployTimeout",
                 "web.privateDns",
+                "web.replaceEntrypoint",
                 "web.replicas",
                 "web.restartPolicy",
                 "web.snapshotBeforeStart",
@@ -1099,14 +1101,14 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
         let got = ok(store, &["get", "web"]);
         assert_eq!(
             got.pointer("/settings").unwrap().as_array().unwrap().len(),
-            19
+            21
         );
         // Read beside a Service, its domains show even when it has none.
         assert_eq!(got.get("domains"), Some(&json!([])));
         // Service names are lowercase, so `WEB` reads Service `web` with its domains.
         assert_eq!(ok(store, &["get", "WEB"]).get("domains"), Some(&json!([])));
         assert_eq!(
-            got.pointer("/settings/10"),
+            got.pointer("/settings/12"),
             Some(&json!({ "path": "web.replicas", "value": 3, "default": 1, "apply": "staged" }))
         );
         assert_eq!(
@@ -2706,6 +2708,7 @@ fn a_standalone_deploy_names_the_generated_domains_to_remove() {
                     hostname: None,
                     prefix: Some(ployz_core::DomainPrefix::parse(prefix).unwrap()),
                     port: None,
+                    login: None,
                 },
                 &Trusted::default(),
             )
@@ -3813,11 +3816,11 @@ fn get_patch_get_round_trips_and_the_environment_shows_only_what_is_set() {
         assert_eq!(whole.get("values"), None);
         assert_eq!(
             whole["hidden_defaults"],
-            json!(14),
-            "the 19 Settings less the 5 shown"
+            json!(16),
+            "the 21 Settings less the 5 shown"
         );
         let all = ok(store, &["get", "--all"]);
-        assert_eq!(all["settings"].as_array().unwrap().len(), 19);
+        assert_eq!(all["settings"].as_array().unwrap().len(), 21);
         assert_eq!(all.get("hidden_defaults"), None);
 
         ok(store, &["set", "web.memLimit=1GiB"]);

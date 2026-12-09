@@ -43,9 +43,7 @@ export function useRuntimeContainers(organizationSlug: string) {
 
 /** The Services the Container rows make up. */
 export function useRuntimeServiceRecords(organizationSlug: string) {
-  const containers = useRuntimeContainers(organizationSlug);
-  const { at } = useRuntimeHubStatus(organizationSlug);
-  return servicesOf(containers, at ?? "");
+  return servicesOf(useRuntimeContainers(organizationSlug));
 }
 
 /** The direct runtime fields: they don't imply DNS publication, route binding, certificate use or service health. */
