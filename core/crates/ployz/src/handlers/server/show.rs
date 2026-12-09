@@ -147,7 +147,11 @@ fn never_joined(observed: &MachineObservation) -> String {
 }
 
 fn membership_cell(observed: &MachineObservation) -> Cell {
-    if observed.membership != MembershipObservation::Down && storage_stuck(observed).is_some() {
+    if matches!(
+        observed.membership,
+        MembershipObservation::Up | MembershipObservation::Suspect
+    ) && storage_stuck(observed).is_some()
+    {
         return Cell::status("degraded (storage)", Tone::Change);
     }
     Cell::status(
