@@ -40,9 +40,7 @@ pub const STOP_GRACE_PERIOD_DEFAULT: u16 = 30;
 /// one after another, so ten minutes lets a queue worker finish a long job without one
 /// stuck replica holding a Deploy for an hour.
 pub const STOP_GRACE_PERIOD_MAX: u16 = 600;
-/// Seconds the pre-deploy command may run when `preDeployTimeout` is unset.
 pub const PRE_DEPLOY_TIMEOUT_DEFAULT: u16 = 300;
-/// The longest `preDeployTimeout`, in seconds.
 pub const PRE_DEPLOY_TIMEOUT_MAX: u16 = 3600;
 
 /// Validation errors identify the setting, never echo credentials or authored values.
