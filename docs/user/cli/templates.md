@@ -33,6 +33,9 @@ ployz template install n8n
 Installing a template stages its Services, Volumes, Configs, and generated public domains in one
 atomic batch. Nothing runs until you run `ployz deploy`.
 
+The passwords and [keypairs](../services/variables.md#generate-a-keypair) a template generates
+are made and sealed on your computer, so Ployz Cloud never sees them.
+
 ### Options
 
 - `--name PREFIX`: prefix staged Service, Volume, and Config names (for example `--name analytics`).

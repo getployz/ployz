@@ -157,7 +157,7 @@ describe("useInstallTemplate", () => {
     );
     const sealerSpy = vi.fn(async () => sealerInstance);
     vi.spyOn(sealingMod, "useSealing").mockReturnValue({ state: "ready", prepare: vi.fn(), sealer: sealerSpy });
-    vi.spyOn(madeSecretMod, "madeSecret").mockResolvedValue("generated-random-value");
+    vi.spyOn(madeSecretMod, "madeSecret").mockResolvedValue({ value: "generated-random-value" });
 
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>

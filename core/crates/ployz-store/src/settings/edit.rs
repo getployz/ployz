@@ -109,8 +109,8 @@ impl Edit {
     }
 
     /// Each generated secret request this edit carries, replaced where the edit holds it
-    /// by what `seal` makes of it (with `generated` metadata preserved); `None` leaves
-    /// the request for the Store to generate and seal.
+    /// by what `seal` makes of it (with `generated` metadata preserved), beside a
+    /// keypair's public half; `None` leaves the request for the Store to generate and seal.
     ///
     /// # Errors
     /// What `seal` refuses, and, through `refuse`, the Store's refusal of an edit or
@@ -118,7 +118,9 @@ impl Edit {
     pub fn map_generated_secrets<E>(
         &mut self,
         refuse: impl Fn(RpcError) -> E,
-        mut seal: impl FnMut(GeneratedSecret<'_>) -> Result<Option<ClientSealedValue>, E>,
+        mut seal: impl FnMut(
+            GeneratedSecret<'_>,
+        ) -> Result<Option<(ClientSealedValue, Option<String>)>, E>,
     ) -> Result<(), E> {
         for found in self.generated_secrets().map_err(&refuse)? {
             let secret = GeneratedSecret {
@@ -126,7 +128,7 @@ impl Edit {
                 key: &found.key,
                 generator: found.secret.generator(),
             };
-            let Some(sealed) = seal(secret)? else {
+            let Some((sealed, public)) = seal(secret)? else {
                 continue;
             };
             let Some(slot) = found.origin.slot(&mut self.changes) else {
@@ -134,7 +136,7 @@ impl Edit {
                     "A secret's place in the edit moved",
                 )));
             };
-            *slot = found.secret.sealed(&sealed);
+            *slot = found.secret.sealed(&sealed, public.as_deref());
         }
         Ok(())
     }
@@ -414,12 +416,12 @@ impl GeneratedSecret<'_> {
         self.generator
     }
 
-    /// Generate a fresh random value matching [`Self::generator`].
+    /// A fresh value matching [`Self::generator`], and a keypair's public half.
     ///
     /// # Errors
     /// `unavailable` when there is no randomness to draw from.
-    pub fn generate(&self) -> Result<String, RpcError> {
-        variables::generate(self.generator)
+    pub fn generate(&self) -> Result<variables::MadeSecret, RpcError> {
+        variables::made(self.generator)
     }
 }
 

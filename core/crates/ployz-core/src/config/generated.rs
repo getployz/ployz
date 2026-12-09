@@ -1,44 +1,105 @@
 //! Generated variables: a value written `${{ secret(32, "a-zA-Z") }}` that the Config
-//! Store fills with random characters, once per Environment.
+//! Store fills with random characters, once per Environment, and a sealed private key
+//! written `${{ keypair("ed25519", "PUBLIC_KEY") }}` whose public half lands in the
+//! plain variable it names, made only where the private half is sealed.
 
 use std::fmt;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use zeroize::Zeroizing;
 
-/// How a generated variable's value is made: `length` characters drawn uniformly
-/// from `charset`, written as `secret` takes it, such as `a-zA-Z0-9`.
+/// How a generated variable's value is made.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+pub enum Generator {
+    Characters(Characters),
+    Keypair(Keypair),
+}
+
+/// `length` characters drawn uniformly from `charset`, written as `secret` takes it,
+/// such as `a-zA-Z0-9`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(
     rename_all = "camelCase",
     deny_unknown_fields,
-    try_from = "StoredGenerator"
+    try_from = "StoredCharacters"
 )]
-pub struct Generator {
+pub struct Characters {
     length: u16,
     charset: String,
 }
 
-/// A [`Generator`] as stored, checked as `secret` checks it before it is one.
+/// [`Characters`] as stored, checked as `secret` checks them before they are.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct StoredGenerator {
+struct StoredCharacters {
     length: u16,
     charset: String,
 }
 
-impl TryFrom<StoredGenerator> for Generator {
+impl TryFrom<StoredCharacters> for Characters {
     type Error = GeneratorError;
 
-    fn try_from(stored: StoredGenerator) -> Result<Self, Self::Error> {
+    fn try_from(stored: StoredCharacters) -> Result<Self, Self::Error> {
         Self::new(stored.length, &stored.charset)
     }
 }
 
-/// Why text that calls `secret` is not a generated value.
+/// A private key, sealed, whose public half is the plain variable `public` of the
+/// same Service. Both halves are written in `encoding`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(
+    rename_all = "camelCase",
+    deny_unknown_fields,
+    try_from = "StoredKeypair"
+)]
+pub struct Keypair {
+    keypair: KeyAlgorithm,
+    public: String,
+    encoding: KeyEncoding,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StoredKeypair {
+    keypair: KeyAlgorithm,
+    public: String,
+    encoding: KeyEncoding,
+}
+
+impl TryFrom<StoredKeypair> for Keypair {
+    type Error = GeneratorError;
+
+    fn try_from(stored: StoredKeypair) -> Result<Self, Self::Error> {
+        Self::new(stored.keypair, &stored.public, stored.encoding)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum KeyAlgorithm {
+    Ed25519,
+}
+
+/// How both halves of a [`Keypair`] are written: the 32-byte private seed and the
+/// 32-byte public key.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum KeyEncoding {
+    /// URL-safe base64 without padding, as Sentry Relay reads its credentials.
+    #[default]
+    Base64url,
+    Base64,
+    Hex,
+}
+
+/// Why text that calls `secret` or `keypair` is not a generated value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum GeneratorError {
-    #[error("`${{{{ secret(…) }}}}` must be the whole value")]
+    #[error("`${{{{ secret(…) }}}}` and `${{{{ keypair(…) }}}}` must be the whole value")]
     NotWhole,
     #[error("secret takes a length, then a quoted charset: secret(32, \"a-zA-Z0-9\")")]
     Malformed,
@@ -48,6 +109,18 @@ pub enum GeneratorError {
         "secret's charset is printable ASCII and ranges such as a-z, with at least two different characters and no spaces, quotes or backslashes, even inside a range"
     )]
     Charset,
+    #[error(
+        "keypair takes quoted arguments: the algorithm, the variable for the public key, and optionally an encoding: keypair(\"ed25519\", \"PUBLIC_KEY\", \"base64url\")"
+    )]
+    KeypairMalformed,
+    #[error("keypair's algorithm is \"ed25519\"")]
+    KeypairAlgorithm,
+    #[error(
+        "keypair's public key variable is letters, digits and _, not starting with a digit, at most 128 characters"
+    )]
+    KeypairPublic,
+    #[error("keypair's encoding is \"base64url\", \"base64\" or \"hex\"")]
+    KeypairEncoding,
 }
 
 /// The fingerprint an [arriving](super::VariableValue::Arriving) generated variable is
@@ -60,23 +133,40 @@ pub const MIN_LENGTH: u16 = 8;
 pub const MAX_LENGTH: u16 = 256;
 
 impl Generator {
-    /// The generator `text` asks for: `None` when it calls no `secret`, so it is
-    /// ordinary text. `$${{ secret() }}` is the literal text, as for references.
+    /// The generator `text` asks for: `None` when it calls neither `secret` nor
+    /// `keypair`, so it is ordinary text. `$${{ secret() }}` is the literal text, as
+    /// for references.
     ///
     /// # Errors
-    /// [`GeneratorError`] when `text` calls `secret` beside other text, or with a
-    /// length or charset it can't take.
+    /// [`GeneratorError`] when `text` calls one beside other text, or with arguments
+    /// it can't take.
     pub fn parse(text: &str) -> Result<Option<Self>, GeneratorError> {
-        let Some(call) = whole_call(text) else {
-            return if calls_secret(text) {
+        let Some((function, call)) = whole_call(text) else {
+            return if calls_generator(text) {
                 Err(GeneratorError::NotWhole)
             } else {
                 Ok(None)
             };
         };
-        let args = call.trim();
+        match function {
+            Function::Secret => Characters::parse_args(call.trim()).map(Self::Characters),
+            Function::Keypair => Keypair::parse_args(call.trim()).map(Self::Keypair),
+        }
+        .map(Some)
+    }
+
+    /// # Errors
+    /// [`GeneratorError::Length`] or [`GeneratorError::Charset`] for one `secret`
+    /// refuses.
+    pub fn new(length: u16, charset: &str) -> Result<Self, GeneratorError> {
+        Characters::new(length, charset).map(Self::Characters)
+    }
+}
+
+impl Characters {
+    fn parse_args(args: &str) -> Result<Self, GeneratorError> {
         if args.is_empty() {
-            return Self::new(DEFAULT_LENGTH, DEFAULT_CHARSET).map(Some);
+            return Self::new(DEFAULT_LENGTH, DEFAULT_CHARSET);
         }
         let (length, charset) = match args.split_once(',') {
             Some((length, charset)) => (length.trim(), Some(quoted(charset.trim())?)),
@@ -86,7 +176,7 @@ impl Generator {
             return Err(GeneratorError::Malformed);
         }
         let length = length.parse().map_err(|_| GeneratorError::Length)?;
-        Self::new(length, charset.unwrap_or(DEFAULT_CHARSET)).map(Some)
+        Self::new(length, charset.unwrap_or(DEFAULT_CHARSET))
     }
 
     /// # Errors
@@ -111,43 +201,180 @@ impl Generator {
     /// The distinct characters the value is drawn from, in ASCII order.
     #[must_use]
     pub fn alphabet(&self) -> Vec<u8> {
-        // Every way to make a Generator checked its charset.
         expand(&self.charset).unwrap_or_default()
+    }
+}
+
+impl Keypair {
+    fn parse_args(args: &str) -> Result<Self, GeneratorError> {
+        let args = args
+            .split(',')
+            .map(|arg| {
+                arg.trim()
+                    .strip_prefix('"')
+                    .and_then(|rest| rest.strip_suffix('"'))
+                    .ok_or(GeneratorError::KeypairMalformed)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let (algorithm, public, encoding) = match args.as_slice() {
+            [algorithm, public] => (*algorithm, *public, None),
+            [algorithm, public, encoding] => (*algorithm, *public, Some(*encoding)),
+            _ => return Err(GeneratorError::KeypairMalformed),
+        };
+        let algorithm = match algorithm {
+            "ed25519" => KeyAlgorithm::Ed25519,
+            _ => return Err(GeneratorError::KeypairAlgorithm),
+        };
+        let encoding = match encoding {
+            None => KeyEncoding::default(),
+            Some("base64url") => KeyEncoding::Base64url,
+            Some("base64") => KeyEncoding::Base64,
+            Some("hex") => KeyEncoding::Hex,
+            Some(_) => return Err(GeneratorError::KeypairEncoding),
+        };
+        Self::new(algorithm, public, encoding)
+    }
+
+    /// # Errors
+    /// [`GeneratorError::KeypairPublic`] when `public` can't name a variable.
+    pub fn new(
+        algorithm: KeyAlgorithm,
+        public: &str,
+        encoding: KeyEncoding,
+    ) -> Result<Self, GeneratorError> {
+        let names_a_variable = public.len() <= 128
+            && public.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && public
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !names_a_variable {
+            return Err(GeneratorError::KeypairPublic);
+        }
+        Ok(Self {
+            keypair: algorithm,
+            public: public.to_owned(),
+            encoding,
+        })
+    }
+
+    /// The plain variable of the same Service that holds the public half.
+    #[must_use]
+    pub fn public_variable(&self) -> &str {
+        &self.public
+    }
+
+    /// The private half made from `seed`, and its public half, each in this keypair's
+    /// encoding.
+    #[must_use]
+    pub fn made_from(&self, seed: &[u8; 32]) -> (Zeroizing<String>, String) {
+        let KeyAlgorithm::Ed25519 = self.keypair;
+        let public = ed25519_dalek::SigningKey::from_bytes(seed)
+            .verifying_key()
+            .to_bytes();
+        (
+            Zeroizing::new(self.encoding.encode(seed)),
+            self.encoding.encode(&public),
+        )
+    }
+
+    /// Whether `text` is a public key this keypair could have made.
+    #[must_use]
+    pub fn admits_public(&self, text: &str) -> bool {
+        let KeyAlgorithm::Ed25519 = self.keypair;
+        self.encoding
+            .decode(text)
+            .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+            .is_some_and(|bytes| ed25519_dalek::VerifyingKey::from_bytes(&bytes).is_ok())
+    }
+}
+
+impl KeyEncoding {
+    fn encode(self, bytes: &[u8]) -> String {
+        match self {
+            Self::Base64url => URL_SAFE_NO_PAD.encode(bytes),
+            Self::Base64 => STANDARD.encode(bytes),
+            Self::Hex => bytes.iter().map(|byte| format!("{byte:02x}")).collect(),
+        }
+    }
+
+    fn decode(self, text: &str) -> Option<Vec<u8>> {
+        match self {
+            Self::Base64url => URL_SAFE_NO_PAD.decode(text).ok(),
+            Self::Base64 => STANDARD.decode(text).ok(),
+            Self::Hex => {
+                if text.len() % 2 != 0 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                    return None;
+                }
+                (0..text.len())
+                    .step_by(2)
+                    .map(|at| u8::from_str_radix(text.get(at..at + 2)?, 16).ok())
+                    .collect()
+            }
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Base64url => "base64url",
+            Self::Base64 => "base64",
+            Self::Hex => "hex",
+        }
     }
 }
 
 impl fmt::Display for Generator {
     /// The value as written, so a read shows what to type to ask for it again.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "${{{{ secret({}, \"{}\") }}}}",
-            self.length, self.charset
-        )
+        match self {
+            Self::Characters(Characters { length, charset }) => {
+                write!(formatter, "${{{{ secret({length}, \"{charset}\") }}}}")
+            }
+            Self::Keypair(Keypair {
+                keypair: KeyAlgorithm::Ed25519,
+                public,
+                encoding,
+            }) => write!(
+                formatter,
+                "${{{{ keypair(\"ed25519\", \"{public}\", \"{}\") }}}}",
+                encoding.name()
+            ),
+        }
     }
 }
 
-/// The arguments of `${{ secret(…) }}` when it is the whole of `text`.
-fn whole_call(text: &str) -> Option<&str> {
+#[derive(Clone, Copy)]
+enum Function {
+    Secret,
+    Keypair,
+}
+
+/// The function and arguments of `${{ secret(…) }}` or `${{ keypair(…) }}` when it is
+/// the whole of `text`.
+fn whole_call(text: &str) -> Option<(Function, &str)> {
     let body = text.strip_prefix("${{")?.strip_suffix("}}")?.trim();
     if body.contains("{{") || body.contains("}}") {
         return None;
     }
-    body.strip_prefix("secret")?
-        .trim_start()
-        .strip_prefix('(')?
-        .strip_suffix(')')
+    let (function, rest) = called(body)?;
+    Some((function, rest.strip_suffix(')')?))
 }
 
-/// Whether an unescaped `${{` in `text` opens a `secret` call.
-fn calls_secret(text: &str) -> bool {
+/// The generator function `text` opens with, and what follows its `(`.
+fn called(text: &str) -> Option<(Function, &str)> {
+    [("secret", Function::Secret), ("keypair", Function::Keypair)]
+        .into_iter()
+        .find_map(|(name, function)| {
+            let rest = text.strip_prefix(name)?.trim_start().strip_prefix('(')?;
+            Some((function, rest))
+        })
+}
+
+/// Whether an unescaped `${{` in `text` opens a `secret` or `keypair` call.
+fn calls_generator(text: &str) -> bool {
     text.match_indices("${{").any(|(at, _)| {
         let escaped = at > 0 && text.as_bytes().get(at - 1) == Some(&b'$');
         let after = text.get(at + 3..).unwrap_or_default().trim_start();
-        !escaped
-            && after
-                .strip_prefix("secret")
-                .is_some_and(|rest| rest.trim_start().starts_with('('))
+        !escaped && called(after).is_some()
     })
 }
 
@@ -202,25 +429,46 @@ mod tests {
         Generator::parse(text).unwrap().unwrap()
     }
 
+    fn characters(text: &str) -> Characters {
+        match parsed(text) {
+            Generator::Characters(characters) => characters,
+            Generator::Keypair(_) => panic!("{text} is a keypair"),
+        }
+    }
+
+    fn keypair(text: &str) -> Keypair {
+        match parsed(text) {
+            Generator::Keypair(keypair) => keypair,
+            Generator::Characters(_) => panic!("{text} is a secret"),
+        }
+    }
+
+    fn decoded(text: &str) -> [u8; 32] {
+        URL_SAFE_NO_PAD.decode(text).unwrap().try_into().unwrap()
+    }
+
     #[test]
     fn secret_with_no_arguments_is_32_alphanumerics() {
-        let generator = parsed("${{ secret() }}");
+        let generator = characters("${{ secret() }}");
         assert_eq!(generator.length(), 32);
         assert_eq!(generator.alphabet().len(), 62);
     }
 
     #[test]
     fn secret_takes_a_length_and_a_charset() {
-        let generator = parsed("${{secret( 48 , \"a-zA-Z\" )}}");
+        let generator = characters("${{secret( 48 , \"a-zA-Z\" )}}");
         assert_eq!(generator.length(), 48);
         assert_eq!(generator.alphabet().len(), 52);
-        assert_eq!(parsed("${{ secret(16) }}").alphabet().len(), 62);
+        assert_eq!(characters("${{ secret(16) }}").alphabet().len(), 62);
     }
 
     #[test]
     fn a_charset_mixes_ranges_and_characters() {
-        assert_eq!(parsed("${{ secret(8, \"a-c_-\") }}").alphabet(), b"-_abc");
-        assert_eq!(parsed("${{ secret(8, \"-ab\") }}").alphabet(), b"-ab");
+        assert_eq!(
+            characters("${{ secret(8, \"a-c_-\") }}").alphabet(),
+            b"-_abc"
+        );
+        assert_eq!(characters("${{ secret(8, \"-ab\") }}").alphabet(), b"-ab");
     }
 
     #[test]
@@ -236,6 +484,129 @@ mod tests {
         assert!(serde_json::from_str::<Generator>(r#"{"length":3,"charset":"a-z"}"#).is_err());
         assert!(serde_json::from_str::<Generator>(r#"{"length":32,"charset":"a"}"#).is_err());
         assert!(serde_json::from_str::<Generator>(r#"{"length":32,"charset":"a'b"}"#).is_err());
+    }
+
+    #[test]
+    fn keypair_names_its_public_variable_and_defaults_to_base64url() {
+        let generated = keypair("${{ keypair(\"ed25519\", \"RELAY_PUBLIC_KEY\") }}");
+        assert_eq!(generated.public_variable(), "RELAY_PUBLIC_KEY");
+        assert_eq!(generated.encoding, KeyEncoding::Base64url);
+        assert_eq!(
+            keypair("${{keypair( \"ed25519\" , \"PUB\" , \"hex\" )}}").encoding,
+            KeyEncoding::Hex
+        );
+    }
+
+    #[test]
+    fn a_keypair_written_back_parses_to_itself_and_stores_as_it_reads() {
+        for text in [
+            "${{ keypair(\"ed25519\", \"PUB\") }}",
+            "${{ keypair(\"ed25519\", \"PUB\", \"base64\") }}",
+        ] {
+            let generator = parsed(text);
+            assert_eq!(parsed(&generator.to_string()), generator);
+            let stored = serde_json::to_string(&generator).unwrap();
+            assert_eq!(
+                serde_json::from_str::<Generator>(&stored).unwrap(),
+                generator
+            );
+        }
+        assert_eq!(
+            serde_json::to_string(&parsed("${{ keypair(\"ed25519\", \"PUB\") }}")).unwrap(),
+            r#"{"keypair":"ed25519","public":"PUB","encoding":"base64url"}"#
+        );
+        assert!(
+            serde_json::from_str::<Generator>(
+                r#"{"keypair":"ed25519","public":"1PUB","encoding":"hex"}"#
+            )
+            .is_err()
+        );
+    }
+
+    /// Sentry Relay's own credentials: its secret key is the 32-byte seed and its
+    /// public key the Ed25519 point, both URL-safe base64 without padding.
+    #[test]
+    fn an_ed25519_keypair_matches_sentry_relays_credentials() {
+        let relay = keypair("${{ keypair(\"ed25519\", \"RELAY_PUBLIC_KEY\") }}");
+        let seed = decoded("OvXFVm1tIUi8xDTuyHX1SSqdMc8nCt2qU9IUaH5p7oU");
+        let (secret, public) = relay.made_from(&seed);
+        assert_eq!(
+            secret.as_str(),
+            "OvXFVm1tIUi8xDTuyHX1SSqdMc8nCt2qU9IUaH5p7oU"
+        );
+        assert_eq!(public, "JOaR2bHZ31zYjFojC7UhPOidzfT3qOQgT9WEBw1JAKU");
+        assert!(relay.admits_public(&public));
+    }
+
+    #[test]
+    fn each_encoding_writes_both_halves_and_admits_only_its_own_public_keys() {
+        let seed = decoded("OvXFVm1tIUi8xDTuyHX1SSqdMc8nCt2qU9IUaH5p7oU");
+        let hex = keypair("${{ keypair(\"ed25519\", \"PUB\", \"hex\") }}");
+        let (secret, public) = hex.made_from(&seed);
+        assert_eq!(secret.len(), 64);
+        assert_eq!(
+            public,
+            "24e691d9b1d9df5cd88c5a230bb5213ce89dcdf4f7a8e4204fd584070d4900a5"
+        );
+        assert!(hex.admits_public(&public));
+        let base64 = keypair("${{ keypair(\"ed25519\", \"PUB\", \"base64\") }}");
+        let (_, public) = base64.made_from(&seed);
+        assert_eq!(public, "JOaR2bHZ31zYjFojC7UhPOidzfT3qOQgT9WEBw1JAKU=");
+        assert!(base64.admits_public(&public));
+        let url = keypair("${{ keypair(\"ed25519\", \"PUB\") }}");
+        for refused in [
+            "JOaR2bHZ31zYjFojC7UhPOidzfT3qOQgT9WEBw1JAKU=",
+            "JOaR2bHZ31zYjFojC7UhPOidzfT3qOQgT9WEBw1JA",
+            "${{ web.KEY }}",
+            "",
+        ] {
+            assert!(!url.admits_public(refused), "{refused}");
+        }
+    }
+
+    #[test]
+    fn bad_keypair_arguments_are_refused() {
+        for (text, error) in [
+            ("${{ keypair() }}", GeneratorError::KeypairMalformed),
+            (
+                "${{ keypair(\"ed25519\") }}",
+                GeneratorError::KeypairMalformed,
+            ),
+            (
+                "${{ keypair(ed25519, PUB) }}",
+                GeneratorError::KeypairMalformed,
+            ),
+            (
+                "${{ keypair(\"ed25519\", \"A\", \"hex\", \"x\") }}",
+                GeneratorError::KeypairMalformed,
+            ),
+            (
+                "${{ keypair(\"rsa\", \"PUB\") }}",
+                GeneratorError::KeypairAlgorithm,
+            ),
+            (
+                "${{ keypair(\"ed25519\", \"1PUB\") }}",
+                GeneratorError::KeypairPublic,
+            ),
+            (
+                "${{ keypair(\"ed25519\", \"\") }}",
+                GeneratorError::KeypairPublic,
+            ),
+            (
+                "${{ keypair(\"ed25519\", \"PUB\", \"pem\") }}",
+                GeneratorError::KeypairEncoding,
+            ),
+            (
+                "x ${{ keypair(\"ed25519\", \"PUB\") }}",
+                GeneratorError::NotWhole,
+            ),
+        ] {
+            assert_eq!(Generator::parse(text), Err(error), "{text}");
+        }
+        assert_eq!(
+            Generator::parse("$${{ keypair(\"ed25519\", \"PUB\") }}"),
+            Ok(None)
+        );
     }
 
     /// Each shape a variable is stored in today, from Working, Saved and Applied State

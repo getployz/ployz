@@ -159,7 +159,7 @@ pub use trusted::{
     Approval, Asks, ObservationFailure, ObservationStage, RunningObservation, SealingRecipient,
     Signers, Trusted, VolumeObservation,
 };
-pub use variables::{DEFAULT_SECRET_GENERATOR, holds_secret_text};
+pub use variables::{DEFAULT_SECRET_GENERATOR, MadeSecret, holds_secret_text};
 pub use volume::birth::VolumeRestored;
 pub use volume::size::{Unheld, VolumeResized};
 

@@ -377,6 +377,157 @@ fn a_client_sealed_generated_secret_respects_fill_vs_replace_and_keeps_sealed() 
     );
 }
 
+const RELAY_KEYPAIR: &str = r#"${{ keypair("ed25519", "RELAY_PUBLIC_KEY") }}"#;
+
+/// The public half a keypair makes from a seed of `n`s, in base64url.
+fn public_key(n: u8) -> String {
+    let Ok(Some(ployz_core::config::Generator::Keypair(keypair))) =
+        ployz_core::config::Generator::parse(RELAY_KEYPAIR)
+    else {
+        panic!("RELAY_KEYPAIR is a keypair");
+    };
+    keypair.made_from(&[n; 32]).1
+}
+
+/// `web.env.KEY` sealed in the browser as a keypair's private half, with `public` beside it.
+fn private_key(key: &str, generated: &str, n: u8, public: Option<&str>, replace: bool) -> Value {
+    let mut value = json!({ "secret": backend::client_sealed(&uuid(2), &uuid(3), key, n) });
+    value["secret"]["generated"] = json!(generated);
+    if replace {
+        value["secret"]["replace"] = json!(true);
+    }
+    if let Some(public) = public {
+        value["secret"]["public"] = json!(public);
+    }
+    value
+}
+
+#[test]
+fn a_keypair_s_private_key_is_only_ever_sealed_and_its_public_key_lands_beside_it() {
+    let store = backend::open();
+    shop(&store);
+    let path = "web.env.RELAY_SECRET_KEY";
+    refused(&store, path, json!(RELAY_KEYPAIR), "always sealed");
+    refused(
+        &store,
+        path,
+        private_key("RELAY_SECRET_KEY", RELAY_KEYPAIR, 1, None, true),
+        "comes with its public key",
+    );
+    for wrong in [
+        "not-a-key",
+        "${{ web.PORT }}",
+        &format!("{}=", public_key(1)),
+    ] {
+        refused(
+            &store,
+            path,
+            private_key("RELAY_SECRET_KEY", RELAY_KEYPAIR, 1, Some(wrong), true),
+            "comes with its public key",
+        );
+    }
+    refused(
+        &store,
+        "web.env.PASSWORD",
+        private_key(
+            "PASSWORD",
+            r#"${{ secret(32) }}"#,
+            1,
+            Some(&public_key(1)),
+            true,
+        ),
+        "public comes only with a keypair",
+    );
+
+    edit(
+        &store,
+        path,
+        private_key(
+            "RELAY_SECRET_KEY",
+            RELAY_KEYPAIR,
+            1,
+            Some(&public_key(1)),
+            true,
+        ),
+    )
+    .unwrap();
+    assert_eq!(value(&store, path), json!({ "secret": true }));
+    assert_eq!(
+        value(&store, "web.env.RELAY_PUBLIC_KEY"),
+        json!(public_key(1))
+    );
+
+    // A retried write keeps the stored pair, both halves.
+    let retried = edit(
+        &store,
+        path,
+        private_key(
+            "RELAY_SECRET_KEY",
+            RELAY_KEYPAIR,
+            2,
+            Some(&public_key(2)),
+            true,
+        ),
+    )
+    .unwrap();
+    assert!(staged(&retried).is_empty(), "{retried:?}");
+    assert_eq!(
+        value(&store, "web.env.RELAY_PUBLIC_KEY"),
+        json!(public_key(1))
+    );
+}
+
+/// The Store never makes a private key, even with the Cluster's key to seal it to: one
+/// it is asked to generate waits, Pending, for a person's browser to make and seal it.
+#[test]
+fn a_keypair_the_store_is_asked_to_generate_waits_for_the_browser() {
+    let store = backend::open();
+    shop(&store);
+    let (_, trusted) = cluster();
+    let generated = r#"${{ keypair("ed25519", "SIGNING_PUBLIC", "hex") }}"#;
+    edit_trusted(
+        &store,
+        "web.env.SIGNING_KEY",
+        json!({ "secret": { "generate": generated } }),
+        &trusted,
+    )
+    .unwrap();
+    assert_eq!(
+        value(&store, "web.env.SIGNING_KEY"),
+        json!({ "secret": false })
+    );
+    let error = try_deploy(&store).unwrap_err();
+    assert!(
+        error.message.contains("Deploy from the dashboard"),
+        "{error:?}"
+    );
+
+    let Ok(Some(ployz_core::config::Generator::Keypair(keypair))) =
+        ployz_core::config::Generator::parse(generated)
+    else {
+        panic!("a keypair");
+    };
+    let public = keypair.made_from(&[5; 32]).1;
+    let fill = private_key("SIGNING_KEY", generated, 1, Some(&public), false);
+    edit(&store, "web.env.SIGNING_KEY", fill).unwrap();
+    assert_eq!(
+        value(&store, "web.env.SIGNING_KEY"),
+        json!({ "secret": true })
+    );
+    assert_eq!(value(&store, "web.env.SIGNING_PUBLIC"), json!(public));
+
+    // A second browser's late fill keeps the pair the first one wrote.
+    let late = private_key(
+        "SIGNING_KEY",
+        generated,
+        2,
+        Some(&keypair.made_from(&[6; 32]).1),
+        false,
+    );
+    edit(&store, "web.env.SIGNING_KEY", late).unwrap();
+    assert_eq!(value(&store, "web.env.SIGNING_PUBLIC"), json!(public));
+}
+
 #[test]
 fn a_generated_secret_honors_a_custom_generator_and_refuses_an_invalid_one() {
     let store = backend::open();

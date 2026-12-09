@@ -173,6 +173,29 @@ PIN=${{ secret(8, "0-9") }}
 - Before Ployz 0.3.6, a value typed as `${{ secret(32) }}` was saved as that text. Values saved
   then stay as they are; typing it now makes a value.
 
+### Generate a keypair
+
+A [template](../cli/templates.md) can make an Ed25519 keypair for a service, such as the
+credentials Sentry Relay signs with:
+
+```sh
+RELAY_SECRET_KEY=${{ keypair("ed25519", "RELAY_PUBLIC_KEY") }}
+```
+
+- The private key is sealed, like any [sealed secret](#seal-a-secret). It's made on the computer
+  that installs the template, in your browser or by `ployz template install`, and Ployz Cloud
+  never sees it.
+- The public key goes in the plain variable the keypair names, here `RELAY_PUBLIC_KEY` on the
+  same service. Other services can [reference](#reference-another-services-variable) it, as
+  `${{ relay.RELAY_PUBLIC_KEY }}`.
+- Both are written in URL-safe base64 without padding, as Sentry Relay reads them. Add
+  `"base64"` (standard, padded) or `"hex"` as a third argument for another encoding. The
+  private key is the key's 32-byte seed.
+- Each environment makes its own pair. A [copy](../environments/environments.md) or a
+  [preview](../environments/preview-environments.md) makes a new one at its first deploy from
+  the dashboard, and fills in the public key with it.
+- A keypair is always sealed: a plain variable can't hold one.
+
 ## Reference another service's variable
 
 A reference fills a variable with another variable's value. Write `${{ SERVICE.KEY }}` for
