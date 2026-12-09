@@ -729,9 +729,10 @@ impl LocalMachine {
             ),
             _ => None,
         };
-        let (clock, window) = match clock {
+        let standing: Vec<Signed<ServiceVersion>>;
+        let (versions, clock, window) = match clock {
             Some(live) => match session_over(versions, &live) {
-                None => (Some(live), Window::Live),
+                None => (versions, Some(live), Window::Live),
                 Some(over) => match self.admitted_while_live(versions).await {
                     Some(at) => {
                         let then = SessionClock {
@@ -739,12 +740,24 @@ impl LocalMachine {
                             ended: Vec::new(),
                             cluster: live.cluster,
                         };
-                        (Some(then), Window::Over)
+                        (versions, Some(then), Window::Over)
                     }
-                    None => return Ok(Err(over)),
+                    None => {
+                        standing = versions
+                            .iter()
+                            .filter(|version| {
+                                session_over(std::slice::from_ref(version), &live).is_none()
+                            })
+                            .cloned()
+                            .collect();
+                        if standing.is_empty() {
+                            return Ok(Err(over));
+                        }
+                        (standing.as_slice(), Some(live), Window::Live)
+                    }
                 },
             },
-            None => (None, Window::Live),
+            None => (versions, None, Window::Live),
         };
         let trusted = match clock.clone() {
             Some(clock) => record.trusted_keys().with_session_clock(clock),
