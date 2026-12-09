@@ -838,6 +838,10 @@ impl VolumeStorage {
         bound: u64,
         stop: &Stop,
     ) -> Result<(), String> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "runs in the Volume's receive task, which the RPC doesn't await, and stop kills it through ZfsChild"
+        )]
         let mut send = ZfsChild::spawn(
             Command::new(&self.zfs)
                 .args(["send", snapshot])

@@ -300,6 +300,10 @@ pub(crate) async fn send(
         args.push(format!("{dataset}@{}", snapshot_of(base.upload)));
     }
     args.push(format!("{dataset}@{}", snapshot_of(reserved.upload)));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a streaming send: begin::READ_BOUND bounds its first record, and a later stall holds only the backup task under BACKING_UP"
+    )]
     let mut child = Command::new(zfs)
         .args(&args)
         .stdin(Stdio::null())

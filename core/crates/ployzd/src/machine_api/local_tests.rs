@@ -5732,6 +5732,8 @@ mod set_volume_copy {
     /// the whole process.
     #[cfg(feature = "verify-faults")]
     mod fault_lines {
+        #![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
+
         use std::os::unix::process::ExitStatusExt;
 
         use super::*;

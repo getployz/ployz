@@ -252,6 +252,10 @@ pub(super) fn read_virtualization(proc_dir: &Path) -> (Virtualization, Option<Er
         return (Virtualization::OpenVz, None);
     }
     // It exits 1 when it prints `none`, so its output is the answer either way.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+    )]
     let output = match Command::new("systemd-detect-virt").output() {
         Ok(output) => output,
         Err(source) => {
@@ -339,6 +343,10 @@ fn read_disks(root: Filesystem) -> (Option<Vec<Disk>>, Vec<Error>) {
     let output = ["MOUNTPOINTS", "MOUNTPOINT"]
         .into_iter()
         .find_map(|mounts| {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+            )]
             let mut command = Command::new("lsblk");
             command.args([
                 "-J",

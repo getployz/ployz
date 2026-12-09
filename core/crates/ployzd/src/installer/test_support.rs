@@ -1,5 +1,7 @@
 //! Fixtures for installer contract tests that re-run the test binary against fake host commands.
 
+#![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
+
 use std::{
     env,
     ffi::OsString,

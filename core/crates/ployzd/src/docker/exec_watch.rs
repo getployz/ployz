@@ -406,6 +406,8 @@ async fn exited_within(process: &OwnedFd, grace: Option<Duration>) -> std::io::R
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
+
     use super::*;
 
     /// An attached exec's watch waits on its command while the client goes away, and the

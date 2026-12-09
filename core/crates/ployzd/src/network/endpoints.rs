@@ -120,6 +120,10 @@ pub(crate) fn has_ipv4_route() -> bool {
 
 /// In the C locale, so [`ipv4_route`] can read the kernel's refusal.
 fn route_get_command(destination: &str) -> std::process::Command {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "ip route get answers from the kernel at once"
+    )]
     let mut command = std::process::Command::new("ip");
     command
         .args(["-4", "route", "get", destination])

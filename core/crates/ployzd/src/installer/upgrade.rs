@@ -485,6 +485,10 @@ async fn launch_worker(
         data_dir.display(),
         run_dir.display()
     );
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "LAUNCH_TIMEOUT, and kill_on_drop past it; the worker it starts runs under RuntimeMaxSec"
+    )]
     let mut command = Command::new("systemd-run");
     command
         .arg(format!("--unit={unit}"))
@@ -544,6 +548,10 @@ enum WorkerState {
 }
 
 async fn worker_state(attempt_id: MachineUpgradeAttemptId) -> Result<WorkerState, Error> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "systemctl show is one D-Bus call, which systemctl times out after 25s"
+    )]
     let output = Command::new("systemctl")
         .args([
             "show",

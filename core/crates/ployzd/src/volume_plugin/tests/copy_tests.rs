@@ -2,6 +2,8 @@
 //! convergence after a failure at every sub-step, and two Machines moving one Volume
 //! through the real send server with every request replayed late.
 
+#![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
+
 use std::{
     sync::{
         Arc, Mutex as StdMutex,

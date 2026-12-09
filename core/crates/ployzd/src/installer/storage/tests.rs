@@ -1,5 +1,7 @@
 //! ZFS preparation contracts with isolated host command adapters.
 
+#![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
+
 use super::*;
 use crate::installer::test_support::{fixture, run_contract_child_with_environment, write_script};
 use std::{
