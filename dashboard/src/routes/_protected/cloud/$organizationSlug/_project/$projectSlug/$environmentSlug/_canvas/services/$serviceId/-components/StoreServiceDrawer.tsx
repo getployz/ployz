@@ -519,9 +519,9 @@ function StorePreDeploy({ state }: { state: StoreService }) {
         <SettingsGroup label="Pre-deploy command" commit="change" control={
           <Button type="button" variant="ghost" size="icon-sm" aria-label="Remove pre-deploy command"
             onClick={() => {
-              if (!configured) return close();
-              state.set("preDeployCommand", null);
-              if (isSet(state, "preDeployTimeout", "300")) state.set("preDeployTimeout", null);
+              const set = (["preDeployCommand", "preDeployTimeout"] as const).filter((name) => isSet(state, name, name === "preDeployTimeout" ? "300" : undefined));
+              if (set.length === 0) return close();
+              state.edit(set.map((name) => ({ op: "unset", path: state.path(name) })));
             }}>
             <XIcon />
           </Button>
