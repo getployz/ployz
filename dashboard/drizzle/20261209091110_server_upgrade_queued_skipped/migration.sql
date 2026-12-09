@@ -1,0 +1,5 @@
+ALTER TABLE "server_upgrade_attempt" ADD COLUMN "skipped_because" text;--> statement-breakpoint
+ALTER TABLE "server_upgrade_attempt" ADD CONSTRAINT "server_upgrade_attempt_skipped_check" CHECK (("outcome" = 'skipped') = ("skipped_because" is not null));--> statement-breakpoint
+ALTER TABLE "server_upgrade_attempt" ADD CONSTRAINT "server_upgrade_attempt_skipped_because_check" CHECK ("skipped_because" is null or "skipped_because" in ('busy','offline','unreachable','stopped'));--> statement-breakpoint
+ALTER TABLE "server_upgrade_attempt" DROP CONSTRAINT "server_upgrade_attempt_outcome_check", ADD CONSTRAINT "server_upgrade_attempt_outcome_check" CHECK ("outcome" in ('queued','running','succeeded','failed','interrupted','unknown','skipped'));--> statement-breakpoint
+ALTER TABLE "server_upgrade_attempt" DROP CONSTRAINT "server_upgrade_attempt_ended_check", ADD CONSTRAINT "server_upgrade_attempt_ended_check" CHECK (("outcome" in ('queued', 'running')) = ("ended_at" is null));

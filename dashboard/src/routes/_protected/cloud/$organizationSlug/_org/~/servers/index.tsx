@@ -4,8 +4,7 @@ import { OPERATE_REFUSED } from "#/modules/machines/server-policy.hooks";
 import { regionLabels } from "#/modules/machines/server-region-rules";
 import { useRegions } from "#/modules/machines/server-regions.hooks";
 import { useServers } from "#/modules/machines/use-servers";
-import { NEWEST_RELEASE } from "#/modules/server-upgrade/server-upgrade";
-import { channelReleaseQueryOptions, latestServerUpgradesQueryOptions } from "#/modules/server-upgrade/server-upgrade.queries";
+import { channelReleasesQueryOptions, latestServerUpgradesQueryOptions } from "#/modules/server-upgrade/server-upgrade.queries";
 import { prefetchRemote } from "#/collections/route-data";
 import { AddServerDialog } from "#/modules/machines/add-server/add-server-dialog";
 import { FirstRun } from "./-components/first-run-card";
@@ -25,11 +24,10 @@ export const Route = createFileRoute(
   "/_protected/cloud/$organizationSlug/_org/~/servers/",
 )({
   staticData: { section: "servers" },
-  // The release on the Servers' own line waits for the versions they report.
   loader: ({ params, context }) => prefetchRemote(
     context,
     latestServerUpgradesQueryOptions(params.organizationSlug),
-    channelReleaseQueryOptions(NEWEST_RELEASE),
+    channelReleasesQueryOptions(params.organizationSlug),
     organizationMembersQueryOptions(params.organizationSlug),
   ),
   component: RouteComponent,

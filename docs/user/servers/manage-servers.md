@@ -803,8 +803,8 @@ Each server's page shows the Ployz release it runs. When a newer release is out 
 organization's channel (Stable unless you [choose Beta](#choose-stable-or-beta-releases)) and a
 server is behind, the top of the **Servers** page offers **Upgrade to `0.3.1`**.
 Click it to upgrade every server that's behind, one at a time in name order. Your apps keep running
-while they do. While an upgrade runs, the top of the page reads **Upgrading 1/4**, and the server
-upgrading reads **Upgrading**.
+while they do. Every server it takes reads **Queued** right away, the server upgrading reads
+**Upgrading**, and the top of the page names it: **Upgrading web-2 · 2 of 4**. A reload shows the same.
 
 When you upgrade from `0.3.0-beta.6`, where [the first server needs
 SSH](#servers-on-02-or-030-beta6-and-earlier), upgrade every server back to back: upgraded servers don't
@@ -840,9 +840,15 @@ other servers wait: automatic upgrades skip that release until a newer one is ou
 reads **Upgrade failed**, and the top of the page offers **Upgrade to `0.3.1`** to carry on yourself.
 On the server's page, **Show details** has the exact error to copy, and **Try again** retries. Once an upgrade of that release succeeds, automatic upgrades pick it up again.
 
-Every member of the organization gets one email about it, naming the server, the release, and
-whether it went back to the release it ran before. Members who set **Failed automatic upgrades** to **None** under
-[Notifications](../account/notifications.md) don't. An upgrade you start by hand sends no email.
+A server that was busy with another install, went offline or couldn't be reached when its turn came
+reads **Didn't upgrade**, and its page says why: **`0.3.1` didn't start: web-1 was busy with another
+install or upgrade.** Nothing changed on it, and the other servers carry on.
+
+Each of these puts one notification per server in the [Inbox](../account/notifications.md), and a later
+upgrade that succeeds clears it. An upgrade that failed, rolled back, or stopped reporting for 20
+minutes also sends every member one email, naming the server, the release, and where it was left,
+whether it ran automatically or you started it. Members who set **Failed upgrades** to **None** under
+[Notifications](../account/notifications.md) don't get it.
 
 ### Upgrade one server
 
@@ -880,8 +886,9 @@ Ingress doors closed, so your apps stop answering on ports 80 and 443. To open t
 ### Upgrade from the CLI
 
 `ployz server upgrade --all` does what **Upgrade to `0.3.1`** does: Ployz Cloud upgrades every server
-behind your organization's channel, one at a time in name order. It names those servers and returns
-once the upgrade starts; `ployz server ls` shows each server's release as it goes. It needs you
+behind your organization's channel, one at a time in name order. It names those servers and follows
+each to its outcome, naming any server that didn't start and why. Ctrl-C stops following, not the
+upgrade. It needs you
 signed in, without `--context` or `--connect`. Without Ployz Cloud, name each server instead. The
 [Ployz agent](../account/agent-sidebar.md) can upgrade every server behind the same way.
 
