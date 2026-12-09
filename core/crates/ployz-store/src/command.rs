@@ -615,8 +615,7 @@ commands! {
 /// Writes of one Environment in one transaction, in order: all apply or none do.
 /// Each create keeps its own caller-minted ID, so a retry replays it; the rest apply
 /// again. Generated `AddDomain` commands are allowed (Cloud reserves the Cluster Domain
-/// for them); custom hostnames and other commands needing trusted evidence (a repository
-/// or branch) are refused inside a Batch.
+/// for them); a custom hostname is added after the Batch, on its own.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct Batch {
