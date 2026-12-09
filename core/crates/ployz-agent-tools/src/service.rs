@@ -203,9 +203,8 @@ impl ServiceAdd {
             .collect();
         let planned = cx.one(&TemplatePlanQuery {
             environment: scope.clone(),
-            spec: Some(Box::new(spec)),
             name: Some(self.name.to_string()),
-            ..TemplatePlanQuery::default()
+            ..TemplatePlanQuery::of(spec)
         })?;
         if planned.services.values().all(|name| *name != self.name) {
             return Err(Refusal::invalid(

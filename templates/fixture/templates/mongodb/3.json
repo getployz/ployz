@@ -5,7 +5,6 @@
   "icon": "mongodb",
   "id": "mongodb",
   "name": "MongoDB",
-  "schema": 1,
   "services": [
     {
       "env": {
@@ -49,11 +48,11 @@
       "startCommand": "docker-entrypoint.sh mongod --ipv6 --bind_ip ::,0.0.0.0 --setParameter diagnosticDataCollectionEnabled=false",
       "template": {
         "id": "mongodb",
-        "version": 2
+        "version": 3
       }
     }
   ],
-  "version": 2,
+  "version": 3,
   "volumes": [
     {
       "key": "mongodb-data",

@@ -54,6 +54,8 @@ export type TemplateConfigFile = { name: ConfigFileName, content: string, mode?:
 
 export type TemplateEnvEntry = { value: string, exported?: boolean, secret?: boolean, };
 
+export type TemplateFeature = never;
+
 export type TemplateGroup = { name: string, members: Array<string>, children?: Array<TemplateGroup>, };
 
 export type TemplateHealthcheck = TemplateHttpHealthcheck | TemplateCommandHealthcheck;
@@ -62,7 +64,11 @@ export type TemplateHttpHealthcheck = { path: string, timeoutSeconds?: number, }
 
 export type TemplateIndex = { templates: Array<TemplateIndexEntry>, };
 
-export type TemplateIndexEntry = { id: string, version: number, schema: number, name: string, description: string, category: string, appVersion?: string,
+export type TemplateIndexEntry = { id: string, version: number,
+/**
+ * The spec's `requires`, so a picker hides what it can't install without fetching it.
+ */
+requires?: Array<TemplateFeature>, name: string, description: string, category: string, appVersion?: string,
 /**
  * The icon's path, relative to `index.json`.
  */
@@ -80,7 +86,11 @@ export type TemplateService = { key: string, source: TemplateSource, template?: 
 
 export type TemplateSource = { "kind": "image", image: string, };
 
-export type TemplateSpec = { schema: number, id?: string, version?: number, appVersion?: string, name: string, description: string, category: string, icon: string, inputs?: Array<TemplateInput>, services: Array<TemplateService>, volumes?: Array<TemplateVolume>, configs?: Array<TemplateConfig>, groups?: Array<TemplateGroup>, };
+export type TemplateSpec = {
+/**
+ * The features a reader must implement to install this template.
+ */
+requires?: Array<TemplateFeature>, id?: string, version?: number, appVersion?: string, name: string, description: string, category: string, icon: string, inputs?: Array<TemplateInput>, services: Array<TemplateService>, volumes?: Array<TemplateVolume>, configs?: Array<TemplateConfig>, groups?: Array<TemplateGroup>, };
 
 export type TemplateVolume = { key: string, sizeGb?: number, sharedWrites?: boolean, mounts: Array<TemplateMount>, };
 

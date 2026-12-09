@@ -329,6 +329,7 @@ pub fn generated_files() -> [(&'static str, String); 8] {
 enum Constant {
     Number(i128),
     Text(&'static str),
+    List(&'static [&'static str]),
 }
 
 impl Constant {
@@ -336,12 +337,13 @@ impl Constant {
         match self {
             Self::Number(number) => number.to_string(),
             Self::Text(text) => format!("{text:?}"),
+            Self::List(items) => format!("{items:?}"),
         }
     }
 }
 
 fn cloud_contract_constants() -> Vec<(&'static str, Constant)> {
-    use Constant::{Number, Text};
+    use Constant::{List, Number, Text};
     use ployz_core::cloud_contract as contract;
     vec![
         ("UPLOAD_LIMIT", Number(contract::UPLOAD_LIMIT as i128)),
@@ -370,6 +372,7 @@ fn cloud_contract_constants() -> Vec<(&'static str, Constant)> {
             Number(contract::CLOCK_SKEW_MILLIS.into()),
         ),
         ("ACK_WAIT_MILLIS", Number(contract::ACK_WAIT_MILLIS.into())),
+        ("TEMPLATE_FEATURES", List(ployz_store::TEMPLATE_FEATURES)),
     ]
 }
 

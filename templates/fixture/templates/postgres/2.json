@@ -1,54 +1,11 @@
 {
-  "appVersion": "3",
-  "category": "analytics",
-  "description": "Privacy-friendly website analytics without cookies, backed by PostgreSQL.",
-  "groups": [
-    {
-      "children": [],
-      "members": [
-        "umami",
-        "postgres"
-      ],
-      "name": "Umami"
-    }
-  ],
-  "icon": "umami",
-  "id": "umami",
-  "name": "Umami",
-  "schema": 1,
+  "appVersion": "18",
+  "category": "database",
+  "description": "A relational database for most web apps, with SSL on by default.",
+  "icon": "postgres",
+  "id": "postgres",
+  "name": "PostgreSQL",
   "services": [
-    {
-      "env": {
-        "APP_SECRET": {
-          "value": "${{ secret(64, \"0-9a-f\") }}"
-        },
-        "DATABASE_TYPE": {
-          "value": "postgresql"
-        },
-        "DATABASE_URL": {
-          "value": "${{ postgres.DATABASE_URL }}"
-        },
-        "PORT": {
-          "value": "3000"
-        }
-      },
-      "healthcheck": {
-        "path": "/api/heartbeat",
-        "timeoutSeconds": 60
-      },
-      "key": "umami",
-      "public": {
-        "port": 3000
-      },
-      "source": {
-        "image": "ghcr.io/umami-software/umami:3",
-        "kind": "image"
-      },
-      "template": {
-        "id": "umami",
-        "version": 2
-      }
-    },
     {
       "env": {
         "DATABASE_URL": {
@@ -81,7 +38,7 @@
         },
         "POSTGRES_DB": {
           "exported": true,
-          "value": "umami"
+          "value": "ployz"
         },
         "POSTGRES_PASSWORD": {
           "exported": true,
@@ -106,7 +63,7 @@
       },
       "template": {
         "id": "postgres",
-        "version": 1
+        "version": 2
       }
     }
   ],

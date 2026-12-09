@@ -2677,7 +2677,7 @@ fn service_add_creates_a_database_from_its_template_with_a_password_nobody_sees(
     );
     assert_eq!(
         settings["db.template"],
-        json!({ "id": "postgres", "version": 1 })
+        json!({ "id": "postgres", "version": 2 })
     );
     assert_eq!(
         settings["db.healthcheck"]["command"],

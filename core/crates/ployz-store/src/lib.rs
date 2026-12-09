@@ -148,13 +148,14 @@ pub use teardown::{
     SetEnvironmentAsks,
 };
 pub use template::{
-    MissingTemplateSecret, PlannedTemplateGroup, TemplateCommandHealthcheck, TemplateConfig,
-    TemplateConfigFile, TemplateDomainChoice, TemplateEnvEntry, TemplateGroup, TemplateHealthcheck,
-    TemplateHttpHealthcheck, TemplateInput, TemplateInputKind, TemplateMount, TemplatePlanQuery,
-    TemplatePlanView, TemplatePublic, TemplateSecretKind, TemplateSecretSlot, TemplateService,
-    TemplateSource, TemplateSpec, TemplateVolume, created, validate_template_spec,
+    MissingTemplateSecret, PlannedTemplateGroup, TEMPLATE_FEATURES, TemplateCommandHealthcheck,
+    TemplateConfig, TemplateConfigFile, TemplateDomainChoice, TemplateEnvEntry, TemplateFeature,
+    TemplateGroup, TemplateHealthcheck, TemplateHttpHealthcheck, TemplateInput, TemplateInputKind,
+    TemplateMount, TemplatePlanQuery, TemplatePlanView, TemplatePublic, TemplateSecretKind,
+    TemplateSecretSlot, TemplateService, TemplateSource, TemplateSpec, TemplateVolume, created,
+    unsupported_features, validate_template_spec,
 };
-pub use template_catalog::{TEMPLATE_SCHEMA, TemplateIndex, TemplateIndexEntry};
+pub use template_catalog::{TemplateIndex, TemplateIndexEntry};
 pub use trusted::{
     Approval, Asks, ObservationFailure, ObservationStage, RunningObservation, SealingRecipient,
     Signers, Trusted, VolumeObservation,
