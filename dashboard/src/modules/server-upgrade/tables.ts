@@ -9,6 +9,8 @@ import {
   DEFAULT_SERVER_UPGRADE_SETTINGS,
   RELEASE_CHANNELS,
   type ReleaseChannel,
+  SKIP_REASONS,
+  type SkipReason,
   UPGRADE_OUTCOMES,
   UPGRADE_TRIGGERS,
   type UpgradeOutcome,
@@ -42,6 +44,7 @@ export const serverUpgradeAttempt = pgTable(
     outcome: text("outcome").default("running").notNull().$type<UpgradeOutcome>(),
     stage: text("stage"),
     error: text("error"),
+    skippedBecause: text("skipped_because").$type<SkipReason>(),
     inngestRunId: text("inngest_run_id").notNull(),
     startedAt: timestamp("started_at", { mode: "date", withTimezone: true }).notNull(),
     endedAt: timestamp("ended_at", { mode: "date", withTimezone: true }),
@@ -55,8 +58,10 @@ export const serverUpgradeAttempt = pgTable(
     check("server_upgrade_attempt_trigger_check", sql`${table.trigger} in (${sqlStringLiterals(UPGRADE_TRIGGERS)})`),
     check("server_upgrade_attempt_channel_check", sql`${table.channel} in (${sqlStringLiterals(RELEASE_CHANNELS)})`),
     check("server_upgrade_attempt_outcome_check", sql`${table.outcome} in (${sqlStringLiterals(UPGRADE_OUTCOMES)})`),
-    check("server_upgrade_attempt_ended_check", sql`(${table.outcome} = 'running') = (${table.endedAt} is null)`),
+    check("server_upgrade_attempt_ended_check", sql`(${table.outcome} in ('queued', 'running')) = (${table.endedAt} is null)`),
     check("server_upgrade_attempt_error_check", sql`${table.error} is null or ${table.outcome} = 'failed'`),
+    check("server_upgrade_attempt_skipped_check", sql`(${table.outcome} = 'skipped') = (${table.skippedBecause} is not null)`),
+    check("server_upgrade_attempt_skipped_because_check", sql`${table.skippedBecause} is null or ${table.skippedBecause} in (${sqlStringLiterals(SKIP_REASONS)})`),
   ],
 );
 

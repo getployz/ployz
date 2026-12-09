@@ -2633,6 +2633,7 @@ mod tool_facts {
         "volume_update",
         "volume_remove",
         "volume_show",
+        "volume_backup",
         "volume_mirror",
         "volume_move",
         "volume_release",

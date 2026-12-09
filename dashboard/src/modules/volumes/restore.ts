@@ -35,6 +35,51 @@ export async function approvedRestore(queryClient: QueryClient, organizationSlug
   return { approval: await signStep(copyStep(copy)), expiresAt: copy.expires_at };
 }
 
+export function restoreBackupCommand(
+  environment: EnvironmentRef,
+  name: string,
+  backup: { readonly origin: string; readonly manifest: string; readonly snappedAt: number },
+  mounts?: { readonly replaces: string; readonly reviewed: number },
+  now = Date.now(),
+): ConfigCommand {
+  const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return {
+    command: "restore_backup",
+    id: crypto.randomUUID(),
+    environment,
+    name,
+    origin: backup.origin,
+    manifest: backup.manifest,
+    at: backup.snappedAt,
+    made_at: now,
+    nonce,
+    ...mounts,
+  };
+}
+
+export async function approvedBackupRestore(
+  queryClient: QueryClient,
+  organizationSlug: string,
+  staged: Pick<RestoreStaged, "namespace" | "source" | "into" | "birth">,
+  machine: MachineId,
+  backup: { readonly origin: string; readonly manifest: string; readonly record: string; readonly guid: string; readonly snappedAt: number },
+): Promise<Approved<Signed>> {
+  const copy: CopyTerms = {
+    ...await copyTerms(queryClient, organizationSlug, {
+      namespace: staged.namespace,
+      machine,
+      source: staged.source,
+      sourceBirth: null,
+      into: staged.into,
+      birth: staged.birth,
+      point: { guid: backup.guid, takenAtSeconds: Math.floor(backup.snappedAt / 1000) },
+    }),
+    backup: { manifest: backup.manifest, record: backup.record },
+    origin: backup.origin,
+  };
+  return { approval: await signStep(copyStep(copy)), expiresAt: copy.expires_at };
+}
+
 export async function restoreSignedWithProposal(queryClient: QueryClient, organizationSlug: string, terms: RestoreTerms, operation: OperationId): Promise<Signed> {
   const draft = copyStep({ ...await copyTerms(queryClient, organizationSlug, terms), operation });
   return { body: draft.step, signatures: [], proposal: await signWithPasskey(draft.bundle, "workflow") };

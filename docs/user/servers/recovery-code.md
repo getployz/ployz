@@ -59,6 +59,40 @@ type. When you add it with a line run on the server (`--command` or an install c
 run `ployz recover --connect` as below.
 `ployz recover` on that computer also uses the copy before it asks for the code.
 
+## Recover from your backup bucket
+
+A [backup bucket](../services/backups.md) keeps its own copy of the key, locked with your
+recovery code, so you can get the key back without Ployz Cloud. You need the code and the bucket's
+access key. When the bucket's region isn't `auto`, pass `--bucket-region` to `ployz server add`,
+`ployz recover` and `ployz backup adopt`.
+
+1. Add a new server that waits for the key in the bucket. It asks for the access key ID and the
+   secret access key.
+
+   ```sh
+   ployz server add ssh://root@HOST --standalone --bucket https://<endpoint>/<bucket> --context recovered
+   ```
+
+2. Give it the key. It asks for the access key again, then the code.
+
+   ```sh
+   ployz recover --bucket https://<endpoint>/<bucket>
+   ```
+
+3. Use the bucket from this cluster, and see what it holds.
+
+   ```sh
+   ployz backup adopt https://<endpoint>/<bucket>
+   ployz backup list
+   ```
+
+Restoring a volume needs Ployz Cloud: sign in with `ployz login`, then
+[restore](../services/backups.md#restore-a-backup) each volume you need into an environment.
+
+`ployz recovery rotate` moves the bucket's copy to the new code too. If it can't, it says to keep
+your old code as well. It works only when Ployz Cloud knows your servers' key, so it
+can't rotate the code of a cluster that runs without Ployz Cloud.
+
 ## When sealed values are locked
 
 After you [forget every server](manage-servers.md#forget-servers-you-deleted) and add one again,
@@ -122,8 +156,12 @@ or admin can use it.
    variable name. These are the values to set again.
 2. Type your organization's name and click **Start fresh**.
 
-Your servers make a new key, and Ployz forgets the old key and its backup, so your old code stops
-working. The list stays open: set each value again with its value, then deploy. Until you do, a
+Your servers make a new key, and Ployz forgets the old key, its backup in Ployz Cloud and your
+recovery copies. A [backup bucket](../services/backups.md)'s copy stays, and still opens with
+your old code for anyone who also has the bucket's keys. To stop the old code opening it, delete
+`ployz/sealing-key` from that bucket for good, with every version of it if the bucket keeps
+versions. A new bucket only keeps future backups away from the old
+code. The list stays open: set each value again with its value, then deploy. Until you do, a
 deploy that needs one fails with "does not open with this Cluster's Sealing Key".
 
 After that:

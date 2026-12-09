@@ -59,7 +59,8 @@ const caller = (userId: string): Caller => ({
 
 /** Each call, what an admin gets from it in a Lab with no Servers, Cluster or volumes, and the events it sends. */
 const gates: ReadonlyArray<readonly [string, Gated, string | RegExp, ReadonlyArray<string>]> = [
-  ["requestServerUpgrade", (actor) => requestServerUpgrade(actor, at) as never, "undefined", ["server/upgrade.requested"]],
+  ["requestServerUpgrade", (actor) => requestServerUpgrade(actor, at).pipe(
+    Effect.provideService(OrganizationRuntime, offlineCluster)) as never, /^\{"ok":false,"refusal":\{"code":"unavailable",/, []],
   ["requestServerWebTraffic", (actor) =>
     requestServerWebTraffic(actor, { organizationSlug: SLUG, machineId: MACHINE, requestId: MISSING, want: "off" } as never) as never, /^\{"change":\{"attemptId":"00000000-0000-4000-8000-0000000000ff","want":"off","state":"pending","requestedAt":"[^"]+"\}\}$/, ["server/web-traffic.requested"]],
   ["requestServerPolicyChange", (actor) =>

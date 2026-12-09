@@ -684,6 +684,7 @@ mod tests {
             deployed: storage_locked,
             storage_locked,
             born: false,
+            origin: None,
             recorded_storage,
             change: None,
             restore: None,

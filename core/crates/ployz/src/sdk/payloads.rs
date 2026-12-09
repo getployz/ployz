@@ -257,6 +257,12 @@ fn typescript_declarations() -> String {
     declarations.add::<super::MirrorRemoved>();
     declarations.add::<ployz_core::baton::SnapshotVolumeRequest>();
     declarations.add::<ployz_core::baton::VolumeSnapshotTaken>();
+    declarations.add::<ployz_core::BucketBackups>();
+    declarations.add::<ployz_core::BackupNowRequest>();
+    declarations.add::<ployz_core::BackupNowDone>();
+    declarations.add::<ployz_core::SetBackupBucketRequest>();
+    declarations.add::<ployz_core::BackupBucketSet>();
+    declarations.add::<ployz_core::authority::BucketRecord>();
     declarations.add::<ployz_core::baton::VolumeSnapshots>();
     declarations.add::<super::PreviewsSwept>();
     declarations.add::<super::PreviewHomes>();
@@ -297,6 +303,7 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_agent_tools::cloud::MetricsAnswer>();
     declarations.add::<ployz_agent_tools::cloud::CopiesAnswer>();
     declarations.add::<ployz_agent_tools::cloud::SnapshotsAnswer>();
+    declarations.add::<ployz_agent_tools::cloud::BackupsAnswer>();
     declarations.add::<ployz_agent_tools::cloud::OperationsAnswer>();
     declarations.add::<ployz_agent_tools::cloud::EventsAnswer>();
 

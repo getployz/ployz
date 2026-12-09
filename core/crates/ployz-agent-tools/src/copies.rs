@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 
 use super::ToolId;
 use super::act::{Run, latest, operate, operations, resolve, roster, servers};
-use super::cloud::{CopiesAnswer, OperationsAnswer, SnapshotsAnswer, VolumeCopies};
+use super::cloud::{BackupsAnswer, CopiesAnswer, OperationsAnswer, SnapshotsAnswer, VolumeCopies};
 use super::input::tool_input;
 use super::machine::{Cx, Effect, Reach, Stop, Tool, store};
 use super::refusal::{Call, Refusal};
@@ -74,7 +74,7 @@ impl Tool for VolumeShow {
     const NAME: &'static str = "volume_show";
     const STATUS: ToolId = ToolId::VolumeShow;
     const TITLE: &'static str = "Show where a Volume's data is";
-    const DESCRIPTION: &'static str = "Show where each Volume's data lives: which Server has the writable copy, which hold a Mirror, and whether it is deployed. When exactly one Volume is shown, it lists its snapshots, recent runs and how each ended.";
+    const DESCRIPTION: &'static str = "Show where each Volume's data lives: which Server has the writable copy, which hold a Mirror, and whether it is deployed. When exactly one Volume is shown, it lists its snapshots, backups, recent runs and how each ended.";
     const EFFECT: Effect = Effect::Read;
     const REACH: Reach = Reach::CloudOnly {
         local_next: Some(ToolId::EnvironmentShow),
@@ -125,6 +125,10 @@ impl Tool for VolumeShow {
             ));
             if one.recorded_storage.is_some() {
                 asks.push(Ask::Cloud(CloudQuery::Snapshots {
+                    namespace: namespace.namespace.clone(),
+                    volume: one.volume.name.clone(),
+                }));
+                asks.push(Ask::Cloud(CloudQuery::Backups {
                     namespace: namespace.namespace,
                     volume: one.volume.name.clone(),
                 }));
@@ -139,6 +143,9 @@ impl Tool for VolumeShow {
         let snapshots = answers
             .next()
             .and_then(|answer| cx.cloud::<SnapshotsAnswer>(Some(answer)).ok());
+        let backups = answers
+            .next()
+            .and_then(|answer| cx.cloud::<BackupsAnswer>(Some(answer)).ok());
         let shown = volumes
             .iter()
             .map(|listing| {
@@ -157,6 +164,12 @@ impl Tool for VolumeShow {
                         "snapshot": snapshot.snapshot,
                         "kind": snapshot.kind,
                         "taken_at": snapshot.taken_at,
+                    })).collect::<Vec<_>>()),
+                    "backups": backups.as_ref().map(|answer| answer.backups.iter().map(|backup| json!({
+                        "digest": backup.digest,
+                        "tier": backup.tier,
+                        "taken_at": backup.taken_at,
+                        "kept_until": backup.kept_until,
                     })).collect::<Vec<_>>()),
                     "runs": runs
                         .as_ref()
@@ -488,6 +501,36 @@ impl Tool for VolumeRelease {
             self.wait_seconds,
         )
         .map_err(|stop| handed_over(stop, moving))
+    }
+}
+
+tool_input! {
+    pub(crate) struct VolumeBackup {
+        /// The Volume's name, e.g. `pgdata`.
+        #[schemars(with = "String", pattern(NODE_NAME))]
+        volume: VolumeName,
+        @place,
+    }
+}
+
+impl Tool for VolumeBackup {
+    const NAME: &'static str = "volume_backup";
+    const STATUS: ToolId = ToolId::VolumeShow;
+    const TITLE: &'static str = "Back up a Volume now";
+    const DESCRIPTION: &'static str = "Back a deployed Volume up to the bucket now. Its backup shows in `volume_show` once uploaded.";
+    const EFFECT: Effect = Effect::Change { idempotent: true };
+    const REACH: Reach = Reach::CloudOnly {
+        local_next: Some(ToolId::EnvironmentShow),
+    };
+
+    fn example() -> Value {
+        json!({ "volume": "pgdata" })
+    }
+
+    fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
+        let scope = cx.scope(&self);
+        let (view, _) = volume(cx, scope, self.volume, None)?;
+        on_volume(cx, &view, VolumeRun::BackUp, (None, None), 0)
     }
 }
 

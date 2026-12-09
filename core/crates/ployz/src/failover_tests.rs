@@ -385,6 +385,7 @@ fn listing(
         deployed: true,
         storage_locked: true,
         born: false,
+        origin: None,
         recorded_storage: None,
         change: None,
         restore,
@@ -402,6 +403,7 @@ fn restoring(from: &str) -> ployz_store::RestoreListing {
         source_birth: None,
         into: None,
         birth: None,
+        backup: None,
     }
 }
 

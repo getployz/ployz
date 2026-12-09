@@ -87,6 +87,7 @@ fn image_service(key: &str, env: BTreeMap<String, TemplateEnvEntry>) -> Template
         pre_deploy_command: None,
         healthcheck: None,
         replicas: None,
+        pre_deploy_timeout: None,
         stop_grace_period: None,
         stop_signal: None,
         restart_policy: None,
@@ -105,34 +106,12 @@ fn env_val(value: &str) -> TemplateEnvEntry {
 
 #[test]
 fn every_catalog_template_plans_commits_and_lowers_cleanly() {
-    let (_keypair, trusted) = with_cluster_domain();
-    for spec in catalog::specs() {
-        let id = spec.id.as_deref().expect("catalog template has id");
-        let (store, who) = shop();
-        let planned = store
-            .read(&who, &TemplatePlanQuery::of(spec.clone()))
-            .unwrap_or_else(|err| panic!("template {id} failed to plan: {err:?}"));
+    for (id, installed) in catalog::check(&catalog::dir()) {
+        let missing =
+            installed.unwrap_or_else(|err| panic!("template {id} doesn't install: {err}"));
         assert!(
-            planned.missing_secrets.is_empty(),
+            missing.is_empty(),
             "catalog template {id} has unexpected missing secrets"
-        );
-        store
-            .write_trusted(&who, &planned.batch, &trusted)
-            .unwrap_or_else(|err| panic!("template {id} batch failed to commit: {err:?}"));
-
-        let diff = store
-            .read_trusted(
-                &who,
-                &DiffQuery {
-                    environment: EnvironmentRef::default(),
-                },
-                &trusted,
-            )
-            .unwrap_or_else(|err| panic!("template {id} diff failed: {err:?}"));
-        assert!(
-            diff.broken.is_empty(),
-            "template {id} had broken references: {:?}",
-            diff.broken
         );
     }
 }
@@ -588,6 +567,7 @@ fn sole_input_and_split_token_injection_escape_as_literals() {
             pre_deploy_command: None,
             healthcheck: None,
             replicas: None,
+            pre_deploy_timeout: None,
             stop_grace_period: None,
             stop_signal: None,
             restart_policy: None,
@@ -700,6 +680,7 @@ fn validate_template_spec_rejects_reserved_inputs_service_and_ambiguous_group_me
             pre_deploy_command: None,
             healthcheck: None,
             replicas: None,
+            pre_deploy_timeout: None,
             stop_grace_period: None,
             stop_signal: None,
             restart_policy: None,
@@ -734,6 +715,7 @@ fn validate_template_spec_rejects_reserved_inputs_service_and_ambiguous_group_me
             pre_deploy_command: None,
             healthcheck: None,
             replicas: None,
+            pre_deploy_timeout: None,
             stop_grace_period: None,
             stop_signal: None,
             restart_policy: None,
@@ -759,6 +741,59 @@ fn validate_template_spec_rejects_reserved_inputs_service_and_ambiguous_group_me
     let err = validate_template_spec(&ambiguous_group).unwrap_err();
     assert_eq!(err.code, RpcErrorCode::InvalidArgument);
     assert!(err.message.contains("ambiguous"), "{}", err.message);
+}
+
+#[test]
+fn a_keypair_s_public_key_is_a_plain_variable_other_services_and_configs_read() {
+    let (store, who) = shop();
+    let keypair = r#"${{ keypair("ed25519", "RELAY_PUBLIC_KEY") }}"#;
+    let relay = image_service(
+        "relay",
+        BTreeMap::from([("RELAY_SECRET_KEY".to_owned(), env_val(keypair))]),
+    );
+    let web = image_service(
+        "web",
+        BTreeMap::from([(
+            "TRUSTED_RELAY".to_owned(),
+            env_val("${{ relay.RELAY_PUBLIC_KEY }}"),
+        )]),
+    );
+    let mut spec = base_spec(vec![relay.clone(), web]);
+    spec.configs.push(TemplateConfig {
+        key: "relays".to_owned(),
+        files: vec![TemplateConfigFile {
+            name: ployz_core::ConfigFileName::parse("relays.yml").unwrap(),
+            content: "public_key: ${{ relay.RELAY_PUBLIC_KEY }}".to_owned(),
+            mode: None,
+            uid: None,
+            gid: None,
+        }],
+        mounts: vec![TemplateMount {
+            service: "web".to_owned(),
+            path: "/etc/relays".to_owned(),
+        }],
+    });
+    let planned = store.read(&who, &TemplatePlanQuery::of(spec)).unwrap();
+    let [slot] = planned.secret_slots.as_slice() else {
+        panic!("{:?}", planned.secret_slots);
+    };
+    assert_eq!(slot.env_key, "RELAY_SECRET_KEY");
+    assert_eq!(
+        slot.kind,
+        TemplateSecretKind::Generated {
+            generator: r#"${{ keypair("ed25519", "RELAY_PUBLIC_KEY", "base64url") }}"#.to_owned(),
+        }
+    );
+
+    let mut taken = relay;
+    taken
+        .env
+        .insert("relay_public_key".to_owned(), env_val("chosen"));
+    let error = store
+        .read(&who, &TemplatePlanQuery::of(base_spec(vec![taken])))
+        .unwrap_err();
+    assert_eq!(error.code, RpcErrorCode::InvalidArgument);
+    assert!(error.message.contains("already a variable"), "{error:?}");
 }
 
 #[test]
@@ -853,6 +888,7 @@ fn image_input_spec(image: &str, inputs: Vec<TemplateInput>) -> TemplateSpec {
             pre_deploy_command: None,
             healthcheck: None,
             replicas: None,
+            pre_deploy_timeout: None,
             stop_grace_period: None,
             stop_signal: None,
             restart_policy: None,

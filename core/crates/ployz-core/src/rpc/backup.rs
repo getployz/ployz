@@ -86,7 +86,19 @@ pub struct ListBucketBackupsRequest {}
 #[serde(deny_unknown_fields)]
 pub struct BucketBackups {
     pub record: RecordDigest,
+    pub bucket: BackupBucket,
     pub volumes: Vec<BucketVolume>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct BackupBucket {
+    #[ts(type = "string")]
+    pub endpoint: url::Url,
+    pub bucket: String,
+    pub region: String,
+    #[ts(type = "number")]
+    pub generation: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -105,12 +117,13 @@ pub struct ListedBackup {
     pub tier: Tier,
     #[ts(type = "number")]
     pub snapped: u64,
-    #[ts(type = "number")]
-    pub guid: u64,
+    pub guid: crate::SnapshotGuid,
     #[ts(type = "string")]
     pub manifest: ManifestDigest,
     #[ts(type = "number")]
     pub bound: u64,
+    #[ts(type = "number")]
+    pub kept_until: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

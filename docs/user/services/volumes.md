@@ -317,7 +317,7 @@ refusal ends with web-3's server ID. Ployz has no command for this yet. To deplo
 > volume's own server and is lost with it.
 >
 > A mirror isn't an offsite backup either. Your servers often share one provider and one account.
-> For a copy that survives losing them, see [Back up a database](databases.md#back-up-a-database).
+> For a copy that survives losing them, [back up your volumes](backups.md) to your own bucket.
 
 ## Snapshots
 

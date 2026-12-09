@@ -801,7 +801,7 @@ fn everything() -> Value {
     let managed = "00000000-0000-4000-8000-000000000003";
     let config = json!({"version":2,"privateDns":"api",
         "source":{"version":1,"type":"image","image":"registry.test/api:1","credentials":{"type":"none"}},
-        "startCommand":"serve --port 80","preDeployCommand":"migrate",
+        "startCommand":"serve --port 80","preDeployCommand":"migrate","preDeployTimeout":1800,
         "healthcheck":{"type":"command","command":"pg_isready","timeoutSeconds":90},
         "restartPolicy":"on-failure","maxRetries":4,"cpuLimit":0.5,"memLimit":2,"replicas":3,
         "updateOrder":"start-first",

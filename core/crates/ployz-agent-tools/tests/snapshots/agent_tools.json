@@ -4,7 +4,7 @@
   "title": "Ployz",
   "tools": [
     {
-      "description": "Search the Ployz docs, or read one page. A search returns the closest sections, each with path, heading and excerpt. A page returns its Markdown. Pages: production-checklist, self-hosting, account/{account,agent-sidebar,connect-an-agent,notifications,organizations,permissions,security,try-without-an-account}, builds/{build-resources-and-cache,overview,railpack-and-dockerfiles,where-builds-run}, cli/{overview,templates}, deploy/{deployments,docker-image,github,history-and-rollback,zero-downtime}, environments/{environments,preview-environments}, getting-started/{introduction,quick-start,the-basics}, observe/{activity,analytics,logs,metrics,uptime}, servers/{add-a-server,manage-servers,recovery-code}, services/{cloudflare-tunnel,configs,databases,domains,mirror-a-volume,move-a-volume,private-networking,regions,restore-a-volume,scaling,services,settings,variables,volumes}, troubleshooting/{app-not-reachable,builds,deployments,servers,trace,volumes}.",
+      "description": "Search the Ployz docs, or read one page. A search returns the closest sections, each with path, heading and excerpt. A page returns its Markdown. Pages: production-checklist, self-hosting, account/{account,agent-sidebar,connect-an-agent,notifications,organizations,permissions,security,try-without-an-account}, builds/{build-resources-and-cache,overview,railpack-and-dockerfiles,where-builds-run}, cli/{overview,templates}, deploy/{deployments,docker-image,github,history-and-rollback,zero-downtime}, environments/{environments,preview-environments}, getting-started/{introduction,quick-start,the-basics}, observe/{activity,analytics,logs,metrics,uptime}, servers/{add-a-server,manage-servers,recovery-code}, services/{backups,cloudflare-tunnel,configs,databases,domains,mirror-a-volume,move-a-volume,private-networking,regions,restore-a-volume,scaling,services,settings,variables,volumes}, troubleshooting/{app-not-reachable,builds,deployments,servers,trace,volumes}.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
@@ -713,6 +713,17 @@
                 "title": "Pre-deploy command",
                 "type": "string"
               },
+              "preDeployTimeout": {
+                "default": 300,
+                "description": "Seconds the pre-deploy command may run before the Deploy fails.",
+                "examples": [
+                  1800
+                ],
+                "maximum": 3600,
+                "minimum": 1,
+                "title": "Pre-deploy timeout",
+                "type": "integer"
+              },
               "preferredBuilder": {
                 "anyOf": [
                   {
@@ -990,6 +1001,7 @@
                     "memLimit",
                     "placement",
                     "preDeployCommand",
+                    "preDeployTimeout",
                     "preferredBuilder",
                     "privateDns",
                     "replicas",
@@ -2522,7 +2534,7 @@
       "title": "Show logs"
     },
     {
-      "description": "Show where each Volume's data lives: which Server has the writable copy, which hold a Mirror, and whether it is deployed. When exactly one Volume is shown, it lists its snapshots, recent runs and how each ended.",
+      "description": "Show where each Volume's data lives: which Server has the writable copy, which hold a Mirror, and whether it is deployed. When exactly one Volume is shown, it lists its snapshots, backups, recent runs and how each ended.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
@@ -3064,6 +3076,43 @@
       },
       "read_only": false,
       "title": "Release a Volume from its run"
+    },
+    {
+      "description": "Back a deployed Volume up to the bucket now. Its backup shows in `volume_show` once uploaded.",
+      "destructive": false,
+      "gate": "never",
+      "idempotent": true,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "environment": {
+            "description": "Environment name, e.g. `staging`. Defaults to the one you are in.",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          },
+          "project": {
+            "description": "Project name. Defaults to the one you are in.",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          },
+          "volume": {
+            "description": "The Volume's name, e.g. `pgdata`.",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "volume"
+        ],
+        "type": "object"
+      },
+      "name": "volume_backup",
+      "open_world": false,
+      "output_schema": {
+        "type": "object"
+      },
+      "read_only": false,
+      "title": "Back up a Volume now"
     },
     {
       "description": "Make one Server's copy the Volume's writable copy when no Server has one, right away, or roll the Volume back to a snapshot. The copy must be the only one left, and a Mirror's lacks anything written after its last sync. Either way the Service runs on the restored data only after the next deploy. May need a person.",
