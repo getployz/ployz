@@ -18,7 +18,9 @@ import {
 } from "#/form";
 import { strictParseOptions } from "#/lib/schema";
 import { NOT_A_HOSTNAME, storedHostname } from "#/modules/config-store/store-hostname";
+import type { ServiceRouteLogin } from "@ployz/sdk";
 import { domainPortSchema } from "./domain-port";
+import { DomainLoginFields, useDomainLogin } from "./domain-login";
 
 /** A public DNS name with a dot: labels of letters, digits and inner hyphens. The Store checks the rest. */
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/u;
@@ -32,8 +34,8 @@ const isUnicodeNameForTheStore = (hostname: string) => !isAscii(hostname) && hos
 const isHostname = (hostname: string) =>
   !NOT_A_HOSTNAME.test(hostname) && (isAsciiHostname(hostname) || isUnicodeNameForTheStore(hostname));
 
-/** A custom domain as the dialog edits it: a blank port follows the container's PORT. */
-export type CustomDomain = { hostname: string; targetPort: number | null };
+/** A custom domain as the dialog edits it: a blank port follows the container's PORT, and `login` is set only when it changed. */
+export type CustomDomain = { hostname: string; targetPort: number | null; login?: ServiceRouteLogin | null };
 
 /** ASCII lowercase; the Store turns the rest to punycode itself. */
 const submittedHostname = (hostname: string) => isAscii(hostname) ? hostname.toLowerCase() : hostname;
@@ -73,6 +75,7 @@ const customDomainFormSchema = (taken: ReadonlySet<string>) => Schema.toStandard
 
 export function CustomDomainDialog({
   route,
+  login = null,
   initial,
   refusal,
   hostnameFixed = false,
@@ -82,6 +85,7 @@ export function CustomDomainDialog({
   onSubmit,
 }: {
   route?: CustomDomain;
+  login?: ServiceRouteLogin | null;
   /** A new domain's typed values, as before the Store refused them. */
   initial?: CustomDomain;
   /** Why the Store refused `initial`, shown until the hostname changes. */
@@ -94,6 +98,7 @@ export function CustomDomainDialog({
   onClose: () => void;
   onSubmit: (next: CustomDomain) => void;
 }) {
+  const loginState = useDomainLogin(login);
   const form = useAppForm({
     ...appFormOptions.strictSchema({
       defaultValues: {
@@ -104,7 +109,10 @@ export function CustomDomainDialog({
       validators: [validateOnChangeOrBlur(customDomainFormSchema(new Set(takenHostnames.map(storedHostname))))],
     }),
     onSubmit: ({ schemaOutputs }) => {
-      onSubmit(schemaOutputs[0]);
+      loginState.check();
+      if (loginState.login === null) return;
+      const login = loginState.login.value;
+      onSubmit(login === undefined ? schemaOutputs[0] : { ...schemaOutputs[0], login });
       onClose();
     },
   });
@@ -119,7 +127,7 @@ export function CustomDomainDialog({
                 {route ? "Edit custom domain" : "Add custom domain"}
               </DialogTitle>
               <DialogDescription>
-                Point a domain you own at this service.
+                {route ? "Change the port it reaches, or who can open it." : "Point a domain you own at this service."}
               </DialogDescription>
             </DialogHeader>
             <FieldGroup>
@@ -158,6 +166,7 @@ export function CustomDomainDialog({
                   />
                 )}
               </form.Field>
+              {route ? <DomainLoginFields state={loginState} /> : null}
             </FieldGroup>
             <DialogFooter>
               <DialogClose
