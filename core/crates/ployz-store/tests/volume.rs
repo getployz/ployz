@@ -1010,6 +1010,7 @@ fn a_deploy_of_named_services_asks_to_accept_a_staged_volume_removal() {
         .read(
             &who,
             &PlanQuery {
+                reapply: Vec::new(),
                 services: vec![ServiceName::parse("web").unwrap()],
                 ..PlanQuery::default()
             },

@@ -1,8 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { Effect, Redacted } from "effect";
 import { checkCloudflareSetup, listCloudflareZoneNames, openPublicPorts, setUpCloudflare } from "#/modules/ingress/cloudflare.setup.server";
-import { CheckCloudflareInput, ListCloudflareZonesInput, SetUpCloudflareInput, SwitchDoorsInput } from "#/modules/ingress/doors";
-import { observeClusterIngress, planDoorsSwitch, readClusterIngress, requestDoorsSwitch, reviewSwitch } from "#/modules/ingress/doors.server";
+import { CheckCloudflareInput, ListCloudflareZonesInput, RequestSwitchInput, SetUpCloudflareInput, SwitchDoorsInput } from "#/modules/ingress/doors";
+import { observeClusterIngress, planDoorsSwitch, prepareSwitchTap, readClusterIngress, requestDoorsSwitch, reviewSwitch } from "#/modules/ingress/doors.server";
 import { listPublicAddresses } from "#/modules/ingress/addresses.server";
 import { requireOperator } from "#/modules/ingress/doors.access.server";
 import { requireAccess } from "#/modules/organization/access.server";
@@ -88,11 +88,16 @@ export const openPublicPortsServerFn = createServerFn({ method: "POST" })
     return yield* openPublicPorts(organization.id);
   })));
 
+export const prepareSwitchTapServerFn = createServerFn({ method: "POST" })
+  .middleware(authenticated)
+  .validator(strictValidator(SwitchDoorsInput))
+  .handler(({ context, data }) => runActor(context, prepareSwitchTap(context.actor, data.organizationSlug, data.to)));
+
 /** Switch the Cluster's web traffic. The human confirmed the review the page showed. */
 export const switchDoorsServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
-  .validator(strictValidator(SwitchDoorsInput))
+  .validator(strictValidator(RequestSwitchInput))
   .handler(({ context, data }) => runActor(context, Effect.gen(function* () {
     const { organization, userId } = yield* requireOperator(context.actor, data.organizationSlug);
-    return yield* requestDoorsSwitch({ organizationId: organization.id, userId, to: data.to });
+    return yield* requestDoorsSwitch({ organizationId: organization.id, userId, to: data.to, signed: data.signed });
   })));
