@@ -1,6 +1,7 @@
 //! Runtime planning impact of a requested spec against an observed one.
 
 use super::*;
+use crate::PullPolicy;
 use crate::{ByteQuantity, ContainerObservation, LOG_DRIVER};
 
 /// Return the runtime action needed to reconcile the requested serving shape.

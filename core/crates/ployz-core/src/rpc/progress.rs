@@ -4,6 +4,7 @@ use ts_rs::TS;
 
 use super::{CodecError, OpaquePayload, RpcResponse};
 use crate::ContainerId;
+use crate::ServerStep;
 
 /// What a Machine reports doing for one call on a progress row.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -75,42 +76,6 @@ impl ServerPhase {
             Self::Stopping => ServerStep::Stopping,
             Self::Removing => ServerStep::Removing,
             Self::PreparingVolumes => ServerStep::PreparingVolumes,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum ServerStep {
-    Admitting,
-    Queued,
-    Pulling,
-    Creating,
-    Starting,
-    Settling,
-    Rotating,
-    Stopping,
-    Removing,
-    PreparingVolumes,
-    #[serde(other)]
-    Unrecognized,
-}
-
-impl ServerStep {
-    #[must_use]
-    pub const fn doing(self) -> &'static str {
-        match self {
-            Self::Admitting => "checking the request",
-            Self::Queued => "queued",
-            Self::Pulling => "pulling",
-            Self::Creating => "creating",
-            Self::Starting => "starting",
-            Self::Settling => "waiting for health",
-            Self::Rotating => "switching",
-            Self::Stopping => "stopping",
-            Self::Removing => "removing",
-            Self::PreparingVolumes => "preparing volumes",
-            Self::Unrecognized => "working",
         }
     }
 }

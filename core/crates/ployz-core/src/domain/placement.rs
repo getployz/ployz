@@ -126,7 +126,7 @@ pub enum JoinedServer<'a> {
     Read {
         subnet: crate::MachineSubnet,
         /// When its join was approved, if the Machine record keeps it.
-        joined: Option<crate::authority::Timestamp>,
+        joined: Option<crate::canonical::Timestamp>,
         /// Its `region` label's value, if it has one.
         label: Option<&'a str>,
     },

@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::evidence::Evidence;
+use crate::rpc_error::Evidence;
 use crate::{
     EnrollRequest, RecoveryCode, RecoveryCopy, RecoverySeed, SealedSealingKey, SealingKeyBackup,
     SealingPublicKey,

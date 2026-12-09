@@ -5,8 +5,8 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
 
-use super::error::{RpcError, RpcErrorCode};
-use super::evidence::{Departure, Evidence};
+use crate::rpc_error::{Departure, Evidence};
+use crate::rpc_error::{RpcError, RpcErrorCode};
 use crate::{
     ContainerId, ContainerKind, ContainerLimits, ContainerObservation, Namespace,
     ResolvedServiceSpec, authority::Signed,

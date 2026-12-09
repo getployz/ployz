@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::error::RpcError;
+use crate::rpc_error::RpcError;
 use crate::{DockerVolume, DockerVolumeId, DockerVolumeName, VolumeIncarnation};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]

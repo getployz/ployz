@@ -8,7 +8,7 @@ use std::{
 };
 use ts_rs::TS;
 
-use super::error::RpcError;
+use crate::rpc_error::RpcError;
 use crate::{
     AdvertisedEndpoint, CapabilityName, Machine, MachineId, MachineName, MachineObservation,
     MachineRuntime, MachineUpdate, PinnedAddresses, SelectedEndpoint, StorageChoice,

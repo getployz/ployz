@@ -602,7 +602,7 @@ fn operator_rows() -> Vec<Row> {
             "operator/start-exec-refused",
             OperatorError::StartExec {
                 container: "c".into(),
-                source: TransportError::from(ployz_core::rpc::hinted_status(
+                source: TransportError::from(ployz_core::hinted_status(
                     tonic::Code::PermissionDenied,
                     &io::Error::other("needs Full access"),
                     serde_json::json!({

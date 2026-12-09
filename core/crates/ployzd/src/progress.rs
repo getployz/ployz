@@ -545,7 +545,7 @@ async fn drive(
                 };
                 let encoded = ployz_core::ProgressFrame::Progress(frame)
                     .encode()
-                    .map_err(|error| ployz_core::rpc::caused_status(tonic::Code::Internal, &error));
+                    .map_err(|error| ployz_core::caused_status(tonic::Code::Internal, &error));
                 if sender.send(encoded).is_err() {
                     return;
                 }

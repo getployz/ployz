@@ -22,7 +22,7 @@ pub struct EnrollmentSnapshot {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::domain::optional_declared"
+        deserialize_with = "crate::doors::optional_declared"
     )]
     #[ts(optional)]
     pub doors: Option<crate::IngressDoors>,

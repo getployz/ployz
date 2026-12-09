@@ -363,6 +363,14 @@ pub fn is_built_image(image: &str) -> bool {
     image.starts_with(BUILD_REPOSITORY_PREFIX)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PullPolicy {
+    Always,
+    Missing,
+    Never,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

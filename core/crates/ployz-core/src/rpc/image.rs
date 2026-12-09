@@ -3,8 +3,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::error::{RpcError, RpcErrorCode};
-use super::evidence::{CodedRefusal, Evidence};
+use crate::rpc_error::{CodedRefusal, Evidence};
+use crate::rpc_error::{RpcError, RpcErrorCode};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ListImagesRequest {

@@ -11,7 +11,6 @@
 pub mod admission;
 pub mod birth;
 pub mod bucket;
-pub mod canonical;
 pub mod confirmation;
 pub mod copy;
 pub mod coverage;
@@ -42,6 +41,8 @@ pub mod validity;
 pub mod version;
 pub mod version_draft;
 
+use crate::canonical;
+pub use crate::canonical::{CanonicalError, Timestamp};
 pub use admission::{DataReach, needs_signature, reach};
 pub use birth::{
     Against, Approved, Before, BirthError, Births, Held, HeldContainer, MountLines, Mounts,
@@ -51,7 +52,6 @@ pub use bucket::{
     BucketApproval, BucketFacts, BucketRecord, InstalledBucket, RecordDigest, VerifiedBucket,
     bucket_challenge,
 };
-pub use canonical::{CanonicalError, Timestamp};
 pub use confirmation::{
     ConfirmationDraft, ConfirmationFacts, ConfirmationStep, ConfirmationTerms,
     ConfirmationVerified, ConfirmationWindow, ConfirmedMirror, ConfirmedVolume, SkippedHolder,

@@ -15,7 +15,7 @@ impl MachineTarget {
         &self,
         visible: impl IntoIterator<Item = &'a Machine>,
     ) -> NameMatches<&'a Machine> {
-        super::machine::resolve_machine_text(self.as_str(), visible)
+        crate::domain::resolve_machine_text(self.as_str(), visible)
     }
 }
 
