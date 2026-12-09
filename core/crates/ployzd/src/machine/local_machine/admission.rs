@@ -729,46 +729,68 @@ impl LocalMachine {
             ),
             _ => None,
         };
-        let standing: Vec<Signed<ServiceVersion>>;
-        let (versions, clock, window) = match clock {
-            Some(live) => match session_over(versions, &live) {
-                None => (versions, Some(live), Window::Live),
-                Some(over) => {
-                    let lapsed;
-                    (standing, lapsed) = self.standing_versions(versions, &live).await;
-                    if standing.is_empty() {
-                        return Ok(Err(over));
-                    }
-                    match lapsed {
-                        Some(at) => {
-                            let then = SessionClock {
-                                now: at,
-                                ended: Vec::new(),
-                                cluster: live.cluster,
-                            };
-                            (standing.as_slice(), Some(then), Window::Over)
-                        }
-                        None => (standing.as_slice(), Some(live), Window::Live),
-                    }
-                }
-            },
-            None => (versions, None, Window::Live),
-        };
-        let trusted = match clock.clone() {
-            Some(clock) => record.trusted_keys().with_session_clock(clock),
-            None => record.trusted_keys(),
-        };
-        let approved = match version::verify(
-            versions,
-            &VersionFacts {
+        let check = |versions: &[Signed<ServiceVersion>],
+                     clock: Option<SessionClock>,
+                     budget: &mut Budget| {
+            let trusted = match clock {
+                Some(clock) => record.trusted_keys().with_session_clock(clock),
+                None => record.trusted_keys(),
+            };
+            let facts = VersionFacts {
                 cluster,
                 trusted: &trusted,
                 namespace,
                 creation,
                 built,
+            };
+            version::verify(versions, &facts, budget)
+        };
+        let (clock, window, approved) = match clock {
+            None => (None, Window::Live, check(versions, None, budget)),
+            Some(live) => match session_over(versions, &live) {
+                None => (
+                    Some(live.clone()),
+                    Window::Live,
+                    check(versions, Some(live), budget),
+                ),
+                Some(over) => {
+                    let fresh: Vec<_> = versions
+                        .iter()
+                        .filter(|version| lapsed(version, &live).is_none())
+                        .cloned()
+                        .collect();
+                    let mut refused = over;
+                    let mut admitted = None;
+                    if !fresh.is_empty() {
+                        match check(&fresh, Some(live.clone()), budget) {
+                            Ok(approved) => {
+                                admitted = Some((Some(live.clone()), Window::Live, Ok(approved)))
+                            }
+                            Err(refusal) => refused = refusal,
+                        }
+                    }
+                    match admitted {
+                        Some(admitted) => admitted,
+                        None => match self.admitted_while_live(versions, &live).await {
+                            Some((kept, at)) => {
+                                let then = SessionClock {
+                                    now: at,
+                                    ended: Vec::new(),
+                                    cluster: live.cluster,
+                                };
+                                (
+                                    Some(then.clone()),
+                                    Window::Over,
+                                    check(&kept, Some(then), budget),
+                                )
+                            }
+                            None => return Ok(Err(refused)),
+                        },
+                    }
+                }
             },
-            budget,
-        ) {
+        };
+        let approved = match approved {
             Ok(approved) => approved,
             Err(refusal) => return Ok(Err(refusal)),
         };
@@ -830,32 +852,34 @@ impl LocalMachine {
         }))
     }
 
-    async fn standing_versions(
+    async fn admitted_while_live(
         &self,
         versions: &[Signed<ServiceVersion>],
         live: &SessionClock,
-    ) -> (Vec<Signed<ServiceVersion>>, Option<Timestamp>) {
-        let mut standing = Vec::new();
-        let mut lapsed: Option<(GrantDigest, Timestamp)> = None;
+    ) -> Option<(Vec<Signed<ServiceVersion>>, Timestamp)> {
+        let mut kept = Vec::new();
+        let mut lapsed_grant: Option<(GrantDigest, Timestamp)> = None;
         for version in versions {
-            let Some(grant) = session_of(version) else {
-                standing.push(version.clone());
+            let grants: Vec<GrantDigest> = grants_of(version).map(GrantDigest::of).collect();
+            let Some(grant) = grants.first() else {
+                kept.push(version.clone());
                 continue;
             };
-            if session_over(std::slice::from_ref(version), live).is_none() {
-                standing.push(version.clone());
+            if lapsed(version, live).is_none()
+                || grants.iter().any(|other| other != grant)
+                || lapsed_grant
+                    .as_ref()
+                    .is_some_and(|(chosen, _)| chosen != grant)
+            {
                 continue;
             }
-            let grant = GrantDigest::of(grant);
-            if lapsed.as_ref().is_some_and(|(kept, _)| *kept != grant) {
-                continue;
-            }
-            if let Some(at) = self.admitted_at(&grant, version).await {
-                lapsed = Some((grant, lapsed.map_or(at, |(_, earliest)| earliest.min(at))));
-                standing.push(version.clone());
+            if let Some(at) = self.admitted_at(grant, version).await {
+                let earliest = lapsed_grant.map_or(at, |(_, earliest)| earliest.min(at));
+                lapsed_grant = Some((*grant, earliest));
+                kept.push(version.clone());
             }
         }
-        (standing, lapsed.map(|(_, at)| at))
+        lapsed_grant.map(|(_, at)| (kept, at))
     }
 
     async fn admitted_at(
@@ -1303,8 +1327,11 @@ fn session_over(
     versions: &[Signed<ServiceVersion>],
     clock: &SessionClock,
 ) -> Option<AuthorityRefusal> {
-    versions.iter().find_map(|version| {
-        let grant = session_of(version)?;
+    versions.iter().find_map(|version| lapsed(version, clock))
+}
+
+fn lapsed(version: &Signed<ServiceVersion>, clock: &SessionClock) -> Option<AuthorityRefusal> {
+    grants_of(version).find_map(|grant| {
         if clock.ended.contains(&GrantDigest::of(grant)) {
             return Some(AuthorityRefusal::SessionEnded);
         }
@@ -1312,13 +1339,15 @@ fn session_over(
     })
 }
 
-fn session_of(
+fn grants_of(
     version: &Signed<ServiceVersion>,
-) -> Option<&Signed<ployz_core::authority::SessionGrant>> {
-    version
-        .session
-        .as_deref()
-        .or_else(|| version.proposal.as_deref()?.session.as_deref())
+) -> impl Iterator<Item = &Signed<ployz_core::authority::SessionGrant>> {
+    version.session.as_deref().into_iter().chain(
+        version
+            .proposal
+            .as_deref()
+            .and_then(|bundle| bundle.session.as_deref()),
+    )
 }
 
 pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {

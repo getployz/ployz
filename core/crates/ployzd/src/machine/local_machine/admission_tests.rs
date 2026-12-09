@@ -1347,13 +1347,15 @@ async fn a_deploy_signed_again_after_a_session_lapsed_admits_beside_the_lapsed_v
         ),
         "a lapsed version no Member admitted stays refused alone"
     );
-    let again = session_version(&fixture, &spec, session(&fixture, later), later);
-    let retried = admit(vec![again.clone(), first.clone()]).await;
+    let early = now.plus(16 * 60 * 1000 - 1);
+    let retry = session_version(&fixture, &spec, session(&fixture, early), early);
+    let retried = admit(vec![retry, first.clone()]).await;
     assert!(
         retried.is_ok(),
         "never admitted before it lapsed: {retried:?}"
     );
-    let retried = admit(vec![again.clone(), admitted, first.clone()]).await;
+    let again = session_version(&fixture, &spec, session(&fixture, later), later);
+    let retried = admit(vec![admitted, again.clone(), first.clone()]).await;
     assert!(retried.is_ok(), "admitted before it lapsed: {retried:?}");
 
     floor_clock(&fixture, later.plus(16 * 60 * 1000)).await;
