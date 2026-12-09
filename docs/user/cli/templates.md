@@ -3,9 +3,10 @@ title: Application templates
 description: Browse and install multi-service application and database templates from the CLI.
 ---
 
-Ployz includes an embedded catalog of application and database templates (`postgres`, `redis`,
-`mongodb`, `mysql`, `n8n`, `umami`, `ghost`, `grafana`). You can also install your own local
-`TemplateSpec` JSON file.
+Ployz installs application and database templates from the online template catalog at
+[getployz/templates](https://github.com/getployz/templates). The CLI, MCP tools and the dashboard all
+read the same catalog, so a new template shows up everywhere once it's published. You can also install
+your own local `TemplateSpec` JSON file.
 
 ## List and inspect templates
 
@@ -14,7 +15,14 @@ ployz template ls
 ployz template show n8n
 ```
 
-Both commands work offline and support `--json`.
+Both commands support `--json`. They need the catalog: when it can't be reached, they fail with
+`Can't reach the template catalog at <URL>.`
+
+To read a mirror, set `PLOYZ_TEMPLATES_URL` to its `index.json`:
+
+```sh
+PLOYZ_TEMPLATES_URL=https://templates.example.com/index.json ployz template ls
+```
 
 ## Install a template
 
@@ -35,8 +43,10 @@ atomic batch. Nothing runs until you run `ployz deploy`.
   interactively with echo off when attached to a terminal.
 - `--domain MEMBER=generated|HOST|none`: override a public member's domain. Custom hostnames are
   attached right after the batch commits.
-- `--file PATH`: install a local `TemplateSpec` (`schema: 1`) JSON file instead of an embedded
-  catalog ID. Pass `--file -` to read JSON from stdin.
+- `--file PATH`: install a local `TemplateSpec` (`schema: 1`) JSON file instead of a catalog ID.
+  Pass `--file -` to read JSON from stdin.
+
+Each Service a template installs records the template's ID and version.
 
 ## Umami's first sign-in
 
@@ -45,5 +55,5 @@ Settings right away.
 
 ## Single-service database shorthand
 
-`ployz service add db --template postgres` remains available as shorthand for single-service
-databases (`postgres`, `redis`, `mongodb`, `mysql`).
+`ployz service add db --template postgres` installs a single-Service template from the catalog, such
+as `postgres`, `redis`, `mongodb` or `mysql`, as the Service `db`.

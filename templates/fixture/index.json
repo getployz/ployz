@@ -1,0 +1,84 @@
+{
+  "templates": [
+    {
+      "id": "ghost",
+      "version": 2,
+      "schema": 1,
+      "name": "Ghost",
+      "description": "Publish a blog, newsletter or membership site, backed by MySQL.",
+      "category": "cms",
+      "appVersion": "6",
+      "icon": "icons/ghost.svg"
+    },
+    {
+      "id": "grafana",
+      "version": 2,
+      "schema": 1,
+      "name": "Grafana",
+      "description": "Dashboards and alerts for your metrics and logs, backed by PostgreSQL.",
+      "category": "observability",
+      "appVersion": "13.0",
+      "icon": "icons/grafana.svg"
+    },
+    {
+      "id": "mongodb",
+      "version": 2,
+      "schema": 1,
+      "name": "MongoDB",
+      "description": "A document database for apps that store flexible JSON-like data.",
+      "category": "database",
+      "appVersion": "8",
+      "icon": "icons/mongodb.svg"
+    },
+    {
+      "id": "mysql",
+      "version": 2,
+      "schema": 1,
+      "name": "MySQL",
+      "description": "A relational database for apps such as Ghost, WordPress and Laravel.",
+      "category": "database",
+      "appVersion": "9",
+      "icon": "icons/mysql.svg"
+    },
+    {
+      "id": "n8n",
+      "version": 2,
+      "schema": 1,
+      "name": "n8n",
+      "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
+      "category": "automation",
+      "appVersion": "2",
+      "icon": "icons/n8n.svg"
+    },
+    {
+      "id": "postgres",
+      "version": 1,
+      "schema": 1,
+      "name": "PostgreSQL",
+      "description": "A relational database for most web apps, with SSL on by default.",
+      "category": "database",
+      "appVersion": "18",
+      "icon": "icons/postgres.svg"
+    },
+    {
+      "id": "redis",
+      "version": 2,
+      "schema": 1,
+      "name": "Redis",
+      "description": "An in-memory data store for caching, queues and sessions.",
+      "category": "database",
+      "appVersion": "8",
+      "icon": "icons/redis.svg"
+    },
+    {
+      "id": "umami",
+      "version": 2,
+      "schema": 1,
+      "name": "Umami",
+      "description": "Privacy-friendly website analytics without cookies, backed by PostgreSQL.",
+      "category": "analytics",
+      "appVersion": "3",
+      "icon": "icons/umami.svg"
+    }
+  ]
+}

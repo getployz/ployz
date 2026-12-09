@@ -20,7 +20,8 @@ use super::published::{CommandRun, PublishedCommand};
 use super::refusal::{Call, Refusal, ToolResult, Writes, asked_you, from_store};
 use super::schema::{self, FieldPath};
 use super::step::{
-    Act, Action, Ask, AttemptId, BodyDigest, Fix, Gate, RequestKey, Step, Write, WriteSlot,
+    Act, Action, Ask, AttemptId, BodyDigest, CatalogQuery, Fix, Gate, RequestKey, Step, Write,
+    WriteSlot,
 };
 use ployz_store::{
     Batch, BatchCommand, Command, DestructiveEffect, DestructiveKind, DiffQuery, EnvironmentName,
@@ -320,6 +321,25 @@ impl Cx<'_> {
     pub(crate) fn one<Q: ployz_store::Ask>(&mut self, query: &Q) -> Result<Q::View, Stop> {
         let mut answers = self.read(vec![store(query)?])?.into_iter();
         self.view::<Q>(answers.next())
+    }
+
+    /// The online template catalog's index.
+    pub(crate) fn catalog_index(&mut self) -> Result<ployz_store::TemplateIndex, Stop> {
+        self.catalog(CatalogQuery::Index)
+    }
+
+    /// Template `id`'s latest spec in the online template catalog.
+    pub(crate) fn catalog_spec(&mut self, id: &str) -> Result<ployz_store::TemplateSpec, Stop> {
+        self.catalog(CatalogQuery::Template { id: id.to_owned() })
+    }
+
+    fn catalog<T: DeserializeOwned>(&mut self, query: CatalogQuery) -> Result<T, Stop> {
+        let answer = self.read(vec![Ask::Catalog(query)])?.into_iter().next();
+        let answer = answer.ok_or_else(|| Refusal::internal("A read came back short"))?;
+        let value = answer.map_err(|error| from_store(error, &self.call, Writes::None))?;
+        serde_json::from_value(value).map_err(|_| {
+            Refusal::internal("The template catalog answered in an unknown shape").into()
+        })
     }
 
     /// A Store answer as `Q`'s view; a Store error becomes the refusal.

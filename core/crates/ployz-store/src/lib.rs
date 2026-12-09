@@ -13,7 +13,6 @@ pub mod catalog;
 mod client_sealed;
 mod command;
 mod config_item;
-mod database;
 mod deployment;
 mod digest;
 mod domain;
@@ -51,6 +50,7 @@ mod storage;
 mod tag_follow;
 mod teardown;
 mod template;
+pub mod template_catalog;
 #[cfg(feature = "test-support")]
 pub mod testing;
 pub mod trace;
@@ -82,10 +82,6 @@ pub use build::{
 pub use builders::{BuildOrder, BuildOrderQuery, BuildOrderView, Builder, SetBuildOrder};
 pub use client_sealed::SecretValue;
 pub use command::*;
-pub use database::{
-    DATABASE_PASSWORD, DatabasePreset, DatabaseTemplate, NewDatabase, created, data_volume_name,
-    password_generator,
-};
 pub use deployment::loss::{VolumeLoss, docker_volume};
 pub use deployment::pick::{IMAGE_GONE, Pick};
 pub use deployment::{
@@ -156,14 +152,14 @@ pub use template::{
     TemplateConfigFile, TemplateDomainChoice, TemplateEnvEntry, TemplateGroup, TemplateHealthcheck,
     TemplateHttpHealthcheck, TemplateInput, TemplateInputKind, TemplateMount, TemplatePlanQuery,
     TemplatePlanView, TemplatePublic, TemplateSecretKind, TemplateSecretSlot, TemplateService,
-    TemplateSource, TemplateSpec, TemplateVolume, TemplatesQuery, TemplatesView,
-    catalog as template_catalog, find_template, validate_template_spec,
+    TemplateSource, TemplateSpec, TemplateVolume, created, validate_template_spec,
 };
+pub use template_catalog::{TEMPLATE_SCHEMA, TemplateIndex, TemplateIndexEntry};
 pub use trusted::{
     Approval, Asks, ObservationFailure, ObservationStage, RunningObservation, SealingRecipient,
     Signers, Trusted, VolumeObservation,
 };
-pub use variables::holds_secret_text;
+pub use variables::{DEFAULT_SECRET_GENERATOR, holds_secret_text};
 pub use volume::birth::VolumeRestored;
 pub use volume::size::{Unheld, VolumeResized};
 

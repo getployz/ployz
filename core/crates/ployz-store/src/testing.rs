@@ -5,6 +5,7 @@
 )]
 
 pub mod backend;
+pub mod catalog;
 pub mod shop;
 
 /// A registry login for Docker Hub as a client sends it sealed, told apart by `tag`.

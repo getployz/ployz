@@ -26,11 +26,6 @@
       "import": "./generated/capabilities.mjs",
       "default": "./generated/capabilities.js"
     },
-    "./database-presets": {
-      "types": "./generated/database-presets.d.ts",
-      "import": "./generated/database-presets.mjs",
-      "default": "./generated/database-presets.js"
-    },
     "./cloud-contract": {
       "types": "./generated/cloud-contract.d.ts",
       "import": "./generated/cloud-contract.mjs",

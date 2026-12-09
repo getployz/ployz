@@ -1,4 +1,4 @@
-//! Browse and install application templates from the embedded catalog.
+//! Browse and install application templates from the online catalog.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,19 +8,7 @@ use serde_json::{Value, json};
 use super::ToolId;
 use super::input::tool_input;
 use super::machine::{Cx, Effect, Stop, Tool};
-use super::refusal::{Call, Refusal};
-
-fn unknown_template(name: &str) -> Refusal {
-    let names: Vec<&str> = ployz_store::template_catalog()
-        .iter()
-        .filter_map(|t| t.id.as_deref())
-        .collect();
-    let closest = ployz_store::did_you_mean(name, names.iter().copied());
-    Refusal::not_found(format!("No template `{name}`"))
-        .with_did_you_mean(closest)
-        .with_valid(names)
-        .with_next(Call::to(ToolId::TemplateList, json!({})))
-}
+use super::refusal::Refusal;
 
 tool_input! {
     pub(crate) struct TemplateList {
@@ -35,16 +23,18 @@ impl Tool for TemplateList {
     const NAME: &'static str = "template_list";
     const STATUS: ToolId = ToolId::TemplateList;
     const TITLE: &'static str = "List templates";
-    const DESCRIPTION: &'static str = "List embedded application and database templates.";
+    const DESCRIPTION: &'static str = "List the application and database templates in the catalog.";
     const EFFECT: Effect = Effect::Read;
-    const OPEN_WORLD: bool = false;
+    const OPEN_WORLD: bool = true;
 
     fn example() -> Value {
         json!({})
     }
 
-    fn plan(self, _cx: &mut Cx<'_>) -> Result<Value, Stop> {
-        let templates: Vec<Value> = ployz_store::template_catalog()
+    fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
+        let index = cx.catalog_index()?;
+        let templates: Vec<Value> = index
+            .templates
             .iter()
             .filter(|spec| {
                 self.category
@@ -58,19 +48,14 @@ impl Tool for TemplateList {
                     "category": spec.category,
                     "app_version": spec.app_version,
                     "description": spec.description,
-                    "services": spec.services.iter().map(|s| &s.key).collect::<Vec<_>>(),
-                    "inputs": spec.inputs.iter().map(|i| json!({
-                        "key": i.key,
-                        "kind": i.kind,
-                        "required": i.required,
-                    })).collect::<Vec<_>>(),
                 })
             })
             .collect();
         if let Some(cat) = self.category.as_deref()
             && templates.is_empty()
         {
-            let categories: Vec<&str> = ployz_store::template_catalog()
+            let categories: Vec<&str> = index
+                .templates
                 .iter()
                 .map(|spec| spec.category.as_str())
                 .collect::<BTreeSet<_>>()
@@ -102,16 +87,14 @@ impl Tool for TemplateShow {
     const TITLE: &'static str = "Show a template";
     const DESCRIPTION: &'static str = "Show a template's services, volumes, routes, and inputs.";
     const EFFECT: Effect = Effect::Read;
-    const OPEN_WORLD: bool = false;
+    const OPEN_WORLD: bool = true;
 
     fn example() -> Value {
         json!({ "template": "n8n" })
     }
 
-    fn plan(self, _cx: &mut Cx<'_>) -> Result<Value, Stop> {
-        let Some(spec) = ployz_store::find_template(&self.template) else {
-            return Err(unknown_template(&self.template).into());
-        };
+    fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
+        let spec = cx.catalog_spec(&self.template)?;
         Ok(json!({ "template": spec }))
     }
 }
@@ -143,16 +126,14 @@ impl Tool for TemplateInstall {
     const DESCRIPTION: &'static str =
         "Stage a template's Services, Volumes, Configs, and generated domains in one batch.";
     const EFFECT: Effect = Effect::Change { idempotent: false };
-    const OPEN_WORLD: bool = false;
+    const OPEN_WORLD: bool = true;
 
     fn example() -> Value {
         json!({ "template": "n8n" })
     }
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
-        let Some(spec) = ployz_store::find_template(&self.template) else {
-            return Err(unknown_template(&self.template).into());
-        };
+        let spec = cx.catalog_spec(&self.template)?;
 
         for input in &spec.inputs {
             if input.kind == TemplateInputKind::Secret && self.inputs.contains_key(&input.key) {
@@ -188,8 +169,8 @@ impl Tool for TemplateInstall {
 
         let planned = cx.one(&TemplatePlanQuery {
             environment: scope.clone(),
-            template_id: Some(self.template.clone()),
-            spec: None,
+            template_id: None,
+            spec: Some(Box::new(spec)),
             name: self.name,
             inputs: self.inputs,
             secret_inputs_provided: BTreeSet::new(),

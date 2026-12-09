@@ -1,9 +1,8 @@
-//! Application templates: embedded catalog, schema validation, reference sandboxing,
+//! Application templates: schema validation, reference sandboxing,
 //! collision-free naming, and atomic `Batch` planning on the existing `store.read` path.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
-use std::sync::OnceLock;
 
 use ployz_core::config::{
     FileMode, Generator, Replicas, ServiceRestartPolicy, ServiceStopSignal, ServiceTemplate,
@@ -25,19 +24,8 @@ use crate::storage::Tx;
 use crate::variables::VariableKey;
 use crate::{
     Actor, AddDomain, AttachConfig, Batch, BatchCommand, Change, CreateConfig, CreateService,
-    CreateVolume, Edit, Mount, PutConfigFile,
+    CreateVolume, Edit, Mount, PutConfigFile, ServiceStaged, Written,
 };
-
-const EMBEDDED_RAW: [&str; 8] = [
-    include_str!("../../../../templates/compiled/postgres.json"),
-    include_str!("../../../../templates/compiled/redis.json"),
-    include_str!("../../../../templates/compiled/mongodb.json"),
-    include_str!("../../../../templates/compiled/mysql.json"),
-    include_str!("../../../../templates/compiled/n8n.json"),
-    include_str!("../../../../templates/compiled/umami.json"),
-    include_str!("../../../../templates/compiled/ghost.json"),
-    include_str!("../../../../templates/compiled/grafana.json"),
-];
 
 const DNS_LABEL_MAX: usize = 63;
 
@@ -256,16 +244,6 @@ pub struct TemplateSpec {
     pub groups: Vec<TemplateGroup>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct TemplatesQuery {}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct TemplatesView {
-    pub templates: Vec<TemplateSpec>,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TemplateDomainChoice {
@@ -279,6 +257,8 @@ pub enum TemplateDomainChoice {
 pub struct TemplatePlanQuery {
     #[serde(default)]
     pub environment: EnvironmentRef,
+    /// A catalog template's ID, which only released CLIs send: Cloud plans the catalog's spec
+    /// for it. The Store plans only a `spec`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub template_id: Option<String>,
@@ -455,46 +435,18 @@ impl TemplatePlanView {
     }
 }
 
-/// Every embedded catalog template, parsed once from `templates/compiled/*.json`.
-#[must_use]
-pub fn catalog() -> &'static [TemplateSpec] {
-    static CATALOG: OnceLock<Vec<TemplateSpec>> = OnceLock::new();
-    CATALOG.get_or_init(|| {
-        EMBEDDED_RAW
-            .iter()
-            .map(|raw| {
-                serde_json::from_str::<TemplateSpec>(raw)
-                    .expect("embedded template JSON matches TemplateSpec")
-            })
-            .collect()
-    })
-}
-
-/// Look up an embedded catalog template by its `id`.
-#[must_use]
-pub fn find_template(id: &str) -> Option<&'static TemplateSpec> {
-    catalog().iter().find(|spec| spec.id.as_deref() == Some(id))
-}
-
-pub(crate) fn list() -> Result<TemplatesView, RpcError> {
-    Ok(TemplatesView {
-        templates: catalog().to_vec(),
-    })
-}
-
 pub(crate) fn plan_query(
     tx: &mut dyn Tx,
     who: &Actor,
     query: &TemplatePlanQuery,
 ) -> Result<TemplatePlanView, RpcError> {
     let spec: TemplateSpec = match (&query.template_id, &query.spec) {
-        (Some(id), None) => find_template(id).cloned().ok_or_else(|| {
-            let ids = catalog()
-                .iter()
-                .filter_map(|t| t.id.as_deref())
-                .collect::<Vec<_>>();
-            error::choices(format!("There is no {id} template"), id, ids)
-        })?,
+        (Some(id), None) => {
+            return Err(error::invalid(
+                format!("Give the {id} template's spec from the template catalog"),
+                json!({ "templateId": id }),
+            ));
+        }
         (None, Some(spec)) => (**spec).clone(),
         (Some(_), Some(_)) => {
             return Err(error::invalid(
@@ -935,7 +887,7 @@ pub(crate) fn plan(
 /// Returns `invalid_argument` if the schema version, inputs, service/volume/config keys,
 /// mounts, or groups are invalid.
 pub fn validate_template_spec(spec: &TemplateSpec) -> Result<(), RpcError> {
-    if spec.schema != 1 {
+    if spec.schema != crate::TEMPLATE_SCHEMA {
         return Err(error::invalid(
             format!(
                 "Unsupported template schema {}; only schema 1 is supported",
@@ -2121,4 +2073,36 @@ fn plan_group(
         config_ids: configs,
         children,
     })
+}
+
+/// The Service a single-Service template's Batch staged, with every path the Batch staged.
+#[must_use]
+pub fn created(results: Vec<Written>) -> Option<ServiceStaged> {
+    let mut created: Option<ServiceStaged> = None;
+    let mut staged = Vec::new();
+    let mut environment = None;
+    for written in results {
+        let (summary, paths) = if let Written::Service(service) = written {
+            let paths = service.staged.clone();
+            let summary = service.environment.clone();
+            created = Some(service);
+            (summary, paths)
+        } else if let Written::Volume(volume) = written {
+            (volume.environment, volume.staged)
+        } else if let Written::Edited(edited) = written {
+            (edited.environment, edited.staged)
+        } else {
+            continue;
+        };
+        for path in paths {
+            if !staged.contains(&path) {
+                staged.push(path);
+            }
+        }
+        environment = Some(summary);
+    }
+    let mut created = created?;
+    created.staged = staged;
+    created.environment = environment?;
+    Some(created)
 }

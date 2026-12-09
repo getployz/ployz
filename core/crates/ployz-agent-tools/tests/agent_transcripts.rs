@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use ployz_store::testing::backend;
 
 use ployz_agent_tools::{
-    Answer, Ask, Place, Step, StoreAt, Write, catalog, example, resume, start,
+    Answer, Ask, CatalogQuery, Place, Step, StoreAt, Write, catalog, example, resume, start,
 };
 use ployz_core::RpcError;
 use ployz_store::{
@@ -68,6 +68,18 @@ fn ask(store: &ConfigStore, ask: &Ask) -> Answer {
                 .map(|view| serde_json::to_value(view).unwrap()),
         ),
         Ask::Cloud(_) | Ask::Command(_) => no_cloud(),
+        Ask::Catalog(query) => Answer::Value(catalog_answer(query)),
+    }
+}
+
+fn catalog_answer(query: &CatalogQuery) -> Value {
+    match query {
+        CatalogQuery::Index => {
+            serde_json::to_value(ployz_store::testing::catalog::index()).unwrap()
+        }
+        CatalogQuery::Template { id } => {
+            serde_json::to_value(ployz_store::testing::catalog::spec(id)).unwrap()
+        }
     }
 }
 

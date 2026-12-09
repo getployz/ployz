@@ -47,10 +47,11 @@ pub use runtime::service_statuses;
 pub use schema::{lint, portable};
 pub use status::{ServiceStatus, service_status};
 pub use step::{
-    AcceptedLoss, Act, Action, Answer, Ask, AttemptId, BodyDigest, CloudQuery, DashboardPage,
-    EventsQuery, Fix, Freshness, Gate, LabelChange, LogsQuery, MetricsQuery, MetricsSince,
-    MetricsSubject, Moment, OperationsQuery, RequestKey, ServerLogsQuery, ServerName, ServerRef,
-    ServiceVerb, Source, Step, StoredLogsQuery, Subject, Timestamp, VolumeRun, Write, WriteSlot,
+    AcceptedLoss, Act, Action, Answer, Ask, AttemptId, BodyDigest, CatalogQuery, CloudQuery,
+    DashboardPage, EventsQuery, Fix, Freshness, Gate, LabelChange, LogsQuery, MetricsQuery,
+    MetricsSince, MetricsSubject, Moment, OperationsQuery, RequestKey, ServerLogsQuery, ServerName,
+    ServerRef, ServiceVerb, Source, Step, StoredLogsQuery, Subject, Timestamp, VolumeRun, Write,
+    WriteSlot,
 };
 
 use machine::{Effect, Entry, Tool, entry};

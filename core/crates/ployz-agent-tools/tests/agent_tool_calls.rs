@@ -11,10 +11,10 @@ use std::time::Duration;
 use ployz_store::testing::backend;
 
 use ployz_agent_tools::{
-    Act, Action, Ask, Call, CloudQuery, DashboardPage, Fix, Gate, Held, HeldOn, INSTRUCTIONS,
-    LabelChange, MetricsQuery, MetricsSince, MetricsSubject, Place, Refusal, STEP_BUDGET, Step,
-    StoreAt, Timestamp, ToolResult, VolumeRun, WAIT_CAP_SECONDS, Write, Writes, catalog, example,
-    lint, resume, start,
+    Act, Action, Ask, Call, CatalogQuery, CloudQuery, DashboardPage, Fix, Gate, Held, HeldOn,
+    INSTRUCTIONS, LabelChange, MetricsQuery, MetricsSince, MetricsSubject, Place, Refusal,
+    STEP_BUDGET, Step, StoreAt, Timestamp, ToolResult, VolumeRun, WAIT_CAP_SECONDS, Write, Writes,
+    catalog, example, lint, resume, start,
 };
 use ployz_core::{
     BuildConcurrencyUpdate, DeployOutcome, DeployPreview, MachineLogService, ServiceName,
@@ -146,6 +146,14 @@ fn answer(
             .map(|view| serde_json::to_value(view).unwrap()),
         Ask::Cloud(query) => cloud(Cloud::Ask(query)),
         Ask::Command(run) => published(&run),
+        Ask::Catalog(CatalogQuery::Index) => {
+            Ok(serde_json::to_value(ployz_store::testing::catalog::index()).unwrap())
+        }
+        Ask::Catalog(CatalogQuery::Template { id }) => {
+            let index = ployz_store::testing::catalog::index();
+            ployz_store::template_catalog::find(&index, &id)
+                .map(|_| serde_json::to_value(ployz_store::testing::catalog::spec(&id)).unwrap())
+        }
     }
 }
 
@@ -2615,7 +2623,11 @@ fn service_add_creates_a_database_from_its_template_with_a_password_nobody_sees(
         "db-0",
     )
     .refused();
-    assert_eq!(refusal.code, RpcErrorCode::InvalidArgument, "{refusal:?}");
+    assert_eq!(refusal.code, RpcErrorCode::NotFound, "{refusal:?}");
+    assert!(
+        refusal.valid.contains(&"postgres".to_owned()),
+        "{refusal:?}"
+    );
     let refusal = call(
         &store,
         "service_add",

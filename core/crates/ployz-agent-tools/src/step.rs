@@ -85,6 +85,18 @@ pub enum Ask {
     Cloud(CloudQuery),
     /// A published command that changes nothing.
     Command(CommandRun),
+    /// The online template catalog, which the host reads.
+    Catalog(CatalogQuery),
+}
+
+/// A read of the online template catalog: its index, or one template's latest spec.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "query", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CatalogQuery {
+    /// The templates there are: a `TemplateIndex`.
+    Index,
+    /// Template `id`'s latest version: a `TemplateSpec`.
+    Template { id: String },
 }
 
 /// The one write a call may make.

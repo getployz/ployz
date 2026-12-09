@@ -67,6 +67,7 @@ fn unexplained(home: &std::path::Path) -> Command {
         .env_remove("PLOYZ_STORE")
         .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
+        .env("PLOYZ_TEMPLATES_URL", ployz_store::testing::catalog::url())
         .env_remove("PLOYZ_PROJECT")
         .env_remove("PLOYZ_ENV");
     command
@@ -1249,7 +1250,7 @@ fn service_add_creates_a_database_from_its_template_with_a_sealed_password() {
     );
     assert_eq!(
         password["value"]["secret"]["generated"],
-        json!(ployz_store::DATABASE_PASSWORD),
+        json!(ployz_store::DEFAULT_SECRET_GENERATOR),
         "{password}"
     );
     assert!(

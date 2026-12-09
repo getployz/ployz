@@ -217,13 +217,11 @@
             "type": "string"
           },
           "template": {
-            "description": "Database to create instead: image, data Volume, healthcheck, exported connection variables such as DATABASE_URL and a sealed generated password.",
-            "enum": [
-              "postgres",
-              "redis",
-              "mongodb",
-              "mysql"
+            "description": "Catalog template to add as this Service instead, e.g. `postgres` or `redis`. It must hold one Service.",
+            "examples": [
+              "postgres"
             ],
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -1131,7 +1129,7 @@
       "title": "Remove a Service"
     },
     {
-      "description": "List embedded application and database templates.",
+      "description": "List the application and database templates in the catalog.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
@@ -1150,7 +1148,7 @@
         "type": "object"
       },
       "name": "template_list",
-      "open_world": false,
+      "open_world": true,
       "output_schema": {
         "type": "object"
       },
@@ -1180,7 +1178,7 @@
         "type": "object"
       },
       "name": "template_show",
-      "open_world": false,
+      "open_world": true,
       "output_schema": {
         "type": "object"
       },
@@ -1247,7 +1245,7 @@
         "type": "object"
       },
       "name": "template_install",
-      "open_world": false,
+      "open_world": true,
       "output_schema": {
         "type": "object"
       },

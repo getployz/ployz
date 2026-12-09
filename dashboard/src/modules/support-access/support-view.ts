@@ -176,7 +176,6 @@ function viewRedactions(shows: SupportShows): ViewRedactions {
     // Nor the specs Services run now, which carry settings.
     running: (view) => ({ ...view, services: {} }),
     sources: same,
-    templates: same,
     // A template plan's batch carries rendered env vars and Config file contents: support reads the rest.
     template_plan: (view) => ({ ...view, batch: { ...view.batch, commands: [] } }),
   };

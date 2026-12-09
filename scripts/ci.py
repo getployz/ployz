@@ -51,10 +51,10 @@ def after_merge(paths):
 
 
 # Everything the Store group's tests compile or read: ployz-store and ployz-agent-tools, their path
-# dependencies, the docs ployz-agent-tools embeds, and one fixture.
+# dependencies, the docs ployz-agent-tools embeds, and two fixtures.
 STORE_INPUTS = (
     "core/crates/ployz-store/", "core/crates/ployz-agent-tools/", "core/crates/ployz-core/", "core/crates/ployz-decide/",
-    "docs/user/", "templates/compiled/",
+    "docs/user/", "templates/",
     "core/crates/ployz/tests/fixtures/published-manifest.json",
 )
 
@@ -87,7 +87,7 @@ def select_normal(paths):
             continue
         if path.endswith(".md") or path.startswith(("docs/", ".agents/", ".claude/", ".cursor/", "core/site/")):
             continue
-        # ployz-store embeds templates/compiled/, which flows into Rust and Cloud SDK.
+        # templates/ holds the catalog fixture the Rust and Cloud tests read, and the template types the SDK test checks.
         if path.startswith("templates/"):
             selected |= RUST | {"cloud", "macos-cli"}
             continue

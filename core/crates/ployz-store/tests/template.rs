@@ -1,4 +1,4 @@
-//! Application template planning: embedded catalog, collision-free naming,
+//! Application template planning: the catalog fixture, collision-free naming,
 //! sandboxing, secret slots, branch copy regeneration, and latency.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use ployz_core::config::{ValuePart, parse_variable_template};
 use ployz_core::{Keypair, RpcErrorCode, SealedIdentity, ServiceName, seal_value};
-use ployz_store::testing::backend;
+use ployz_store::testing::{backend, catalog};
 use ployz_store::{
     Actor, BatchCommand, Change, ClusterDomain, ClusterDomainStatus, ConfigStore,
     CreateEnvironment, CreateProject, DiffQuery, DomainEvidence, EnvironmentId, EnvironmentName,
@@ -14,7 +14,7 @@ use ployz_store::{
     SealingRecipient, SettingPath, TemplateConfig, TemplateConfigFile, TemplateDomainChoice,
     TemplateEnvEntry, TemplateGroup, TemplateInput, TemplateInputKind, TemplateMount,
     TemplatePlanQuery, TemplateSecretKind, TemplateService, TemplateSource, TemplateSpec,
-    TemplateVolume, TemplatesQuery, Trusted, validate_template_spec,
+    TemplateVolume, Trusted, validate_template_spec,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -104,20 +104,16 @@ fn env_val(value: &str) -> TemplateEnvEntry {
 }
 
 #[test]
-fn all_eight_embedded_templates_plan_commit_and_lower_cleanly() {
-    let (store, who) = shop();
-    let catalog = store.read(&who, &TemplatesQuery {}).unwrap();
-    assert_eq!(catalog.templates.len(), 8);
-
+fn every_catalog_template_plans_commits_and_lowers_cleanly() {
     let (_keypair, trusted) = with_cluster_domain();
-    for spec in &catalog.templates {
+    for spec in catalog::specs() {
         let id = spec.id.as_deref().expect("catalog template has id");
         let (store, who) = shop();
         let planned = store
             .read(
                 &who,
                 &TemplatePlanQuery {
-                    template_id: Some(id.to_owned()),
+                    spec: Some(Box::new(spec.clone())),
                     ..TemplatePlanQuery::default()
                 },
             )
@@ -156,7 +152,7 @@ fn installing_n8n_twice_assigns_collision_free_names_and_rewrites_refs() {
         .read(
             &who,
             &TemplatePlanQuery {
-                template_id: Some("n8n".to_owned()),
+                spec: Some(Box::new(catalog::spec("n8n"))),
                 ..TemplatePlanQuery::default()
             },
         )
@@ -176,7 +172,7 @@ fn installing_n8n_twice_assigns_collision_free_names_and_rewrites_refs() {
         .read(
             &who,
             &TemplatePlanQuery {
-                template_id: Some("n8n".to_owned()),
+                spec: Some(Box::new(catalog::spec("n8n"))),
                 ..TemplatePlanQuery::default()
             },
         )
@@ -222,7 +218,7 @@ fn omit_if_empty_optional_env_vars() {
             .read(
                 &who,
                 &TemplatePlanQuery {
-                    template_id: Some("n8n".to_owned()),
+                    spec: Some(Box::new(catalog::spec("n8n"))),
                     name: Some(name.to_owned()),
                     inputs,
                     ..TemplatePlanQuery::default()
@@ -475,7 +471,7 @@ fn custom_domain_override_goes_to_post_batch_domains_and_none_omits() {
         .read(
             &who,
             &TemplatePlanQuery {
-                template_id: Some("n8n".to_owned()),
+                spec: Some(Box::new(catalog::spec("n8n"))),
                 domains,
                 ..TemplatePlanQuery::default()
             },
@@ -504,7 +500,7 @@ fn custom_domain_override_goes_to_post_batch_domains_and_none_omits() {
         .read(
             &who,
             &TemplatePlanQuery {
-                template_id: Some("n8n".to_owned()),
+                spec: Some(Box::new(catalog::spec("n8n"))),
                 domains: refused_none,
                 ..TemplatePlanQuery::default()
             },
@@ -524,7 +520,7 @@ fn custom_domain_override_goes_to_post_batch_domains_and_none_omits() {
         .read(
             &who,
             &TemplatePlanQuery {
-                template_id: Some("umami".to_owned()),
+                spec: Some(Box::new(catalog::spec("umami"))),
                 domains: none_domains,
                 ..TemplatePlanQuery::default()
             },
@@ -554,7 +550,7 @@ fn sole_input_and_split_token_injection_escape_as_literals() {
         .read(
             &who,
             &TemplatePlanQuery {
-                template_id: Some("n8n".to_owned()),
+                spec: Some(Box::new(catalog::spec("n8n"))),
                 inputs: n8n_inputs,
                 ..TemplatePlanQuery::default()
             },
@@ -829,7 +825,7 @@ fn branch_copy_regenerates_every_generated_secret_cleanly() {
         .read(
             &who,
             &TemplatePlanQuery {
-                template_id: Some("n8n".to_owned()),
+                spec: Some(Box::new(catalog::spec("n8n"))),
                 ..TemplatePlanQuery::default()
             },
         )
@@ -882,7 +878,7 @@ fn branch_copy_regenerates_every_generated_secret_cleanly() {
 fn template_plan_n8n_latency_under_20ms() {
     let (store, who) = shop();
     let query = TemplatePlanQuery {
-        template_id: Some("n8n".to_owned()),
+        spec: Some(Box::new(catalog::spec("n8n"))),
         ..TemplatePlanQuery::default()
     };
     // Warm up OnceLock catalog parsing.

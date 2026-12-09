@@ -15,10 +15,9 @@ use ployz_core::{RpcError, RpcErrorCode, ServiceName};
 use ployz_store::catalog::{NODE_NAME, VARIABLE_KEY};
 use ployz_store::followup::FollowUp;
 use ployz_store::{
-    BatchCommand, BranchName, Change, CreateGitService, CreateService, DatabaseTemplate,
-    DestructiveKind, DomainsView, Edit, EnvironmentRef, NewDatabase, RemoveService, RenameService,
-    RepositoryName, SecretInput, ServiceView, ServicesQuery, SettingPath, SourceKind, VolumeId,
-    VolumesQuery, Written, created, data_volume_name,
+    BatchCommand, BranchName, Change, CreateGitService, CreateService, DestructiveKind,
+    DomainsView, Edit, EnvironmentRef, RemoveService, RenameService, RepositoryName, SecretInput,
+    ServiceView, ServicesQuery, SettingPath, SourceKind, TemplatePlanQuery, Written, created,
 };
 
 pub(crate) fn inspect(view: ServiceView, domains: &DomainsView) -> Value {
@@ -82,22 +81,13 @@ tool_input! {
         #[serde(default)]
         #[schemars(with = "Option<String>", length(min = 1))]
         branch: Option<BranchName>,
+        /// Catalog template to add as this Service instead, e.g. `postgres` or `redis`. It must hold one Service.
         #[serde(default)]
-        #[schemars(schema_with = "template_schema")]
-        template: Option<DatabaseTemplate>,
+        #[schemars(length(min = 1), example = &"postgres")]
+        template: Option<String>,
         @revision,
         @place(named),
     }
-}
-
-fn template_schema(_: &mut SchemaGenerator) -> Schema {
-    let names = DatabaseTemplate::ALL.map(DatabaseTemplate::as_str);
-    Schema::try_from(json!({
-        "type": "string",
-        "enum": names,
-        "description": "Database to create instead: image, data Volume, healthcheck, exported connection variables such as DATABASE_URL and a sealed generated password.",
-    }))
-    .unwrap_or_default()
 }
 
 impl Tool for ServiceAdd {
@@ -117,7 +107,7 @@ impl Tool for ServiceAdd {
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         let scope = cx.scope(&self);
-        if let Some(template) = self.template {
+        if let Some(template) = self.template.clone() {
             return self.add_database(cx, scope, template);
         }
         let staged = match (self.image, self.repository) {
@@ -188,7 +178,7 @@ impl ServiceAdd {
         self,
         cx: &mut Cx<'_>,
         scope: EnvironmentRef,
-        template: DatabaseTemplate,
+        template: String,
     ) -> Result<Value, Stop> {
         if self.image.is_some() || self.repository.is_some() || self.branch.is_some() {
             return Err(Refusal::invalid(
@@ -197,36 +187,35 @@ impl ServiceAdd {
             )
             .into());
         }
-        let key = cx.request_key(None);
-        let volume: VolumeId = cx.mint_as(&format!("{}-volume", Self::NAME), &key)?;
-        let volumes = cx.one(&VolumesQuery {
-            environment: scope.clone(),
-        })?;
-        let mine = volumes
-            .volumes
-            .iter()
-            .find(|listing| listing.volume.id == volume);
-        let volume_name = match mine {
-            Some(listing) => listing.volume.name.clone(),
-            None => data_volume_name(
-                &self.name,
-                volumes
-                    .volumes
-                    .iter()
-                    .map(|listing| listing.volume.name.as_str()),
-            ),
+        let spec = cx.catalog_spec(&template)?;
+        let [service] = spec.services.as_slice() else {
+            return Err(Refusal::invalid(
+                format!("{template} has more than one Service: install it with template_install"),
+                "template",
+            )
+            .into());
         };
-        let preset = template.preset();
-        let commands = preset.commands(NewDatabase {
-            service: cx.mint(None)?,
-            volume,
+        let variables: Vec<String> = service
+            .env
+            .iter()
+            .filter(|(_, entry)| entry.exported)
+            .map(|(key, _)| key.clone())
+            .collect();
+        let planned = cx.one(&TemplatePlanQuery {
             environment: scope.clone(),
-            name: self.name,
-            volume_name: volume_name.clone(),
-        });
-        let commands =
-            commands.map_err(|error| Stop::from(Refusal::invalid(error.message, "name")))?;
-        let results = cx.batch(&scope, self.expect_revision, commands)?;
+            spec: Some(Box::new(spec)),
+            name: Some(self.name.to_string()),
+            ..TemplatePlanQuery::default()
+        })?;
+        if planned.services.values().all(|name| *name != self.name) {
+            return Err(Refusal::invalid(
+                format!("The name {} is taken: pick another", self.name),
+                "name",
+            )
+            .into());
+        }
+        let volume = planned.volumes.values().next().cloned();
+        let results = cx.batch(&scope, self.expect_revision, planned.batch.commands)?;
         let staged = created(results).ok_or_else(|| {
             Stop::from(Refusal::internal(
                 "The Config Store answered in an unknown shape",
@@ -236,8 +225,8 @@ impl ServiceAdd {
             "at": staged.environment.to_string(),
             "service": staged.service.name,
             "source": { "template": template },
-            "volume": volume_name,
-            "variables": preset.env.keys().collect::<Vec<_>>(),
+            "volume": volume,
+            "variables": variables,
             "private_dns": staged.service.private_dns,
             "staged": true,
         }))

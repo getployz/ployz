@@ -4,7 +4,7 @@ import { Suspense, useState, type ComponentProps, type ReactNode } from "react";
 import { useLoaderData, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { EllipsisIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
-import type { Change, EnvironmentRef, JsonValue, SealedLogin, ServiceListing, ServiceSettingChange, SettingRow } from "@ployz/sdk";
+import type { Change, EnvironmentRef, JsonValue, SealedLogin, ServiceListing, ServiceSettingChange, SettingRow, TemplateIndexEntry } from "@ployz/sdk";
 import { sealLogin } from "@ployz/sdk/authority";
 import { replicaRows } from "#/modules/config-store/replica-rows";
 import { effectiveVolumes } from "#/modules/config-store/store-volumes";
@@ -23,7 +23,8 @@ import { sourceText } from "#/modules/config-store/store-branches";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { scalarSetting, serviceSetting, settingChange, settingError, type ServiceSettingName, type SettingSchema } from "#/modules/config-store/catalog";
-import { isDatabaseTemplate, templateLabel } from "#/modules/config-store/database-presets";
+import { isDatabaseTemplate, templateLabel } from "#/modules/template-catalog/template-catalog";
+import { useCatalogTemplates } from "#/modules/template-catalog/template-catalog.queries";
 import { changedProps, deployedVcpuLimit, serviceChanges, serviceSettingRows, settingText } from "#/modules/config-store/store-services";
 import { diffQuery, domainsQuery, environmentSettingsQuery, namespaceQuery, requireView, servicesQuery, useCachedStoreView, useStoreViews, volumesQuery } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter, type Write } from "#/modules/config-store/store-write";
@@ -89,6 +90,8 @@ export type StoreService = {
   /** Edits it at once, saved in the background; with `prepare`, `change` shows and `prepare`'s is sent. */
   edit: (change: Change | Change[], prepare?: () => Promise<Change>) => Write;
   set: (name: string, value: JsonValue | null) => Write;
+  /** The template catalog, once read: names the template a Service came from. */
+  catalog?: readonly TemplateIndexEntry[];
 };
 
 /** A Service's source as its Settings say, pending edits included; an upload only while it has none of its own. */
@@ -146,6 +149,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
   const navigate = useNavigate({ from: ENVIRONMENT_SERVICE_ROUTE_TO });
   const service = services.find((candidate) => candidate.id === params.serviceId);
   const { machines, volumeCopies } = useRuntimeLens(organizationSlug);
+  const catalog = useCatalogTemplates();
   const act = useServiceAct({ organizationSlug, environmentId, service: service?.name ?? "" });
   const move = useServiceMove({ organizationSlug, environmentId, service: service?.name ?? "" });
   const shownName = useStorePendingName(organizationSlug, store, "service", service?.name ?? "");
@@ -167,8 +171,9 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
     path,
     edit,
     set: (name, value) => edit(value === null ? { op: "unset", path: path(name) } : { op: "set", path: path(name), value }),
+    catalog,
   };
-  const database = isDatabaseTemplate(service.template);
+  const database = isDatabaseTemplate(service.template, catalog);
   const replicasOf = (name: string) => replicaCount(serviceSettingRows(settings, name).get("replicas"));
   const home = settings.region ?? DEFAULT_REGION;
   // A volume without shared writes holds this service to one replica. More than one already (from before the rule)
@@ -690,7 +695,7 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
           : <span className={kind === "image" ? "truncate font-mono" : "truncate"} title={change ? deployed : undefined}>{value}</span>}
         hint={connecting ? "Connects on your next deploy." : (
           <StoreSourceRunning organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id}
-            fallback={state.service.template ? `From the ${templateLabel(state.service.template)} template.` : undefined} />
+            fallback={state.service.template ? `From the ${templateLabel(state.service.template, state.catalog)} template.` : undefined} />
         )}
         tone={connecting ? "new" : change ? "changed" : undefined}
         commit="change"

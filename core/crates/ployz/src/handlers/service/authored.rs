@@ -4,10 +4,9 @@
 use clap::{ArgMatches, Command};
 use ployz_core::config::ReviewLifecycleKind;
 use ployz_store::{
-    Batch, CreateGitService, CreateService, DatabaseTemplate, DomainRow, DomainsQuery, DomainsView,
-    EnvironmentQuery, EnvironmentView, NewDatabase, RemoveService, RenameService, ServiceLineageId,
-    ServiceQuery, ServiceStaged, ServiceView, ServicesQuery, SettingPath, SettingRow, VolumeId,
-    VolumesQuery, created, data_volume_name,
+    CreateGitService, CreateService, DomainRow, DomainsQuery, DomainsView, EnvironmentQuery,
+    EnvironmentRef, EnvironmentView, RemoveService, RenameService, ServiceLineageId, ServiceQuery,
+    ServiceStaged, ServiceView, ServicesQuery, SettingPath, SettingRow, TemplatePlanQuery, created,
 };
 use serde::Serialize;
 
@@ -16,7 +15,7 @@ use super::super::store;
 use super::super::{Error, leaf_matches};
 use crate::cli::{positional, value};
 use crate::ui::{Cell, Fields, Table, Tone};
-use ployz_core::Hint;
+use ployz_core::{Hint, ServiceName};
 
 pub(crate) fn add_command(command: Command) -> Command {
     store::scoped(command.about("Add a Service; it is staged until a Deploy"))
@@ -35,9 +34,8 @@ pub(crate) fn add_command(command: Command) -> Command {
         .arg(
             value("template", None)
                 .value_name("DATABASE")
-                .value_parser(DatabaseTemplate::ALL.map(DatabaseTemplate::as_str))
                 .conflicts_with_all(["image", "repo"])
-                .help("Database to create, with its data Volume, healthcheck, connection variables and a sealed generated password"),
+                .help("Template to add as this Service, such as postgres or redis"),
         )
 }
 
@@ -71,39 +69,7 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
     let name = service_name(matches, "name")?;
     let store = store::store(root)?;
     let created = if let Some(template) = matches.get_one::<String>("template") {
-        let template = template.parse::<DatabaseTemplate>()?;
-        let volumes = store.read(&VolumesQuery {
-            environment: environment.clone(),
-        })?;
-        let volume_name = data_volume_name(
-            &name,
-            volumes
-                .volumes
-                .iter()
-                .map(|listing| listing.volume.name.as_str()),
-        );
-        let commands = template.preset().commands(NewDatabase {
-            service: id,
-            volume: VolumeId::parse(store::mint())?,
-            environment: environment.clone(),
-            name,
-            volume_name,
-        })?;
-        let batch = store.seal_batch(
-            Batch {
-                environment,
-                commands,
-                expect: None,
-            },
-            |error| store.fail(error),
-        )?;
-        let batched = store.write(&batch)?;
-        created(batched.results).ok_or_else(|| {
-            Error::coded(
-                ployz_core::RpcErrorCode::Internal,
-                "The Config Store answered in an unknown shape",
-            )
-        })?
+        database(&store, environment, name, template)?
     } else if let Some(repo) = matches.get_one::<String>("repo") {
         let (repository, branch) = match repo.split_once('@') {
             Some((repository, branch)) => {
@@ -129,6 +95,43 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
         })?
     };
     staged(matches, out, &created, "Staged new Service")
+}
+
+/// Stage the catalog's single-Service template `template` as the Service `name`.
+fn database(
+    store: &store::Store<'_>,
+    environment: EnvironmentRef,
+    name: ServiceName,
+    template: &str,
+) -> Result<ServiceStaged, Error> {
+    let catalog = crate::template_catalog::Catalog::from_env()?;
+    let spec = super::super::runtime()?.block_on(catalog.spec(template))?;
+    if spec.services.len() != 1 {
+        return Err(
+            Error::usage(format!("{template} has more than one Service."))
+                .hint(Hint::Next(format!("ployz template install {template}"))),
+        );
+    }
+    let mut plan = store.read(&TemplatePlanQuery {
+        environment,
+        spec: Some(Box::new(spec)),
+        name: Some(name.to_string()),
+        ..TemplatePlanQuery::default()
+    })?;
+    if plan.services.values().all(|planned| *planned != name) {
+        return Err(Error::usage(format!(
+            "The name {name} is taken. Pick another."
+        )));
+    }
+    plan.apply_user_secrets(&std::collections::BTreeMap::new())?;
+    let batch = store.seal_batch(plan.batch, |error| store.fail(error))?;
+    let batched = store.write(&batch)?;
+    created(batched.results).ok_or_else(|| {
+        Error::coded(
+            ployz_core::RpcErrorCode::Internal,
+            "The Config Store answered in an unknown shape",
+        )
+    })
 }
 
 /// List Working State's Services, and deployed ones a removal dropped from it.
