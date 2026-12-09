@@ -2935,7 +2935,7 @@ fn a_backup_restore_takes_the_mounts_only_at_the_revision_they_were_chosen_at() 
         store.read(&who, &query).unwrap().environment.revision.0
     };
     let chosen = at(&store);
-    let restore = |reviewed: u64| -> ployz_store::RestoreBackup {
+    let restore = |reviewed: Option<u64>| -> ployz_store::RestoreBackup {
         serde_json::from_value(json!({
             "id": "00000000-0000-4000-8000-000000000009",
             "name": "data-restored",
@@ -2955,13 +2955,17 @@ fn a_backup_restore_takes_the_mounts_only_at_the_revision_they_were_chosen_at() 
     }];
 
     assert_eq!(
-        code(store.write(&who, &restore(chosen - 1))),
+        code(store.write(&who, &restore(None))),
+        RpcErrorCode::InvalidArgument
+    );
+    assert_eq!(
+        code(store.write(&who, &restore(Some(chosen - 1)))),
         RpcErrorCode::Conflict
     );
     assert_eq!(at(&store), chosen, "a refused restore writes nothing");
     assert_eq!(mounts_of(&store, &who, "data"), web);
 
-    let staged = store.write(&who, &restore(chosen)).unwrap();
+    let staged = store.write(&who, &restore(Some(chosen))).unwrap();
     assert_eq!(mounts_of(&store, &who, "data-restored"), web);
     assert!(mounts_of(&store, &who, "data").is_empty());
 
@@ -2970,7 +2974,7 @@ fn a_backup_restore_takes_the_mounts_only_at_the_revision_they_were_chosen_at() 
     )
     .unwrap();
     store.write(&who, &later).unwrap();
-    let replayed = store.write(&who, &restore(chosen)).unwrap();
+    let replayed = store.write(&who, &restore(Some(chosen))).unwrap();
     assert_eq!(replayed, staged, "a resent restore answers as it first did");
     assert_eq!(mounts_of(&store, &who, "data-restored"), web);
 }

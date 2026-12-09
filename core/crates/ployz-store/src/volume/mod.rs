@@ -467,10 +467,21 @@ pub(crate) fn stage_backup_restore(
     trusted: &Trusted,
 ) -> Result<RestoreStaged, RpcError> {
     let environment = scope::lock(tx, who, &restore.environment)?;
-    environment.expect(restore.reviewed)?;
-    let mounted = match &restore.replaces {
-        Some(old) => mounts_of(&environment, &environment.volume(old)?.resource_id),
-        None => Vec::new(),
+    let mounted = match (&restore.replaces, restore.reviewed) {
+        (Some(old), Some(reviewed)) => {
+            environment.expect(Some(reviewed))?;
+            mounts_of(&environment, &environment.volume(old)?.resource_id)
+        }
+        (Some(_), None) => {
+            return Err(error::invalid(
+                "A restore that takes a volume's mounts names the revision they were chosen at.",
+                json!({}),
+            ));
+        }
+        (None, reviewed) => {
+            environment.expect(reviewed)?;
+            Vec::new()
+        }
     };
     let summary = environment.summary.clone();
     drop(environment);

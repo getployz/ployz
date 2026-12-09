@@ -10,9 +10,7 @@ import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
-import { useQueryClient } from "@tanstack/react-query";
-import { cachedRevision, projectsQuery, useStoreView } from "#/modules/config-store/store-view.queries";
-import { environmentKey } from "#/modules/config-store/environment-ref";
+import { projectsQuery, useStoreView } from "#/modules/config-store/store-view.queries";
 import { Schema } from "effect";
 import type { MachineId } from "@ployz/sdk";
 import { rustMachineIdSchema } from "#/lib/schema";
@@ -20,7 +18,7 @@ import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { volumeProblem } from "#/modules/volumes/approval";
-import { useBackupRestore } from "./backups.queries";
+import { useBackupRestore, useReplacedMounts } from "./backups.queries";
 import { backupHint, backupMoment, byTier, restoredName, TIER_LABEL } from "./backup-view";
 import type { Backup } from "./backups";
 
@@ -38,7 +36,7 @@ export type RestoreTarget = {
   readonly origin: string;
   readonly record: string;
   readonly volumeName: string;
-  readonly mounts: readonly { readonly service: string; readonly path: string }[];
+  readonly replaces: boolean;
   readonly servers: readonly RestoreServer[];
   readonly taken: ReadonlySet<string>;
 };
@@ -72,21 +70,22 @@ function RestoreBackupDialog({ target, backup, onClose }: { target: RestoreTarge
   const [picked, setPicked] = useState<EnvironmentRef | null>(null);
   const environment = target.environment ?? picked;
   const restore = useBackupRestore(target.organizationSlug);
-  const queryClient = useQueryClient();
-  const [reviewed] = useState(() => target.environment === null ? null : cachedRevision(queryClient, target.organizationSlug, environmentKey(target.environment)));
-  const moved = target.mounts.length === 0 ? null : [...new Set(target.mounts.map((mount) => mount.service))].join(", ");
+  const replaced = useReplacedMounts(target.organizationSlug, target.replaces ? target.environment : null, target.volumeName);
+  const chosen = target.replaces ? replaced.data : { reviewed: null, mounts: [] };
+  const moved = chosen === undefined || chosen.mounts.length === 0 ? null : [...new Set(chosen.mounts.map((mount) => mount.service))].join(", ");
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
+  const shown = problem ?? (replaced.isError ? volumeProblem(replaced.error, "Couldn't read this environment. Try again.") : null);
   const clash = target.taken.has(name) ? `A volume here is already named ${name}.` : null;
-  const ready = server !== null && environment !== null && name.trim() !== "" && clash === null;
+  const ready = server !== null && environment !== null && name.trim() !== "" && clash === null && chosen !== undefined;
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!ready || environment === null) return;
+    if (!ready || environment === null || chosen === undefined) return;
     setPending(true);
     setProblem(null);
     restore({ environment, origin: target.origin, record: target.record, backup, server, name: name.trim(),
-      replaces: target.mounts.length === 0 ? null : { volume: target.volumeName, reviewed } })
+      replaces: chosen.reviewed === null || chosen.mounts.length === 0 ? null : { volume: target.volumeName, reviewed: chosen.reviewed } })
       .then((volume) => {
         toast(`Restoring into ${volume.name}`);
         onClose();
@@ -123,7 +122,7 @@ function RestoreBackupDialog({ target, backup, onClose }: { target: RestoreTarge
             <Input id="restore-name" required value={name} aria-invalid={clash === null ? undefined : true} onChange={(event) => setName(event.target.value)} />
             {clash === null ? null : <FieldError>{clash}</FieldError>}
           </Field>
-          {problem === null ? null : <ProblemAlert problem={problem} organizationSlug={target.organizationSlug} from="volume" />}
+          {shown === null ? null : <ProblemAlert problem={shown} organizationSlug={target.organizationSlug} from="volume" />}
         </FieldGroup>
         <DialogFooter>
           <Button type="button" variant="outline" disabled={pending} onClick={onClose}>Cancel</Button>

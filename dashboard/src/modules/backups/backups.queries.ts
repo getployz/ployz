@@ -1,9 +1,10 @@
 /** @data-source remote: the Cluster's bucket and its backups, read from its Servers while a page shows them */
 import { useRef } from "react";
-import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, queryOptions, skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCollectionScope } from "#/collections/use-collection-scope";
 import type { ConfigCommand, EnvironmentRef, MachineId, RestoreListing, RestoreStaged, Signed } from "@ployz/sdk";
 import { environmentKey } from "#/modules/config-store/environment-ref";
-import { invalidateViews } from "#/modules/config-store/store-view.queries";
+import { fetchStoreView, invalidateViews, volumesQuery } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { approvedBackupRestore, restoreBackupCommand, type RestoreTerms } from "#/modules/volumes/restore";
 import { StoreRefused } from "#/lib/refusal";
@@ -52,7 +53,7 @@ export type BackupRestore = {
   readonly backup: Backup;
   readonly server: MachineId;
   readonly name: string;
-  readonly replaces: { readonly volume: string; readonly reviewed: number | null } | null;
+  readonly replaces: { readonly volume: string; readonly reviewed: number } | null;
 };
 
 const FOLLOW_COPY_FOR_MS = 10 * 60_000;
@@ -104,12 +105,26 @@ function useCommandPerRestore() {
     reuseOrMint: (restore: BackupRestore) => {
       const command = minted.current.get(choice(restore))
         ?? restoreBackupCommand(restore.environment, restore.name, { origin: restore.origin, manifest: restore.backup.manifest, snappedAt: restore.backup.snappedAt },
-          restore.replaces === null || restore.replaces.reviewed === null ? undefined : { replaces: restore.replaces.volume, reviewed: restore.replaces.reviewed });
+          restore.replaces === null ? undefined : { replaces: restore.replaces.volume, reviewed: restore.replaces.reviewed });
       minted.current.set(choice(restore), command);
       return command;
     },
     forget: (restore: BackupRestore) => minted.current.delete(choice(restore)),
   };
+}
+
+export function useReplacedMounts(organizationSlug: string, environment: EnvironmentRef | null, volume: string) {
+  const scope = useCollectionScope();
+  return useQuery({
+    queryKey: [...backupsKey(organizationSlug), "replaced", environment, volume] as const,
+    queryFn: environment === null ? skipToken : async () => {
+      const view = await fetchStoreView(organizationSlug, scope, volumesQuery(environment));
+      const listed = view.volumes.find((candidate) => candidate.name === volume);
+      return { reviewed: view.environment.revision, mounts: listed === undefined || listed.shared_writes ? [] : listed.mounts };
+    },
+    staleTime: Infinity,
+    gcTime: 0,
+  });
 }
 
 export function useBackupRestore(organizationSlug: string) {
@@ -118,7 +133,6 @@ export function useBackupRestore(organizationSlug: string) {
   const commands = useCommandPerRestore();
   const run = useBackupRestoreRun(organizationSlug);
   return async (restore: BackupRestore) => {
-    if (restore.replaces !== null && restore.replaces.reviewed === null) throw new EnvironmentMoved();
     const staged = await writer.commit(commands.reuseOrMint(restore), ["conflict"]).catch((error: Error) => {
       throw error instanceof StoreRefused && error.code === "conflict" ? new EnvironmentMoved() : error;
     });
