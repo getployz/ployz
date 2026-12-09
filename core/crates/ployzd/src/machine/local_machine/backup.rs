@@ -1,10 +1,15 @@
-use std::{io, path::Path, time::SystemTime};
+use std::{
+    io,
+    path::Path,
+    time::{Duration, SystemTime},
+};
 
 use ployz_core::{
-    BackupBucketSet, BackupNowDone, BackupNowRequest, BucketBackups, BucketKeyCopyRead,
-    BucketRecordRead, BucketVolume, DockerVolumeName, KeepKeyCopyRequest, KeyCopy, KeyCopyKept,
-    ListBucketBackupsRequest, ListedBackup, PlatformPurpose, ReadBucketKeyCopyRequest,
-    ReadBucketRecordRequest, SealingPublicKey, SetBackupBucketRequest, VolumeOrigin,
+    BackupBucket, BackupBucketSet, BackupNowDone, BackupNowRequest, BucketBackups,
+    BucketKeyCopyRead, BucketRecordRead, BucketVolume, DockerVolumeName, KeepKeyCopyRequest,
+    KeyCopy, KeyCopyKept, ListBucketBackupsRequest, ListedBackup, PlatformPurpose,
+    ReadBucketKeyCopyRequest, ReadBucketRecordRequest, SealingPublicKey, SetBackupBucketRequest,
+    VolumeOrigin,
     authority::{
         AuthorityRefusal, BucketApproval, BucketFacts, BucketRecord, InstalledBucket, RecordDigest,
         bucket,
@@ -92,6 +97,8 @@ pub enum BackupError {
         "This restore reads the bucket with a record this Server no longer holds. Approve the restore again."
     )]
     OtherRecord,
+    #[error("Another restore into this Volume is still running. Try again once it ends.")]
+    RestoreRunning,
     #[error("The restore from this backup failed: {0}")]
     Restore(String),
     #[error(
@@ -445,16 +452,31 @@ impl LocalMachine {
                     continue;
                 }
             };
+            let kept_until = decide::kept_until(
+                &schedule(),
+                &listed
+                    .iter()
+                    .map(|entry| decide::Listed {
+                        backup: entry.upload,
+                        tier: entry.tier,
+                        snapped: SystemTime::UNIX_EPOCH + Duration::from_secs(entry.snapped),
+                        base: entry.base,
+                    })
+                    .collect::<Vec<_>>(),
+            );
             let mut found = Vec::new();
-            for entry in &listed {
+            for (entry, kept_until) in listed.iter().zip(kept_until) {
                 match opened_manifest(&backups, entry).await {
                     Ok(manifest) => found.push(ListedBackup {
                         upload: entry.upload,
                         tier: entry.tier,
                         snapped: entry.snapped,
-                        guid: entry.guid,
+                        guid: ployz_core::SnapshotGuid::new(entry.guid),
                         manifest: entry.manifest,
                         bound: manifest.bound,
+                        kept_until: kept_until
+                            .duration_since(SystemTime::UNIX_EPOCH)
+                            .map_or(0, |since| since.as_secs()),
                     }),
                     Err(error) => {
                         tracing::warn!(%volume, upload = entry.upload, error = %ployz_core::error_chain::inline(&error), "passed over a backup whose manifest doesn't open");
@@ -467,8 +489,17 @@ impl LocalMachine {
                 backups: found,
             });
         }
+        let record = bucket::installed(&opened.held.approval, key.public_key())
+            .map_err(|_| BackupError::NotThisCluster)?
+            .record;
         Ok(BucketBackups {
             record: opened.digest(),
+            bucket: BackupBucket {
+                endpoint: record.endpoint,
+                bucket: record.bucket,
+                region: record.region,
+                generation: record.generation,
+            },
             volumes,
         })
     }

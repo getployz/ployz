@@ -499,7 +499,7 @@ pub(crate) fn record_restore(
     tx: &mut dyn Tx,
     who: &Actor,
     record: &RecordRestore,
-    _trusted: &Trusted,
+    trusted: &Trusted,
 ) -> Result<VolumeStaged, RpcError> {
     let environment = scope::lock(tx, who, &record.environment)?;
     let step = ployz_core::authority::copy::open_listed(&record.step).map_err(|refusal| {
@@ -508,6 +508,9 @@ pub(crate) fn record_restore(
             json!({}),
         )
     })?;
+    if step.backup.is_some() {
+        trusted.admit(crate::Permission::ServersOperate)?;
+    }
     let namespace = crate::deployment::namespace(tx, who, &environment.summary)?;
     let node = environment
         .working
@@ -632,6 +635,13 @@ pub(crate) fn create_volume(
     create: &CreateVolume,
     trusted: &Trusted,
 ) -> Result<VolumeStaged, RpcError> {
+    if create
+        .restored_from
+        .as_ref()
+        .is_some_and(|from| from.backup.is_some())
+    {
+        trusted.admit(crate::Permission::ServersOperate)?;
+    }
     let mut environment = scope::lock(tx, who, &create.environment)?;
     if let Some(from) = &create.restored_from
         && from.backup.is_none()

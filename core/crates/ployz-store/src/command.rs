@@ -389,7 +389,7 @@ commands! {
     /// Stage a restore of a backup in the Cluster's bucket into a new Volume, Not in use.
     RestoreBackup(RestoreBackup) -> Restored(RestoreStaged)
         keyed [c.id.as_str()] if crate::replay::same_environment
-        needs ChangesStage
+        needs ServersOperate
         agent none "A restore is staged from the CLI or the dashboard."
         => crate::volume::stage_backup_restore(tx, who, c, trusted);
     /// Record a staged restore's Restore step once it landed, so a Deploy can mount it.

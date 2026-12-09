@@ -354,6 +354,23 @@ pub struct PlacedMirror {
     pub newest_at: Option<Timestamp>,
 }
 
+/// The answer to `CloudQuery::Backups`: one Volume's backups in the Cluster's bucket,
+/// newest first, or none when no bucket is set.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct BackupsAnswer {
+    pub bucket: Option<String>,
+    pub backups: Vec<BackupEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct BackupEntry {
+    pub digest: String,
+    #[ts(type = "'hourly' | 'daily' | 'weekly' | 'monthly'")]
+    pub tier: String,
+    pub taken_at: Timestamp,
+    pub kept_until: Timestamp,
+}
+
 /// The answer to `CloudQuery::Snapshots`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct SnapshotsAnswer {

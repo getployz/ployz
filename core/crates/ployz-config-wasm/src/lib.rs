@@ -317,6 +317,11 @@ pub fn recover_body(recover: &str) -> Result<String, JsError> {
     canonical_body::<Recover>(recover)
 }
 
+#[wasm_bindgen]
+pub fn bucket_record_body(record: &str) -> Result<String, JsError> {
+    canonical_body::<ployz_core::authority::BucketRecord>(record)
+}
+
 fn canonical_body<T: serde::Serialize + serde::de::DeserializeOwned>(
     input: &str,
 ) -> Result<String, JsError> {

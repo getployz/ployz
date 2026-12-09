@@ -640,3 +640,34 @@ fn a_token_for_one_environment_writes_no_other_through_any_command() {
         assert_eq!(refused.code.as_str(), "forbidden", "{name}: {refused:?}");
     }
 }
+
+#[test]
+fn restoring_a_backup_needs_servers_operate() {
+    let (store, who) = shop();
+    let before = revision(&store, &who);
+    let restore: ployz_store::RestoreBackup = serde_json::from_value(json!({
+        "id": "00000000-0000-4000-8000-000000000009",
+        "name": "pgdata-restored",
+        "origin": "a".repeat(64),
+        "manifest": "b".repeat(64),
+        "at": 1_765_000_000_000_u64,
+        "made_at": 1_765_000_100_000_u64,
+        "nonce": "c".repeat(32),
+    }))
+    .unwrap();
+    let refused = store
+        .write_trusted(&who, &restore, &everything_but(Permission::ServersOperate))
+        .unwrap_err();
+    needs(&refused, "servers:operate");
+    let created: ployz_store::CreateVolume = serde_json::from_value(json!({
+        "id": "00000000-0000-4000-8000-000000000010",
+        "name": "pgdata-created",
+        "restored_from": { "volume": "a".repeat(64), "at": 1_765_000_000_u64, "backup": "b".repeat(64) },
+    }))
+    .unwrap();
+    let refused = store
+        .write_trusted(&who, &created, &everything_but(Permission::ServersOperate))
+        .unwrap_err();
+    needs(&refused, "servers:operate");
+    assert_eq!(revision(&store, &who), before);
+}

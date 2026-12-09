@@ -23,8 +23,39 @@ pub enum BucketError {
     Conflict(String),
     #[error("the bucket endpoint must be https: {0}")]
     Insecure(url::Url),
-    #[error(transparent)]
-    Store(#[from] object_store::Error),
+    #[error("The bucket refused this key.")]
+    Refused,
+    #[error("The bucket wasn't found at that endpoint.")]
+    Missing,
+    #[error("The bucket didn't answer.")]
+    Unanswered,
+}
+
+impl BucketError {
+    pub(crate) const fn lasting(&self) -> bool {
+        matches!(self, Self::Refused | Self::Missing | Self::Insecure(_))
+    }
+}
+
+impl From<object_store::Error> for BucketError {
+    fn from(error: object_store::Error) -> Self {
+        tracing::warn!(error = %ployz_core::error_chain::inline(&error), "the bucket refused a request");
+        match error {
+            object_store::Error::PermissionDenied { .. }
+            | object_store::Error::Unauthenticated { .. } => Self::Refused,
+            object_store::Error::NotFound { .. } => Self::Missing,
+            object_store::Error::Generic { .. }
+            | object_store::Error::InvalidPath { .. }
+            | object_store::Error::JoinError { .. }
+            | object_store::Error::NotSupported { .. }
+            | object_store::Error::AlreadyExists { .. }
+            | object_store::Error::Precondition { .. }
+            | object_store::Error::NotModified { .. }
+            | object_store::Error::NotImplemented { .. }
+            | object_store::Error::UnknownConfigurationKey { .. }
+            | _ => Self::Unanswered,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

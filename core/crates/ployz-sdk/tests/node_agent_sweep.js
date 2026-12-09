@@ -239,6 +239,7 @@ const FIXTURES = [
   ["volume_move", { volume: "pgdata", to: "db-2", wait_seconds: 0 }],
   ["volume_mirror", { volume: "pgdata", remove: true }],
   ["volume_release", { volume: "pgdata", wait_seconds: 0 }],
+  ["volume_backup", { volume: "pgdata" }],
   ["volume_restore", { volume: "pgdata", from: "db-2", wait_seconds: 0 }],
   ["volume_restore", { volume: "pgdata", snapshot: "manual-0193f0c2" }],
   ["volume_update", { volume: "pgdata", size: "20GiB" }],
