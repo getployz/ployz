@@ -13,7 +13,8 @@ describe("serverStatus", () => {
 
   it("reads a Server whose storage hangs as degraded only while it is up, and still reachable", () => {
     const degraded = { subsystem: "storage", sinceMs: 0 } as const;
-    expect(serverStatus({ membership: "up", building: true, unanswered: false, degraded })).toBe("degraded");
+    expect(serverStatus({ membership: "up", building: false, unanswered: false, degraded })).toBe("degraded");
+    expect(serverStatus({ membership: "up", building: true, unanswered: false, degraded })).toBe("building");
     expect(serverStatus({ membership: "suspect", building: false, unanswered: false, degraded })).toBe("degraded");
     expect(serverStatus({ membership: "down", building: false, unanswered: false, degraded })).toBe("offline");
     expect(serverStatus({ membership: "up", building: false, unanswered: true, degraded })).toBe("offline");
