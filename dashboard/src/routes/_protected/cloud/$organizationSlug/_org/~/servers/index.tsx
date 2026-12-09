@@ -62,7 +62,7 @@ function RouteComponent() {
     </>}>
       <SealingAlerts organizationSlug={organizationSlug} servers={servers} />
       {page.kind === "fleet" ? <FirstTunnelStatus organizationSlug={organizationSlug} /> : null}
-      {page.kind === "fleet" ? <PendingJoins organizationSlug={organizationSlug} joins={joins.filter((join) => !join.cliApproving)} /> : null}
+      {page.kind === "fleet" || page.kind === "first-run" ? <PendingJoins organizationSlug={organizationSlug} joins={joins.filter((join) => !join.cliApproving)} /> : null}
       {page.kind === "loading" ? (
         <ServersSkeleton />
       ) : page.kind === "unreachable" ? (

@@ -110,3 +110,90 @@ pub(crate) fn ingress_incomplete(committed: &str, error: Error, then: Hint) -> E
     );
     error.context(headline).hint(then)
 }
+
+pub(crate) fn ask_approval(page: Option<&str>, code: &str) {
+    use crate::ui::{self, Tone};
+    if ui::json() {
+        ui::note(match page {
+            Some(page) => format!("Approve this Server at {page}. Its join code is {code}."),
+            None => format!("Approve this Server in Ployz Cloud. Its join code is {code}."),
+        });
+        return;
+    }
+    let rule = Tone::Muted.paint("─".repeat(42));
+    ui::note("");
+    ui::note(&rule);
+    ui::note(Tone::Name.paint("Next: approve this Server"));
+    match page {
+        Some(page) => ui::note(format_args!("  {}", Tone::Link.paint(page))),
+        None => ui::note("  In Ployz Cloud, under Waiting for approval on the Servers page"),
+    }
+    ui::note(format_args!("  Join code {code}"));
+    ui::note(&rule);
+}
+
+pub(crate) struct ApprovalWait {
+    spinner: Option<indicatif::ProgressBar>,
+    open_line: bool,
+}
+
+impl ApprovalWait {
+    pub(crate) fn start() -> Self {
+        use crate::ui::{self, Mode};
+        match ui::mode() {
+            Mode::Interactive => {
+                let spinner = indicatif::ProgressBar::with_draw_target(
+                    None,
+                    indicatif::ProgressDrawTarget::stderr(),
+                );
+                spinner.set_style(
+                    indicatif::ProgressStyle::with_template("{spinner} {msg}")
+                        .expect("fixed spinner template"),
+                );
+                spinner.set_message("Waiting for approval…");
+                spinner.enable_steady_tick(std::time::Duration::from_millis(100));
+                Self {
+                    spinner: Some(spinner),
+                    open_line: false,
+                }
+            }
+            Mode::Plain => {
+                ui::note_inline("Waiting for approval in Ployz Cloud… ");
+                Self {
+                    spinner: None,
+                    open_line: true,
+                }
+            }
+            Mode::Json => Self {
+                spinner: None,
+                open_line: false,
+            },
+        }
+    }
+
+    pub(crate) fn approved(mut self) {
+        use crate::ui::{self, Tone};
+        if let Some(spinner) = self.spinner.take() {
+            spinner.finish_and_clear();
+            ui::note(format_args!(
+                "{} Approved. Joining your Cluster…",
+                Tone::Good.paint("✔")
+            ));
+        } else if std::mem::take(&mut self.open_line) {
+            ui::note("approved.");
+        } else {
+            ui::note("Approved. Joining your Cluster.");
+        }
+    }
+}
+
+impl Drop for ApprovalWait {
+    fn drop(&mut self) {
+        if let Some(spinner) = self.spinner.take() {
+            spinner.finish_and_clear();
+        }
+        if self.open_line {
+            crate::ui::note("");
+        }
+    }
+}

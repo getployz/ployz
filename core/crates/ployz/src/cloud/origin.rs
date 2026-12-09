@@ -159,6 +159,13 @@ impl CloudOrigin {
         format!("{}/report", self.enroll_url())
     }
 
+    pub(crate) fn servers_url(
+        &self,
+        organization: &super::install_code::OrganizationSlug,
+    ) -> String {
+        format!("{}/cloud/{}/~/servers", self.0, organization.as_str())
+    }
+
     /// Where `machine` pushes what it observes: the push target Cloud sets once it publishes
     /// the Machine.
     pub(crate) fn observe_url(&self, machine: ployz_core::MachineId) -> String {

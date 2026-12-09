@@ -19,6 +19,8 @@ import { type InstallCode, INSTALL_CODE_SERVERS_MAX, installCodeLines, type Inst
 import { installCodeProgressQueryOptions } from "./install-code.queries";
 import { MissingKey } from "./copy-block";
 import { pendingJoinsQueryOptions } from "./passkey-join.queries";
+import { JoinApprovalAction } from "./join-approval";
+import type { PendingJoin } from "./join-refusal";
 import { ADD_SERVERS_REFUSED, useKeepInstallCode, useMintInstallCode } from "./use-install-line";
 
 export function InstallCommand({ organizationSlug, cluster }: {
@@ -194,21 +196,26 @@ const STEPS: readonly { readonly step: InstallStep; readonly label: string; read
   { step: "online", label: "Online" },
 ];
 
+const PENDING_JOIN_POLL_MS = 5_000;
+
 function Timeline({ organizationSlug, progress, founding }: { organizationSlug: string; progress: InstallCodeProgress | undefined; founding: boolean }) {
   const all = progress?.servers ?? [];
-  const server = [...all].reverse().find((candidate) => !candidate.joined) ?? all.at(-1);
+  const claimed = all.filter((candidate) => !candidate.joined && candidate.machineId !== null);
+  const waiting = useWaitingJoin(organizationSlug, claimed.map((candidate) => candidate.machineId));
+  const server = all.find((candidate) => waiting !== null && candidate.machineId === waiting.join.machine.id)
+    ?? [...all].reverse().find((candidate) => !candidate.joined) ?? all.at(-1);
   const at = installStep(server);
   const current = at === null ? 0 : STEPS.findIndex(({ step }) => step === at);
-  const waits = useApproval(organizationSlug, !founding && at === "cluster" ? server?.name ?? null : null);
   const joined = all.filter((candidate) => candidate.joined).length;
   return (
     <div className="flex flex-col gap-2">
       {all.length > 1 ? <p className="text-sm text-muted-foreground">{joined} of {all.length} joined</p> : null}
       <ol className="flex flex-col">
-        {STEPS.map(({ step, label, waiting }, index) => {
+        {STEPS.map(({ step, label, waiting: idle }, index) => {
           const done = index < current || at === "online";
           const active = index === current && !done;
-          const shown = step === "cluster" && !founding ? (waits ? "Waiting for your approval" : "Joining your cluster") : active && waiting !== undefined ? waiting : label;
+          if (step === "cluster" && active && waiting !== null) return <ApproveStep key={waiting.join.machine.id} organizationSlug={organizationSlug} pending={waiting} />;
+          const shown = step === "cluster" && !founding ? "Joining your cluster" : active && idle !== undefined ? idle : label;
           return (
             <li key={step} className="flex items-center gap-3 py-1 text-sm">
               <span className="flex size-4 items-center justify-center" aria-hidden>
@@ -220,14 +227,29 @@ function Timeline({ organizationSlug, progress, founding }: { organizationSlug: 
           );
         })}
       </ol>
-      {waits ? <p className="text-sm text-muted-foreground">Approve it under Waiting for approval on the Servers page.</p> : null}
     </div>
   );
 }
 
-function useApproval(organizationSlug: string, name: string | null) {
-  const joins = useQuery({ ...pendingJoinsQueryOptions(organizationSlug, null), enabled: name !== null }).data ?? [];
-  return name !== null && joins.some((pending) => pending.join.machine.name === name);
+function ApproveStep({ organizationSlug, pending }: { organizationSlug: string; pending: PendingJoin }) {
+  return (
+    <li className="-mx-2 my-1 flex flex-wrap items-center gap-3 rounded-md bg-muted px-2 py-2 text-sm">
+      <span className="flex size-4 items-center justify-center" aria-hidden>
+        <span className="size-2 rounded-full bg-foreground" />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate font-medium">Approve {pending.join.machine.name}</span>
+        <span className="font-mono text-xs text-muted-foreground">Join code {pending.code}</span>
+      </span>
+      <JoinApprovalAction organizationSlug={organizationSlug} pending={pending} />
+    </li>
+  );
+}
+
+function useWaitingJoin(organizationSlug: string, machines: readonly (string | null)[]): PendingJoin | null {
+  const claimed = machines.length > 0;
+  const joins = useQuery({ ...pendingJoinsQueryOptions(organizationSlug, null), enabled: claimed, refetchInterval: claimed ? PENDING_JOIN_POLL_MS : false }).data ?? [];
+  return joins.find((pending) => machines.includes(pending.join.machine.id)) ?? null;
 }
 
 function ClusterNameField({ name: control, disabled }: { name: ClusterNameControl; disabled: boolean }) {

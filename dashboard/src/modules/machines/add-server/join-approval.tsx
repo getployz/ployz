@@ -28,7 +28,17 @@ async function answerJoin(join: JoinApproval, only?: OnlyPasskey, now = Date.now
 }
 
 export function JoinApprovalRow({ organizationSlug, pending }: { organizationSlug: string; pending: PendingJoin }) {
-  const { join, expected, credentialId, code } = pending;
+  return (
+    <li className="flex flex-wrap items-center gap-3 px-3 py-2.5 text-sm">
+      <span className="font-medium">{pending.join.machine.name}</span>
+      <span className="font-mono text-xs text-muted-foreground">Join code {pending.code}</span>
+      <JoinApprovalAction organizationSlug={organizationSlug} pending={pending} />
+    </li>
+  );
+}
+
+export function JoinApprovalAction({ organizationSlug, pending }: { organizationSlug: string; pending: PendingJoin }) {
+  const { join, expected, credentialId } = pending;
   const queryClient = useQueryClient();
   const only = credentialId === null || expected === null ? undefined : { credentialId, code: expected.code };
   const approved = useRef<Kept<string> | null>(null);
@@ -46,20 +56,16 @@ export function JoinApprovalRow({ organizationSlug, pending }: { organizationSlu
   });
   const refused = cannotApprove(pending);
   return (
-    <li className="flex flex-wrap items-center gap-3 px-3 py-2.5 text-sm">
-      <span className="font-medium">{join.machine.name}</span>
-      <span className="font-mono text-xs text-muted-foreground">Join code {code}</span>
-      <span className="ml-auto flex items-center gap-3">
-        {refused === null ? null : <span className="text-muted-foreground">{refused}</span>}
-        {approve.isSuccess ? <span className="text-muted-foreground">Approved. Enroll it again.</span> : null}
-        {approve.isError ? <ProblemAlert problem={problemOf(approve.error, (error) => toErrorMessage(error, "Something went wrong. Try again."))} organizationSlug={organizationSlug} from="join" /> : null}
-        {approve.isSuccess || refused !== null ? null : (
-          <Button variant="outline" disabled={approve.isPending} onClick={() => approve.mutate()}>
-            {approve.isPending ? <Spinner data-icon="inline-start" /> : null}
-            Approve
-          </Button>
-        )}
-      </span>
-    </li>
+    <span className="ml-auto flex items-center gap-3">
+      {refused === null ? null : <span className="text-muted-foreground">{refused}</span>}
+      {approve.isSuccess ? <span className="text-muted-foreground">Approved. Enroll it again.</span> : null}
+      {approve.isError ? <ProblemAlert problem={problemOf(approve.error, (error) => toErrorMessage(error, "Something went wrong. Try again."))} organizationSlug={organizationSlug} from="join" /> : null}
+      {approve.isSuccess || refused !== null ? null : (
+        <Button disabled={approve.isPending} onClick={() => approve.mutate()}>
+          {approve.isPending ? <Spinner data-icon="inline-start" /> : null}
+          Approve
+        </Button>
+      )}
+    </span>
   );
 }

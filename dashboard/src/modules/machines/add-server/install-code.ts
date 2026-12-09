@@ -31,6 +31,7 @@ export type InstallCodeServer = {
   readonly claimedAt: string | null;
   readonly joined: boolean;
   readonly name: string | null;
+  readonly machineId: string | null;
 };
 
 export type InstallCodeProgress = {

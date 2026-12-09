@@ -6,7 +6,11 @@ import { tolerateForeignDom } from "#/lib/foreign-dom";
 import { asTestDouble } from "#/lib/test-double";
 import type { ClusterNameControl } from "#/modules/cluster-name/cluster-name.hooks";
 import * as doorsFunctions from "#/modules/ingress/doors.functions";
+import type { MachineId } from "@ployz/sdk";
+import type { InstallCodeServer } from "#/modules/machines/add-server/install-code";
 import * as installCodeFunctions from "#/modules/machines/add-server/install-code.functions";
+import type { PendingJoin } from "#/modules/machines/add-server/join-refusal";
+import * as passkeyJoinFunctions from "#/modules/machines/add-server/passkey-join.functions";
 import * as memberFunctions from "#/modules/organization/members.functions";
 import { membersKey } from "#/modules/organization/members.queries";
 import { forgetCloudflare, holdCloudflare, readHeldCloudflare } from "#/modules/ingress/cloudflare-setup";
@@ -58,8 +62,13 @@ const minted = () => vi.spyOn(installCodeFunctions, "mintInstallCodeServerFn").m
   saved.order.push("mint");
   return Promise.resolve(code(data.servers));
 });
-const progress = (servers: { connectedAt: string; claimedAt: string | null; joined: boolean; name: string | null }[] = []) =>
-  vi.spyOn(installCodeFunctions, "installCodeProgressServerFn").mockResolvedValue({ claimed: servers.length, servers });
+const progress = (servers: Omit<InstallCodeServer, "machineId">[] = [], machineIds: (string | null)[] = []) =>
+  vi.spyOn(installCodeFunctions, "installCodeProgressServerFn").mockResolvedValue({
+    claimed: servers.length,
+    servers: servers.map((server, index) => ({ ...server, machineId: (machineIds[index] ?? null) as MachineId | null })),
+  });
+const waitingFor = (...joins: { id: string; name: string }[]) => vi.spyOn(passkeyJoinFunctions, "pendingPasskeyJoinsServerFn").mockResolvedValue(joins.map(({ id, name }) =>
+  asTestDouble<PendingJoin>()({ join: { machine: { id, name } }, code: `code-${id}`, expected: null, credentialId: null, cliApproving: false })));
 const LINE = `curl -fsSL https://ployz.sh | sh -s -- 1.2.3 join ${CODE}`;
 
 it("makes a code once your role allows it, without a click", async () => {
@@ -126,6 +135,17 @@ it("follows the server through its steps", async () => {
   expect(screen.getByText("Installing Ployz")).toBeTruthy();
   const starting = screen.getByText("Starting your cluster").closest("li");
   expect(starting?.querySelector('[data-slot="spinner"]')).not.toBeNull();
+});
+
+it("offers Approve for the server that waits, told apart from another with its name", async () => {
+  minted();
+  const claimed = { connectedAt: "2026-10-23T10:00:00Z", claimedAt: "2026-10-23T10:01:00Z", joined: false, name: "web-1" };
+  progress([claimed, claimed], ["a011a011a011a011a011a011a011a011", "b022b022b022b022b022b022b022b022"]);
+  waitingFor({ id: "c033c033c033c033c033c033c033c033", name: "web-1" }, { id: "a011a011a011a011a011a011a011a011", name: "web-1" });
+  render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
+  expect(await screen.findByText("Approve web-1")).toBeTruthy();
+  expect(screen.getByText("Join code code-a011a011a011a011a011a011a011a011")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
 });
 
 /** Does to the page what Chrome's translate does: each text node is swapped for `<font><font>translated</font></font>`. */
