@@ -641,6 +641,7 @@ export function CanvasFlow({
       <div className="canvas-graph aria-busy:opacity-60" inert={selectedNodeId !== null || renaming} aria-busy={renaming}>
       <div className="hidden h-full min-[861px]:block">
         <CanvasContextMenu
+          nodes={store}
           onCreateFromPanel={(panel) => creator.openAtLastRightClick("service", panel)}
           onCreateBlank={() => createBlankService(creator.placeAtLastRightClick())}
           onCreateVolume={() => creator.openAtLastRightClick("volume")}
