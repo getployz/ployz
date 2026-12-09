@@ -1,41 +1,16 @@
 import { useCollectionScope } from "#/collections/use-collection-scope";
-import { createContext, use, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { createContext, use, useEffect, useMemo } from "react";
+import { useHydrated } from "@tanstack/react-router";
 import { decodeRuntimeEvent, getRuntimeRows, runtimeEventSchemas, type RuntimeEventName, type RuntimeServiceRecord } from "#/modules/runtime/runtime.collection";
 import { useRuntimeEvidence, useRuntimeServiceRecords } from "#/modules/runtime/use-runtime-lens";
 import { buildRuntimeEventsUrl } from "#/providers/runtime-events-url";
 import { liveStream } from "#/lib/live.stream";
 
-const RuntimeContext = createContext<{ organizationSlug: string; services: RuntimeServices } | null>(null);
-
-type RuntimeServices = ReturnType<typeof runtimeServices>;
-
-/**
- * The Organization's runtime Services, grouped once for every reader. A Service that didn't change keeps its record, so
- * a reader of one Service renders again only when that Service changes.
- */
-function runtimeServices() {
-  let list: readonly RuntimeServiceRecord[] = [];
-  let byIdentity: ReadonlyMap<string, RuntimeServiceRecord> = new Map();
-  const listeners = new Set<() => void>();
-  return {
-    update(next: readonly RuntimeServiceRecord[]) {
-      if (JSON.stringify(next) === JSON.stringify(list)) return;
-      const kept = next.map((record) => {
-        const previous = byIdentity.get(record.identity);
-        return previous !== undefined && JSON.stringify(previous) === JSON.stringify(record) ? previous : record;
-      });
-      list = kept;
-      byIdentity = new Map(kept.map((record) => [record.identity, record]));
-    },
-    notify: () => { for (const listener of listeners) listener(); },
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    list: () => list,
-    get: (identity: string) => byIdentity.get(identity) ?? null,
-  };
-}
+const RuntimeContext = createContext<{
+  organizationSlug: string;
+  services: readonly RuntimeServiceRecord[];
+  byIdentity: ReadonlyMap<string, RuntimeServiceRecord>;
+} | null>(null);
 
 // SAFETY: the keys of the event schemas are the event names.
 const EVENT_NAMES = Object.keys(runtimeEventSchemas) as RuntimeEventName[];
@@ -48,12 +23,11 @@ export function RuntimeProvider({
   children: React.ReactNode;
 }) {
   const rows = getRuntimeRows(organizationSlug, useCollectionScope());
-  const records = useRuntimeServiceRecords(organizationSlug);
-  const [services] = useState(runtimeServices);
-  // Readers rendering below this read the new records now; ones that already rendered hear of them after the commit.
-  services.update(records);
-  useEffect(() => services.notify(), [services, records]);
-  const context = useMemo(() => ({ organizationSlug, services }), [organizationSlug, services]);
+  const services = useRuntimeServiceRecords(organizationSlug);
+  const context = useMemo(
+    () => ({ organizationSlug, services, byIdentity: new Map(services.map((service) => [service.identity, service])) }),
+    [organizationSlug, services],
+  );
 
   // The stream reconnects itself. A loss, or an event this tab can't read, keeps the rows and marks them as the last
   // Cloud had; the next snapshot replaces them at once.
@@ -98,16 +72,16 @@ export function useClusterReleased() {
 
 /** Read a direct Engine Service grouping by its exact `project/name` identity. */
 export function useRuntimeService(identity: string) {
-  const { services } = useRuntimeContext();
-  const read = () => services.get(identity);
-  return { runtime: useSyncExternalStore(services.subscribe, read, read) };
+  const { byIdentity } = useRuntimeContext();
+  const hydrated = useHydrated();
+  return { runtime: hydrated ? byIdentity.get(identity) ?? null : null };
 }
 
 /** The Servers that run any copy in the Environment `namespace`: what a passkey grant for it names. */
 export function useEnvironmentMachines(namespace: string | null) {
-  const { services: store } = useRuntimeContext();
-  const services = useSyncExternalStore(store.subscribe, store.list, store.list);
-  if (namespace === null) return [];
+  const { services } = useRuntimeContext();
+  const hydrated = useHydrated();
+  if (namespace === null || !hydrated) return [];
   const prefix = `${namespace}/`;
   const copies = services.filter((service) => service.identity.startsWith(prefix))
     .flatMap((service) => [...service.containers, ...service.hookContainers]);
