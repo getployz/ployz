@@ -402,6 +402,7 @@ pub struct RestoreBackup {
     pub origin: ployz_core::VolumeOrigin,
     #[ts(type = "string")]
     pub manifest: ployz_core::backup::ManifestDigest,
+    pub bound: ployz_core::ProvisionedVolumeMaximumBytes,
     pub at: ployz_core::authority::Timestamp,
     pub made_at: ployz_core::authority::Timestamp,
     pub nonce: ployz_core::BirthNonce,
@@ -500,7 +501,9 @@ pub(crate) fn stage_backup_restore(
             id: restore.id.clone(),
             environment: restore.environment.clone(),
             name: restore.name.clone(),
-            storage: VolumeKind::provisioned_default(),
+            storage: VolumeKind::Provisioned {
+                maximum_bytes: restore.bound,
+            },
             mounts: Vec::new(),
             shared_writes: false,
             storage_locked: true,

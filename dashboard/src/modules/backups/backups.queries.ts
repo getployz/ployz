@@ -104,7 +104,7 @@ function useCommandPerRestore() {
   return {
     reuseOrMint: (restore: BackupRestore) => {
       const command = minted.current.get(choice(restore))
-        ?? restoreBackupCommand(restore.environment, restore.name, { origin: restore.origin, manifest: restore.backup.manifest, snappedAt: restore.backup.snappedAt },
+        ?? restoreBackupCommand(restore.environment, restore.name, { origin: restore.origin, manifest: restore.backup.manifest, sizeLimit: restore.backup.sizeLimit, snappedAt: restore.backup.snappedAt },
           restore.replaces === null ? undefined : { replaces: restore.replaces.volume, reviewed: restore.replaces.reviewed });
       minted.current.set(choice(restore), command);
       return command;

@@ -91,7 +91,8 @@ with your bucket's keys can still delete it later, so keep those keys to yoursel
 
 ## Restore a backup
 
-A restore always makes a new volume and leaves the original as it is. Owners and admins restore
+A restore always makes a new volume and leaves the original as it is. The new volume keeps the
+size limit the backup lists. Owners and admins restore
 from the volume's **Backups** tab: pick a backup, choose **Restore…**, and pick the server and the
 new volume's name. The services that mount the original switch to the new volume on your next
 deploy.

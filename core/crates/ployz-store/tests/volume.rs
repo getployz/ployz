@@ -2941,6 +2941,7 @@ fn a_backup_restore_takes_the_mounts_only_at_the_revision_they_were_chosen_at() 
             "name": "data-restored",
             "origin": "a".repeat(64),
             "manifest": "b".repeat(64),
+            "bound": 1_000_000_000_u64,
             "at": 1_765_000_000_000_u64,
             "made_at": 1_765_000_100_000_u64,
             "nonce": "c".repeat(32),
@@ -2966,6 +2967,13 @@ fn a_backup_restore_takes_the_mounts_only_at_the_revision_they_were_chosen_at() 
     assert_eq!(mounts_of(&store, &who, "data"), web);
 
     let staged = store.write(&who, &restore(Some(chosen))).unwrap();
+    assert_eq!(
+        staged.volume.storage,
+        VolumeKind::Provisioned {
+            maximum_bytes: 1_000_000_000.try_into().unwrap()
+        },
+        "the restored Volume keeps the backup's size limit, not the default"
+    );
     assert_eq!(mounts_of(&store, &who, "data-restored"), web);
     assert!(mounts_of(&store, &who, "data").is_empty());
 
