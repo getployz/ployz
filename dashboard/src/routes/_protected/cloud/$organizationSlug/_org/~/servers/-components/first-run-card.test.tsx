@@ -67,9 +67,8 @@ const progress = (servers: Omit<InstallCodeServer, "machineId">[] = [], machineI
     claimed: servers.length,
     servers: servers.map((server, index) => ({ ...server, machineId: (machineIds[index] ?? null) as MachineId | null })),
   });
-const waitingFor = (id: string, name: string) => vi.spyOn(passkeyJoinFunctions, "pendingPasskeyJoinsServerFn").mockResolvedValue([
-  asTestDouble<PendingJoin>()({ join: { machine: { id, name } }, code: `code-${id}`, expected: null, credentialId: null, cliApproving: false }),
-]);
+const waitingFor = (...joins: { id: string; name: string }[]) => vi.spyOn(passkeyJoinFunctions, "pendingPasskeyJoinsServerFn").mockResolvedValue(joins.map(({ id, name }) =>
+  asTestDouble<PendingJoin>()({ join: { machine: { id, name } }, code: `code-${id}`, expected: null, credentialId: null, cliApproving: false })));
 const LINE = `curl -fsSL https://ployz.sh | sh -s -- 1.2.3 join ${CODE}`;
 
 it("makes a code once your role allows it, without a click", async () => {
@@ -142,7 +141,7 @@ it("offers Approve for the server that waits, told apart from another with its n
   minted();
   const claimed = { connectedAt: "2026-10-23T10:00:00Z", claimedAt: "2026-10-23T10:01:00Z", joined: false, name: "web-1" };
   progress([claimed, claimed], ["a011a011a011a011a011a011a011a011", "b022b022b022b022b022b022b022b022"]);
-  waitingFor("a011a011a011a011a011a011a011a011", "web-1");
+  waitingFor({ id: "c033c033c033c033c033c033c033c033", name: "web-1" }, { id: "a011a011a011a011a011a011a011a011", name: "web-1" });
   render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
   expect(await screen.findByText("Approve web-1")).toBeTruthy();
   expect(screen.getByText("Join code code-a011a011a011a011a011a011a011a011")).toBeTruthy();
