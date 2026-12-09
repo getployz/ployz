@@ -81,6 +81,9 @@ pub const SNAPSHOT_TICK_ROUTE: &str = "Ployz.Snapshot.Tick";
 /// The dataset a send of `target` reads, with the snapshot's GUID and origin, observed in
 /// one answer under the plugin's mutation, so no receive replaces the copy between them.
 pub const SEND_POINT_ROUTE: &str = "Volume.SendPoint";
+pub const BACKUP_SNAP_ROUTE: &str = "Ployz.Backup.Snap";
+pub const BACKUP_SINCE_ROUTE: &str = "Ployz.Backup.Since";
+pub const BACKUP_KEEP_ROUTE: &str = "Ployz.Backup.Keep";
 
 /// A seed the daemon admitted under a Copy step, and what the step binds it to.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -237,6 +240,64 @@ pub struct SnapshotTicked {
     /// The Volumes whose data is past 90% of their size limit.
     #[serde(default)]
     pub nearly_full: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct BackupSnapRequest {
+    pub name: DockerVolumeName,
+    pub upload: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct BackupSnapped {
+    pub dataset: String,
+    /// `None` when the Pool is too full to take it.
+    pub guid: Option<SnapshotGuid>,
+    #[serde(default)]
+    pub origin: Option<ployz_core::VolumeOrigin>,
+}
+
+/// Every backup snapshot on this Server loses its backup hold but those a Volume written
+/// here keeps.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct BackupKeepRequest {
+    pub writing: Vec<BackupKept>,
+    pub absent_before: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct BackupReleased {
+    pub absent: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct BackupKept {
+    pub name: DockerVolumeName,
+    pub keep: BackupKeep,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "catalog", content = "uploads", rename_all = "snake_case")]
+pub enum BackupKeep {
+    Unread,
+    Listed(Vec<u64>),
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct BackupPoint {
+    pub upload: u64,
+    pub guid: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct BackupSinceRequest {
+    pub name: DockerVolumeName,
+    pub points: Vec<BackupPoint>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct BackupSince {
+    pub since: Vec<ployz_decide::backup::Since>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

@@ -2,8 +2,8 @@ use std::fmt::Write as _;
 use std::time::{Duration, SystemTime};
 
 use ployz_decide::backup::{
-    Listed, Newest, Pending, Plan, Pruned, Schedule, Tier, due, plan, prune,
-    prune_ignoring_dependents, publishes, swept, swept_by_listing,
+    Listed, Newest, Pending, Plan, Pruned, Schedule, Since, Tier, due, plan, plan_ignoring_newer,
+    prune, prune_ignoring_dependents, publishes, swept, swept_by_listing,
 };
 use stateright::{Model, Property};
 
@@ -68,6 +68,7 @@ struct Pruner {
 enum Event {
     Diff,
     QuietSkip,
+    HeldByHourly,
     Monthly,
     Refused,
     PublishAbandoned,
@@ -90,6 +91,7 @@ struct State {
     crashes: u8,
     skipped_at: Option<u8>,
     ever_listed: bool,
+    repeated: bool,
     event: Option<Event>,
 }
 
@@ -163,6 +165,7 @@ enum Mutation {
     DeletesBeforeCatalog,
     IgnoreDependents,
     SkipQuietWeekly,
+    SkipAgainstBaseOnly,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -261,26 +264,58 @@ impl BackupChain {
             return Uploader::Idle;
         };
         let listed = state.listed(read);
-        let written_since = |base: &usize| {
-            state
+        let since = |base: &usize| {
+            if state
                 .uploads
                 .get(*base)
                 .is_some_and(|base| state.version > base.version)
+            {
+                Since::Written
+            } else {
+                Since::Quiet
+            }
         };
-        let decided = plan(tier, &listed, written_since);
-        let skipped = self.has(Mutation::SkipQuietWeekly)
-            && decided == Plan::Full
-            && tier.full()
-            && listed.iter().any(|listed| {
-                listed.tier.full()
-                    && state
+        let decided = if self.has(Mutation::SkipAgainstBaseOnly) {
+            plan_ignoring_newer(tier, &listed, since)
+        } else {
+            plan(tier, &listed, since)
+        };
+        let holding = |listed: &Listed<usize>| {
+            state
+                .uploads
+                .get(listed.backup)
+                .is_some_and(|upload| upload.version == state.version)
+        };
+        let skipped = if self.has(Mutation::SkipQuietWeekly) && decided == Plan::Full && tier.full()
+        {
+            listed
+                .iter()
+                .find(|listed| listed.tier.full() && holding(listed))
+                .map(|listed| Plan::Skip {
+                    holds: listed.backup,
+                })
+        } else {
+            None
+        };
+        if tier == Tier::Hourly
+            && !matches!(decided, Plan::Skip { .. })
+            && listed.iter().any(holding)
+        {
+            state.repeated = true;
+        }
+        let base = match skipped.unwrap_or(decided) {
+            Plan::Skip { holds } => {
+                state.event = Some(
+                    if state
                         .uploads
-                        .get(listed.backup)
-                        .is_some_and(|upload| upload.version == state.version)
-            });
-        let base = match if skipped { Plan::Skip } else { decided } {
-            Plan::Skip => {
-                state.event = Some(Event::QuietSkip);
+                        .get(holds)
+                        .is_some_and(|upload| upload.tier == Tier::Hourly)
+                    {
+                        Event::HeldByHourly
+                    } else {
+                        Event::QuietSkip
+                    },
+                );
                 state.skipped_at = Some(state.now);
                 return Uploader::Idle;
             }
@@ -445,6 +480,7 @@ impl Model for BackupChain {
             crashes: u8::from(self.busy()),
             skipped_at: None,
             ever_listed: false,
+            repeated: false,
             event: None,
         }]
     }
@@ -585,9 +621,10 @@ impl Model for BackupChain {
     }
 
     fn properties(&self) -> Vec<Property<Self>> {
-        let mut properties = vec![Property::always(LISTED_WHOLE, |_, state: &State| {
-            listed_whole(state)
-        })];
+        let mut properties = vec![
+            Property::always(LISTED_WHOLE, |_, state: &State| listed_whole(state)),
+            Property::always(NO_REPEAT, |_, state: &State| !state.repeated),
+        ];
         if self.scenario == Scenario::Quiet {
             properties.push(Property::always(RESTORABLE, |_, state: &State| {
                 !state.ever_listed || !state.catalog.listed.is_empty()
@@ -609,6 +646,7 @@ fn listed_whole(state: &State) -> bool {
 
 const LISTED_WHOLE: &str =
     "every backup the catalog lists has its objects in the bucket, its chain's included";
+const NO_REPEAT: &str = "an hourly never uploads again what a listed backup already holds";
 const RESTORABLE: &str = "a Volume nobody writes always has a restorable chain: each replacement full publishes before the last one expires";
 
 fn busy(model: &BackupChain) -> bool {
@@ -688,6 +726,12 @@ const COVERAGE: &[Coverage<BackupChain>] = &[
         on: quiet,
         omit: None,
         reached: |_, state| state.event == Some(Event::QuietSkip),
+    },
+    Coverage {
+        name: "an hourly skipped because a listed hourly newer than its base holds the data",
+        on: busy,
+        omit: None,
+        reached: |_, state| state.event == Some(Event::HeldByHourly),
     },
     Coverage {
         name: "a weekly a month after the last monthly goes up as a monthly",
@@ -809,6 +853,11 @@ mod tests {
     #[test]
     fn a_base_stays_while_a_listed_diff_depends_on_it() {
         breaks(changed(BUSY, Mutation::IgnoreDependents), LISTED_WHOLE);
+    }
+
+    #[test]
+    fn an_hourly_skips_against_the_newest_listed_backup_not_only_its_base() {
+        breaks(changed(BUSY, Mutation::SkipAgainstBaseOnly), NO_REPEAT);
     }
 
     #[test]

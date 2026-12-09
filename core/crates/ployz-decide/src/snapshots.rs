@@ -14,6 +14,7 @@ pub enum Kind {
     /// Asked for by a Service before its new Containers start in a Deploy.
     Asked,
     Manual,
+    Backup,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -27,7 +28,13 @@ pub enum Pressure {
     Full,
 }
 
-const KINDS: [Kind; 4] = [Kind::Hourly, Kind::Pass, Kind::Asked, Kind::Manual];
+const KINDS: [Kind; 5] = [
+    Kind::Hourly,
+    Kind::Pass,
+    Kind::Asked,
+    Kind::Manual,
+    Kind::Backup,
+];
 
 impl Kind {
     #[must_use]
@@ -37,6 +44,7 @@ impl Kind {
             Self::Pass => "pass",
             Self::Asked => "asked",
             Self::Manual => "manual",
+            Self::Backup => "backup",
         }
     }
 
@@ -49,7 +57,8 @@ impl Kind {
             (Self::Hourly, false) => Some(24),
             (Self::Pass | Self::Asked, false) => Some(10),
             (Self::Pass, true) => Some(3),
-            (Self::Hourly | Self::Asked, true) => Some(0),
+            (Self::Hourly | Self::Asked | Self::Backup, true) => Some(0),
+            (Self::Backup, false) => Some(1),
             (Self::Manual, _) => None,
         }
     }
@@ -65,7 +74,7 @@ impl Kind {
 
     const fn room_rank(self) -> Option<u8> {
         match self {
-            Self::Hourly => Some(0),
+            Self::Hourly | Self::Backup => Some(0),
             Self::Pass => Some(1),
             Self::Asked => Some(2),
             Self::Manual => None,
@@ -183,9 +192,71 @@ pub fn prune<P: PartialEq>(
     Prune { now, for_room }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BackupKeeper<'a> {
+    NotWrittenHere { absent_last_pass: bool },
+    Unread,
+    Keeps(&'a [String]),
+}
+
+#[must_use]
+pub fn backup_released<'a, P>(listed: &'a [Listed<P>], keeper: BackupKeeper<'_>) -> Vec<&'a str> {
+    let keep: &[String] = match keeper {
+        BackupKeeper::Unread
+        | BackupKeeper::NotWrittenHere {
+            absent_last_pass: false,
+        } => return Vec::new(),
+        BackupKeeper::NotWrittenHere {
+            absent_last_pass: true,
+        } => &[],
+        BackupKeeper::Keeps(keep) => keep,
+    };
+    listed
+        .iter()
+        .filter(|snapshot| {
+            snapshot.held
+                && Kind::of(&snapshot.name) == Some(Kind::Backup)
+                && !keep.contains(&snapshot.name)
+        })
+        .map(|snapshot| snapshot.name.as_str())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_backup_hold_stays_only_while_a_volume_written_here_names_it() {
+        let held: Vec<Listed<usize>> = ["backup-7", "backup-4", "hourly-2026120814", "backup-0"]
+            .into_iter()
+            .enumerate()
+            .map(|(point, name)| Listed {
+                name: name.to_owned(),
+                point,
+                held: true,
+            })
+            .collect();
+        let listed = ["backup-0".to_owned(), "backup-7".to_owned()];
+        for (keeper, released) in [
+            (BackupKeeper::Keeps(&listed), vec!["backup-4"]),
+            (
+                BackupKeeper::NotWrittenHere {
+                    absent_last_pass: true,
+                },
+                vec!["backup-7", "backup-4", "backup-0"],
+            ),
+            (
+                BackupKeeper::NotWrittenHere {
+                    absent_last_pass: false,
+                },
+                vec![],
+            ),
+            (BackupKeeper::Unread, vec![]),
+        ] {
+            assert_eq!(backup_released(&held, keeper), released, "{keeper:?}");
+        }
+    }
 
     fn listed(names: &[&str]) -> Vec<Listed<usize>> {
         names

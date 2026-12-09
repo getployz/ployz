@@ -110,16 +110,48 @@ pub struct Pending<B> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Plan<B> {
-    Skip,
+    Skip { holds: B },
     Diff { base: B },
     Full,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Since {
+    Written,
+    Quiet,
+    Elsewhere,
+}
+
 #[must_use]
-pub fn plan<B: Copy>(
+pub fn plan<B: Copy>(tier: Tier, listed: &[Listed<B>], since: impl Fn(&B) -> Since) -> Plan<B> {
+    if tier == Tier::Hourly
+        && let Some(holds) = listed
+            .iter()
+            .filter(|listed| since(&listed.backup) == Since::Quiet)
+            .max_by_key(|listed| listed.snapped)
+    {
+        return Plan::Skip {
+            holds: holds.backup,
+        };
+    }
+    plan_against_base(tier, listed, since)
+}
+
+#[cfg(feature = "verify-mutations")]
+#[must_use]
+pub fn plan_ignoring_newer<B: Copy>(
     tier: Tier,
     listed: &[Listed<B>],
-    written_since: impl Fn(&B) -> bool,
+    since: impl Fn(&B) -> Since,
+) -> Plan<B> {
+    plan_against_base(tier, listed, since)
+}
+
+fn plan_against_base<B: Copy>(
+    tier: Tier,
+    listed: &[Listed<B>],
+    since: impl Fn(&B) -> Since,
 ) -> Plan<B> {
     let Some(least) = tier.least_base() else {
         return Plan::Full;
@@ -131,10 +163,10 @@ pub fn plan<B: Copy>(
     else {
         return Plan::Full;
     };
-    if written_since(&base.backup) {
-        Plan::Diff { base: base.backup }
-    } else {
-        Plan::Skip
+    match since(&base.backup) {
+        Since::Written => Plan::Diff { base: base.backup },
+        Since::Quiet => Plan::Skip { holds: base.backup },
+        Since::Elsewhere => Plan::Full,
     }
 }
 

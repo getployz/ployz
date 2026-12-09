@@ -106,6 +106,11 @@ impl Bucket {
         .await
     }
 
+    pub(crate) async fn put(&self, key: &Path, bytes: Vec<u8>) -> Result<(), BucketError> {
+        self.store.put(key, PutPayload::from(bytes)).await?;
+        Ok(())
+    }
+
     pub(crate) async fn list(&self, prefix: &Path) -> Result<Vec<Path>, BucketError> {
         Ok(self
             .store
@@ -113,6 +118,18 @@ impl Bucket {
             .map_ok(|meta| meta.location)
             .try_collect()
             .await?)
+    }
+
+    pub(crate) async fn volumes(&self) -> Result<Vec<VolumeOrigin>, BucketError> {
+        let listed = self
+            .store
+            .list_with_delimiter(Some(&Path::from(VOLUMES_PREFIX)))
+            .await?;
+        Ok(listed
+            .common_prefixes
+            .iter()
+            .filter_map(|prefix| VolumeOrigin::parse(prefix.filename()?).ok())
+            .collect())
     }
 
     pub(crate) async fn delete(&self, key: &Path) -> Result<(), BucketError> {
@@ -155,7 +172,7 @@ impl HttpConnector for StaysAtEndpoint {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(60))
+            .read_timeout(Duration::from_secs(60))
             .build()
             .map_err(|source| object_store::Error::Generic {
                 store: "S3",
@@ -165,8 +182,10 @@ impl HttpConnector for StaysAtEndpoint {
     }
 }
 
+const VOLUMES_PREFIX: &str = "ployz/volumes";
+
 pub(crate) fn volume_prefix(volume: VolumeOrigin) -> Path {
-    Path::from(format!("ployz/volumes/{volume}"))
+    Path::from(format!("{VOLUMES_PREFIX}/{volume}"))
 }
 
 pub(crate) fn catalog_key(volume: VolumeOrigin) -> Path {
