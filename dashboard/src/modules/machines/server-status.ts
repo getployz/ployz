@@ -34,7 +34,7 @@ export function serverStatus(machine: StatusEvidence): ServerStatus {
   switch (machine.membership) {
     case "up":
     case "suspect":
-      return machine.degraded ? "degraded" : machine.building ? "building" : "online";
+      return machine.building ? "building" : machine.degraded ? "degraded" : "online";
     case "down":
       return "offline";
     default:
