@@ -32,6 +32,25 @@ const CALLS: &[Call] = &[
         "approval wait",
         &["approval", "wait", "6f1c2b9e-4a7d-4c1e-9a55-0b8f1e2d3c4a"],
     ),
+    call(
+        "backup add",
+        &[
+            "backup",
+            "add",
+            "https://s3.example.com/backups",
+            "--credentials-stdin",
+        ],
+    ),
+    call(
+        "backup adopt",
+        &[
+            "backup",
+            "adopt",
+            "https://s3.example.com/backups",
+            "--credentials-stdin",
+        ],
+    ),
+    call("backup list", &["backup", "list"]),
     call("build", &["build"]),
     call("cloud reset", &["cloud", "reset", "--yes"]),
     call("cluster name", &["cluster", "name"]),
