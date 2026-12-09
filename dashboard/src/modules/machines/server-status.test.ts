@@ -3,35 +3,35 @@ import { isBuilding, offlineServers, serverListState, serverStatus, sortServers,
 
 describe("serverStatus", () => {
   it("reads membership as one word, and a suspect Server as online", () => {
-    expect(serverStatus({ membership: "up", building: false, unanswered: false })).toBe("online");
-    expect(serverStatus({ membership: "suspect", building: false, unanswered: false })).toBe("online");
-    expect(serverStatus({ membership: "up", building: true, unanswered: false })).toBe("building");
-    expect(serverStatus({ membership: "down", building: false, unanswered: false })).toBe("offline");
-    expect(serverStatus({ membership: "unknown", building: false, unanswered: false })).toBe("unknown");
-    expect(serverStatus({ membership: "a-later-engine-state", building: false, unanswered: false })).toBe("unknown");
+    expect(serverStatus({ membership: "up", building: false, unanswered: false, degraded: null })).toBe("online");
+    expect(serverStatus({ membership: "suspect", building: false, unanswered: false, degraded: null })).toBe("online");
+    expect(serverStatus({ membership: "up", building: true, unanswered: false, degraded: null })).toBe("building");
+    expect(serverStatus({ membership: "down", building: false, unanswered: false, degraded: null })).toBe("offline");
+    expect(serverStatus({ membership: "unknown", building: false, unanswered: false, degraded: null })).toBe("unknown");
+    expect(serverStatus({ membership: "a-later-engine-state", building: false, unanswered: false, degraded: null })).toBe("unknown");
   });
 
   it("reads a Server whose storage hangs as degraded only while it is up, and still reachable", () => {
-    const degraded = { subsystem: "storage", since: 0 } as const;
+    const degraded = { subsystem: "storage", sinceMs: 0 } as const;
     expect(serverStatus({ membership: "up", building: true, unanswered: false, degraded })).toBe("degraded");
     expect(serverStatus({ membership: "suspect", building: false, unanswered: false, degraded })).toBe("degraded");
     expect(serverStatus({ membership: "down", building: false, unanswered: false, degraded })).toBe("offline");
     expect(serverStatus({ membership: "up", building: false, unanswered: true, degraded })).toBe("offline");
     expect(serverStatus({ membership: "unknown", building: false, unanswered: false, degraded })).toBe("unknown");
     expect(unconfirmedServers([
-      { id: "a", membership: "up", building: false, unanswered: false, degraded },
-      { id: "b", membership: "down", building: false, unanswered: false, degraded: null },
+      { id: "a", membership: "up", unanswered: false },
+      { id: "b", membership: "down", unanswered: false },
     ])).toEqual(new Set(["b"]));
   });
 
   it("reads a Server whose daemon stopped answering as offline, though gossip still reads it up", () => {
-    expect(serverStatus({ membership: "up", building: false, unanswered: true })).toBe("offline");
-    expect(serverStatus({ membership: "up", building: true, unanswered: true })).toBe("offline");
-    expect(serverStatus({ membership: "up", building: false, unanswered: false })).toBe("online");
+    expect(serverStatus({ membership: "up", building: false, unanswered: true, degraded: null })).toBe("offline");
+    expect(serverStatus({ membership: "up", building: true, unanswered: true, degraded: null })).toBe("offline");
+    expect(serverStatus({ membership: "up", building: false, unanswered: false, degraded: null })).toBe("online");
     // So what its containers last reported reads as unconfirmed, never as Crashed.
     expect(offlineServers([
-      { id: "a", membership: "up", building: false, unanswered: false },
-      { id: "b", membership: "up", building: false, unanswered: true },
+      { id: "a", membership: "up", unanswered: false },
+      { id: "b", membership: "up", unanswered: true },
     ])).toEqual(new Set(["b"]));
   });
 });

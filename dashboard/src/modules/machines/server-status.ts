@@ -12,18 +12,17 @@ export function volumeSupportText(storage: RuntimeMachineRecord["storage"]) {
 export const isBuilding = (runtime: Pick<MachineRuntime, "building" | "running_builds">): boolean =>
   runtime.building ?? (runtime.running_builds ?? 0) > 0;
 
-/** The subsystem a Server reports stuck, from its own health reading. An absent or later reading claims nothing. */
 export function degradedSubsystem(runtime: Pick<MachineRuntime, "health">): RuntimeMachineRecord["degraded"] {
   const storage = runtime.health?.storage;
   return storage?.state === "wedged" || storage?.state === "stuck_in_kernel"
-    ? { subsystem: "storage", since: storage.since_unix_seconds * 1000 }
+    ? { subsystem: "storage", sinceMs: storage.since_unix_seconds * 1000 }
     : null;
 }
 
-/** Callers that only ask whether a Server is reachable leave `degraded` out: a Degraded Server still runs its containers. */
-type StatusEvidence = Pick<RuntimeMachineRecord, "membership" | "building" | "unanswered"> & {
-  readonly degraded?: RuntimeMachineRecord["degraded"];
-};
+type StatusEvidence = Pick<RuntimeMachineRecord, "membership" | "building" | "unanswered" | "degraded">;
+
+export const isReachable = ({ membership, unanswered }: Pick<StatusEvidence, "membership" | "unanswered">) =>
+  !unanswered && (membership === "up" || membership === "suspect");
 
 /**
  * The one word a Server's status shows. A `suspect` Server still reads online: SWIM settles suspicion to up or
@@ -44,16 +43,17 @@ export function serverStatus(machine: StatusEvidence): ServerStatus {
 }
 
 /** The Servers that read Offline. What they last reported of their containers is not what runs now. */
-export const offlineServers = (machines: readonly (StatusEvidence & Pick<RuntimeMachineRecord, "id">)[]): ReadonlySet<string> =>
-  new Set(machines.filter((machine) => serverStatus(machine) === "offline").map((machine) => machine.id));
+type Reach = Pick<RuntimeMachineRecord, "id" | "membership" | "unanswered">;
+
+export const offlineServers = (machines: readonly Reach[]): ReadonlySet<string> =>
+  new Set(machines.filter((machine) => machine.unanswered || machine.membership === "down").map((machine) => machine.id));
 
 const RANK = { offline: 0, unknown: 1, degraded: 2, building: 3, online: 3 } satisfies Record<ServerStatus, number>;
 
-/** Offline and Unknown need someone; a Server that is building or degraded is still reachable. */
 export const needsAttention = (status: ServerStatus) => status === "offline" || status === "unknown";
 
-export const unconfirmedServers = (machines: readonly (StatusEvidence & Pick<RuntimeMachineRecord, "id">)[]): ReadonlySet<string> =>
-  new Set(machines.filter((machine) => needsAttention(serverStatus(machine))).map((machine) => machine.id));
+export const unconfirmedServers = (machines: readonly Reach[]): ReadonlySet<string> =>
+  new Set(machines.filter((machine) => !isReachable(machine)).map((machine) => machine.id));
 
 /** Servers that need someone come first, then by name. */
 export function sortServers<T extends { name: string; status: ServerStatus }>(servers: readonly T[]): T[] {

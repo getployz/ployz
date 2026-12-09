@@ -42,8 +42,8 @@ describe("rowOpsForBrowser", () => {
       expect(JSON.stringify(op)).not.toContain("zfs list -H");
       return op?.op === "put" && op.kind === "machine" ? op.row.degraded : "not a machine put";
     };
-    expect(degraded({ storage: { state: "wedged", since_unix_seconds, command: "zfs list -H" } })).toEqual({ subsystem: "storage", since: since_unix_seconds * 1000 });
-    expect(degraded({ storage: { state: "stuck_in_kernel", since_unix_seconds, command: "zfs list -H" } })).toEqual({ subsystem: "storage", since: since_unix_seconds * 1000 });
+    expect(degraded({ storage: { state: "wedged", since_unix_seconds, command: "zfs list -H" } })).toEqual({ subsystem: "storage", sinceMs: since_unix_seconds * 1000 });
+    expect(degraded({ storage: { state: "stuck_in_kernel", since_unix_seconds, command: "zfs list -H" } })).toEqual({ subsystem: "storage", sinceMs: since_unix_seconds * 1000 });
     expect(degraded({ storage: { state: "ok" } })).toBeNull();
     expect(degraded({ storage: { state: "unrecognized" } })).toBeNull();
     expect(degraded({})).toBeNull();

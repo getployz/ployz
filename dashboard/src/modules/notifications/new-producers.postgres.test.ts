@@ -285,10 +285,10 @@ describe("server-offline producer", () => {
     expect(await run(sweepSilentServers(tSilent))).toBe(2);
     feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, tSilent));
     expect(feed.active.map((item) => item.title).sort()).toEqual([
-      "fra-1 is offline",
       "fra-1 is degraded",
-      "fra-2 is offline",
+      "fra-1 is offline",
       "fra-2 is degraded",
+      "fra-2 is offline",
     ]);
 
     expect(await sync([withStorage(MACHINE_1, "fra-1", { state: "ok" }), withStorage(MACHINE_2, "fra-2", undefined)], t2)).toEqual({ emitted: 0, resolved: 4 });

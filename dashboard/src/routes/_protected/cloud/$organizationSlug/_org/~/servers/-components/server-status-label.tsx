@@ -16,12 +16,11 @@ const SUBSYSTEMS = { storage: "Storage" } as const;
 const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const moment = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-export function degradedLine({ subsystem, since }: NonNullable<RuntimeMachineRecord["degraded"]>, now = new Date()) {
+export function degradedLine({ subsystem, sinceMs: since }: NonNullable<RuntimeMachineRecord["degraded"]>, now = new Date()) {
   const at = new Date(since).toDateString() === now.toDateString() ? clock.format(since) : moment.format(since);
   return `${SUBSYSTEMS[subsystem]} not answering since ${at}`;
 }
 
-/** Shows which subsystem of a Degraded Server stopped answering, and since when, on hover. */
 export function DegradedTooltip({ degraded, children }: { degraded: RuntimeMachineRecord["degraded"]; children: ReactNode }) {
   if (degraded === null) return children;
   return (
