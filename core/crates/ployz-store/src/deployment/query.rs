@@ -152,6 +152,11 @@ pub struct PlanView {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<BTreeMap<ServiceName, crate::TagPin>>")]
     pub pins: BTreeMap<ServiceName, crate::TagPin>,
+    /// For a reapply: the digest of each Service's spec as its runner will send it, which
+    /// a signed version must name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<ServiceName, String>>")]
+    pub sends: BTreeMap<ServiceName, ployz_core::authority::PayloadDigest>,
 }
 
 /// A Service a Deploy ships that its Servers run only signed, and nothing signed covers.
@@ -529,6 +534,7 @@ pub(crate) fn plan(
         sources,
         picks,
         pins: BTreeMap::new(),
+        sends: BTreeMap::new(),
     })
 }
 
@@ -593,6 +599,16 @@ fn reapply_plan(
         (&reapplied.frozen.nodes, &target),
         &pins,
     )?;
+    let mut sends = BTreeMap::new();
+    for spec in &target {
+        let mut pinned = spec.clone();
+        if let Some(pin) = pins.get(&spec.name) {
+            pinned.container.image.clone_from(&pin.image);
+        }
+        let digest = ployz_core::authority::PayloadDigest::of(&pinned, &namespace)
+            .map_err(|_| error::corrupt("Service spec"))?;
+        sends.insert(spec.name.clone(), digest);
+    }
     let version = review::review(tx, &environment)?.view.version;
     Ok(PlanView {
         namespace,
@@ -610,6 +626,7 @@ fn reapply_plan(
         sources: Vec::new(),
         picks: Vec::new(),
         pins,
+        sends,
     })
 }
 
@@ -666,6 +683,7 @@ fn redeploy_plan(
         sources: Vec::new(),
         picks: Vec::new(),
         pins: BTreeMap::new(),
+        sends: BTreeMap::new(),
     })
 }
 

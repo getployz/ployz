@@ -1015,6 +1015,14 @@ fn resolved(
     Ok(record)
 }
 
+fn sends(spec: &RequestedServiceSpec, ran: &RanService, namespace: &Namespace) -> bool {
+    let mut pinned = spec.clone();
+    if let Some(pin) = &ran.pin {
+        pinned.container.image.clone_from(&pin.image);
+    }
+    PayloadDigest::of(&pinned, namespace).is_ok_and(|digest| digest == ran.digest)
+}
+
 pub(crate) fn refuse_unsigned(tx: &mut dyn Tx, id: &DeploymentId) -> Result<(), RpcError> {
     let stored = super::load(tx, id)?;
     let saved = super::held_revision(tx, &stored)?;
@@ -1037,7 +1045,17 @@ pub(crate) fn refuse_unsigned(tx: &mut dyn Tx, id: &DeploymentId) -> Result<(), 
         (&environment, organization.as_str(), stored.namespace()),
         &saved,
         (&stored.nodes, &target),
-        |_, spec| Ok(record.services.get(&spec.name).cloned()),
+        |_, spec| {
+            Ok(record
+                .services
+                .get(&spec.name)
+                .filter(|ran| {
+                    ran.source.is_some()
+                        || ran.built.is_some()
+                        || sends(spec, ran, stored.namespace())
+                })
+                .cloned())
+        },
     )?
     .into_iter()
     .filter(|unsigned| unsigned.needs != crate::Needs::Rebuild)
@@ -1538,7 +1556,11 @@ fn uncovered(
             .is_some_and(|service| !matches!(service.config.source, ServiceSource::Image { .. }));
         // An image the live registry rule approves runs under it once the spec names its
         // digest: each Server pulls that digest from the registry itself.
-        if !built && approved.contains(&spec.name) && content_addressed(&spec.container.image) {
+        let pinned = reused.as_ref().is_some_and(|ran| ran.pin.is_some());
+        if !built
+            && approved.contains(&spec.name)
+            && (pinned || content_addressed(&spec.container.image))
+        {
             continue;
         }
         let needs = match (built, approved.contains(&spec.name)) {

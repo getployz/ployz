@@ -1885,19 +1885,26 @@ fn a_reapply_admits_under_versions_signed_for_its_plan() {
         spec.ports
     );
     let digest = ployz_core::authority::PayloadDigest::of(&spec, &plan.namespace).unwrap();
-    let admitted = store
-        .write_trusted(
+    assert_eq!(plan.sends.get(&web), Some(&digest));
+    let reapply = |id: u8, signed: ployz_core::authority::PayloadDigest| {
+        store.write_trusted(
             &who,
             &Command::Admit(Admit::Reapply(Reapply {
-                versions: vec![version("web", digest)],
-                id: deployment(2),
+                versions: vec![version("web", signed)],
+                id: deployment(id),
                 environment: EnvironmentRef::default(),
-                services: vec![web],
+                services: vec![web.clone()],
                 message: None,
             })),
             &trusted,
         )
-        .unwrap();
+    };
+    let mut other = spec.clone();
+    other.container.image = "nginx:2".into();
+    let stale = ployz_core::authority::PayloadDigest::of(&other, &plan.namespace).unwrap();
+    let refused = reapply(2, stale).unwrap_err();
+    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
+    let admitted = reapply(3, digest).unwrap();
     assert!(matches!(admitted, Written::Deployment(_)), "{admitted:?}");
 }
 

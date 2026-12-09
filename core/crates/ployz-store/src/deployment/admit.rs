@@ -965,7 +965,15 @@ fn reapply(
         }
     }
     deployment::versions::record_picks(tx, &summary.id, kept)?;
-    deployment::versions::post(tx, &summary.id, (&admit.versions, &[]))?;
+    let shipped: Vec<PostedVersion> = (admit.versions.iter())
+        .filter(|version| {
+            version.statement.open().map_or(true, |body| {
+                (shipping.services.iter()).any(|service| service.config.private_dns == body.service)
+            })
+        })
+        .cloned()
+        .collect();
+    deployment::versions::post(tx, &summary.id, (&shipped, &[]))?;
     Ok(summary)
 }
 

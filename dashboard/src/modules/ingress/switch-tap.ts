@@ -12,7 +12,7 @@ export async function signSwitch(organizationSlug: string, to: DoorsWant, owner:
   for (const { place, plan, tap: servers } of tap.environments) {
     if (servers.kind !== "ready") continue;
     try {
-      signed[place] = await signPlanned(plan, servers, owner);
+      signed[place] = [...signed[place] ?? [], ...await signPlanned(plan, servers, owner)];
     } catch (error) {
       throw error instanceof Error && error.name === "NotAllowedError" ? new Error(passkeyDeclined(error).problem.message) : error;
     }

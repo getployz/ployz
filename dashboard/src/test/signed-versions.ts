@@ -1,7 +1,7 @@
 import type { ConfigQuery, EnvironmentRef, PlanView, PostedVersion } from "@ployz/sdk";
 import { versionSteps } from "@ployz/sdk/authority";
 import { Effect } from "effect";
-import { readStore } from "#/modules/config-store/config-store.server";
+import { callStore } from "#/modules/config-store/config-store.server";
 import { CLUSTER } from "#/modules/deploy-approval/rule-view.test-fixture";
 
 export function versionsFor(plan: PlanView): PostedVersion[] {
@@ -24,4 +24,6 @@ export function versionsFor(plan: PlanView): PostedVersion[] {
 
 export const signedVersions = (
   organizationId: string, environment: EnvironmentRef, services: readonly string[] = [], plan: Partial<Extract<ConfigQuery, { query: "plan" }>> = {},
-) => readStore(organizationId, { query: "plan", environment, services: [...services], target: true, ...plan }).pipe(Effect.map(versionsFor));
+) => callStore(organizationId, null, { operation: "read", query: { query: "plan", environment, services: [...services], target: true, ...plan } }).pipe(
+  Effect.flatMap((read) => read.ok ? Effect.succeed(versionsFor(read.value)) : Effect.die(new Error(read.refusal.message))),
+);

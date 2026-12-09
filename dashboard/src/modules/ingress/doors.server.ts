@@ -14,7 +14,7 @@ import { machineEnrollmentToken } from "#/modules/machines/tables";
 import { organizationPairing } from "#/modules/runtime/tables";
 import { callStore, readStore } from "#/modules/config-store/config-store.server";
 import { switchedDomainEvidence } from "#/modules/config-store/domain-evidence.server";
-import { blocked, versionService } from "#/modules/deploy-approval/deploy-tap";
+import { blocked, signs } from "#/modules/deploy-approval/deploy-tap";
 import { type DeployTap, gate, SIGNS } from "#/modules/deploy-approval/deploy-tap.server";
 import type { Actor } from "#/modules/identity/actor";
 import { requireOperator } from "#/modules/ingress/doors.access.server";
@@ -280,11 +280,15 @@ const switchPlans = Effect.fn("IngressDoors.switchPlans")(function* (
   const domains = yield* switchedDomainEvidence(organizationId, zone);
   const plans: { readonly place: string; readonly plan: PlanView }[] = [];
   for (const { project, environment, services } of redeploys) {
-    const read = yield* callStore(organizationId, userId, {
-      operation: "read", query: { query: "plan", environment: { project, environment }, services: [], reapply: [...services], target: true },
+    const planOf = (reapply: readonly string[]) => callStore(organizationId, userId, {
+      operation: "read", query: { query: "plan", environment: { project, environment }, services: [], reapply: [...reapply], target: true },
     }, { approval: "not_required", ...access, domains });
-    if (!read.ok) return { kind: "refused", message: `${project}/${environment}: ${read.refusal.message}` } as const;
-    plans.push({ place: placeOf({ project, environment }), plan: read.value });
+    const together = yield* planOf(services);
+    const reads = together.ok || services.length < 2 ? [together] : yield* Effect.forEach(services, (service) => planOf([service]));
+    for (const read of reads) {
+      if (!read.ok) return { kind: "refused", message: `${project}/${environment}: ${read.refusal.message}` } as const;
+      plans.push({ place: placeOf({ project, environment }), plan: read.value });
+    }
   }
   return { kind: "planned", plans } as const;
 });
@@ -292,7 +296,7 @@ const switchPlans = Effect.fn("IngressDoors.switchPlans")(function* (
 const unsignable = (place: string, plan: PlanView) => {
   const unsigned = (plan.unsigned ?? []).filter(({ needs }) => needs !== "rebuild");
   const ruled = unsigned.find(({ needs }) => needs === "rule");
-  if (ruled !== undefined) return `${ruled.service} in ${place} deploys from Git, and its automatic deploy rule doesn't approve it under the new addresses. Deploy it, then switch again.`;
+  if (ruled !== undefined) return `${ruled.service} in ${place} deploys from Git, and a switch can't move a generated address its automatic deploy rule approves yet. Nothing changed.`;
   return blocked(unsigned);
 };
 
@@ -339,19 +343,19 @@ export const switchSigns = Effect.fn("IngressDoors.signs")(function* (organizati
   const planned = yield* switchScope(organizationId, null, want);
   if (planned.kind === "gap") return { kind: "signs", signs: [] } as const;
   if (planned.kind === "refused") return planned;
-  const signs: { readonly place: string; readonly service: string }[] = [];
+  const needed: { readonly place: string; readonly service: string; readonly digest: string | undefined }[] = [];
   for (const { place, plan } of planned.plans) {
     const stops = unsignable(place, plan);
     if (stops !== null) return { kind: "refused", message: stops } as const;
-    for (const { needs, service } of plan.unsigned ?? []) if (needs === "version") signs.push({ place, service });
+    for (const { needs, service } of plan.unsigned ?? []) if (needs === "version") needed.push({ place, service, digest: plan.sends?.[service] });
   }
-  return { kind: "signs", signs } as const;
+  return { kind: "signs", signs: needed } as const;
 });
 
 const unsignedNow = Effect.fn("IngressDoors.unsignedNow")(function* (organizationId: string, want: DoorsWant, signed: SwitchSigned) {
   const read = yield* switchSigns(organizationId, want);
   if (read.kind === "refused") return read.message;
-  const missing = read.signs.find(({ place, service }) => !(signed[place] ?? []).some((version) => versionService(version) === service));
+  const missing = read.signs.find(({ place, service, digest }) => !(signed[place] ?? []).some((version) => signs(version, service, digest)));
   return missing === undefined ? null : `Nothing signed ${missing.service} in ${missing.place} under its new address, so the switch didn't start. Switch again.`;
 });
 
@@ -476,8 +480,7 @@ const redeployMoving = Effect.fn("IngressDoors.redeploy")(function* (organizatio
   const ports: RedeployPorts<RedeployError, RedeployServices> = {
     reapply: ({ project, environment, services }) => Effect.gen(function* () {
       const id = randomUUID();
-      const shipping = new Set(services);
-      const versions = (signed[placeOf({ project, environment })] ?? []).filter((version) => shipping.has(versionService(version) ?? ""));
+      const versions = [...signed[placeOf({ project, environment })] ?? []];
       const admission = yield* callStore(organizationId, null, { operation: "write", command: {
         command: "admit", admit: "reapply", id, environment: { project, environment }, services: [...services], message: null, versions,
       } });
