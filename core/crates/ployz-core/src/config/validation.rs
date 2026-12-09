@@ -613,7 +613,7 @@ fn managed_hostname(value: &mut ServiceManagedHostname) -> Result<(), ConfigErro
 
 fn route_login(login: Option<&super::ServiceRouteLogin>, path: &str) -> Result<(), ConfigError> {
     match login.map(super::ServiceRouteLogin::lowered) {
-        Some(Err(error)) => Err(ConfigError::at(path, &error.to_string())),
+        Some(Err(error)) => Err(ConfigError::at(path, error.to_string())),
         _ => Ok(()),
     }
 }
