@@ -29,11 +29,8 @@ const githubSignIn = Effect.fn("Auth.githubSignIn")(function* (request: Request)
   const session = yield* Effect.flatMap(Auth, (auth) => auth.getSession(request.headers));
   if (session !== null && session.user.isAnonymous !== true) return seeOther(callbackURL);
 
-  // A first attempt whose state cookie went missing comes back here once (better-auth appends `error`), and a retry's
-  // failure falls through to the sign-in page.
-  const retryURL = failed === null ? `/auth/github?${new URLSearchParams({ callbackURL })}` : undefined;
   // better-auth's OAuth state cookie reaches the browser through tanstackStartCookies, not this response.
-  const response = yield* Effect.flatMap(Auth, (auth) => auth.signInGithub(request.headers, callbackURL, retryURL));
+  const response = yield* Effect.flatMap(Auth, (auth) => auth.signInGithub(request.headers, callbackURL, retryOnceURL(callbackURL, failed)));
   const location = response.headers.get("location");
   if (!response.ok || location === null) return yield* new GithubSignInRefused({ status: response.status });
   const redirect = seeOther(location);
@@ -46,8 +43,7 @@ const githubSignIn = Effect.fn("Auth.githubSignIn")(function* (request: Request)
 });
 
 export async function handleGithubSignIn(request: Request) {
-  // A browser's speculative fetch of this link would mint a second state and overwrite the clicked one's cookie.
-  if (isPrefetch(request)) return new Response(null, { status: 503, headers: { "cache-control": "no-store" } });
+  if (isSpeculative(request)) return refuseSpeculativeStart();
   return runAppEffect(
     githubSignIn(request).pipe(
       Effect.catchCause((cause) =>
@@ -64,5 +60,10 @@ function safeCallbackURL(url: URL) {
   return value?.startsWith("/") && URL.parse(value, url)?.origin === url.origin ? value : "/cloud";
 }
 
-const isPrefetch = (request: Request) =>
+const isSpeculative = (request: Request) =>
   [request.headers.get("sec-purpose"), request.headers.get("purpose")].some((purpose) => purpose?.includes("prefetch") === true);
+
+const refuseSpeculativeStart = () => new Response(null, { status: 503, headers: { "cache-control": "no-store" } });
+
+const retryOnceURL = (callbackURL: string, failed: string | null) =>
+  failed === null ? `/auth/github?${new URLSearchParams({ callbackURL })}` : undefined;
