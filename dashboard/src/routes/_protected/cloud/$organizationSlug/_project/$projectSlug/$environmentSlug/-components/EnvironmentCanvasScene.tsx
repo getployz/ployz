@@ -11,6 +11,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { eq, useLiveSuspenseQuery } from "@tanstack/react-db";
+import { useStructurallyShared } from "#/lib/structural-sharing";
 import { Outlet, useLoaderData, useParams } from "@tanstack/react-router";
 import { getCanvasGroupsCollection, getCanvasPositionsCollection } from "#/collections/collections";
 import { useCollectionScope } from "#/collections/use-collection-scope";
@@ -98,10 +99,10 @@ function CanvasWithData() {
   const volumes = { ...requireView(volumesResult), volumes: effectiveVolumes(requireView(volumesResult).volumes, services.services, settings) };
   const configListings = requireView(configsResult).configs;
   const configs = configTrays(services.services, configListings, diff);
-  const canvasPositions = positionRows.map((row) => parseLiveQueryRow(canvasPositionSchema, row));
+  const canvasPositions = useMemo(() => positionRows.map((row) => parseLiveQueryRow(canvasPositionSchema, row)), [positionRows]);
   const { trays, unmounted } = volumeTrays(services.services, volumes.volumes, diff,
     (name) => replicaCount(serviceSettingRows(settings, name).get("replicas")));
-  const store: StoreCanvas = {
+  const store = useStructurallyShared<StoreCanvas>({
     services: services.services.map((service) => {
       const changes = serviceChanges(diff, service.id);
       // What runs asks for the deployed count, not one the next Deploy would set.
@@ -127,7 +128,8 @@ function CanvasWithData() {
     diff,
     region: settings.region ?? DEFAULT_REGION,
     arriving: arrivingNodes(pending.arriving, [...services.services, ...volumes.volumes, ...configListings]),
-  };
+  });
+  const placements = useMemo(() => canvasPlacements(store, canvasPositions), [store, canvasPositions]);
   const initialNodes = buildStoreNodes(store, canvasPositions, environmentId, { groups: canvasGroups });
   const initialEdges = buildScopedServiceEdges(store.services, canvasGroups, canvasPositions, null);
 
@@ -148,7 +150,7 @@ function CanvasWithData() {
         environmentId={environmentId}
         canvasPositions={canvasPositions}
         canvasGroups={canvasGroups}
-        placements={canvasPlacements(store, canvasPositions)}
+        placements={placements}
         store={store}
       />
     </ReactFlowProvider>
