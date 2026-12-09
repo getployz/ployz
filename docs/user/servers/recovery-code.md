@@ -63,7 +63,8 @@ run `ployz recover --connect` as below.
 
 A [backup bucket](../services/backups.md) keeps its own copy of the key, locked with your
 recovery code, so you can get the key back without Ployz Cloud. You need the code and the bucket's
-access key. Pass `--bucket-region` to each command below when the bucket's region isn't `auto`.
+access key. When the bucket's region isn't `auto`, pass `--bucket-region` to `ployz server add`,
+`ployz recover` and `ployz backup adopt`.
 
 1. Add a new server that waits for the key in the bucket. It asks for the access key ID and the
    secret access key.
@@ -89,8 +90,8 @@ Restoring a volume needs Ployz Cloud: sign in with `ployz login`, then
 [restore](../services/backups.md#restore-a-backup) each volume you need into an environment.
 
 `ployz recovery rotate` moves the bucket's copy to the new code too. If it can't, it says to keep
-your old code as well. It needs Ployz Cloud, so a code that only the bucket knows can't be
-rotated.
+your old code as well. It works only when Ployz Cloud knows your servers' key, so it
+can't rotate the code of a cluster that runs without Ployz Cloud.
 
 ## When sealed values are locked
 
@@ -157,8 +158,9 @@ or admin can use it.
 
 Your servers make a new key, and Ployz forgets the old key, its backup in Ployz Cloud and your
 recovery copies. A [backup bucket](../services/backups.md)'s copy stays, and still opens with
-your old code for anyone who also has the bucket's keys: delete `ployz/sealing-key` from the
-bucket, or use a new bucket. The list stays open: set each value again with its value, then deploy. Until you do, a
+your old code for anyone who also has the bucket's keys. To stop the old code opening it, delete
+`ployz/sealing-key` from that bucket. A new bucket only keeps future backups away from the old
+code. The list stays open: set each value again with its value, then deploy. Until you do, a
 deploy that needs one fails with "does not open with this Cluster's Sealing Key".
 
 After that:

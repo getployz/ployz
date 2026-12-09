@@ -17,16 +17,19 @@ In the dashboard, open **Organization → Backups**, click **Add bucket**, and e
 `https://<endpoint>/<bucket>` with an access key that can read, write and delete in it. The
 dashboard needs a recovery code first: run `ployz recovery rotate`.
 
-From a computer whose device your servers trust, with `--connect`:
+From a computer whose device your servers trust:
 
 ```sh
-ployz backup add https://<account>.r2.cloudflarestorage.com/backups
+ployz backup add https://<account>.r2.cloudflarestorage.com/backups --connect ssh://root@203.0.113.10
 ```
 
 It asks for the access key ID and the secret access key without showing them. Pass
 `--credentials-stdin` to read them from stdin instead, one per line, and `--bucket-region` for a
-bucket outside R2. If Ployz Cloud holds no recovery code for your servers, it makes one and
-prints it once.
+bucket outside R2.
+
+- **Signed in, and Ployz Cloud has your recovery code:** the bucket's copy opens with that code.
+- **Otherwise:** `ployz backup add` makes a new code for the bucket's copy and prints it once.
+  It's separate from any code Ployz Cloud has, so keep both.
 
 The credentials are sealed to your servers before they leave your browser or terminal. Ployz Cloud
 never sees them.
@@ -44,10 +47,10 @@ service:
 | Hourly | Every hour | 2 days |
 | Daily | Every day | 7 days |
 | Weekly | Every week | 4 weeks |
-| Monthly | In place of a weekly, once the last monthly is 30 days old | 3 months |
+| Monthly | In place of a weekly, once the last monthly is 30 days old | 90 days |
 
-An hourly or daily backup holds only what changed since an earlier backup, or everything when
-there's none to build on, and is skipped when nothing changed. Weekly and monthly backups are
+An hourly or daily backup holds only what changed since an earlier backup it can build on, and is
+skipped when nothing was written since. With none to build on, it holds everything. Weekly and monthly backups are
 always full, so a volume nobody writes to still has a backup you can restore.
 A backup that others build on is kept until they're gone too, and its **kept until** date shows
 that.
