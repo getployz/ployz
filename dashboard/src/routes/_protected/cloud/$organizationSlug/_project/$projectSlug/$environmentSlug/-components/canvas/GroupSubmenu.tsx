@@ -168,4 +168,3 @@ export function GroupDropdownSubmenu({ groupId }: { groupId: string }) {
     </DropdownMenuSub>
   );
 }
-
