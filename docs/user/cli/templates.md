@@ -42,7 +42,9 @@ atomic batch. Nothing runs until you run `ployz deploy`.
   sealed on your computer before anything is sent to Ployz Cloud. Missing required secrets prompt
   interactively with echo off when attached to a terminal.
 - `--domain MEMBER=generated|HOST|none`: override a public member's domain. Custom hostnames are
-  attached right after the batch commits.
+  attached right after the batch commits. A member whose template asks for a
+  [Ployz login](../services/domains.md#require-a-ployz-login) (`public.login`) keeps it on
+  either domain.
 - `--file PATH`: install a local `TemplateSpec` (`schema: 1`) JSON file instead of a catalog ID.
   Pass `--file -` to read JSON from stdin.
 
