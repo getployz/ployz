@@ -6,7 +6,7 @@ import type { ConfigCommand, EnvironmentRef, MachineId, RestoreListing, RestoreS
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { fetchStoreView, invalidateViews, volumesQuery } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
-import { approvedBackupRestore, restoreBackupCommand, type RestoreTerms } from "#/modules/volumes/restore";
+import { approvedBackupRestore, restoreBackupCommand, type RestoreTerms, undoRestoreCommand } from "#/modules/volumes/restore";
 import { StoreRefused } from "#/lib/refusal";
 import { runRestoreServerFn } from "#/modules/volumes/volumes.functions";
 import { restoreKey } from "#/modules/volumes/volumes.queries";
@@ -138,7 +138,11 @@ export function useBackupRestore(organizationSlug: string) {
     });
     if (staged.written !== "restored") throw new Error("The restore wasn't staged. Try again.");
     commands.forget(restore);
-    await signAndRun(queryClient, run, organizationSlug, restore.environment, staged.volume.id, staged, restore.server, restore.origin, restore.record, restore.backup);
+    await signAndRun(queryClient, run, organizationSlug, restore.environment, staged.volume.id, staged, restore.server, restore.origin, restore.record, restore.backup)
+      .catch(async (error: Error) => {
+        await writer.commit(undoRestoreCommand(restore.environment, staged, restore.replaces?.volume ?? restore.name)).catch(() => undefined);
+        throw error;
+      });
     return staged.volume;
   };
 }
