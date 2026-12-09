@@ -208,6 +208,18 @@ describe("sync-cluster-domain", () => {
     expect(await row()).toMatchObject({ records_synced_at: null, traffic: { kind }, checked_at: expect.any(Date) });
   });
 
+  it.each([
+    ["no Cluster is paired", null],
+    ["no ingress Server has a public IP", [machine("a", null)]],
+    ["no Server takes web traffic", [machine("a", "203.0.113.1", false)]],
+  ] as const)("opens no Inbox notification for the reserved name when %s", async (_, machines) => {
+    frame = machines === null ? null : runtimeViewFixture({ machines: [...machines] });
+
+    await sync();
+
+    expect((await harness.pool.query(`select title from notification where status = 'active'`)).rows).toEqual([]);
+  });
+
   it("leaves a down ingress Server out of the probe and the finding", async () => {
     frame = runtimeViewFixture({
       machines: [machine("a", "203.0.113.1"), machine("b", "203.0.113.2", true, "down"), machine("c", "203.0.113.3", true, "suspect")],

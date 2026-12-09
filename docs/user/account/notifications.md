@@ -39,7 +39,7 @@ Each notification type has an **In-app** toggle, and the four types that send em
 - **Failed automatic upgrades**: when an automatic server upgrade fails.
 - **Crashed services**: when a service's replica exits with an error or runs out of memory. The alert names the service and the server, counts repeated crashes, and gives the last exit code. A service that keeps crashing sends at most one email an hour while updating its Inbox row in place. A stop, a restart, or a deploy you asked for doesn't alert. A [self-hosted](#on-a-self-hosted-ployz-cloud) Cloud emits these only with log shipping on.
 - **Offline servers**: when a server goes offline in cluster gossip, stops answering Ployz Cloud, or misses observe heartbeats for more than five minutes. **In-app** only (no **Email** toggle).
-- **Domains needing attention**: when a service domain or your Cluster Domain fails DNS or TLS checks. **In-app** only (no **Email** toggle).
+- **Domains needing attention**: when a deployed domain fails DNS or TLS checks, or no Server takes its traffic. Staged domains never alert. **In-app** only (no **Email** toggle).
 - **Volume space**: when a managed volume crosses 90% disk usage (escalating at 95%). To avoid alert flap, it stays active until usage drops below 80%. **In-app** only (no **Email** toggle).
 
 Both **In-app** and **Email** start enabled where supported. Changes save immediately. Turning **In-app** off hides that type from your Inbox and excludes it from your badge count without affecting other members or your email setting.

@@ -2,8 +2,6 @@ import "@tanstack/react-start/server-only";
 import type { ConfigQuery, DomainRow, EnvironmentSummary } from "@ployz/sdk";
 import { eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
-import { clusterDomainCopy, clusterDomainStatus } from "#/modules/cluster-domain/cluster-domain";
-import type { OrganizationClusterDomain } from "#/modules/cluster-domain/tables";
 import { gatherDomainEvidence } from "#/modules/config-store/domain-evidence.server";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import type { StoreRead } from "#/modules/config-store/store.contract";
@@ -12,7 +10,6 @@ import {
   emitNotification,
   listActiveNotificationsByKind,
   resolveNotification,
-  resolveNotificationIfActive,
 } from "#/modules/notifications/notifications.server";
 import type { NotificationTarget } from "#/modules/notifications/notification-types";
 import { organization } from "#/modules/organization/tables";
@@ -26,10 +23,6 @@ export const serviceDomainDedupeKey = (environmentId: string, service: string, d
 
 export const serviceDomainResourceId = (environmentId: string, domainKey: string) =>
   `${environmentId}:${domainKey}`;
-
-export const clusterDomainDedupeKey = (name: string) => `domain-attention:cluster:${name}`;
-
-export const clusterDomainResourceId = (name: string) => `cluster:${name}`;
 
 const loadOrganizationSlug = Effect.fn("DomainAttentionNotifications.loadOrgSlug")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
@@ -126,57 +119,6 @@ export const syncServiceDomainNotifications = Effect.fn("DomainAttentionNotifica
   }
 
   return { emitted, resolved };
-});
-
-export const resolveClusterDomainNotificationIfActive = Effect.fn("DomainAttentionNotifications.resolveClusterDomain")(function* (
-  organizationId: string,
-  name: string,
-  now = new Date(),
-) {
-  return yield* resolveNotificationIfActive(organizationId, clusterDomainDedupeKey(name), now);
-});
-
-export const syncClusterDomainNotification = Effect.fn("DomainAttentionNotifications.syncClusterDomain")(function* (
-  organizationId: string,
-  row: Pick<OrganizationClusterDomain, "name" | "recordsSyncedAt" | "traffic" | "certificateNotAfter">,
-  now = new Date(),
-) {
-  const status = clusterDomainStatus(row, now);
-  const dedupeKey = clusterDomainDedupeKey(row.name);
-
-  if (status.state.kind === "ready") {
-    const resolved = yield* resolveNotificationIfActive(organizationId, dedupeKey, now);
-    return { emitted: 0, resolved };
-  }
-  if (status.state.kind !== "attention") {
-    return { emitted: 0, resolved: 0 };
-  }
-
-  const active = yield* listActiveNotificationsByKind(organizationId, "domain-attention", now);
-  const title = `${row.name} needs attention`;
-  const body = clusterDomainCopy(status).message ?? "Your cluster domain needs attention.";
-  const existing = active.get(dedupeKey);
-  if (existing !== undefined && existing.severity === "warning" && existing.title === title && existing.body === body) {
-    return { emitted: 0, resolved: 0 };
-  }
-
-  const organizationSlug = yield* loadOrganizationSlug(organizationId);
-  if (organizationSlug === null) return { emitted: 0, resolved: 0 };
-
-  yield* emitNotification({
-    organizationId,
-    kind: "domain-attention",
-    dedupeKey,
-    severity: "warning",
-    title,
-    body,
-    target: { kind: "server", organizationSlug },
-    resourceKind: "domain",
-    resourceId: clusterDomainResourceId(row.name),
-    countMode: "keep",
-    now,
-  });
-  return { emitted: 1, resolved: 0 };
 });
 
 type AppliedDomainEnvironment = {

@@ -5,7 +5,6 @@ import type { PublishCertificateMaterialRequest } from "@ployz/sdk";
 import { and, eq, sql } from "drizzle-orm";
 import { Data, Effect } from "effect";
 import { loadClusterDomain } from "#/modules/cluster-domain/cluster-domain.server";
-import { syncClusterDomainNotification } from "#/modules/cluster-domain/domain-attention-notifications.server";
 import { type IngressAnswer, probeIngress } from "#/modules/cluster-domain/ingress-probe.server";
 import { ingressAwakeOn } from "#/modules/cluster-domain/ingress-running";
 import {
@@ -133,21 +132,11 @@ export const recordClusterDomainCheck = Effect.fn("ClusterDomain.recordCheck")(f
   probe: IngressProbe,
 ) {
   const { drizzle } = yield* Database;
-  const [updated] = yield* drizzle.update(organizationClusterDomain).set({
+  yield* drizzle.update(organizationClusterDomain).set({
     traffic: probe.kind === "unknown" ? null : probe,
     checkedAt: sql`now()`,
     updatedAt: sql`now()`,
-  }).where(eq(organizationClusterDomain.organizationId, organizationId)).returning({
-    name: organizationClusterDomain.name,
-    recordsSyncedAt: organizationClusterDomain.recordsSyncedAt,
-    traffic: organizationClusterDomain.traffic,
-    certificateNotAfter: organizationClusterDomain.certificateNotAfter,
-  });
-  if (updated !== undefined && probe.kind !== "unknown") {
-    yield* syncClusterDomainNotification(organizationId, updated).pipe(
-      Effect.catchCause((cause) => Effect.logWarning("Could not sync cluster domain notification.", cause)),
-    );
-  }
+  }).where(eq(organizationClusterDomain.organizationId, organizationId));
 });
 
 /** Points the apex at the reachable ingress Servers: a full-set PUT, which also renews the lease. */
