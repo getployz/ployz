@@ -85,6 +85,7 @@ pub(super) struct DeployService {
     pub(super) describe_once: Option<Arc<AtomicUsize>>,
     /// Once set, `DescribeContract` is refused as unauthenticated, with this message.
     pub(super) describe_refusal: Arc<Mutex<Option<String>>>,
+    pub(super) advertises: Vec<&'static str>,
     /// Docker Volumes created and not yet removed.
     pub(super) volumes: Arc<Mutex<Vec<DockerVolume>>>,
     /// Volume copies every Machine reports from storage.
@@ -202,6 +203,7 @@ impl DeployService {
             machines_error: Arc::new(Mutex::new(None)),
             describe_once: None,
             describe_refusal: Arc::new(Mutex::new(None)),
+            advertises: Vec::new(),
             volumes: Arc::new(Mutex::new(Vec::new())),
             copies: Arc::new(Mutex::new(BTreeMap::new())),
             rotations: Arc::new(Mutex::new(BTreeMap::new())),
@@ -942,6 +944,8 @@ impl FakeMachine for DeployService {
                 .map(|name| CapabilityName::parse(name).unwrap()),
             );
         }
+        capabilities
+            .extend((self.advertises.iter()).map(|name| CapabilityName::parse(*name).unwrap()));
         if self.builds.is_some() {
             capabilities.extend(
                 [

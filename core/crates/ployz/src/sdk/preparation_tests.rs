@@ -2408,20 +2408,7 @@ async fn an_outside_build_reuses_an_image_only_where_every_service_running_it_ca
 }
 
 #[tokio::test]
-async fn a_source_build_with_command_modes_skips_a_server_too_old_to_read_them() {
-    let (root, service, _builds) = fixture();
-    let (mut old, mut new) = (machine('a', "old"), machine('b', "new"));
-    for observed in [&mut old, &mut new] {
-        observed.machine.runtime.daemon_version = "0.4.2".into();
-        observed.machine.runtime.capabilities =
-            [ployz_core::BUILD_SOURCE_CAPABILITY.to_owned()].into();
-    }
-    new.machine
-        .runtime
-        .capabilities
-        .insert(ployz_core::SERVICE_COMMAND_MODES_CAPABILITY.to_owned());
-    let (mut client, server) = connected(service.with_machines(vec![old, new])).await;
-    let visible = client.machines().await.unwrap();
+async fn a_source_build_with_command_modes_goes_only_to_a_server_that_reads_them() {
     let targets = build_targets(&["linux/amd64"]);
     let route = (
         targets.as_slice(),
@@ -2429,6 +2416,17 @@ async fn a_source_build_with_command_modes_skips_a_server_too_old_to_read_them()
             command_modes: true,
         },
     );
+    let mut old = machine('a', "old");
+    old.machine.runtime.daemon_version = "0.4.2".into();
+    old.machine.runtime.capabilities = [ployz_core::BUILD_SOURCE_CAPABILITY.to_owned()].into();
+    let mut unclaimed = machine('b', "unclaimed");
+    unclaimed.machine.runtime.capabilities.clear();
+
+    let (root, service, _builds) = fixture();
+    let mut service = service.with_machines(vec![old, unclaimed.clone()]);
+    service.advertises = vec![ployz_core::BUILD_SOURCE_CAPABILITY];
+    let (mut client, server) = connected(service).await;
+    let visible = client.machines().await.unwrap();
     let refused = crate::sdk::prepare::select_build_machine(
         &mut client,
         route,
@@ -2448,15 +2446,33 @@ async fn a_source_build_with_command_modes_skips_a_server_too_old_to_read_them()
         .last()
         .cloned()
         .unwrap();
-    let (old, new) = cause.split_once("; ").unwrap();
-    assert!(
-        old.starts_with("Server old") && old.contains("runs Ployz 0.4.2, which can't build"),
-        "{cause}"
-    );
-    assert!(
-        new.starts_with("Server new") && !new.contains("runs Ployz"),
-        "{cause}"
-    );
+    for reason in [
+        "Server old (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa): runs Ployz 0.4.2, which can't build",
+        "Server unclaimed (bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb): runs Ployz test, which can't build",
+    ] {
+        assert!(cause.contains(reason), "{cause}");
+    }
+    server.abort();
+    fs::remove_dir_all(root).unwrap();
+
+    let (root, service, _builds) = fixture();
+    let mut service = service.with_machines(vec![unclaimed.clone()]);
+    service.advertises = vec![
+        ployz_core::BUILD_SOURCE_CAPABILITY,
+        ployz_core::SERVICE_COMMAND_MODES_CAPABILITY,
+    ];
+    let (mut client, server) = connected(service).await;
+    let visible = client.machines().await.unwrap();
+    let selected = crate::sdk::prepare::select_build_machine(
+        &mut client,
+        route,
+        &visible,
+        Default::default(),
+        &Default::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(selected.machine.id, unclaimed.machine.id);
     server.abort();
     fs::remove_dir_all(root).unwrap();
 }

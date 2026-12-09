@@ -112,6 +112,12 @@ fn rank(
 const UNEXPLAINED_CHECK: &str =
     "its build capability check failed. Check Docker is running on it, and upgrade Ployz there";
 
+fn too_old(version: &str) -> String {
+    format!(
+        "runs Ployz {version}, which can't build a service that uses Start after, Replace entrypoint or a command list. Upgrade Ployz on it"
+    )
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum BuildRoute {
     Upload,
@@ -167,10 +173,7 @@ pub async fn select_build_machine(
                 "builds are turned off".into(),
             )
         } else if outdated {
-            let public = format!(
-                "runs Ployz {}, which can't build a service that uses Start after, Replace entrypoint or a command list. Upgrade Ployz on it",
-                machine.runtime.daemon_version
-            );
+            let public = too_old(&machine.runtime.daemon_version);
             (public.clone(), public)
         } else {
             match client
@@ -200,6 +203,17 @@ pub async fn select_build_machine(
                         "does not support remote Builds".into(),
                         "lacks the Build capability".into(),
                     )
+                }
+                Ok(contract)
+                    if matches!(
+                        route,
+                        BuildRoute::Source {
+                            command_modes: true
+                        }
+                    ) && !contract.supports(ployz_core::SERVICE_COMMAND_MODES_CAPABILITY) =>
+                {
+                    let public = too_old(&contract.daemon_version);
+                    (public.clone(), public)
                 }
                 Ok(_) if matches!(route, BuildRoute::Source { .. }) => {
                     return Ok(SelectedBuilder {

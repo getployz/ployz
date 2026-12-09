@@ -507,8 +507,6 @@ fn freeze(
     })
 }
 
-/// Whether a Service in `deployment` sets what a Builder needs
-/// [`SERVICE_COMMAND_MODES_CAPABILITY`](ployz_core::SERVICE_COMMAND_MODES_CAPABILITY) to read.
 #[must_use]
 pub fn needs_command_modes(deployment: &Value) -> bool {
     deployment
