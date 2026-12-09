@@ -22,7 +22,6 @@ pub(crate) enum Deadline {
 }
 
 impl Deadline {
-    /// A read of state answers quickly; a change, an import or a device scan may not.
     pub(crate) fn of(args: &[&str]) -> Self {
         match args.first() {
             Some(&("list" | "get" | "status" | "holds")) => Self::Within60s,
@@ -153,8 +152,7 @@ async fn launch(
     }
 }
 
-/// A child not yet reaped, so its process group id can't be reused. Dropped before then,
-/// on a deadline or a cancelled caller, it kills the group and fences later calls.
+/// A child not yet reaped, so its process group id can't be reused.
 struct Running {
     child: Option<Child>,
     group: Pid,
@@ -256,9 +254,9 @@ struct Members {
 }
 
 impl Members {
-    /// Every thread of every process in `group`. A zombie thread-group leader can still
-    /// have threads blocked in the kernel, so each thread counts on its own; the unreaped
-    /// leader pins the group id, so a group of zombie threads counts as gone.
+    /// A zombie thread-group leader can still have threads blocked in the kernel, so each
+    /// thread counts on its own; the unreaped leader pins the group id, so a group of
+    /// zombie threads counts as gone.
     fn of(group: Pid) -> Self {
         let Ok(processes) = std::fs::read_dir("/proc") else {
             return Self {
@@ -269,30 +267,39 @@ impl Members {
         processes
             .flatten()
             .filter(|process| {
-                stat_fields(&process.path().join("stat"))
-                    .is_some_and(|(_, process_group)| process_group == group.as_raw_nonzero().get())
+                Stat::read(&process.path().join("stat"))
+                    .is_some_and(|stat| stat.process_group == group.as_raw_nonzero().get())
             })
             .flat_map(|process| {
                 std::fs::read_dir(process.path().join("task"))
                     .into_iter()
                     .flatten()
                     .flatten()
-                    .filter_map(|task| stat_fields(&task.path().join("stat")))
+                    .filter_map(|task| Stat::read(&task.path().join("stat")))
             })
-            .fold(Self::default(), |members, (state, _)| Self {
-                alive: members.alive || !matches!(state.as_str(), "Z" | "X"),
-                stuck_in_kernel: members.stuck_in_kernel || state == "D",
+            .fold(Self::default(), |members, stat| Self {
+                alive: members.alive || !matches!(stat.state.as_str(), "Z" | "X"),
+                stuck_in_kernel: members.stuck_in_kernel || stat.state == "D",
             })
     }
 }
 
-/// The state and process group in a `/proc` stat file.
-fn stat_fields(path: &Path) -> Option<(String, i32)> {
-    let stat = std::fs::read_to_string(path).ok()?;
-    let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
-    let state = fields.next()?.to_owned();
-    let process_group = fields.nth(1)?.parse().ok()?;
-    Some((state, process_group))
+struct Stat {
+    state: String,
+    process_group: i32,
+}
+
+impl Stat {
+    fn read(path: &Path) -> Option<Self> {
+        let stat = std::fs::read_to_string(path).ok()?;
+        let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
+        let state = fields.next()?.to_owned();
+        let process_group = fields.nth(1)?.parse().ok()?;
+        Some(Self {
+            state,
+            process_group,
+        })
+    }
 }
 
 fn stuck_calls() -> MutexGuard<'static, Vec<Stuck>> {
