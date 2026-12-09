@@ -37,7 +37,7 @@ pub enum UploadError {
     Catalog(#[from] CatalogError),
     #[error(transparent)]
     Bucket(#[from] BucketError),
-    #[error("the volume plugin refused: {0}")]
+    #[error("the volume plugin refused")]
     Plugin(#[from] RpcError),
     #[error("the snapshot taken for this backup belongs to another Volume")]
     Misplaced,
@@ -47,7 +47,7 @@ pub enum UploadError {
     Send(String),
     #[error("could not keep the upload in progress")]
     Kept(#[source] io::Error),
-    #[error("the manifest doesn't encode: {0}")]
+    #[error("the manifest doesn't encode")]
     Encode(#[from] serde_json::Error),
 }
 
