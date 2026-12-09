@@ -215,14 +215,14 @@ export const observeUpgradeableServer = Effect.fn("ServerUpgrade.observe")(funct
   const session = yield* openSession(organizationId);
   const { machines } = yield* session.listMachines().pipe(Effect.timeout(RUNTIME_ROWS_TIMEOUT_MS));
   const found = machines.find(({ machine }) => machine.id === machineId);
-  if (found === undefined) return "offline" as const;
+  if (found === undefined) return { kind: "skipped", reason: "offline" } as const;
   switch (serverStatus({ membership: found.membership, building: isBuilding(found.machine.runtime), unanswered: false })) {
     case "online":
-      return { name: found.machine.name, version: found.machine.runtime.daemon_version };
+      return { kind: "upgradeable", name: found.machine.name, version: found.machine.runtime.daemon_version } as const;
     case "building":
-      return "busy" as const;
+      return { kind: "skipped", reason: "busy" } as const;
     default:
-      return "offline" as const;
+      return { kind: "skipped", reason: "offline" } as const;
   }
 }, Effect.scoped);
 
@@ -718,7 +718,7 @@ export const planCliServerUpgrade = Effect.fn("ServerUpgrade.planCli")(function*
     ({ ok: false, refusal: { code: "unavailable", message, details: null } }) as const satisfies { ok: false; refusal: StoreRefusal };
   const observed = yield* observeUpgradeableServer(caller.organizationId, input.machineId).pipe(Effect.option);
   if (observed._tag === "None") return unavailable(SERVERS_UNANSWERED_MESSAGE);
-  if (typeof observed.value === "string") return unavailable("This Server is offline or busy with a build, so it can't upgrade now. Try again once it's online and idle.");
+  if (observed.value.kind === "skipped") return unavailable("This Server is offline or busy with a build, so it can't upgrade now. Try again once it's online and idle.");
   const { version: from, name } = observed.value;
   return (attempt: string) => Effect.gen(function* () {
     const attemptId = machineUpgradeAttemptId(attempt);
