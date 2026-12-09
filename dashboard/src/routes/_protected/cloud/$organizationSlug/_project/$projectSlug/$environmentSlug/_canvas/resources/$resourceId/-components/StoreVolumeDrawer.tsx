@@ -42,6 +42,7 @@ import { type MoveChoice, VolumeMove } from "./VolumeMove";
 import { VolumeMirrors, type VolumeServer } from "./VolumeMirrors";
 import { VolumeSnapshots } from "./VolumeSnapshots";
 import { VolumeBackups } from "./VolumeBackups";
+import { volumeBackupsQuery } from "#/modules/backups/backups.queries";
 import { VolumeRecovery } from "./VolumeRecovery";
 import { StoreVolumeSize } from "./StoreVolumeSize";
 import { useStagedPlacements } from "#/modules/volume-placement/volume-placement.hooks";
@@ -131,6 +132,8 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   const queryClient = useQueryClient();
   const operateGate = useMemberGate(organizationSlug, "servers:operate", refusalFor("servers:operate"));
   const removeMirrorGate = useMemberGate(organizationSlug, "volumes:delete-copy", refusalFor("volumes:delete-copy"));
+  const backups = useQuery({ ...volumeBackupsQuery(organizationSlug, environment, volume.id), enabled: managed });
+  const backedUp = backups.data?.state === "ready" && backups.data.backups.length > 0;
   const snapshots = useQuery({ ...snapshotsQuery(organizationSlug, environment, volume.id, home ?? ""), enabled: managed && home !== null });
   const storageServers = machines.filter((machine) => machine.storage === "ready" || machine.storage === "pool")
     .map((machine): VolumeServer => ({ id: Schema.decodeUnknownSync(rustMachineIdSchema)(machine.id), name: machine.name, offline: offline.has(machine.id) }));
@@ -181,7 +184,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
             {...changedProps(renamed)}
             onRename={(name) => writer.commit({ command: "rename_volume", environment, volume: volume.name, name })} /></div>
         )}
-        {managed ? <VolumeSubtitle where={where} sharedWrites={volume.shared_writes} /> : null}
+        {managed ? <VolumeSubtitle where={where} sharedWrites={volume.shared_writes} backedUp={backedUp} /> : null}
       </CanvasInspectorHeader>
       <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">
         <Tabs value={page}
@@ -259,14 +262,14 @@ function Unmanaged({ removing, deployed }: { removing: boolean; deployed: boolea
   </Empty>;
 }
 
-function VolumeSubtitle({ where, sharedWrites }: { where: Places | null; sharedWrites: boolean }) {
+function VolumeSubtitle({ where, sharedWrites, backedUp }: { where: Places | null; sharedWrites: boolean; backedUp: boolean }) {
   const kept = where === null ? null : notInUseOn(where);
   const parts = sharedWrites ? ["Shared writes · restore and move aren't available"]
     : where === null ? []
     : kept !== null ? ["Not in use", kept]
     : [where.server, where.server === null ? null : where.in_use === null ? "Not in use" : `In use by ${where.in_use}`];
   const line = parts.filter(Boolean).join(" · ");
-  const bare = where !== null && kept === null && unprotected(where);
+  const bare = where !== null && kept === null && !backedUp && unprotected(where);
   if (line === "" && !bare) return null;
   return <p className="flex min-w-0 items-center gap-2 truncate text-xs text-muted-foreground">
     {line}{bare ? <Badge variant="warning">Not protected yet</Badge> : null}
