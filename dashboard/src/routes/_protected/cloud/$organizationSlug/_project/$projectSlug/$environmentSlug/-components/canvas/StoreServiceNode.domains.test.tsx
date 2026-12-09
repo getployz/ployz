@@ -11,6 +11,7 @@ import * as uptime from "#/modules/uptime/uptime.queries";
 import * as views from "#/modules/config-store/store-view.queries";
 import * as removal from "../../_canvas/services/$serviceId/-components/useRemoveStoreService";
 import * as trouble from "./use-container-trouble";
+import { NodeContextMenu } from "./NodeContextMenu";
 import { StoreServiceCard } from "./StoreServiceNode";
 
 afterEach(() => {
@@ -21,6 +22,7 @@ afterEach(() => {
 
 const store = { project: "shop", environment: "production" };
 const service = asTestDouble<ServiceListing>()({ id: "web-id", row: "web-id:node" as RowId, name: "web", private_dns: "web", source: "image", change: null, applied: true, rollout: null, template: null });
+const card = { service, changeCount: 0, runtimeIdentity: null, desiredReplicas: null, replicas: 1, trays: [], configTrays: [], notSet: [] };
 const acme = asTestDouble<DomainRow>()({ kind: "custom", hostname: "acme.com", service: "web", status: "ready", port: null });
 
 type DomainsRead = ReturnType<typeof views.useCachedStoreView>;
@@ -38,8 +40,9 @@ async function showCard(read: () => DomainsRead) {
   const projectGroup = createRoute({ getParentRoute: () => organization, id: "_project", component: Outlet });
   const environment = createRoute({ getParentRoute: () => projectGroup, path: "$projectSlug/$environmentSlug",
     loader: () => ({ store, environmentId: "env-id" }), component: () => (
-      <StoreServiceCard service={service} changeCount={0} runtimeIdentity={null} desiredReplicas={null} replicas={1} trays={[]} configTrays={[]} notSet={[]}
-        selected={false} className="block" />
+      <NodeContextMenu nodes={{ services: [card], unmountedVolumes: [], unmountedConfigs: [] }}>
+        <StoreServiceCard {...card} selected={false} className="block" />
+      </NodeContextMenu>
     ) });
   const router = createRouter({
     routeTree: root.addChildren([protectedRoute.addChildren([organization.addChildren([projectGroup.addChildren([environment])])])]),

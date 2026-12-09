@@ -1,3 +1,4 @@
+import { NodeContextMenu } from "./NodeContextMenu";
 import { StoreServiceCard } from "./StoreServiceNode";
 import { StoreVolumeCard } from "./StoreVolumeNode";
 import { StoreConfigCard } from "./StoreConfigNode";
@@ -14,9 +15,7 @@ export function CanvasNodeList({
 }) {
   const { services, unmountedVolumes, unmountedConfigs } = store;
   return (
-    <div
-      className="canvas-node-list absolute inset-0 overflow-y-auto px-4 pb-4 pt-16 min-[861px]:hidden"
-    >
+    <NodeContextMenu nodes={store} className="canvas-node-list absolute inset-0 overflow-y-auto px-4 pb-4 pt-16 min-[861px]:hidden">
       <div className="flex flex-col gap-3">
         {services.map((service) => (
           <div key={service.service.id}>
@@ -32,6 +31,6 @@ export function CanvasNodeList({
         ))}
         {(store.arriving ?? []).map((arriving) => <PendingCard key={arriving.id} name={arriving.name} className="block" />)}
       </div>
-    </div>
+    </NodeContextMenu>
   );
 }

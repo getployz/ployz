@@ -1,10 +1,6 @@
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuGroup,
-  ContextMenuItem,
-  ContextMenuTrigger,
-} from "#/components/ui/context-menu";
+import type { ComponentProps } from "react";
+import { ContextMenuGroup, ContextMenuItem } from "#/components/ui/context-menu";
+import { NodeContextMenu } from "../../$projectSlug/$environmentSlug/-components/canvas/NodeContextMenu";
 import { SERVICE_CREATE_MENU_ITEMS } from "./create-menu-items";
 import type { CreateMenuItem } from "./create-menu-items";
 import type { CreatePanel } from "./create-menu-items";
@@ -35,41 +31,37 @@ function getActionForItem(
 }
 
 export function CanvasContextMenu({
+  nodes,
   children,
   onCreateFromPanel,
   onCreateBlank,
   onCreateVolume,
   onCreateConfig,
 }: {
+  nodes: ComponentProps<typeof NodeContextMenu>["nodes"];
   children: React.ReactNode;
   onCreateFromPanel: (panel: CreatePanel) => void;
   onCreateBlank: () => void;
   onCreateVolume: () => void;
   onCreateConfig: () => void;
 }) {
-  return (
-    <ContextMenu>
-      <ContextMenuTrigger className="h-full w-full">
-        {children}
-      </ContextMenuTrigger>
-      <ContextMenuContent style={{ width: 220 }}>
-        <ContextMenuGroup>
-          {SERVICE_CREATE_MENU_ITEMS.map((item) => (
-            <ContextMenuItem
-              key={item.id}
-              onClick={getActionForItem(item, {
-                onCreateFromPanel,
-                onCreateBlank,
-                onCreateVolume,
-                onCreateConfig,
-              })}
-            >
-              <item.icon />
-              {item.label}
-            </ContextMenuItem>
-          ))}
-        </ContextMenuGroup>
-      </ContextMenuContent>
-    </ContextMenu>
+  const create = (
+    <ContextMenuGroup>
+      {SERVICE_CREATE_MENU_ITEMS.map((item) => (
+        <ContextMenuItem
+          key={item.id}
+          onClick={getActionForItem(item, {
+            onCreateFromPanel,
+            onCreateBlank,
+            onCreateVolume,
+            onCreateConfig,
+          })}
+        >
+          <item.icon />
+          {item.label}
+        </ContextMenuItem>
+      ))}
+    </ContextMenuGroup>
   );
+  return <NodeContextMenu nodes={nodes} fallback={{ items: create, style: { width: 220 } }} className="h-full w-full">{children}</NodeContextMenu>;
 }
