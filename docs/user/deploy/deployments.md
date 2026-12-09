@@ -170,9 +170,10 @@ Deploy web, worker to shop-production? [y/N]
 Each service lists one line per change since the version you last approved, or each of its
 settings with `New service` when there is none. Lines that can lose data or open up access come
 first, marked `!`: a volume whose data needs your yes, a domain's Ployz login turned off or held to
-fewer paths, open paths added, a domain added or routed elsewhere, a sealed variable changed, and
-anything the service asks of its server. Variables show by name, `+` added, `~` changed, `-`
-removed, never their values. Configs show by file name, ports as `hostname:public → container/protocol`,
+fewer paths, open paths added, a domain added or routed elsewhere, a sealed variable changed or
+replaced, and anything new the service asks of its server. Variables and the pre-deploy hook's
+variables show by name, `+` added, `~` changed, `-` removed, never their values. Configs show by
+file name with where each is mounted, volumes with their path and whether they're read-only, ports as `hostname:public → container/protocol`,
 and an image with the start of its digest. When no version you approved checks out against your
 servers' keys, the service lists every setting, as a new one does, and ends with `First signed version`.
 

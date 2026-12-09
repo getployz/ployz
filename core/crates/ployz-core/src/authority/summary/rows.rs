@@ -158,7 +158,7 @@ impl SummaryRow {
     }
 
     pub(super) fn mount(mount: &StorageView) -> Self {
-        let data = match mount.fresh {
+        let data = match mount.fresh && !mount.confirm {
             true => "new",
             false => mount.data.as_str(),
         };
@@ -166,12 +166,16 @@ impl SummaryRow {
             true => RowRisk::Loss,
             false => RowRisk::None,
         };
-        Self::new(
-            "Volume",
-            risk,
-            plain(None, format!("{}, {data}", Shown::text(&mount.target))),
-        )
-        .about(&mount.volume)
+        let mut words = Shown::text(&mount.target).to_string();
+        if let Some(subpath) = &mount.subpath {
+            words.push_str(&format!(", subpath {}", Shown::text(subpath)));
+        }
+        words.push_str(match mount.read_only {
+            true => ", read-only",
+            false => ", read-write",
+        });
+        words.push_str(&format!(", {data}"));
+        Self::new("Volume", risk, plain(None, words)).about(&mount.volume)
     }
 
     pub(super) fn with_digest(mut self, digest: Option<String>) -> Self {
@@ -206,20 +210,23 @@ const fn compared(prior: bool, change: VariableChange) -> Option<VariableChange>
 }
 
 pub(super) fn variables(
+    label: &str,
     views: &[VariableView],
-    prior: Option<&RequestedServiceSpec>,
+    was: Option<&BTreeMap<String, EnvValue>>,
 ) -> Option<SummaryRow> {
+    let was_sealed = |name: &String| was.and_then(|was| was.get(name)).is_some_and(opens_sealed);
+    let mut touches_sealed = false;
     let chips: Vec<RowChip> = (views.iter())
-        .filter(|view| prior.is_none() || view.change.is_some())
+        .filter(|view| was.is_none() || view.change.is_some())
         .map(|view| {
+            let now_sealed =
+                (view.value.iter()).any(|part| matches!(part, VariablePart::Sealed { .. }));
             let sealed = match view.change {
-                Some(VariableChange::Removed) => (prior)
-                    .and_then(|prior| prior.container.environment.get(&view.name))
-                    .is_some_and(opens_sealed),
-                Some(VariableChange::Added | VariableChange::Changed) | None => {
-                    (view.value.iter()).any(|part| matches!(part, VariablePart::Sealed { .. }))
-                }
+                Some(VariableChange::Removed) => was_sealed(&view.name),
+                Some(VariableChange::Added | VariableChange::Changed) | None => now_sealed,
             };
+            touches_sealed |= sealed
+                || matches!(view.change, Some(VariableChange::Changed)) && was_sealed(&view.name);
             RowChip {
                 text: Shown::text(&view.name).to_string(),
                 mark: view.change,
@@ -227,11 +234,11 @@ pub(super) fn variables(
             }
         })
         .collect();
-    let sealed = prior.is_some() && chips.iter().any(|chip| chip.sealed);
-    SummaryRow::chips("Variables", chips).map(|row| match sealed {
-        true => row.risking(RowRisk::Warning),
-        false => row,
-    })
+    let risk = match was.is_some() && touches_sealed {
+        true => RowRisk::Warning,
+        false => RowRisk::None,
+    };
+    SummaryRow::chips(label, chips).map(|row| row.risking(risk))
 }
 
 fn opens_sealed(value: &EnvValue) -> bool {
@@ -244,17 +251,19 @@ fn opens_sealed(value: &EnvValue) -> bool {
     }
 }
 
-pub(super) fn host(prior: Option<Vec<String>>, now: Vec<String>) -> Option<SummaryRow> {
-    let was = prior.as_deref();
-    let mark = |line: &String| match was {
-        None => None,
-        Some(was) if was.contains(line) => None,
-        Some(_) => Some(VariableChange::Added),
+pub(super) fn host(prior: Option<(Vec<String>, bool)>, now: Vec<String>) -> Option<SummaryRow> {
+    let (was, changed) = match &prior {
+        None => (None, true),
+        Some((was, changed)) => (Some(was.as_slice()), *changed),
     };
+    if !changed {
+        return None;
+    }
     let mut chips: Vec<RowChip> = (now.iter())
+        .filter(|line| was.is_none_or(|was| !was.contains(line)))
         .map(|line| RowChip {
             text: line.clone(),
-            mark: mark(line),
+            mark: compared(was.is_some(), VariableChange::Added),
             sealed: false,
         })
         .collect();
@@ -267,6 +276,15 @@ pub(super) fn host(prior: Option<Vec<String>>, now: Vec<String>) -> Option<Summa
                 sealed: false,
             }),
     );
+    if chips.is_empty() {
+        chips = (now.iter())
+            .map(|line| RowChip {
+                text: line.clone(),
+                mark: Some(VariableChange::Changed),
+                sealed: false,
+            })
+            .collect();
+    }
     let risk = match now.is_empty() {
         true => RowRisk::None,
         false => RowRisk::Warning,
@@ -517,13 +535,18 @@ pub(super) fn configs(
             RowShows::Configs { files: diffs },
         ));
     }
-    let mounted = |spec: &RequestedServiceSpec| -> BTreeMap<String, String> {
+    let mounted = |spec: &RequestedServiceSpec| -> Vec<String> {
         (spec.config_graph().mounts().iter())
             .map(|mount| {
-                let mut words = match &mount.target {
-                    Some(target) => Shown::text(target.as_str()).to_string(),
-                    None => Shown::text(&format!("/{}", mount.config_name)).to_string(),
+                let target = match &mount.target {
+                    Some(target) => target.as_str().to_owned(),
+                    None => format!("/{}", mount.config_name),
                 };
+                let mut words = format!(
+                    "{} at {}",
+                    Shown::text(&mount.config_name),
+                    Shown::text(&target)
+                );
                 if let Some(mode) = mount.mode {
                     words.push_str(&format!(", mode {mode:04o}"));
                 }
@@ -533,26 +556,30 @@ pub(super) fn configs(
                 if let Some(gid) = mount.gid {
                     words.push_str(&format!(", gid {gid}"));
                 }
-                (mount.config_name.clone(), words)
+                words
             })
             .collect()
     };
-    if let Some(prior) = prior {
-        let was = mounted(prior);
-        for (name, words) in mounted(spec) {
-            if let Some(old) = was.get(&name).filter(|old| **old != words) {
-                rows.extend(
-                    SummaryRow::value(
-                        "Mounted at",
-                        Compared::Was(Some(old.clone())),
-                        Some(words),
-                        "",
-                    )
-                    .map(|row| row.about(&name)),
-                );
-            }
-        }
-    }
+    let now = mounted(spec);
+    let was = prior.map(mounted);
+    let mut chips: Vec<RowChip> = (now.iter())
+        .filter(|words| was.as_ref().is_none_or(|was| !was.contains(words)))
+        .map(|words| RowChip {
+            text: words.clone(),
+            mark: compared(prior.is_some(), VariableChange::Added),
+            sealed: false,
+        })
+        .collect();
+    chips.extend(
+        (was.iter().flatten())
+            .filter(|words| !now.contains(words))
+            .map(|words| RowChip {
+                text: words.clone(),
+                mark: Some(VariableChange::Removed),
+                sealed: false,
+            }),
+    );
+    rows.extend(SummaryRow::chips("Config mounts", chips));
     rows
 }
 
