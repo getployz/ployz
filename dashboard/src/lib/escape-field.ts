@@ -6,7 +6,7 @@ const FIELD = [
   "[role=combobox],[role=searchbox],[role=spinbutton],[role=textbox]",
 ].join(",");
 
-export function escapeLeavesField(target: EventTarget | null, panel: Element | null): boolean {
+export function leaveFieldOnEscape(target: EventTarget | null, panel: Element | null): boolean {
   if (!(panel instanceof HTMLElement) || !(target instanceof Element) || target === panel || !panel.contains(target)) return false;
   const field = target.closest(FIELD);
   if (!field || !panel.contains(field)) return false;

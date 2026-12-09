@@ -5,7 +5,7 @@ import { Dialog as SheetPrimitive } from "@base-ui/react/dialog"
 import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "#/lib/utils.ts"
-import { escapeLeavesField } from "#/lib/escape-field"
+import { leaveFieldOnEscape } from "#/lib/escape-field"
 import { Button } from "#/components/ui/button.tsx"
 import { XIcon } from "lucide-react"
 
@@ -18,7 +18,7 @@ function Sheet({ onOpenChange, ...props }: SheetPrimitive.Root.Props) {
         if (
           details.reason === "escape-key" &&
           target instanceof Element &&
-          escapeLeavesField(target, target.closest("[data-slot=sheet-content]"))
+          leaveFieldOnEscape(target, target.closest("[data-slot=sheet-content]"))
         ) {
           details.cancel()
           return
