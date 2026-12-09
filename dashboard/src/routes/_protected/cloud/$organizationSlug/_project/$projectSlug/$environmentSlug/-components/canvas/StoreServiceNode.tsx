@@ -36,16 +36,15 @@ export function StoreServiceCard({ service, changeCount, runtimeIdentity, desire
   const chip = deployChip(service, changeCount);
   const status = runtimeLine(service, runtime, { lens: runtimeLens, desiredReplicas });
   const scope = { organizationSlug: params.organizationSlug, environmentId };
-  // Uptime and domains land after the server rendered this card, so the render that hydrates it shows neither.
-  const hydrated = useHydrated();
+  const streamedDataShown = useHydrated();
   const incident = useUnreachableHost(scope, service.id);
-  const unreachable = hydrated ? incident : null;
+  const unreachable = streamedDataShown ? incident : null;
   const trouble = useContainerTrouble(scope, service.name);
   const surface = stagedSurface(service.change);
   const icon = <Avatar><AvatarFallback>{serviceIcon(service.source)}</AvatarFallback></Avatar>;
   const title = <CardTitle className={cn("truncate", surface && STAGED_CLASSES[surface].name)}>{name}</CardTitle>;
   const domainsView = useCachedStoreView(params.organizationSlug, domainsQuery(store));
-  const domains = hydrated && domainsView?.ok ? domainsView.value.domains.filter((domain) => domain.service === service.name) : [];
+  const domains = streamedDataShown && domainsView?.ok ? domainsView.value.domains.filter((domain) => domain.service === service.name) : [];
   const domain = publicDomain(domains);
   const subtitle = domain ? <CardDescription className={cn("truncate", domain.live && "text-foreground")}>{domain.hostname}</CardDescription> : null;
   // A Deploy in flight takes the chip, so staged work beside it keeps its own word on the pink card.
