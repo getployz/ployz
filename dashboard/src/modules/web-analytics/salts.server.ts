@@ -5,6 +5,7 @@ import { Clock, Effect } from "effect";
 import { dayEnd, dayStart, localDay } from "#/modules/web-analytics/local-time";
 import { readStore } from "#/modules/config-store/config-store.server";
 import { owners } from "#/modules/config-store/store-lookup.server";
+import { refusedWith } from "#/modules/config-store/store-sdk.server";
 import { holdEnvironment } from "#/modules/config-store/store-places.server";
 import { analyticsSalt, analyticsSite } from "#/modules/web-analytics/tables";
 import { AppConfig } from "#/server/config.server";
@@ -85,7 +86,9 @@ export const namespacesByEnvironment = Effect.fn("WebAnalytics.namespaces")(func
   const owned = yield* owners(organizationId);
   const byEnvironment = new Map<string, string>();
   for (const project of new Set(owned.map((namespace) => namespace.project))) {
-    const { environments } = yield* readStore(organizationId, { query: "environments", project });
+    const { environments } = yield* readStore(organizationId, { query: "environments", project }).pipe(
+      Effect.catchIf(refusedWith("not_found"), () => Effect.succeed({ environments: [] })),
+    );
     for (const environment of environments) {
       const namespace = owned.find((candidate) => candidate.project === project && candidate.environment === environment.name);
       if (namespace) byEnvironment.set(environment.id, namespace.namespace);
