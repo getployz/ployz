@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { signedVersions } from "#/test/signed-versions";
-import type { DomainRow, EnvironmentSummary, RuntimeView } from "@ployz/sdk";
+import type { DomainRow, EnvironmentSummary, RuntimeView, SubsystemHealth } from "@ployz/sdk";
 import { and, eq, sql } from "drizzle-orm";
 import { ConfigProvider, Effect, Layer } from "effect";
 import { Inngest } from "inngest";
@@ -243,6 +243,57 @@ describe("server-offline producer", () => {
     expect(feed.active).toHaveLength(0);
     expect(feed.resolved).toHaveLength(1);
     expect(feed.resolved[0]?.id).toBe(firstId);
+  });
+
+  it("opens a warning when a Server's storage stops answering, keeps it while it hangs, resolves it once storage answers or health goes absent, and never hides a silent Server", async () => {
+    const t0 = new Date("2026-10-15T10:00:00Z");
+    const t1 = new Date("2026-10-15T10:01:00Z");
+    const tSilent = new Date(t0.getTime() + SERVER_OFFLINE_HEARTBEAT_THRESHOLD_MS + 60_000);
+    const t2 = new Date(tSilent.getTime() + 60_000);
+    const withStorage = (id: typeof MACHINE_1, name: string, storage: SubsystemHealth | undefined) => {
+      const machine = machineFixture(id, name);
+      return machineRowFixture({
+        membership: "up",
+        heard: "answered",
+        machine: { ...machine, runtime: { ...machine.runtime, ...(storage && { health: { storage } }) } },
+      });
+    };
+    const wedged = { state: "wedged", since_unix_seconds: t0.getTime() / 1000, command: "zfs list" } as const;
+    const stuck = { state: "stuck_in_kernel", since_unix_seconds: t0.getTime() / 1000, command: "zfs list" } as const;
+
+    await harness.db.insert(organizationMachine).values([MACHINE_1, MACHINE_2].map((machineId, index) => ({
+      organizationId: ORG_ID,
+      machineId,
+      clusterKey: CLUSTER_KEY,
+      encryptedCapability: ENCRYPTION.encrypt(`cap-${index + 1}`),
+      machineName: `fra-${index + 1}`,
+      observeSeenAt: t0,
+    })));
+
+    const sync = (rows: RuntimeView["machines"], now: Date) =>
+      run(syncServerOfflineNotifications(ORG_ID, { machines: rows, incomplete: [] }, { generation: CLUSTER_KEY, now }));
+
+    expect(await sync([withStorage(MACHINE_1, "fra-1", wedged), withStorage(MACHINE_2, "fra-2", stuck)], t0)).toEqual({ emitted: 2, resolved: 0 });
+    let feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, t0));
+    expect(feed.active.map(({ kind, severity, title, target }) => ({ kind, severity, title, target })).sort((a, b) => a.title.localeCompare(b.title))).toEqual([
+      { kind: "server-offline", severity: "warning", title: "fra-1 is degraded", target: { kind: "server", organizationSlug: "acme", machineId: MACHINE_1 } },
+      { kind: "server-offline", severity: "warning", title: "fra-2 is degraded", target: { kind: "server", organizationSlug: "acme", machineId: MACHINE_2 } },
+    ]);
+
+    expect(await sync([withStorage(MACHINE_1, "fra-1", wedged), withStorage(MACHINE_2, "fra-2", wedged)], t1)).toEqual({ emitted: 0, resolved: 0 });
+
+    expect(await run(sweepSilentServers(tSilent))).toBe(2);
+    feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, tSilent));
+    expect(feed.active.map((item) => item.title).sort()).toEqual([
+      "fra-1 is degraded",
+      "fra-1 is offline",
+      "fra-2 is degraded",
+      "fra-2 is offline",
+    ]);
+
+    expect(await sync([withStorage(MACHINE_1, "fra-1", { state: "ok" }), withStorage(MACHINE_2, "fra-2", undefined)], t2)).toEqual({ emitted: 0, resolved: 4 });
+    feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, t2));
+    expect(feed.active).toHaveLength(0);
   });
 
   it("opens on missed heartbeats past threshold, skips duplicating runtime alerts, and auto-resolves on heartbeat recovery", async () => {

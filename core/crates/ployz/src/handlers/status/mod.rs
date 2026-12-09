@@ -398,7 +398,8 @@ fn status_record(status: &Status) -> Fields {
             Some(
                 Subject::Away { machine }
                 | Subject::DiskFull { machine, .. }
-                | Subject::UnderBuildFloor { machine, .. },
+                | Subject::UnderBuildFloor { machine, .. }
+                | Subject::StorageNotAnswering { machine },
             ) => Cow::Owned(crate::ui::escaped(&machine.to_string())),
             Some(Subject::Unanswered { .. }) | None => Cow::Borrowed("needs attention"),
         };

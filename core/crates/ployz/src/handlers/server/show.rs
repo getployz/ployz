@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::super::route::connect_or_none;
 use crate::handlers::shared::disk::{disk_warning, disk_warnings, size};
+use crate::handlers::shared::health::{storage_stuck, storage_stuck_all};
 use crate::{
     connect::{ConnectError, TARGET_RPC_TIMEOUT},
     handlers::{Error, leaf_matches, runtime},
@@ -45,6 +46,10 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
         }
         for warning in disk_warnings(&machines) {
             ui::warn(warning.to_string());
+        }
+        let now = chrono::Utc::now();
+        for stuck in storage_stuck_all(&machines) {
+            ui::warn(stuck.warning(now));
         }
         for observed in machines
             .iter()
@@ -92,10 +97,7 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
                     ployz_core::Pool::of(machine)
                         .map_or_else(|| "-".to_owned(), |pool| pool.to_string()),
                 ),
-                Cell::status(
-                    observed.membership.as_str(),
-                    membership_tone(&observed.membership),
-                ),
+                membership_cell(observed),
                 Cell::from(published_storage(observed.storage)),
                 Cell::from(
                     machine
@@ -141,6 +143,20 @@ fn never_joined(observed: &MachineObservation) -> String {
         ui::pasteable(&crate::enrollment::output::forget_unarrived(
             observed.machine.id
         ))
+    )
+}
+
+fn membership_cell(observed: &MachineObservation) -> Cell {
+    if matches!(
+        observed.membership,
+        MembershipObservation::Up | MembershipObservation::Suspect
+    ) && storage_stuck(observed).is_some()
+    {
+        return Cell::status("degraded (storage)", Tone::Change);
+    }
+    Cell::status(
+        observed.membership.as_str(),
+        membership_tone(&observed.membership),
     )
 }
 

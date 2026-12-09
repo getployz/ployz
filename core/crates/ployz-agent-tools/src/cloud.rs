@@ -56,6 +56,10 @@ pub struct ServerReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub capabilities: Option<BTreeSet<String>>,
+    /// Absent from an older Server or answerer, which claims nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub health: Option<ployz_core::MachineHealth>,
     pub settings: ServerSettings,
 }
 
