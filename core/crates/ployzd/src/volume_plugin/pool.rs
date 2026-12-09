@@ -158,7 +158,7 @@ impl VolumeStorage {
             FirstPool::Absent(gate) => gate,
         };
 
-        let pool = self.pool.create(&gate, requested).await?;
+        let pool = self.pool.create(gate, requested).await?;
         match self
             .create_volume(
                 pool.machine_pool(),
@@ -562,7 +562,7 @@ impl PoolStorage {
     /// Returns an error when reserve, allocation, Pool creation, or verification fails.
     pub(super) async fn create(
         &self,
-        _gate: &crate::mutation::MutationGuard,
+        _gate: crate::mutation::MutationGuard,
         requested: u64,
     ) -> Result<CreatedPool<'_>> {
         if self.has_device_pool()? {
@@ -1124,11 +1124,7 @@ esac
                 .contains("device Machine Pool is unavailable"),
             "{failure}"
         );
-        let failure = storage
-            .create(&gate(root.path()), 1024)
-            .await
-            .err()
-            .unwrap();
+        let failure = storage.create(gate(root.path()), 1024).await.err().unwrap();
         assert!(
             failure
                 .to_string()
@@ -1472,11 +1468,7 @@ esac
         .unwrap();
         assert!(storage.has_held_a_pool().unwrap());
         assert!(storage.recover(UnlabeledBacking::Remove).await.is_err());
-        let failure = storage
-            .create(&gate(root.path()), 1024)
-            .await
-            .err()
-            .unwrap();
+        let failure = storage.create(gate(root.path()), 1024).await.err().unwrap();
         assert!(failure.to_string().contains("device"), "{failure}");
         assert!(!storage.backing().exists());
     }
