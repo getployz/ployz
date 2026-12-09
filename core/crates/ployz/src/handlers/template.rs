@@ -106,9 +106,11 @@ pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
     let services = spec
         .services
         .iter()
-        .map(|s| {
-            let ployz_store::TemplateSource::Image { image } = &s.source;
-            format!("{} ({image})", s.key)
+        .map(|s| match &s.source {
+            ployz_store::TemplateSource::Image { image } => format!("{} ({image})", s.key),
+            ployz_store::TemplateSource::Repository { repository, .. } => {
+                format!("{} ({repository})", s.key)
+            }
         })
         .collect::<Vec<_>>()
         .join(", ");
