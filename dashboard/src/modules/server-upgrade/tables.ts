@@ -44,10 +44,8 @@ export const serverUpgradeAttempt = pgTable(
     outcome: text("outcome").default("running").notNull().$type<UpgradeOutcome>(),
     stage: text("stage"),
     error: text("error"),
-    /** Why a `skipped` attempt never started. */
     skippedBecause: text("skipped_because").$type<SkipReason>(),
     inngestRunId: text("inngest_run_id").notNull(),
-    /** When it started; a `queued` attempt's is when it was queued, and starting it moves it on. */
     startedAt: timestamp("started_at", { mode: "date", withTimezone: true }).notNull(),
     endedAt: timestamp("ended_at", { mode: "date", withTimezone: true }),
   },

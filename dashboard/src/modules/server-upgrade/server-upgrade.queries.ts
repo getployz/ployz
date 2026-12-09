@@ -1,4 +1,4 @@
-/** @data-source remote: each Server's latest Upgrade attempt and when the latest success ended, latest-ofs over history computed on the server; the change stream refetches it when an attempt changes. the Release Channel pointers are read in one call and cached five minutes here and in Cloud: releases are rare */
+/** @data-source remote: each Server's latest Upgrade attempt and when the latest success ended, latest-ofs over history computed on the server; the change stream refetches it when an attempt changes. The Release Channel pointers are read in one call and cached five minutes here and in Cloud: releases are rare */
 import { type QueryClient, queryOptions, useSuspenseQuery } from "@tanstack/react-query";
 import { listChannelReleasesServerFn, listLatestServerUpgradesServerFn } from "./server-upgrade.functions";
 import { defineChange } from "#/collections/change-log/declare";
@@ -11,7 +11,6 @@ export const serverUpgradeChange = defineChange({
   sources: ["server_upgrade_attempt"],
   invalidate: (_slug, scope) => void scope.queryClient.invalidateQueries({ queryKey: serverUpgradeKeys.all }),
 });
-/** Refetch every Server's latest attempt now, as an Upgrade that just recorded its attempts does. */
 export const refreshServerUpgrades = (queryClient: QueryClient) => queryClient.invalidateQueries({ queryKey: serverUpgradeKeys.all });
 
 /** The Release Channel pointers: their own root, so an attempt changing doesn't refetch them. */
@@ -26,7 +25,6 @@ export function latestServerUpgradesQueryOptions(organizationSlug: string) {
   });
 }
 
-/** Every release the upgrade lines read: each channel's newest per release line, and the newest of all. Cloud caches the pointers for a few minutes too. */
 export function channelReleasesQueryOptions(organizationSlug: string) {
   return queryOptions({
     queryKey: [...channelReleaseKeys.all, organizationSlug] as const,
@@ -40,7 +38,6 @@ export function useServerUpgrades(organizationSlug: string) {
   return useSuspenseQuery(latestServerUpgradesQueryOptions(organizationSlug)).data;
 }
 
-/** Every release the upgrade lines read. The page's loader prefetches it, so the upgrade line is there in the first paint. */
 export function useChannelReleases(organizationSlug: string) {
   return useSuspenseQuery(channelReleasesQueryOptions(organizationSlug)).data;
 }

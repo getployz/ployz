@@ -171,7 +171,6 @@ describe("roll-out-server-upgrade", () => {
     target_version: string | null; outcome: string; stage: string | null; error: string | null; ended_at: Date | null;
     skipped_because: string | null;
   }>;
-  /** Each Server's attempts' outcome and skip reason, by the digit its ID repeats; the newest per Server. */
   const outcomes = async () => Object.fromEntries((await harness.pool.query(
     `select distinct on (machine_id) machine_id, outcome, skipped_because from server_upgrade_attempt order by machine_id, started_at desc`,
   )).rows.map((row: { machine_id: string; outcome: string; skipped_because: string | null }) => [row.machine_id[0], [row.outcome, row.skipped_because]]));

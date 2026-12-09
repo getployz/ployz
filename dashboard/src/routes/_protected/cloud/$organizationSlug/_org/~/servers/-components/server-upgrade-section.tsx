@@ -47,7 +47,6 @@ export function ServerUpgradeRow({ version, name, line, gate, pending, onUpgrade
   line: ServerUpgradeLine;
   /** Whether your role may upgrade. */
   gate: RoleGate;
-  /** An Upgrade is on its way to Cloud. */
   pending: boolean;
   onUpgrade: () => void;
 }) {

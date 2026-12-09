@@ -24,11 +24,6 @@ const STATES = {
   "upgrade-skipped": { word: "Didn’t upgrade", dot: "bg-warning", tone: "text-warning" },
 } satisfies Record<ServerRowState, { word: string | null; dot: string; tone: string }>;
 
-/**
- * A running upgrade explains whatever the Server reports meanwhile, so it wins. Offline and Unknown outrank a queued,
- * failed or skipped upgrade; one an earlier Server's failure stopped says nothing here. Behind and when-back show only
- * in the top bar.
- */
 export function serverRowState(status: ServerStatus, line: ServerUpgradeLine): ServerRowState {
   if (line?.kind === "upgrading") return "upgrading";
   if (status === "offline" || status === "unknown") return status;

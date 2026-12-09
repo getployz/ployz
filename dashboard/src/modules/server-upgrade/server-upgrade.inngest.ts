@@ -38,18 +38,10 @@ const POLL_INTERVAL_MS = 15_000;
 const SWEEP_INTERVAL_MS = 60 * 60_000;
 
 type Request = Omit<typeof serverUpgradeRequested.schema.Type, "machineId"> & { readonly channel: ReleaseChannel };
-/** One Server's part of a Rollout: skipped before anything started on it, or attempted to an outcome. */
 type ServerResult =
   | { readonly kind: "skipped"; readonly reason: SkipReason }
   | { readonly kind: "attempted"; readonly attemptId: string; readonly name: string; readonly outcome: FinalOutcome };
 
-/**
- * One Rollout run along the Organization's Release Channel: the named Server, or every Server behind (online, idle,
- * older than the newest release on the channel for its line) in name order, one at a time; an automatic one skips a
- * Halted release. Its Servers show as queued from the start. It stops at the first outcome that isn't `succeeded`,
- * and the rest never start; a Server that went offline, can't be reached or refuses as Busy ends `skipped` and the
- * Rollout goes on. One that didn't finish mails the members.
- */
 export async function executeRollOutServerUpgrade(
   { event, step, runId }: { event: { data: unknown }; step: StepTools<"run" | "sendEvent" | "sleep">; runId: string },
   runEffect: EffectRunner,
@@ -123,17 +115,12 @@ const mailUpgradeFailures = Effect.fn("ServerUpgrade.mailFailures")(function* (
   });
 });
 
-/** Close the run's running attempts as `unknown`, then mail its failures as the handler would have. */
 const closeRollout = Effect.fn("ServerUpgrade.closeRollout")(function* (runId: string) {
   const closed = yield* closeRunUpgradeAttempts(runId);
   yield* mailUpgradeFailures(runId, { inngestRunId: runId }, new Map());
   return closed;
 });
 
-/**
- * Close attempts whose run was lost, then mail every Rollout that ended `unknown` within two sweeps. A retry
- * after a failed send finds nothing left to close but the same Rollouts to mail; their keys send each once.
- */
 const closeStaleRollouts = Effect.fn("ServerUpgrade.closeStaleRollouts")(function* () {
   const closed = yield* closeStaleUpgradeAttempts();
   const runIds = yield* listUnknownRollouts(2 * SWEEP_INTERVAL_MS);

@@ -12,7 +12,6 @@ export type UpgradeTrigger = (typeof UPGRADE_TRIGGERS)[number];
 export const RELEASE_CHANNELS = ["stable", "beta"] as const;
 export type ReleaseChannel = (typeof RELEASE_CHANNELS)[number];
 export type FinalOutcome = Exclude<UpgradeOutcome, "queued" | "running" | "skipped">;
-/** Why an attempt never started: the Server refused as busy, wasn't online, couldn't be reached, or an earlier Server in its Rollout failed. */
 export const SKIP_REASONS = ["busy", "offline", "unreachable", "stopped"] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 
@@ -70,7 +69,6 @@ export function releaseLine(version: string) {
   return minor !== undefined && minor >= FIRST_MINOR_LINE ? `v0.${minor}` : PRE_MINOR_LINES;
 }
 
-/** Every release line a Server may be on, through the newest release's: `v0` and each `v0.N` from the first minor line. */
 export function releaseLinesThrough(newest: string | null) {
   const parts = newest === null ? null : versionParts(newest);
   const [major, minor] = parts ?? [0, FIRST_MINOR_LINE];
@@ -80,7 +78,6 @@ export function releaseLinesThrough(newest: string | null) {
   return lines;
 }
 
-/** The newest release on each Release Channel for each release line, and the newest release of all; null where unreadable. */
 export type ChannelReleases = {
   readonly newest: string | null;
   readonly releases: Readonly<Record<ReleaseChannel, Readonly<Record<string, string | null>>>>;
@@ -144,7 +141,6 @@ export const LatestUpgrade = Schema.Struct({
   fromVersion: Schema.String,
   targetVersion: Schema.NullOr(Schema.String),
   skipped: Schema.NullOr(Schema.Literals(SKIP_REASONS)),
-  /** The Rollout run it belongs to; the attempts one Upgrade queued share it. */
   run: Schema.String,
   startedAt: Schema.String,
 });
@@ -163,7 +159,6 @@ export type ServerUpgradeLine =
     readonly details: string | null;
     readonly canRetry: boolean;
   }
-  /** The Upgrade never started on the Server, so nothing changed. */
   | { readonly kind: "skipped"; readonly target: string; readonly reason: SkipReason; readonly canRetry: boolean }
   | { readonly kind: "behind"; readonly release: string; readonly canUpgrade: boolean }
   /** Offline and behind while automatic upgrades are on: a later check picks it up. */
@@ -188,13 +183,11 @@ export function endEvidence(outcome: FinalOutcome, stage: string | null, error: 
 export const attemptState = (row: { readonly outcome: UpgradeOutcome; readonly startedAt: Date | string }, now: number): UpgradeOutcome =>
   row.outcome === "running" && now - new Date(row.startedAt).getTime() >= UPGRADE_OBSERVATION_LIMIT_MS ? "unknown" : row.outcome;
 
-/** A queued attempt, or a running one still within the observation limit: the Organization's one Rollout is under way. */
 const isLive = (row: LatestUpgrade, now: number) => {
   const state = attemptState(row, now);
   return state === "queued" || state === "running";
 };
 
-/** Whether any Server's latest attempt is queued or running: the Organization's Rollout is under way. */
 export const rolloutRunning = (latest: readonly LatestUpgrade[], now: number) => latest.some((row) => isLive(row, now));
 
 /**
@@ -240,18 +233,15 @@ export function serverUpgradeLine(input: {
   return status === "offline" && input.automatic ? { kind: "when-back", release } : null;
 }
 
-/** Stages at and after the swap: a stop here may leave the new release half in place. */
 const AFTER_SWAP = new Set(["activating", "restarting", "readiness"]);
 
 type EndedAttempt = {
-  /** Empty when the attempt predates daemon versions. */
   readonly fromVersion: string;
   readonly outcome: Exclude<FinalOutcome, "succeeded">;
   readonly stage: string | null;
   readonly error: string | null;
 };
 
-/** Where the Server was left, in the daemon's own terms: its failure text ends `; restored <v>` or `; restore failed: …`. */
 export const whereLeft = ({ fromVersion, outcome, stage, error }: EndedAttempt) => {
   const unchanged = fromVersion === "" ? "Nothing changed" : `Still on ${fromVersion}`;
   const swapped = stage !== null && AFTER_SWAP.has(stage);
@@ -269,7 +259,6 @@ export const whereLeft = ({ fromVersion, outcome, stage, error }: EndedAttempt) 
   }
 };
 
-/** Why an Upgrade never started on `name`, as one plain clause. */
 export const skipReason = (reason: SkipReason, name: string) => {
   switch (reason) {
     case "busy":
@@ -283,10 +272,6 @@ export const skipReason = (reason: SkipReason, name: string) => {
   }
 };
 
-/**
- * What an attempt that needs a person says, in the Inbox and wherever else it shows: what happened to which release,
- * where the Server was left, and what to do next. Null for an attempt that needs nobody.
- */
 export function upgradeProblem(attempt: {
   readonly name: string;
   readonly fromVersion: string;
@@ -341,7 +326,6 @@ export const newestAttempt = (latest: readonly LatestUpgrade[]) => latest.reduce
 
 export type ServersUpgradeLine =
   | { readonly kind: "current"; readonly release: string }
-  /** The Rollout under way: the Server it is on, its place in the Rollout's name order, and how many Servers it takes. */
   | { readonly kind: "upgrading"; readonly target: string; readonly server: string; readonly at: number; readonly total: number }
   | {
     readonly kind: "behind";
@@ -355,10 +339,6 @@ export type ServersUpgradeLine =
 
 type ListedServer = { readonly id: string; readonly name: string; readonly version: string; readonly status: ServerStatus };
 
-/**
- * The Servers page's top bar upgrade state. `latest` holds each Server's latest attempt by Machine ID; `servers` come
- * in name order, the order a Rollout takes them. A Server whose version is unknown is neither behind nor upgraded.
- */
 export function serversUpgradeLine(input: {
   readonly servers: readonly ListedServer[];
   readonly release: string | null;
@@ -397,7 +377,6 @@ export function serversUpgradeLine(input: {
   return { kind: "behind", release, canUpgrade: behind.some(({ status }) => status === "online") };
 }
 
-/** Each Server's Upgrade line on the Servers page, by Machine ID. */
 export function serverUpgradeLines(input: {
   readonly servers: ReadonlyArray<{ readonly id: string; readonly version: string; readonly status: ServerStatus }>;
   readonly release: string | null;

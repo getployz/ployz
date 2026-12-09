@@ -20,7 +20,6 @@ export type UpgradeFailedMail = {
   readonly origin: string;
 };
 
-/** One email per Rollout that didn't finish, naming every Server whose attempt didn't succeed. */
 export function upgradeFailedMail({ organization, failures, origin }: UpgradeFailedMail): Omit<MailContent, "unsubscribe"> {
   const [first] = failures;
   const one = failures.length === 1;

@@ -15,10 +15,6 @@ import {
 
 export const UPGRADE_REFUSED = refusalFor("servers:operate", "upgrade servers");
 
-/**
- * Upgrade one Server, or every Server behind when `server` is null. Cloud records the attempts before it answers, so
- * `pending` holds only until the page shows them; a refusal (offline, unreachable) toasts its reason.
- */
 export function useRequestUpgrade(
   organizationSlug: string,
   server: { readonly id: string; readonly name: string } | null,

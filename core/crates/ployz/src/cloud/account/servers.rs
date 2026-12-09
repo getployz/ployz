@@ -199,7 +199,6 @@ pub(crate) async fn forget_servers(
 pub(crate) struct BehindServer {
     pub(crate) id: MachineId,
     pub(crate) name: MachineName,
-    /// The attempt Cloud queued for it, which `server-upgrades/<attempt>` follows.
     pub(crate) attempt: String,
 }
 

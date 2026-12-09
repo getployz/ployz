@@ -123,11 +123,6 @@ export const organizationReleaseChannel = Effect.fn("ServerUpgrade.channel")(fun
   return row?.channel ?? DEFAULT_SERVER_UPGRADE_SETTINGS.channel;
 });
 
-/**
- * Every release the upgrade lines read, at once: the newest on each channel for each release line, and the newest of
- * all. One read the page prefetches, so it renders its upgrade line in the first paint; a pointer that can't be read
- * is null and offers nothing.
- */
 export const listChannelReleases = Effect.fn("ServerUpgrade.listChannelReleases")(function* (actor: Actor, input: { readonly organizationSlug: string }) {
   yield* requireAccess(actor, input.organizationSlug, "servers:read");
   const read = (channel: ReleaseChannel, line: string | null) => channelRelease(channel, line).pipe(Effect.orElseSucceed(() => null));
@@ -178,10 +173,6 @@ export const listLatestServerUpgrades = Effect.fn("ServerUpgrade.listLatest")(fu
   };
 });
 
-/**
- * Upgrade and Try again on a Server page, Upgrade on the Servers page: the attempts are recorded before this answers,
- * so the page shows them at once. A Server that can't take one now refuses with the reason.
- */
 export const requestServerUpgrade = Effect.fn("ServerUpgrade.request")(function* (
   actor: Actor,
   input: RequestServerUpgradeInput,
@@ -276,7 +267,6 @@ const unreadable = (error: Effect.Error<ReturnType<typeof serversBehind>>) =>
 
 const mintAttemptId = () => machineUpgradeAttemptId(crypto.randomUUID().replaceAll("-", ""));
 
-/** A run that picks its own Servers (an automatic Rollout) queues every Server behind under its run; its legs in order. */
 export const queueServersBehind = (request: Omit<ServerUpgradeRequestedEventData, "machineId">, channel: ReleaseChannel, inngestRunId: string) =>
   serversBehind(request.organizationId, request.trigger, channel).pipe(
     Effect.flatMap((behind) => {
@@ -330,10 +320,6 @@ export const recordUpgradeAttempt = Effect.fn("ServerUpgrade.record")(function* 
   });
 });
 
-/**
- * Queue a Rollout's attempts in the order it takes them, so every Server it takes shows as Queued at once. Each
- * starts when the run records it; a run that stops first marks the rest `stopped`.
- */
 export const queueUpgradeAttempts = Effect.fn("ServerUpgrade.queue")(function* (input: {
   readonly request: Omit<ServerUpgradeRequestedEventData, "machineId">;
   readonly channel: ReleaseChannel;
@@ -343,7 +329,7 @@ export const queueUpgradeAttempts = Effect.fn("ServerUpgrade.queue")(function* (
   if (input.servers.length === 0) return;
   const { drizzle } = yield* Database;
   const rows = [];
-  for (const [index, server] of input.servers.entries()) {
+  for (const server of input.servers) {
     const line = releaseLine(server.version);
     const expected = line === null ? null : yield* channelRelease(input.channel, line).pipe(Effect.orElseSucceed(() => null));
     rows.push({
@@ -358,14 +344,12 @@ export const queueUpgradeAttempts = Effect.fn("ServerUpgrade.queue")(function* (
       targetVersion: expected,
       outcome: "queued" as const,
       inngestRunId: input.inngestRunId,
-      // Queued in name order, a microsecond apart, so the newest attempt per Server stays the Rollout's.
-      startedAt: sql`now() + make_interval(secs => ${index / 1_000_000})`,
+      startedAt: sql`now()`,
     });
   }
   yield* drizzle.insert(serverUpgradeAttempt).values(rows).onConflictDoNothing();
 });
 
-/** Claim the queued attempts of a Rollout the request queued, so cancelling its run stops them. */
 export const claimQueuedAttempts = Effect.fn("ServerUpgrade.claimQueued")(function* (organizationId: string, attemptIds: readonly string[], inngestRunId: string) {
   if (attemptIds.length === 0) return;
   const { drizzle } = yield* Database;
@@ -376,22 +360,15 @@ export const claimQueuedAttempts = Effect.fn("ServerUpgrade.claimQueued")(functi
   ));
 });
 
-/**
- * End a queued or running attempt that never started on its Server as `skipped` with why, and tell the members unless
- * an earlier Server's failure stopped it, whose own notification says so. Whether this call ended it.
- */
 export const skipUpgradeAttempt = Effect.fn("ServerUpgrade.skip")(function* (organizationId: string, attemptId: string, reason: SkipReason) {
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.update(serverUpgradeAttempt)
     .set({ outcome: "skipped", skippedBecause: reason, endedAt: sql`now()` })
     .where(and(attemptWhere(organizationId, attemptId), inArray(serverUpgradeAttempt.outcome, ["queued", "running"])))
     .returning();
-  if (row === undefined) return false;
-  if (reason !== "stopped") yield* noteUpgradeProblem(row);
-  return true;
+  if (row !== undefined && reason !== "stopped") yield* noteUpgradeProblem(row);
 });
 
-/** Every queued attempt `where` matches never starts: an earlier Server's failure, or the loss of its run, stopped the Rollout. */
 export const stopQueuedAttempts = Effect.fn("ServerUpgrade.stopQueued")(function* (where: SQL | undefined) {
   const { drizzle } = yield* Database;
   const stopped = yield* drizzle.update(serverUpgradeAttempt)
@@ -401,7 +378,6 @@ export const stopQueuedAttempts = Effect.fn("ServerUpgrade.stopQueued")(function
   return stopped.length;
 });
 
-/** The Inbox notification for a Server whose latest attempt needs a person; one per Server, replaced by each newer attempt. */
 const noteUpgradeProblem = Effect.fn("ServerUpgrade.noteProblem")(function* (row: typeof serverUpgradeAttempt.$inferSelect) {
   const problem = upgradeProblem({
     name: row.serverName || row.machineId.slice(0, 12),
@@ -444,11 +420,6 @@ const noteAttempt = Effect.fn("ServerUpgrade.note")(function* (organizationId: s
   yield* drizzle.update(serverUpgradeAttempt).set({ targetVersion: attempt.target, stage }).where(and(attemptWhere(organizationId, attempt.attempt_id), eq(serverUpgradeAttempt.outcome, "running")));
 });
 
-/**
- * Ask the Server to Upgrade along `channel`, never to an exact version. Busy (a build or another installation just
- * started) ends the attempt `skipped`: nothing started on the Server. A Server that refuses the request itself answers `refused`
- * with its reason, which ends the attempt.
- */
 export const requestUpgradeOnServer = Effect.fn("ServerUpgrade.requestOnServer")(function* (input: {
   readonly organizationId: string;
   readonly machineId: string;
@@ -592,10 +563,6 @@ const closeRunningAttempts = Effect.fn("ServerUpgrade.closeRunning")(function* (
   return closed.filter(Boolean).length;
 });
 
-/**
- * A Rollout run that failed or was cancelled lost track of its attempts: each still `running` reads `unknown`, and
- * each still `queued` never starts.
- */
 export const closeRunUpgradeAttempts = (inngestRunId: string) =>
   Effect.gen(function* () {
     const closed = yield* closeRunningAttempts(eq(serverUpgradeAttempt.inngestRunId, inngestRunId));
@@ -603,12 +570,10 @@ export const closeRunUpgradeAttempts = (inngestRunId: string) =>
     return closed;
   });
 
-/** One Rollout's attempts: those it recorded in an Organization, or every one of an Inngest run. */
 export type RolloutAttempts =
   | { readonly organizationId: string; readonly attemptIds: readonly string[] }
   | { readonly inngestRunId: string };
 
-/** The Rollout's attempts that ended other than `succeeded`, oldest first, with their Organization; null when none did. */
 export const readUpgradeFailures = Effect.fn("ServerUpgrade.readFailures")(function* (rollout: RolloutAttempts) {
   const { drizzle } = yield* Database;
   const rows = yield* drizzle.select({
@@ -649,10 +614,6 @@ export const observeServerNames = (organizationId: string) =>
     return new Map<string, string>(machines.map(({ machine }) => [machine.id, machine.name]));
   }).pipe(Effect.scoped, Effect.orElseSucceed(() => new Map<string, string>()));
 
-/**
- * The hourly sweep: an attempt still `running` after the observation limit lost its Rollout run, so it reads
- * `unknown`; one still `queued` that long, in an Organization where nothing ran or ended since, never starts.
- */
 export const closeStaleUpgradeAttempts = () =>
   Effect.gen(function* () {
     const limit = sql`${checkedNow()} - make_interval(secs => ${UPGRADE_OBSERVATION_LIMIT_MS / 1000})`;
@@ -668,10 +629,6 @@ export const closeStaleUpgradeAttempts = () =>
     return yield* closeRunningAttempts(lt(serverUpgradeAttempt.startedAt, limit));
   });
 
-/**
- * The Rollout runs with an attempt that ended `unknown` in the last `withinMs`, on Postgres's clock, which stamps the
- * end, so the sweep can mail them again on retry.
- */
 export const listUnknownRollouts = Effect.fn("ServerUpgrade.listUnknown")(function* (withinMs: number) {
   const { drizzle } = yield* Database;
   const rows = yield* drizzle.selectDistinct({ inngestRunId: serverUpgradeAttempt.inngestRunId }).from(serverUpgradeAttempt)
@@ -782,7 +739,6 @@ export const requestRollout = Effect.fn("ServerUpgrade.requestRollout")(function
   return { ok: true, value: { channel, servers: servers.map(({ id, name, attemptId }) => ({ id, name, attempt: attemptId })) } } as const;
 });
 
-/** The Servers the Organization's Rollout under way still has queued or running, in its order, with their attempts. */
 const liveRollout = Effect.fn("ServerUpgrade.liveRollout")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
   const rows = yield* drizzle.select({
@@ -794,7 +750,7 @@ const liveRollout = Effect.fn("ServerUpgrade.liveRollout")(function* (organizati
     now: postgresNow,
   }).from(serverUpgradeAttempt)
     .where(and(eq(serverUpgradeAttempt.organizationId, organizationId), inArray(serverUpgradeAttempt.outcome, ["queued", "running"])))
-    .orderBy(serverUpgradeAttempt.startedAt);
+    .orderBy(serverUpgradeAttempt.serverName, serverUpgradeAttempt.machineId);
   return rows.filter((row) => attemptState(row, row.now.getTime()) !== "unknown")
     .map(({ id, name, attempt }) => ({ id, name: name ?? id.slice(0, 12), attempt }));
 });

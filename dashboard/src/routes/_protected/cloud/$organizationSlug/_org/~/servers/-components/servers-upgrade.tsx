@@ -59,7 +59,6 @@ export function ServersUpgradeActions({ line, newer, gate, pending, upgrade, onS
   newer: ReturnType<typeof newerReleaseLine>;
   /** Whether your role may upgrade. */
   gate: RoleGate;
-  /** An Upgrade is on its way to Cloud. */
   pending: boolean;
   upgrade: () => void;
   onSettings: () => void;

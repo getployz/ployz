@@ -21,7 +21,6 @@ export const serverUpgradeRequested = defineEvent({
     userId: Schema.NullOr(Schema.String),
     /** The attempt ID the CLI polls, minted by its request; only with `machineId`. Absent, the run mints one. */
     attemptId: Schema.optional(AttemptId),
-    /** A Rollout's attempts, queued in name order by the request; absent, the run picks every Server behind. */
     attempts: Schema.optional(Schema.Array(Schema.Struct({ machineId: rustMachineIdSchema, attemptId: AttemptId }))),
   }),
 });

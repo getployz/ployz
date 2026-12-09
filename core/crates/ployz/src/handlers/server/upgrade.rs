@@ -291,7 +291,6 @@ fn behind(
     )
 }
 
-/// End a Rollout Cloud runs on `error`, which Server `after` raised: Cloud doesn't start the Servers after it.
 fn rollout_cut_short(
     attempts: Vec<CloudAttempted>,
     rest: &[cloud::account::BehindServer],
