@@ -452,7 +452,7 @@ fn elapsed(now: SystemTime, earlier: Option<SystemTime>) -> Duration {
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "ip and sysctl answer from the kernel at once, and iptables waits at most LOCK_WAIT for its lock"
+    reason = "ip and sysctl answer from the kernel at once, systemd-run --wait waits only on such a sysctl, and iptables waits at most LOCK_WAIT for its lock"
 )]
 fn checked_command(program: &str, args: &[&str]) -> Result<Output, NetworkError> {
     checked(Command::new(program).args(args))

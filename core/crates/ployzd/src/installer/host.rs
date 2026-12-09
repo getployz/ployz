@@ -563,7 +563,7 @@ async fn run_docker_script() -> Result<(), Error> {
     let script = fetch("https://get.docker.com", "download Docker installer").await?;
     #[expect(
         clippy::disallowed_methods,
-        reason = "the Docker install script; the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+        reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
     )]
     let mut command = Command::new("bash");
     command.args(["-o", "pipefail"]);

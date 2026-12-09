@@ -1034,7 +1034,7 @@ fn validate_zfs_pool(stage: tempfile::TempDir) -> Result<(), Error> {
     let result = (|| {
         #[expect(
             clippy::disallowed_methods,
-            reason = "a smoke Pool on a local file; the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+            reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
         )]
         let mut create = Command::new("zpool");
         create
@@ -1098,7 +1098,7 @@ fn cleanup_zfs_smoke(pool: &str, backing: &Path, pool_created: bool) -> Result<(
     if existing_pool {
         #[expect(
             clippy::disallowed_methods,
-            reason = "destroys the smoke Pool; the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
+            reason = "the installer runs as its own process: ployzd install under the person who runs it, the upgrade worker under its 15min RuntimeMaxSec"
         )]
         let mut destroy = Command::new("zpool");
         destroy.args(["destroy", "-f", pool]);

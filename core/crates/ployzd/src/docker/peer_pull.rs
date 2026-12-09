@@ -81,7 +81,7 @@ pub(crate) struct DockerCli {
 impl DockerCli {
     #[expect(
         clippy::disallowed_methods,
-        reason = "each call races its caller's gone or the sweep's PASS_DEADLINE and dies by kill_on_drop; only the publish-point tag runs to its end, by design, holding just the retention lock"
+        reason = "each call races its caller's gone or the sweep's PASS_DEADLINE and dies by kill_on_drop, except the publish-point tag, which is unbounded so its names land whole"
     )]
     async fn output(&self, args: &[&str]) -> Result<Output, Error> {
         Command::new(&self.path)

@@ -95,8 +95,12 @@ pub(crate) fn fencing_call(program: &Path) -> Option<NotResponding> {
         .map(|stuck| stuck.call.clone())
 }
 
-/// A stuck call fences every program beside it: `zfs` and `zpool` share one kernel module,
-/// and each test's fakes share a directory no other test's do.
+#[cfg(not(test))]
+fn fences(_: &Path, _: &Path) -> bool {
+    true
+}
+
+#[cfg(test)]
 fn fences(stuck: &Path, program: &Path) -> bool {
     stuck.parent() == program.parent()
 }
