@@ -263,7 +263,6 @@ impl ChangeSummary {
     }
 }
 
-/// Each domain whose Ployz login this version turns on, changes or turns off.
 fn login_changes(prior: &RequestedServiceSpec, spec: &RequestedServiceSpec) -> Vec<String> {
     let logins = |spec: &RequestedServiceSpec| -> BTreeMap<String, Option<crate::IngressLogin>> {
         spec.ports

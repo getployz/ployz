@@ -289,8 +289,6 @@ impl SealingKey {
         mac.verify_slice(&stamped.mac.0).is_ok()
     }
 
-    /// The MAC a Ployz login cookie carries. Every Server holding this Sealing Key accepts
-    /// the cookie another issued, and Cloud, which never holds the key, can't make one.
     pub(crate) fn login_cookie(&self) -> hkdf::hmac::Hmac<sha2_0_10::Sha256> {
         use hkdf::hmac::Mac as _;
         let mut key = Zeroizing::new([0; 32]);

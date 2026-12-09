@@ -83,8 +83,6 @@ pub enum PortPublication {
     },
 }
 
-/// A login domain travels under a mode of its own, so a Machine that can't enforce the
-/// login refuses its spec instead of serving the app open.
 #[derive(Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case", tag = "mode")]
 #[ts(rename = "PortPublication")]

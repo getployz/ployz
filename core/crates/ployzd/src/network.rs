@@ -28,7 +28,8 @@ pub use crate::docker::TUNNEL_NETWORK_NAME;
 pub use endpoints::{DiscoveredNetwork, discover_network};
 pub(crate) use endpoints::{has_ipv4_route, interface_addresses};
 pub use firewall::{
-    BridgeFence, Installed, Restored, apply_firewall_rules, fence_builder, remove_unknown_retired,
+    BridgeFence, Installed, LoginWrite, Restored, apply_firewall_rules, fence_builder,
+    remove_unknown_retired,
 };
 pub(crate) use linux::bridge;
 pub use linux::bridge::DOCKER_NETWORK_NAME;

@@ -5,16 +5,12 @@ use ployz_core::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::firewall::Installed;
+use super::firewall::{Installed, LoginWrite};
 use crate::corrosion::{ChangeWatch, Debounce, ReplicatedStore, Wake, WatchPolicy};
 
-/// The container ports that send who signed in as a header, which only the Ingress Proxies
-/// may reach, since anything else could send that header itself.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LoginFence {
-    /// Every Server's Ingress Proxy address on its ployz bridge.
     pub proxies: BTreeSet<Ipv4Addr>,
-    /// Container ports on this Server.
     pub fenced: BTreeSet<(Ipv4Addr, NonZeroU16)>,
 }
 
@@ -59,7 +55,6 @@ impl LoginFence {
     }
 }
 
-/// Keep `firewall`'s login fence matching the Containers in the store until `stop`.
 pub(crate) async fn keep_login_fence(
     firewall: Installed,
     replicated: ReplicatedStore,
@@ -100,8 +95,8 @@ pub(crate) async fn keep_login_fence(
         };
         let fence = LoginFence::derive(&machine, &containers.observations);
         match tokio::task::spawn_blocking(move || firewall.write_login(fence)).await {
-            Ok(Ok(true)) => {}
-            Ok(Ok(false)) => return,
+            Ok(Ok(LoginWrite::Applied)) => {}
+            Ok(Ok(LoginWrite::Superseded)) => return,
             Ok(Err(error)) => eprintln!(
                 "failed to update the login fence: {error}",
                 error = ployz_core::error_chain::inline(&error),

@@ -43,11 +43,15 @@ pub(super) fn writer() -> MutexGuard<'static, u64> {
     WRITER.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The login fence in the kernel, locked only under [`writer`]. `None` until this process
-/// derives one, so an install keeps the chain an earlier process left.
-static LOGIN: Mutex<Option<LoginFence>> = Mutex::new(None);
+#[derive(Debug, Eq, PartialEq)]
+enum LoginChains {
+    KeptFromEarlierProcess,
+    Derived(LoginFence),
+}
 
-fn login() -> MutexGuard<'static, Option<LoginFence>> {
+static LOGIN: Mutex<LoginChains> = Mutex::new(LoginChains::KeptFromEarlierProcess);
+
+fn login() -> MutexGuard<'static, LoginChains> {
     LOGIN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -102,20 +106,14 @@ impl Installed {
         install(self.subnet, self.management_address, self.fence, &fenced).map(Some)
     }
 
-    /// Put `next` in the login chains. False when this firewall was removed or replaced
-    /// since, and nothing was written.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when iptables or ip6tables refuses the chain.
-    pub fn write_login(&self, next: LoginFence) -> Result<bool, NetworkError> {
+    pub fn write_login(&self, next: LoginFence) -> Result<LoginWrite, NetworkError> {
         let generation = writer();
         if *generation != self.generation {
-            return Ok(false);
+            return Ok(LoginWrite::Superseded);
         }
         let mut login = login();
-        if login.as_ref() == Some(&next) {
-            return Ok(true);
+        if matches!(&*login, LoginChains::Derived(current) if *current == next) {
+            return Ok(LoginWrite::Applied);
         }
         restore(
             "iptables",
@@ -123,11 +121,20 @@ impl Installed {
         )?;
         restore(
             "ip6tables",
-            &format!("*filter\n{}COMMIT\n", login_chain_ipv6(&next)),
+            &format!(
+                "*filter\n{}COMMIT\n",
+                login_chain_ipv6_every_container(&next)
+            ),
         )?;
-        *login = Some(next);
-        Ok(true)
+        *login = LoginChains::Derived(next);
+        Ok(LoginWrite::Applied)
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LoginWrite {
+    Applied,
+    Superseded,
 }
 
 /// Apply the Machine's ingress and forwarding policy, including the private
@@ -186,11 +193,11 @@ fn install(
     let mut ipv4_document =
         Chain::input().document("iptables", &ipv4, &[], &mut restored.displaced)?;
     ipv4_document.push_str(&format!("*filter\n{}COMMIT\n", retired_chain(fenced)));
-    match login.as_ref() {
-        Some(login) => {
+    match &*login {
+        LoginChains::Derived(login) => {
             ipv4_document.push_str(&format!("*filter\n{}COMMIT\n", login_chain_ipv4(login)));
         }
-        None => keep_chain("iptables", LOGIN_CHAIN)?,
+        LoginChains::KeptFromEarlierProcess => keep_chain("iptables", LOGIN_CHAIN)?,
     }
     for hook in placed(Place::BehindDockerNat) {
         ipv4_document.push_str(&hook.document(&mut restored.behind_docker_nat)?);
@@ -221,11 +228,14 @@ fn install(
         &[],
         moved,
     )?;
-    match login.as_ref() {
-        Some(login) => {
-            ipv6_document.push_str(&format!("*filter\n{}COMMIT\n", login_chain_ipv6(login)));
+    match &*login {
+        LoginChains::Derived(login) => {
+            ipv6_document.push_str(&format!(
+                "*filter\n{}COMMIT\n",
+                login_chain_ipv6_every_container(login)
+            ));
         }
-        None => keep_chain("ip6tables", LOGIN_CHAIN)?,
+        LoginChains::KeptFromEarlierProcess => keep_chain("ip6tables", LOGIN_CHAIN)?,
     }
     if keeps_fence(fence, docker_ipv6_firewall())? {
         let fences: Vec<&Hook> = placed(Place::Fence).collect();
@@ -273,7 +283,7 @@ enum Place {
     BehindDockerNat,
     First,
     /// First in its chain, in its family's restore, while the install keeps the fence
-    /// (see [`keeps_fence`]), in order. Removed while its chain exists.
+    /// (see [`keeps_fence`]). Removed while its chain exists.
     Fence,
     /// Appended outside the restore (see [`Hook::append`]).
     Appended,
@@ -325,11 +335,6 @@ fn login_hook(program: &'static str, place: Place) -> Hook {
     }
 }
 
-/// Only the proxies reach a fenced port over IPv4. They never dial a Container over IPv6,
-/// and only the address Docker gave it there would tell the fenced Container apart, so over
-/// IPv6 the port drops for every Container on the bridge but where Docker DNATs a visitor in.
-/// Only traffic towards the port matches, so a Container's own connection from that port
-/// still gets its replies.
 fn login_chain_ipv4(fence: &LoginFence) -> String {
     let mut chain = format!(":{LOGIN_CHAIN} - [0:0]\n");
     if fence.fenced.is_empty() {
@@ -348,7 +353,7 @@ fn login_chain_ipv4(fence: &LoginFence) -> String {
     chain
 }
 
-fn login_chain_ipv6(fence: &LoginFence) -> String {
+fn login_chain_ipv6_every_container(fence: &LoginFence) -> String {
     let mut chain = format!(":{LOGIN_CHAIN} - [0:0]\n");
     let ports: BTreeSet<_> = fence.fenced.iter().map(|(_, port)| port).collect();
     for port in ports {
@@ -361,7 +366,6 @@ fn login_chain_ipv6(fence: &LoginFence) -> String {
     chain
 }
 
-/// Create `chain` empty when it is missing, and leave the rules it has.
 fn keep_chain(program: &str, chain: &str) -> Result<(), NetworkError> {
     if !command_succeeds(program, &["-t", "filter", "-n", "-L", chain]) {
         xtables(program, &["-t", "filter", "-N", chain])?;
@@ -1212,7 +1216,7 @@ pub(super) fn remove_firewall_rules(subnet: MachineSubnet) -> Result<(), Network
     for program in ["iptables", "ip6tables"] {
         attempt(remove_chain(program, LOGIN_CHAIN));
     }
-    *login() = None;
+    *login() = LoginChains::KeptFromEarlierProcess;
     if failures.is_empty() {
         Ok(())
     } else {

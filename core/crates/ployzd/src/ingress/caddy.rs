@@ -593,7 +593,6 @@ struct SiteAnswer {
     log_fields: Vec<Value>,
     trace: Value,
     redirect: Option<Value>,
-    /// The route that hands `/.ployz/*` to the login gate.
     login: Option<Value>,
     answer: Vec<Value>,
     logger: Logger,
@@ -625,7 +624,7 @@ impl SiteAnswer {
                     };
                     answer.login = Some(login.reserved());
                     vec![
-                        login.strip(),
+                        login.strip_user_headers(),
                         json!({"handle": [login.check()]}),
                         json!({"handle": [reverse_proxy(endpoints, door)]}),
                     ]

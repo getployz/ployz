@@ -1,14 +1,11 @@
-//! The Caddy routes that put a site behind its Ployz login: every request asks the gate
-//! first, and the paths under `/.ployz/` go to the gate itself.
-
 use base64::Engine as _;
 use ployz_core::{INGRESS_RUNTIME_MOUNT, IngressHost, IngressLogin};
 use serde_json::{Value, json};
 
 use super::subroute;
 use crate::ingress::login::{
-    CHECK_PATH, COOKIE_ANSWER, HOST_HEADER, LOGIN_HEADER, REQUEST_HEADER, SOCKET, URI_HEADER,
-    USER_HEADER,
+    APP_COOKIES_WITHOUT_LOGIN_HEADER, CHECK_PATH, HOST_HEADER, LOGIN_HEADER, REQUEST_HEADER,
+    SOCKET, URI_HEADER, USER_HEADER,
 };
 
 pub(super) struct LoginSite<'a> {
@@ -17,13 +14,10 @@ pub(super) struct LoginSite<'a> {
 }
 
 impl LoginSite<'_> {
-    /// Removes every copy of the headers that name who signed in, before anything else on
-    /// the site reads the request.
-    pub(super) fn strip(&self) -> Value {
+    pub(super) fn strip_user_headers(&self) -> Value {
         json!({"handle": [{"handler": "headers", "request": {"delete": self.user_headers()}}]})
     }
 
-    /// The `handle` route that sends `/.ployz/*` to the gate as the visitor sent it.
     pub(super) fn reserved(&self) -> Value {
         json!({
             "match": [{"path": ["/.ployz/*"]}],
@@ -35,8 +29,6 @@ impl LoginSite<'_> {
         })
     }
 
-    /// Asks the gate about the request. A 2xx answer hands the app the gate's cookies and
-    /// who signed in, and the request goes on; any other answer is the visitor's.
     pub(super) fn check(&self) -> Value {
         let answered = |header: &str| format!("{{http.reverse_proxy.header.{header}}}");
         let when_answered = |header: &str| json!([{"not": [{"vars": {answered(header): [""]}}]}]);
@@ -55,8 +47,8 @@ impl LoginSite<'_> {
                 "routes": [
                     {"handle": [{"handler": "headers", "request": {"delete": ["Cookie"]}}]},
                     {
-                        "match": when_answered(COOKIE_ANSWER),
-                        "handle": [{"handler": "headers", "request": {"set": {"Cookie": [answered(COOKIE_ANSWER)]}}}],
+                        "match": when_answered(APP_COOKIES_WITHOUT_LOGIN_HEADER),
+                        "handle": [{"handler": "headers", "request": {"set": {"Cookie": [answered(APP_COOKIES_WITHOUT_LOGIN_HEADER)]}}}],
                     },
                     {
                         "match": when_answered(USER_HEADER),
@@ -78,8 +70,6 @@ impl LoginSite<'_> {
             .collect()
     }
 
-    /// What the gate knows of the request only from Caddy, which replaces any copy the
-    /// visitor sent.
     fn gate_headers(&self) -> Value {
         let login = serde_json::to_vec(self.login).expect("a login serializes");
         json!({

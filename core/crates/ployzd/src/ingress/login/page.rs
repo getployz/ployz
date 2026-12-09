@@ -1,6 +1,3 @@
-//! The gate's pages, in the look of the Ingress Proxy's error page, and their JSON for
-//! clients that aren't browsers.
-
 use std::fmt::Write as _;
 
 use axum::{
@@ -12,7 +9,6 @@ use serde_json::json;
 
 pub(super) enum Page<'a> {
     SignIn {
-        /// Cloud's sign-in for this site, `None` while this Server trusts no passkey.
         link: Option<String>,
         device_refused: bool,
     },

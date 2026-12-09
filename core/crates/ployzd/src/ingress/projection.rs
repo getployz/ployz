@@ -47,8 +47,6 @@ pub(crate) struct IngressPublication {
     pub(super) http: Option<Vec<IngressEndpoint>>,
     /// Ordered Serving Container endpoints published over HTTPS.
     pub(super) https: Option<Vec<IngressEndpoint>>,
-    /// The login of the first Serving Container that asks for one, so a rollout that adds
-    /// or removes it keeps the hostname behind it until no copy asks.
     pub(super) login: Option<IngressLogin>,
 }
 
@@ -219,9 +217,7 @@ impl IngressProjection {
                     let site = sites
                         .get_mut(hostname)
                         .expect("published hostname was collected above");
-                    if site.login.is_none() {
-                        site.login.clone_from(login);
-                    }
+                    site.keep_login_while_any_copy_asks(login.as_ref());
                     site.publish(owner.clone(), *http_protocol)
                         .push(IngressEndpoint {
                             address,
@@ -296,6 +292,12 @@ impl SiteBuilder {
         match protocol {
             HttpProtocol::Http => self.http.get_or_insert_default(),
             HttpProtocol::Https => self.https.get_or_insert_default(),
+        }
+    }
+
+    fn keep_login_while_any_copy_asks(&mut self, login: Option<&IngressLogin>) {
+        if self.login.is_none() {
+            self.login = login.cloned();
         }
     }
 

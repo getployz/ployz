@@ -9,7 +9,7 @@ use defguard_wireguard_rs::{
 };
 use ployz_core::{CORROSION_GOSSIP_PORT, MACHINE_API_PORT, ManagementAddress, UNREGISTRY_PORT};
 use ployzd::network::{
-    BridgeFence, LoginFence, NetworkError, Retired, apply_firewall_rules, fence_builder,
+    BridgeFence, LoginFence, LoginWrite, NetworkError, Retired, apply_firewall_rules, fence_builder,
 };
 
 const TEST_NAME: &str = "mesh_firewall_policy";
@@ -778,9 +778,6 @@ fn the_tunnel_connector_reaches_dns_and_the_cloudflare_edge_but_no_origin_a_rout
 const LOGIN_TEST_NAME: &str = "only_the_ingress_proxies_reach_a_port_that_receives_who_signed_in";
 const LOGIN_TEST_CHILD: &str = "PLOYZ_LOGIN_FENCE_CHILD";
 
-/// A proxy on another Server reaches a login port across the mesh; another Server's
-/// Container doesn't, though it still reaches the Container's other ports. The fence
-/// outlives a daemon restart and lifts when the setting goes away.
 #[test]
 #[ignore = "requires passwordless sudo and Linux network namespaces"]
 fn only_the_ingress_proxies_reach_a_port_that_receives_who_signed_in() {
@@ -801,7 +798,7 @@ fn only_the_ingress_proxies_reach_a_port_that_receives_who_signed_in() {
             proxies: ["10.210.2.2".parse().unwrap()].into(),
             fenced,
         };
-        assert!(installed.write_login(fence).unwrap());
+        assert_eq!(installed.write_login(fence).unwrap(), LoginWrite::Applied);
         return;
     }
 

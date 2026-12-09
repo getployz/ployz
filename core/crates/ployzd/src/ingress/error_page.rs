@@ -18,7 +18,6 @@ pub(super) enum ErrorPage {
     NotRunning,
 }
 
-/// The error page's `<style>` element, which the login gate's pages share.
 pub(super) fn stylesheet() -> &'static str {
     let start = ERROR_PAGE
         .find("<style>")

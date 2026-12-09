@@ -1,6 +1,3 @@
-//! A Ployz login in front of an Ingress Hostname: which paths it gates, and the header
-//! that names who signed in.
-
 use std::{fmt, str::FromStr};
 
 use serde::{Deserialize, Serialize};
@@ -11,7 +8,6 @@ use crate::{ValueError, value::validated_string_newtype};
 const MAX_PATHS: usize = 32;
 
 validated_string_newtype!(
-    /// An exact path such as `/api/send`, or every path under a prefix such as `/webhook/*`.
     LoginPath,
     "login path",
     "a path such as /api/send, or a prefix such as /webhook/*",
@@ -19,14 +15,12 @@ validated_string_newtype!(
 );
 
 validated_string_newtype!(
-    /// The request header an app reads the signed-in person's email from.
     UserHeader,
     "user header",
     "an HTTP header name such as X-WEBAUTH-USER",
     |value| is_user_header(value)
 );
 
-/// The login a domain asks for.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(try_from = "IngressLoginWire", into = "IngressLoginWire")]
 #[ts(as = "IngressLoginWire")]
@@ -35,13 +29,10 @@ pub struct IngressLogin {
     pub user_header: Option<UserHeader>,
 }
 
-/// Which paths need the login.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LoginPaths {
     All,
-    /// Every path but these.
     Open(Vec<LoginPath>),
-    /// Only these.
     Only(Vec<LoginPath>),
 }
 
@@ -103,13 +94,12 @@ impl IngressLogin {
             LoginPaths::Open(open) => !open.iter().any(|pattern| pattern.covers(&path)),
             LoginPaths::Only(only) => {
                 let lower = path.to_ascii_lowercase();
-                only.iter().any(|pattern| pattern.covers_loosely(&lower))
+                only.iter()
+                    .any(|pattern| pattern.covers_any_case_or_bare_directory(&lower))
             }
         })
     }
 
-    /// What a person reads for this login after a domain's name, such as `requires Ployz
-    /// login, except /webhook/*`.
     #[must_use]
     pub fn shown(&self) -> String {
         let list = |paths: &[LoginPath]| {
@@ -176,7 +166,6 @@ impl LoginPath {
         self.0.strip_suffix('*')
     }
 
-    /// An open path: the exact path, or a path under the prefix, by case.
     fn covers(&self, path: &str) -> bool {
         match self.prefix() {
             Some(prefix) => path.starts_with(prefix),
@@ -184,8 +173,7 @@ impl LoginPath {
         }
     }
 
-    /// A gated path, whatever its case, and a prefix's own directory without its slash.
-    fn covers_loosely(&self, lower_path: &str) -> bool {
+    fn covers_any_case_or_bare_directory(&self, lower_path: &str) -> bool {
         let pattern = self.0.to_ascii_lowercase();
         match pattern.strip_suffix('*') {
             Some(prefix) => {
@@ -199,7 +187,6 @@ impl LoginPath {
     }
 }
 
-/// A request path the proxy refuses rather than guess how the app reads it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("this path can be read more than one way")]
 pub struct AmbiguousPath;

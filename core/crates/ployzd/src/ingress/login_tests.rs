@@ -15,8 +15,8 @@ use ployz_core::{
 use tower::ServiceExt as _;
 
 use super::{
-    Authority, COOKIE_ANSWER, CookieMac, HOST_HEADER, LOGIN_HEADER, REQUEST_HEADER, Refused,
-    URI_HEADER, USER_HEADER,
+    APP_COOKIES_WITHOUT_LOGIN_HEADER, Authority, CookieMac, HOST_HEADER, LOGIN_HEADER,
+    REQUEST_HEADER, Refused, URI_HEADER, USER_HEADER,
     cookie::{NAME, Pass, SignedIn},
     router,
 };
@@ -142,7 +142,6 @@ fn login(open: &[&str], user_header: Option<&str>) -> IngressLogin {
     .unwrap()
 }
 
-/// A request as Caddy sends it to the gate for `HOST`.
 fn from_caddy(method: &str, path: &str, login: &IngressLogin) -> axum::http::request::Builder {
     Request::builder()
         .method(method)
@@ -181,7 +180,6 @@ fn header_of<'a>(response: &'a Response<Body>, name: &str) -> Option<&'a str> {
         .map(|value| value.to_str().unwrap())
 }
 
-/// The login cookie a successful callback sets.
 fn pass_of(response: &Response<Body>) -> String {
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     let set = header_of(response, "set-cookie").unwrap();
@@ -247,7 +245,7 @@ async fn a_sign_in_lets_the_app_see_who_until_the_key_is_no_longer_trusted() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(header_of(&response, USER_HEADER), Some("ada@example.com"));
     assert_eq!(
-        header_of(&response, COOKIE_ANSWER),
+        header_of(&response, APP_COOKIES_WITHOUT_LOGIN_HEADER),
         Some("theme=dark; grafana_session=s")
     );
     assert_eq!(header_of(&response, "cache-control"), Some("no-store"));
@@ -281,7 +279,7 @@ async fn a_device_signs_in_where_no_header_names_who_and_nowhere_else() {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(header_of(&response, USER_HEADER), None);
-    assert_eq!(header_of(&response, COOKIE_ANSWER), None);
+    assert_eq!(header_of(&response, APP_COOKIES_WITHOUT_LOGIN_HEADER), None);
 
     let named = login(&[], Some("X-WEBAUTH-USER"));
     let response = send(&gate, callback(&by_device(HOST, 2), "/", &named)).await;
@@ -341,7 +339,10 @@ async fn the_check_refuses_ambiguous_paths_and_forged_users_even_on_open_paths()
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(header_of(&response, USER_HEADER), None);
-    assert_eq!(header_of(&response, COOKIE_ANSWER), Some("a=1"));
+    assert_eq!(
+        header_of(&response, APP_COOKIES_WITHOUT_LOGIN_HEADER),
+        Some("a=1")
+    );
 
     for (target, forged) in [
         ("/webhook/%2e%2e/admin", None),
