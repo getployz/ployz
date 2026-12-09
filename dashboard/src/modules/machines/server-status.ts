@@ -21,6 +21,9 @@ export function degradedSubsystem(runtime: Pick<MachineRuntime, "health">): Runt
 
 type StatusEvidence = Pick<RuntimeMachineRecord, "membership" | "building" | "unanswered" | "degraded">;
 
+export const upgradeStatus = (status: ServerStatus, building: boolean): ServerStatus =>
+  status === "degraded" && building ? "building" : status;
+
 export const isReachable = ({ membership, unanswered }: Pick<StatusEvidence, "membership" | "unanswered">) =>
   !unanswered && (membership === "up" || membership === "suspect");
 
@@ -34,7 +37,7 @@ export function serverStatus(machine: StatusEvidence): ServerStatus {
   switch (machine.membership) {
     case "up":
     case "suspect":
-      return machine.building ? "building" : machine.degraded ? "degraded" : "online";
+      return machine.degraded ? "degraded" : machine.building ? "building" : "online";
     case "down":
       return "offline";
     default:

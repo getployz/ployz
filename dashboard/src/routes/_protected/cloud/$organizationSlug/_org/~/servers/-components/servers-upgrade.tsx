@@ -1,3 +1,4 @@
+import { upgradeStatus } from "#/modules/machines/server-status";
 import { useState } from "react";
 import { Settings2Icon } from "lucide-react";
 import { Button } from "#/components/ui/button";
@@ -21,7 +22,8 @@ export function useServersUpgrade(organizationSlug: string, list: readonly Serve
   const upgrades = useServerUpgrades(organizationSlug);
   const { automatic, channel } = useServerUpgradeSettings(organizationSlug);
   const { newest, releases } = useChannelReleases(organizationSlug);
-  const servers = list.map(({ machine, status }) => ({ id: machine.id, name: machine.name, version: machine.daemonVersion, status }));
+  const servers = list.map(({ machine, status }) =>
+    ({ id: machine.id, name: machine.name, version: machine.daemonVersion, status: upgradeStatus(status, machine.building) }));
   // ponytail: Cloud never moves a Server across release lines, so the first Server that reports a version names the line.
   const serversLine = servers.map(({ version }) => releaseLine(version)).find((line) => line !== null) ?? null;
   const release = serversLine === null ? null : releases[channel][serversLine] ?? null;
