@@ -140,13 +140,13 @@ async function upgradeServer(
   const { organizationId, channel, attemptId: requested, ...event } = request;
   const observed = await step.run(`observe-server-${machineId}`, async () => {
     const server = await runEffect(observeUpgradeableServer(organizationId, machineId).pipe(Effect.option));
-    if (Option.isNone(server) || server.value === null) {
-      const reason = Option.isNone(server) ? "unreachable" as const : "offline" as const;
-      if (requested !== undefined) await runEffect(skipUpgradeAttempt(organizationId, requested, reason));
-      return { skipped: reason };
+    const found = Option.isNone(server) ? "unreachable" as const : server.value;
+    if (typeof found === "string") {
+      if (requested !== undefined) await runEffect(skipUpgradeAttempt(organizationId, requested, found));
+      return { skipped: found };
     }
     // Minted here so every retry of a later step reuses it.
-    return { name: server.value.name, fromVersion: server.value.version, attemptId: requested ?? machineUpgradeAttemptId(crypto.randomUUID()) };
+    return { name: found.name, fromVersion: found.version, attemptId: requested ?? machineUpgradeAttemptId(crypto.randomUUID()) };
   });
   if ("skipped" in observed) return { kind: "skipped", reason: observed.skipped };
   const { name, fromVersion, attemptId } = observed;
@@ -160,7 +160,7 @@ async function upgradeServer(
   })));
   const attempt = await step.run(`request-upgrade-${machineId}`, () =>
     runEffect(requestUpgradeOnServer({ organizationId, machineId, attemptId, channel })));
-  if (attempt === null) return { kind: "skipped", reason: "busy" };
+  if ("skipped" in attempt) return { kind: "skipped", reason: attempt.skipped };
 
   let outcome = "refused" in attempt
     ? { outcome: "failed" as const, stage: null, error: attempt.refused }

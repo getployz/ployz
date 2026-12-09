@@ -69,7 +69,7 @@ it("holds Upgrade while the click is on its way, then reads the recorded attempt
 
 it("says why an Upgrade never started, and tries again", () => {
   const onUpgrade = row({ latest: failed({ outcome: "skipped", skipped: "busy", stage: null, error: null }) });
-  expect(description()).toBe("0.2.1 · 0.2.2 didn’t start: web-1 was busy with another install or upgrade.");
+  expect(description()).toBe("0.2.1 · 0.2.2 didn’t start: web-1 was busy with a build or another upgrade.");
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(onUpgrade).toHaveBeenCalledTimes(1);
 });

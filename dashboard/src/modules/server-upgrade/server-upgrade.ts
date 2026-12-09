@@ -262,7 +262,7 @@ export const whereLeft = ({ fromVersion, outcome, stage, error }: EndedAttempt) 
 export const skipReason = (reason: SkipReason, name: string) => {
   switch (reason) {
     case "busy":
-      return `${name} was busy with another install or upgrade`;
+      return `${name} was busy with a build or another upgrade`;
     case "offline":
       return `${name} was offline`;
     case "unreachable":

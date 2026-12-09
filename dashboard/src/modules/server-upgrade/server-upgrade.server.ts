@@ -212,10 +212,19 @@ const observeOnlineServers = Effect.fn("ServerUpgrade.observeOnline")(function* 
 
 /** The name and version of an online, idle Server; null when it isn't observed online and idle (it can't take an Upgrade). */
 export const observeUpgradeableServer = Effect.fn("ServerUpgrade.observe")(function* (organizationId: string, machineId: string) {
-  const online = yield* observeOnlineServers(organizationId);
-  const server = online.find(({ id }) => id === machineId);
-  return server === undefined ? null : { name: server.name, version: server.version };
-});
+  const session = yield* openSession(organizationId);
+  const { machines } = yield* session.listMachines().pipe(Effect.timeout(RUNTIME_ROWS_TIMEOUT_MS));
+  const found = machines.find(({ machine }) => machine.id === machineId);
+  if (found === undefined) return "offline" as const;
+  switch (serverStatus({ membership: found.membership, building: isBuilding(found.machine.runtime), unanswered: false })) {
+    case "online":
+      return { name: found.machine.name, version: found.machine.runtime.daemon_version };
+    case "building":
+      return "busy" as const;
+    default:
+      return "offline" as const;
+  }
+}, Effect.scoped);
 
 /**
  * The Organization's Halted releases: those whose latest attempt didn't succeed. A newer release has no
@@ -428,16 +437,16 @@ export const requestUpgradeOnServer = Effect.fn("ServerUpgrade.requestOnServer")
 }) {
   const session = yield* openSession(input.organizationId);
   const attempt = yield* session.requestMachineUpgrade(input.machineId, input.attemptId, input.channel).pipe(
-    Effect.map((attempt) => ({ busy: false as const, attempt })),
-    Effect.catchIf((error) => rpcErrorCode(error) === "conflict", () => Effect.succeed({ busy: true as const })),
+    Effect.map((attempt) => ({ attempt })),
+    Effect.catchIf((error) => rpcErrorCode(error) === "conflict", () => Effect.succeed({ skipped: "busy" as const })),
     Effect.catchIf((error) => rpcErrorCode(error) === "forbidden", (error) =>
-      Effect.succeed({ busy: false as const, refused: rpcErrorMessage(error) ?? "The Server refused the upgrade." })),
+      Effect.succeed({ refused: rpcErrorMessage(error) ?? "The Server refused the upgrade." })),
     Effect.mapError((cause) => new ServerUpgradeUnreachable({ operation: "request machine upgrade", cause })),
   );
   if ("refused" in attempt) return { refused: attempt.refused };
-  if (attempt.busy) {
-    yield* skipUpgradeAttempt(input.organizationId, input.attemptId, "busy");
-    return null;
+  if ("skipped" in attempt) {
+    yield* skipUpgradeAttempt(input.organizationId, input.attemptId, attempt.skipped);
+    return { skipped: attempt.skipped };
   }
   yield* noteAttempt(input.organizationId, attempt.attempt);
   return attempt.attempt;
@@ -634,6 +643,7 @@ export const listUnknownRollouts = Effect.fn("ServerUpgrade.listUnknown")(functi
   const rows = yield* drizzle.selectDistinct({ inngestRunId: serverUpgradeAttempt.inngestRunId }).from(serverUpgradeAttempt)
     .where(and(
       eq(serverUpgradeAttempt.outcome, "unknown"),
+      ne(serverUpgradeAttempt.inngestRunId, UNCLAIMED),
       gte(serverUpgradeAttempt.endedAt, sql`${checkedNow()} - make_interval(secs => ${withinMs / 1000})`),
     ));
   return rows.map(({ inngestRunId }) => inngestRunId);
@@ -708,7 +718,7 @@ export const planCliServerUpgrade = Effect.fn("ServerUpgrade.planCli")(function*
     ({ ok: false, refusal: { code: "unavailable", message, details: null } }) as const satisfies { ok: false; refusal: StoreRefusal };
   const observed = yield* observeUpgradeableServer(caller.organizationId, input.machineId).pipe(Effect.option);
   if (observed._tag === "None") return unavailable(SERVERS_UNANSWERED_MESSAGE);
-  if (observed.value === null) return unavailable("This Server is offline or busy with a build, so it can't upgrade now. Try again once it's online and idle.");
+  if (typeof observed.value === "string") return unavailable("This Server is offline or busy with a build, so it can't upgrade now. Try again once it's online and idle.");
   const { version: from, name } = observed.value;
   return (attempt: string) => Effect.gen(function* () {
     const attemptId = machineUpgradeAttemptId(attempt);

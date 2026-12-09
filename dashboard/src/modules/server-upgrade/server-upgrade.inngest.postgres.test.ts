@@ -322,7 +322,7 @@ describe("roll-out-server-upgrade", () => {
       status: "active",
       severity: "warning",
       title: "web-1 didn't upgrade to 0.2.2",
-      body: "It was busy with another install or upgrade, so nothing changed. Try again in a few minutes.",
+      body: "It was busy with a build or another upgrade, so nothing changed. Try again in a few minutes.",
       resource_id: machineId,
     }]);
 
@@ -350,7 +350,7 @@ describe("roll-out-server-upgrade", () => {
     const observed = frame.machines[0];
     if (observed) observed.machine.runtime.running_builds = 1;
 
-    expect((await rollOut()).result).toEqual({ results: [{ machineId, kind: "skipped", reason: "offline" }] });
+    expect((await rollOut()).result).toEqual({ results: [{ machineId, kind: "skipped", reason: "busy" }] });
     expect(requests).toEqual([]);
     expect(await rows()).toEqual([]);
   });
@@ -864,6 +864,17 @@ describe("roll-out-server-upgrade", () => {
         expect(queued[0]?.text).toContain("web-3: Stopped reporting partway through");
       });
 
+      it("the hourly sweep mails no attempt whose run never claimed it, since unclaimed attempts share no Rollout", async () => {
+        await harness.pool.query(`
+          insert into server_upgrade_attempt (organization_id, machine_id, attempt_id, trigger, channel, from_version, target_version, inngest_run_id, started_at)
+          values ('${organizationId}', '${serverId("3")}', '${"d".repeat(32)}', 'manual', 'stable', '0.2.1', '0.2.2', '', now() - interval '21 minutes');
+        `);
+
+        expect((await schedule()).result).toMatchObject({ closed: 1 });
+
+        expect(mails()).toEqual([]);
+      });
+
       it("a sweep retried after its send failed mails the Rollout it already closed", async () => {
         await harness.pool.query(`
           insert into server_upgrade_attempt (organization_id, machine_id, attempt_id, trigger, channel, from_version, target_version, stage, outcome, inngest_run_id, started_at, ended_at)
@@ -979,14 +990,14 @@ describe("roll-out-server-upgrade", () => {
       const busy = await requested();
       expect((await rollOutSent()).result).toEqual({ results: [{ machineId, kind: "skipped", reason: "busy" }] });
       expect(await readCli(busy)).toEqual({
-        state: "ended", code: "busy", message: "Server web-1 was busy with another install or upgrade, so it took no upgrade.",
+        state: "ended", code: "busy", message: "Server web-1 was busy with a build or another upgrade, so it took no upgrade.",
       });
 
       const building = await requested();
       const observed = frame.machines[0];
       if (observed) observed.machine.runtime.running_builds = 1;
-      expect((await rollOutSent()).result).toEqual({ results: [{ machineId, kind: "skipped", reason: "offline" }] });
-      expect(await readCli(building)).toEqual({ state: "ended", code: "busy", message: "Server web-1 was offline, so it took no upgrade." });
+      expect((await rollOutSent()).result).toEqual({ results: [{ machineId, kind: "skipped", reason: "busy" }] });
+      expect(await readCli(building)).toEqual({ state: "ended", code: "busy", message: "Server web-1 was busy with a build or another upgrade, so it took no upgrade." });
       expect((await rows()).map(({ outcome }) => outcome)).toEqual(["skipped", "skipped"]);
     });
 

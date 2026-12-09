@@ -305,7 +305,7 @@ describe("upgradeProblem", () => {
     expect(ended({ outcome: "skipped", skipped: "busy" })).toEqual({
       severity: "warning",
       title: "web-1 didn't upgrade to 0.4.2",
-      body: "It was busy with another install or upgrade, so nothing changed. Try again in a few minutes.",
+      body: "It was busy with a build or another upgrade, so nothing changed. Try again in a few minutes.",
     });
     expect(ended({ outcome: "skipped", skipped: "offline" })?.body).toBe("It was offline, so nothing changed. Try again once it's back.");
   });
