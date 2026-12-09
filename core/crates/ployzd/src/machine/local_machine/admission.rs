@@ -1309,7 +1309,7 @@ pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
             None => return format!("This server can't check the deploy's approval: {refusal}."),
         },
         AuthorityRefusal::NeedsSignature => {
-            "Nothing signed this deploy. Deploy from the dashboard, run ployz deploy on an approved device, or push under an automatic deploy rule. To approve this computer, run ployz device approve --this-device --connect ssh://root@HOST."
+            "Nothing signed this deploy, so this server won't run it."
         }
         AuthorityRefusal::SignedName { service } => {
             return format!(

@@ -69,6 +69,12 @@ pub struct PlanQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub deployment: Option<DeploymentId>,
+    /// Plan a reapply of these deployed Services instead: each as it runs, its generated
+    /// domains under the Cluster Domain the caller holds now, lowered for a Device to
+    /// sign before a Door switch admits it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ServiceName>>")]
+    pub reapply: Vec<ServiceName>,
     /// With `target`, plan deploying each commit a person picked, by the Service they
     /// named: the one that builds it, or one that runs its image.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -141,6 +147,11 @@ pub struct PlanView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<crate::Pick>>")]
     pub picks: Vec<crate::Pick>,
+    /// For a reapply: the image each Service's tag runs as now, which the versions a
+    /// Device signs pin it to.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<ServiceName, crate::TagPin>>")]
+    pub pins: BTreeMap<ServiceName, crate::TagPin>,
 }
 
 /// A Service a Deploy ships that its Servers run only signed, and nothing signed covers.
@@ -360,6 +371,9 @@ pub(crate) fn plan(
     if let Some(id) = &query.deployment {
         return redeploy_plan(tx, who, trusted, (environment, id), query);
     }
+    if !query.reapply.is_empty() {
+        return reapply_plan(tx, who, trusted, environment, query);
+    }
     let mut review = review::review(tx, &environment)?;
     let rows = review::service_rows(&mut review.view.changes);
     crate::domain::name_generated(tx, &environment, &review.head, trusted, rows)?;
@@ -514,6 +528,92 @@ pub(crate) fn plan(
         unsigned,
         sources,
         picks,
+        pins: BTreeMap::new(),
+    })
+}
+
+/// A reapply of `query.reapply` in `environment`: what [`Reapply`](crate::Reapply) ships,
+/// each Service as it runs and its generated domains under the Cluster Domain the caller
+/// holds, lowered with the image each tag runs as now. It saves nothing and lists no
+/// changes.
+fn reapply_plan(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    trusted: &crate::Trusted,
+    environment: scope::Environment,
+    query: &PlanQuery,
+) -> Result<PlanView, RpcError> {
+    trusted.writes(&environment.summary.id)?;
+    let id = environment.summary.id.clone();
+    let namespace = deployment::namespace(tx, who, &environment.summary)?;
+    let cluster_domain = trusted
+        .domains
+        .cluster_domain
+        .as_ref()
+        .map(|cluster| &cluster.name);
+    let reapplied = deployment::admit::reapplied(
+        tx,
+        who,
+        (&environment, &query.reapply),
+        (&namespace, cluster_domain),
+    )?;
+    let mut saved = reapplied.saved.clone();
+    crate::volume::size::held(tx, &id, &mut saved.volumes)?;
+    let ships = deployment::ships(
+        &reapplied.frozen.nodes,
+        deployment::Targeting::Named(&reapplied.services),
+        &saved,
+    );
+    let target = deployment::lower_held(
+        tx,
+        &id,
+        &saved,
+        &ships,
+        (namespace.clone(), cluster_domain),
+        &who.organization,
+    )?
+    .created(true);
+    let mut pins = BTreeMap::new();
+    for service in saved
+        .services
+        .iter()
+        .filter(|service| reapplied.frozen.hands(service))
+    {
+        let ployz_core::config::ServiceSource::Image { image, .. } = &service.config.source else {
+            continue;
+        };
+        let name = &service.config.private_dns;
+        if let Some(pin) =
+            deployment::versions::applied_pin(tx, id.as_str(), (service.id.as_str(), name))?
+                .filter(|pin| pin.tag == *image)
+        {
+            pins.insert(name.clone(), pin);
+        }
+    }
+    let unsigned = deployment::versions::unsigned_pinned(
+        tx,
+        (&id, who.organization.as_str(), &namespace),
+        &saved,
+        (&reapplied.frozen.nodes, &target),
+        &pins,
+    )?;
+    let version = review::review(tx, &environment)?.view.version;
+    Ok(PlanView {
+        namespace,
+        environment: environment.summary,
+        version,
+        changes: Vec::new(),
+        unresolved: vec![Unresolved::Operations],
+        target: Some(target),
+        regions: BTreeMap::new(),
+        replicas: BTreeMap::new(),
+        rows: BTreeMap::new(),
+        preferences: BTreeMap::new(),
+        volumes: PlannedVolumes::new(),
+        unsigned,
+        sources: Vec::new(),
+        picks: Vec::new(),
+        pins,
     })
 }
 
@@ -541,16 +641,17 @@ fn redeploy_plan(
             json!({ "deployment": id }),
         ));
     }
-    let (target, volumes) = match query.target {
+    let (target, volumes, unsigned) = match query.target {
         true => {
             trusted.writes(&environment.summary.id)?;
             let saved = deployment::held_revision(tx, &stored)?;
             let target =
                 deployment::lowered(tx, &stored, &saved)?.created(!stored.targeting().is_full());
             let volumes = crate::volume::birth::planned(tx, &environment.summary.id, &saved)?;
-            (Some(target), volumes)
+            let unsigned = deployment::versions::unsigned_replay(tx, &stored, &saved, &target)?;
+            (Some(target), volumes, unsigned)
         }
-        false => (None, PlannedVolumes::new()),
+        false => (None, PlannedVolumes::new(), Vec::new()),
     };
     let version = review::review(tx, &environment)?.view.version;
     Ok(PlanView {
@@ -565,9 +666,10 @@ fn redeploy_plan(
         rows: BTreeMap::new(),
         preferences: BTreeMap::new(),
         volumes,
-        unsigned: Vec::new(),
+        unsigned,
         sources: Vec::new(),
         picks: Vec::new(),
+        pins: BTreeMap::new(),
     })
 }
 

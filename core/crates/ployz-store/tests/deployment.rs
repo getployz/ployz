@@ -1808,6 +1808,7 @@ fn a_narrowed_deploy_leaves_a_shared_config_staged_until_every_mounter_redeploys
             .read(
                 &who,
                 &PlanQuery {
+                    reapply: Vec::new(),
                     services: services
                         .iter()
                         .map(|name| ServiceName::parse(*name).unwrap())
@@ -4776,6 +4777,7 @@ fn a_targeted_deploy_and_its_plan_cover_only_the_named_services() {
         .read(
             &who,
             &PlanQuery {
+                reapply: Vec::new(),
                 services: vec![ServiceName::parse("web").unwrap()],
                 ..PlanQuery::default()
             },
@@ -8888,6 +8890,7 @@ fn a_deploy_plan_lowers_exactly_what_its_runner_is_handed() {
         .read(
             &who,
             &PlanQuery {
+                reapply: Vec::new(),
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 target: true,
@@ -8949,6 +8952,7 @@ fn redeploy_plan(store: &ConfigStore, who: &Actor, source: u8) -> ployz_store::P
         .read(
             who,
             &PlanQuery {
+                reapply: Vec::new(),
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 target: true,
@@ -8977,6 +8981,7 @@ fn a_redeploy_plan_lowers_what_its_runner_is_handed_whatever_was_saved_since() {
         .read(
             &who,
             &PlanQuery {
+                reapply: Vec::new(),
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 target: true,
@@ -9040,6 +9045,7 @@ fn a_redeploy_plan_names_no_services_and_only_a_deployment_of_its_environment() 
         store.read(
             &who,
             &PlanQuery {
+                reapply: Vec::new(),
                 environment: EnvironmentRef::default(),
                 services,
                 target: true,
@@ -9062,6 +9068,7 @@ fn a_plan_lowers_its_target_only_when_asked() {
         .read(
             &who,
             &PlanQuery {
+                reapply: Vec::new(),
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 target: false,
@@ -9088,6 +9095,7 @@ fn a_narrowed_plan_lowers_only_the_services_it_ships() {
             .read(
                 &who,
                 &PlanQuery {
+                    reapply: Vec::new(),
                     environment: EnvironmentRef::default(),
                     services,
                     target: true,
@@ -9115,6 +9123,7 @@ fn reapply_app(store: &ConfigStore, who: &Actor, n: u8) -> DeploymentSummary {
         .write_trusted(
             who,
             &Admit::Reapply(ployz_store::Reapply {
+                versions: Vec::new(),
                 id: id(n),
                 environment: EnvironmentRef::default(),
                 services: vec![ServiceName::parse("app").unwrap()],
@@ -9264,6 +9273,7 @@ fn a_reapply_builds_what_a_service_runs_past_an_upload_a_deploy_of_other_service
         .write_trusted(
             &who,
             &Admit::Reapply(ployz_store::Reapply {
+                versions: Vec::new(),
                 id: id(4),
                 environment: EnvironmentRef::default(),
                 services: vec![ServiceName::parse("api").unwrap()],
@@ -9806,6 +9816,7 @@ fn signed_spec(
         .read(
             who,
             &PlanQuery {
+                reapply: Vec::new(),
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 target: true,
@@ -10435,6 +10446,7 @@ fn a_deploy_of_one_service_runs_each_version_its_plan_asks_a_device_to_sign() {
         .read(
             &who,
             &PlanQuery {
+                reapply: Vec::new(),
                 environment: EnvironmentRef::default(),
                 services: vec![ServiceName::parse("web").unwrap()],
                 target: true,
@@ -10699,6 +10711,7 @@ fn plan_at(store: &ConfigStore, who: &Actor, environment: EnvironmentRef) -> plo
         .read(
             who,
             &PlanQuery {
+                reapply: Vec::new(),
                 environment,
                 services: Vec::new(),
                 target: true,

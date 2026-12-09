@@ -956,6 +956,32 @@ pub(super) fn pinned(
 ) -> Result<BTreeMap<ServiceName, Pinned>, RpcError> {
     let organization = organization(tx, id)?;
     let recorded = record_of(tx, id)?;
+    let record = resolved(
+        tx,
+        (&recorded, environment, organization.as_str(), namespace),
+        (nodes, target),
+    )?;
+    if record != recorded {
+        write_record(tx, id, &record)?;
+    }
+    record
+        .services
+        .into_iter()
+        .filter(|(service, _)| target.iter().any(|spec| spec.name == *service))
+        .map(|(service, ran)| {
+            let versions =
+                versions_for(tx, organization.as_str(), (namespace, &service), ran.digest)?;
+            Ok((service, Pinned { ran, versions }))
+        })
+        .collect()
+}
+
+/// `recorded` with what each Service of `target` runs added, as [`pinned`] resolves it.
+fn resolved(
+    tx: &mut dyn Tx,
+    (recorded, environment, organization, namespace): (&Record, &str, &str, &Namespace),
+    (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
+) -> Result<Record, RpcError> {
     let mut record = recorded.clone();
     let replays = match &record.origin {
         Origin::Replay { source } => {
@@ -974,12 +1000,9 @@ pub(super) fn pinned(
         let ran = match (record.picked.get(&spec.name), &record.origin) {
             (Some(picked), _) => Some(runs_picked(spec, picked, namespace)?),
             (None, Origin::Own) if record.latest.contains(&spec.name) => written(spec, namespace),
-            (None, Origin::Own) => deployed(
-                tx,
-                (environment, organization.as_str()),
-                (nodes, spec),
-                namespace,
-            )?,
+            (None, Origin::Own) => {
+                deployed(tx, (environment, organization), (nodes, spec), namespace)?
+            }
             (None, Origin::Legacy) => written(spec, namespace),
             (None, Origin::Replay { .. }) => replays
                 .get(&spec.name)
@@ -990,19 +1013,66 @@ pub(super) fn pinned(
             record.services.insert(spec.name.clone(), ran);
         }
     }
-    if record != recorded {
-        write_record(tx, id, &record)?;
-    }
-    record
-        .services
-        .into_iter()
-        .filter(|(service, _)| target.iter().any(|spec| spec.name == *service))
-        .map(|(service, ran)| {
-            let versions =
-                versions_for(tx, organization.as_str(), (namespace, &service), ran.digest)?;
-            Ok((service, Pinned { ran, versions }))
-        })
-        .collect()
+    Ok(record)
+}
+
+/// Refuse Deployment `id`, just admitted, when a Service it creates runs a spec no
+/// Server would take: no version kept for what it runs, and no live rule that approves
+/// it. The Servers would refuse each such Service once the Deployment started; refused
+/// here, nothing was deployed and the refusal names what to sign.
+///
+/// # Errors
+/// Returns `forbidden` naming each such Service, a storage error, or `corrupt`.
+pub(crate) fn refuse_unsigned(tx: &mut dyn Tx, id: &DeploymentId) -> Result<(), RpcError> {
+    let stored = super::load(tx, id)?;
+    let saved = super::held_revision(tx, &stored)?;
+    let target = super::lowered(tx, &stored, &saved)?.created(!stored.targeting().is_full());
+    let organization = organization(tx, id)?;
+    let environment = stored.summary.environment_id.clone();
+    let recorded = record_of(tx, id)?;
+    let record = resolved(
+        tx,
+        (
+            &recorded,
+            environment.as_str(),
+            organization.as_str(),
+            stored.namespace(),
+        ),
+        (&stored.nodes, &target),
+    )?;
+    let uncovered: Vec<crate::Unsigned> = uncovered(
+        tx,
+        (&environment, organization.as_str(), stored.namespace()),
+        &saved,
+        (&stored.nodes, &target),
+        |_, spec| Ok(record.services.get(&spec.name).cloned()),
+    )?
+    .into_iter()
+    .filter(|unsigned| unsigned.needs != crate::Needs::Rebuild)
+    .collect();
+    let Some(first) = uncovered.first() else {
+        return Ok(());
+    };
+    let names: Vec<&str> = uncovered
+        .iter()
+        .map(|unsigned| unsigned.service.as_str())
+        .collect();
+    let message = match first.needs {
+        crate::Needs::Rule => format!(
+            "{}'s automatic deploy rule doesn't approve what it would run now, so no server would start it. Nothing was deployed.",
+            first.service
+        ),
+        crate::Needs::Digest => format!(
+            "{} pulls its image with a login by tag, which no one can sign. Name its image by digest. Nothing was deployed.",
+            first.service
+        ),
+        crate::Needs::Version | crate::Needs::Rebuild => format!(
+            "Nothing signed what {} would run now, so no server would start {}. Nothing was deployed.",
+            names.join(", "),
+            if names.len() == 1 { "it" } else { "them" }
+        ),
+    };
+    Err(error::forbidden(message, json!({ "unsigned": uncovered })))
 }
 
 fn runs_picked(
@@ -1393,9 +1463,81 @@ fn written(spec: &RequestedServiceSpec, namespace: &Namespace) -> Option<RanServ
 /// Returns a storage error, or `corrupt` for a row that doesn't read.
 pub(crate) fn unsigned(
     tx: &mut dyn Tx,
+    keys: (&crate::id::EnvironmentId, &str, &Namespace),
+    saved: &ployz_core::config::SavedEnvironmentIntent,
+    (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
+) -> Result<Vec<crate::Unsigned>, RpcError> {
+    let (environment, _, namespace) = keys;
+    uncovered(tx, keys, saved, (nodes, target), |tx, spec| {
+        reused(tx, environment.as_str(), (nodes, spec), namespace)
+    })
+}
+
+/// [`unsigned`] for a reapply, which runs each Service of `pins` at the image its tag
+/// runs as now.
+///
+/// # Errors
+/// Returns a storage error, or `corrupt` for a row that doesn't read.
+pub(crate) fn unsigned_pinned(
+    tx: &mut dyn Tx,
+    keys: (&crate::id::EnvironmentId, &str, &Namespace),
+    saved: &ployz_core::config::SavedEnvironmentIntent,
+    (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
+    pins: &BTreeMap<ServiceName, TagPin>,
+) -> Result<Vec<crate::Unsigned>, RpcError> {
+    let namespace = keys.2;
+    uncovered(tx, keys, saved, (nodes, target), |_, spec| {
+        Ok(pins
+            .get(&spec.name)
+            .and_then(|pin| runs_picked(spec, pin, namespace).ok()))
+    })
+}
+
+/// [`unsigned`] for a redeploy of `source`, which runs what `source` ran.
+///
+/// # Errors
+/// Returns a storage error, or `corrupt` for a row that doesn't read.
+pub(crate) fn unsigned_replay(
+    tx: &mut dyn Tx,
+    source: &super::Stored,
+    saved: &ployz_core::config::SavedEnvironmentIntent,
+    target: &[RequestedServiceSpec],
+) -> Result<Vec<crate::Unsigned>, RpcError> {
+    let organization = organization(tx, &source.summary.id)?;
+    let environment = source.summary.environment_id.clone();
+    let replay = Record {
+        origin: Origin::Replay {
+            source: source.summary.id.clone(),
+        },
+        ..Record::default()
+    };
+    let record = resolved(
+        tx,
+        (
+            &replay,
+            environment.as_str(),
+            organization.as_str(),
+            source.namespace(),
+        ),
+        (&source.nodes, target),
+    )?;
+    uncovered(
+        tx,
+        (&environment, organization.as_str(), source.namespace()),
+        saved,
+        (&source.nodes, target),
+        |_, spec| Ok(record.services.get(&spec.name).cloned()),
+    )
+}
+
+/// [`unsigned`], with what each Service runs when it differs from its spec as written
+/// read by `runs`.
+fn uncovered(
+    tx: &mut dyn Tx,
     (environment, organization, namespace): (&crate::id::EnvironmentId, &str, &Namespace),
     saved: &ployz_core::config::SavedEnvironmentIntent,
     (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
+    mut runs: impl FnMut(&mut dyn Tx, &RequestedServiceSpec) -> Result<Option<RanService>, RpcError>,
 ) -> Result<Vec<crate::Unsigned>, RpcError> {
     use crate::Needs;
     use ployz_core::config::ServiceSource;
@@ -1405,7 +1547,7 @@ pub(crate) fn unsigned(
     for spec in target {
         let service = saved_service(saved, nodes, spec);
         let login = service.is_some_and(crate::registry::uses_login);
-        let reused = reused(tx, environment.as_str(), (nodes, spec), namespace)?;
+        let reused = runs(tx, spec)?;
         if let Some(ran) = reused.clone().or_else(|| written(spec, namespace))
             && !versions_for(tx, organization, (namespace, &spec.name), ran.digest)?.is_empty()
         {

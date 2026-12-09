@@ -1311,51 +1311,61 @@ impl Stored {
     /// Service it ran as then, unless a Service of `saved` runs as it now and so
     /// replaces it.
     pub(crate) fn lowering(&self, saved: &SavedEnvironmentIntent) -> Ships {
-        let full = self.targeting().is_full();
-        let mut shipped = Vec::new();
-        let mut removals = ServiceRemovals::default();
-        for node in &self.nodes {
-            match node {
-                TargetNode::Retire { runtimes, .. } => {
-                    removals.extend(runtimes.iter().cloned());
-                }
-                TargetNode::Service {
-                    id,
-                    name,
-                    runtime,
-                    removals: gone,
-                } => {
-                    if full
-                        && !saved
-                            .services
-                            .iter()
-                            .any(|service| service.id == id.as_str())
-                    {
-                        if !saved
-                            .services
-                            .iter()
-                            .any(|service| service.config.private_dns == *runtime)
-                        {
-                            removals.extend([runtime.clone()]);
-                        }
-                    } else {
-                        removals.extend(gone.iter().cloned());
-                        shipped.push(name);
-                    }
-                }
-                TargetNode::Volume { .. } | TargetNode::Config { .. } => {}
+        ships(&self.nodes, self.targeting(), saved)
+    }
+}
+
+/// What a Deployment of `nodes` that targets `targeting` lowers from `saved`, its held
+/// revision, as [`Stored::lowering`] says.
+pub(crate) fn ships(
+    nodes: &[TargetNode],
+    targeting: Targeting<&[ServiceName]>,
+    saved: &SavedEnvironmentIntent,
+) -> Ships {
+    let full = targeting.is_full();
+    let mut shipped = Vec::new();
+    let mut removals = ServiceRemovals::default();
+    for node in nodes {
+        match node {
+            TargetNode::Retire { runtimes, .. } => {
+                removals.extend(runtimes.iter().cloned());
             }
+            TargetNode::Service {
+                id,
+                name,
+                runtime,
+                removals: gone,
+            } => {
+                if full
+                    && !saved
+                        .services
+                        .iter()
+                        .any(|service| service.id == id.as_str())
+                {
+                    if !saved
+                        .services
+                        .iter()
+                        .any(|service| service.config.private_dns == *runtime)
+                    {
+                        removals.extend([runtime.clone()]);
+                    }
+                } else {
+                    removals.extend(gone.iter().cloned());
+                    shipped.push(name);
+                }
+            }
+            TargetNode::Volume { .. } | TargetNode::Config { .. } => {}
         }
-        Ships {
-            targeting: self.targeting().map(|targeted| {
-                targeted
-                    .iter()
-                    .filter(|service| shipped.contains(service))
-                    .cloned()
-                    .collect()
-            }),
-            removals,
-        }
+    }
+    Ships {
+        targeting: targeting.map(|targeted| {
+            targeted
+                .iter()
+                .filter(|service| shipped.contains(service))
+                .cloned()
+                .collect()
+        }),
+        removals,
     }
 }
 

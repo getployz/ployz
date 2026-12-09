@@ -60,6 +60,7 @@ fn reapply(store: &ConfigStore, who: &Actor, n: u8, service: &str) -> Deployment
         .write_trusted(
             who,
             &Command::Admit(Admit::Reapply(Reapply {
+                versions: Vec::new(),
                 id: id.clone(),
                 environment: EnvironmentRef::default(),
                 services: vec![ServiceName::parse(service).unwrap()],

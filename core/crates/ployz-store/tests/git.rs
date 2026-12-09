@@ -3918,6 +3918,7 @@ fn web_digest(
         .read(
             who,
             &ployz_store::PlanQuery {
+                reapply: Vec::new(),
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 target: true,
