@@ -28,6 +28,6 @@ it("names the service a sealed value comes from, never its ID", () => {
   render(<ChangeList draft={SEALED_ELSEWHERE} names={new Map([[POSTGRES, "postgres"]])} />);
   fireEvent.click(screen.getByRole("button", { name: "Show web" }));
 
-  expect(screen.getByText("POSTGRES_PASSWORD from postgres")).toBeTruthy();
+  expect(screen.getByText("as POSTGRES_PASSWORD from postgres")).toBeTruthy();
   expect(screen.queryByText(new RegExp(POSTGRES))).toBeNull();
 });

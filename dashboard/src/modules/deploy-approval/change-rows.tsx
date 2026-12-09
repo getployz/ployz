@@ -152,8 +152,9 @@ function sealedFrom(summary: Summary, name: string, names: ServiceNames) {
   const labels = parts.flatMap((part) => {
     if (part.kind !== "sealed") return [];
     const from = part.service ?? (part.service_id === undefined ? undefined : names.get(part.service_id) ?? "another service");
-    const label = [part.key === name ? null : part.key, from === summary.service ? null : from].filter((word) => word !== null && word !== undefined).join(" from ");
+    const words = [part.key === name ? null : `as ${part.key}`, from === undefined || from === summary.service ? null : `from ${from}`];
+    const label = words.filter((word) => word !== null).join(" ");
     return label === "" ? [] : [label];
   });
-  return labels.length === 0 ? null : <span className="text-muted-foreground">{labels.join(", ")}</span>;
+  return labels.length === 0 ? null : <span className="font-sans text-muted-foreground">{labels.join(", ")}</span>;
 }
