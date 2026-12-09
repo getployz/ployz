@@ -36,9 +36,11 @@ export function useDeployPlanAhead(organizationSlug: string, environment: Enviro
     refetchInterval: FRESH_MS,
     refetchOnWindowFocus: "always",
   });
-  const behind = hasChangesToDeploy && data !== undefined && (data.kind !== "plan" || !namesReview(data.plan.version, version));
+  const misses = (plan: DeployPlan | undefined) => plan !== undefined && (plan.kind !== "plan" || !namesReview(plan.plan.version, version));
+  const behind = hasChangesToDeploy && misses(data);
   useEffect(() => {
-    if (behind) void refetch();
+    if (!behind) return;
+    void refetch({ cancelRefetch: false }).then((joined) => misses(joined.data) ? refetch({ cancelRefetch: false }) : undefined);
   }, [behind, version, refetch]);
   useEffect(() => {
     if (!hasChangesToDeploy) return;
@@ -53,7 +55,8 @@ export async function freshPlanAheadOrNull(scope: CollectionScope, organizationS
   const options = deployPlanQueryOptions(organizationSlug, scope, command);
   const state = queryClient.getQueryState(options.queryKey);
   if (version === null || version === undefined || state === undefined) return null;
-  if (state.fetchStatus !== "fetching" && Date.now() - state.dataUpdatedAt >= FRESH_MS) return null;
-  const held = await queryClient.fetchQuery(options).catch(() => null);
+  const fetching = state.fetchStatus === "fetching";
+  if (!fetching && Date.now() - state.dataUpdatedAt >= FRESH_MS) return null;
+  const held = fetching ? await queryClient.fetchQuery({ ...options, staleTime: 0 }).catch(() => null) : state.data;
   return held?.kind === "plan" && namesReview(held.plan.version, version) ? held : null;
 }

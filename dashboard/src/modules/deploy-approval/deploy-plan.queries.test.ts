@@ -37,6 +37,17 @@ describe("a Deploy's plan read ahead", () => {
     expect(reads).toBe(1);
   });
 
+  it("awaits a reread on its way when the plan it holds names an older review", async () => {
+    await readAhead(Promise.resolve(planned("4:2:0")));
+    let resolve: (plan: DeployPlan) => void = () => undefined;
+    const reread = new Promise<DeployPlan>((settle) => { resolve = settle; });
+    void scope.queryClient.fetchQuery({ queryKey: key(), queryFn: () => { reads += 1; return reread; }, staleTime: 0 });
+    const pressed = press("5:2:0");
+    resolve(planned("5:2:0"));
+    expect(await pressed).toEqual(planned("5:2:0"));
+    expect(reads).toBe(2);
+  });
+
   it("is passed over when it plans another review, is old, or the press names none", async () => {
     await readAhead(Promise.resolve(planned("4:2:0")));
     expect(await press("5:2:0")).toBeNull();

@@ -808,14 +808,14 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const writer = useStoreWriter(params.organizationSlug);
   const stagedCount = placements.groups.reduce((count, group) => count + group.changeCount, draftCount);
   const undeployedSave = draftCount === 0 && diff.total_count > 0 ? diff.saved : null;
-  useDeployPlanAhead(params.organizationSlug, ref, diff.version, stagedCount > 0 || undeployedSave !== null);
   const moved = groups.filter((group) => group.rows.some((row) => row.row === null && /^(commit|image):/.test(row.changeKey))).map((group) => group.nodeName);
   const busy = useStoreBusy(params.organizationSlug, ref);
   const discarding = useStoreDiscarding(params.organizationSlug, ref);
   const shipping = useRef(false);
+  const plain = stagedCount > 0 || undeployedSave !== null || pausedServices.length > 0 || moved.length === 0
+    || (deployments?.in_flight ?? []).length > 0;
+  useDeployPlanAhead(params.organizationSlug, ref, diff.version, plain && (stagedCount > 0 || undeployedSave !== null || pausedServices.length > 0 || moved.length > 0));
   const deploy: typeof actions.deploy = (message, choice) => {
-    const plain = stagedCount > 0 || undeployedSave !== null || pausedServices.length > 0 || moved.length === 0
-      || (deployments?.in_flight ?? []).length > 0;
     if (plain) return actions.deploy(message, choice);
     if (shipping.current) return;
     shipping.current = true;
