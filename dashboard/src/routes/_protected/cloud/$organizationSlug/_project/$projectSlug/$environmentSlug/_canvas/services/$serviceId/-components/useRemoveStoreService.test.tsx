@@ -7,6 +7,7 @@ import { expect, it, vi } from "vitest";
 import * as scopes from "#/collections/use-collection-scope";
 import * as writes from "#/modules/config-store/store-write";
 import * as views from "#/modules/config-store/store-view.queries";
+import * as catalogQueries from "#/modules/template-catalog/template-catalog.queries";
 import { StoreRefused } from "#/lib/refusal";
 import { useRemoveStoreService } from "./useRemoveStoreService";
 
@@ -24,6 +25,8 @@ it.each([
   // Cold cache: the Volumes view comes from a read, not from a view some component already holds.
   vi.spyOn(views, "storeViewOptions").mockReturnValue(queryOptions({ queryKey: ["volumes"], queryFn: async () => ({ ok: true,
     value: { view: "volumes", volumes: [{ name: "db-data", mounts: [{ service: "db" }] }, { name: "shared", mounts: [{ service: "db" }, { service: "web" }] }] } }) }) as never);
+  vi.spyOn(catalogQueries, "catalogTemplatesOptions").mockReturnValue(queryOptions({ queryKey: ["template-catalog"], queryFn: async () => ({ ok: true,
+    value: [{ id: "postgres", version: 1, schema: 1, name: "PostgreSQL", description: "", category: "database", icon: "icons/postgres.svg", iconUrl: null }] }) }) as never);
   const commands: { command: string }[] = [];
   const commit = vi.fn((command: { command: string }) => {
     commands.push(command);

@@ -4,7 +4,7 @@ import { Suspense, useState, type ComponentProps, type ReactNode } from "react";
 import { useLoaderData, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { EllipsisIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
-import type { Change, EnvironmentRef, JsonValue, SealedLogin, ServiceListing, ServiceSettingChange, SettingRow } from "@ployz/sdk";
+import type { Change, EnvironmentRef, JsonValue, SealedLogin, ServiceListing, ServiceSettingChange, SettingRow, TemplateIndexEntry } from "@ployz/sdk";
 import { sealLogin } from "@ployz/sdk/authority";
 import { replicaRows } from "#/modules/config-store/replica-rows";
 import { effectiveVolumes } from "#/modules/config-store/store-volumes";
@@ -90,6 +90,8 @@ export type StoreService = {
   /** Edits it at once, saved in the background; with `prepare`, `change` shows and `prepare`'s is sent. */
   edit: (change: Change | Change[], prepare?: () => Promise<Change>) => Write;
   set: (name: string, value: JsonValue | null) => Write;
+  /** The template catalog, once read: names the template a Service came from. */
+  catalog?: readonly TemplateIndexEntry[];
 };
 
 /** A Service's source as its Settings say, pending edits included; an upload only while it has none of its own. */
@@ -169,6 +171,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
     path,
     edit,
     set: (name, value) => edit(value === null ? { op: "unset", path: path(name) } : { op: "set", path: path(name), value }),
+    catalog,
   };
   const database = isDatabaseTemplate(service.template, catalog);
   const replicasOf = (name: string) => replicaCount(serviceSettingRows(settings, name).get("replicas"));
@@ -618,7 +621,6 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
   const [credentials, setCredentials] = useState(false);
   const [versioning, setVersioning] = useState(false);
   const githubWeb = useGithubWebOrigin();
-  const catalog = useCatalogTemplates();
   const set = (name: SourceKind | "branch", value: string | null) => state.set(name, value);
   const close = (open: boolean) => { if (!open) setPicking(null); };
   const kind = kindOf(state.source);
@@ -693,7 +695,7 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
           : <span className={kind === "image" ? "truncate font-mono" : "truncate"} title={change ? deployed : undefined}>{value}</span>}
         hint={connecting ? "Connects on your next deploy." : (
           <StoreSourceRunning organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id}
-            fallback={state.service.template ? `From the ${templateLabel(state.service.template, catalog)} template.` : undefined} />
+            fallback={state.service.template ? `From the ${templateLabel(state.service.template, state.catalog)} template.` : undefined} />
         )}
         tone={connecting ? "new" : change ? "changed" : undefined}
         commit="change"

@@ -107,8 +107,20 @@ function published(run) {
   return { value: answer(run.input) };
 }
 
+const CATALOG = path.resolve(__dirname, "../../../../templates/fixture");
+const catalogFile = (file) => JSON.parse(fs.readFileSync(path.join(CATALOG, file), "utf8"));
+
+function catalogAnswer(query) {
+  const index = catalogFile("index.json");
+  if (query.query === "index") return index;
+  const entry = index.templates.find((template) => template.id === query.id);
+  if (!entry) throw new Error(`no fixture template ${query.id}`);
+  return catalogFile(`templates/${entry.id}/${entry.version}.json`);
+}
+
 async function answerAsk(store, ask) {
   if (ask.at === "command") return published(ask.ask);
+  if (ask.at === "catalog") return { value: catalogAnswer(ask.ask) };
   if (ask.at === "cloud") {
     const answer = cloudAnswers[ask.ask.query];
     if (!answer) throw new Error(`no canned answer for Cloud ask ${ask.ask.query}`);

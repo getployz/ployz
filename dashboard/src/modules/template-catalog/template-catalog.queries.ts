@@ -6,6 +6,7 @@ import { readCatalogTemplatesServerFn, readTemplateSpecServerFn } from "./templa
 export const catalogTemplatesOptions = () => queryOptions({
   queryKey: ["template-catalog"],
   queryFn: () => readCatalogTemplatesServerFn(),
+  staleTime: 0,
 });
 
 /** The catalog's templates once read; undefined while loading or when the catalog can't be reached. */
