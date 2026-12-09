@@ -1989,8 +1989,7 @@
                   "icon": "icons/ghost.svg",
                   "id": "ghost",
                   "name": "Ghost",
-                  "schema": 1,
-                  "version": 2
+                  "version": 4
                 },
                 {
                   "appVersion": "13.0",
@@ -1999,8 +1998,7 @@
                   "icon": "icons/grafana.svg",
                   "id": "grafana",
                   "name": "Grafana",
-                  "schema": 1,
-                  "version": 2
+                  "version": 4
                 },
                 {
                   "appVersion": "8",
@@ -2009,8 +2007,7 @@
                   "icon": "icons/mongodb.svg",
                   "id": "mongodb",
                   "name": "MongoDB",
-                  "schema": 1,
-                  "version": 2
+                  "version": 3
                 },
                 {
                   "appVersion": "9",
@@ -2019,8 +2016,7 @@
                   "icon": "icons/mysql.svg",
                   "id": "mysql",
                   "name": "MySQL",
-                  "schema": 1,
-                  "version": 2
+                  "version": 3
                 },
                 {
                   "appVersion": "2",
@@ -2029,8 +2025,7 @@
                   "icon": "icons/n8n.svg",
                   "id": "n8n",
                   "name": "n8n",
-                  "schema": 1,
-                  "version": 2
+                  "version": 3
                 },
                 {
                   "appVersion": "18",
@@ -2039,8 +2034,7 @@
                   "icon": "icons/postgres.svg",
                   "id": "postgres",
                   "name": "PostgreSQL",
-                  "schema": 1,
-                  "version": 1
+                  "version": 2
                 },
                 {
                   "appVersion": "8",
@@ -2049,8 +2043,7 @@
                   "icon": "icons/redis.svg",
                   "id": "redis",
                   "name": "Redis",
-                  "schema": 1,
-                  "version": 2
+                  "version": 3
                 },
                 {
                   "appVersion": "3",
@@ -2059,8 +2052,7 @@
                   "icon": "icons/umami.svg",
                   "id": "umami",
                   "name": "Umami",
-                  "schema": 1,
-                  "version": 2
+                  "version": 3
                 }
               ]
             }
@@ -2172,8 +2164,7 @@
                   "icon": "icons/ghost.svg",
                   "id": "ghost",
                   "name": "Ghost",
-                  "schema": 1,
-                  "version": 2
+                  "version": 4
                 },
                 {
                   "appVersion": "13.0",
@@ -2182,8 +2173,7 @@
                   "icon": "icons/grafana.svg",
                   "id": "grafana",
                   "name": "Grafana",
-                  "schema": 1,
-                  "version": 2
+                  "version": 4
                 },
                 {
                   "appVersion": "8",
@@ -2192,8 +2182,7 @@
                   "icon": "icons/mongodb.svg",
                   "id": "mongodb",
                   "name": "MongoDB",
-                  "schema": 1,
-                  "version": 2
+                  "version": 3
                 },
                 {
                   "appVersion": "9",
@@ -2202,8 +2191,7 @@
                   "icon": "icons/mysql.svg",
                   "id": "mysql",
                   "name": "MySQL",
-                  "schema": 1,
-                  "version": 2
+                  "version": 3
                 },
                 {
                   "appVersion": "2",
@@ -2212,8 +2200,7 @@
                   "icon": "icons/n8n.svg",
                   "id": "n8n",
                   "name": "n8n",
-                  "schema": 1,
-                  "version": 2
+                  "version": 3
                 },
                 {
                   "appVersion": "18",
@@ -2222,8 +2209,7 @@
                   "icon": "icons/postgres.svg",
                   "id": "postgres",
                   "name": "PostgreSQL",
-                  "schema": 1,
-                  "version": 1
+                  "version": 2
                 },
                 {
                   "appVersion": "8",
@@ -2232,8 +2218,7 @@
                   "icon": "icons/redis.svg",
                   "id": "redis",
                   "name": "Redis",
-                  "schema": 1,
-                  "version": 2
+                  "version": 3
                 },
                 {
                   "appVersion": "3",
@@ -2242,8 +2227,7 @@
                   "icon": "icons/umami.svg",
                   "id": "umami",
                   "name": "Umami",
-                  "schema": 1,
-                  "version": 2
+                  "version": 3
                 }
               ]
             }
@@ -2375,7 +2359,6 @@
                 }
               ],
               "name": "n8n",
-              "schema": 1,
               "services": [
                 {
                   "env": {
@@ -2433,7 +2416,7 @@
                   },
                   "template": {
                     "id": "n8n",
-                    "version": 2
+                    "version": 3
                   }
                 },
                 {
@@ -2493,11 +2476,11 @@
                   },
                   "template": {
                     "id": "postgres",
-                    "version": 1
+                    "version": 2
                   }
                 }
               ],
-              "version": 2,
+              "version": 3,
               "volumes": [
                 {
                   "key": "n8n-data",
@@ -2553,7 +2536,6 @@
                   }
                 ],
                 "name": "n8n",
-                "schema": 1,
                 "services": [
                   {
                     "env": {
@@ -2611,7 +2593,7 @@
                     },
                     "template": {
                       "id": "n8n",
-                      "version": 2
+                      "version": 3
                     }
                   },
                   {
@@ -2671,11 +2653,11 @@
                     },
                     "template": {
                       "id": "postgres",
-                      "version": 1
+                      "version": 2
                     }
                   }
                 ],
-                "version": 2,
+                "version": 3,
                 "volumes": [
                   {
                     "key": "n8n-data",
@@ -2757,7 +2739,6 @@
                 }
               ],
               "name": "n8n",
-              "schema": 1,
               "services": [
                 {
                   "env": {
@@ -2815,7 +2796,7 @@
                   },
                   "template": {
                     "id": "n8n",
-                    "version": 2
+                    "version": 3
                   }
                 },
                 {
@@ -2875,11 +2856,11 @@
                   },
                   "template": {
                     "id": "postgres",
-                    "version": 1
+                    "version": 2
                   }
                 }
               ],
-              "version": 2,
+              "version": 3,
               "volumes": [
                 {
                   "key": "n8n-data",
@@ -2935,7 +2916,6 @@
                   }
                 ],
                 "name": "n8n",
-                "schema": 1,
                 "services": [
                   {
                     "env": {
@@ -2993,7 +2973,7 @@
                     },
                     "template": {
                       "id": "n8n",
-                      "version": 2
+                      "version": 3
                     }
                   },
                   {
@@ -3053,11 +3033,11 @@
                     },
                     "template": {
                       "id": "postgres",
-                      "version": 1
+                      "version": 2
                     }
                   }
                 ],
-                "version": 2,
+                "version": 3,
                 "volumes": [
                   {
                     "key": "n8n-data",
@@ -3140,7 +3120,6 @@
                 }
               ],
               "name": "n8n",
-              "schema": 1,
               "services": [
                 {
                   "env": {
@@ -3198,7 +3177,7 @@
                   },
                   "template": {
                     "id": "n8n",
-                    "version": 2
+                    "version": 3
                   }
                 },
                 {
@@ -3258,11 +3237,11 @@
                   },
                   "template": {
                     "id": "postgres",
-                    "version": 1
+                    "version": 2
                   }
                 }
               ],
-              "version": 2,
+              "version": 3,
               "volumes": [
                 {
                   "key": "n8n-data",
@@ -3300,9 +3279,8 @@
                   "environment": null
                 },
                 "spec": {
-                  "schema": 1,
                   "id": "n8n",
-                  "version": 2,
+                  "version": 3,
                   "appVersion": "2",
                   "name": "n8n",
                   "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
@@ -3326,7 +3304,7 @@
                       },
                       "template": {
                         "id": "n8n",
-                        "version": 2
+                        "version": 3
                       },
                       "healthcheck": {
                         "path": "/healthz",
@@ -3385,7 +3363,7 @@
                       },
                       "template": {
                         "id": "postgres",
-                        "version": 1
+                        "version": 2
                       },
                       "healthcheck": {
                         "command": "pg_isready -h 127.0.0.1 -p 5432"
@@ -3486,12 +3464,12 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "1dd9a3db-03aa-46e7-a822-9b163addf62a",
+                    "id": "9c061610-6125-4dbb-a303-28e5d2035569",
                     "image": "docker.io/n8nio/n8n:2",
                     "name": "n8n",
                     "template": {
                       "id": "n8n",
-                      "version": 2
+                      "version": 3
                     }
                   },
                   {
@@ -3500,12 +3478,12 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "23f7c264-ca9c-491f-8e28-56ed82328055",
+                    "id": "c6abfa3e-d9b6-46f5-8634-98c49bc9b5d3",
                     "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
                     "name": "n8n-postgres",
                     "template": {
                       "id": "postgres",
-                      "version": 1
+                      "version": 2
                     }
                   },
                   {
@@ -3514,7 +3492,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "18cf97a4-6ae2-4f0d-a8d5-ab9bb1b8350d",
+                    "id": "1c886de0-40b7-4a12-8878-300edb7ea0ca",
                     "mounts": [
                       {
                         "path": "/home/node/.n8n",
@@ -3535,7 +3513,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "313f3788-578e-4836-93c1-31f91665f0b3",
+                    "id": "14270ce4-7c5e-4d6a-8442-b087927e8f3e",
                     "mounts": [
                       {
                         "path": "/var/lib/postgresql/data",
@@ -3677,8 +3655,8 @@
                   "configIds": [],
                   "name": "n8n",
                   "serviceIds": [
-                    "1dd9a3db-03aa-46e7-a822-9b163addf62a",
-                    "23f7c264-ca9c-491f-8e28-56ed82328055"
+                    "9c061610-6125-4dbb-a303-28e5d2035569",
+                    "c6abfa3e-d9b6-46f5-8634-98c49bc9b5d3"
                   ],
                   "volumeIds": []
                 }
@@ -3693,7 +3671,7 @@
                     "generator": "${{ secret(64, \"0-9a-f\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "1dd9a3db-03aa-46e7-a822-9b163addf62a",
+                  "serviceId": "9c061610-6125-4dbb-a303-28e5d2035569",
                   "serviceName": "n8n"
                 },
                 {
@@ -3703,7 +3681,7 @@
                     "generator": "${{ secret(32, \"a-zA-Z\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "23f7c264-ca9c-491f-8e28-56ed82328055",
+                  "serviceId": "c6abfa3e-d9b6-46f5-8634-98c49bc9b5d3",
                   "serviceName": "n8n-postgres"
                 }
               ],
@@ -3734,7 +3712,7 @@
               "commands": [
                 {
                   "command": "create_service",
-                  "id": "1dd9a3db-03aa-46e7-a822-9b163addf62a",
+                  "id": "9c061610-6125-4dbb-a303-28e5d2035569",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -3743,12 +3721,12 @@
                   "image": "docker.io/n8nio/n8n:2",
                   "template": {
                     "id": "n8n",
-                    "version": 2
+                    "version": 3
                   }
                 },
                 {
                   "command": "create_service",
-                  "id": "23f7c264-ca9c-491f-8e28-56ed82328055",
+                  "id": "c6abfa3e-d9b6-46f5-8634-98c49bc9b5d3",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -3757,12 +3735,12 @@
                   "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
                   "template": {
                     "id": "postgres",
-                    "version": 1
+                    "version": 2
                   }
                 },
                 {
                   "command": "create_volume",
-                  "id": "18cf97a4-6ae2-4f0d-a8d5-ab9bb1b8350d",
+                  "id": "1c886de0-40b7-4a12-8878-300edb7ea0ca",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -3783,7 +3761,7 @@
                 },
                 {
                   "command": "create_volume",
-                  "id": "313f3788-578e-4836-93c1-31f91665f0b3",
+                  "id": "14270ce4-7c5e-4d6a-8442-b087927e8f3e",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -4003,7 +3981,6 @@
                 }
               ],
               "name": "n8n",
-              "schema": 1,
               "services": [
                 {
                   "env": {
@@ -4061,7 +4038,7 @@
                   },
                   "template": {
                     "id": "n8n",
-                    "version": 2
+                    "version": 3
                   }
                 },
                 {
@@ -4121,11 +4098,11 @@
                   },
                   "template": {
                     "id": "postgres",
-                    "version": 1
+                    "version": 2
                   }
                 }
               ],
-              "version": 2,
+              "version": 3,
               "volumes": [
                 {
                   "key": "n8n-data",
@@ -4163,9 +4140,8 @@
                   "environment": null
                 },
                 "spec": {
-                  "schema": 1,
                   "id": "n8n",
-                  "version": 2,
+                  "version": 3,
                   "appVersion": "2",
                   "name": "n8n",
                   "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
@@ -4189,7 +4165,7 @@
                       },
                       "template": {
                         "id": "n8n",
-                        "version": 2
+                        "version": 3
                       },
                       "healthcheck": {
                         "path": "/healthz",
@@ -4248,7 +4224,7 @@
                       },
                       "template": {
                         "id": "postgres",
-                        "version": 1
+                        "version": 2
                       },
                       "healthcheck": {
                         "command": "pg_isready -h 127.0.0.1 -p 5432"
@@ -4349,12 +4325,12 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "703c466a-eb6d-4a93-8cad-67237e469fcc",
+                    "id": "9016fa1e-c16a-4f0b-8267-3ef143637cbd",
                     "image": "docker.io/n8nio/n8n:2",
                     "name": "n8n",
                     "template": {
                       "id": "n8n",
-                      "version": 2
+                      "version": 3
                     }
                   },
                   {
@@ -4363,12 +4339,12 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "d80124e8-1d21-44d4-a4e2-0131641704fe",
+                    "id": "85ff7451-6292-41ee-9966-0fadbb641144",
                     "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
                     "name": "n8n-postgres",
                     "template": {
                       "id": "postgres",
-                      "version": 1
+                      "version": 2
                     }
                   },
                   {
@@ -4377,7 +4353,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "a726a165-aaba-41e4-8c8f-6ca8c9c8ebad",
+                    "id": "3b8d340e-0d45-4b0f-869f-6b797e9a4bd6",
                     "mounts": [
                       {
                         "path": "/home/node/.n8n",
@@ -4398,7 +4374,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "6d82fa6f-2395-4400-9f62-bc0662a4d74a",
+                    "id": "e1f3b204-98a2-478a-b77e-bfdfc442f828",
                     "mounts": [
                       {
                         "path": "/var/lib/postgresql/data",
@@ -4540,8 +4516,8 @@
                   "configIds": [],
                   "name": "n8n",
                   "serviceIds": [
-                    "703c466a-eb6d-4a93-8cad-67237e469fcc",
-                    "d80124e8-1d21-44d4-a4e2-0131641704fe"
+                    "9016fa1e-c16a-4f0b-8267-3ef143637cbd",
+                    "85ff7451-6292-41ee-9966-0fadbb641144"
                   ],
                   "volumeIds": []
                 }
@@ -4556,7 +4532,7 @@
                     "generator": "${{ secret(64, \"0-9a-f\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "703c466a-eb6d-4a93-8cad-67237e469fcc",
+                  "serviceId": "9016fa1e-c16a-4f0b-8267-3ef143637cbd",
                   "serviceName": "n8n"
                 },
                 {
@@ -4566,7 +4542,7 @@
                     "generator": "${{ secret(32, \"a-zA-Z\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "d80124e8-1d21-44d4-a4e2-0131641704fe",
+                  "serviceId": "85ff7451-6292-41ee-9966-0fadbb641144",
                   "serviceName": "n8n-postgres"
                 }
               ],
@@ -4597,7 +4573,7 @@
               "commands": [
                 {
                   "command": "create_service",
-                  "id": "703c466a-eb6d-4a93-8cad-67237e469fcc",
+                  "id": "9016fa1e-c16a-4f0b-8267-3ef143637cbd",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -4606,12 +4582,12 @@
                   "image": "docker.io/n8nio/n8n:2",
                   "template": {
                     "id": "n8n",
-                    "version": 2
+                    "version": 3
                   }
                 },
                 {
                   "command": "create_service",
-                  "id": "d80124e8-1d21-44d4-a4e2-0131641704fe",
+                  "id": "85ff7451-6292-41ee-9966-0fadbb641144",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -4620,12 +4596,12 @@
                   "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
                   "template": {
                     "id": "postgres",
-                    "version": 1
+                    "version": 2
                   }
                 },
                 {
                   "command": "create_volume",
-                  "id": "a726a165-aaba-41e4-8c8f-6ca8c9c8ebad",
+                  "id": "3b8d340e-0d45-4b0f-869f-6b797e9a4bd6",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -4646,7 +4622,7 @@
                 },
                 {
                   "command": "create_volume",
-                  "id": "6d82fa6f-2395-4400-9f62-bc0662a4d74a",
+                  "id": "e1f3b204-98a2-478a-b77e-bfdfc442f828",
                   "environment": {
                     "project": "shop",
                     "environment": null
