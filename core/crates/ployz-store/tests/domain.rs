@@ -1781,20 +1781,16 @@ fn a_reapply_waits_for_a_deployment_in_flight() {
 }
 
 #[test]
-fn a_person_reapplies_only_what_runs() {
+fn only_the_stores_own_automation_reapplies_and_only_what_runs() {
     let (store, who) = web_with_staged_edits();
     let person = Actor {
         principal: Some(ployz_store::Principal::parse("user:ada").unwrap()),
-        ..who
+        ..who.clone()
     };
-    let trusted = Trusted {
-        permissions: Some(ployz_store::Permission::ALL.iter().copied().collect()),
-        ..tunnel()
-    };
-    let refused = reapply(&store, &person, 2, &["api"], &trusted).unwrap_err();
+    let refused = reapply(&store, &person, 2, &["web"], &tunnel()).unwrap_err();
+    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
+    let refused = reapply(&store, &who, 2, &["api"], &tunnel()).unwrap_err();
     assert_eq!(refused.code, RpcErrorCode::NotFound, "{refused:?}");
-    let reapplied = reapply(&store, &person, 2, &["web"], &trusted).unwrap();
-    assert!(matches!(reapplied, Written::Deployment(_)), "{reapplied:?}");
 }
 
 fn signed(trusted: Trusted) -> Trusted {
