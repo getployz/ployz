@@ -1,0 +1,338 @@
+use std::time::{Duration, SystemTime};
+
+const HOUR: Duration = Duration::from_secs(60 * 60);
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum Tier {
+    Hourly,
+    Daily,
+    Weekly,
+    Monthly,
+}
+
+impl Tier {
+    pub const ALL: [Self; 4] = [Self::Hourly, Self::Daily, Self::Weekly, Self::Monthly];
+
+    #[must_use]
+    pub const fn prefix(self) -> &'static str {
+        match self {
+            Self::Hourly => "hourly/",
+            Self::Daily => "daily/",
+            Self::Weekly => "weekly/",
+            Self::Monthly => "monthly/",
+        }
+    }
+
+    #[must_use]
+    pub const fn full(self) -> bool {
+        matches!(self, Self::Weekly | Self::Monthly)
+    }
+
+    #[must_use]
+    pub const fn least_base(self) -> Option<Self> {
+        match self {
+            Self::Hourly => Some(Self::Daily),
+            Self::Daily => Some(Self::Weekly),
+            Self::Weekly | Self::Monthly => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Schedule {
+    pub hour: Duration,
+    pub day: Duration,
+    pub week: Duration,
+    pub month: Duration,
+    pub hourly_kept: Duration,
+    pub daily_kept: Duration,
+    pub weekly_kept: Duration,
+    pub monthly_kept: Duration,
+    pub abandon_after: Duration,
+}
+
+impl Schedule {
+    pub const FIXED: Self = Self {
+        hour: HOUR,
+        day: DAY,
+        week: Duration::from_secs(7 * 24 * 60 * 60),
+        month: Duration::from_secs(30 * 24 * 60 * 60),
+        hourly_kept: Duration::from_secs(2 * 24 * 60 * 60),
+        daily_kept: Duration::from_secs(7 * 24 * 60 * 60),
+        weekly_kept: Duration::from_secs(28 * 24 * 60 * 60),
+        monthly_kept: Duration::from_secs(90 * 24 * 60 * 60),
+        abandon_after: Duration::from_secs(14 * 24 * 60 * 60),
+    };
+
+    #[must_use]
+    pub const fn kept(&self, tier: Tier) -> Duration {
+        match tier {
+            Tier::Hourly => self.hourly_kept,
+            Tier::Daily => self.daily_kept,
+            Tier::Weekly => self.weekly_kept,
+            Tier::Monthly => self.monthly_kept,
+        }
+    }
+}
+
+/// When the snapshot of the newest backup of each tier the catalog lists was taken, `None`
+/// for a tier with none.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Newest {
+    pub hourly: Option<SystemTime>,
+    pub daily: Option<SystemTime>,
+    pub weekly: Option<SystemTime>,
+    pub monthly: Option<SystemTime>,
+}
+
+impl Newest {
+    const fn of(&self, tier: Tier) -> Option<SystemTime> {
+        match tier {
+            Tier::Hourly => self.hourly,
+            Tier::Daily => self.daily,
+            Tier::Weekly => self.weekly,
+            Tier::Monthly => self.monthly,
+        }
+    }
+
+    fn at_least(&self, tier: Tier) -> Option<SystemTime> {
+        Tier::ALL
+            .into_iter()
+            .filter(|other| *other >= tier)
+            .filter_map(|other| self.of(other))
+            .max()
+    }
+}
+
+#[must_use]
+pub fn due(schedule: &Schedule, newest: &Newest, now: SystemTime) -> Option<Tier> {
+    let older = |since: Option<SystemTime>, period: Duration| {
+        since.is_none_or(|since| {
+            now.duration_since(since)
+                .is_ok_and(|elapsed| elapsed >= period)
+        })
+    };
+    if older(newest.at_least(Tier::Weekly), schedule.week) {
+        return Some(if older(newest.monthly, schedule.month) {
+            Tier::Monthly
+        } else {
+            Tier::Weekly
+        });
+    }
+    if older(newest.at_least(Tier::Daily), schedule.day) {
+        return Some(Tier::Daily);
+    }
+    older(newest.at_least(Tier::Hourly), schedule.hour).then_some(Tier::Hourly)
+}
+
+/// A backup the Volume's catalog lists: its manifest and every object it names are in the
+/// bucket.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Listed<B> {
+    pub backup: B,
+    pub tier: Tier,
+    pub snapped: SystemTime,
+    pub base: Option<B>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Pending<B> {
+    pub upload: B,
+    pub started: SystemTime,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Plan<B> {
+    Skip,
+    Diff { base: B },
+    Full,
+}
+
+#[must_use]
+pub fn plan<B: Copy>(
+    tier: Tier,
+    listed: &[Listed<B>],
+    written_since: impl Fn(&B) -> bool,
+) -> Plan<B> {
+    let Some(least) = tier.least_base() else {
+        return Plan::Full;
+    };
+    let Some(base) = listed
+        .iter()
+        .filter(|candidate| candidate.tier >= least)
+        .max_by_key(|candidate| candidate.snapped)
+    else {
+        return Plan::Full;
+    };
+    if written_since(&base.backup) {
+        Plan::Diff { base: base.backup }
+    } else {
+        Plan::Skip
+    }
+}
+
+#[must_use]
+pub fn publishes<B: Copy + Eq>(
+    listed: &[Listed<B>],
+    pending: &[Pending<B>],
+    upload: B,
+    base: Option<B>,
+) -> bool {
+    pending.iter().any(|held| held.upload == upload)
+        && base.is_none_or(|base| listed.iter().any(|listed| listed.backup == base))
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Pruned<B> {
+    pub removed: Vec<B>,
+    pub abandoned: Vec<B>,
+}
+
+impl<B> Pruned<B> {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.removed.is_empty() && self.abandoned.is_empty()
+    }
+}
+
+#[must_use]
+pub fn prune<B: Copy + Eq>(
+    schedule: &Schedule,
+    listed: &[Listed<B>],
+    pending: &[Pending<B>],
+    now: SystemTime,
+) -> Pruned<B> {
+    let mut removed: Vec<B> = listed
+        .iter()
+        .filter(|backup| backup.snapped + schedule.kept(backup.tier) <= now)
+        .map(|backup| backup.backup)
+        .collect();
+    while let Some(depended) = removed.iter().position(|backup| {
+        listed
+            .iter()
+            .any(|other| other.base == Some(*backup) && !removed.contains(&other.backup))
+    }) {
+        removed.swap_remove(depended);
+    }
+    Pruned {
+        removed,
+        abandoned: pending
+            .iter()
+            .filter(|held| held.started + schedule.abandon_after <= now)
+            .map(|held| held.upload)
+            .collect(),
+    }
+}
+
+#[cfg(feature = "verify-mutations")]
+#[must_use]
+pub fn prune_ignoring_dependents<B: Copy + Eq>(
+    schedule: &Schedule,
+    listed: &[Listed<B>],
+    pending: &[Pending<B>],
+    now: SystemTime,
+) -> Pruned<B> {
+    let kept_dependents: Vec<Listed<B>> = listed
+        .iter()
+        .map(|backup| Listed {
+            base: None,
+            ..*backup
+        })
+        .collect();
+    prune(schedule, &kept_dependents, pending, now)
+}
+
+#[must_use]
+pub fn swept<B: Copy + Ord>(
+    upload: B,
+    next: B,
+    listed: &[Listed<B>],
+    pending: &[Pending<B>],
+) -> bool {
+    upload < next && unnamed(upload, listed, pending)
+}
+
+#[cfg(feature = "verify-mutations")]
+#[must_use]
+pub fn swept_by_listing<B: Copy + Ord>(
+    upload: B,
+    listed: &[Listed<B>],
+    pending: &[Pending<B>],
+) -> bool {
+    unnamed(upload, listed, pending)
+}
+
+fn unnamed<B: Copy + Eq>(upload: B, listed: &[Listed<B>], pending: &[Pending<B>]) -> bool {
+    !listed.iter().any(|backup| backup.backup == upload)
+        && !pending.iter().any(|held| held.upload == upload)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Record<D> {
+    pub generation: u64,
+    pub digest: D,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Accept {
+    Same,
+    Take,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Refused {
+    Older,
+    Forked,
+}
+
+pub fn accept<D: PartialEq>(
+    held: Option<&Record<D>>,
+    offered: &Record<D>,
+) -> Result<Accept, Refused> {
+    let Some(held) = held else {
+        return Ok(Accept::Take);
+    };
+    match offered.generation.cmp(&held.generation) {
+        std::cmp::Ordering::Less => Err(Refused::Older),
+        std::cmp::Ordering::Equal if offered.digest == held.digest => Ok(Accept::Same),
+        std::cmp::Ordering::Equal => Err(Refused::Forked),
+        std::cmp::Ordering::Greater => Ok(Accept::Take),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_server_never_swaps_its_bucket_record_for_an_older_or_forked_one() {
+        let held = Record {
+            generation: 3,
+            digest: "a",
+        };
+        for (generation, digest, answer) in [
+            (2, "a", Err(Refused::Older)),
+            (2, "b", Err(Refused::Older)),
+            (3, "a", Ok(Accept::Same)),
+            (3, "b", Err(Refused::Forked)),
+            (4, "b", Ok(Accept::Take)),
+        ] {
+            assert_eq!(
+                accept(Some(&held), &Record { generation, digest }),
+                answer,
+                "{generation} {digest}"
+            );
+        }
+        assert_eq!(
+            accept(
+                None,
+                &Record {
+                    generation: 1,
+                    digest: "a"
+                }
+            ),
+            Ok(Accept::Take)
+        );
+    }
+}
