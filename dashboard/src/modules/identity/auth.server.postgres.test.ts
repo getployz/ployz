@@ -433,6 +433,32 @@ it.live(
   60_000,
 );
 
+it.live(
+  "sends a GitHub sign-in whose state cookie a second start replaced back to restart, to the callback it began with",
+  () =>
+    Effect.gen(function* () {
+      const layer = yield* authLayer;
+      yield* Effect.gen(function* () {
+        const auth = yield* Auth;
+        const callbackURL = "/device?user_code=ABCD-EFGH";
+        const retryURL = `/auth/github?${new URLSearchParams({ callbackURL })}`;
+        const start = Effect.gen(function* () {
+          const started = yield* auth.signInGithub(new Headers({ origin }), callbackURL, retryURL);
+          const state = new URL(String((yield* Effect.promise(() => started.json() as Promise<{ url: string }>)).url)).searchParams.get("state");
+          return { state, cookie: started.headers.getSetCookie().map((line) => line.split(";", 1)[0]).join("; ") };
+        });
+        const clicked = yield* start;
+        const prefetched = yield* start;
+
+        const back = yield* auth.handler(new Request(`${origin}/api/auth/callback/github?code=code&state=${clicked.state}`, { headers: { cookie: prefetched.cookie } }));
+
+        assert.strictEqual(back.status, 302);
+        assert.strictEqual(back.headers.get("location"), `${retryURL}&error=state_mismatch`);
+      }).pipe(Effect.provide(layer));
+    }),
+  60_000,
+);
+
 /** GitHub's side of the OAuth dance, answered locally so the real callback runs and signs a new person up. */
 const fakeGithub = (login: string, githubId: number) => {
   const real = globalThis.fetch;

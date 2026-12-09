@@ -46,7 +46,7 @@ describe("GET /auth/github", () => {
   it("sends a signed-out visitor to GitHub with the safe callback", async () => {
     const response = await handleGithubSignIn(request("/cloud/acme/project?tab=logs"));
 
-    expect(signIn).toHaveBeenCalledWith(expect.any(Headers), "/cloud/acme/project?tab=logs");
+    expect(signIn).toHaveBeenCalledWith(expect.any(Headers), "/cloud/acme/project?tab=logs", retryURL("/cloud/acme/project?tab=logs"));
     expect(response.status).toBe(303);
     expect(response.headers.get("location")).toBe(GITHUB_AUTHORIZE);
     expect(response.headers.get("cache-control")).toBe("no-store");
@@ -59,7 +59,7 @@ describe("GET /auth/github", () => {
     async (callbackURL) => {
       await handleGithubSignIn(request(callbackURL));
 
-      expect(signIn).toHaveBeenCalledWith(expect.any(Headers), "/cloud");
+      expect(signIn).toHaveBeenCalledWith(expect.any(Headers), "/cloud", retryURL("/cloud"));
     },
   );
 
@@ -78,7 +78,7 @@ describe("GET /auth/github", () => {
 
     const response = await handleGithubSignIn(request("/claim/secret"));
 
-    expect(signIn).toHaveBeenCalledWith(expect.any(Headers), "/claim/secret");
+    expect(signIn).toHaveBeenCalledWith(expect.any(Headers), "/claim/secret", retryURL("/claim/secret"));
     expect(response.headers.get("location")).toBe(GITHUB_AUTHORIZE);
   });
 
@@ -115,6 +115,38 @@ describe("GET /auth/github", () => {
     },
   );
 
+  it.each([["sec-purpose", "prefetch"], ["sec-purpose", "prefetch;prerender"], ["purpose", "prefetch"]])(
+    "starts no sign-in for a speculative fetch (%s: %s), so the clicked sign-in keeps its state cookie",
+    async (header, value) => {
+      const prefetch = request("/cloud");
+      prefetch.headers.set(header, value);
+
+      const response = await handleGithubSignIn(prefetch);
+
+      expect(response.status).toBe(503);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.has("location")).toBe(false);
+      expect(getSession).not.toHaveBeenCalled();
+      expect(signIn).not.toHaveBeenCalled();
+    },
+  );
+
+  it("restarts a sign-in whose state did not match once, to the same callback", async () => {
+    const response = await handleGithubSignIn(returned("/device?user_code=ABCD", "state_mismatch"));
+
+    expect(signIn).toHaveBeenCalledWith(expect.any(Headers), "/device?user_code=ABCD", undefined);
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe(GITHUB_AUTHORIZE);
+  });
+
+  it("shows the failed sign-in page for any other GitHub failure, without restarting", async () => {
+    const response = await handleGithubSignIn(returned("/claim/s3cret", "email_not_found"));
+
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe("/auth?error=email_not_found");
+    expect(signIn).not.toHaveBeenCalled();
+  });
+
   it("shows the failed sign-in page when better-auth refuses", async () => {
     signIn.mockImplementation(() => Effect.succeed(new Response("{}", { status: 400 })));
 
@@ -139,4 +171,14 @@ function request(callbackURL: string | null, fetchSite: string | null = null) {
   const url = new URL("http://localhost/auth/github");
   if (callbackURL !== null) url.searchParams.set("callbackURL", callbackURL);
   return new Request(url, { headers: fetchSite === null ? {} : { "sec-fetch-site": fetchSite } });
+}
+
+function returned(callbackURL: string, error: string) {
+  const url = new URL(`http://localhost${retryURL(callbackURL)}`);
+  url.searchParams.set("error", error);
+  return new Request(url);
+}
+
+function retryURL(callbackURL: string) {
+  return `/auth/github?${new URLSearchParams({ callbackURL })}`;
 }
