@@ -536,8 +536,6 @@ pub(super) fn trimmed(value: &mut String, path: &str, max: usize) -> Result<(), 
     )
 }
 
-/// A command line, trimmed; or its arguments, the first a non-empty program, within the
-/// length limit together.
 fn service_command(command: &mut ServiceCommand, path: &str) -> Result<(), ConfigError> {
     match command {
         ServiceCommand::Line(line) => trimmed(line, path, COMMAND_MAX),

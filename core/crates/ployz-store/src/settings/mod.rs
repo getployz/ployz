@@ -139,9 +139,7 @@ pub(crate) enum ServiceSetting {
     Placement,
     PreDeployCommand,
     PreDeployTimeout,
-    /// Whether the start command replaces the image's ENTRYPOINT.
     ReplaceEntrypoint,
-    /// Services a Deploy starts before this one.
     After,
     /// The name other Services reach it at; a rename keeps it.
     PrivateDns,
@@ -241,7 +239,6 @@ impl ServiceSetting {
                         "default": HEALTHCHECK_TIMEOUT_DEFAULT,
                     });
                     // Each alternative names its own fields, so a path and a command together match neither.
-                    // Their types come from the shared properties.
                     let only = |field: &str| {
                         json!({
                             "properties": { field: {}, "timeoutSeconds": {} },
@@ -1140,7 +1137,7 @@ impl ServiceSetting {
             return Self::service_names(value);
         }
         if matches!(self, Self::StartCommand | Self::PreDeployCommand) {
-            return Self::command_args(value);
+            return Self::json_array_as_args(value);
         }
         if self == Self::ReplaceEntrypoint {
             return match value.as_str().map(str::trim) {
@@ -1179,9 +1176,7 @@ impl ServiceSetting {
         }
     }
 
-    /// Text that is a JSON array of strings, `["snuba","bootstrap"]`, as those arguments;
-    /// any other text is a command line.
-    fn command_args(value: Value) -> Value {
+    fn json_array_as_args(value: Value) -> Value {
         match value.as_str().map(serde_json::from_str::<Vec<String>>) {
             Some(Ok(args)) => json!(args),
             _ => value,

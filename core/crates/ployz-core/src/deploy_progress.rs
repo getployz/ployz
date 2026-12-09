@@ -1183,7 +1183,6 @@ fn state(
 #[path = "deploy_progress_tests.rs"]
 mod tests;
 
-/// Whether Docker refused to start a Container because its image has no `/bin/sh`.
 fn lacks_shell(error: &crate::RpcError) -> bool {
     std::iter::once(error.message.clone())
         .chain(crate::error_chain::causes(error))

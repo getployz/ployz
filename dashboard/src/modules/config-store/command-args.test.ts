@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { joinArgs, shellSyntax, splitArgs } from "./command-args";
+import { joinArgs, firstShellOnlyToken, splitArgs } from "./command-args";
 
 describe("command arguments", () => {
   it("reads back every argument list it shows", () => {
@@ -9,8 +9,8 @@ describe("command arguments", () => {
   });
 
   it("warns on what only a shell runs, even after a switch from a shell", () => {
-    expect(shellSyntax(joinArgs(splitArgs("migrate && serve")))).toBe("&&");
-    expect(shellSyntax("serve --port $PORT")).toBe("$PORT");
-    expect(shellSyntax("echo '$HOME && done'")).toBeNull();
+    expect(firstShellOnlyToken(joinArgs(splitArgs("migrate && serve")))).toBe("&&");
+    expect(firstShellOnlyToken("serve --port $PORT")).toBe("$PORT");
+    expect(firstShellOnlyToken("echo '$HOME && done'")).toBeNull();
   });
 });

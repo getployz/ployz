@@ -18,7 +18,6 @@ export function ServiceCommandField({ label, groupLabel, description, placeholde
   value: string | null;
   baselineValue?: string;
   isChanged: boolean;
-  /** How the command runs, chosen from a prefix in front of it once it has text. */
   mode?: CommandMode;
   modeChanged?: boolean;
   validate: (raw: string) => string | null;

@@ -12,10 +12,6 @@ import { ServiceCommandField } from "./ServiceCommandField";
 import { SettingsDisclosure } from "./settings-disclosure";
 import type { StoreService } from "./StoreServiceDrawer";
 
-/**
- * The start command. On an image or a Dockerfile its prefix picks whether it goes to the image's entrypoint or
- * replaces it; Railpack's images run it in a shell either way.
- */
 export function StoreStartCommand({ state, railpack }: { state: StoreService; railpack: boolean }) {
   const row = state.rows.get("startCommand");
   if (!row) return null;
@@ -32,7 +28,6 @@ export function StoreStartCommand({ state, railpack }: { state: StoreService; ra
   );
 }
 
-/** The pre-deploy command in its group. Its prefix runs it in a shell or directly. */
 export function StorePreDeployCommand({ state, groupLabel }: { state: StoreService; groupLabel: string }) {
   const row = state.rows.get("preDeployCommand");
   const [directDraft, setDirectDraft] = useState(false);
@@ -57,7 +52,6 @@ export function StorePreDeployCommand({ state, groupLabel }: { state: StoreServi
   );
 }
 
-/** The Services this one waits for before it starts, by their private names, behind its `+ Start after`. */
 export function StoreStartAfter({ state, services }: { state: StoreService; services: readonly ServiceListing[] }) {
   const anchor = useComboboxAnchor();
   const row = state.rows.get("after");

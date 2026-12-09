@@ -3,11 +3,9 @@ import { RowWarning } from "#/components/settings/row-warning";
 import { Button } from "#/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "#/components/ui/dropdown-menu";
 import { InputGroupButton } from "#/components/ui/input-group";
-import { shellSyntax } from "#/modules/config-store/command-args";
+import { firstShellOnlyToken } from "#/modules/config-store/command-args";
 
-/** What runs in front of a command: shown before it while on, and the two ways it can run. */
 export type CommandMode = {
-  /** The words in front of the command while `on`, such as `sh -c`. */
   prefix: string;
   on: boolean;
   label: string;
@@ -33,7 +31,6 @@ export const ENTRYPOINT_MODE = {
   ],
 } as const;
 
-/** The prefix in front of a command field, which opens the choice of how it runs. */
 export function CommandPrefix({ field, mode, changed }: { field: string; mode: CommandMode; changed?: boolean }) {
   return (
     <DropdownMenu>
@@ -57,9 +54,8 @@ export function CommandPrefix({ field, mode, changed }: { field: string; mode: C
   );
 }
 
-/** Running directly drops what follows `&&` and passes `$VAR` as text, so a line that needs a shell warns. */
 export function NeedsShell({ text, direct, onShell }: { text: string; direct: boolean; onShell: () => void }) {
-  const syntax = direct ? shellSyntax(text) : null;
+  const syntax = direct ? firstShellOnlyToken(text) : null;
   if (!syntax) return null;
   return (
     <RowWarning action={<Button type="button" variant="outline" size="xs" onClick={onShell}>Run in a shell</Button>}>

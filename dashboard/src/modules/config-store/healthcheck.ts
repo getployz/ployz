@@ -5,10 +5,7 @@ import { isArgs, joinArgs, splitArgs } from "./command-args";
 /** The check a new replica passes before it takes traffic: GET a path, or run a command in the container. */
 export type HealthcheckKind = "path" | "command";
 
-/**
- * A Service's `healthcheck` Setting while on, as the Store shows it: `{path, timeoutSeconds}` or `{command, timeoutSeconds}`.
- * A command given as arguments runs `direct`ly, without a shell, and shows as one line.
- */
+/** A Service's `healthcheck` Setting while on, as the Store shows it: `{path, timeoutSeconds}` or `{command, timeoutSeconds}`. */
 export type Healthcheck = { kind: HealthcheckKind; text: string; timeoutSeconds: number; direct?: boolean };
 
 const decode = Schema.decodeUnknownOption(Schema.Union([

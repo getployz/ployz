@@ -607,8 +607,6 @@ impl From<&str> for ServiceCommand {
 }
 
 impl AuthoredServiceConfig {
-    /// Whether the start command replaces the image's ENTRYPOINT. A document from
-    /// before the choice existed replaced it.
     #[must_use]
     pub fn replaces_entrypoint(&self) -> bool {
         self.replace_entrypoint.unwrap_or(true)

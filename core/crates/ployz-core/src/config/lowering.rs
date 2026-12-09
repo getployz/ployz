@@ -831,7 +831,7 @@ fn lower_hook(
     }
     let own = pre_deploy_command.map(|command| match command {
         ServiceCommand::Line(line) => line.clone(),
-        ServiceCommand::Args(args) => shell_words(args),
+        ServiceCommand::Args(args) => shell_quoted(args),
     });
     let hook_command = match (pre_deploy_command, setups.as_slice()) {
         (None, []) => None,
@@ -867,8 +867,7 @@ fn lower_hook(
         .transpose()
 }
 
-/// Arguments quoted for `/bin/sh`, so a shell runs exactly them.
-fn shell_words(args: &[String]) -> String {
+fn shell_quoted(args: &[String]) -> String {
     args.iter()
         .map(|arg| format!("'{}'", arg.replace('\'', r"'\''")))
         .collect::<Vec<_>>()
@@ -877,9 +876,7 @@ fn shell_words(args: &[String]) -> String {
 
 /// The entrypoint and command a start command sets.
 ///
-/// Railpack's `/bin/bash -c` ENTRYPOINT runs a line as one shell string. Otherwise a
-/// line splits into arguments the way Railway does, without a shell, and arguments
-/// stay as written: they follow the image's ENTRYPOINT, or replace it.
+/// Railpack's `/bin/bash -c` ENTRYPOINT runs a line as one shell string.
 fn lower_start_command(
     start_command: Option<&ServiceCommand>,
     replaces_entrypoint: bool,

@@ -410,7 +410,10 @@ fn a_pre_deploy_command_given_as_arguments_runs_without_a_shell() {
     let hook = lower_hook_of(json!(["echo", "a b", "$HOME"]), Value::Null).unwrap();
     assert_eq!(hook, json!(["echo", "a b", "$HOME"]));
     assert_eq!(run(&hook), (true, "a b $HOME\n".into()));
-    // Setup commands need a shell, which then runs the arguments exactly as given.
+}
+
+#[test]
+fn pre_deploy_arguments_beside_setup_commands_run_exactly_as_given() {
     let hook = lower_hook_of(json!(["echo", "it's", "$HOME"]), json!(["echo setup"])).unwrap();
     assert_eq!(run(&hook), (true, "it's $HOME\nsetup\n".into()));
 }
@@ -487,7 +490,6 @@ fn frozen_references_order_the_deploy_by_identity_not_display_text() {
     assert_eq!(dependencies(&input), json!({}));
 }
 
-/// `referencing` with `after` lists set on some Services.
 fn ordered(edges: &[(&str, &[&str])], after: &[(&str, &[&str])]) -> Value {
     let mut input = referencing(edges);
     for (name, names) in after {
@@ -528,7 +530,6 @@ fn after_refuses_a_cycle_and_a_name_that_is_not_a_service() {
     type Edges<'a> = &'a [(&'a str, &'a [&'a str])];
     let cases: [(Edges, Edges); 3] = [
         (&[("a", &[]), ("b", &[])], &[("a", &["b"]), ("b", &["a"])]),
-        // Through a reference: b already waits for a.
         (&[("a", &[]), ("b", &["a"])], &[("a", &["b"])]),
         (&[("a", &[])], &[("a", &["missing"])]),
     ];
@@ -754,26 +755,35 @@ fn start_command_follows_how_the_image_was_built() {
     for start in [json!("&& serve"), Value::Null] {
         assert_eq!(lower(Value::Null, start), (json!([]), json!([])));
     }
-    let keep = |start: Value, replace: Value, built_with: Value| {
-        let config = json!({"version":2,"privateDns":"api",
-            "source":{"version":1,"type":"image","image":"postgres:17","credentials":{"type":"none"}},
-            "startCommand":start,"replaceEntrypoint":replace,"healthcheck":{"type":"none"},
-            "restartPolicy":"on-failure"
-        });
-        let intent = lowered(json!({"namespace":"production",
-            "snapshots":[{"config":config,"resolvedEnv":{},"builtWith":built_with}]}))
-        .unwrap();
-        let container = &intent["target"][0]["container"];
-        (
-            container["entrypoint"].clone(),
-            container["command"].clone(),
-            container["stop_signal"].clone(),
-        )
-    };
-    // Kept, the image's ENTRYPOINT (docker-entrypoint.sh) runs with these as its arguments,
-    // and stops with the image's own signal.
+    let error = lowered(json!({"namespace":"production","snapshots":[{"resolvedEnv":{},"config":{
+        "version":2,"privateDns":"api","startCommand":"serve 'unclosed",
+        "source":{"version":1,"type":"image","image":"registry.test/api:1","credentials":{"type":"none"}},
+        "healthcheck":{"type":"none"},"restartPolicy":"on-failure"}}]}))
+    .unwrap_err();
+    assert_eq!(error.path, "startCommand");
+}
+
+fn start_lowered(start: Value, replace: Value, built_with: Value) -> (Value, Value, Value) {
+    let config = json!({"version":2,"privateDns":"api",
+        "source":{"version":1,"type":"image","image":"postgres:17","credentials":{"type":"none"}},
+        "startCommand":start,"replaceEntrypoint":replace,"healthcheck":{"type":"none"},
+        "restartPolicy":"on-failure"
+    });
+    let intent = lowered(json!({"namespace":"production",
+        "snapshots":[{"config":config,"resolvedEnv":{},"builtWith":built_with}]}))
+    .unwrap();
+    let container = &intent["target"][0]["container"];
+    (
+        container["entrypoint"].clone(),
+        container["command"].clone(),
+        container["stop_signal"].clone(),
+    )
+}
+
+#[test]
+fn a_kept_entrypoint_takes_the_start_command_as_its_arguments() {
     assert_eq!(
-        keep(
+        start_lowered(
             json!("postgres -c shared_buffers=256MB"),
             json!(false),
             Value::Null
@@ -785,17 +795,20 @@ fn start_command_follows_how_the_image_was_built() {
         )
     );
     assert_eq!(
-        keep(
+        start_lowered(
             json!(["postgres", "-c", "a b"]),
             json!(false),
             json!("dockerfile")
         ),
         (json!([]), json!(["postgres", "-c", "a b"]), Value::Null)
     );
-    // Replaced, or saved before the choice existed, they run instead of it.
+}
+
+#[test]
+fn a_replaced_or_older_entrypoint_runs_the_start_command_instead() {
     for replace in [json!(true), Value::Null] {
         assert_eq!(
-            keep(
+            start_lowered(
                 json!(["pgbouncer", "/etc/pgbouncer.ini"]),
                 replace,
                 Value::Null
@@ -807,13 +820,16 @@ fn start_command_follows_how_the_image_was_built() {
             )
         );
     }
-    // Railpack's shell runs a line whichever way it is set; arguments replace it.
+}
+
+#[test]
+fn railpack_runs_a_line_in_its_shell_and_arguments_instead() {
     assert_eq!(
-        keep(json!("serve && x"), json!(false), json!("railpack")),
+        start_lowered(json!("serve && x"), json!(false), json!("railpack")),
         (json!([]), json!(["serve && x"]), json!("SIGTERM"))
     );
     assert_eq!(
-        keep(
+        start_lowered(
             json!(["serve", "--port", "80"]),
             json!(false),
             json!("railpack")
@@ -824,12 +840,6 @@ fn start_command_follows_how_the_image_was_built() {
             json!("SIGTERM")
         )
     );
-    let error = lowered(json!({"namespace":"production","snapshots":[{"resolvedEnv":{},"config":{
-        "version":2,"privateDns":"api","startCommand":"serve 'unclosed",
-        "source":{"version":1,"type":"image","image":"registry.test/api:1","credentials":{"type":"none"}},
-        "healthcheck":{"type":"none"},"restartPolicy":"on-failure"}}]}))
-    .unwrap_err();
-    assert_eq!(error.path, "startCommand");
 }
 
 /// A Deploy reads a Volume an earlier Deploy applied as one a Down Server may hold,
