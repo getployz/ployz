@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBuilding, offlineServers, serverListState, serverStatus, sortServers, unconfirmedServers } from "./server-status";
+import { isBuilding, offlineServers, serverListState, serverStatus, sortServers, unconfirmedServers, upgradeStatus } from "./server-status";
 
 describe("serverStatus", () => {
   it("reads membership as one word, and a suspect Server as online", () => {
@@ -14,7 +14,9 @@ describe("serverStatus", () => {
   it("reads a Server whose storage hangs as degraded only while it is up, and still reachable", () => {
     const degraded = { subsystem: "storage", sinceMs: 0 } as const;
     expect(serverStatus({ membership: "up", building: false, unanswered: false, degraded })).toBe("degraded");
-    expect(serverStatus({ membership: "up", building: true, unanswered: false, degraded })).toBe("building");
+    expect(serverStatus({ membership: "up", building: true, unanswered: false, degraded })).toBe("degraded");
+    expect(upgradeStatus("degraded", true)).toBe("building");
+    expect(upgradeStatus("degraded", false)).toBe("degraded");
     expect(serverStatus({ membership: "suspect", building: false, unanswered: false, degraded })).toBe("degraded");
     expect(serverStatus({ membership: "down", building: false, unanswered: false, degraded })).toBe("offline");
     expect(serverStatus({ membership: "up", building: false, unanswered: true, degraded })).toBe("offline");

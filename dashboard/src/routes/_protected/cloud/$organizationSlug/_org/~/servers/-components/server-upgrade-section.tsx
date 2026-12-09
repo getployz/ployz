@@ -2,7 +2,7 @@ import { useState } from "react";
 import { CopyButton } from "#/components/copy-button";
 import { Button } from "#/components/ui/button";
 import { SettingsRow, SettingsSection, SettingsWorkspace } from "#/components/settings/settings-section";
-import type { ServerStatus } from "#/modules/machines/server-status";
+import { type ServerStatus, upgradeStatus } from "#/modules/machines/server-status";
 import { type RoleGate, useRoleGate } from "#/modules/organization/members.queries";
 import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
 import { Spinner } from "#/components/ui/spinner";
@@ -29,7 +29,7 @@ export function ServerUpgradeSection({ machine, status, organizationSlug }: {
 
   const line = serverUpgradeLine({
     version,
-    status,
+    status: upgradeStatus(status, machine.building),
     release: serverLine === null ? null : releases[channel][serverLine] ?? null,
     latest,
     now,
