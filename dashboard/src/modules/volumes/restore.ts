@@ -58,7 +58,7 @@ export function restoreBackupCommand(
 export async function approvedBackupRestore(
   queryClient: QueryClient,
   organizationSlug: string,
-  staged: RestoreStaged,
+  staged: Pick<RestoreStaged, "namespace" | "source" | "into" | "birth">,
   machine: MachineId,
   backup: { readonly origin: string; readonly manifest: string; readonly record: string; readonly guid: string; readonly snappedAt: number },
 ): Promise<Approved<Signed>> {

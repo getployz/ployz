@@ -51,6 +51,7 @@ const SPINNER_FILES = {
   "components/ui/spinner.tsx": "the primitive",
   "modules/backups/add-bucket-dialog.tsx": "a bucket being saved",
   "modules/backups/backup-list.tsx": "a restore's copy running on its Server",
+  "modules/backups/backup-restore-pending.tsx": "a backup's copy running on its Server",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/VolumeBackups.tsx": "a backup being started",
   "components/ui/switch.tsx": "a switch's new value landing",
   "modules/devices/device-trust.tsx": "a terminal still signing in, and a passkey's approval in flight",

@@ -1,7 +1,7 @@
 /** @data-source remote: the Cluster's bucket and its backups, read from its Servers while a page shows them */
 import { useRef } from "react";
-import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
-import type { ConfigCommand, EnvironmentRef, MachineId, Signed } from "@ployz/sdk";
+import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ConfigCommand, EnvironmentRef, MachineId, RestoreListing, RestoreStaged, Signed } from "@ployz/sdk";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { invalidateViews } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
@@ -58,11 +58,9 @@ type BackupRestoreRun = { readonly volumeId: string; readonly environment: Envir
  * Stages a backup as a new Volume and signs its copy, then leaves the copy running under the restore key, where the
  * new Volume's drawer follows it. One command per restore: a retry of the same choice writes the same id and nonce.
  */
-export function useBackupRestore(organizationSlug: string) {
+function useBackupRestoreRun(organizationSlug: string) {
   const queryClient = useQueryClient();
-  const writer = useStoreWriter(organizationSlug);
-  const minted = useRef(new Map<string, ConfigCommand>());
-  const run = useMutation({
+  return useMutation({
     mutationKey: ["volume-restore", organizationSlug],
     mutationFn: async ({ volumeId, environment, terms, step }: BackupRestoreRun) => {
       for (;;) {
@@ -75,20 +73,53 @@ export function useBackupRestore(organizationSlug: string) {
       invalidateViews(queryClient, organizationSlug, new Set([environmentKey(environment)])),
     ]),
   });
+}
+
+type Staged = Pick<RestoreStaged, "namespace" | "source" | "into" | "birth">;
+
+async function signAndRun(queryClient: QueryClient, run: ReturnType<typeof useBackupRestoreRun>, organizationSlug: string, environment: EnvironmentRef,
+  volumeId: string, staged: Staged, server: MachineId, origin: string, record: string, backup: Backup) {
+  const approved = await approvedBackupRestore(queryClient, organizationSlug, staged, server,
+    { origin, manifest: backup.manifest, record, guid: backup.guid, snappedAt: backup.snappedAt });
+  const terms: RestoreTerms = {
+    namespace: staged.namespace, machine: server, source: staged.source, sourceBirth: null, into: staged.into, birth: staged.birth,
+    point: { guid: backup.guid, takenAtSeconds: Math.floor(backup.snappedAt / 1000) },
+  };
+  run.mutate({ volumeId, environment, terms, step: approved.approval, expiresAt: approved.expiresAt });
+}
+
+/**
+ * Stages a backup as a new Volume and signs its copy, then leaves the copy running under the restore key, where the
+ * new Volume's drawer follows it. One command per restore: a retry of the same choice writes the same id and nonce.
+ */
+export function useBackupRestore(organizationSlug: string) {
+  const queryClient = useQueryClient();
+  const writer = useStoreWriter(organizationSlug);
+  const minted = useRef(new Map<string, ConfigCommand>());
+  const run = useBackupRestoreRun(organizationSlug);
   return async (restore: BackupRestore) => {
     const key = JSON.stringify([restore.environment, restore.name, restore.origin, restore.backup.manifest]);
     const command = minted.current.get(key) ?? restoreBackupCommand(restore.environment, restore.name, { origin: restore.origin, manifest: restore.backup.manifest, snappedAt: restore.backup.snappedAt });
     minted.current.set(key, command);
     const staged = await writer.commit(command);
     if (staged.written !== "restored") throw new Error("The restore wasn't staged. Try again.");
-    const approved = await approvedBackupRestore(queryClient, organizationSlug, staged, restore.server,
-      { origin: restore.origin, manifest: restore.backup.manifest, record: restore.record, guid: restore.backup.guid, snappedAt: restore.backup.snappedAt });
+    await signAndRun(queryClient, run, organizationSlug, restore.environment, staged.volume.id, staged, restore.server, restore.origin, restore.record, restore.backup);
     minted.current.delete(key);
-    const terms: RestoreTerms = {
-      namespace: staged.namespace, machine: restore.server, source: staged.source, sourceBirth: null, into: staged.into, birth: staged.birth,
-      point: { guid: restore.backup.guid, takenAtSeconds: Math.floor(restore.backup.snappedAt / 1000) },
-    };
-    run.mutate({ volumeId: staged.volume.id, environment: restore.environment, terms, step: approved.approval, expiresAt: approved.expiresAt });
     return staged.volume;
+  };
+}
+
+/** A staged backup restore's copy again, from its Store record and the bucket's listing: after a reload or a failed copy. */
+export function useBackupRestoreRetry(organizationSlug: string, environment: EnvironmentRef) {
+  const queryClient = useQueryClient();
+  const overview = useQuery(backupsQuery(organizationSlug));
+  const run = useBackupRestoreRun(organizationSlug);
+  return (volumeId: string, restore: RestoreListing, namespace: string | null) => {
+    const read = overview.data;
+    const { backup, source, into, birth } = restore;
+    if (read?.state !== "ready" || backup === undefined || source === undefined || into === undefined || birth === undefined || namespace === null) return null;
+    const listed = read.volumes.find((volume) => volume.origin === backup.origin)?.backups.find((candidate) => candidate.manifest === backup.manifest);
+    if (listed === undefined) return null;
+    return (server: MachineId) => signAndRun(queryClient, run, organizationSlug, environment, volumeId, { namespace, source, into, birth }, server, backup.origin, read.bucket.record, listed);
   };
 }
