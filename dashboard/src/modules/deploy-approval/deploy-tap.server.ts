@@ -335,7 +335,6 @@ export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string 
   );
 }, Effect.scoped);
 
-/** `parents`, each session-signed one with when a Server admitted it while its session was live. Unread, they stay as they are. */
 const admitted = (organizationId: string, parents: Readonly<Record<string, Parent>>) => Effect.gen(function* () {
   const signed = Object.entries(parents).flatMap(([name, parent]) => parent.parent === "signed" ? [[name, parent] as const] : []);
   if (signed.length === 0) return parents;

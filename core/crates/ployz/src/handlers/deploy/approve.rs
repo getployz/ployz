@@ -1376,7 +1376,6 @@ pub(in crate::handlers) fn ask_data(
     confirm("Use the data marked above?", refusal, declined)
 }
 
-/// What the evidence thread reads once the target is known.
 struct Asked {
     mounts: bool,
     admissions: Vec<SessionAdmission>,
@@ -1384,7 +1383,6 @@ struct Asked {
 
 struct Evidence {
     entry: Member,
-    /// When a Server admitted each session-signed parent while its session was live.
     admitted: Vec<(SessionAdmission, Timestamp)>,
     answers_for_itself: bool,
     /// Each Server this route knew of, by the name it reports.
@@ -1487,8 +1485,6 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<Asked>) ->
     })
 }
 
-/// Each Service of `target`'s last approved version as Ployz Cloud keeps it. A Config
-/// Store too old to answer leaves every Service unknown.
 fn parents(
     store: &Store,
     environment: &EnvironmentRef,
@@ -1503,8 +1499,6 @@ fn parents(
         .unwrap_or_default()
 }
 
-/// Each of `parents` checked against `evidence`'s keys for `cluster`. Without evidence
-/// every one is unknown, whatever Cloud says.
 fn bases(
     parents: BTreeMap<ServiceName, Parent>,
     namespace: &Namespace,

@@ -178,7 +178,6 @@ fn place_service(
     })
 }
 
-/// When a Server admitted a session-signed version while its session was live.
 pub(super) type Admitted<'a> = dyn FnMut(SessionAdmission) -> Option<Timestamp> + 'a;
 
 fn uuid(id: &str) -> Result<Uuid, Error> {
