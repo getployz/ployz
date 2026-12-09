@@ -130,30 +130,9 @@ fn every_template_in_the_built_catalog_plans_commits_and_lowers_cleanly() {
 fn plan_commit_and_lower(spec: TemplateSpec) -> Vec<MissingTemplateSecret> {
     let (_keypair, trusted) = with_cluster_domain();
     let id = spec.id.clone().expect("catalog template has id");
-    let inputs = spec
-        .inputs
-        .iter()
-        .filter(|input| input.required && input.default.is_none())
-        .filter_map(|input| {
-            let value = match input.kind {
-                TemplateInputKind::Secret => return None,
-                TemplateInputKind::String => json!("sample"),
-                TemplateInputKind::Number => json!(input.min.unwrap_or(1.0)),
-                TemplateInputKind::Boolean => json!(false),
-                TemplateInputKind::Select => json!(input.options.first()),
-            };
-            Some((input.key.clone(), value))
-        })
-        .collect();
     let (store, who) = shop();
     let planned = store
-        .read(
-            &who,
-            &TemplatePlanQuery {
-                inputs,
-                ..TemplatePlanQuery::of(spec)
-            },
-        )
+        .read(&who, &TemplatePlanQuery::of(spec))
         .unwrap_or_else(|err| panic!("template {id} failed to plan: {err:?}"));
     store
         .write_trusted(&who, &planned.batch, &trusted)
