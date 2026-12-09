@@ -95,7 +95,10 @@ pub(super) fn attention(
                 .filter(|observed| observed.membership != MembershipObservation::Down)
                 .cloned()
                 .collect::<Vec<_>>();
-            let full = disk_attention(&up);
+            let full = disk_attention(&up)
+                .into_iter()
+                .chain(storage_attention(&up, chrono::Utc::now()))
+                .collect::<Vec<_>>();
             let check = judge(
                 observed,
                 namespace,
@@ -140,6 +143,24 @@ pub(super) fn attention(
             }
         }
     }
+}
+
+fn storage_attention(
+    machines: &[MachineObservation],
+    now: chrono::DateTime<chrono::Utc>,
+) -> Vec<Attention> {
+    super::shared::health::storage_stuck_all(machines)
+        .into_iter()
+        .map(|stuck| {
+            Attention::new(
+                Some(Subject::StorageNotAnswering {
+                    machine: stuck.machine.clone(),
+                }),
+                "storage_not_answering",
+                stuck.reason(now),
+            )
+        })
+        .collect()
 }
 
 fn disk_attention(machines: &[MachineObservation]) -> Vec<Attention> {

@@ -2792,6 +2792,16 @@ fn one_of_each_attention() -> Vec<Attention> {
             "disk_full",
             "Its disk is nearly full.",
         ),
+        {
+            let mut stuck = listed(&[], &[&one]).into_iter().next().unwrap();
+            stuck.machine.runtime.health = Some(ployz_core::MachineHealth {
+                storage: Some(ployz_core::SubsystemHealth::StuckInKernel {
+                    since_unix_seconds: 0,
+                    command: "zpool list".to_owned(),
+                }),
+            });
+            storage_attention(&[stuck], chrono::DateTime::from_timestamp(300, 0).unwrap()).remove(0)
+        },
         no_copies(qualified("app", "web"), "deploy web".to_owned()),
         not_picked_up(
             qualified("app", "web"),
@@ -2824,6 +2834,7 @@ fn every_attention_and_subject_serializes_to_these_bytes() {
             format!(r#"{{"reason":"stopped_for_deploy","message":"A deploy is replacing it on machine-1, or stopped partway there.","next":"ployz service start web","service":"app/web","copies":[{copy}]}}"#),
             r#"{"reason":"machine_down","message":"Down. Its copies serve again once it's back.","machine":"machine-1"}"#.to_owned(),
             r#"{"reason":"disk_full","message":"Its disk is nearly full.","machine":"machine-1"}"#.to_owned(),
+            r#"{"reason":"storage_not_answering","message":"Storage stopped answering 5m ago (`zpool list`). Run `zpool status` on it: `zpool clear` on a suspended Pool, or a reboot, frees it.","machine":"machine-1"}"#.to_owned(),
             r#"{"reason":"no_copies","message":"No copies running. For a global Service, no Server matches its placement.","next":"deploy web","service":"app/web"}"#.to_owned(),
             r#"{"reason":"routes_not_acked","message":"machine-1, machine-2 have not picked up the new copies. Check their network.","service":"app/web","machines":["machine-1","machine-2"]}"#.to_owned(),
             r#"{"reason":"routes_stale_address","message":"machine-1 routes a copy to 10.210.0.1, which its owner does not report. Check its network.","service":"app/web","machine":"machine-1","addresses":["10.210.0.1"]}"#.to_owned(),
@@ -2845,6 +2856,7 @@ fn every_attention_renders_under_the_label_its_subject_gives() {
          web              A deploy is replacing it on machine-1, or stopped partway there.\n\
          machine-1        Down. Its copies serve again once it's back.\n\
          machine-1        Its disk is nearly full.\n\
+         machine-1        Storage stopped answering 5m ago (`zpool list`). Run `zpool status` on it: `zpool clear` on a suspended Pool, or a reboot, frees it.\n\
          web              No copies running. For a global Service, no Server matches its placement.\n\
          web              machine-1, machine-2 have not picked up the new copies. Check their network.\n\
          web              machine-1 routes a copy to 10.210.0.1, which its owner does not report. Check its network.\n"

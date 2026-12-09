@@ -205,6 +205,7 @@ fn server(
             .collect(),
         capabilities: (!machine.runtime.capabilities.is_empty())
             .then(|| machine.runtime.capabilities.clone()),
+        health: machine.runtime.health.clone(),
         settings: ServerSettings {
             accepts_builds: machine.accepts_builds,
             accepts_services: machine.accepts_services,
