@@ -286,15 +286,6 @@ impl Ask<'_> {
         }
     }
 
-    /// Whether a session may sign this. Everything else asks the passkey itself.
-    #[must_use]
-    pub const fn in_session(self) -> bool {
-        matches!(
-            self,
-            Self::Version { forgets: false, .. } | Self::Removal | Self::Login
-        )
-    }
-
     const fn caps(self) -> CapSet {
         CapSet(match self {
             Self::Version {
@@ -355,7 +346,7 @@ pub(super) enum Denied {
 /// passkey, which holds its kind's ceiling over the whole Cluster and every Volume. A grant
 /// signs only a version that forgets nothing, of a Service one of its places holds.
 pub(super) fn allows(kind: KeyKind, grant: Option<&Grant>, ask: Ask<'_>) -> Result<(), Denied> {
-    if !ask.caps().within(kind.ceiling()) || (kind == KeyKind::Session && !ask.in_session()) {
+    if !ask.caps().within(kind.ceiling()) {
         return Err(Denied::Out);
     }
     let Some(grant) = grant else {

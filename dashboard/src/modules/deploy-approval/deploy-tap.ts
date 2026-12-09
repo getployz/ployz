@@ -5,13 +5,13 @@
  * rule approves, shows the lines it signs, and the passkey answers one bundle of them. Cloud only relays the plan, the
  * tag pins and the answer, and each Server checks every step.
  */
-import type { PlanView, PostedVersion, SavedRule, Unsigned, VersionsDraft } from "@ployz/sdk";
+import type { PlanView, PostedVersion, SavedRule, Signed, Unsigned, VersionsDraft } from "@ployz/sdk";
 import { Option, Schema } from "effect";
 import { StoreRefused } from "#/lib/refusal";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import { environmentKey } from "#/modules/config-store/environment-ref";
-import { type SessionOwner, sessionFor, signInSession } from "#/modules/passkeys/browser-session";
-import { type IdentityCard, type OnlyPasskey, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { type Approval, approve, type SessionOwner, type Signer } from "#/modules/passkeys/browser-session";
+import type { IdentityCard, OnlyPasskey } from "#/modules/passkeys/passkey-statement";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { LOSS_MARK } from "#/modules/volume-placement/volume-placement.review";
 import type { DeployPlan, DeploySource, DeployTap } from "./deploy-tap.server";
@@ -92,7 +92,7 @@ export function reviewed(prepared: Prepared, planned: DeployPlan): Prepared {
     ask: {
       namespace: plan.namespace, services: [], draft: null, passkeys: [], command: prepared.command, plan: plan.version,
       prior: null, held: prepared.held, names: new Map(), picks: plan.picks ?? [], away: planned.tap.kind === "ready" ? planned.tap.away : [],
-      inSession: null,
+      asked: null,
     },
   };
 }
@@ -187,7 +187,7 @@ export type Ask = {
   readonly names: ReadonlyMap<string, string>;
   readonly picks: readonly PlannedPick[];
   readonly away: readonly string[];
-  readonly inSession: VersionsAsked | null;
+  readonly asked: VersionsAsked | null;
 };
 
 /** Why a Deploy goes without the automatic deploy rule it needs, so pushes wait; `unchecked` when they may not. */
@@ -272,7 +272,7 @@ export async function prepareDeploy(
       namespace: plan.namespace, services: draft.steps.map((step) => step.service), draft, passkeys: gate.passkeys,
       command: bound, plan: plan.version, prior: rule === null || draft.source === undefined ? null : priorFor(rule.view, draft.source), held, picks,
       away: gate.away,
-      inSession: onlyVersions(draft) ? draftedFrom : null,
+      asked: draftedFrom,
       names: new Map((plan.target ?? []).flatMap((spec) => {
         const id = spec.container.labels?.["cloud.ployz.service.id"];
         return id === undefined ? [] : [[id, spec.name] as const];
@@ -281,29 +281,23 @@ export async function prepareDeploy(
   };
 }
 
-const decodeSteps = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ steps: Schema.Array(Schema.Struct({ kind: Schema.String })) })));
-
-const onlyVersions = (draft: VersionsDraft) => draft.source === undefined && (draft.selected ?? []).length === 0
-  && Option.match(decodeSteps(draft.bundle), { onNone: () => false, onSome: ({ steps }) => steps.every(({ kind }) => kind === "deploy") });
-
 export type Answer = { readonly versions: PostedVersion[]; readonly rule?: SavedRule; readonly selected?: SignedPick[] };
 
-type Signing = Pick<Ask, "draft" | "inSession" | "passkeys" | "prior">;
+type Signing = Pick<Ask, "draft" | "asked" | "passkeys" | "prior">;
 
-async function answerBundle(ask: Signing & { readonly draft: VersionsDraft }, owner: SessionOwner | null, card: IdentityCard) {
-  const place = owner === null || ask.inSession === null ? null : { ...owner, cluster: ask.inSession.cluster };
-  const session = place === null ? null : await sessionFor(place, ask.passkeys, Date.now(), card);
-  if (session === null || ask.inSession === null) return { draft: ask.draft, proposal: await signWithPasskey(ask.draft.bundle, "workflow", ask.passkeys, card) };
+const REDRAFT = "This browser couldn't draft the deploy.";
+
+export async function draftFor(signer: Signer, shown: VersionsDraft, asked: VersionsAsked | null): Promise<VersionsDraft> {
+  if (signer === "passkey") return shown;
+  if (asked === null) throw new Error(REDRAFT);
   const { versionSteps } = await import("@ployz/sdk/authority");
   const now = Date.now();
-  const draft = versionSteps({ ...ask.inSession, issued_at: now, expires_at: now + WINDOW_MS, signer: "session" });
-  if (draft === null) throw new Error("This browser couldn't draft the deploy.");
-  return { draft, proposal: await signInSession(session, draft.bundle, "workflow") };
+  const draft = versionSteps({ ...asked, issued_at: now, expires_at: now + WINDOW_MS, signer });
+  if (draft === null) throw new Error(REDRAFT);
+  return draft;
 }
 
-export async function signVersions(ask: Signing, owner: SessionOwner | null = null, card: IdentityCard = "shown"): Promise<Answer> {
-  if (ask.draft === null) return { versions: [] };
-  const { draft, proposal } = await answerBundle({ ...ask, draft: ask.draft }, owner, card);
+function answerOf(draft: VersionsDraft, proposal: Signed, prior: SavedRule["prior"]): Answer {
   const versions = draft.steps.map((step) => {
     const posted: PostedVersion = { statement: { body: step.body, signatures: [], proposal }, births: step.births };
     if (step.tag !== undefined) posted.pin = { tag: step.tag, image: step.image };
@@ -315,8 +309,24 @@ export async function signVersions(ask: Signing, owner: SessionOwner | null = nu
   const source = draft.source;
   if (source === undefined) return { versions, ...selected };
   const withdrawals = withdrawalsOf(draft, proposal);
-  const rule: SavedRule = { rule: { body: source.body, signatures: [], proposal }, births: source.births ?? {}, prior: ask.prior };
+  const rule: SavedRule = { rule: { body: source.body, signatures: [], proposal }, births: source.births ?? {}, prior };
   return { versions, ...selected, rule: withdrawals.length > 0 ? { ...rule, withdrawals } : rule };
+}
+
+export async function signVersions(ask: Signing, owner: SessionOwner | null = null, card: IdentityCard = "shown"): Promise<Approval<Answer>> {
+  const shown = ask.draft;
+  if (shown === null) {
+    const answer: Answer = { versions: [] };
+    return { answer, send: (deliver) => deliver(answer) };
+  }
+  return approve({
+    owner, cluster: ask.asked?.cluster ?? null, purpose: "workflow", passkeys: ask.passkeys, card,
+    signers: shown.source !== undefined || (shown.selected ?? []).length > 0 ? { witnessed: "bundle" } : undefined,
+    answer: async (signer, sign) => {
+      const draft = await draftFor(signer, shown, ask.asked);
+      return answerOf(draft, await sign(draft.bundle), ask.prior);
+    },
+  });
 }
 
 /** `command` carrying `answer`. */
@@ -397,7 +407,7 @@ export async function signPlanned(plan: PlanView, tap: Extract<DeployTap, { kind
       seed: [...crypto.getRandomValues(new Uint8Array(16))], against: tap.against, commits: [],
     };
     const draft = versionSteps(asked);
-    if (draft !== null) versions.push(...(await signVersions({ draft, inSession: asked, passkeys: tap.passkeys, prior: null }, owner)).versions);
+    if (draft !== null) versions.push(...(await signVersions({ draft, asked, passkeys: tap.passkeys, prior: null }, owner)).answer.versions);
   }
   return versions;
 }

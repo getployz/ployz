@@ -808,7 +808,7 @@ fn a_pick_for_a_service_its_producer_doesnt_build_signs_nothing() {
 mod session_parent {
     use super::*;
     use crate::authority::{
-        OwnSession, PayloadDigest, SessionGrant, SessionTerms,
+        OwnSession, PayloadDigest, SessionClock, SessionGrant, SessionTerms, SessionWitness,
         trusted_key::{PasskeyApprover, TrustedPasskey},
     };
 
@@ -884,6 +884,61 @@ mod session_parent {
                 .any(|change| change == "against an unchecked version"),
             "{:?}",
             summary.changes
+        );
+    }
+
+    #[test]
+    fn a_rule_a_session_saved_opens_while_it_is_live_and_after_only_where_a_member_saw_it() {
+        let mut asked = saving(None, view_json()["sources"].clone());
+        asked.signer = SignerKey::Session(OwnSession::Session);
+        let draft = asked.draft().unwrap().unwrap();
+        let rule: AutoDeployRule = from_canonical(&draft.source.as_ref().unwrap().body).unwrap();
+        let plan: ProposalApproval = serde_json::from_str(&draft.bundle).unwrap();
+        let passkey = Authenticator::es256(4);
+        let browser = Signer::from_seed(&[21; 32]);
+        let cluster = SealingPublicKey::from_bytes(CLUSTER);
+        let grant = Signed::unsigned(&SessionGrant::drafted(&SessionTerms {
+            cluster,
+            key: browser.public(),
+            issued_at: plan.issued_at,
+        }))
+        .unwrap();
+        let grant = grant.clone().answered(passkey.answer(&Answer {
+            challenge: &grant.challenge(),
+            ..HONEST
+        }));
+        let bundle = Signed::in_session(&plan, &browser, grant).unwrap();
+        let step = Signed::proposed(&rule, bundle).unwrap();
+        let opens = |now: u64, witnessed| {
+            let trusted = trusting(&passkey).with_session_clock(SessionClock {
+                cluster,
+                now: plan.issued_at.plus(now),
+                ended: Vec::new(),
+                witnessed,
+            });
+            verify_signature(
+                crate::authority::Budget::default()
+                    .charge(&step, &trusted)
+                    .unwrap(),
+                Some(cluster),
+            )
+            .map(|_| ())
+        };
+        let seen = SessionWitness::of(&step).unwrap();
+        assert_eq!(opens(60_000, Vec::new()), Ok(()));
+        assert_eq!(
+            opens(20 * 60_000, Vec::new()),
+            Err(AuthorityRefusal::Expired)
+        );
+        assert_eq!(
+            opens(
+                20 * 60_000,
+                vec![crate::authority::Witnessed {
+                    witness: seen,
+                    seen_at: plan.issued_at.plus(60_000)
+                }]
+            ),
+            Ok(())
         );
     }
 }

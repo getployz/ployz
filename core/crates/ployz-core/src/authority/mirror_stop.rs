@@ -105,14 +105,15 @@ impl MirrorStopStep {
         Ok((body, bundle))
     }
 
-    /// The removal `terms` names as step 0 of a bundle a passkey answers.
+    /// The removal `terms` names as step 0 of a bundle `signer` answers.
     ///
     /// # Errors
     /// Returns a body that has no canonical form.
-    pub fn passkey_step(
+    pub fn step(
         terms: &MirrorStopTerms,
+        signer: SignerKey,
     ) -> Result<MirrorStopDraft, super::canonical::CanonicalError> {
-        let (body, bundle) = Self::drafted(terms, SignerKey::Passkey(super::OwnPrompt::Passkey))?;
+        let (body, bundle) = Self::drafted(terms, signer)?;
         Ok(MirrorStopDraft {
             step: super::canonical::to_canonical(&body)?,
             bundle: super::canonical::to_canonical(&bundle)?,

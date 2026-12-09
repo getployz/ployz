@@ -41,8 +41,8 @@ use crate::{
     SHARE_SEALING_KEY_CAPABILITY, SIGNED_VERSION_CAPABILITY, SIGNED_VERSION_PROPOSAL_CAPABILITY,
     SNAPSHOT_VOLUME_CAPABILITY, TAIL_LOGS_CAPABILITY, TRASH_APPROVAL_CAPABILITY,
     UPDATE_CONTAINER_LIMITS_CAPABILITY, UPDATE_CONTAINER_PLACEMENT_CAPABILITY,
-    UPDATE_MACHINE_CAPABILITY, UPGRADE_EXACT_CAPABILITY, WRAP_RECOVERY_COPY_CAPABILITY,
-    WRAP_SEALING_KEY_CAPABILITY,
+    UPDATE_MACHINE_CAPABILITY, UPGRADE_EXACT_CAPABILITY, WITNESS_SESSION_CAPABILITY,
+    WRAP_RECOVERY_COPY_CAPABILITY, WRAP_SEALING_KEY_CAPABILITY,
 };
 
 /// A statement a trusted key signs that admits an Operator's call.
@@ -168,6 +168,7 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (FORGET_MACHINE_CAPABILITY, Signed(&[Statement::Removal])),
     (END_SESSION_CAPABILITY, Signed(&[Statement::Session])),
     (ADMITTED_VERSIONS_CAPABILITY, Read),
+    (WITNESS_SESSION_CAPABILITY, Signed(&[Statement::Session])),
     (LIST_CONTAINERS_CAPABILITY, Read),
     (INSPECT_CONTAINER_CAPABILITY, Read),
     (
@@ -569,6 +570,12 @@ pub const CASES: &[Case] = &[
         "no signature",
         "an EndSession its session's key did not sign, from Cloud",
         Expected::Refused(&[END_SESSION_CAPABILITY]),
+    ),
+    case(
+        WITNESS_SESSION_CAPABILITY,
+        "no live session",
+        "a WitnessSession of a statement no live session signed, from Cloud",
+        Expected::Refused(&[WITNESS_SESSION_CAPABILITY]),
     ),
     case(
         ENSURE_CONTAINER_CAPABILITY,

@@ -2,7 +2,7 @@ import { passkeyRemovalSteps } from "@ployz/sdk/authority";
 import { useQueryClient } from "@tanstack/react-query";
 import { signKeyRemovalServerFn } from "#/modules/key-removal/key-removal.functions";
 import { type KeyRemoval, keyRemovalsQueryOptions } from "#/modules/key-removal/key-removal.queries";
-import { passkeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { approve } from "#/modules/passkeys/browser-session";
 
 const WINDOW_MS = 10 * 60_000;
 
@@ -15,7 +15,7 @@ export function useSignKeyRemoval(organizationSlug: string) {
     const draft = passkeyRemovalSteps({
       cluster, keys: removal.keys, operation: crypto.randomUUID().replaceAll("-", ""), issued_at: now, expires_at: now + WINDOW_MS,
     });
-    const bundle = await signWithPasskey(draft.bundle, "workflow").catch((error) => { throw passkeyDeclined(error); });
+    const { answer: bundle } = await approve({ owner: null, cluster, purpose: "workflow", signers: "passkey", answer: (_, sign) => sign(draft.bundle) });
     const steps = draft.steps.map((body) => JSON.stringify({ body, signatures: [], proposal: bundle }));
     const view = await signKeyRemovalServerFn({ data: { organizationSlug, userId: removal.userId, steps } });
     queryClient.setQueryData(options.queryKey, view);

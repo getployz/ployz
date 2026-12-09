@@ -1,15 +1,10 @@
-/**
- * Preview settings signed in this browser: the preview rule is drafted with the ployz-core code the Servers check, and
- * the person's passkey answers it with a prompt of its own. Turning previews off signs the rule's ending generation.
- * A pull request from a fork, or by someone outside the organization, deploys one commit at a time: the person's
- * passkey approves that commit for that preview. Cloud only relays the views and the answers; each Server checks them.
- */
 import type { PreviewRuleQuery, PreviewRuleView, PreviewSettings, Signed } from "@ployz/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { ownerLookup } from "#/modules/deploy-approval/source-step";
-import { PasskeyDeclined, passkeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { type Approval, approve, type SessionOwner, type Signer } from "#/modules/passkeys/browser-session";
+import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { type Problem, refusalProblem } from "#/modules/passkeys/passkey-trouble";
 import { StoreRefused } from "#/lib/refusal";
 import { preparePreviewSigningServerFn } from "./preview-sign.functions";
@@ -40,13 +35,10 @@ async function signing(organizationSlug: string, namespace: string, ruleQuery?: 
   return ready;
 }
 
-async function answer(body: string, passkeys: Awaited<ReturnType<typeof signing>>["passkeys"], purpose: "rule" | "commit" = "rule"): Promise<Signed> {
-  try {
-    return await signWithPasskey(body, purpose, passkeys ?? undefined);
-  } catch (error) {
-    throw passkeyDeclined(error);
-  }
-}
+type Ready = Awaited<ReturnType<typeof signing>>;
+
+const answer = (owner: SessionOwner | null, ready: Ready, purpose: "rule" | "commit", draft: (signer: Signer) => string): Promise<Approval<Signed>> =>
+  approve({ owner, cluster: ready.cluster, purpose, signers: { witnessed: purpose }, passkeys: ready.passkeys ?? undefined, answer: (signer, sign) => sign(draft(signer)) });
 
 const drafted = <T>(draft: () => T) => {
   try {
@@ -56,7 +48,7 @@ const drafted = <T>(draft: () => T) => {
   }
 };
 
-export type PreviewRuleDraft = { readonly body: string; readonly passkeys: Awaited<ReturnType<typeof signing>>["passkeys"] };
+export type PreviewRuleDraft = { readonly body: string; readonly ready: Ready; readonly draft: (signer: Signer) => string };
 
 export async function draftPreviewRule(input: {
   readonly organizationSlug: string;
@@ -70,43 +62,36 @@ export async function draftPreviewRule(input: {
   const owner = await ownerLookup(input.queryClient, input.organizationSlug)(input.query.repository, input.repositoryId);
   if ("problem" in owner) throw new PreviewSignRefused(owner.problem);
   const { previewRuleBody } = await import("@ployz/sdk/authority");
-  const draft = drafted(() => previewRuleBody({ ...input.view, pins: ready.pins }, {
+  const terms = {
     cluster: ready.cluster,
     machines: [...machineIds(input.servers)].sort(),
     owner_id: owner.ownerId,
     new_rule: hex(crypto.getRandomValues(new Uint8Array(16))),
-    issued_at: Date.now(),
-    signer: "passkey",
-  }));
-  return { body: draft.body, passkeys: ready.passkeys };
+  };
+  const draft = (signer: Signer) => drafted(() => previewRuleBody({ ...input.view, pins: ready.pins }, { ...terms, issued_at: Date.now(), signer })).body;
+  return { body: draft("passkey"), ready, draft };
 }
 
-export const signPreviewRule = (draft: PreviewRuleDraft): Promise<Signed> => answer(draft.body, draft.passkeys);
+export const signPreviewRule = (owner: SessionOwner | null, draft: PreviewRuleDraft) => answer(owner, draft.ready, "rule", draft.draft);
 
-/** The ending generation of the preview rule `view` keeps, answered by the person's passkey. */
-export async function signPreviewEnd(organizationSlug: string, view: PreviewRuleView): Promise<Signed> {
+export async function signPreviewEnd(organizationSlug: string, owner: SessionOwner | null, view: PreviewRuleView) {
   const ready = await signing(organizationSlug, view.namespace);
   const { previewRuleEndBody } = await import("@ployz/sdk/authority");
-  const draft = drafted(() => previewRuleEndBody(view, { issued_at: Date.now(), signer: "passkey" }));
-  return answer(draft.body, ready.passkeys);
+  return answer(owner, ready, "rule", (signer) => drafted(() => previewRuleEndBody(view, { issued_at: Date.now(), signer })).body);
 }
 
-/**
- * `commit` of a pull request approved for its one preview, in `namespace`, under the preview rule `settings` keep,
- * answered by the person's passkey. A later commit needs its own.
- */
-export async function signCommitApproval(input: {
+export async function signCommitApproval(owner: SessionOwner | null, input: {
   readonly organizationSlug: string;
   readonly settings: PreviewSettings;
   readonly repositoryId: number;
   readonly commit: string;
   readonly namespace: string;
-}): Promise<Signed> {
+}) {
   const rule = ruleBody(input.settings.rule);
   if (rule === null) throw new PreviewSignRefused("Preview settings couldn't be read. Reload and try again.");
   const ready = await signing(input.organizationSlug, input.namespace);
   const { commitApprovalBody } = await import("@ployz/sdk/authority");
-  const body = drafted(() => commitApprovalBody({
+  return answer(owner, ready, "commit", (signer) => drafted(() => commitApprovalBody({
     cluster: ready.cluster,
     rule: rule.rule,
     generation: input.settings.generation,
@@ -114,7 +99,6 @@ export async function signCommitApproval(input: {
     commit: input.commit,
     namespace: input.namespace,
     issued_at: Date.now(),
-    signer: "passkey",
-  }));
-  return answer(body, ready.passkeys, "commit");
+    signer,
+  })));
 }

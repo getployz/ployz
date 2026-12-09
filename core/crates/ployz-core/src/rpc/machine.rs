@@ -13,7 +13,10 @@ use crate::{
     AdvertisedEndpoint, CapabilityName, Machine, MachineId, MachineName, MachineObservation,
     MachineRuntime, MachineUpdate, PinnedAddresses, SelectedEndpoint, StorageChoice,
     WireGuardPublicKey,
-    authority::{EndSession, RemovalApproval, SessionAdmission, Signed, Timestamp},
+    authority::{
+        AutoDeployRule, CommitApproval, EndSession, ProposalApproval, RemovalApproval,
+        SessionAdmission, Signed, Timestamp,
+    },
 };
 
 /// The empty payload of the capability-description command.
@@ -156,6 +159,28 @@ pub enum SessionEnded {
     Ended,
     /// The session's window had already closed here.
     Over,
+}
+
+/// What a browser's session signed that Ployz Cloud keeps for later, handed to a Server
+/// while the session is live so it stands after it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct WitnessSessionRequest {
+    pub signed: SessionSigned,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", content = "statement", rename_all = "snake_case")]
+pub enum SessionSigned {
+    Rule(Signed<AutoDeployRule>),
+    Commit(Signed<CommitApproval>),
+    Bundle(Signed<ProposalApproval>),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SessionWitnessed {
+    pub at: Timestamp,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

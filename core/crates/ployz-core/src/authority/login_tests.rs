@@ -236,6 +236,7 @@ fn a_live_session_signs_in_as_its_passkey_and_an_ended_one_does_not() {
             cluster: cluster(),
             now: at(now),
             ended,
+            witnessed: Vec::new(),
         })
     };
     let live = clocked(Vec::new());

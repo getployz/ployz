@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as functions from "#/modules/machines/machine-removal.functions";
 import * as attempts from "#/modules/machines/machine-removal.queries";
 import * as approval from "#/modules/machines/removal-approval";
+import { approved } from "#/modules/passkeys/browser-session.test-fixture";
 import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
 import * as runtime from "#/providers/runtime-provider";
 import { RemoveServerSection } from "./remove-server-section";
@@ -42,7 +43,7 @@ async function typedForget() {
   vi.spyOn(functions, "loadMachineDataLossServerFn").mockRejectedValue(new Error("offline"));
   let asked = 0;
   const sign = vi.spyOn(approval, "signRemovalInOrganization")
-    .mockImplementation(async () => ({ body: `removal ${asked += 1}`, signatures: [], assertions: [] }));
+    .mockImplementation(async () => approved({ body: `removal ${asked += 1}`, signatures: [], assertions: [] }));
   fireEvent.click(await renderOffline());
   const dialog = await screen.findByRole("alertdialog", { name: "Forget web-1?" });
   fireEvent.change(within(dialog).getByRole("textbox", { name: "Type web-1 to confirm" }), { target: { value: "web-1" } });

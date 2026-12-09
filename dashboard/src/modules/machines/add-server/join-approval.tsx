@@ -7,7 +7,8 @@ import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { ANSWER_KEPT_MS, keptAnswer, serverDistrust, type Kept } from "#/modules/passkeys/kept-answer";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
-import { type OnlyPasskey, PasskeyDeclined, passkeyDeclined, problemOf, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { approve } from "#/modules/passkeys/browser-session";
+import { type OnlyPasskey, PasskeyDeclined, problemOf } from "#/modules/passkeys/passkey-statement";
 import { approvePasskeyJoinServerFn } from "#/modules/machines/add-server/passkey-join.functions";
 import { cannotApprove, type PendingJoin } from "#/modules/machines/add-server/join-refusal";
 import { pendingJoinsKey } from "#/modules/machines/add-server/passkey-join.queries";
@@ -20,11 +21,11 @@ const APPROVAL_WINDOW_MS = 10 * 60_000;
  */
 async function answerJoin(join: JoinApproval, only?: OnlyPasskey, now = Date.now()): Promise<Signed> {
   const draft = passkeyJoinStep(join, crypto.randomUUID().replaceAll("-", ""), now, Math.min(join.expires_at, now + APPROVAL_WINDOW_MS));
-  try {
-    return { body: draft.step, signatures: [], proposal: await signWithPasskey(draft.bundle, "workflow", only && [only]) };
-  } catch (error) {
-    throw passkeyDeclined(error);
-  }
+  const { answer } = await approve({
+    owner: null, cluster: join.cluster, purpose: "workflow", signers: "passkey", passkeys: only && [only],
+    answer: async (_, sign) => ({ body: draft.step, signatures: [], proposal: await sign(draft.bundle) }),
+  });
+  return answer;
 }
 
 export function JoinApprovalRow({ organizationSlug, pending }: { organizationSlug: string; pending: PendingJoin }) {

@@ -3,6 +3,7 @@ use ployz_core::{
     SnapshotGuid, VolumeOrigin,
     authority::{
         ConfirmedMirror, ConfirmedVolume, OwnPrompt, ProposalRef, SignerKey, SkippedHolder,
+        Timestamp,
     },
     baton::{MirrorBaton, Passed, ServiceBirth, Skipped, StampedBaton},
 };

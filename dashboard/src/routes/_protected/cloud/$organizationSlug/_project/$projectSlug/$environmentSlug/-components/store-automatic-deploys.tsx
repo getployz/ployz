@@ -12,11 +12,13 @@ import { StoreRefused } from "#/lib/refusal";
 import { prepareSaveTapServerFn } from "#/modules/deploy-approval/deploy-tap.functions";
 import { keptAnswer } from "#/modules/deploy-approval/kept-answer";
 import { keptRules, sourceName } from "#/modules/deploy-approval/source-step";
+import type { Approval } from "#/modules/passkeys/browser-session";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
+import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { type Problem, refusalProblem } from "#/modules/passkeys/passkey-trouble";
 import { writeFailure } from "#/modules/previews/preview-writes";
-import { answerRule, draftEnd, RuleRefused } from "./auto-deploy-rule";
+import { approveRuleEnd, RuleRefused } from "./auto-deploy-rule";
 
 type Place = { organizationSlug: string; projectSlug: string; environmentSlug: string };
 
@@ -74,11 +76,11 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
   );
 }
 
-async function trustedPasskeys(organizationSlug: string, environment: EnvironmentRef) {
+async function ruleGate(organizationSlug: string, environment: EnvironmentRef) {
   const read = await prepareSaveTapServerFn({ data: { organizationSlug, environment, gate: true } }).catch(() => null);
   const tap = read?.kind === "view" ? read.tap : null;
   if (tap?.kind === "refused" && tap.passkey === "untrusted") throw new PasskeyDeclined(tap);
-  return tap?.kind === "ready" ? tap.passkeys : undefined;
+  return tap?.kind === "ready" ? tap : null;
 }
 
 function RevokeDialog({ organizationSlug, environment, view, rule, onClose, commit }: {
@@ -92,19 +94,17 @@ function RevokeDialog({ organizationSlug, environment, view, rule, onClose, comm
   const [busy, setBusy] = useState<"passkey" | "revoking" | null>(null);
   const [failed, setFailed] = useState<Problem | null>(null);
   const [unanswered, setUnanswered] = useState(false);
-  const [revocations] = useState(() => keptAnswer<Signed>());
+  const [revocations] = useState(() => keptAnswer<Approval<Signed>>());
+  const owner = useSessionOwner(organizationSlug);
 
   const end = async () => {
     if (busy !== null) return;
     setBusy("passkey");
     setFailed(null);
     try {
-      const signed = await revocations.of(rule.rule, async () => {
-        const trusted = await trustedPasskeys(organizationSlug, environment);
-        return answerRule(await draftEnd(view, rule), trusted);
-      });
+      const signed = await revocations.of(rule.rule, async () => approveRuleEnd(owner, await ruleGate(organizationSlug, environment), view, rule));
       setBusy("revoking");
-      await commit(signed);
+      await signed.send(commit);
       onClose();
     } catch (error) {
       setUnanswered(false);

@@ -2,12 +2,8 @@
  * A passkey's own answer to one statement. The browser writes the statement's canonical body, and the person's passkey
  * answers a challenge that is the digest of its signing input, so the answer covers that body and nothing else. No
  * browser key is lent and nothing outlives the prompt.
- *
- * Servers take such an answer for an automatic deploy rule, which stands for every future push, for one commit a
- * preview builds, and for a Private Access approval, which names the one sealed key a router may join a tailnet with.
- * Cloud takes one for a Proposal's approval.
  */
-import type { PasskeyAssertion, Signed } from "@ployz/sdk";
+import type { PasskeyAssertion } from "@ployz/sdk";
 import { base64url } from "#/lib/bytes";
 import { identityStep } from "./identity-step";
 import type { Problem } from "./passkey-trouble";
@@ -97,15 +93,7 @@ async function promptPasskey(
 
 export type IdentityCard = "shown" | "skipped";
 
-/**
- * `body`, a statement of `purpose` in canonical form, answered by the person's passkey with a prompt of its own. The
- * envelope carries no signature and no grant: the answer is the approval.
- */
-export async function signWithPasskey(body: string, purpose: Purpose, only?: readonly OnlyPasskey[], card: IdentityCard = "shown"): Promise<Signed> {
-  const challenge = await statementChallenge(body, purpose);
-  const assertion = card === "skipped" ? await promptPasskey(challenge, only) : await passkeyAnswer(challenge, only);
-  return { body, signatures: [], assertions: [assertion] };
-}
+export const passkeyPrompt = (challenge: Uint8Array<ArrayBuffer>, only?: readonly OnlyPasskey[]): Promise<PasskeyAssertion> => promptPasskey(challenge, only);
 
 /** `prompt`'s answer, or what to tell a person whose passkey didn't give one. */
 export async function askPasskey<T>(prompt: () => Promise<T>): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly problem: Problem }> {

@@ -7,11 +7,11 @@
 import type { ConfigCommand, PostedVersion, RuleView, SavedRule, VersionsDraft } from "@ployz/sdk";
 import type { sourceNeed } from "@ployz/sdk/authority";
 import { StoreRefused } from "#/lib/refusal";
+import { type Approval, approve, type SessionOwner } from "#/modules/passkeys/browser-session";
 import type { OnlyPasskey } from "#/modules/passkeys/passkey-statement";
-import { signWithPasskey } from "#/modules/passkeys/passkey-statement";
-import { namesReview } from "./deploy-tap";
+import { draftFor, namesReview } from "./deploy-tap";
 import type { SaveTap } from "./deploy-tap.server";
-import { draftSource, type OwnerOf, priorFor, withdrawalsOf, withdrawnFrom } from "./source-step";
+import { draftSource, type OwnerOf, priorFor, type VersionsAsked, withdrawalsOf, withdrawnFrom } from "./source-step";
 
 /** A Save as the Store takes it. */
 export type Publish = Extract<ConfigCommand, { command: "publish" }>;
@@ -22,6 +22,7 @@ const WINDOW_MS = 10 * 60_000;
 /** What the sheet asks the person to sign before the Save, and the Save it sends with their answer. */
 export type SaveAsk = {
   readonly draft: VersionsDraft & { readonly source: NonNullable<VersionsDraft["source"]> };
+  readonly asked: VersionsAsked;
   readonly passkeys: readonly OnlyPasskey[];
   readonly command: Publish;
   readonly prior: SavedRule["prior"];
@@ -96,21 +97,27 @@ export async function prepareSave(command: Publish, read: ReadSave, ownerOf: Own
   return {
     kind: "ask",
     ask: {
-      draft: { ...signed, source: signed.source }, passkeys: gate.passkeys, review: view.version,
+      draft: { ...signed, source: signed.source }, asked: drafted.asked, passkeys: gate.passkeys, review: view.version,
       command: { ...command, version: command.version ?? view.version }, prior: priorFor(view, signed.source),
       stops: withdrawnFrom(signed),
     },
   };
 }
 
-/** `ask`'s rule, answered by the person's passkey as the one step of its bundle, as the Save carries it. */
-export async function signRule(ask: SaveAsk): Promise<SavedRule> {
-  const proposal = await signWithPasskey(ask.draft.bundle, "workflow", ask.passkeys);
-  const rule: PostedVersion["statement"] = { body: ask.draft.source.body, signatures: [], proposal };
-  const withdrawals = withdrawalsOf(ask.draft, proposal);
-  const saved: SavedRule = { rule, births: ask.draft.source.births ?? {}, prior: ask.prior };
-  if (withdrawals.length > 0) saved.withdrawals = withdrawals;
-  return saved;
+export function signRule(ask: SaveAsk, owner: SessionOwner | null): Promise<Approval<SavedRule>> {
+  return approve({
+    owner, cluster: ask.asked.cluster, purpose: "workflow", passkeys: ask.passkeys, signers: { witnessed: "bundle" },
+    answer: async (signer, sign) => {
+      const draft = await draftFor(signer, ask.draft, ask.asked);
+      const source = draft.source ?? ask.draft.source;
+      const proposal = await sign(draft.bundle);
+      const rule: PostedVersion["statement"] = { body: source.body, signatures: [], proposal };
+      const withdrawals = withdrawalsOf(draft, proposal);
+      const saved: SavedRule = { rule, births: source.births ?? {}, prior: ask.prior };
+      if (withdrawals.length > 0) saved.withdrawals = withdrawals;
+      return saved;
+    },
+  });
 }
 
 /** A rule answered for review `review` whose Save the Store asked to confirm: the confirmed retry carries it. */

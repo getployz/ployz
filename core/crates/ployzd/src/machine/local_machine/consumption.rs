@@ -1266,6 +1266,7 @@ impl ConsumptionLog {
                     cluster,
                     now,
                     ended,
+                    witnessed: Vec::new(),
                 }))
             })
         })

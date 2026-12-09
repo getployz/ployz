@@ -8,7 +8,7 @@ import { StoreRefused } from "#/lib/refusal";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { invalidateViews } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
-import { answeredInSession, dropSession, type SessionOwner, sessionOver, warmCloudClock } from "#/modules/passkeys/browser-session";
+import { type Approval, type SessionOwner, warmCloudClock } from "#/modules/passkeys/browser-session";
 import { ProblemAlert, useProblemToast } from "#/modules/passkeys/passkey-problem";
 import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import { passkeyDeclined } from "#/modules/passkeys/passkey-statement";
@@ -32,7 +32,7 @@ class DeployNotSent extends Error {}
  */
 type Open = {
   ask: Ask; handles: readonly string[]; settle: (failed: Error | null) => void;
-  problem: Problem | null; stuck?: "replan" | "cancel"; answer?: Answer;
+  problem: Problem | null; stuck?: "replan" | "cancel"; answer?: Approval<Answer>;
 };
 
 /** Tells the person their Deploy went without the automatic deploy rule, and why. */
@@ -90,7 +90,7 @@ export function useDeployTap(organizationSlug: string) {
       }
     },
     ask: async (ask, handles) => {
-      if (ask.inSession !== null) warmCloudClock();
+      if (ask.asked !== null) warmCloudClock();
       const failed = await new Promise<Error | null>((settle) => setOpen({ ask, handles, settle, problem: null }));
       if (failed !== null) throw failed;
     },
@@ -124,22 +124,16 @@ export function useDeployTap(organizationSlug: string) {
         }
       }
       setBusy("deploying");
-      await writer.commit(withAnswer(current.ask.command, answer), [...current.handles, "conflict"]);
+      await answer.send((signed) => writer.commit(withAnswer(current.ask.command, signed), [...current.handles, "conflict"]));
       close(current, null);
       warnHeld(current.ask.held);
     } catch (error) {
       // The caller asks its own question (a Volume-loss confirm), and its accepted retry reuses this answer.
       if (error instanceof StoreRefused && current.handles.includes(error.code)) {
         if (answer !== undefined) {
-          pending.current = { plan: current.ask.plan, place: environmentKey(current.ask.command.environment), answer, held: current.ask.held };
+          pending.current = { plan: current.ask.plan, place: environmentKey(current.ask.command.environment), answer: answer.answer, held: current.ask.held };
         }
         return close(current, error);
-      }
-      const cluster = current.ask.inSession?.cluster;
-      if (error instanceof StoreRefused && signer !== null && cluster !== undefined && sessionOver(error.message)
-        && answeredInSession(answer?.versions[0]?.statement)) {
-        await dropSession({ ...signer, cluster });
-        return await approve({ ...current, answer: undefined }, null);
       }
       if (error instanceof StoreRefused) return await replan(current, refusalProblem(error));
       // The Store may have admitted it: a resend carries the same Deploy and versions, so it can't admit twice.

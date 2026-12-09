@@ -10,7 +10,8 @@ import { Button } from "#/components/ui/button";
 import { toErrorMessage } from "#/lib/error-message";
 import { keptAnswer, type Kept } from "#/modules/passkeys/kept-answer";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
-import { PasskeyDeclined, passkeyDeclined, problemOf, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { approve } from "#/modules/passkeys/browser-session";
+import { PasskeyDeclined, passkeyDeclined, problemOf } from "#/modules/passkeys/passkey-statement";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { trustMemberPasskeyServerFn } from "#/modules/passkeys/passkeys.functions";
 import { SettingsList, SettingsListItem } from "#/components/settings/settings-list";
@@ -28,7 +29,11 @@ async function approvePasskey(ask: TrustAsk, terms: Terms): Promise<Signed> {
     cluster: terms.cluster, passkey: ask.passkey, members: terms.members,
     operation: crypto.randomUUID().replaceAll("-", ""), issued_at: now, expires_at: now + APPROVAL_WINDOW_MS,
   });
-  return { body: draft.step, signatures: [], proposal: await signWithPasskey(draft.bundle, "workflow") };
+  const { answer } = await approve({
+    owner: null, cluster: terms.cluster, purpose: "workflow", signers: "passkey",
+    answer: async (_, sign) => ({ body: draft.step, signatures: [], proposal: await sign(draft.bundle) }),
+  });
+  return answer;
 }
 
 export function TrustAsksSection({ organizationSlug }: { organizationSlug: string }) {

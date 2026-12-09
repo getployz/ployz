@@ -1,9 +1,9 @@
-export type StartProgress = { approval: string | null; taken: boolean; expiresAt?: number };
+export type StartProgress<A> = { approval: A | null; taken: boolean; expiresAt?: number };
 
-export async function confirmThenRecord<T>(progress: StartProgress, steps: {
-  readonly sign: () => Promise<string>;
-  readonly confirm: (approval: string) => Promise<void>;
-  readonly record: (approval: string) => Promise<T>;
+export async function confirmThenRecord<A, T>(progress: StartProgress<A>, steps: {
+  readonly sign: () => Promise<A>;
+  readonly confirm: (approval: A) => Promise<void>;
+  readonly record: (approval: A) => Promise<T>;
 }) {
   if (!progress.taken && progress.expiresAt !== undefined && Date.now() >= progress.expiresAt) progress.approval = null;
   progress.approval ??= await steps.sign();

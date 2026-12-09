@@ -3,7 +3,8 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { Signed } from "@ployz/sdk";
 import { toErrorMessage } from "#/lib/error-message";
 import { refusal } from "#/lib/refusal";
-import { PasskeyDeclined, passkeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { type Approval, approve, type SessionOwner, type Signer, type Signers } from "#/modules/passkeys/browser-session";
+import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { markUntrusted, type Problem, refusalProblem } from "#/modules/passkeys/passkey-trouble";
 import { freshSealing } from "#/modules/sealing/sealing.queries";
 import { freshOperationId } from "#/modules/volumes/operation-id";
@@ -20,15 +21,30 @@ export async function approvalTerms(queryClient: QueryClient, organizationSlug: 
   return { cluster: fresh.sealing.publicKey, operation: freshOperationId(), issued_at: now, expires_at: now + APPROVAL_WINDOW_MS };
 }
 
-export async function signStep(draft: { readonly step: Signed["body"]; readonly bundle: string }): Promise<Signed> {
-  try {
-    return { body: draft.step, signatures: [], proposal: await signWithPasskey(draft.bundle, "workflow") };
-  } catch (error) {
-    throw passkeyDeclined(error);
-  }
+type StepDraft = { readonly step: Signed["body"]; readonly bundle: string };
+
+type Timed = { readonly issued_at: number; readonly expires_at: number };
+
+export const timedAt = <T extends Timed>(terms: T, at: number): T => ({ ...terms, issued_at: at, expires_at: at + terms.expires_at - terms.issued_at });
+
+export function approveStep(owner: SessionOwner | null, cluster: string, draft: (signer: Signer, at: number) => StepDraft, signers?: Signers): Promise<Approval<Signed>> {
+  return approve({
+    owner, cluster, purpose: "workflow", signers,
+    answer: async (signer, sign) => {
+      const drafted = draft(signer, Date.now());
+      return { body: drafted.step, signatures: [], proposal: await sign(drafted.bundle) };
+    },
+  });
 }
 
-export type Approved<T> = { readonly approval: T; readonly expiresAt: number };
+export const asText = (approval: Approval<Signed>): Approval<string> => ({
+  get answer() {
+    return JSON.stringify(approval.answer);
+  },
+  send: (deliver) => approval.send((signed) => deliver(JSON.stringify(signed))),
+});
+
+export type Approved<T> = { readonly approval: Approval<T>; readonly expiresAt: number };
 
 export type Kept<T> = { held: (Approved<T> & { readonly what: string }) | null };
 
@@ -42,7 +58,8 @@ export async function sendApproved<T, R>(kept: Kept<T>, what: string, steps: {
     kept.held = { ...await steps.approve(), what };
   }
   steps.sending?.();
-  return steps.send(kept.held.approval, kept.held.expiresAt);
+  const { approval, expiresAt } = kept.held;
+  return approval.send((answer) => steps.send(answer, expiresAt));
 }
 
 export function useKeptApproval<T>() {

@@ -3,8 +3,7 @@ use std::{net::IpAddr, time::Duration};
 use ployz_core::{
     DockerVolumeName, MachineId, ManagementAddress, RpcError, SlotId, VOLUME_SEND_PORT,
     authority::{
-        AuthorityRefusal, MirrorEnd, MirrorStopFacts, MirrorStopStep, Purpose, Signed, Timestamp,
-        mirror_stop,
+        AuthorityRefusal, MirrorEnd, MirrorStopFacts, MirrorStopStep, Purpose, Signed, mirror_stop,
     },
     baton::{
         KeptBaton, MirrorAsk, MirrorBaton, MirrorCopying, MirrorVolumeRequest, Record,
@@ -78,16 +77,16 @@ impl LocalMachine {
         let approval = approval.ok_or(Error::MirrorStopRefused(AuthorityRefusal::Unsigned {
             purpose: Purpose::Workflow,
         }))?;
-        let record = self.record();
-        let trusted = record.trusted_keys();
+        let clock = self.approval_clock(approval).await?;
         let facts = MirrorStopFacts {
-            trusted: &trusted,
-            cluster: self.cluster_key(record.phase()),
-            machine: record.id(),
-            now: self.approvals.observed_now(Timestamp::now).await?,
+            trusted: &clock.trusted,
+            cluster: clock.cluster,
+            machine: self.record().id(),
+            now: clock.now,
         };
         let approver =
             mirror_stop::verify(approval, end, &facts).map_err(Error::MirrorStopRefused)?;
+        self.keep_unseen(&clock).await;
         tracing::info!(%approver, "a mirror's removal approved");
         Ok(())
     }
@@ -586,6 +585,8 @@ fn silent(to: &MachineId, slot: SlotId, why: String) -> VolumeMirror {
 
 #[cfg(test)]
 mod tests {
+    use ployz_core::authority::Timestamp;
+
     use super::*;
 
     #[test]
