@@ -218,16 +218,17 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
     </> : null,
     deploy: <>
       {field("startCommand")}
-      <StoreOptionalField state={state} name="preDeployCommand" addLabel="Pre-deploy command" />
-      {isSet(state, "preDeployCommand") || isSet(state, "preDeployTimeout", "300")
-        ? <StoreOptionalField state={state} name="preDeployTimeout" addLabel="Timeout" unset="300" />
-        : null}
+      <StorePreDeploy state={state} />
       <HealthcheckSettings {...healthcheck} />
-      {field("restartPolicy")}
-      {(restartPolicy?.value ?? restartPolicy?.default) === "on-failure" ? field("maxRetries") : null}
+      <SettingsGroup label="Restarts" commit="none">
+        <StoreSettingField state={state} name="restartPolicy" field="Policy" />
+        {(restartPolicy?.value ?? restartPolicy?.default) === "on-failure" ? <StoreSettingField state={state} name="maxRetries" field="Max retries" /> : null}
+      </SettingsGroup>
       {field("updateOrder")}
-      {field("stopSignal")}
-      {field("stopGracePeriod")}
+      <SettingsGroup label="Stopping" commit="none">
+        <StoreSettingField state={state} name="stopSignal" field="Signal" />
+        <StoreSettingField state={state} name="stopGracePeriod" field="Grace period" />
+      </SettingsGroup>
     </>,
     danger: <StoreDangerSection state={state} />,
   } satisfies Record<ServiceSettingsSectionId, ReactNode>;
@@ -323,7 +324,6 @@ const HINTS = new Map<ServiceSettingName, string | undefined>([
   ["memLimit", undefined],
   ["startCommand", undefined],
   ["preDeployCommand", undefined],
-  ["preDeployTimeout", undefined],
   ["restartPolicy", undefined],
   ["updateOrder", undefined],
   ["stopGracePeriod", undefined],
@@ -394,7 +394,8 @@ function StoreSettingInput({ state, name, setting, row, onCommit }: {
 }
 
 /** One scalar Setting as the catalog describes it: its title, help, bounds and choices. */
-function StoreSettingField({ state, name }: { state: StoreService; name: ServiceSettingName }) {
+/** `field` shows it as a field of a group under that label instead of as its own row. */
+function StoreSettingField({ state, name, field }: { state: StoreService; name: ServiceSettingName; field?: string }) {
   const { setting, refusal, edit } = useSettingEdit(state, name);
   const row = state.rows.get(name);
   const [current, hold] = useCommitHold(settingText(row?.value ?? row?.default));
@@ -412,7 +413,7 @@ function StoreSettingField({ state, name }: { state: StoreService; name: Service
   const command = COMMANDS.get(name);
   if (command) {
     return (
-      <ServiceCommandField label={setting.title} description={hint(name, setting)} placeholder={command.placeholder}
+      <ServiceCommandField label={setting.title} field={field} description={hint(name, setting)} placeholder={command.placeholder}
         value={row.value === null || settingText(row.value) === command.unset ? null : settingText(row.value)}
         {...changedProps(change)}
         validate={(raw) => settingError(setting, raw)} onCommit={(value) => edit(value === null || value === command.unset ? "" : value)} />
@@ -421,10 +422,10 @@ function StoreSettingField({ state, name }: { state: StoreService; name: Service
 
   // The input says a refused write itself, with Retry, so only the Select below needs the refusal here.
   if (!setting.enum) {
-    return (
-      <SettingsRow label={setting.title} hint={hint(name, setting)} commit="confirm"
-        control={<StoreSettingInput state={state} name={name} setting={setting} row={row} onCommit={edit} />} />
-    );
+    const control = <StoreSettingInput state={state} name={name} setting={setting} row={row} onCommit={edit} />;
+    return field
+      ? <SettingsField label={field} commit="confirm" control={control} />
+      : <SettingsRow label={setting.title} hint={hint(name, setting)} commit="confirm" control={control} />;
   }
   const unset = UNSET.get(name);
   const options = unset ? [UNSET_CHOICE, ...setting.enum] : setting.enum;
@@ -432,8 +433,7 @@ function StoreSettingField({ state, name }: { state: StoreService; name: Service
   const label = (option: string) => option === UNSET_CHOICE && unset ? unset : OPTION_LABELS.get(option) ?? option;
   const help = (option: string) => option === UNSET_CHOICE ? UNSET_HELP.get(name) : OPTION_HELP.get(option);
   const shown = choice(current);
-  return (
-    <SettingsRow label={setting.title} hint={hint(name, setting)} commit="change" control={
+  const control = (
       <Select value={shown} onValueChange={(next) => {
         if (next === null || next === shown) return;
         const raw = next === UNSET_CHOICE ? "" : next;
@@ -461,10 +461,11 @@ function StoreSettingField({ state, name }: { state: StoreService; name: Service
           </SelectGroup>
         </SelectContent>
       </Select>
-    }>
-      {refusal ? <FieldError>{refusal}</FieldError> : null}
-    </SettingsRow>
   );
+  const error = refusal ? <FieldError>{refusal}</FieldError> : null;
+  return field
+    ? <SettingsField label={field} commit="change" control={control}>{error}</SettingsField>
+    : <SettingsRow label={setting.title} hint={hint(name, setting)} commit="change" control={control}>{error}</SettingsRow>;
 }
 
 /** Whether Setting `name` holds a value other than the one that means unset. */
@@ -506,6 +507,30 @@ function StoreReplicas({ state, home, capped, oneRegion, sharing }: {
     <StoreReplicasRows options={options} servers={machines} home={home} capped={capped} oneRegion={oneRegion} sharing={sharing}
       value={value} deployed={change ? change.before ?? unset : value} changed={change !== undefined}
       onChange={(next) => state.set("replicas", deployedUnset && next === unset ? null : next)} />
+  );
+}
+
+/** The pre-deploy command and how long it may run, both off by one X. */
+function StorePreDeploy({ state }: { state: StoreService }) {
+  const configured = isSet(state, "preDeployCommand");
+  return (
+    <SettingsDisclosure label="Pre-deploy command" addLabel="Pre-deploy command" configured={configured}>
+      {(close) => (
+        <SettingsGroup label="Pre-deploy command" commit="change" control={
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="Remove pre-deploy command"
+            onClick={() => {
+              if (!configured) return close();
+              state.set("preDeployCommand", null);
+              if (isSet(state, "preDeployTimeout", "300")) state.set("preDeployTimeout", null);
+            }}>
+            <XIcon />
+          </Button>
+        }>
+          <StoreSettingField state={state} name="preDeployCommand" field="Command" />
+          <StoreSettingField state={state} name="preDeployTimeout" field="Timeout" />
+        </SettingsGroup>
+      )}
+    </SettingsDisclosure>
   );
 }
 
