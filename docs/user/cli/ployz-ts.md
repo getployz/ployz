@@ -81,44 +81,6 @@ ployz apply --plan plan.json
 If `ployz.ts`, a file it imports, or the Environment changed since the plan was saved, the
 apply stages nothing and asks you to plan again.
 
-## Plan on pull requests, apply on merge
-
-The `getployz/ployz/actions/apply` GitHub Action comments the plan on each pull request that
-changes `ployz.ts`, and applies that same plan to staging when it merges. Make a
-[CI key](overview.md#deploy-from-ci) for staging and store it as the secret `PLOYZ_KEY`:
-
-```yaml
-name: ployz.ts
-on:
-  pull_request:
-    paths: [ployz.ts, "infra/**"]
-  push:
-    branches: [main]
-    paths: [ployz.ts, "infra/**"]
-permissions:
-  contents: read
-  actions: read
-  pull-requests: write
-jobs:
-  ployz:
-    runs-on: ubuntu-latest
-    env:
-      PLOYZ_KEY: ${{ secrets.PLOYZ_KEY }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: getployz/ployz/actions/apply@main
-        with:
-          project: shop
-          env: staging
-```
-
-List every file `ployz.ts` imports under `paths`. The merge applies the plan the pull request's
-last commit showed, removals included. If `ployz.ts` or staging changed since, the job fails and
-stages nothing: re-run the pull request's check, then the job. A push that didn't come from a
-pull request stages nothing either; run `ployz apply` for it. Pull requests from forks get no
-plan, because GitHub doesn't give them your `PLOYZ_KEY`. Previews don't read `ployz.ts`; they
-copy staging as they always do.
-
 ## What the file owns
 
 The whole Environment. What `ployz.ts` leaves out, an apply removes:
