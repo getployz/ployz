@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use ts_rs::TS;
 
-use crate::applied::{self, Applied};
+use crate::applied::{self, Applied, Owned};
 use crate::error;
 use crate::scope::{self, Environment, EnvironmentRef, EnvironmentSummary};
 use crate::settings::{ServiceSetting, SettingPath};
@@ -130,6 +130,7 @@ fn template_query(
 struct Desired {
     patches: BTreeMap<String, Map<String, Value>>,
     files: BTreeMap<(String, String), PutConfigFile>,
+    domains: BTreeMap<String, AddDomain>,
 }
 
 impl Desired {
@@ -154,6 +155,9 @@ impl Desired {
                 desired
                     .entries(attach.service.as_str(), "configs")
                     .insert(attach.config.to_string(), json!(attach.dir));
+            }
+            if let BatchCommand::AddDomain(add) = command {
+                desired.domains.insert(add.service.to_string(), add.clone());
             }
             if let BatchCommand::PutConfigFile(put) = command {
                 desired
@@ -230,6 +234,22 @@ fn is_exported(value: &Value) -> bool {
     value.get("exported") == Some(&Value::Bool(true))
 }
 
+static NOTHING_OWNED: Owned = Owned {
+    services: BTreeMap::new(),
+    volumes: BTreeMap::new(),
+    configs: BTreeMap::new(),
+};
+
+fn owns_service(last: Option<&Applied>, existing: &SavedServiceIntent) -> bool {
+    last.is_some_and(|applied| {
+        applied.owned.services.get(&existing.slug) == Some(&existing.lineage_id)
+    })
+}
+
+fn holds_sealed(value: &Value) -> bool {
+    *unwrapped(value) == json!({ "secret": true })
+}
+
 fn is_secret(value: &Value) -> bool {
     unwrapped(value)
         .as_object()
@@ -251,7 +271,7 @@ fn holds_secret(
     service(working, service_name).is_some_and(|service| {
         service.variables.iter().any(|variable| {
             variable.key.eq_ignore_ascii_case(key)
-                && is_secret(&crate::variables::shown(variable, names))
+                && holds_sealed(&crate::variables::shown(variable, names))
         })
     })
 }
@@ -458,7 +478,23 @@ fn plan(
                             .first()
                             .map(|managed| json!({ "port": managed.target_port })),
                         to: Some(json!({ "port": add.port.flatten() })),
-                        changed_since_applied: false,
+                        changed_since_applied: owns_service(last, existing)
+                            && existing
+                                .config
+                                .managed_hostnames
+                                .first()
+                                .is_some_and(|managed| {
+                                    last_desired.domains.get(add.service.as_str()).is_some_and(
+                                        |last| {
+                                            last.port
+                                                .is_some_and(|port| port != managed.target_port)
+                                                || last
+                                                    .login
+                                                    .as_ref()
+                                                    .is_some_and(|login| *login != managed.login)
+                                        },
+                                    )
+                                }),
                     });
                     commands.push(BatchCommand::AddDomain(add));
                 }
@@ -493,8 +529,7 @@ fn plan(
             }
             continue;
         };
-        let owned = last
-            .is_some_and(|applied| applied.owned.services.get(name) == Some(&existing.lineage_id));
+        let owned = owns_service(last, existing);
         let last_service = last.filter(|_| owned).and_then(|applied| {
             applied
                 .spec
@@ -510,6 +545,7 @@ fn plan(
             dropped_configs: &query.spec.configs,
             last_patch: last_service.and_then(|_| last_desired.patches.get(name)),
             last_service,
+            owned: last.map_or(&NOTHING_OWNED, |applied| &applied.owned),
         }
         .run(tx, patch)?;
         unsets.extend(diff.unsets);
@@ -636,6 +672,7 @@ struct ServiceDiff<'a> {
     dropped_configs: &'a [TemplateConfig],
     last_patch: Option<&'a Map<String, Value>>,
     last_service: Option<&'a TemplateService>,
+    owned: &'a Owned,
 }
 
 struct ServiceChanges {
@@ -684,7 +721,7 @@ impl ServiceDiff<'_> {
                 let mut env = Map::new();
                 for (key, to) in variables {
                     let from = variable(current_env, key).map(|(_, value)| value);
-                    if is_secret(to) && from.is_some_and(is_secret) {
+                    if is_secret(to) && from.is_some_and(holds_sealed) {
                         continue;
                     }
                     let to = if from.is_some_and(is_exported) && !is_exported(to) && !is_secret(to)
@@ -791,7 +828,12 @@ impl ServiceDiff<'_> {
                 continue;
             };
             if setting.unset(&mut existing.config.clone()).is_err() {
-                continue;
+                return Err(error::invalid(
+                    format!(
+                        "The project file no longer sets {key} on {name}, and it has no default to go back to. Set it in the file."
+                    ),
+                    json!({ "service": name, "setting": key }),
+                ));
             }
             let last = as_read(key, last).unwrap_or_else(|| last.clone());
             unset(key.clone(), from, Some(&last), format!("{name}.{key}"))?;
@@ -809,7 +851,7 @@ impl ServiceDiff<'_> {
                 continue;
             };
             let last = variable(last_env, key).map(|(_, value)| value);
-            let last = if is_secret(from) { Some(from) } else { last };
+            let last = if holds_sealed(from) { Some(from) } else { last };
             unset(
                 format!("env.{stored}"),
                 from,
@@ -849,7 +891,27 @@ impl ServiceDiff<'_> {
                 let Some(from) = currently.and_then(|entries| entries.get(node)) else {
                     continue;
                 };
-                if from != last {
+                let working = &environment.working;
+                let (lineage, owned) = if key == "mounts" {
+                    (
+                        working
+                            .volumes
+                            .iter()
+                            .find(|volume| volume.name == *node)
+                            .map(|volume| &volume.resource_lineage_id),
+                        self.owned.volumes.get(node),
+                    )
+                } else {
+                    (
+                        working
+                            .configs
+                            .iter()
+                            .find(|config| config.name.as_str() == node)
+                            .map(|config| &config.resource_lineage_id),
+                        self.owned.configs.get(node),
+                    )
+                };
+                if from != last || lineage.is_none() || lineage != owned {
                     continue;
                 }
                 unset(
@@ -938,12 +1000,30 @@ fn removals(
         let kept = spec.configs.iter().find(|c| c.key == gone.key);
         let declared = |file: &ConfigFileName| gone.files.iter().any(|f| f.name == *file);
         if kept.is_none() && config.files.keys().all(declared) {
+            let fields = config
+                .files
+                .iter()
+                .map(|(file, current)| {
+                    let last_file = last_desired
+                        .files
+                        .get(&(gone.key.clone(), file.to_string()));
+                    ProjectField {
+                        field: format!("files.{file}"),
+                        from: Some(json!(render_variable_parts(&current.content, &names))),
+                        to: None,
+                        changed_since_applied: last_file
+                            .is_none_or(|last_file| !same_file(current, last_file, &names)),
+                    }
+                })
+                .collect::<Vec<_>>();
             change(
                 changes,
                 ProjectChangeKind::Remove,
                 ProjectNode::Config,
                 &gone.key,
-            );
+            )
+            .fields
+            .extend(fields);
             removed
                 .before
                 .push(BatchCommand::DeleteConfig(DeleteConfig {
