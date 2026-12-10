@@ -5,6 +5,8 @@
 //! spec on any Server of the Cluster for as long as a key that signed it is trusted there.
 //! Cloud can store and replay it, but cannot mint one or change what it covers.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use ts_rs::TS;
@@ -21,7 +23,10 @@ use super::{
     source::SourceBuilt,
     trusted_key::TrustedKeys,
 };
-use crate::{ContainerKind, Namespace, QualifiedService, SealingPublicKey, ServiceName};
+use crate::{
+    ContainerKind, EnvValue, Namespace, QualifiedService, RequestedServiceSpec, SealingPublicKey,
+    ServiceName,
+};
 
 /// `service` in `namespace` of the Cluster whose Sealing public key is `cluster` may run
 /// the spec whose [`PayloadDigest`] is `digest`.
@@ -49,6 +54,48 @@ pub struct ServiceVersion {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub parent: Option<PayloadDigest>,
+    /// The parent's image, start command and variables, which a CI or agent key's version
+    /// must name: a Machine sets them back and admits the version only when its spec then
+    /// comes to the parent's digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub from: Option<Start>,
+}
+
+/// What a CI or agent key may change of the version a person approved: what runs and its
+/// variables.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct Start {
+    pub image: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub command: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub entrypoint: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<String, EnvValue>>")]
+    pub environment: BTreeMap<String, EnvValue>,
+}
+
+impl Start {
+    #[must_use]
+    pub fn of(spec: &RequestedServiceSpec) -> Self {
+        Self {
+            image: spec.container.image.clone(),
+            command: spec.container.command.clone(),
+            entrypoint: spec.container.entrypoint.clone(),
+            environment: spec.container.environment.clone(),
+        }
+    }
+
+    fn set_on(&self, spec: &mut RequestedServiceSpec) {
+        spec.container.image.clone_from(&self.image);
+        spec.container.command.clone_from(&self.command);
+        spec.container.entrypoint.clone_from(&self.entrypoint);
+        spec.container.environment.clone_from(&self.environment);
+    }
 }
 
 impl Statement for ServiceVersion {
@@ -373,6 +420,10 @@ fn admits(
             !body.forget_older || body.parent.is_none(),
         ),
         (MismatchField::Parent, !scoped || body.parent.is_some()),
+        (
+            MismatchField::Edit,
+            !scoped || changes_only_its_start(&body, requested, facts.namespace),
+        ),
     ])?;
     let floor_at = match body.parent {
         Some(parent) => parents
@@ -387,6 +438,19 @@ fn admits(
         forget_older: body.forget_older,
         body_digest: Sha256::digest(version.body.as_bytes()).into(),
     })
+}
+
+fn changes_only_its_start(
+    body: &ServiceVersion,
+    requested: &Requested,
+    namespace: &Namespace,
+) -> bool {
+    let (Some(parent), Some(from)) = (body.parent, &body.from) else {
+        return false;
+    };
+    let mut spec = requested.spec.clone();
+    from.set_on(&mut spec);
+    PayloadDigest::of(&spec, namespace).is_ok_and(|digest| digest == parent)
 }
 
 /// The statements presented beside a creation, as parents of the versions that admit it.
@@ -511,6 +575,7 @@ pub fn verify_forget(
 
 /// What a signed version must cover of a creation's spec.
 struct Requested {
+    spec: RequestedServiceSpec,
     digest: PayloadDigest,
     reaches_host: bool,
     reach: Reach,
@@ -580,8 +645,9 @@ fn requested(
             field: MismatchField::Payload,
         })?;
     Ok(Requested {
-        digest,
         reaches_host: !host_reach(&spec).is_empty(),
+        spec,
+        digest,
         reach,
     })
 }

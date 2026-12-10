@@ -115,4 +115,4 @@ pub use trusted_key::{
     Passkey, PasskeyAccount, PasskeyApprover, PasskeyAssertion, PasskeyPublicKey, TrustedKey,
     TrustedKeys, TrustedPasskey,
 };
-pub use version::{Budget, Charged, ServiceVersion, VersionAdmitted, VersionFacts};
+pub use version::{Budget, Charged, ServiceVersion, Start, VersionAdmitted, VersionFacts};

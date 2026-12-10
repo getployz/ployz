@@ -16,6 +16,7 @@ fn edit(digest: PayloadDigest, parent: Option<PayloadDigest>) -> Signed<ServiceV
         &ServiceVersion {
             forget_older: false,
             parent,
+            from: None,
             cluster: ployz_core::SealingPublicKey::from_bytes([9; 32]),
             namespace: ployz_core::Namespace::parse("app").unwrap(),
             service: ployz_core::ServiceName::parse("api").unwrap(),

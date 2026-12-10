@@ -30,7 +30,7 @@ Think of it as three zones:
 
 1. **On your Servers: trusted.** Anyone logged into one of your Servers (root, or a user in its `ployz` group), and any computer you've approved with `ployz device approve`, can do anything across the whole cluster: deploy, read every secret and Volume. We don't try to protect your cluster from people you've let onto it.
 2. **Your apps: boxed in.** Your containers run what you deployed. They can talk to your other apps in the same Organization, but they must not get out onto the Server, reach Ployz's own API, or touch another Organization.
-3. **Everything outside: not trusted.** The internet, Ployz Cloud itself, other Organizations, and any token or agent that isn't on an approved computer. A CI key is trusted only to roll out a new image of something a person already signed. An agent key's deploys wait for a person to approve them. **None of these can get your Servers to run anything without a trusted signature: your passkey, an approved computer, an automatic deploy rule you signed, or root on the Server itself.** That's the main promise.
+3. **Everything outside: not trusted.** The internet, Ployz Cloud itself, other Organizations, and any token or agent that isn't on an approved computer. A CI or agent key is trusted only to roll out a new image, variables and start command of something a person already signed, inside the environments it was given. Volumes, data loss, domains, ports, registry logins and anything else need a person. **None of these can get your Servers to run anything without a trusted signature: your passkey, an approved computer, an automatic deploy rule you signed, or root on the Server itself.** That's the main promise.
 
 Rule of thumb: **outside getting in is a bug we want to hear about. Inside doing inside things is how it works.**
 
@@ -42,7 +42,7 @@ How serious a report is depends on which of these lines it crosses.
 - **An approved computer** (your CLI, or an agent running it): everything, on every Server it's approved on. There's no partial approval.
 - **Organization owner or admin**: full control of the Organization in Cloud (members, keys, permission rules, Protected environments). Signing anything onto your Servers still needs their passkey or an approved computer.
 - **Member**: what the Organization's permission rules allow. In a Protected environment, their deploys wait for an owner or admin.
-- **Tokens and CI keys**: what their rules allow. On your Servers they can only roll out a new image of something a person already signed, and they can't delete Services, Volumes or data.
+- **Tokens, CI keys and agent keys**: what their rules allow. On your Servers they can only roll out a new image, variables and start command of something a person already signed, inside the environments they were given, and they can't change mounts, domains, ports or registry logins, or delete Services, Volumes or data.
 - **Remote agents** (the MCP connector, the dashboard's agent panel): no signing power, so they propose and a person approves. An agent running your CLI on an approved computer is you.
 - **Your repository, Dockerfile and build recipe**: Ployz builds and runs what they say. Anyone who can change them is trusted for the deploys that use them.
 
@@ -50,7 +50,7 @@ How serious a report is depends on which of these lines it crosses.
 
 - Someone who isn't signed in reads or changes data, or runs code.
 - **Ployz Cloud, or a Cloud-only credential (session, agent token), on its own and at any moment, gets secrets or Volume data out, adds a Server, a Device or a key your Servers accept signatures from, or gets a Server to run a workload without a trusted signature for it.** This is the one we most want to hear about. A dashboard session in the 15 minutes after someone used their passkey counts as that person's signature for what the dashboard signs, except changes to who and what your Servers trust (Servers, devices, keys, Private Access, backups and the Sealing Key's recovery), which take the passkey itself. What a session signed stands after those 15 minutes only if a Server saw it signed within them. Cloud alone doing any of this otherwise, or stretching or widening a session, is in scope.
-- A CI key changes anything beyond the image of a signed version, or removes something.
+- A CI or agent key changes anything beyond the image, variables and start command of a signed version, reaches outside its environments, or removes something.
 - A member gets past a Protected environment's approval, or past a permission rule.
 - A user of one Organization reads or changes another Organization's resources.
 - **An app (container) gets out of its box:** onto the Server, into Ployz's own API on any Server, or into another Organization.

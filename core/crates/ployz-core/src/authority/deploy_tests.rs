@@ -125,6 +125,7 @@ fn statement(signer: &Signer, spec: &RequestedServiceSpec) -> ServiceVersion {
         signer: SignerKey::Device(DeviceKey::from(signer.public())),
         proposal: None,
         parent: None,
+        from: None,
     }
 }
 

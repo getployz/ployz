@@ -841,6 +841,7 @@ mod session_parent {
             proposal: None,
             forget_older: false,
             parent: None,
+            from: None,
         };
         Signed::in_session(&version, &browser, grant.answered(assertion)).unwrap()
     }

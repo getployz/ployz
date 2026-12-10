@@ -662,6 +662,7 @@ impl VersionsAsked {
                 }),
                 forget_older: false,
                 parent: None,
+                from: None,
             })?;
             listed.push(ProposalStep {
                 index,

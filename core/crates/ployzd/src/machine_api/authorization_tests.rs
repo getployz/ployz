@@ -915,6 +915,7 @@ fn stranger_forget(machine: &Enforcing) -> Value {
         proposal: None,
         forget_older: true,
         parent: None,
+        from: None,
     };
     serde_json::to_value(Signed::sign(&version, &stranger).unwrap()).unwrap()
 }
