@@ -100,7 +100,7 @@ fn stage_move(
             "{service}  staged to move to {to_name} with its data in new volume {new}; {old} stays Not in use"
         ));
         crate::ui::note(format!(
-            "Deploy to move it. It stops for about the time of one mirror pull, up to {max_downtime_secs} s."
+            "Deploy to move it once {to_name} holds a mirror of {old}: ployz volume mirror {old} --to {to_name} --wait. It stops for about the time of one mirror pull, up to {max_downtime_secs} s."
         ));
     }).map_err(Into::into)
 }
