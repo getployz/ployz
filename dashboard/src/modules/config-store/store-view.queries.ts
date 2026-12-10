@@ -1,7 +1,7 @@
 /** @data-source remote: one bounded Config Store view per query (an Environment's Settings, its diff or plan, a Deployments page, one Deployment), prefetched by loaders; the change stream refetches the views each Store table family backs; a domains view polls every 30s while a domain is setting up or needs DNS (certificates and DNS change without a Store write); an in-flight Deployment polls every 5s in case the stream missed its progress; the sources view polls every 60s, since a push no Deploy follows changes no Store table; this tab's pending edits show over it until they commit */
 import { infiniteQueryOptions, queryOptions, replaceEqualDeep, useQueries, useSuspenseInfiniteQuery, useSuspenseQueries, type Query, type QueryClient } from "@tanstack/react-query";
 import type {
-  BuildLogQuery, ConfigCommand, ConfigItemQuery, ConfigQuery, ConfigsQuery, ConfigView, HistoryAction, DeploymentQuery, DeploymentsQuery,
+  BuildLogQuery, CanvasQuery, ConfigCommand, ConfigItemQuery, ConfigQuery, ConfigsQuery, ConfigView, HistoryAction, DeploymentQuery, DeploymentsQuery,
   DiffQuery, DomainsQuery, EnvironmentQuery, EnvironmentRef, EnvironmentsQuery, NamespaceQuery,
   ProjectsQuery, RemovalsQuery, RuleQuery, ServicesQuery, SyncQuery, TemplatePlanQuery, TrashQuery, VolumesQuery,
 } from "@ployz/sdk";
@@ -13,6 +13,7 @@ import { readStoreViewServerFn } from "./store.functions";
 import { MAX_SHOWN_VIEWS, StoreQuery, type StoreResult, type StoreViewOf, type ViewAnswer, viewOf } from "./store.contract";
 import { usePendingMarks, showPending } from "./store-pending";
 import { environmentKey } from "./environment-ref";
+import { attachCompactDefaults } from "./store-services";
 
 /** How often a domains view rereads while a domain is still setting up or waits on the user's DNS. */
 const DOMAIN_POLL_MS = 30_000;
@@ -319,6 +320,11 @@ export function cachedRevision(queryClient: QueryClient, organizationSlug: strin
   return latest;
 }
 
+/** Unified canvas snapshot: compact Settings, Services, Diff, Volumes, Configs, Namespace and Rule in one Store read. */
+export function canvasQuery(environment: EnvironmentRef): { query: "canvas" } & CanvasQuery {
+  return { query: "canvas", environment };
+}
+
 /** An Environment's Settings (every one, defaults included): the view Service editors read and edit. */
 export function environmentSettingsQuery(environment: EnvironmentRef): { query: "environment" } & EnvironmentQuery {
   return { query: "environment", environment, path: null, all: true };
@@ -470,6 +476,9 @@ export function useStoreViews<const Qs extends readonly ConfigQuery[]>(organizat
   const marks = usePendingMarks(organizationSlug);
   // SAFETY: `readView` checked each result against the query at its index; `map` types the tuple as an array.
   return results.map(({ data: result }, index) => {
+    if (result.ok && result.value.view === "canvas") {
+      attachCompactDefaults(result.value.settings, result.value.service_defaults, result.value.services.services);
+    }
     const query = queries[index];
     if (marks.length === 0 || !result.ok || !query || !("environment" in query)) return result;
     const key = environmentKey(query.environment);
@@ -505,7 +514,12 @@ export function useCachedStoreRead<Q extends ConfigQuery>(organizationSlug: stri
 function useCachedQuery<Q extends ConfigQuery>(organizationSlug: string, query: Q | null) {
   const scope = useCollectionScope();
   const queries: ReturnType<typeof storeViewOptions<Q>>[] = query ? [storeViewOptions(organizationSlug, scope, query)] : [];
-  return useQueries({ queries })[0];
+  const read = useQueries({ queries })[0];
+  if (read?.data?.ok) {
+    const view: ConfigView = read.data.value;
+    if (view.view === "canvas") attachCompactDefaults(view.settings, view.service_defaults, view.services.services);
+  }
+  return read;
 }
 
 export function useUnstagedVersion(organizationSlug: string, environment: EnvironmentRef) {

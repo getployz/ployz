@@ -17,7 +17,7 @@ use crate::error;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Idle connections kept for reuse. Callers bound how many run at once.
-const IDLE: usize = 8;
+const IDLE: usize = 32;
 
 /// TLS follows the URL's `sslmode`: `prefer` (the default) falls back to plaintext on a
 /// private network, `require` refuses to.

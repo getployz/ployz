@@ -22,6 +22,7 @@ import {
   SERVICE_ACT_RUNNING_LIMIT_MS,
   type ServiceActBefore,
   type ServiceActLeg,
+  type ServiceActProgress,
   type ServiceActState,
   takes,
 } from "#/modules/service-act/service-act";
@@ -316,4 +317,22 @@ export const latestServiceAct = Effect.fn("ServiceAct.latest")(function* (
 ) {
   const [row] = yield* actsOf(organizationId, subject, null, 1);
   return row === undefined ? null : progressOf(row);
+});
+
+export const latestEnvironmentServiceActs = Effect.fn("ServiceAct.latestByEnvironment")(function* (
+  organizationId: string,
+  environmentId: string,
+) {
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle
+    .selectDistinctOn([serviceAct.service])
+    .from(serviceAct)
+    .where(and(
+      eq(serviceAct.organizationId, organizationId),
+      eq(serviceAct.environmentId, environmentId),
+    ))
+    .orderBy(serviceAct.service, desc(serviceAct.requestedAt), desc(serviceAct.id));
+  const byService: Record<string, ServiceActProgress | null> = {};
+  for (const row of rows) byService[row.service] = progressOf(row);
+  return byService;
 });

@@ -29,7 +29,7 @@ const DomainCall = Schema.Union([
   Schema.Struct({ query: Schema.Literals(CLUSTER_QUERIES) }),
   // A change's views name the generated domains it stages under the Cluster Domain. A rule's and a review's views
   // lower the specs a person signs, which Servers compare with the specs a Deploy lowers, generated domains included.
-  Schema.Struct({ query: Schema.Literals(["diff", "plan", "service", "rule"]) }),
+  Schema.Struct({ query: Schema.Literals(["canvas", "diff", "plan", "service", "rule"]) }),
 ]);
 
 const AddDomainAnyHostname = Schema.Struct({ command: Schema.Literal("add_domain"), hostname: Schema.optional(Schema.Unknown) });
@@ -316,8 +316,11 @@ export const gatherDomainEvidence = Effect.fn("ConfigStore.gatherDomainEvidence"
   const fresh = query.query === "domain";
   const observed = yield* observeClusterRecently(organizationId, options.freshObservation ?? fresh, frame);
   const evidence: ConfigDomainEvidence = { ...named, ...observed?.seen };
-  // The Store's own rows name the custom hostnames this read judges; a read without evidence gathers none of its own.
-  const rows = Option.getOrUndefined(yield* storeTry(() => read(query)).pipe(Effect.option));
+  // The Store's own rows name the custom hostnames this read judges (Cloudflare tunnel reachability, or a single
+  // domain DNS lookup); a whole-environment `domains` read without Cloudflare needs no pre-read.
+  const rows = cloudflare !== null || query.query === "domain"
+    ? Option.getOrUndefined(yield* storeTry(() => read(query)).pipe(Effect.option))
+    : undefined;
   if (cloudflare !== null) {
     // Behind Cloudflare no visitor reaches a Server's address, so none is offered to compare a DNS answer with.
     evidence.ingress_addresses = [];

@@ -1,4 +1,4 @@
-import type { ConfigCommand, DiffView, DomainRow, EnvironmentRef, EnvironmentView, JsonValue, ProjectListing, ServiceListing, ServiceSettingChange, SettingRow } from "@ployz/sdk";
+import type { Apply, ConfigCommand, DiffView, DomainRow, EnvironmentRef, EnvironmentView, JsonValue, ProjectListing, ServiceListing, ServiceSettingChange, SettingDefault, SettingRow, SourceKind } from "@ployz/sdk";
 import { Option, Schema } from "effect";
 import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generator";
 import { asRecord } from "#/lib/json";
@@ -78,13 +78,90 @@ export function createServiceCommand(id: string, environment: EnvironmentRef, na
 
 const EMPTY_SETTING_ROWS = new Map<string, SettingRow>();
 
-/** One Service's Setting rows from an Environment view, by Setting name. */
+type CompactSettingsMeta = {
+  readonly defaults: readonly SettingDefault[];
+  readonly defaultsBySetting: ReadonlyMap<string, SettingDefault>;
+  readonly sources: ReadonlyMap<string, SourceKind>;
+};
+
+const compactMetaByView = new WeakMap<EnvironmentView, CompactSettingsMeta>();
+const expandedRowsByView = new WeakMap<EnvironmentView, Map<string, Map<string, SettingRow>>>();
+
+function defaultValueOf(entry: SettingDefault, service: string, source: SourceKind): JsonValue {
+  if (entry.default_is_service_name) return service;
+  const override = entry.source_defaults?.[source];
+  return override !== undefined ? override : entry.default;
+}
+
+/**
+ * Attaches `CanvasView.service_defaults` and active Service source kinds to a compact `EnvironmentView`
+ * so `serviceSettingRows` expands omitted default rows lazily on demand. Idempotent per view reference.
+ */
+export function attachCompactDefaults(
+  view: EnvironmentView,
+  defaults: readonly SettingDefault[],
+  services: readonly Pick<ServiceListing, "name" | "source" | "change">[],
+): EnvironmentView {
+  if (compactMetaByView.has(view) || defaults.length === 0) return view;
+  const sources = new Map<string, SourceKind>();
+  for (const service of services) {
+    if (service.change !== "delete" && !sources.has(service.name)) sources.set(service.name, service.source);
+  }
+  const defaultsBySetting = new Map(defaults.map((entry) => [entry.setting, entry]));
+  compactMetaByView.set(view, { defaults, defaultsBySetting, sources });
+  return view;
+}
+
+/** Preserves compact setting defaults across a pending overlay copy (`withPendingChanges`). */
+export function copyCompactDefaults(from: EnvironmentView, to: EnvironmentView): EnvironmentView {
+  const meta = compactMetaByView.get(from);
+  if (meta !== undefined) compactMetaByView.set(to, meta);
+  return to;
+}
+
+/** Default metadata for a `SERVICE.SETTING` path omitted from a compact `EnvironmentView`, if it is a known Service Setting. */
+export function compactSettingDefault(view: EnvironmentView, path: string): { readonly default: JsonValue; readonly apply: Apply } | null {
+  const meta = compactMetaByView.get(view);
+  if (meta === undefined) return null;
+  const dot = path.indexOf(".");
+  if (dot < 0) return null;
+  const service = path.slice(0, dot);
+  const setting = path.slice(dot + 1);
+  const entry = meta.defaultsBySetting.get(setting);
+  if (entry === undefined) return null;
+  const source = meta.sources.get(service);
+  if (source === undefined) return null;
+  if (entry.sources !== undefined && !entry.sources.includes(source)) return null;
+  return { default: defaultValueOf(entry, service, source), apply: entry.apply };
+}
+
+/** One Service's Setting rows from an Environment view, by Setting name (expanding compact `service_defaults` lazily). */
 export function serviceSettingRows(view: EnvironmentView, service: string): Map<string, SettingRow> {
   if (service.includes(".")) {
     const prefix = `${service}.`;
     return new Map(view.settings.flatMap((row) => row.path.startsWith(prefix) ? [[row.path.slice(prefix.length), row] as const] : []));
   }
-  return settingRowsByService(view).get(service) ?? EMPTY_SETTING_ROWS;
+  const meta = compactMetaByView.get(view);
+  if (meta === undefined) return settingRowsByService(view).get(service) ?? EMPTY_SETTING_ROWS;
+  let byService = expandedRowsByView.get(view);
+  const cached = byService?.get(service);
+  if (cached !== undefined) return cached;
+  const explicit = settingRowsByService(view).get(service);
+  const source = meta.sources.get(service);
+  if (source === undefined) return explicit ?? EMPTY_SETTING_ROWS;
+  const merged = new Map<string, SettingRow>(explicit);
+  for (const entry of meta.defaults) {
+    if (merged.has(entry.setting)) continue;
+    if (entry.sources !== undefined && !entry.sources.includes(source)) continue;
+    const def = defaultValueOf(entry, service, source);
+    merged.set(entry.setting, { path: `${service}.${entry.setting}`, value: def, default: def, apply: entry.apply });
+  }
+  if (byService === undefined) {
+    byService = new Map();
+    expandedRowsByView.set(view, byService);
+  }
+  byService.set(service, merged);
+  return merged;
 }
 
 const rowsByService = new WeakMap<EnvironmentView, Map<string, Map<string, SettingRow>>>();

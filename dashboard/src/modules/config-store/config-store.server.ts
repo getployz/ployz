@@ -312,14 +312,17 @@ export const callStore = <C extends StoreCall>(
         const value = yield* storeTry(() => store.read(organizationId, query, trusted));
         if (value.view === "domains" || value.view === "domain") {
           const domains = value.view === "domains" ? value.domains : [value.domain];
-          yield* syncServiceDomainNotifications(organizationId, value.environment, domains, {
-            resolveServiceId: (serviceName) => storeTry(() => read({
+          const servicesByName = yield* Effect.cached(
+            storeTry(() => read({
               query: "services",
               environment: { project: value.environment.project, environment: value.environment.name },
             })).pipe(
-              Effect.map((view) => view.services.find((service) => service.name === serviceName)?.id ?? null),
-              Effect.catch(() => Effect.succeed(null)),
+              Effect.map((view) => new Map(view.services.map((service) => [service.name, service.id]))),
+              Effect.catch(() => Effect.succeed(new Map<string, string>())),
             ),
+          );
+          yield* syncServiceDomainNotifications(organizationId, value.environment, domains, {
+            resolveServiceId: (serviceName) => Effect.map(servicesByName, (byName) => byName.get(serviceName) ?? null),
           }).pipe(
             Effect.catchCause((cause) => Effect.logWarning("Could not sync domain attention notifications.", cause)),
           );

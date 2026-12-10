@@ -10,7 +10,7 @@ import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { Empty, EmptyDescription } from "#/components/ui/empty";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
-import { diffQuery, environmentSettingsQuery, requireView, servicesQuery, useStoreViews, volumesQuery } from "#/modules/config-store/store-view.queries";
+import { canvasQuery, requireView, useStoreView } from "#/modules/config-store/store-view.queries";
 import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
 import { DEFAULT_VOLUME_GB, effectiveVolumes, gigabytes, volumeStorage, volumeStorageText } from "#/modules/config-store/store-volumes";
 import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
@@ -77,10 +77,10 @@ export function StoreVolumeDrawer({ params, volumeId = params.resourceId, copy =
 }) {
   const { store } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
   const { organizationSlug } = params;
-  const views = useStoreViews(organizationSlug, [volumesQuery(store), servicesQuery(store), diffQuery(store), environmentSettingsQuery(store)] as const);
-  const listings = requireView(views[0]).volumes;
-  const services = requireView(views[1]).services;
-  const settings = requireView(views[3]);
+  const canvas = requireView(useStoreView(organizationSlug, canvasQuery(store)));
+  const listings = canvas.volumes.volumes;
+  const services = canvas.services.services;
+  const settings = canvas.settings;
   const volumes = effectiveVolumes(listings, services, settings);
   const volume = volumes.find((candidate) => candidate.id === volumeId);
   const arriving = useStorePendingNodes(organizationSlug, store).arriving.some((ghost) => ghost.id === volumeId);
@@ -88,7 +88,7 @@ export function StoreVolumeDrawer({ params, volumeId = params.resourceId, copy =
   // lands here, a deleted Config's too, so only a mirror's own address is known to be a Volume.
   if (!volume) return arriving ? <CanvasInspectorPending /> : <CanvasInspectorNotFound noun={copy === null ? "Resource" : "Volume"} />;
   return <VolumeDrawer params={params} environment={store} volume={volume} volumes={volumes} services={services}
-    settings={settings} diff={requireView(views[2])} copy={copy} />;
+    settings={settings} diff={canvas.diff} copy={copy} />;
 }
 
 function VolumeDrawer({ params, environment, volume, volumes, services, settings, diff, copy }: {

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { DiffView, DomainRow, EnvironmentView, ProjectListing, RowId, ServiceListing } from "@ployz/sdk";
+import type { DiffView, DomainRow, EnvironmentView, ProjectListing, RowId, ServiceListing, SettingDefault } from "@ployz/sdk";
 import { asTestDouble } from "#/lib/test-double";
 import { scalarSetting, serviceSetting, settingChange, settingError } from "./catalog";
-import { deployedVcpuLimit, domainChanged, newProjectName, newServiceName, serviceChangeCount, serviceChanges, serviceSettingRows, uniqueName } from "./store-services";
+import { attachCompactDefaults, deployedVcpuLimit, domainChanged, newProjectName, newServiceName, serviceChangeCount, serviceChanges, serviceSettingRows, uniqueName } from "./store-services";
 
 const listed = (name: string, privateDns = name): ServiceListing =>
   ({ id: `${name}-id`, row: `${name}:node` as RowId, name, private_dns: privateDns, source: "image", change: null, applied: true, rollout: null, template: null });
@@ -155,4 +155,42 @@ it("marks the domains the next Deploy changes: the generated one by its list, a 
   expect(domainChanged(new Map([["managedHostnames", another]]), domain({ kind: "generated", prefix: "shop", hostname: null }))).toBe(true);
   const gated = { ...listChanged, before: [{ prefix: "web", targetPort: null }], after: [{ prefix: "web", targetPort: null, login: {} }] };
   expect(domainChanged(new Map([["managedHostnames", gated]]), domain({ kind: "generated", prefix: "web", hostname: null }))).toBe(true);
+});
+
+it("expands compact service_defaults lazily per Service source while keeping explicit rows", () => {
+  const defaults: SettingDefault[] = [
+    { setting: "replicas", default: 1, apply: "staged" },
+    { setting: "privateDns", default: null, apply: "staged", default_is_service_name: true },
+    { setting: "autoDeploy", default: true, apply: "immediate", sources: ["git", "image"], source_defaults: { image: false } },
+    { setting: "waitForCi", default: false, apply: "immediate", sources: ["git"] },
+    { setting: "image", default: null, apply: "staged", sources: ["image"] },
+  ];
+  const view = asTestDouble<EnvironmentView>()({
+    settings: [
+      { path: "web.replicas", value: 3, default: 1, apply: "staged" },
+      { path: "web.image", value: "nginx:1.27", default: null, apply: "staged" },
+      { path: "api.privateDns", value: "legacy-api", default: "api", apply: "staged" },
+    ],
+  });
+  attachCompactDefaults(view, defaults, [
+    { name: "web", source: "image", change: null },
+    { name: "api", source: "git", change: null },
+    { name: "gone", source: "image", change: "delete" },
+  ]);
+
+  const web = serviceSettingRows(view, "web");
+  expect(web.get("replicas")?.value).toBe(3);
+  expect(web.get("privateDns")).toEqual({ path: "web.privateDns", value: "web", default: "web", apply: "staged" });
+  expect(web.get("autoDeploy")).toEqual({ path: "web.autoDeploy", value: false, default: false, apply: "immediate" });
+  expect(web.get("image")?.value).toBe("nginx:1.27");
+  expect(web.has("waitForCi")).toBe(false);
+
+  const api = serviceSettingRows(view, "api");
+  expect(api.get("replicas")).toEqual({ path: "api.replicas", value: 1, default: 1, apply: "staged" });
+  expect(api.get("privateDns")?.value).toBe("legacy-api");
+  expect(api.get("autoDeploy")).toEqual({ path: "api.autoDeploy", value: true, default: true, apply: "immediate" });
+  expect(api.get("waitForCi")).toEqual({ path: "api.waitForCi", value: false, default: false, apply: "immediate" });
+  expect(api.has("image")).toBe(false);
+
+  expect(serviceSettingRows(view, "gone").size).toBe(0);
 });

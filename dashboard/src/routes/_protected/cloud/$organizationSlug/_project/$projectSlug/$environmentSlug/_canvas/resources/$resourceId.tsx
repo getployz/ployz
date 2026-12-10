@@ -1,7 +1,7 @@
 import { createFileRoute, useLoaderData } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { prefetchStoreResource } from "#/modules/config-store/store.route-data";
-import { configsQuery, requireView, useStoreViews } from "#/modules/config-store/store-view.queries";
+import { canvasQuery, requireView, useStoreView } from "#/modules/config-store/store-view.queries";
 import { organizationMembersQueryOptions } from "#/modules/organization/members.queries";
 import { parseMirrorResourceId } from "#/modules/volume-placement/volume-placement";
 import { volumePlacementsQueryOptions } from "#/modules/volume-placement/volume-placement.queries";
@@ -39,8 +39,8 @@ export const Route = createFileRoute(
 function RouteComponent() {
   const params = Route.useParams();
   const { store } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
-  const [configs] = useStoreViews(params.organizationSlug, [configsQuery(store)] as const);
-  const config = requireView(configs).configs.find((candidate) => candidate.id === params.resourceId);
+  const canvas = useStoreView(params.organizationSlug, canvasQuery(store));
+  const config = requireView(canvas).configs.configs.find((candidate) => candidate.id === params.resourceId);
   if (config) return <StoreConfigDrawer params={params} config={config} />;
   const mirror = parseMirrorResourceId(params.resourceId);
   return mirror ? <StoreVolumeDrawer params={params} volumeId={mirror.volumeId} copy={mirror.server} /> : <StoreVolumeDrawer params={params} />;

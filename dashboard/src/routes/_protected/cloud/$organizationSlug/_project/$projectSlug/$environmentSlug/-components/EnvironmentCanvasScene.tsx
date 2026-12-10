@@ -27,9 +27,8 @@ import { CanvasFlow } from "./canvas/CanvasFlow";
 import { buildScopedServiceEdges } from "./canvas/group-layout";
 import { arrivingNodes, buildStoreNodes, canvasPlacements, volumeTrays } from "./canvas/nodes";
 import type { StoreCanvas } from "./canvas/types";
-import type { EnvironmentRef } from "@ployz/sdk";
 import { configTrays } from "#/modules/config-store/store-configs";
-import { configsQuery, diffQuery, environmentSettingsQuery, namespaceQuery, requireView, servicesQuery, useStoreViews, volumesQuery } from "#/modules/config-store/store-view.queries";
+import { canvasQuery, requireView, useStoreView } from "#/modules/config-store/store-view.queries";
 import { desiredReplicas } from "#/modules/config-store/replica-rows";
 import { serviceChangeCount, serviceChanges, serviceSettingRows, settingText } from "#/modules/config-store/store-services";
 import { notSetVariables } from "#/modules/config-store/store-variables";
@@ -67,23 +66,20 @@ export function PendingCanvas() {
   );
 }
 
-const storeViewQueries = (ref: EnvironmentRef) =>
-  [servicesQuery(ref), environmentSettingsQuery(ref), diffQuery(ref), volumesQuery(ref), namespaceQuery(ref), configsQuery(ref)] as const;
-type StoreViewResults = ReturnType<typeof useStoreViews<ReturnType<typeof storeViewQueries>>>;
+type CanvasViewResult = ReturnType<typeof useStoreView<ReturnType<typeof canvasQuery>>>;
 
 function canvasStore(
-  [servicesResult, settingsResult, diffResult, volumesResult, namespace, configsResult]: StoreViewResults,
+  canvasResult: CanvasViewResult,
   arriving: ReturnType<typeof useStorePendingNodes>["arriving"],
 ): StoreCanvas | null {
   // A deleted Environment goes from under the open page; the canvas just stops drawing.
-  if ([servicesResult, settingsResult, diffResult, volumesResult, configsResult].some((r) => !r.ok && r.refusal.code === "not_found")) {
+  if (!canvasResult.ok && canvasResult.refusal.code === "not_found") {
     return null;
   }
-  const services = requireView(servicesResult);
-  const settings = requireView(settingsResult);
-  const diff = requireView(diffResult);
-  const volumes = { ...requireView(volumesResult), volumes: effectiveVolumes(requireView(volumesResult).volumes, services.services, settings) };
-  const configListings = requireView(configsResult).configs;
+  const canvas = requireView(canvasResult);
+  const { services, settings, diff, namespace } = canvas;
+  const volumes = { ...canvas.volumes, volumes: effectiveVolumes(canvas.volumes.volumes, services.services, settings) };
+  const configListings = canvas.configs.configs;
   const configs = configTrays(services.services, configListings, diff);
   const { trays, unmounted } = volumeTrays(services.services, volumes.volumes, diff,
     (name) => replicaCount(serviceSettingRows(settings, name).get("replicas")));
@@ -99,7 +95,7 @@ function canvasStore(
       return {
         service,
         changeCount: serviceChangeCount(diff, service.id),
-        runtimeIdentity: namespace.ok ? `${namespace.value.namespace}/${privateDns}` : null,
+        runtimeIdentity: `${namespace.namespace}/${privateDns}`,
         desiredReplicas: desiredReplicas(replicas),
         replicas: row?.value ?? row?.default ?? 1,
         trays: trays.get(service.id) ?? [],
@@ -172,8 +168,7 @@ const CanvasWithData = memo(function CanvasWithData() {
   const { organizationSlug, projectSlug, environmentSlug } = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const { store: ref, environmentId } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
   const { organizationId } = useLoaderData({ from: "/_protected/cloud/$organizationSlug" });
-  const views = useStoreViews(organizationSlug, storeViewQueries(ref));
-  const [servicesResult, settingsResult, diffResult, volumesResult, namespace, configsResult] = views;
+  const canvasResult = useStoreView(organizationSlug, canvasQuery(ref));
   const positions = getCanvasPositionsCollection(organizationSlug, scope);
   const { data: positionRows } = useLiveSuspenseQuery({
     queryKey: ["canvas-positions", positions.id, environmentId],
@@ -191,8 +186,8 @@ const CanvasWithData = memo(function CanvasWithData() {
   const canvasPositions = useMemo(() => positionRows.map((row) => parseLiveQueryRow(canvasPositionSchema, row)), [positionRows]);
   const canvasGroups = useMemo(() => groupRows.map((row) => parseLiveQueryRow(canvasGroupSchema, row)), [groupRows]);
   const computedStore = useMemo(
-    () => canvasStore([servicesResult, settingsResult, diffResult, volumesResult, namespace, configsResult], arriving),
-    [servicesResult, settingsResult, diffResult, volumesResult, namespace, configsResult, arriving],
+    () => canvasStore(canvasResult, arriving),
+    [canvasResult, arriving],
   );
   const store = useStructurallyShared(computedStore);
   const placements = useMemo(() => store === null ? null : canvasPlacements(store, canvasPositions), [store, canvasPositions]);

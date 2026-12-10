@@ -26,7 +26,7 @@ import { scalarSetting, serviceSetting, settingChange, settingError, type Servic
 import { isDatabaseTemplate, templateLabel } from "#/modules/template-catalog/template-catalog";
 import { useCatalogTemplates } from "#/modules/template-catalog/template-catalog.queries";
 import { changedProps, deployedVcpuLimit, serviceChanges, serviceSettingRows, settingText } from "#/modules/config-store/store-services";
-import { diffQuery, domainsQuery, environmentSettingsQuery, namespaceQuery, requireView, servicesQuery, useCachedStoreView, useStoreViews, volumesQuery } from "#/modules/config-store/store-view.queries";
+import { canvasQuery, domainsQuery, requireView, useCachedStoreView, useStoreView } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter, type Write } from "#/modules/config-store/store-write";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
 import { useStorePendingName, useStorePendingNodes } from "#/modules/config-store/store-pending";
@@ -133,16 +133,15 @@ function nameSchema(service: ServiceListing, services: readonly ServiceListing[]
 export function StoreServiceDrawer({ params }: { params: { organizationSlug: string; projectSlug: string; environmentSlug: string; serviceId: string } }) {
   const { store, environmentId } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
   const { organizationSlug } = params;
-  const views = useStoreViews(organizationSlug,
-    [servicesQuery(store), environmentSettingsQuery(store), diffQuery(store), volumesQuery(store), namespaceQuery(store)] as const);
+  const canvas = requireView(useStoreView(organizationSlug, canvasQuery(store)));
   const { tab, from = DEFAULT_RANGE.from, to = DEFAULT_RANGE.to } = useSearch({ from: SERVICE_ROUTE_FROM });
   const activeTab = tab ?? "settings";
   const domainsView = useCachedStoreView(organizationSlug, activeTab === "variables" ? domainsQuery(store) : null);
-  const services = requireView(views[0]).services;
-  const settings = requireView(views[1]);
-  const diff = requireView(views[2]);
-  const volumes = effectiveVolumes(requireView(views[3]).volumes, services, settings);
-  const namespace = views[4].ok ? views[4].value.namespace : null;
+  const services = canvas.services.services;
+  const settings = canvas.settings;
+  const diff = canvas.diff;
+  const volumes = effectiveVolumes(canvas.volumes.volumes, services, settings);
+  const namespace = canvas.namespace.namespace;
   const domains = domainsView?.ok ? domainsView.value.domains : [];
   const writer = useStoreWriter(organizationSlug);
   const range = { from, to };

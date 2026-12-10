@@ -1,6 +1,6 @@
 import { CommitSwitchRow } from "#/components/settings/commit-switch-row";
 import { settingText } from "#/modules/config-store/store-services";
-import { ruleQuery, useStoreView } from "#/modules/config-store/store-view.queries";
+import { canvasQuery, useStoreView } from "#/modules/config-store/store-view.queries";
 import { keptRules, sameSource } from "#/modules/deploy-approval/source-step";
 import { useImageStates } from "#/modules/config-store/store-freshness";
 import type { StoreService } from "./StoreServiceDrawer";
@@ -29,9 +29,9 @@ export function StoreAutoDeploy({ state }: { state: StoreService }) {
 }
 
 function usePaused(state: StoreService): "unsigned" | "uncovered" | null {
-  const read = useStoreView(state.organizationSlug, ruleQuery(state.environment));
+  const read = useStoreView(state.organizationSlug, canvasQuery(state.environment));
   if (!read.ok) return null;
-  const view = read.value;
+  const view = read.value.rule;
   const name = state.service.private_dns;
   const built = view.sources.find((source) => source.service === name);
   const image = (view.images ?? []).find((candidate) => candidate.service === name);
