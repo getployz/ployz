@@ -12,9 +12,13 @@ const MAX_NAME: usize = 64;
 
 pub(crate) fn name() -> Option<&'static str> {
     static AGENT: OnceLock<Option<String>> = OnceLock::new();
-    AGENT
+    let detected = AGENT
         .get_or_init(|| detect(|name| std::env::var(name).ok()))
-        .as_deref()
+        .as_deref();
+    match crate::agent_login::serving_mcp() {
+        true => detected.or(Some("mcp")),
+        false => detected,
+    }
 }
 
 fn detect(var: impl Fn(&str) -> Option<String>) -> Option<String> {

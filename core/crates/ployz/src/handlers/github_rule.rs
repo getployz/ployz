@@ -285,6 +285,10 @@ pub(super) fn owner(
 }
 
 pub(super) fn withdrawn(withdrawal: &AutoDeployRule) {
+    crate::ui::stream(withdrawal_line(withdrawal));
+}
+
+pub(super) fn withdrawal_line(withdrawal: &AutoDeployRule) -> String {
     let from = match &withdrawal.source {
         ployz_core::authority::RuleSource::Github(github) => {
             format!("pushes to {}", Shown::text(&github.branch))
@@ -294,24 +298,34 @@ pub(super) fn withdrawn(withdrawal: &AutoDeployRule) {
         }
     };
     match withdrawal.ended {
-        true => crate::ui::stream(format_args!("  ends        approval of {from}")),
-        false => crate::ui::stream(format_args!("  withdraws   them from {from}")),
+        true => format!("  ends        approval of {from}"),
+        false => format!("  withdraws   them from {from}"),
     }
 }
 
 /// What the person approves, before it is signed. The summary's strings came through
 /// [`Shown`] already.
 pub(super) fn show(environment: &str, summary: &RuleSummary, on_push: bool) {
+    for line in lines(environment, summary, on_push) {
+        crate::ui::stream(line);
+    }
+    if matches!(summary.source, SourceSummary::Github { pinned: false, .. }) {
+        crate::ui::note("This rule pins a builder other than Ployz's own release.");
+    }
+}
+
+pub(super) fn lines(environment: &str, summary: &RuleSummary, on_push: bool) -> Vec<String> {
+    let mut lines = Vec::new();
     let what = if on_push {
         "automatic deploys"
     } else {
         "builds"
     };
-    crate::ui::stream(format_args!(
+    lines.push(format!(
         "Approving {what} for {}:",
         Shown::text(environment)
     ));
-    crate::ui::stream(format_args!("  namespace   {}", summary.namespace));
+    lines.push(format!("  namespace   {}", summary.namespace));
     match &summary.source {
         SourceSummary::Github {
             repository,
@@ -320,25 +334,20 @@ pub(super) fn show(environment: &str, summary: &RuleSummary, on_push: bool) {
             builder,
             ..
         } => {
-            crate::ui::stream(format_args!("  repository  {repository} on {branch}"));
+            lines.push(format!("  repository  {repository} on {branch}"));
             let when = if on_push {
                 "on push and on rebuilds you approve"
             } else {
                 "on deploys you approve"
             };
-            crate::ui::stream(format_args!("  workflow    {workflow}, {when}"));
-            crate::ui::stream(format_args!("  builder     {builder}"));
+            lines.push(format!("  workflow    {workflow}, {when}"));
+            lines.push(format!("  builder     {builder}"));
         }
         SourceSummary::Registry { repository } => {
-            crate::ui::stream(format_args!(
-                "  images      every one pushed to {repository}"
-            ));
+            lines.push(format!("  images      every one pushed to {repository}"));
         }
     }
-    crate::ui::stream(format_args!(
-        "  servers     {} in the cluster",
-        summary.servers
-    ));
+    lines.push(format!("  servers     {} in the cluster", summary.servers));
     let changed: Vec<&str> = summary
         .services
         .iter()
@@ -346,24 +355,22 @@ pub(super) fn show(environment: &str, summary: &RuleSummary, on_push: bool) {
         .map(|service| service.name.as_str())
         .collect();
     if !changed.is_empty() {
-        crate::ui::stream(format_args!(
+        lines.push(format!(
             "  changed     {} since the last approval",
             changed.join(", ")
         ));
     }
     for service in &summary.services {
-        crate::ui::stream(format_args!("  {}", service.name));
+        lines.push(format!("  {}", service.name));
         if !service.builds.is_empty() {
-            crate::ui::stream(format_args!("    builds    {}", service.builds));
+            lines.push(format!("    builds    {}", service.builds));
         }
         if !service.changes.is_empty() {
-            crate::ui::stream(format_args!("    changed   {}", service.changes.join(", ")));
+            lines.push(format!("    changed   {}", service.changes.join(", ")));
         }
         for line in &service.settings {
-            crate::ui::stream(format_args!("    {line}"));
+            lines.push(format!("    {line}"));
         }
     }
-    if matches!(summary.source, SourceSummary::Github { pinned: false, .. }) {
-        crate::ui::note("This rule pins a builder other than Ployz's own release.");
-    }
+    lines
 }

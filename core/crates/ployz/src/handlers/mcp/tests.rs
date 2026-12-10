@@ -1057,6 +1057,49 @@ async fn a_state_for_other_input_or_a_forged_one_rides_nothing() {
 
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 #[tokio::test]
+async fn a_declined_form_to_sign_deploys_nothing() {
+    let Held {
+        fake,
+        server,
+        deploy,
+        _home,
+    } = held(1, &["presented"]);
+    let credential = server.credential().await.unwrap();
+    let binding = state_binding(&credential, "deploy", &deploy.input);
+    let state = server
+        .seal
+        .seal_json_with(
+            &sign::Asked {
+                form: sign::named("Deploy web to shop-production?"),
+            },
+            &SealOptions::new().associated_data(&binding).ttl(STATE_TTL),
+        )
+        .unwrap();
+    let mut client = Client::connect(server);
+    let retry = json!({
+        "inputResponses": { "sign": { "action": "decline" } },
+        "requestState": state,
+    });
+    client
+        .send(&modern(
+            2,
+            "deploy",
+            deploy.input.clone(),
+            &json!({ "form": {} }),
+            &retry,
+        ))
+        .await;
+    let declined = at_once(client.reply()).await;
+    assert_eq!(declined["result"]["isError"], true, "{declined}");
+    assert_eq!(
+        declined["result"]["content"][0]["text"], DECLINED,
+        "{declined}"
+    );
+    assert!(writes(&fake.requests()).is_empty(), "{:?}", fake.requests());
+}
+
+#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
+#[tokio::test]
 async fn a_2025_client_s_inline_accept_approves_nothing() {
     let Held {
         fake,
@@ -1406,7 +1449,7 @@ fn in_home(server: Server, home: &tempfile::TempDir, cloud: &str) -> Server {
 
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 #[tokio::test]
-async fn ployz_mcp_without_an_agent_login_refuses_and_names_the_fix() {
+async fn ployz_mcp_without_an_agent_login_acts_as_the_sign_in_and_sends_no_deploy_it_cannot_sign() {
     let Approving {
         fake,
         server,
@@ -1416,13 +1459,11 @@ async fn ployz_mcp_without_an_agent_login_refuses_and_names_the_fix() {
     let mut client = Client::initialized(in_home(server, &home, &fake.url), json!({})).await;
     let done = client.call(2, "deploy", deploy.input.clone()).await;
     assert_eq!(done["result"]["isError"], true, "{done}");
+    let seen = fake.requests();
+    wrote_once(&seen);
     assert!(
-        done.to_string().contains("ployz login --agent"),
-        "names the fix: {done}"
-    );
-    assert!(
-        fake.requests().is_empty(),
-        "the human's sign-in is never the agent's"
+        !seen.is_empty() && seen.iter().all(|each| each.bearer == "ployz_device"),
+        "{seen:?}"
     );
 }
 
@@ -1497,7 +1538,7 @@ async fn an_unreadable_login_file_is_named_to_the_agent_and_ignored_when_publish
         ..Account::default()
     };
     let server = Server::new(account, None, fixed(transcript("deploy", in_org()).place));
-    let Err(named) = server.agent().await else {
+    let Err(named) = server.credential().await else {
         panic!("a corrupt agent.json is no credential");
     };
     assert_eq!(
