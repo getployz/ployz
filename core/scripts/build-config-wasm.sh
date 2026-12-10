@@ -7,10 +7,11 @@ if [ "$(wasm-bindgen --version 2>/dev/null || true)" != "wasm-bindgen $wasm_bind
   cargo install wasm-bindgen-cli --version "$wasm_bindgen_version" --locked
 fi
 rustup target add wasm32-unknown-unknown
-cargo build -p ployz-config-wasm --profile config-wasm --locked --target wasm32-unknown-unknown
+profile=${CONFIG_WASM_PROFILE:-config-wasm}
+cargo build -p ployz-config-wasm --profile "$profile" --locked --target wasm32-unknown-unknown
 config_build_dir=$(mktemp -d)
 trap 'rm -rf "$config_build_dir"' EXIT
-wasm-bindgen "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/config-wasm/ployz_config_wasm.wasm" --out-dir "$config_build_dir" \
+wasm-bindgen "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/ployz_config_wasm.wasm" --out-dir "$config_build_dir" \
   --out-name config_wasm --target web \
   --remove-name-section --remove-producers-section  # symbol names carry per-build crate hashes; keep the output stable across builds
 {
