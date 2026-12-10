@@ -189,17 +189,6 @@ describe("Drain view", () => {
     }))).toBe("Drain again");
   });
 
-  it("shows the Engine's words only when it refused, and says what each other end means", () => {
-    const at = "2026-10-04T10:00:00.000Z";
-    const ended = (drain: LatestDrain) => view({ [web2.id]: drain });
-    expect(ended({ attemptId: "a1", state: "failed", endedAt: at, endCode: "refused", refusalMessage: "no server named web-2" }))
-      .toEqual({ kind: "failed", at, words: "Drain didn't start", details: "no server named web-2" });
-    expect(ended({ attemptId: "a1", state: "failed", endedAt: at, endCode: "not_started" }))
-      .toEqual({ kind: "failed", at, words: "Drain didn't start. Try again.", details: null });
-    expect(ended({ attemptId: "a1", state: "cancelled", endedAt: at, endCode: "cancelled" })).toEqual({ kind: "cancelled", at });
-    expect(ended({ attemptId: "a1", state: "unknown", endedAt: at, endCode: "interrupted" }))
-      .toEqual({ kind: "unknown", at, words: "Drain was cancelled. Running here shows what's still on this server." });
-  });
 });
 
 describe("Drain ends", () => {

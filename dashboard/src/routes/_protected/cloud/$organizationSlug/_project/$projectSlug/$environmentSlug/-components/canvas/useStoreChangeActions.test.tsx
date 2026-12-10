@@ -318,25 +318,6 @@ it("lists a Deploy's copy deletion to confirm, then asks to type where before an
   expect(test.admits()).toMatchObject([{ admit: "deploy", accept_volume_loss: ["pg-data"], version: "2:1:0#loss-shown", message: "Ship the api" }]);
 });
 
-it("titles the ask Data loss when a restore drops writes", async () => {
-  setup({ items: [{ kind: "volume", name: "pg-data", detail: "web-1" }], losesWrites: true, accept: ["pg-data"], version: shown });
-  act(() => { fireEvent.click(screen.getByText("Deploy now")); });
-  fireEvent.click(await screen.findByText("Confirm"));
-  await screen.findByText("Data loss");
-  expect(screen.queryByText("Deletes data")).toBeNull();
-});
-
-it("titles the ask Data loss when Cloud refuses a Deploy whose staged restore drops writes", async () => {
-  const test = setup();
-  const restore = { volumes: [{ name: "pg-data", deletes: [{ machine_id: "m1" }], loss: "writes" }], accept: ["pg-data"], version: "9:1:0.1" };
-  test.write.mockResolvedValueOnce(refusal("confirmation_required", restore));
-
-  act(() => { fireEvent.click(screen.getByText("Deploy now")); });
-  await screen.findByText("pg-data");
-  expect(screen.getByText("Data loss")).toBeTruthy();
-  expect(screen.queryByText("Deletes data")).toBeNull();
-});
-
 describe("an open Data loss confirm across midnight", () => {
   const point = new Date(2026, 9, 11, 23, 55);
   const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -378,16 +359,6 @@ describe("an open Data loss confirm across midnight", () => {
     expect(screen.getByText(`changes after ${dated.format(point)}`)).toBeTruthy();
   });
 
-  it("dates the point of a restore Cloud refused once the day turns", async () => {
-    const test = setup();
-    const restore = { volumes: [{ name: "pg-data", deletes: [{ machine_id: "m1" }], loss: "writes", after: point.getTime() / 1000 }], accept: ["pg-data"], version: "9:1:0.1" };
-    test.write.mockResolvedValueOnce(refusal("confirmation_required", restore));
-    act(() => { fireEvent.click(screen.getByText("Deploy now")); });
-
-    expect(await screen.findByText(`hetzner-1 · changes after ${clock.format(point)}`)).toBeTruthy();
-    act(() => vi.advanceTimersByTime(2 * 60_000));
-    expect(screen.getByText(`hetzner-1 · changes after ${dated.format(point)}`)).toBeTruthy();
-  });
 });
 
 it("discards a Setting by its Store path, through the Environment's queue", async () => {

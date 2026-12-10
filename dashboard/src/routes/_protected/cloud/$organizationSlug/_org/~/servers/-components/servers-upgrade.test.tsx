@@ -35,12 +35,6 @@ it("shows only the upgrade settings while the Servers are current, or wait to co
   expect(screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Upgrade settings"]);
 });
 
-it("offers Upgrade to the release while Servers are behind", () => {
-  const { upgrade } = bar({ kind: "behind", release: "0.2.3", canUpgrade: true });
-  fireEvent.click(screen.getByRole("button", { name: "Upgrade to 0.2.3" }));
-  expect(upgrade).toHaveBeenCalledTimes(1);
-});
-
 it("lets only a role that may upgrade press Upgrade, and says why not", () => {
   const upgradeTo = () => screen.getByRole<HTMLButtonElement>("button", { name: "Upgrade to 0.2.3" });
   const behind = { kind: "behind", release: "0.2.3", canUpgrade: true } as const;

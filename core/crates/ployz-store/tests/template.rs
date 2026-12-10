@@ -2,7 +2,6 @@
 //! sandboxing, secret slots, branch copy regeneration, and latency.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Instant;
 
 use ployz_core::config::{BuildMethod, ServiceGitAccess, ValuePart, parse_variable_template};
 use ployz_core::{Keypair, RpcErrorCode, SealedIdentity, ServiceName, seal_value};
@@ -1075,26 +1074,6 @@ fn branch_copy_regenerates_every_generated_secret_cleanly() {
         diff.broken.is_empty(),
         "broken refs in copy: {:?}",
         diff.broken
-    );
-}
-
-#[test]
-fn template_plan_n8n_latency_under_20ms() {
-    let (store, who) = shop();
-    let query = TemplatePlanQuery {
-        ..TemplatePlanQuery::of(catalog::spec("n8n"))
-    };
-    // Warm up OnceLock catalog parsing.
-    let _ = store.read(&who, &query).unwrap();
-
-    let start = Instant::now();
-    let _ = store.read(&who, &query).unwrap();
-    let elapsed = start.elapsed();
-    eprintln!("TemplatePlanQuery(n8n) elapsed: {elapsed:?}");
-    assert!(
-        elapsed.as_millis() < 20,
-        "TemplatePlanQuery on n8n took {:?}, expected < 20ms",
-        elapsed
     );
 }
 

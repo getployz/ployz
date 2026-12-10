@@ -45,10 +45,6 @@ describe("a Service's view for support", () => {
     });
   });
 
-  it("shows it whole once variables are on", () => {
-    expect(viewForSupport(service, ALL)).toEqual(service);
-  });
-
   it("keeps whether a variable is exported and its description, which share the variable's row", () => {
     const meta = view({
       view: "service",

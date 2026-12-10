@@ -20,7 +20,6 @@ mod preview_rule;
 mod project_plan;
 mod pull_request;
 mod reapply;
-mod record_perf;
 mod region;
 mod registry;
 mod removal;

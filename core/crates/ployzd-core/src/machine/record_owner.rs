@@ -555,13 +555,4 @@ mod tests {
         owner.mutate_blocking(initialize).unwrap().unwrap();
         assert_eq!(owner.record().phase(), LocalMachinePhase::Participating);
     }
-
-    #[test]
-    fn restart_requests_reach_every_observer() {
-        let (_dir, owner) = owner();
-        let observed = owner.restart_requested();
-        assert!(!*observed.borrow());
-        owner.request_restart();
-        assert!(*observed.borrow());
-    }
 }

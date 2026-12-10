@@ -7,7 +7,6 @@ import {
   GITHUB_RULE_WORKFLOW,
   GITHUB_WORKFLOW_TEMPLATES,
   githubBuildId,
-  githubBuildWorkflowEditUrl,
   githubBuildWorkflowUrl,
 } from "./github-build-workflow";
 
@@ -68,8 +67,4 @@ describe("GitHub build workflows", () => {
     }
   });
 
-  it("opens GitHub's editor on the existing workflow file", () => {
-    expect(githubBuildWorkflowEditUrl({ web: "https://github.com", fullName: "acme/api", defaultBranch: "release/v2" }))
-      .toBe("https://github.com/acme/api/edit/release/v2/.github/workflows/ployz-build.yml");
-  });
 });

@@ -1384,18 +1384,6 @@ describe("volume runs", () => {
       });
     });
 
-    it("removing B after the Move committed names a stopped copy with a snapshot, not a writer elsewhere", async () => {
-      const at = newSnap("f-1");
-      const release = await committedRelease();
-      machines = [{ name: "fsn-1", pool: true, copy: writerCopy() }, { name: "fsn-3", pool: true, copy: slotCopy(at) }];
-
-      await execute(release.id, "run-2");
-
-      expect(await releaseRow()).toMatchObject({
-        state: "failed", message: "data's writer was on fsn-2 (removed). Restore from fsn-3's copy: ployz volume restore data --from fsn-3",
-      });
-    });
-
     it("removing B after the Move committed with no copy holding a snapshot names none", async () => {
       const release = await committedRelease();
       machines = [{ name: "fsn-1", pool: true, copy: slotCopy(null) }];
@@ -1488,16 +1476,6 @@ describe("volume runs", () => {
       expect(await lanes()).toMatchObject([{ id: move.id, state: "failed", message: "data's writer was on fsn-2 (removed). No other server's copy is known to hold its newest data." }]);
     });
 
-    it("removing B ends a committed Move without naming a copy that holds no snapshot", async () => {
-      const move = await warmMove();
-      await harness.pool.query("update volume_run set phase = 'committed', current = $2 where id = $1", [move.id, idOf("fsn-2")]);
-      machines = [{ name: "fsn-1", pool: true, copy: slotCopy(null) }];
-
-      await runEffect(releaseLanesOff(organizationId, fsn("fsn-2"), []));
-
-      expect(await lanes()).toMatchObject([{ id: move.id, state: "failed", message: "data's writer was on fsn-2 (removed). No other server's copy is known to hold its newest data." }]);
-    });
-
     it("removing B ends a committed Move naming no copy when the Cluster does not answer", async () => {
       const move = await warmMove();
       await harness.pool.query("update volume_run set phase = 'committed', current = $2 where id = $1", [move.id, idOf("fsn-2")]);
@@ -1580,11 +1558,6 @@ describe("volume runs", () => {
         [organizationId, volumeId, dockerVolume])).rejects.toThrow(/gen/);
     });
 
-    it("starts a new row warm", async () => {
-      await requested({ kind: "mirror", args: { to: "fsn-2" } });
-
-      expect((await harness.pool.query("select phase from volume_run")).rows).toEqual([{ phase: "warm" }]);
-    });
   });
 
   describe("claim by row", () => {

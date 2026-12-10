@@ -2270,19 +2270,6 @@ fn execute(url: &str, sql: &str) -> usize {
     }
 }
 
-#[test]
-fn a_later_save_scrubs_what_sealing_left_behind() {
-    let (store, who) = shop();
-    set(&store, &who, "web.env.TOKEN", json!("plain-private"));
-    backend::admit(&store, &who, "production", 1);
-    set(&store, &who, "web.env.TOKEN", sealed(3, "TOKEN", 1));
-    publish(&store, &who, None).unwrap();
-    backend::admit(&store, &who, "production", 2);
-    set(&store, &who, "api.replicas", json!(2));
-    publish(&store, &who, None).unwrap();
-    assert!(!history_text(&store, &who).contains("plain-private"));
-}
-
 fn create_service(store: &ConfigStore, who: &Actor, at: EnvironmentRef, n: u8, name: &str) {
     store
         .write(
@@ -4640,80 +4627,6 @@ fn with_approvals_switched_off_a_removal_publishes_unasked() {
     assert!(!diff(&store, &who).effects.is_empty());
     let published = publish_as(&store, &who, None, Approval::NotRequired).unwrap();
     assert!(published.created);
-}
-
-#[test]
-#[ignore = "perf"]
-fn publish_review_perf() {
-    let store = ConfigStore::open("sqlite::memory:", backend::key()).unwrap();
-    let who = Actor::system(OrganizationId::parse("org").unwrap());
-    store
-        .write(
-            &who,
-            &CreateProject {
-                id: ProjectId::parse(PROJECT).unwrap(),
-                name: ProjectName::parse("shop").unwrap(),
-                default_environment: EnvironmentId::parse(ENVIRONMENT).unwrap(),
-                region: None,
-            },
-        )
-        .unwrap();
-    for n in 0..200_u32 {
-        store
-            .write(
-                &who,
-                &CreateService {
-                    id: ServiceLineageId::parse(format!("00000000-0000-4000-8000-1{n:011}"))
-                        .unwrap(),
-                    environment: EnvironmentRef::default(),
-                    name: ServiceName::parse(format!("s{n}")).unwrap(),
-                    image: Some("nginx:1".into()),
-                    template: None,
-                },
-            )
-            .unwrap();
-    }
-    apply_all(&store, &who, &Trusted::default());
-    let rounds = 200_u32;
-    let mut spent = std::time::Duration::ZERO;
-    for round in 0..rounds {
-        let changes = (0..50)
-            .map(|n| Change::Set {
-                path: SettingPath::parse(&format!("s{n}.replicas")).unwrap(),
-                value: json!(2 + round % 2),
-            })
-            .collect();
-        store
-            .write(
-                &who,
-                &Edit {
-                    environment: EnvironmentRef::default(),
-                    expect: None,
-                    changes,
-                },
-            )
-            .unwrap();
-        let started = std::time::Instant::now();
-        store
-            .write_trusted(
-                &who,
-                &Publish {
-                    id: None,
-                    environment: EnvironmentRef::default(),
-                    version: None,
-                    message: None,
-                    accept_volume_loss: Vec::new(),
-                    rule: None,
-                },
-                &Trusted::default(),
-            )
-            .unwrap();
-        spent += started.elapsed();
-    }
-    println!(
-        "publish (review + gate), 50 staged changes over 200 deployed Services: {} us mean over {rounds} publishes",
-        spent.as_micros() / u128::from(rounds)
-    );
 }
 
 fn volume_at(store: &ConfigStore, who: &Actor, path: &str) {

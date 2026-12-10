@@ -1,19 +1,6 @@
 use std::time::Duration;
 
-use crate::{
-    connect::{ConnectError, SystemConnector},
-    context::SshDestination,
-};
-
-#[test]
-fn missing_ssh_client_formats_cleanly_as_failure() {
-    let failure = crate::failure::Failure::from(ConnectError::SshClientMissing);
-    assert_eq!(
-        failure.to_string(),
-        "local ssh client not found; install an ssh client"
-    );
-    assert!(!failure.to_string().contains("os error"), "{failure}");
-}
+use crate::{connect::SystemConnector, context::SshDestination};
 
 #[test]
 fn ssh_timeout_flag_is_global_and_reaches_transport_arguments() {

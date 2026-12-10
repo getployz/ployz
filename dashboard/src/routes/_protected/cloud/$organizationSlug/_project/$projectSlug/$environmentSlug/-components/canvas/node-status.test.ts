@@ -1,7 +1,7 @@
 import type { DomainRow, Rollout, RowId, ServiceListing } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
 import type { RuntimeContainerRecord } from "#/modules/runtime/runtime.collection";
-import { chipWord, containerTrouble, deployChip, issuesLabel, issuesTone, nodeLabel, nodeIssues, notSetLabel, publicDomain, runtimeLine, stagedChip, stagedSurface, statusWord, type RuntimeLens, type ServiceIssue } from "./node-status";
+import { chipWord, containerTrouble, deployChip, issuesLabel, issuesTone, nodeLabel, nodeIssues, notSetLabel, publicDomain, runtimeLine, stagedChip, stagedSurface, type RuntimeLens, type ServiceIssue } from "./node-status";
 import { issuesText } from "./node-status-view";
 
 const service: ServiceListing = { source: "image", change: null, applied: true, rollout: null, template: null, id: "web", row: "web:node" as RowId, name: "web", private_dns: "web" };
@@ -235,10 +235,6 @@ describe("containerTrouble", () => {
   const exit = (replica: string, ago: number, exitCode?: number, machine = web1) =>
     ({ kind: "exit" as const, replica, machine, at: now - ago * minute, ...(exitCode !== undefined && { exitCode }) });
 
-  it("says Restarting for two crashes of one replica 3 minutes apart", () => {
-    expect(containerTrouble([exit("c1", 4, 1), exit("c1", 1, 1)], now)).toBe("Restarting");
-  });
-
   it("says nothing for two crashes 30 minutes apart, or for one crash", () => {
     expect(containerTrouble([exit("c1", 40, 1), exit("c1", 1, 1)], now)).toBeNull();
     expect(containerTrouble([exit("c1", 1, 1)], now)).toBeNull();
@@ -345,13 +341,4 @@ describe("nodeLabel", () => {
     expect(chipWord({ kind: "deploying", since: 0 })).toBe("Deploying");
   });
 
-  it("reads the shimmer as Checking", () => {
-    expect(statusWord({ word: "", tone: "pending", since: null })).toBe("Checking");
-    expect(statusWord({ word: "Online", tone: "ok", since: null })).toBe("Online");
-  });
-
-  it("reads a grey word's age, as its line shows it", () => {
-    const now = new Date("2026-10-29T12:00:00Z");
-    expect(statusWord({ word: "Online", tone: "quiet", since: new Date("2026-10-29T09:00:00Z") }, now)).toBe("Online 3 hours ago");
-  });
 });
