@@ -674,7 +674,7 @@ pub(crate) fn plan_named(
     query: &TemplatePlanQuery,
     naming: Naming,
 ) -> Result<TemplatePlanView, RpcError> {
-    validate_template_spec(spec)?;
+    validate(spec, naming)?;
     let input_defs: BTreeMap<&str, &TemplateInput> = spec
         .inputs
         .iter()
@@ -1182,6 +1182,10 @@ pub(crate) fn plan_named(
 /// Returns `invalid_argument` if the template requires a feature this release doesn't have,
 /// or its inputs, service/volume/config keys, mounts, or groups are invalid.
 pub fn validate_template_spec(spec: &TemplateSpec) -> Result<(), RpcError> {
+    validate(spec, Naming::Prefixed)
+}
+
+fn validate(spec: &TemplateSpec, naming: Naming) -> Result<(), RpcError> {
     let unsupported = unsupported_features(&spec.requires);
     if !unsupported.is_empty() {
         return Err(error::invalid(
@@ -1192,7 +1196,7 @@ pub fn validate_template_spec(spec: &TemplateSpec) -> Result<(), RpcError> {
             json!({ "unsupported": unsupported }),
         ));
     }
-    if spec.services.is_empty() {
+    if naming == Naming::Prefixed && spec.services.is_empty() {
         return Err(error::invalid(
             "A template must declare at least one service",
             json!({}),

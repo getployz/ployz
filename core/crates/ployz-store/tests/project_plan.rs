@@ -1,13 +1,14 @@
 use std::collections::BTreeMap;
 
-use ployz_core::{Keypair, RpcErrorCode, ServiceName};
+use ployz_core::{ConfigFileName, ConfigName, Keypair, RpcErrorCode, ServiceName};
 use ployz_store::testing::{backend, catalog};
 use ployz_store::{
     Actor, BatchCommand, Change, ClusterDomain, ClusterDomainStatus, ConfigStore, CreateProject,
-    CreateService, DomainEvidence, Edit, EnvironmentId, EnvironmentRef, Hostname, OrganizationId,
-    ProjectChangeKind, ProjectId, ProjectName, ProjectNode, ProjectPlanQuery, ProjectPlanView,
-    SealingRecipient, ServiceLineageId, SettingPath, TemplateEnvEntry, TemplateMount,
-    TemplateService, TemplateSource, TemplateSpec, TemplateVolume, Trusted,
+    CreateService, CreateVolume, DomainEvidence, Edit, EnvironmentId, EnvironmentQuery,
+    EnvironmentRef, Hostname, OrganizationId, ProjectChangeKind, ProjectId, ProjectName,
+    ProjectNode, ProjectPlanQuery, ProjectPlanView, PutConfigFile, RenameVolume, SealingRecipient,
+    ServiceLineageId, SettingPath, TemplateConfig, TemplateEnvEntry, TemplateMount,
+    TemplateService, TemplateSource, TemplateSpec, TemplateVolume, Trusted, VolumeName,
 };
 use serde_json::json;
 
@@ -323,4 +324,140 @@ fn a_plan_is_refused_once_the_environment_moved_on() {
         .write_trusted(&who, &planned.batch, &trusted)
         .unwrap_err();
     assert_eq!(refused.code, RpcErrorCode::Conflict, "{refused:?}");
+}
+
+fn removed(planned: &ProjectPlanView) -> Vec<(ProjectNode, &str)> {
+    planned
+        .changes
+        .iter()
+        .filter(|change| change.kind == ProjectChangeKind::Remove)
+        .map(|change| (change.node, change.name.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_same_named_replacement_made_since_the_apply_is_never_removed() {
+    let (store, who, trusted) = shop();
+    let data: TemplateVolume = serde_json::from_value(json!({ "key": "data" })).unwrap();
+    let files: TemplateConfig = serde_json::from_value(json!({
+        "key": "app",
+        "files": [{ "name": "app.toml", "content": "a = 1" }],
+    }))
+    .unwrap();
+    let mut applied = spec(vec![service("web", &[])], vec![data]);
+    applied.configs = vec![files];
+    apply(&store, &who, &trusted, &applied);
+    store
+        .write(
+            &who,
+            &RenameVolume {
+                environment: EnvironmentRef::default(),
+                volume: VolumeName::parse("data").unwrap(),
+                name: VolumeName::parse("data-old").unwrap(),
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            &who,
+            &serde_json::from_value::<CreateVolume>(json!({
+                "id": uuid(20),
+                "name": "data",
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    store
+        .write(
+            &who,
+            &PutConfigFile {
+                environment: EnvironmentRef::default(),
+                config: ConfigName::parse("app").unwrap(),
+                file: ConfigFileName::parse("extra.toml").unwrap(),
+                content: "b = 2".to_owned(),
+                mode: None,
+                uid: None,
+                gid: None,
+            },
+        )
+        .unwrap();
+
+    let planned = plan(&store, &who, &spec(vec![service("web", &[])], Vec::new()));
+    assert_eq!(removed(&planned), [], "{:#?}", planned.changes);
+    assert!(
+        planned
+            .batch
+            .commands
+            .iter()
+            .any(|command| matches!(command, BatchCommand::RemoveConfigFile(remove) if remove.file.as_str() == "app.toml")),
+        "{:#?}",
+        planned.batch.commands
+    );
+    store.write_trusted(&who, &planned.batch, &trusted).unwrap();
+}
+
+#[test]
+fn a_second_apply_of_a_plan_made_before_the_first_is_refused() {
+    let (store, who, trusted) = shop();
+    let web = spec(vec![service("web", &[])], Vec::new());
+    apply(&store, &who, &trusted, &web);
+    let first = plan(&store, &who, &web);
+    let second = plan(&store, &who, &web);
+    store.write_trusted(&who, &first.batch, &trusted).unwrap();
+    let refused = store
+        .write_trusted(&who, &second.batch, &trusted)
+        .unwrap_err();
+    assert_eq!(refused.code, RpcErrorCode::Conflict, "{refused:?}");
+}
+
+#[test]
+fn what_the_file_stops_declaring_goes_and_the_rest_converges() {
+    let (store, who, trusted) = shop();
+    let mut web = service("web", &[("PLAIN", "x"), ("SHARED", "y")]);
+    web.healthcheck = Some(serde_json::from_value(json!({ "path": "/health" })).unwrap());
+    web.env.get_mut("SHARED").unwrap().exported = true;
+    apply(
+        &store,
+        &who,
+        &trusted,
+        &spec(vec![web, service("worker", &[])], Vec::new()),
+    );
+
+    let next = spec(
+        vec![service(
+            "web",
+            &[
+                ("PLAIN", r#"${{ secret(32, "a-zA-Z0-9") }}"#),
+                ("shared", "y"),
+            ],
+        )],
+        Vec::new(),
+    );
+    let planned = apply(&store, &who, &trusted, &next);
+    assert_eq!(removed(&planned), [(ProjectNode::Service, "worker")]);
+    let again = plan(&store, &who, &next);
+    assert!(again.is_empty(), "{:#?}", again.changes);
+
+    let view = store
+        .read(
+            &who,
+            &EnvironmentQuery {
+                environment: EnvironmentRef::default(),
+                path: Some(SettingPath::parse("web").unwrap()),
+                all: false,
+            },
+        )
+        .unwrap();
+    let values = serde_json::to_value(&view.values).unwrap();
+    assert_eq!(values.pointer("/healthcheck"), None, "{values}");
+    assert_eq!(
+        values.pointer("/env/PLAIN"),
+        Some(&json!({ "secret": true })),
+        "{values}"
+    );
+    assert_eq!(values.pointer("/env/SHARED"), Some(&json!("y")), "{values}");
+
+    let empty = spec(Vec::new(), Vec::new());
+    let planned = apply(&store, &who, &trusted, &empty);
+    assert_eq!(removed(&planned), [(ProjectNode::Service, "web")]);
 }

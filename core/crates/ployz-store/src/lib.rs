@@ -65,7 +65,7 @@ use std::collections::BTreeSet;
 
 use ployz_core::RpcError;
 
-pub use applied::{Applied, AppliedRecorded, RecordApplied};
+pub use applied::{Applied, AppliedRecorded, Owned, RecordApplied};
 pub use auto_rule::{
     ApproveRule, ONLY_A_PERSON_SIGNS_RULES, RULE_APPROVE_GONE, RuleChange, RuleLine, RulePrior,
     RuleQuery, RuleState, RuleView, SavedRule, revoked_reason,

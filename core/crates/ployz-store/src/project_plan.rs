@@ -1,20 +1,25 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use ployz_core::RpcError;
-use ployz_core::config::{SavedEnvironmentIntent, SavedServiceIntent, render_variable_parts};
+use ployz_core::config::{
+    SavedConfigFile, SavedEnvironmentIntent, SavedServiceIntent, SavedVolumeIntent,
+    render_variable_parts,
+};
+use ployz_core::{ConfigFileName, RpcError, ServiceName};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use ts_rs::TS;
 
-use crate::applied;
+use crate::applied::{self, Applied};
+use crate::error;
 use crate::scope::{self, Environment, EnvironmentRef, EnvironmentSummary};
 use crate::settings::{ServiceSetting, SettingPath};
 use crate::storage::Tx;
 use crate::template::{self, Naming};
 use crate::{
-    Actor, AddDomain, Batch, BatchCommand, Change, DeleteConfig, Edit, MissingTemplateSecret,
-    RecordApplied, RemoveConfigFile, RemoveService, RemoveVolume, TemplatePlanQuery,
-    TemplateSecretKind, TemplateSecretSlot, TemplateService, TemplateSpec, VolumeName,
+    Actor, AddDomain, Batch, BatchCommand, Change, CreateVolume, DeleteConfig, Edit,
+    MissingTemplateSecret, PutConfigFile, RecordApplied, RemoveConfigFile, RemoveService,
+    RemoveVolume, TemplateConfig, TemplatePlanQuery, TemplateSecretKind, TemplateSecretSlot,
+    TemplateService, TemplateSpec, TemplateVolume, Trusted, VolumeName,
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -105,7 +110,7 @@ pub(crate) fn plan_query(
     query: &ProjectPlanQuery,
 ) -> Result<ProjectPlanView, RpcError> {
     let environment = scope::environment(tx, who, &query.environment)?;
-    let last = applied::load(tx, &environment.summary.id)?.map(|applied| applied.spec);
+    let last = applied::load(tx, &environment.summary.id)?;
     plan(tx, &environment, query, last.as_ref())
 }
 
@@ -121,23 +126,69 @@ fn template_query(
     }
 }
 
-fn patches(batch: &Batch) -> BTreeMap<String, Map<String, Value>> {
-    let mut patches = BTreeMap::new();
-    for command in &batch.commands {
-        let BatchCommand::Edit(edit) = command else {
-            continue;
-        };
-        for change in &edit.changes {
-            if let Change::Patch {
-                path,
-                value: Value::Object(settings),
-            } = change
+#[derive(Default)]
+struct Desired {
+    patches: BTreeMap<String, Map<String, Value>>,
+    files: BTreeMap<(String, String), PutConfigFile>,
+}
+
+impl Desired {
+    fn of(batch: &Batch) -> Self {
+        let mut desired = Self::default();
+        for command in &batch.commands {
+            if let BatchCommand::CreateService(create) = command
+                && let Some(image) = &create.image
             {
-                patches.insert(path.to_string(), settings.clone());
+                desired
+                    .patch(create.name.as_str())
+                    .insert("image".to_owned(), json!(image));
+            }
+            if let BatchCommand::CreateVolume(create) = command {
+                for mount in &create.mounts {
+                    desired
+                        .entries(mount.service.as_str(), "mounts")
+                        .insert(create.name.to_string(), json!(mount.path));
+                }
+            }
+            if let BatchCommand::AttachConfig(attach) = command {
+                desired
+                    .entries(attach.service.as_str(), "configs")
+                    .insert(attach.config.to_string(), json!(attach.dir));
+            }
+            if let BatchCommand::PutConfigFile(put) = command {
+                desired
+                    .files
+                    .insert((put.config.to_string(), put.file.to_string()), put.clone());
+            }
+            if let BatchCommand::Edit(edit) = command {
+                for change in &edit.changes {
+                    if let Change::Patch {
+                        path,
+                        value: Value::Object(settings),
+                    } = change
+                    {
+                        desired.patch(&path.to_string()).extend(settings.clone());
+                    }
+                }
             }
         }
+        desired
     }
-    patches
+
+    fn patch(&mut self, service: &str) -> &mut Map<String, Value> {
+        self.patches.entry(service.to_owned()).or_default()
+    }
+
+    fn entries(&mut self, service: &str, key: &str) -> &mut Map<String, Value> {
+        let entry = self
+            .patch(service)
+            .entry(key.to_owned())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !entry.is_object() {
+            *entry = Value::Object(Map::new());
+        }
+        entry.as_object_mut().expect("an object was just put there")
+    }
 }
 
 fn service<'a>(working: &'a SavedEnvironmentIntent, name: &str) -> Option<&'a SavedServiceIntent> {
@@ -168,22 +219,87 @@ fn change<'a>(
         .expect("a change was just found or pushed")
 }
 
+fn unwrapped(value: &Value) -> &Value {
+    match value.as_object() {
+        Some(object) if object.contains_key("exported") => object.get("value").unwrap_or(value),
+        _ => value,
+    }
+}
+
+fn is_exported(value: &Value) -> bool {
+    value.get("exported") == Some(&Value::Bool(true))
+}
+
 fn is_secret(value: &Value) -> bool {
-    let value = value
-        .as_object()
-        .and_then(|object| object.get("value"))
-        .filter(|_| value.get("exported").is_some())
-        .unwrap_or(value);
-    value
+    unwrapped(value)
         .as_object()
         .is_some_and(|object| object.contains_key("secret"))
+}
+
+/// The variable `key` names in `env`, as the Store matches keys: ignoring case.
+fn variable<'a>(env: Option<&'a Map<String, Value>>, key: &str) -> Option<(&'a String, &'a Value)> {
+    env?.iter()
+        .find(|(stored, _)| stored.eq_ignore_ascii_case(key))
+}
+
+fn holds_secret(
+    working: &SavedEnvironmentIntent,
+    names: &BTreeMap<String, String>,
+    service_name: &str,
+    key: &str,
+) -> bool {
+    service(working, service_name).is_some_and(|service| {
+        service.variables.iter().any(|variable| {
+            variable.key.eq_ignore_ascii_case(key)
+                && is_secret(&crate::variables::shown(variable, names))
+        })
+    })
+}
+
+fn same_file(
+    file: &SavedConfigFile,
+    put: &PutConfigFile,
+    names: &BTreeMap<String, String>,
+) -> bool {
+    render_variable_parts(&file.content, names) == put.content
+        && put.mode.is_none_or(|mode| mode == file.mode)
+        && put.uid.is_none_or(|uid| uid == file.uid)
+        && put.gid.is_none_or(|gid| gid == file.gid)
+}
+
+fn refuse_volume_change(
+    declared: Option<&TemplateVolume>,
+    planned: &CreateVolume,
+    volume: &SavedVolumeIntent,
+) -> Result<(), RpcError> {
+    if declared.is_some_and(|declared| declared.size_gb.is_some())
+        && planned.storage != volume.storage
+    {
+        return Err(error::invalid(
+            format!(
+                "Volume {} isn't the size the project file says. Resize it with `ployz volume set --size`, or change the file to match.",
+                volume.name
+            ),
+            json!({ "volume": volume.name }),
+        ));
+    }
+    if planned.shared_writes != volume.shared_writes {
+        return Err(error::invalid(
+            format!(
+                "Volume {} doesn't have the shared writes the project file says. Change it in the dashboard, or change the file to match.",
+                volume.name
+            ),
+            json!({ "volume": volume.name }),
+        ));
+    }
+    Ok(())
 }
 
 fn plan(
     tx: &mut dyn Tx,
     environment: &Environment,
     query: &ProjectPlanQuery,
-    last: Option<&TemplateSpec>,
+    last: Option<&Applied>,
 ) -> Result<ProjectPlanView, RpcError> {
     let planned = template::plan_named(
         &query.spec,
@@ -195,35 +311,30 @@ fn plan(
         ),
         Naming::InPlace,
     )?;
-    let last_patches = last
-        .map(|spec| {
+    let last_desired = last
+        .map(|applied| {
             template::plan_named(
-                spec,
+                &applied.spec,
                 environment,
-                &template_query(&query.environment, spec, BTreeSet::new()),
+                &template_query(&query.environment, &applied.spec, BTreeSet::new()),
                 Naming::InPlace,
             )
         })
         .transpose()?
-        .map(|plan| patches(&plan.batch));
+        .map(|plan| Desired::of(&plan.batch))
+        .unwrap_or_default();
+    let want = Desired::of(&planned.batch);
     let working = &environment.working;
     let names = environment.shown_names();
     let env_ref = planned.batch.environment.clone();
-    let patches = patches(&planned.batch);
 
     let mut changes: Vec<ProjectChange> = Vec::new();
     let mut commands: Vec<BatchCommand> = Vec::new();
-    let mut images: BTreeMap<String, String> = BTreeMap::new();
-    let mut mounts: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
 
     for command in planned.batch.commands {
         match command {
             BatchCommand::CreateService(create) => {
-                if service(working, create.name.as_str()).is_some() {
-                    if let Some(image) = create.image {
-                        images.insert(create.name.to_string(), image);
-                    }
-                } else {
+                if service(working, create.name.as_str()).is_none() {
                     change(
                         &mut changes,
                         ProjectChangeKind::Create,
@@ -233,35 +344,31 @@ fn plan(
                     commands.push(BatchCommand::CreateService(create));
                 }
             }
-            BatchCommand::CreateVolume(create) => {
-                let Some(volume) = working
+            BatchCommand::CreateVolume(mut create) => {
+                match working
                     .volumes
                     .iter()
                     .find(|volume| volume.name == create.name.as_str())
-                else {
-                    change(
-                        &mut changes,
-                        ProjectChangeKind::Create,
-                        ProjectNode::Volume,
-                        create.name.as_str(),
-                    );
-                    commands.push(BatchCommand::CreateVolume(create));
-                    continue;
-                };
-                for mount in create.mounts {
-                    let mounted = service(working, mount.service.as_str()).and_then(|service| {
-                        service.volume_attachments.iter().find(|attachment| {
-                            working.volume_of(attachment).map(|v| &v.resource_id)
-                                == Some(&volume.resource_id)
-                        })
-                    });
-                    if mounted.is_some_and(|attachment| attachment.mount_path == mount.path) {
-                        continue;
+                {
+                    Some(volume) => refuse_volume_change(
+                        query
+                            .spec
+                            .volumes
+                            .iter()
+                            .find(|declared| declared.key == volume.name),
+                        &create,
+                        volume,
+                    )?,
+                    None => {
+                        change(
+                            &mut changes,
+                            ProjectChangeKind::Create,
+                            ProjectNode::Volume,
+                            create.name.as_str(),
+                        );
+                        create.mounts.clear();
+                        commands.push(BatchCommand::CreateVolume(create));
                     }
-                    mounts
-                        .entry(mount.service.to_string())
-                        .or_default()
-                        .insert(volume.name.clone(), json!(mount.path));
                 }
             }
             BatchCommand::CreateConfig(create) => {
@@ -280,22 +387,28 @@ fn plan(
                 }
             }
             BatchCommand::PutConfigFile(put) => {
-                let existing = working
+                if let Some(config) = working
                     .configs
                     .iter()
-                    .find(|config| config.name == put.config);
-                if let Some(config) = existing {
+                    .find(|config| config.name == put.config)
+                {
                     let current = config.files.get(&put.file);
-                    let from = current.map(|file| render_variable_parts(&file.content, &names));
-                    let same = current.is_some_and(|file| {
-                        from.as_deref() == Some(put.content.as_str())
-                            && put.mode.is_none_or(|mode| mode == file.mode)
-                            && put.uid.is_none_or(|uid| uid == file.uid)
-                            && put.gid.is_none_or(|gid| gid == file.gid)
-                    });
-                    if same {
+                    if current.is_some_and(|file| same_file(file, &put, &names)) {
                         continue;
                     }
+                    let owned = last.is_some_and(|applied| {
+                        applied.owned.configs.get(put.config.as_str())
+                            == Some(&config.resource_lineage_id)
+                    });
+                    let last_file = last_desired
+                        .files
+                        .get(&(put.config.to_string(), put.file.to_string()));
+                    let changed_since_applied = owned
+                        && match (current, last_file) {
+                            (Some(file), Some(last_file)) => !same_file(file, last_file, &names),
+                            (None, Some(_)) | (Some(_), None) => true,
+                            (None, None) => false,
+                        };
                     change(
                         &mut changes,
                         ProjectChangeKind::Change,
@@ -305,51 +418,31 @@ fn plan(
                     .fields
                     .push(ProjectField {
                         field: format!("files.{}", put.file),
-                        from: from.map(Value::String),
-                        to: Some(Value::String(put.content.clone())),
-                        changed_since_applied: false,
+                        from: current
+                            .map(|file| json!(render_variable_parts(&file.content, &names))),
+                        to: Some(json!(put.content)),
+                        changed_since_applied,
                     });
                 }
                 commands.push(BatchCommand::PutConfigFile(put));
             }
-            BatchCommand::AttachConfig(attach) => {
-                let config = working
-                    .configs
-                    .iter()
-                    .find(|config| config.name == attach.config);
-                let mounted = config.and_then(|config| {
-                    service(working, attach.service.as_str())?
-                        .config_attachments
-                        .iter()
-                        .find(|attachment| attachment.config_resource_id == config.resource_id)
-                });
-                if mounted.is_some_and(|attachment| attachment.mount_dir.to_string() == attach.dir)
-                {
-                    continue;
-                }
-                if config.is_some() {
-                    change(
-                        &mut changes,
-                        ProjectChangeKind::Change,
-                        ProjectNode::Config,
-                        attach.config.as_str(),
-                    )
-                    .fields
-                    .push(ProjectField {
-                        field: format!("mounts.{}", attach.service),
-                        from: mounted.map(|attachment| json!(attachment.mount_dir.to_string())),
-                        to: Some(json!(attach.dir)),
-                        changed_since_applied: false,
-                    });
-                }
-                commands.push(BatchCommand::AttachConfig(attach));
-            }
             BatchCommand::AddDomain(add) => {
-                let existing = service(working, add.service.as_str());
-                if existing.is_some_and(|service| !service.config.managed_hostnames.is_empty()) {
+                let Some(existing) = service(working, add.service.as_str()) else {
+                    commands.push(BatchCommand::AddDomain(add));
                     continue;
-                }
-                if existing.is_some() {
+                };
+                let differs = existing
+                    .config
+                    .managed_hostnames
+                    .first()
+                    .is_none_or(|managed| {
+                        add.port.is_some_and(|port| port != managed.target_port)
+                            || add
+                                .login
+                                .as_ref()
+                                .is_some_and(|login| *login != managed.login)
+                    });
+                if differs {
                     change(
                         &mut changes,
                         ProjectChangeKind::Change,
@@ -359,14 +452,18 @@ fn plan(
                     .fields
                     .push(ProjectField {
                         field: "domain".to_owned(),
-                        from: None,
-                        to: Some(json!("generated")),
+                        from: existing
+                            .config
+                            .managed_hostnames
+                            .first()
+                            .map(|managed| json!({ "port": managed.target_port })),
+                        to: Some(json!({ "port": add.port.flatten() })),
                         changed_since_applied: false,
                     });
+                    commands.push(BatchCommand::AddDomain(add));
                 }
-                commands.push(BatchCommand::AddDomain(add));
             }
-            BatchCommand::Edit(_) => {}
+            BatchCommand::AttachConfig(_) | BatchCommand::Edit(_) => {}
             other @ (BatchCommand::StageMove(_)
             | BatchCommand::RestoreVolume(_)
             | BatchCommand::RemoveConfigFile(_)
@@ -380,37 +477,49 @@ fn plan(
         }
     }
 
-    let mut edit = Vec::new();
+    let mut unsets = Vec::new();
+    let mut patches = Vec::new();
     for declared in &query.spec.services {
         let name = declared.key.as_str();
         let path = SettingPath::parse(name)?;
-        let mut patch = patches.get(name).cloned().unwrap_or_default();
-        if let Some(mounts) = mounts.remove(name) {
-            patch.insert("mounts".to_owned(), Value::Object(mounts));
-        }
+        let mut patch = want.patches.get(name).cloned().unwrap_or_default();
         let Some(existing) = service(working, name) else {
+            patch.remove("image");
             if !patch.is_empty() {
-                edit.push(Change::Patch {
+                patches.push(Change::Patch {
                     path,
                     value: Value::Object(patch),
                 });
             }
             continue;
         };
-        if let Some(image) = images.remove(name) {
-            patch.insert("image".to_owned(), json!(image));
-        }
-        let (patch, fields) = existing_service(
-            tx,
+        let owned = last
+            .is_some_and(|applied| applied.owned.services.get(name) == Some(&existing.lineage_id));
+        let last_service = last.filter(|_| owned).and_then(|applied| {
+            applied
+                .spec
+                .services
+                .iter()
+                .find(|service| service.key == name)
+        });
+        let diff = ServiceDiff {
             environment,
             existing,
             declared,
-            patch,
-            last_patches.as_ref().and_then(|last| last.get(name)),
-            last.and_then(|last| last.services.iter().find(|s| s.key == name)),
-        )?;
-        edit.extend(patch);
-        if !fields.is_empty() {
+            dropped_volumes: &query.spec.volumes,
+            dropped_configs: &query.spec.configs,
+            last_patch: last_service.and_then(|_| last_desired.patches.get(name)),
+            last_service,
+        }
+        .run(tx, patch)?;
+        unsets.extend(diff.unsets);
+        if !diff.patch.is_empty() {
+            patches.push(Change::Patch {
+                path,
+                value: Value::Object(diff.patch),
+            });
+        }
+        if !diff.fields.is_empty() {
             change(
                 &mut changes,
                 ProjectChangeKind::Change,
@@ -418,18 +527,14 @@ fn plan(
                 name,
             )
             .fields
-            .extend(fields);
+            .extend(diff.fields);
         }
     }
 
-    let held = |service_name: &str, key: &str| {
-        service(working, service_name)
-            .is_some_and(|service| service.variables.iter().any(|variable| variable.key == key))
-    };
     let secret_slots: Vec<TemplateSecretSlot> = planned
         .secret_slots
         .into_iter()
-        .filter(|slot| !held(slot.service_name.as_str(), &slot.env_key))
+        .filter(|slot| !holds_secret(working, &names, slot.service_name.as_str(), &slot.env_key))
         .collect();
     for slot in &secret_slots {
         if matches!(slot.kind, TemplateSecretKind::UserInput { .. })
@@ -453,7 +558,14 @@ fn plan(
     let missing_secrets = planned
         .missing_secrets
         .into_iter()
-        .filter(|missing| !held(missing.service_name.as_str(), &missing.env_key))
+        .filter(|missing| {
+            !holds_secret(
+                working,
+                &names,
+                missing.service_name.as_str(),
+                &missing.env_key,
+            )
+        })
         .collect();
     let post_batch_domains = planned
         .post_batch_domains
@@ -462,46 +574,51 @@ fn plan(
             let Some(hostname) = &add.hostname else {
                 return true;
             };
-            !service(working, add.service.as_str()).is_some_and(|service| {
+            let route = service(working, add.service.as_str()).and_then(|service| {
                 service
                     .config
                     .routes
                     .iter()
-                    .any(|route| route.hostname == hostname.as_str())
-            })
+                    .find(|route| route.hostname == hostname.as_str())
+            });
+            route.is_none_or(|route| add.port.is_some_and(|port| port != route.target_port))
         })
         .collect();
 
-    if !edit.is_empty() {
-        commands.push(BatchCommand::Edit(Edit {
-            environment: env_ref.clone(),
-            expect: None,
-            changes: edit,
-        }));
-    }
-
+    let mut removed = Removed::default();
     if let Some(last) = last {
-        removals(
+        removed = removals(
             last,
+            &last_desired,
             &query.spec,
             environment,
             &env_ref,
-            &mut commands,
             &mut changes,
         )?;
     }
-
-    commands.push(BatchCommand::RecordApplied(RecordApplied {
+    let mut batch = removed.before;
+    batch.extend(commands);
+    if !unsets.is_empty() || !patches.is_empty() {
+        unsets.extend(patches);
+        batch.push(BatchCommand::Edit(Edit {
+            environment: env_ref.clone(),
+            expect: None,
+            changes: unsets,
+        }));
+    }
+    batch.extend(removed.after);
+    batch.push(BatchCommand::RecordApplied(RecordApplied {
         environment: env_ref.clone(),
         spec: query.spec.clone(),
         source: query.source.clone(),
+        serial: last.map_or(0, |applied| applied.serial),
     }));
 
     Ok(ProjectPlanView {
         environment: environment.summary.clone(),
         batch: Batch {
             environment: env_ref,
-            commands,
+            commands: batch,
             expect: Some(environment.summary.revision),
         },
         changes,
@@ -511,112 +628,159 @@ fn plan(
     })
 }
 
-fn existing_service(
-    tx: &mut dyn Tx,
-    environment: &Environment,
-    existing: &SavedServiceIntent,
-    declared: &TemplateService,
+struct ServiceDiff<'a> {
+    environment: &'a Environment,
+    existing: &'a SavedServiceIntent,
+    declared: &'a TemplateService,
+    dropped_volumes: &'a [TemplateVolume],
+    dropped_configs: &'a [TemplateConfig],
+    last_patch: Option<&'a Map<String, Value>>,
+    last_service: Option<&'a TemplateService>,
+}
+
+struct ServiceChanges {
+    unsets: Vec<Change>,
     patch: Map<String, Value>,
-    last_patch: Option<&Map<String, Value>>,
-    last_service: Option<&TemplateService>,
-) -> Result<(Vec<Change>, Vec<ProjectField>), RpcError> {
-    let working = &environment.working;
-    let name = declared.key.as_str();
-    let path = SettingPath::parse(name)?;
-    let current = crate::settings::query::values(tx, environment, existing)?;
-    let policy = crate::policy::load(tx, &environment.summary.id, &existing.id)?;
-    let as_read = |key: &str, to: &Value| {
-        let setting = ServiceSetting::parse(key).ok()?;
-        let mut config = existing.config.clone();
-        setting
-            .set(&mut config, to.clone(), &crate::Trusted::default())
-            .ok()?;
-        Some(setting.read(working, &config, &policy))
-    };
-    let current_env = current.get("env").and_then(Value::as_object);
-    let last_read = |key: &str| {
-        let last = last_patch?.get(key)?;
-        Some(as_read(key, last).unwrap_or_else(|| last.clone()))
-    };
-    let last_env = last_patch
-        .and_then(|patch| patch.get("env"))
-        .and_then(Value::as_object);
-    let overwrites =
-        |from: Option<&Value>, last: Option<&Value>| last_patch.is_some() && from != last;
-    let declared_keys: BTreeSet<String> = patch.keys().cloned().collect();
-    let mut fields = Vec::new();
-    let mut kept = Map::new();
-    let mut edit = Vec::new();
-    for (key, to) in patch {
-        if key == "env" {
-            let Value::Object(variables) = to else {
-                continue;
-            };
-            let mut env = Map::new();
-            for (variable, to) in variables {
-                let from = current_env.and_then(|env| env.get(&variable));
-                if from.is_some() && is_secret(&to) || from == Some(&to) {
+    fields: Vec<ProjectField>,
+}
+
+impl ServiceDiff<'_> {
+    fn run(&self, tx: &mut dyn Tx, patch: Map<String, Value>) -> Result<ServiceChanges, RpcError> {
+        let environment = self.environment;
+        let existing = self.existing;
+        let name = self.declared.key.as_str();
+        let current = crate::settings::query::values(tx, environment, existing)?;
+        let policy = crate::policy::load(tx, &environment.summary.id, &existing.id)?;
+        let as_read = |key: &str, value: &Value| {
+            let setting = ServiceSetting::parse(key).ok()?;
+            let mut config = existing.config.clone();
+            setting
+                .set(&mut config, value.clone(), &Trusted::default())
+                .ok()?;
+            Some(setting.read(&environment.working, &config, &policy))
+        };
+        let last_patch = self.last_patch;
+        let last_read = |key: &str| {
+            let last = last_patch?.get(key)?;
+            Some(as_read(key, last).unwrap_or_else(|| last.clone()))
+        };
+        let overwrites =
+            |from: Option<&Value>, last: Option<&Value>| last_patch.is_some() && from != last;
+        let current_env = current.get("env").and_then(Value::as_object);
+        let last_env = last_patch
+            .and_then(|patch| patch.get("env"))
+            .and_then(Value::as_object);
+
+        let mut out = ServiceChanges {
+            unsets: Vec::new(),
+            patch: Map::new(),
+            fields: Vec::new(),
+        };
+        for (key, to) in &patch {
+            if key == "env" {
+                let Some(variables) = to.as_object() else {
                     continue;
-                }
-                fields.push(ProjectField {
-                    field: format!("env.{variable}"),
-                    from: from.cloned(),
-                    to: Some(if is_secret(&to) {
-                        json!({ "secret": true })
+                };
+                let mut env = Map::new();
+                for (key, to) in variables {
+                    let from = variable(current_env, key).map(|(_, value)| value);
+                    if is_secret(to) && from.is_some_and(is_secret) {
+                        continue;
+                    }
+                    let to = if from.is_some_and(is_exported) && !is_exported(to) && !is_secret(to)
+                    {
+                        json!({ "value": unwrapped(to), "exported": false })
                     } else {
                         to.clone()
-                    }),
-                    changed_since_applied: overwrites(
-                        from,
-                        last_env.and_then(|env| env.get(&variable)),
-                    ),
-                });
-                env.insert(variable, to);
+                    };
+                    if from == Some(&to) {
+                        continue;
+                    }
+                    out.fields.push(ProjectField {
+                        field: format!("env.{key}"),
+                        from: from.cloned(),
+                        to: Some(if is_secret(&to) {
+                            json!({ "secret": true })
+                        } else {
+                            to.clone()
+                        }),
+                        changed_since_applied: overwrites(
+                            from,
+                            variable(last_env, key).map(|(_, value)| value),
+                        ),
+                    });
+                    env.insert(key.clone(), to);
+                }
+                if !env.is_empty() {
+                    out.patch.insert(key.clone(), Value::Object(env));
+                }
+                continue;
             }
-            if !env.is_empty() {
-                kept.insert(key, Value::Object(env));
+            if key == "mounts" || key == "configs" {
+                let Some(entries) = to.as_object() else {
+                    continue;
+                };
+                let currently = current.get(key).and_then(Value::as_object);
+                let lastly = last_patch
+                    .and_then(|patch| patch.get(key))
+                    .and_then(Value::as_object);
+                let mut kept = Map::new();
+                for (node, to) in entries {
+                    let from = currently.and_then(|entries| entries.get(node));
+                    if from == Some(to) {
+                        continue;
+                    }
+                    out.fields.push(ProjectField {
+                        field: format!("{key}.{node}"),
+                        from: from.cloned(),
+                        to: Some(to.clone()),
+                        changed_since_applied: overwrites(
+                            from,
+                            lastly.and_then(|entries| entries.get(node)),
+                        ),
+                    });
+                    kept.insert(node.clone(), to.clone());
+                }
+                if !kept.is_empty() {
+                    out.patch.insert(key.clone(), Value::Object(kept));
+                }
+                continue;
             }
-            continue;
-        }
-        if key == "mounts" {
-            let Value::Object(wanted) = &to else { continue };
-            for (volume, path) in wanted {
-                fields.push(ProjectField {
-                    field: format!("mounts.{volume}"),
-                    from: current
-                        .get("mounts")
-                        .and_then(|mounts| mounts.get(volume))
-                        .cloned(),
-                    to: Some(path.clone()),
-                    changed_since_applied: false,
-                });
+            let from = current.get(key);
+            if from == Some(to) || from.is_some() && as_read(key, to).as_ref() == from {
+                continue;
             }
-            kept.insert(key, to);
-            continue;
+            out.fields.push(ProjectField {
+                field: key.clone(),
+                from: from.cloned(),
+                to: Some(to.clone()),
+                changed_since_applied: overwrites(from, last_read(key).as_ref()),
+            });
+            out.patch.insert(key.clone(), to.clone());
         }
-        let from = current.get(&key);
-        if from == Some(&to) || from.is_some() && as_read(&key, &to).as_ref() == from {
-            continue;
-        }
-        fields.push(ProjectField {
-            field: key.clone(),
-            from: from.cloned(),
-            to: Some(to.clone()),
-            changed_since_applied: overwrites(from, last_read(&key).as_ref()),
-        });
-        kept.insert(key, to);
-    }
-    if !kept.is_empty() {
-        edit.push(Change::Patch {
-            path,
-            value: Value::Object(kept),
-        });
-    }
 
-    if let Some(last_service) = last_service {
-        for key in last_patch.into_iter().flat_map(Map::keys) {
-            if matches!(key.as_str(), "env" | "mounts" | "configs" | "image")
-                || declared_keys.contains(key.as_str())
+        let (Some(last_patch), Some(last_service)) = (last_patch, self.last_service) else {
+            return Ok(out);
+        };
+        let mut unset = |field: String,
+                         from: &Value,
+                         last: Option<&Value>,
+                         path: String|
+         -> Result<(), RpcError> {
+            out.fields.push(ProjectField {
+                field,
+                from: Some(from.clone()),
+                to: None,
+                changed_since_applied: last != Some(from),
+            });
+            out.unsets.push(Change::Unset {
+                path: SettingPath::parse(&path)?,
+            });
+            Ok(())
+        };
+        for (key, last) in last_patch {
+            if patch.contains_key(key)
+                || matches!(key.as_str(), "env" | "image" | "mounts" | "configs")
             {
                 continue;
             }
@@ -626,76 +790,129 @@ fn existing_service(
             let Ok(setting) = ServiceSetting::parse(key) else {
                 continue;
             };
-            if setting.spec().unset.is_none() {
+            if setting.unset(&mut existing.config.clone()).is_err() {
                 continue;
             }
-            fields.push(ProjectField {
-                field: key.clone(),
-                from: Some(from.clone()),
-                to: None,
-                changed_since_applied: overwrites(Some(from), last_read(key).as_ref()),
-            });
-            edit.push(Change::Unset {
-                path: SettingPath::parse(&format!("{name}.{key}"))?,
-            });
+            let last = as_read(key, last).unwrap_or_else(|| last.clone());
+            unset(key.clone(), from, Some(&last), format!("{name}.{key}"))?;
         }
-        for variable in last_service.env.keys() {
-            if declared.env.contains_key(variable) {
+        for key in last_service.env.keys() {
+            if self
+                .declared
+                .env
+                .keys()
+                .any(|declared| declared.eq_ignore_ascii_case(key))
+            {
                 continue;
             }
-            let Some(from) = current_env.and_then(|env| env.get(variable)) else {
+            let Some((stored, from)) = variable(current_env, key) else {
                 continue;
             };
-            fields.push(ProjectField {
-                field: format!("env.{variable}"),
-                from: Some(from.clone()),
-                to: None,
-                changed_since_applied: overwrites(
-                    Some(from),
-                    last_env.and_then(|env| env.get(variable)),
-                ),
-            });
-            edit.push(Change::Unset {
-                path: SettingPath::parse(&format!("{name}.env.{variable}"))?,
-            });
+            let last = variable(last_env, key).map(|(_, value)| value);
+            let last = if is_secret(from) { Some(from) } else { last };
+            unset(
+                format!("env.{stored}"),
+                from,
+                last,
+                format!("{name}.env.{stored}"),
+            )?;
         }
+        for (key, kept) in [
+            (
+                "mounts",
+                self.dropped_volumes
+                    .iter()
+                    .map(|volume| volume.key.as_str())
+                    .collect::<BTreeSet<_>>(),
+            ),
+            (
+                "configs",
+                self.dropped_configs
+                    .iter()
+                    .map(|config| config.key.as_str())
+                    .collect::<BTreeSet<_>>(),
+            ),
+        ] {
+            let wanted = patch.get(key).and_then(Value::as_object);
+            let currently = current.get(key).and_then(Value::as_object);
+            for (node, last) in last_patch
+                .get(key)
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+            {
+                if !kept.contains(node.as_str())
+                    || wanted.is_some_and(|wanted| wanted.contains_key(node))
+                {
+                    continue;
+                }
+                let Some(from) = currently.and_then(|entries| entries.get(node)) else {
+                    continue;
+                };
+                if from != last {
+                    continue;
+                }
+                unset(
+                    format!("{key}.{node}"),
+                    from,
+                    Some(last),
+                    format!("{name}.{key}.{node}"),
+                )?;
+            }
+        }
+        Ok(out)
     }
-    Ok((edit, fields))
+}
+
+#[derive(Default)]
+struct Removed {
+    before: Vec<BatchCommand>,
+    after: Vec<BatchCommand>,
 }
 
 fn removals(
-    last: &TemplateSpec,
+    last: &Applied,
+    last_desired: &Desired,
     spec: &TemplateSpec,
     environment: &Environment,
     env_ref: &EnvironmentRef,
-    commands: &mut Vec<BatchCommand>,
     changes: &mut Vec<ProjectChange>,
-) -> Result<(), RpcError> {
+) -> Result<Removed, RpcError> {
     let working = &environment.working;
     let names = environment.shown_names();
-    for gone in &last.services {
+    let mut removed = Removed::default();
+    for gone in &last.spec.services {
         if spec.services.iter().any(|s| s.key == gone.key) {
             continue;
         }
         let Some(existing) = service(working, &gone.key) else {
             continue;
         };
+        if last.owned.services.get(&gone.key) != Some(&existing.lineage_id) {
+            continue;
+        }
         change(
             changes,
             ProjectChangeKind::Remove,
             ProjectNode::Service,
             &gone.key,
         );
-        commands.push(BatchCommand::RemoveService(RemoveService {
-            environment: env_ref.clone(),
-            service: ployz_core::ServiceName::parse(existing.slug.clone())
-                .map_err(|_| crate::error::internal("a saved Service name parses"))?,
-        }));
+        removed
+            .after
+            .push(BatchCommand::RemoveService(RemoveService {
+                environment: env_ref.clone(),
+                service: ServiceName::parse(existing.slug.clone())
+                    .map_err(|_| error::internal("a saved Service name parses"))?,
+            }));
     }
-    for gone in &last.volumes {
-        if spec.volumes.iter().any(|v| v.key == gone.key)
-            || !working.volumes.iter().any(|v| v.name == gone.key)
-        {
+    for gone in &last.spec.volumes {
+        if spec.volumes.iter().any(|v| v.key == gone.key) {
+            continue;
+        }
+        let Some(volume) = working.volumes.iter().find(|v| v.name == gone.key) else {
+            continue;
+        };
+        if last.owned.volumes.get(&gone.key) != Some(&volume.resource_lineage_id) {
             continue;
         }
         change(
@@ -704,35 +921,47 @@ fn removals(
             ProjectNode::Volume,
             &gone.key,
         );
-        commands.push(BatchCommand::RemoveVolume(RemoveVolume {
-            environment: env_ref.clone(),
-            volume: VolumeName::parse(gone.key.clone())?,
-        }));
+        removed
+            .before
+            .push(BatchCommand::RemoveVolume(RemoveVolume {
+                environment: env_ref.clone(),
+                volume: VolumeName::parse(gone.key.clone())?,
+            }));
     }
-    for gone in &last.configs {
+    for gone in &last.spec.configs {
         let Some(config) = working.configs.iter().find(|c| c.name.as_str() == gone.key) else {
             continue;
         };
-        let Some(kept) = spec.configs.iter().find(|c| c.key == gone.key) else {
+        if last.owned.configs.get(&gone.key) != Some(&config.resource_lineage_id) {
+            continue;
+        }
+        let kept = spec.configs.iter().find(|c| c.key == gone.key);
+        let declared = |file: &ConfigFileName| gone.files.iter().any(|f| f.name == *file);
+        if kept.is_none() && config.files.keys().all(declared) {
             change(
                 changes,
                 ProjectChangeKind::Remove,
                 ProjectNode::Config,
                 &gone.key,
             );
-            commands.push(BatchCommand::DeleteConfig(DeleteConfig {
-                environment: env_ref.clone(),
-                config: config.name.clone(),
-            }));
+            removed
+                .before
+                .push(BatchCommand::DeleteConfig(DeleteConfig {
+                    environment: env_ref.clone(),
+                    config: config.name.clone(),
+                }));
             continue;
-        };
+        }
         for file in &gone.files {
-            if kept.files.iter().any(|f| f.name == file.name) {
+            if kept.is_some_and(|kept| kept.files.iter().any(|f| f.name == file.name)) {
                 continue;
             }
             let Some(current) = config.files.get(&file.name) else {
                 continue;
             };
+            let last_file = last_desired
+                .files
+                .get(&(gone.key.clone(), file.name.to_string()));
             change(
                 changes,
                 ProjectChangeKind::Change,
@@ -744,14 +973,17 @@ fn removals(
                 field: format!("files.{}", file.name),
                 from: Some(json!(render_variable_parts(&current.content, &names))),
                 to: None,
-                changed_since_applied: false,
+                changed_since_applied: last_file
+                    .is_none_or(|last_file| !same_file(current, last_file, &names)),
             });
-            commands.push(BatchCommand::RemoveConfigFile(RemoveConfigFile {
-                environment: env_ref.clone(),
-                config: config.name.clone(),
-                file: file.name.clone(),
-            }));
+            removed
+                .before
+                .push(BatchCommand::RemoveConfigFile(RemoveConfigFile {
+                    environment: env_ref.clone(),
+                    config: config.name.clone(),
+                    file: file.name.clone(),
+                }));
         }
     }
-    Ok(())
+    Ok(removed)
 }
