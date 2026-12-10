@@ -20,6 +20,7 @@ pub const KEY: &str = "PLOYZ_KEY";
 pub const TOKEN: &str = "PLOYZ_TOKEN";
 /// `agent` acts as this computer's agent login, as `ployz mcp` does.
 pub const LOGIN: &str = "PLOYZ_LOGIN";
+pub const MCP_CALL: &str = "PLOYZ_MCP_CALL";
 /// The Environment authoring commands address, as `--env`.
 pub const ENVIRONMENT: &str = "PLOYZ_ENV";
 /// The Project authoring commands address, as `--project`.

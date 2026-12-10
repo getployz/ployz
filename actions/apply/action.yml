@@ -39,7 +39,7 @@ runs:
     - if: github.event_name == 'pull_request'
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
-        name: ployz-plan
+        name: ployz-plan-${{ github.event.pull_request.number }}
         path: ${{ runner.temp }}/ployz-plan.json
         retention-days: 30
     - if: github.event_name == 'push'
