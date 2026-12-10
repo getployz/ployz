@@ -131,11 +131,12 @@ For Codex, run `codex mcp add ployz -- ployz mcp`.
 
 `ployz mcp` acts as you, counted as an agent. Where the environment's **Agent deploys** is
 **Allow**, its deploys sign with this computer's device key and go out like yours. Where it's
-**Ask first**, it asks you in the agent's app, or gives a link when the app can't ask. See
+**Ask first**, it asks you in the agent's app, or gives a link when the app can't ask. Attaching a
+volume's existing data and deleting things still ask; see
 [Deploy with AI agents](../account/deploy-with-ai-agents.md).
 
-If this computer has an [agent login](#log-an-agent-in), `ployz mcp` acts as that instead and
-never uses the device key.
+If this computer has an [agent login](#log-an-agent-in), or `PLOYZ_KEY` is set, `ployz mcp` acts
+as that instead and never uses the device key.
 
 ### Log an agent in
 
@@ -177,8 +178,8 @@ first line of stderr.
 Your own login still works beside it. An agent that runs commands in your terminal without
 `PLOYZ_LOGIN=agent` acts as you, and can answer your questions. Ployz counts it as an agent only
 when it recognizes one. Ployz can't stop a process that
-runs as you from reading your device key either. To keep every yes with a person, give the agent
-an agent login, or set `PLOYZ_LOGIN=agent` in its environment.
+runs as you from reading your device key either. To keep every yes with a person, add an agent
+login and set `PLOYZ_LOGIN=agent` in the agent's environment.
 
 There is one agent login per computer. To replace it, run `ployz logout --agent`, which revokes
 its token and removes its key from your servers, then `ployz login --agent` again. Once its token
