@@ -179,3 +179,34 @@ fn init_writes_the_environment_as_a_file_that_plans_no_changes() {
     let (code, json) = project.ployz(&["init"]);
     assert_eq!((code, refused(&json)), (Some(1), "conflict"), "{json}");
 }
+
+#[test]
+fn a_plan_an_agent_runs_through_mcp_never_acts_as_the_person() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("ployz.ts"),
+        "import { project, service } from \"ployz\";\nexport default project(\"shop\", { services: [service(\"web\", { image: \"nginx:1.27-alpine\" })] });\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_ployz"))
+        .current_dir(home.path())
+        .env("HOME", home.path())
+        .env_remove("XDG_CONFIG_HOME")
+        .env("PLOYZ_CONFIG", home.path().join("config.yaml"))
+        .env_remove("PLOYZ_STORE")
+        .env_remove("PLOYZ_LOGIN")
+        .env("PLOYZ_KEY", " ")
+        .env("PLOYZ_MCP_CALL", "1")
+        .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
+        .stdin(Stdio::null())
+        .args(["--why=test", "--json", "plan", "--project", "shop"])
+        .output()
+        .unwrap();
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        json["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("no agent login")),
+        "{json}"
+    );
+}
