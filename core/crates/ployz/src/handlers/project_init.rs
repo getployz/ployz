@@ -213,7 +213,13 @@ fn tsconfig_json() -> String {
 #[derive(Default)]
 struct Declared {
     options: Vec<(&'static str, Value)>,
-    env: Vec<(String, Option<String>)>,
+    env: BTreeMap<String, Variable>,
+}
+
+#[derive(Default)]
+struct Variable {
+    plain: Option<String>,
+    exported: bool,
 }
 
 fn written(project: &str, rows: impl IntoIterator<Item = (String, Value)>) -> String {
@@ -230,10 +236,23 @@ fn written(project: &str, rows: impl IntoIterator<Item = (String, Value)>) -> St
         let rest = parts.next();
         let declared = services.entry(service.to_owned()).or_default();
         match (setting, rest, value) {
-            ("env", Some(key), Value::String(text)) => {
-                declared.env.push((key.to_owned(), Some(text)))
-            }
-            ("env", Some(key), _) => declared.env.push((key.to_owned(), None)),
+            ("env", Some(rest), value) => match rest.split_once('.') {
+                Some((key, "exported")) => {
+                    declared.env.entry(key.to_owned()).or_default().exported =
+                        value == Value::Bool(true);
+                }
+                Some(_) => {}
+                None => {
+                    declared.env.entry(rest.to_owned()).or_default().plain = match value {
+                        Value::String(text) => Some(text),
+                        Value::Null
+                        | Value::Bool(_)
+                        | Value::Number(_)
+                        | Value::Array(_)
+                        | Value::Object(_) => None,
+                    };
+                }
+            },
             ("mounts", Some(volume), Value::String(at)) => volumes
                 .entry(volume.to_owned())
                 .or_default()
@@ -264,10 +283,16 @@ fn written(project: &str, rows: impl IntoIterator<Item = (String, Value)>) -> St
         }
         if !declared.env.is_empty() {
             file.push_str("  env: {\n");
-            for (key, value) in &declared.env {
-                let value = value
+            for (key, variable) in &declared.env {
+                let value = variable
+                    .plain
                     .as_ref()
                     .map_or_else(|| "secret.elsewhere()".to_owned(), |text| quoted(text));
+                let value = if variable.exported {
+                    format!("{{ value: {value}, exported: true }}")
+                } else {
+                    value
+                };
                 let _ = writeln!(file, "    {}: {value},", key_name(key));
             }
             file.push_str("  },\n");
