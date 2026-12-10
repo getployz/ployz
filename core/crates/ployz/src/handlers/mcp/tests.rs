@@ -646,8 +646,16 @@ async fn tools_list_serves_the_catalog_with_its_hints_and_schemas() {
     let listed = client.reply().await;
     let tools = listed["result"]["tools"].as_array().unwrap();
     let catalog = tools::catalog(&[]);
-    // The catalog, plus `send_feedback`, `ployz_ts_plan` and `ployz_ts_apply`.
-    assert_eq!(tools.len(), catalog.len() + 3, "{listed}");
+    let extra: Vec<&str> = tools
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .filter(|name| catalog.iter().all(|def| def.name != *name))
+        .collect();
+    assert_eq!(
+        extra,
+        ["send_feedback", "ployz_ts_plan", "ployz_ts_apply"],
+        "{listed}"
+    );
     for def in &catalog {
         let tool = tools
             .iter()

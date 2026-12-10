@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Plans ployz.ts at this pull request's commit, saves the plan for the merge, and keeps one comment on the
-# pull request up to date with it.
 set -euo pipefail
 
 marker='<!-- ployz-plan -->'

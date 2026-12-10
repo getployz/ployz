@@ -62,9 +62,6 @@ pub struct Modules {
 
 impl Modules {
     /// `file` and every module it imports, inside `root`.
-    ///
-    /// # Errors
-    /// A module that can't be read or parsed, or an import that leaves the repository.
     pub fn read(root: &Path, file: &Path) -> Result<Self, EvalError> {
         let root = normalize(root);
         let entry = absolute(&root, file)?;
@@ -122,11 +119,9 @@ impl Modules {
     }
 }
 
-/// What the file is evaluated for.
 #[derive(Clone, Debug)]
 pub struct Evaluation<'a> {
     pub modules: &'a Modules,
-    /// `env` as the file sees it.
     pub env: Value,
     /// Each `use("id@version")` the file makes, as fetched TemplateSpec JSON.
     pub catalog: BTreeMap<String, Value>,
@@ -218,8 +213,12 @@ fn resolve(root: &Path, base: &Path, specifier: &str) -> Result<PathBuf, EvalErr
     Ok(path)
 }
 
-/// JavaScript for `source`, with types stripped, and the source line of each of its lines.
-fn strip(path: &Path, source: &str) -> Result<(String, Vec<u32>), EvalError> {
+struct Stripped {
+    js: String,
+    source_lines: Vec<u32>,
+}
+
+fn strip(path: &Path, source: &str) -> Result<Stripped, EvalError> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, source_type(path)).parse();
     if let Some(error) = parsed.diagnostics.first() {
@@ -260,14 +259,17 @@ fn strip(path: &Path, source: &str) -> Result<(String, Vec<u32>), EvalError> {
         }
     }
     let mut last = 0;
-    let lines = lines
+    let source_lines = lines
         .into_iter()
         .map(|line| {
             last = line.unwrap_or(last);
             last
         })
         .collect();
-    Ok((generated.code, lines))
+    Ok(Stripped {
+        js: generated.code,
+        source_lines,
+    })
 }
 
 type Lines = Rc<RefCell<BTreeMap<String, Vec<u32>>>>;
@@ -319,15 +321,16 @@ impl Loader for Project {
             };
             (path, source.clone())
         };
-        let (code, lines) = strip(&path, &source)
+        let stripped = strip(&path, &source)
             .map_err(|error| rquickjs::Exception::throw_message(ctx, &error.to_string()))?;
-        self.lines.borrow_mut().insert(name.to_owned(), lines);
-        Module::declare(ctx.clone(), name, code)
+        self.lines
+            .borrow_mut()
+            .insert(name.to_owned(), stripped.source_lines);
+        Module::declare(ctx.clone(), name, stripped.js)
     }
 }
 
-/// The user's own frames of `stack`, each at its line in the file.
-fn remap(stack: &str, lines: &BTreeMap<String, Vec<u32>>) -> String {
+fn user_frames(stack: &str, lines: &BTreeMap<String, Vec<u32>>) -> String {
     stack
         .lines()
         .filter_map(|frame| {
@@ -347,10 +350,6 @@ fn remap(stack: &str, lines: &BTreeMap<String, Vec<u32>>) -> String {
 }
 
 /// The TemplateSpec JSON `ployz.ts`'s default export declares.
-///
-/// # Errors
-/// A syntax error, an import outside the repository, anything the file throws, a run
-/// past its CPU budget, or a file without a default `project(...)`.
 pub fn evaluate(evaluation: &Evaluation<'_>) -> Result<Value, EvalError> {
     let modules = Rc::new(evaluation.modules.clone());
     let entry = modules.entry.clone();
@@ -397,7 +396,7 @@ pub fn evaluate(evaluation: &Evaluation<'_>) -> Result<Value, EvalError> {
                     let message = exception.message().unwrap_or_default();
                     let stack = exception
                         .stack()
-                        .map(|stack| remap(&stack, &lines.borrow()))
+                        .map(|stack| user_frames(&stack, &lines.borrow()))
                         .unwrap_or_default();
                     EvalError::Thrown(if stack.is_empty() {
                         message
