@@ -258,12 +258,57 @@ fn init_writes_the_environment_as_a_file_that_plans_no_changes() {
         "web.env.PUBLIC_URL=https://shop.acme.com",
         "web.env.PUBLIC_URL.exported=true",
         "worker.after=[\"web\"]",
+        "worker.env.PORT=8080",
+        "web.replaceEntrypoint=true",
+        "web.preDeployCommand=echo ready",
+        "web.preDeployTimeout=120",
+        "web.healthcheck={\"path\":\"/health\",\"timeoutSeconds\":30}",
+        "web.stopGracePeriod=20",
+        "web.stopSignal=SIGINT",
+        "web.restartPolicy=on-failure",
+        "web.cpuLimit=0.5",
+        "web.memLimit=512MiB",
     ]);
     assert_eq!(code, Some(0), "{json}");
+    for args in [
+        &[
+            "volume",
+            "add",
+            "cache",
+            "--size",
+            "10GB",
+            "--shared-writes",
+        ][..],
+        &["config", "add", "nginx", "--mount", "web:/etc/nginx/conf.d"],
+        &["config", "put", "nginx", "site.conf", "--from", "site.conf"],
+    ] {
+        project.write("site.conf", "upstream { server ${{ worker.PORT }}; }\n");
+        let (code, json) = project.ployz(args);
+        assert_eq!(code, Some(0), "{args:?}: {json}");
+    }
     std::fs::remove_file(project.repo().join("ployz.ts")).unwrap();
     let (code, json) = project.ployz(&["init"]);
     assert_eq!(code, Some(0), "{json}");
     assert!(project.changes().is_empty());
     let (code, json) = project.ployz(&["init"]);
     assert_eq!((code, refused(&json)), (Some(1), "conflict"), "{json}");
+}
+
+#[test]
+fn init_writes_nothing_for_an_environment_the_file_cant_describe() {
+    let project = Project::new(SHOP);
+    assert_eq!(project.ployz(&["apply"]).0, Some(0));
+    let (code, json) = project.ployz(&["service", "add", "api"]);
+    assert_eq!(code, Some(0), "{json}");
+    std::fs::remove_file(project.repo().join("ployz.ts")).unwrap();
+    let (code, json) = project.ployz(&["init"]);
+    assert_eq!((code, refused(&json)), (Some(1), "conflict"), "{json}");
+    assert_eq!(
+        json["error"]["details"]["changes"],
+        serde_json::json!([{ "node": "Service", "name": "api", "fields": ["removed"] }]),
+        "{json}"
+    );
+    for written in ["ployz.ts", ".ployz", "tsconfig.json"] {
+        assert!(!project.repo().join(written).exists(), "{written}");
+    }
 }

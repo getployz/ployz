@@ -516,6 +516,20 @@ fn looks_like_key(value: &str) -> bool {
         })
 }
 
+pub(super) fn plan_unwritten(
+    store: &Store<'_>,
+    environment: &EnvironmentSummary,
+    modules: Modules,
+) -> Result<ProjectPlanView, Error> {
+    let project = ProjectFile {
+        modules,
+        source: FILE.to_owned(),
+        commit: None,
+    };
+    let spec = evaluate(&project, environment)?;
+    plan_spec(store, environment, &project, spec)
+}
+
 fn plan_spec(
     store: &Store<'_>,
     environment: &EnvironmentSummary,

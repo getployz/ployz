@@ -170,8 +170,11 @@ function mounted(mounts: readonly Mount[] | undefined) {
   return (mounts ?? []).map((m) => ({ service: typeof m.service === "string" ? m.service : m.service.name, path: m.path }));
 }
 
-export function volume(name: string, options: { sizeGb?: number; mounts?: readonly Mount[] } = {}): TemplateVolume {
-  return { key: name, sizeGb: options.sizeGb, mounts: mounted(options.mounts) };
+export function volume(
+  name: string,
+  options: { sizeGb?: number; sharedWrites?: boolean; mounts?: readonly Mount[] } = {},
+): TemplateVolume {
+  return { key: name, sizeGb: options.sizeGb, sharedWrites: options.sharedWrites, mounts: mounted(options.mounts) };
 }
 
 export function config(name: string, options: { files: Record<string, string>; mounts?: readonly Mount[] }): TemplateConfig {

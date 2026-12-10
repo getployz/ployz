@@ -36,9 +36,11 @@ export default project("shop", { services: [web, ...db.services], volumes: db.vo
 ployz init
 ```
 
-`ployz init` writes `ployz.ts` from the Environment as it stands, so its first plan changes
-nothing. Secrets come out as `secret.elsewhere()`, and settings it doesn't write stay as they
-are. It also writes the types your editor reads to `.ployz/`, and a `tsconfig.json` if you don't
+`ployz init` writes `ployz.ts` from the Environment as it stands: its Services, their settings
+and variables, and every Volume and Config with its files and mounts. Its first plan changes
+nothing. Secrets come out as `secret.elsewhere()`. If the Environment holds something `ployz.ts`
+can't describe yet, such as a Service with no image or repository, init writes nothing and names
+it. It also writes the types your editor reads to `.ployz/`, and a `tsconfig.json` if you don't
 have one. `ployz init --types` refreshes the types after you update `ployz`.
 
 ## Plan and apply
