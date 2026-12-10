@@ -4,6 +4,7 @@ use crate::authority::{
     PasskeyApprover, Signer,
     scope::{CapSet, Grant, GrantKind, KeyPlaces, KeyScope, TrustedGrant},
 };
+use crate::canonical::StepDigest;
 
 const ISSUED: u64 = 1_000_000;
 const WINDOW: u64 = 10 * 60 * 1000;

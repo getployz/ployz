@@ -1,3 +1,4 @@
+use crate::Gen;
 use std::{
     collections::BTreeMap,
     fmt::{self, Write as _},
@@ -9,9 +10,10 @@ use thiserror::Error;
 use ts_rs::TS;
 
 use super::{
-    rotation::{CopyRotation, Gen},
+    rotation::CopyRotation,
     spec::{HealthcheckSpec, ResolvedServiceSpec},
 };
+use crate::ContainerKind;
 use crate::labels::{self, LabelMap};
 use crate::{
     ContainerAddress, ContainerId, DeploymentLogId, HeldDoor, MachineId, Namespace,
@@ -219,22 +221,6 @@ impl ContainerRuntimeObservation {
                     | HealthObservation::NotConfigured,
             }
         )
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum ContainerKind {
-    ServiceContainer,
-    PreDeployHook,
-}
-
-impl fmt::Display for ContainerKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::ServiceContainer => "Service",
-            Self::PreDeployHook => "pre-deploy hook",
-        })
     }
 }
 
@@ -707,6 +693,30 @@ impl TryFrom<Container> for HookContainer {
             }),
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ContainerDetails {
+    pub container: ContainerObservation,
+    /// Fresh Docker Config.Env; never copied into replicated observations.
+    pub environment: Option<BTreeMap<String, String>>,
+    /// Local image ID (`sha256:…`) the Container runs; `None` from older daemons.
+    #[serde(default)]
+    pub image_id: Option<String>,
+    /// The newest healthcheck result; `None` without one, or from older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_check: Option<crate::LastHealthCheck>,
+    /// Which run of the Container this is; `None` from older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<crate::ContainerRun>,
+    /// Docker's `ExitCode` for a Container that is restarting: the code of the run that
+    /// just ended, which `Restarting` does not carry. `None` otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_exit_code: Option<i64>,
+    /// The owner is deciding right now whether to take this copy out of rotation, so a
+    /// sibling's last-copy check must not count it. `false` from older daemons.
+    #[serde(default)]
+    pub leaving: bool,
 }
 
 #[cfg(test)]

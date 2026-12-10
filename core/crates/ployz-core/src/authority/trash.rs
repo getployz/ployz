@@ -19,9 +19,7 @@ use super::{
     trusted_key::TrustedKeys,
     validity::{self, MAX_LIFETIME_MILLIS},
 };
-use crate::{
-    EmptyTrashRequest, MachineId, Replace, RestoreTrashRequest, SealingPublicKey, TrashId,
-};
+use crate::{MachineId, Replace, SealingPublicKey, TrashId};
 
 /// What an approval lets the Machine do to its entries.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -136,24 +134,6 @@ pub enum TrashAsk<'a> {
     },
     /// Exactly these entries emptied, never the whole Trash.
     Empty { ids: &'a [TrashId], bulk: bool },
-}
-
-impl<'a> From<&'a RestoreTrashRequest> for TrashAsk<'a> {
-    fn from(request: &'a RestoreTrashRequest) -> Self {
-        Self::Restore {
-            id: request.id,
-            replace: request.replace,
-        }
-    }
-}
-
-impl<'a> From<&'a EmptyTrashRequest> for TrashAsk<'a> {
-    fn from(request: &'a EmptyTrashRequest) -> Self {
-        Self::Empty {
-            ids: &request.ids,
-            bulk: request.bulk,
-        }
-    }
 }
 
 /// Check `approval` lets this Machine do what `ask` asks now: signed by a Device this

@@ -1,5 +1,6 @@
 //! Shared authored service settings and their compiled environment and attachment projections.
 
+use crate::ServiceStopSignal;
 use std::collections::BTreeMap;
 use std::num::NonZeroU8;
 
@@ -658,34 +659,6 @@ impl From<ServiceUpdateOrder> for UpdateOrder {
             ServiceUpdateOrder::StartFirst => Self::StartFirst,
             ServiceUpdateOrder::StopFirst => Self::StopFirst,
             ServiceUpdateOrder::Rolling => Self::Rolling,
-        }
-    }
-}
-
-/// The signal that asks a replica to stop.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum ServiceStopSignal {
-    Sigterm,
-    Sigint,
-    Sigquit,
-    Sighup,
-    Sigusr1,
-    Sigusr2,
-    Sigwinch,
-}
-
-impl ServiceStopSignal {
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Sigterm => "SIGTERM",
-            Self::Sigint => "SIGINT",
-            Self::Sigquit => "SIGQUIT",
-            Self::Sighup => "SIGHUP",
-            Self::Sigusr1 => "SIGUSR1",
-            Self::Sigusr2 => "SIGUSR2",
-            Self::Sigwinch => "SIGWINCH",
         }
     }
 }

@@ -6,6 +6,8 @@
 //! refused; every reply reports this Machine's copy as it is now. No Machine records
 //! the run or reads another Machine's copy or floor.
 
+use crate::CreationKey;
+use crate::SeedVolumeRequest;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -13,81 +15,9 @@ use ts_rs::TS;
 
 use crate::{
     CodedRefusal, ContainerId, DeploymentLogId, DockerVolumeName, Evidence, Gen, ManagementAddress,
-    Namespace, ResolvedServiceSpec, RpcError, RpcErrorCode, RunRotation, SlotId, SlotRole,
-    SnapshotGuid, SnapshotName, VolumeCopy, VolumeGen, WriterEpoch, authority::Signed,
+    Namespace, ResolvedServiceSpec, RpcError, RpcErrorCode, SlotId, SlotRole, SnapshotGuid,
+    SnapshotName, VolumeCopy, VolumeGen, WriterEpoch, authority::Signed,
 };
-
-/// The idempotency key a driver gives a new Container.
-///
-/// Invariant: non-empty, at most 512 bytes. No charset rule: the daemon hashes
-/// the key into the Docker name, and today's Global replacement keys
-/// (`global:{service}:{shape}:replace:{old_container_id}`) run past 128 bytes.
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize, TS)]
-#[serde(try_from = "String", into = "String")]
-#[ts(type = "string")]
-pub struct CreationKey(String);
-
-impl CreationKey {
-    pub const MAX_BYTES: usize = 512;
-
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// The slot of operation `index` of `run`'s Deploy Plan, whose operations hash to
-    /// `digest`: `{run}:{digest}:{index}`.
-    #[must_use]
-    pub fn for_slot(run: &DeploymentLogId, digest: &str, index: usize) -> Self {
-        Self(format!("{run}:{digest}:{index}"))
-    }
-
-    /// The slot one drain's move of `old` mints once and every resend carries:
-    /// `move:{old}:{nonce}`.
-    #[must_use]
-    pub fn for_move(old: &ContainerId, nonce: uuid::Uuid) -> Self {
-        Self(format!("move:{old}:{}", nonce.simple()))
-    }
-
-    /// Whether `key`, a `ployz.creation.key` label, names a slot of `run`.
-    #[must_use]
-    pub fn made_under(key: &str, run: &DeploymentLogId) -> bool {
-        key.strip_prefix(run.as_str())
-            .is_some_and(|slot| slot.starts_with(':'))
-    }
-
-    /// Whether `key`, a `ployz.creation.key` label, names a move of `old`: minted
-    /// `move:{old}:{nonce}`, or `move:{old}` from a release before minted keys.
-    #[must_use]
-    pub fn made_by_move(key: &str, old: &ContainerId) -> bool {
-        key.strip_prefix("move:")
-            .and_then(|key| key.strip_prefix(old.to_string().as_str()))
-            .is_some_and(|nonce| nonce.is_empty() || nonce.starts_with(':'))
-    }
-}
-
-impl TryFrom<String> for CreationKey {
-    type Error = String;
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        if value.is_empty() {
-            return Err("a creation key must not be empty".to_owned());
-        }
-        if value.len() > Self::MAX_BYTES {
-            return Err(format!(
-                "a creation key must be at most {} bytes; this one is {}",
-                Self::MAX_BYTES,
-                value.len()
-            ));
-        }
-        Ok(Self(value))
-    }
-}
-
-impl From<CreationKey> for String {
-    fn from(key: CreationKey) -> Self {
-        key.0
-    }
-}
 
 /// The most old copies of one Service a Deploy retires without waiting for every proxy to
 /// drop them.
@@ -592,9 +522,36 @@ fn expect_matches(copy: Option<&VolumeCopy>, expect: &ExpectedCopy) -> bool {
     }
 }
 
+/// The rotation a `Running` want asks for.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum RunRotation {
+    /// Write no rotation: a new copy stays Pending, an existing copy keeps its own.
+    Pending,
+    /// Route the copy once it is healthy. `run` is the run that holds it, when it is Held.
+    In {
+        run: Option<DeploymentLogId>,
+        /// The rotation the caller read; `None` checks nothing.
+        expect: Option<crate::CopyRotation>,
+    },
+}
+
+/// SeedCopy on the source's Writer: a [`SeedVolumeRequest`] an Operator may send, admitted
+/// by a Copy step a person signed for exactly this seed. Resent until it converges, as a
+/// SeedVolume is; the new Volume lands carrying the step's birth.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SeedCopyRequest {
+    pub seed: SeedVolumeRequest,
+    /// The Copy step, with the bundle that lists it in its envelope.
+    #[ts(as = "crate::authority::Signed<crate::authority::CopyStep>")]
+    pub step: crate::authority::Signed<crate::authority::CopyStep>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CreationKey;
     use crate::{Pull, SlotRole, Snapshot};
 
     fn snapshot(name: &str, guid: u64) -> Snapshot {

@@ -1,15 +1,13 @@
 //! Service storage declarations and machine-local Docker Volume observations.
 
-use std::{
-    collections::BTreeMap,
-    fmt::{self, Display, Formatter},
-    num::NonZeroU64,
-};
+use std::{collections::BTreeMap, num::NonZeroU64};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use sha2::{Digest as _, Sha256};
+
+use crate::ProvisionedVolumeMaximumBytes;
 
 use crate::{
     BindPropagation, BindRecursive, ContainerPath, DockerVolumeId, DockerVolumeName, MachinePath,
@@ -576,108 +574,6 @@ pub const PROVISIONED_VOLUME_DRIVER: &str = "ployz";
 /// The driver option naming a born Provisioned Volume's origin, which its first dataset
 /// is created with.
 pub const PROVISIONED_ORIGIN_OPTION: &str = "origin";
-
-/// A positive maximum byte count for one Provisioned Volume.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
-#[serde(try_from = "u64", into = "u64")]
-pub struct ProvisionedVolumeMaximumBytes(NonZeroU64);
-
-impl ProvisionedVolumeMaximumBytes {
-    /// Construct a Provisioned Volume bound from a positive byte count.
-    #[must_use]
-    pub const fn new(bytes: NonZeroU64) -> Self {
-        Self(bytes)
-    }
-
-    /// The positive maximum byte count.
-    #[must_use]
-    pub const fn get(self) -> u64 {
-        self.0.get()
-    }
-}
-
-/// Bytes in the GB every storage limit is written in.
-pub(crate) const GB: u64 = 1_000_000_000;
-
-impl ProvisionedVolumeMaximumBytes {
-    /// Parse a limit in GB, like `5`, `5GB` or `1.5 GB`, exact to the byte.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ValueError`] unless `value` is a positive number of GB with at most
-    /// nine decimals.
-    pub fn parse_gb(value: &str) -> Result<Self, ValueError> {
-        let invalid = || {
-            ValueError::new(
-                "storage limit",
-                value,
-                "a positive number of GB, like 5GB or 1.5GB",
-            )
-        };
-        let number = value.trim();
-        let number = number
-            .strip_suffix("GB")
-            .or_else(|| number.strip_suffix("gb"))
-            .unwrap_or(number)
-            .trim_end();
-        let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
-        let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
-        if (whole.is_empty() && fraction.is_empty())
-            || fraction.len() > 9
-            || !digits(whole)
-            || !digits(fraction)
-        {
-            return Err(invalid());
-        }
-        let whole = if whole.is_empty() {
-            0
-        } else {
-            whole.parse::<u64>().map_err(|_| invalid())?
-        };
-        let fraction = format!("{fraction:0<9}")
-            .parse::<u64>()
-            .map_err(|_| invalid())?;
-        whole
-            .checked_mul(GB)
-            .and_then(|bytes| bytes.checked_add(fraction))
-            .and_then(|bytes| Self::try_from(bytes).ok())
-            .ok_or_else(invalid)
-    }
-}
-
-impl ProvisionedVolumeMaximumBytes {
-    /// The limit as a GB number without its unit, exact: `5`, `1.5`.
-    #[must_use]
-    pub fn gb(self) -> String {
-        let (whole, fraction) = (self.get() / GB, self.get() % GB);
-        if fraction == 0 {
-            return whole.to_string();
-        }
-        let fraction = format!("{fraction:09}");
-        format!("{whole}.{}", fraction.trim_end_matches('0'))
-    }
-}
-
-/// The limit in GB, exact: `5 GB`, `1.5 GB`.
-impl Display for ProvisionedVolumeMaximumBytes {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{} GB", self.gb())
-    }
-}
-
-impl TryFrom<u64> for ProvisionedVolumeMaximumBytes {
-    type Error = ValueError;
-
-    fn try_from(value: u64) -> Result<Self, Self::Error> {
-        NonZeroU64::new(value).map(Self).ok_or_else(|| {
-            ValueError::new(
-                "Provisioned Volume maximum bytes",
-                value.to_string(),
-                "a positive byte count",
-            )
-        })
-    }
-}
 
 impl From<ProvisionedVolumeMaximumBytes> for u64 {
     fn from(value: ProvisionedVolumeMaximumBytes) -> Self {

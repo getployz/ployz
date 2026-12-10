@@ -575,6 +575,22 @@ mod sealer {
     }
 }
 
+/// Registry credentials for pulling one private image. Debug never prints them.
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct RegistryAuth {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub username: Option<String>,
+    /// The password or access token.
+    pub password: String,
+}
+
+impl fmt::Debug for RegistryAuth {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("RegistryAuth { .. }")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;

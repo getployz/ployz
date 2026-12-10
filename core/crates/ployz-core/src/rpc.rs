@@ -1,3 +1,4 @@
+use crate::ContainerDetails;
 use crate::{
     ClosePreviewRequest, EmptyTrashRequest, InspectVolumeCopyRequest, ListPreviewsRequest,
     ListTrashRequest, PreviewClosed, PreviewsHeld, RestoreTrashRequest, RuntimeChangesRequest,
@@ -5,9 +6,8 @@ use crate::{
     SetVolumeSizeReply, SetVolumeSizeRequest, StorageCapacity, TrashEmptied, TrashList,
     TrashRestored, VolumeCopyView,
     baton::{
-        BatonHandRequest, BatonHanded, BatonStatus, BatonStatusRequest, ListSnapshotsRequest,
-        MirrorVolumeRequest, SnapshotVolumeRequest, VolumeMirrors, VolumeSnapshotTaken,
-        VolumeSnapshots,
+        BatonHanded, BatonStatus, BatonStatusRequest, ListSnapshotsRequest, SnapshotVolumeRequest,
+        VolumeMirrors, VolumeSnapshotTaken, VolumeSnapshots,
     },
     metrics::{MetricsLiveReply, MetricsLiveRequest},
 };
@@ -15,11 +15,13 @@ use crate::{
 use crate::rpc_error::*;
 
 mod backup;
+mod baton_hand;
 mod build_grant;
 mod catalog;
 #[cfg(test)]
 mod catalog_tests;
 mod container;
+mod enrollment;
 mod image;
 mod ingress;
 mod inspect;
@@ -32,9 +34,11 @@ mod sealing_recovery;
 mod upgrade;
 mod volume;
 pub use backup::*;
+pub use baton_hand::*;
 pub use build_grant::*;
 pub use catalog::*;
 pub use container::*;
+pub use enrollment::*;
 pub use image::*;
 pub use ingress::*;
 pub use inspect::*;

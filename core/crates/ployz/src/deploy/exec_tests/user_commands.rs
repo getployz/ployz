@@ -122,7 +122,7 @@ impl DeployOperations for Recording {
     async fn mirror_volume(
         &self,
         machine_id: &MachineId,
-        request: ployz_core::baton::MirrorVolumeRequest,
+        request: ployz_core::MirrorVolumeRequest,
     ) -> Result<ployz_core::baton::VolumeMirrors, RpcError> {
         self.fake.mirror_volume(machine_id, request).await
     }
@@ -130,7 +130,7 @@ impl DeployOperations for Recording {
     async fn baton_hand(
         &self,
         machine_id: &MachineId,
-        request: ployz_core::baton::BatonHandRequest,
+        request: ployz_core::BatonHandRequest,
     ) -> Result<ployz_core::baton::BatonHanded, RpcError> {
         self.fake.baton_hand(machine_id, request).await
     }

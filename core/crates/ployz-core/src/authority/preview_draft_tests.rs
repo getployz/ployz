@@ -3,9 +3,10 @@
 use serde_json::{Value, json};
 
 use super::*;
+use crate::RuleId;
 use crate::authority::Timestamp;
 use crate::authority::keys::Signer;
-use crate::authority::rule::{Builder, RuleId};
+use crate::authority::rule::Builder;
 use crate::authority::rule_draft::RuleTerms;
 use crate::{MachineId, SealingPublicKey};
 

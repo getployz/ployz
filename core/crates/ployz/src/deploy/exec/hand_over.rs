@@ -1,10 +1,10 @@
 use std::time::{Duration, Instant};
 
 use ployz_core::baton::{
-    BatonAsk, BatonHandRequest, BatonHanded, BatonReceipt, Landing, MirrorAsk, MirrorVolumeRequest,
-    Mount, Record, VolumeMirror, VolumeMirrors,
+    BatonHanded, BatonReceipt, Landing, MirrorAsk, Mount, Record, VolumeMirror, VolumeMirrors,
 };
 use ployz_core::deploy_steps::StepName;
+use ployz_core::{BatonAsk, BatonHandRequest, MirrorVolumeRequest};
 use ployz_core::{
     ContainerObservation, DeployWarning, ExecutionError, HandOver, MachineAction, MachineId,
     QualifiedService, ReplacementOperation, RpcError, ServiceName, SlotId, SlotKey, SnapshotGuid,

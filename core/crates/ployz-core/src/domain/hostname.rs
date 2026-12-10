@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use super::{ContainerKind, ContainerObservation, PortPublication};
+use super::{ContainerObservation, PortPublication};
+use crate::ContainerKind;
 use crate::{HttpProtocol, IngressHost, QualifiedService, ServiceId};
 
 /// Hostname Owner for each explicit Ingress Hostname in these observations.

@@ -17,6 +17,7 @@ mod validation;
 mod variables;
 
 pub use crate::sealed::ClientSealedValue;
+pub use crate::{STOP_GRACE_PERIOD_DEFAULT, ServiceStopSignal};
 pub use change_set::*;
 pub use change_set_types::*;
 pub use env_file::*;

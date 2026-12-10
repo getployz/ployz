@@ -385,11 +385,7 @@ impl LocalMachineRecord {
         if !self.filters_peers || self.pins_machine(machine) {
             return true;
         }
-        ployz_core::authority::join::admits_row(
-            machine,
-            &self.trusted_keys(),
-            self.membership_cluster,
-        )
+        machine.admitted_by(&self.trusted_keys(), self.membership_cluster)
     }
 
     /// Whether this Machine's own record pins `machine` as a Member, with this ID, WireGuard
@@ -527,12 +523,9 @@ impl LocalMachineRecord {
     }
 
     pub(crate) fn pins_machine(&self, machine: &Machine) -> bool {
-        self.machine()
-            .is_some_and(|own| ployz_core::authority::Member::from(own).matches(machine))
-            || self
-                .trusted_machines
-                .iter()
-                .any(|member| member.matches(machine))
+        let member = ployz_core::authority::Member::from(machine);
+        self.machine().map(ployz_core::authority::Member::from) == Some(member.clone())
+            || self.trusted_machines.contains(&member)
     }
 
     /// Whether `remote` is a key some Clear left in a tombstone.

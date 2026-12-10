@@ -1,13 +1,17 @@
 //! Shared provisioning arithmetic for observed plans and machine-local admission.
 
+use crate::ValueError;
 use std::collections::BTreeMap;
+use std::fmt;
+use std::fmt::Display;
+use std::fmt::Formatter;
+use std::num::NonZeroU64;
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{
-    CodedRefusal, DockerVolumeName, Evidence, ProvisionedVolumeMaximumBytes, RpcError, RpcErrorCode,
-};
+use crate::{CodedRefusal, DockerVolumeName, Evidence, RpcError, RpcErrorCode};
 
 /// Bytes in one GiB; Pool growth rounds up to a multiple of it.
 pub const STORAGE_GIB: u64 = 1024 * 1024 * 1024;
@@ -557,6 +561,143 @@ fn validate_host(total: u64, available: u64) -> Result<(), StorageCapacityError>
     }
     Ok(())
 }
+
+/// A positive maximum byte count for one Provisioned Volume.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
+#[serde(try_from = "u64", into = "u64")]
+pub struct ProvisionedVolumeMaximumBytes(NonZeroU64);
+
+impl ProvisionedVolumeMaximumBytes {
+    #[must_use]
+    pub const fn new(bytes: NonZeroU64) -> Self {
+        Self(bytes)
+    }
+
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0.get()
+    }
+}
+
+impl ProvisionedVolumeMaximumBytes {
+    /// Parse a limit in GB, like `5`, `5GB` or `1.5 GB`, exact to the byte.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ValueError`] unless `value` is a positive number of GB with at most
+    /// nine decimals.
+    pub fn parse_gb(value: &str) -> Result<Self, ValueError> {
+        let invalid = || {
+            ValueError::new(
+                "storage limit",
+                value,
+                "a positive number of GB, like 5GB or 1.5GB",
+            )
+        };
+        let number = value.trim();
+        let number = number
+            .strip_suffix("GB")
+            .or_else(|| number.strip_suffix("gb"))
+            .unwrap_or(number)
+            .trim_end();
+        let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
+        let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+        if (whole.is_empty() && fraction.is_empty())
+            || fraction.len() > 9
+            || !digits(whole)
+            || !digits(fraction)
+        {
+            return Err(invalid());
+        }
+        let whole = if whole.is_empty() {
+            0
+        } else {
+            whole.parse::<u64>().map_err(|_| invalid())?
+        };
+        let fraction = format!("{fraction:0<9}")
+            .parse::<u64>()
+            .map_err(|_| invalid())?;
+        whole
+            .checked_mul(GB)
+            .and_then(|bytes| bytes.checked_add(fraction))
+            .and_then(|bytes| Self::try_from(bytes).ok())
+            .ok_or_else(invalid)
+    }
+}
+
+impl ProvisionedVolumeMaximumBytes {
+    /// The limit as a GB number without its unit, exact: `5`, `1.5`.
+    #[must_use]
+    pub fn gb(self) -> String {
+        let (whole, fraction) = (self.get() / GB, self.get() % GB);
+        if fraction == 0 {
+            return whole.to_string();
+        }
+        let fraction = format!("{fraction:09}");
+        format!("{whole}.{}", fraction.trim_end_matches('0'))
+    }
+}
+
+/// The limit in GB, exact: `5 GB`, `1.5 GB`.
+impl Display for ProvisionedVolumeMaximumBytes {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{} GB", self.gb())
+    }
+}
+
+impl TryFrom<u64> for ProvisionedVolumeMaximumBytes {
+    type Error = ValueError;
+
+    fn try_from(value: u64) -> Result<Self, Self::Error> {
+        NonZeroU64::new(value).map(Self).ok_or_else(|| {
+            ValueError::new(
+                "Provisioned Volume maximum bytes",
+                value.to_string(),
+                "a positive byte count",
+            )
+        })
+    }
+}
+
+pub(crate) const GB: u64 = 1_000_000_000;
+
+/// What a slot holds its copy for, as its own Machine recorded it: a pull makes it a
+/// Mirror, and a cut or a departure leaves the root behind as an old copy. A slot no step
+/// marked reads as a Mirror.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SlotRole {
+    #[default]
+    Mirror,
+    OldCopy,
+}
+
+impl SlotRole {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Mirror => "mirror",
+            Self::OldCopy => "old_copy",
+        }
+    }
+}
+
+impl FromStr for SlotRole {
+    type Err = SlotRoleParseError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "mirror" => Ok(Self::Mirror),
+            "old_copy" => Ok(Self::OldCopy),
+            _ => Err(SlotRoleParseError(value.to_owned())),
+        }
+    }
+}
+
+/// A slot role this Machine did not write.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("invalid slot role {0:?}; expected mirror or old_copy")]
+pub struct SlotRoleParseError(pub String);
 
 #[cfg(test)]
 mod tests {

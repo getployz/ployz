@@ -11,7 +11,6 @@
 //! in, and whether it runs them all, stays Cloud's.
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
 use ts_rs::TS;
 
 use super::{
@@ -21,20 +20,8 @@ use super::{
     scope::Ask,
     trusted_key::TrustedKeys,
 };
-use crate::value::hex_newtype;
+use crate::canonical::StepDigest;
 use crate::{Namespace, OperationId, SealingPublicKey};
-
-hex_newtype!(
-    /// SHA-256 of one step's canonical body, written as 64 lowercase hex digits.
-    StepDigest, "step digest", 32, "", "64 lowercase hex digits"
-);
-
-impl StepDigest {
-    #[must_use]
-    pub fn of(body: &str) -> Self {
-        Self(Sha256::digest(body.as_bytes()).into())
-    }
-}
 
 /// What one step of a proposal runs, and how long the bundle's signature carries it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

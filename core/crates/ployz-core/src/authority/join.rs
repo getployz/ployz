@@ -1,5 +1,6 @@
 //! A person's authority for admitting one Machine and releasing the Cluster's Sealing Key.
 
+use crate::canonical::StepDigest;
 use crate::{AdvertisedEndpoint, InitialMachinePolicy, MachineName, MachineSubnet};
 use ipnet::Ipv4Net;
 use serde::{Deserialize, Serialize};
@@ -15,7 +16,7 @@ use super::{
     scope::Grant,
     trusted_key::TrustedKeys,
 };
-use crate::{DeviceKey, Machine, MachineId, SealingPublicKey, WireGuardPublicKey, separation};
+use crate::{DeviceKey, MachineId, SealingPublicKey, WireGuardPublicKey, separation};
 
 /// The immutable enrollment allocation. Runtime observations confer no authority.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -30,41 +31,6 @@ pub struct JoinAllocation {
     pub public_ip: Option<std::net::IpAddr>,
     pub advertised_endpoints: Vec<AdvertisedEndpoint>,
     pub policy: InitialMachinePolicy,
-}
-
-impl From<&Machine> for JoinAllocation {
-    fn from(machine: &Machine) -> Self {
-        Self {
-            id: machine.id,
-            name: machine.name.clone(),
-            subnet: machine.subnet,
-            public_key: machine.public_key,
-            public_ip: machine.public_ip,
-            advertised_endpoints: machine.advertised_endpoints.clone(),
-            policy: InitialMachinePolicy {
-                labels: machine.labels.clone(),
-                accepts_builds: machine.accepts_builds,
-                accepts_services: machine.accepts_services,
-                accepts_ingress: machine.accepts_ingress,
-            },
-        }
-    }
-}
-
-impl JoinAllocation {
-    /// Whether this allocation preserves the identity and policy the CLI requested.
-    #[must_use]
-    pub fn matches_request(&self, request: &crate::RegisterRequest) -> bool {
-        self.id == request.machine_id
-            && self.name == request.name
-            && request
-                .assigned_subnet
-                .is_none_or(|subnet| self.subnet == subnet)
-            && self.public_key == request.public_key
-            && self.public_ip == request.public_ip
-            && self.advertised_endpoints == request.advertised_endpoints
-            && self.policy == request.initial_policy
-    }
 }
 
 /// The code identifies both the Machine's durable ID and its locally generated key.
@@ -173,7 +139,7 @@ impl JoinApproval {
         issued_at: Timestamp,
         expires_at: Timestamp,
     ) -> Result<PasskeyJoinDraft, super::canonical::CanonicalError> {
-        use super::proposal::{ProposalApproval, ProposalStep, StepDigest};
+        use super::proposal::{ProposalApproval, ProposalStep};
         self.signer = SignerKey::Passkey(super::OwnPrompt::Passkey);
         self.proposal = Some(ProposalRef {
             operation,
@@ -330,15 +296,15 @@ pub fn verify(
 pub fn verify_as_joiner(
     signed: &Signed<JoinApproval>,
     anchor: &TrustedKeys,
-    machine: &Machine,
+    joiner: &JoinAllocation,
     cluster: Option<SealingPublicKey>,
     now: Timestamp,
 ) -> Result<JoinApproval, AuthorityRefusal> {
     let (body, _) = verify_signature(signed, anchor, now)?;
-    if body.machine != JoinAllocation::from(machine)
-        || body.sealing_recipient != machine.public_key
+    if body.machine != *joiner
+        || body.sealing_recipient != joiner.public_key
         || cluster != Some(body.cluster)
-        || !body.network.contains(&Ipv4Net::from(machine.subnet))
+        || !body.network.contains(&Ipv4Net::from(joiner.subnet))
         || body.admitting_machines.is_empty()
     {
         return Err(AuthorityRefusal::Mismatch {
@@ -353,15 +319,20 @@ pub fn verify_as_joiner(
 /// observation about a replicated row: it never authorizes an effect, so a row it refuses is
 /// left out and nothing it admits is acted on without a check of its own.
 #[must_use]
-pub fn admits_row(row: &Machine, trusted: &TrustedKeys, cluster: Option<SealingPublicKey>) -> bool {
-    let Some(signed) = &row.join_approval else {
+pub fn admits_row(
+    member: &Member,
+    approval: Option<&Signed<JoinApproval>>,
+    trusted: &TrustedKeys,
+    cluster: Option<SealingPublicKey>,
+) -> bool {
+    let Some(signed) = approval else {
         return false;
     };
     let Ok((body, _, cluster)) = open_approval(signed, trusted, cluster) else {
         return false;
     };
-    Member::from(&body.machine).matches(row)
-        && body.sealing_recipient == row.public_key
+    Member::from(&body.machine) == *member
+        && body.sealing_recipient == member.public_key
         && body.cluster == cluster
 }
 
@@ -427,23 +398,6 @@ pub struct Member {
     pub subnet: MachineSubnet,
 }
 
-impl Member {
-    #[must_use]
-    pub fn matches(&self, machine: &Machine) -> bool {
-        self == &Self::from(machine)
-    }
-}
-
-impl From<&Machine> for Member {
-    fn from(machine: &Machine) -> Self {
-        Self {
-            id: machine.id,
-            public_key: machine.public_key,
-            subnet: machine.subnet,
-        }
-    }
-}
-
 impl From<&JoinAllocation> for Member {
     fn from(allocation: &JoinAllocation) -> Self {
         Self {
@@ -461,6 +415,7 @@ impl From<&JoinAllocation> for Member {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Machine;
     use crate::authority::Signer;
     use crate::authority::trusted_key::{PasskeyApprover, TrustedPasskey};
 
@@ -539,14 +494,21 @@ mod tests {
         let joined = verify_as_joiner(
             &signed,
             &keys(&[device(1)]),
-            &joiner,
+            &JoinAllocation::from(&joiner),
             Some(cluster(5)),
             now(),
         );
         assert_eq!(joined, Ok(approval(&joiner)));
         for anchor in [keys(&[device(2)]), TrustedKeys::default()] {
             assert!(
-                verify_as_joiner(&signed, &anchor, &joiner, Some(cluster(5)), now()).is_err(),
+                verify_as_joiner(
+                    &signed,
+                    &anchor,
+                    &JoinAllocation::from(&joiner),
+                    Some(cluster(5)),
+                    now()
+                )
+                .is_err(),
                 "the body's own Devices never vouch for it"
             );
         }
@@ -590,8 +552,13 @@ mod tests {
             ),
         ];
         for (name, body, opened) in cases {
-            let refused =
-                verify_as_joiner(&sign(&body, 1), &keys(&[device(1)]), &joiner, opened, now());
+            let refused = verify_as_joiner(
+                &sign(&body, 1),
+                &keys(&[device(1)]),
+                &JoinAllocation::from(&joiner),
+                opened,
+                now(),
+            );
             assert_eq!(refused, Err(mismatch.clone()), "{name}");
         }
     }
@@ -610,7 +577,13 @@ mod tests {
         };
         for body in [none, two] {
             assert_eq!(
-                verify_as_joiner(&sign(&body, 1), &anchor, &joiner, Some(cluster(5)), now()),
+                verify_as_joiner(
+                    &sign(&body, 1),
+                    &anchor,
+                    &JoinAllocation::from(&joiner),
+                    Some(cluster(5)),
+                    now()
+                ),
                 Err(AuthorityRefusal::Mismatch {
                     field: MismatchField::OneAdmittingMachine
                 })
@@ -620,7 +593,7 @@ mod tests {
         let late = verify_as_joiner(
             &sign(&approval(&joiner), 1),
             &anchor,
-            &joiner,
+            &JoinAllocation::from(&joiner),
             Some(cluster(5)),
             now().plus(60_000 + crate::authority::validity::CLOCK_SKEW_MILLIS + 1),
         );
@@ -642,37 +615,37 @@ mod tests {
         let trusted = || &keys_1;
 
         let admitted = row_carrying(&joiner, &body, 1);
-        assert!(admits_row(&admitted, trusted(), Some(cluster(5))));
+        assert!(admitted.admitted_by(trusted(), Some(cluster(5))));
         // Endpoints and policy may change after the join; only identity, key and subnet bind.
         let moved_endpoint = Machine {
             advertised_endpoints: Vec::new(),
             ..admitted.clone()
         };
-        assert!(admits_row(&moved_endpoint, trusted(), Some(cluster(5))));
+        assert!(moved_endpoint.admitted_by(trusted(), Some(cluster(5))));
 
         assert!(
-            !admits_row(&joiner, trusted(), Some(cluster(5))),
+            !joiner.admitted_by(trusted(), Some(cluster(5))),
             "no approval"
         );
         assert!(
-            !admits_row(&admitted, &keys(&[device(2)]), Some(cluster(5))),
+            !admitted.admitted_by(&keys(&[device(2)]), Some(cluster(5))),
             "untrusted signer"
         );
         assert!(
-            !admits_row(&admitted, &keys(&[]), Some(cluster(5))),
+            !admitted.admitted_by(&keys(&[]), Some(cluster(5))),
             "no Devices"
         );
         assert!(
-            !admits_row(&admitted, trusted(), Some(cluster(6))),
+            !admitted.admitted_by(trusted(), Some(cluster(6))),
             "another Cluster"
         );
         assert!(
-            !admits_row(&admitted, trusted(), None),
+            !admitted.admitted_by(trusted(), None),
             "no Cluster known yet"
         );
         let signed_by_another = row_carrying(&joiner, &body, 2);
         assert!(
-            !admits_row(&signed_by_another, trusted(), Some(cluster(5))),
+            !signed_by_another.admitted_by(trusted(), Some(cluster(5))),
             "signed by 2"
         );
 
@@ -682,7 +655,7 @@ mod tests {
             ..other_subnet
         };
         assert!(
-            !admits_row(&wrong_row, trusted(), Some(cluster(5))),
+            !wrong_row.admitted_by(trusted(), Some(cluster(5))),
             "another subnet"
         );
         let other_key = Machine {
@@ -690,7 +663,7 @@ mod tests {
             ..machine("joining", "10.210.1.0/24", 8)
         };
         assert!(
-            !admits_row(&other_key, trusted(), Some(cluster(5))),
+            !other_key.admitted_by(trusted(), Some(cluster(5))),
             "another key"
         );
     }
@@ -789,12 +762,21 @@ mod tests {
 
         let signed = passkey_bundle(body.clone(), &authenticator, now());
         assert!(verify_at(&signed, now()).is_ok());
-        assert!(verify_as_joiner(&signed, &admitting, &joiner, Some(cluster(5)), now()).is_ok());
+        assert!(
+            verify_as_joiner(
+                &signed,
+                &admitting,
+                &JoinAllocation::from(&joiner),
+                Some(cluster(5)),
+                now()
+            )
+            .is_ok()
+        );
         assert!(
             verify_as_joiner(
                 &signed,
                 &keys(&[device(1)]),
-                &joiner,
+                &JoinAllocation::from(&joiner),
                 Some(cluster(5)),
                 now()
             )

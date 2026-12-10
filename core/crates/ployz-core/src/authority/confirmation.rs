@@ -1,3 +1,4 @@
+use crate::canonical::StepDigest;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -5,9 +6,7 @@ use super::{
     canonical::Timestamp,
     keys::{Approver, Purpose, Signed, SignerKey, Statement},
     open::{bundle_window, open_approval},
-    proposal::{
-        ProposalApproval, ProposalRef, ProposalStep, StepBody, StepDigest, StepKind, listed_step,
-    },
+    proposal::{ProposalApproval, ProposalRef, ProposalStep, StepBody, StepKind, listed_step},
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
     scope::Ask,
     trusted_key::TrustedKeys,

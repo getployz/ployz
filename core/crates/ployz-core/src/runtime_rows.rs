@@ -509,6 +509,28 @@ impl RuntimeOutbox {
     }
 }
 
+impl RuntimeView {
+    /// Every Server in this view: each Machine whose record decodes, and each whose record
+    /// it holds incomplete.
+    pub fn joined_servers(&self) -> impl Iterator<Item = crate::JoinedServer<'_>> + '_ {
+        let read = self
+            .decoded_machines()
+            .map(|row| crate::JoinedServer::Read {
+                subnet: row.machine.subnet,
+                joined: row.joined_at(),
+                label: row
+                    .machine
+                    .labels
+                    .get(crate::Region::LABEL)
+                    .map(|value| value.as_str()),
+            });
+        let unread = self
+            .incomplete(crate::RowKind::Machine)
+            .map(|_| crate::JoinedServer::Unread);
+        read.chain(unread)
+    }
+}
+
 #[cfg(test)]
 #[path = "runtime_rows_tests.rs"]
 mod tests;

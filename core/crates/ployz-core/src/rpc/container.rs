@@ -1,8 +1,10 @@
 //! Container DTOs: listing, inspection, wanted states, health verdicts, refusals and in-place limit changes.
 
+use crate::AnonymousVolumes;
+use crate::RunRotation;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use ts_rs::TS;
 
 use crate::rpc_error::{Departure, Evidence};
@@ -192,96 +194,6 @@ pub enum RestoreStep {
     BringOldIn,
 }
 
-/// The rotation a `Running` want asks for.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum RunRotation {
-    /// Write no rotation: a new copy stays Pending, an existing copy keeps its own.
-    Pending,
-    /// Route the copy once it is healthy. `run` is the run that holds it, when it is Held.
-    In {
-        run: Option<crate::DeploymentLogId>,
-        /// The rotation the caller read; `None` checks nothing.
-        expect: Option<crate::CopyRotation>,
-    },
-}
-
-/// What `Gone` asks for the Container's anonymous Volumes: keep them, or remove them
-/// relying on one named copy. Outside the wire, only [`Self::keep`] and [`Self::of`] make one, so no caller
-/// asks to remove them without naming the copy that took the Container's place.
-///
-/// A Machine advertising [`crate::CONTAINER_REPLACES_CAPABILITY`] removes them only when
-/// its own record says it made the named copy to replace this Container
-/// ([`NewContainer::replaces`]), and that copy runs, In or Held, with no stop taking it
-/// out. It keeps them for anything else, a `ployz.container.ensure.v1` caller's bare
-/// remove included. An older Machine removes them whenever asked, so it is only ever
-/// asked to keep them: no older Machine reports the record [`Self::of`] needs.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct AnonymousVolumes {
-    /// Frozen with `ployz.container.ensure.v1`, whose `Gone` without it removes them.
-    #[serde(rename = "anonymous_volumes", default = "Disposal::when_omitted")]
-    #[ts(optional, as = "Option<Disposal>", inline)]
-    disposal: Disposal,
-    /// The copy the removal relies on, under [`crate::CONTAINER_REPLACES_CAPABILITY`].
-    /// An older Machine ignores it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    replaced_by: Option<ContainerId>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-enum Disposal {
-    /// They go with the Container.
-    Remove,
-    /// They stay, since deleting data is a Volume decision.
-    Keep,
-}
-
-impl Disposal {
-    fn when_omitted() -> Self {
-        Self::Remove
-    }
-}
-
-impl AnonymousVolumes {
-    /// Keep them.
-    #[must_use]
-    pub const fn keep() -> Self {
-        Self {
-            disposal: Disposal::Keep,
-            replaced_by: None,
-        }
-    }
-
-    /// What removing `old` asks for its anonymous Volumes, when the caller keeps each copy
-    /// `kept` accepts. It asks to remove them only when `old`'s Machine reports the copy it
-    /// made to take `old`'s place ([`crate::ContainerObservationParts::replaced_by`]) and
-    /// the caller keeps that copy, and names it. Only a Machine advertising
-    /// [`crate::CONTAINER_REPLACES_CAPABILITY`] reports one. Otherwise it asks to keep them.
-    #[must_use]
-    pub fn of(old: &ContainerObservation, kept: impl FnOnce(&ContainerId) -> bool) -> Self {
-        match old.replaced_by {
-            Some(replacement) if kept(&replacement) => Self {
-                disposal: Disposal::Remove,
-                replaced_by: Some(replacement),
-            },
-            _ => Self::keep(),
-        }
-    }
-
-    /// The copy a removal of them relies on. `None` when the ask keeps them, or removes
-    /// them naming no copy, as only a caller before
-    /// [`crate::CONTAINER_REPLACES_CAPABILITY`] asks.
-    #[must_use]
-    pub fn replaced_by(self) -> Option<ContainerId> {
-        match self.disposal {
-            Disposal::Remove => self.replaced_by,
-            Disposal::Keep => None,
-        }
-    }
-}
-
 /// What `Running` runs: a new creation in a slot, or a Container that already exists.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -354,30 +266,6 @@ impl AnswerWhen {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ContainerList {
     pub containers: Vec<ContainerObservation>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ContainerDetails {
-    pub container: ContainerObservation,
-    /// Fresh Docker Config.Env; never copied into replicated observations.
-    pub environment: Option<BTreeMap<String, String>>,
-    /// Local image ID (`sha256:…`) the Container runs; `None` from older daemons.
-    #[serde(default)]
-    pub image_id: Option<String>,
-    /// The newest healthcheck result; `None` without one, or from older daemons.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_check: Option<crate::LastHealthCheck>,
-    /// Which run of the Container this is; `None` from older daemons.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run: Option<crate::ContainerRun>,
-    /// Docker's `ExitCode` for a Container that is restarting: the code of the run that
-    /// just ended, which `Restarting` does not carry. `None` otherwise.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_exit_code: Option<i64>,
-    /// The owner is deciding right now whether to take this copy out of rotation, so a
-    /// sibling's last-copy check must not count it. `false` from older daemons.
-    #[serde(default)]
-    pub leaving: bool,
 }
 
 /// The Machine's answer to `CheckContainer`: it would admit the new Container the request

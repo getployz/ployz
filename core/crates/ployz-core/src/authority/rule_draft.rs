@@ -3,6 +3,7 @@
 //! draft here, so a rule a passkey answers in the browser has the bytes a Device would
 //! sign for the same settings.
 
+use crate::RuleId;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,7 @@ use super::{
     keys::{Signed, SignerKey},
     rule::{
         AutoDeployRule, BuildPolicy, Builder, GithubSource, PolicyCache, PolicyMethod,
-        RegistrySource, RuleEvent, RuleId, RuleService, RuleSource, Runner, SealedDigest, template,
+        RegistrySource, RuleEvent, RuleService, RuleSource, Runner, SealedDigest, template,
     },
     shown::Shown,
 };

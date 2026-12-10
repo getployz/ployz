@@ -2532,7 +2532,7 @@ impl LocalMachine {
         let record = self.record();
         let machine = record.cluster_machine().ok_or(Error::NotParticipating)?;
         // Before its Volumes are ensured, so a refused preview leaves nothing here.
-        ployz_core::admit_preview(
+        ployz_core::authority::admit_preview(
             &machine.id,
             namespace,
             admitted.by().admission(),

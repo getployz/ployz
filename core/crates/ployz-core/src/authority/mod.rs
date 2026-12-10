@@ -41,16 +41,17 @@ pub mod validity;
 pub mod version;
 pub mod version_draft;
 
+pub use crate::backup::RecordDigest;
 use crate::canonical;
-pub use crate::canonical::{CanonicalError, Timestamp};
-pub use admission::{DataReach, needs_signature, reach};
+pub use crate::canonical::{CanonicalError, StepDigest, Timestamp};
+pub use crate::{AttestKey, RecipientKey, RuleId};
+pub use admission::{DataReach, admit_preview, needs_signature, reach};
 pub use birth::{
     Against, Approved, Before, BirthError, Births, Held, HeldContainer, MountLines, Mounts,
     PlannedVolume, PlannedVolumes, StorageView, Unknown,
 };
 pub use bucket::{
-    BucketApproval, BucketFacts, BucketRecord, InstalledBucket, RecordDigest, VerifiedBucket,
-    bucket_challenge,
+    BucketApproval, BucketFacts, BucketRecord, InstalledBucket, VerifiedBucket, bucket_challenge,
 };
 pub use confirmation::{
     ConfirmationDraft, ConfirmationFacts, ConfirmationStep, ConfirmationTerms,
@@ -76,7 +77,7 @@ pub use private_access::{
     AuthKeyDigest, KeyApproval, PrivateAccessApproval, PrivateAccessFacts, PrivateAccessTerms,
     key_approval_challenge,
 };
-pub use proposal::{ProposalApproval, ProposalRef, ProposalStep, StepDigest, StepKind};
+pub use proposal::{ProposalApproval, ProposalRef, ProposalStep, StepKind};
 pub use recovery::{
     Declared, HolderRef, Recover, RecoveryDeclaration, RecoveryFacts, UnixSeconds,
     verify_declaration, verify_recover,
@@ -85,12 +86,11 @@ pub use refusal::{AuthorityRefusal, MismatchField, NamedVolume};
 pub use removal::{RemovalApproval, RemovalFacts, RemovalTerms};
 pub use retire::{RetireDraft, RetireFacts, RetireStep, RetireTerms};
 pub use rule::{
-    AttestKey, AutoDeployRule, BuildClaim, BuildPolicy, BuildStage, BuiltImageDigest,
-    ChargedAuthority, CommitApproval, CommitAuthority, CommitSha, GithubClaims, GithubSource,
-    KeptRule, PREVIEW_NAMESPACE, PinnedService, PolicyDigest, PreviewTerms, RecipientKey,
-    RegistryPin, RegistrySource, RuleBodyDigest, RuleEvidence, RuleFacts, RuleId, RuleIdentity,
-    RuleProof, RuleService, RuleSource, SealedDigest, SelectedCommit, SelectedFacts, SelectedRole,
-    VerifiedBuild, preview_template,
+    AutoDeployRule, BuildClaim, BuildPolicy, BuildStage, BuiltImageDigest, ChargedAuthority,
+    CommitApproval, CommitAuthority, CommitSha, GithubClaims, GithubSource, KeptRule,
+    PREVIEW_NAMESPACE, PinnedService, PolicyDigest, PreviewTerms, RegistryPin, RegistrySource,
+    RuleBodyDigest, RuleEvidence, RuleFacts, RuleIdentity, RuleProof, RuleService, RuleSource,
+    SealedDigest, SelectedCommit, SelectedFacts, SelectedRole, VerifiedBuild, preview_template,
 };
 pub use rule_draft::{
     RuleBasis, RuleDraft, RuleDraftError, RuleImageView, RuleSummary, RuleTerms, SourceSummary,

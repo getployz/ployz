@@ -7,6 +7,9 @@
 //! verifies a GitHub token's signature itself, then checks every claim here against the
 //! signed rule. Nothing here verifies a JWT or touches a key, so it builds for the browser.
 
+use crate::AttestKey;
+use crate::RecipientKey;
+use crate::RuleId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -37,11 +40,6 @@ use crate::{
 /// relying party's audience.
 pub const AUDIENCE_PREFIX: &str = "ployz-build:";
 
-hex_newtype!(
-    /// One rule across all its generations: 128 random bits the approver's client makes,
-    /// so Cloud cannot pick one that collides with another rule's.
-    RuleId, "rule ID", 16, ""
-);
 hex_newtype!(
     /// A Git commit as GitHub names it: 40 lowercase hex digits.
     CommitSha, "commit", 20, ""
@@ -77,15 +75,6 @@ impl BuiltImageDigest {
             .and_then(|digest| Self::parse(digest.as_str()).ok())
     }
 }
-hex_newtype!(
-    /// The X25519 key a builder makes for one build, which its build secrets are sealed to.
-    RecipientKey, "recipient key", 32, ""
-);
-hex_newtype!(
-    /// The X25519 key every Machine of a Cluster derives from its Sealing Key, which seals
-    /// build secrets to a builder and which the builder writes into its image token.
-    AttestKey, "attest key", 32, ""
-);
 
 impl PolicyDigest {
     /// # Errors

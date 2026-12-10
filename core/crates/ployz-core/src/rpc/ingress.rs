@@ -506,3 +506,13 @@ impl RoutesRead {
             })
     }
 }
+
+pub(crate) fn optional_declared<'de, D>(decoder: D) -> Result<Option<IngressDoors>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = <Option<serde_json::Value> as serde::Deserialize>::deserialize(decoder)?;
+    Ok(value
+        .and_then(|value| serde_json::from_value::<IngressDoors>(value).ok())
+        .filter(IngressDoors::is_known))
+}

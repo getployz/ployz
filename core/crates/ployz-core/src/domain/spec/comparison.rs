@@ -43,7 +43,7 @@ fn stop_changed(current: &ServiceContainerSpec, requested: &ServiceContainerSpec
     let defaults = |spec: &ServiceContainerSpec| {
         (
             spec.default_stop_signal().map(str::to_owned),
-            Some(i64::from(crate::config::STOP_GRACE_PERIOD_DEFAULT)),
+            Some(i64::from(crate::STOP_GRACE_PERIOD_DEFAULT)),
         )
     };
     stop(current) != stop(requested)

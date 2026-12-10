@@ -3,13 +3,13 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use clap::{ArgMatches, Command};
 use ployz_core::{
-    DockerVolumeName, Hint, MachineId, MachineName, MachineTarget, Namespace, RpcErrorCode,
-    SealingPublicKey, SlotId, SlotRole, VolumeCopy,
+    DockerVolumeName, Hint, MachineId, MachineName, MachineTarget, MirrorVolumeRequest, Namespace,
+    RpcErrorCode, SealingPublicKey, SlotId, SlotRole, VolumeCopy,
     authority::{
         MirrorStopStep, MirrorStopTerms, Signed, Signer, SignerKey, Timestamp,
         validity::MAX_LIFETIME_MILLIS,
     },
-    baton::{MirrorAsk, MirrorVolumeRequest, VolumeMirror, VolumeMirrors, VolumeUsage},
+    baton::{MirrorAsk, VolumeMirror, VolumeMirrors, VolumeUsage},
     op,
 };
 use serde::Serialize;

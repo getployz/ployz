@@ -1,5 +1,7 @@
 //! Snapshots, markers and copies shared by a Volume run and the Machines it drives.
 
+use crate::SlotRole;
+use crate::ValueError;
 use std::{fmt, str::FromStr, time::Duration};
 
 use serde::{Deserialize, Serialize};
@@ -446,44 +448,6 @@ pub enum RootMark {
     Unrecognized,
 }
 
-/// What a slot holds its copy for, as its own Machine recorded it: a pull makes it a
-/// Mirror, and a cut or a departure leaves the root behind as an old copy. A slot no step
-/// marked reads as a Mirror.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum SlotRole {
-    #[default]
-    Mirror,
-    OldCopy,
-}
-
-impl SlotRole {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Mirror => "mirror",
-            Self::OldCopy => "old_copy",
-        }
-    }
-}
-
-/// A slot role this Machine did not write.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("invalid slot role {0:?}; expected mirror or old_copy")]
-pub struct SlotRoleParseError(pub String);
-
-impl FromStr for SlotRole {
-    type Err = SlotRoleParseError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "mirror" => Ok(Self::Mirror),
-            "old_copy" => Ok(Self::OldCopy),
-            _ => Err(SlotRoleParseError(value.to_owned())),
-        }
-    }
-}
-
 /// A `SetVolumeCopy` pull into a slot: which snapshot it fetches and, once its receive task
 /// ended with a failure, possibly after the snapshot arrived, why.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -642,18 +606,6 @@ pub struct SeedVolumeRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub r#gen: Option<VolumeGen>,
-}
-
-/// SeedCopy on the source's Writer: a [`SeedVolumeRequest`] an Operator may send, admitted
-/// by a Copy step a person signed for exactly this seed. Resent until it converges, as a
-/// SeedVolume is; the new Volume lands carrying the step's birth.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct SeedCopyRequest {
-    pub seed: SeedVolumeRequest,
-    /// The Copy step, with the bundle that lists it in its envelope.
-    #[ts(as = "crate::authority::Signed<crate::authority::CopyStep>")]
-    pub step: crate::authority::Signed<crate::authority::CopyStep>,
 }
 
 /// Which stream a mirror asks its writer Machine for over the mesh.
@@ -921,6 +873,101 @@ fn listed(copies: &[KnownCopy]) -> String {
         .collect::<Vec<_>>()
         .join(", ")
 }
+
+/// Lowercase RFC 4648 base32, which ZFS takes in a dataset name.
+const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+const ID_LEN: usize = 26;
+
+/// One Trash entry's name under `<pool>/ployz-trash`: 16 random bytes in base32. The Server
+/// that made the entry minted it and never reuses one.
+#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
+#[serde(try_from = "String", into = "String")]
+#[ts(type = "string")]
+pub struct TrashId([u8; ID_LEN]);
+
+impl TrashId {
+    #[must_use]
+    pub fn from_bytes(bytes: [u8; 16]) -> Self {
+        let bits = u128::from_be_bytes(bytes);
+        let mut id = [0; ID_LEN];
+        for (at, character) in id.iter_mut().enumerate() {
+            let shift = 5 * (ID_LEN - 1 - at);
+            let value = if shift >= 2 {
+                bits >> (shift - 2)
+            } else {
+                bits << (2 - shift)
+            };
+            *character = ALPHABET.get((value & 31) as usize).copied().unwrap_or(b'a');
+        }
+        Self(id)
+    }
+
+    /// # Errors
+    /// Returns a [`ValueError`] for anything but 26 lowercase base32 characters.
+    pub fn parse(value: impl AsRef<str>) -> Result<Self, ValueError> {
+        let value = value.as_ref();
+        let mut id = [0; ID_LEN];
+        if value.len() != ID_LEN || !value.bytes().all(|byte| ALPHABET.contains(&byte)) {
+            return Err(ValueError::new(
+                "trash ID",
+                value,
+                "26 characters from a-z and 2-7",
+            ));
+        }
+        id.copy_from_slice(value.as_bytes());
+        Ok(Self(id))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.0).expect("a trash ID is ASCII")
+    }
+}
+
+impl fmt::Display for TrashId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl fmt::Debug for TrashId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_tuple("TrashId")
+            .field(&self.as_str())
+            .finish()
+    }
+}
+
+impl FromStr for TrashId {
+    type Err = ValueError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::parse(value)
+    }
+}
+
+impl TryFrom<String> for TrashId {
+    type Error = ValueError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(value)
+    }
+}
+
+/// Which copy of the same data a promote moves to the Trash to make room for the entry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Replace {
+    /// Only one that holds no more than [`REPLACE_EMPTY_BYTES`].
+    Empty,
+    /// One that holds data of its own too.
+    Any,
+}
+
+/// The most a copy holds and still counts as holding nothing of its own for
+/// [`Replace::Empty`]: a new Volume an app has only opened.
+pub const REPLACE_EMPTY_BYTES: u64 = 1024 * 1024;
 
 #[cfg(test)]
 mod tests {

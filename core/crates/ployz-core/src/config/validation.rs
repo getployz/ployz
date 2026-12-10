@@ -34,8 +34,6 @@ pub const UPDATE_ORDERS: [&str; 3] = ["start-first", "stop-first", "rolling"];
 pub const STOP_SIGNALS: [&str; 7] = [
     "SIGTERM", "SIGINT", "SIGQUIT", "SIGHUP", "SIGUSR1", "SIGUSR2", "SIGWINCH",
 ];
-/// Seconds a replica has to stop when `stopGracePeriod` is unset.
-pub const STOP_GRACE_PERIOD_DEFAULT: u16 = 30;
 /// The longest `stopGracePeriod`, in seconds. A Deploy waits out each stop on a Server
 /// one after another, so ten minutes lets a queue worker finish a long job without one
 /// stuck replica holding a Deploy for an hour.

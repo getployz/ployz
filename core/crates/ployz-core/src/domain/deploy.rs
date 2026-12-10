@@ -1,5 +1,6 @@
 //! Deploy Intent, Plan Options, Preview, and Outcome shared by the CLI planner and `@ployz/sdk`.
 
+use crate::ContainerObservation;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::{self, Display, Formatter},
@@ -329,22 +330,6 @@ pub struct DeployIntent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub cluster_domain: Option<IngressHost>,
-}
-
-/// Registry credentials for pulling one private image. Debug never prints them.
-#[derive(Clone, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct RegistryAuth {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub username: Option<String>,
-    /// The password or access token.
-    pub password: String,
-}
-
-impl fmt::Debug for RegistryAuth {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        formatter.write_str("RegistryAuth { .. }")
-    }
 }
 
 impl DeployIntent {
@@ -1305,7 +1290,7 @@ pub enum DeployWarning {
         /// isn't answering.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        branch: Option<crate::authority::StepDigest>,
+        branch: Option<crate::canonical::StepDigest>,
         /// It didn't answer this plan, so what it holds now is unknown.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[ts(as = "Option<bool>", optional)]
@@ -2300,6 +2285,81 @@ pub struct MachineStorageBudget {
     pub machine_name: MachineName,
     /// Aggregate capacity for the selected provisioned Volumes on this Machine.
     pub budget: crate::StorageBudget,
+}
+
+/// What `Gone` asks for the Container's anonymous Volumes: keep them, or remove them
+/// relying on one named copy. Outside the wire, only [`Self::keep`] and [`Self::of`] make one, so no caller
+/// asks to remove them without naming the copy that took the Container's place.
+///
+/// A Machine advertising [`crate::CONTAINER_REPLACES_CAPABILITY`] removes them only when
+/// its own record says it made the named copy to replace this Container
+/// ([`NewContainer::replaces`]), and that copy runs, In or Held, with no stop taking it
+/// out. It keeps them for anything else, a `ployz.container.ensure.v1` caller's bare
+/// remove included. An older Machine removes them whenever asked, so it is only ever
+/// asked to keep them: no older Machine reports the record [`Self::of`] needs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct AnonymousVolumes {
+    /// Frozen with `ployz.container.ensure.v1`, whose `Gone` without it removes them.
+    #[serde(rename = "anonymous_volumes", default = "Disposal::when_omitted")]
+    #[ts(optional, as = "Option<Disposal>", inline)]
+    disposal: Disposal,
+    /// The copy the removal relies on, under [`crate::CONTAINER_REPLACES_CAPABILITY`].
+    /// An older Machine ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    replaced_by: Option<ContainerId>,
+}
+
+impl AnonymousVolumes {
+    #[must_use]
+    pub const fn keep() -> Self {
+        Self {
+            disposal: Disposal::Keep,
+            replaced_by: None,
+        }
+    }
+
+    /// What removing `old` asks for its anonymous Volumes, when the caller keeps each copy
+    /// `kept` accepts. It asks to remove them only when `old`'s Machine reports the copy it
+    /// made to take `old`'s place ([`crate::ContainerObservationParts::replaced_by`]) and
+    /// the caller keeps that copy, and names it. Only a Machine advertising
+    /// [`crate::CONTAINER_REPLACES_CAPABILITY`] reports one. Otherwise it asks to keep them.
+    #[must_use]
+    pub fn of(old: &ContainerObservation, kept: impl FnOnce(&ContainerId) -> bool) -> Self {
+        match old.replaced_by {
+            Some(replacement) if kept(&replacement) => Self {
+                disposal: Disposal::Remove,
+                replaced_by: Some(replacement),
+            },
+            _ => Self::keep(),
+        }
+    }
+
+    /// The copy a removal of them relies on. `None` when the ask keeps them, or removes
+    /// them naming no copy, as only a caller before
+    /// [`crate::CONTAINER_REPLACES_CAPABILITY`] asks.
+    #[must_use]
+    pub fn replaced_by(self) -> Option<ContainerId> {
+        match self.disposal {
+            Disposal::Remove => self.replaced_by,
+            Disposal::Keep => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+enum Disposal {
+    /// They go with the Container.
+    Remove,
+    /// They stay, since deleting data is a Volume decision.
+    Keep,
+}
+
+impl Disposal {
+    fn when_omitted() -> Self {
+        Self::Remove
+    }
 }
 
 #[cfg(test)]

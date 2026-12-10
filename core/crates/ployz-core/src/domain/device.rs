@@ -8,7 +8,7 @@ use ts_rs::TS;
 
 use crate::{ManagementClientLabel, ValueError};
 
-const LABEL_PREFIX: &str = "device-";
+const LABEL_PREFIX: &str = ManagementClientLabel::DEVICE_PREFIX;
 const CODE_LEN: usize = 10;
 const CHECK_LEN: usize = 20;
 const CHECK_GROUP: usize = 5;
@@ -71,7 +71,7 @@ impl DeviceKey {
     /// # Errors
     /// Returns a [`ValueError`] when `value` is not 64 lowercase hex digits.
     pub fn parse(value: &str) -> Result<Self, ValueError> {
-        if !crate::value::is_lower_hex(value, 64) {
+        if !crate::hex::is_lower_hex(value, 64) {
             return Err(ValueError::new(
                 "Device key",
                 value,
@@ -361,6 +361,34 @@ impl InstallCode {
 impl fmt::Debug for InstallCode {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "InstallCode(.., {})", self.fingerprint())
+    }
+}
+
+/// The key a joiner's First Key file waits for, as the joiner states it when it asks to
+/// join. A hint for whoever approves, so they sign with the key the joiner takes: the joiner
+/// checks the approval against its own file, so a wrong hint only costs a refusal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FirstKeyHint {
+    Device { code: DeviceCode },
+    Passkey { code: DeviceCode },
+}
+
+impl FirstKeyHint {
+    #[must_use]
+    pub fn code(&self) -> DeviceCode {
+        match self {
+            Self::Device { code } | Self::Passkey { code } => *code,
+        }
+    }
+}
+
+impl std::fmt::Display for FirstKeyHint {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Device { code } => write!(formatter, "device {code}"),
+            Self::Passkey { code } => write!(formatter, "passkey {code}"),
+        }
     }
 }
 

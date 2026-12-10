@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{ImageRemoval, MachineId};
+use crate::MachineId;
 
 /// One repository whose build images one Machine received. Plain data, so a caller
 /// may persist it and clean up after its Deploy ends.
@@ -37,4 +37,29 @@ pub enum MachineCleanupResult {
     Unsupported,
     /// The Machine did not answer; some removals may have happened.
     Unknown { message: String },
+}
+
+/// What happened to one requested reference.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct ImageRemoval {
+    pub reference: String,
+    pub outcome: ImageRemovalOutcome,
+}
+
+/// Per-reference removal result. Open: a status this build does not know decodes as
+/// `unrecognized`, so a newer Machine never breaks an older client's whole report.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ImageRemovalOutcome {
+    /// The reference no longer exists on this Machine.
+    Removed,
+    /// A Container, running or not, uses the image; it was kept.
+    InUse,
+    /// The Machine had no such reference.
+    NotFound,
+    /// Docker refused for another reason; the reference may remain.
+    Failed { message: String },
+    /// A status introduced after this build.
+    #[serde(other)]
+    Unrecognized,
 }

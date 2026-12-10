@@ -1,4 +1,5 @@
 use super::*;
+use crate::backup::RecordDigest;
 use crate::{
     DeviceKey,
     authority::{

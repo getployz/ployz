@@ -1772,7 +1772,7 @@ impl DeployOperations for Scripted {
     async fn mirror_volume(
         &self,
         _machine_id: &MachineId,
-        _request: ployz_core::baton::MirrorVolumeRequest,
+        _request: ployz_core::MirrorVolumeRequest,
     ) -> Result<ployz_core::baton::VolumeMirrors, RpcError> {
         Err(RpcError::new(
             ployz_core::RpcErrorCode::Unsupported,
@@ -1783,7 +1783,7 @@ impl DeployOperations for Scripted {
     async fn baton_hand(
         &self,
         _machine_id: &MachineId,
-        _request: ployz_core::baton::BatonHandRequest,
+        _request: ployz_core::BatonHandRequest,
     ) -> Result<ployz_core::baton::BatonHanded, RpcError> {
         Err(RpcError::new(
             ployz_core::RpcErrorCode::Unsupported,

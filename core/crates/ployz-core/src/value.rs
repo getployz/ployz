@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use ts_rs::TS;
 
+use crate::hex::is_lower_hex;
+
 /// A rejected shared value. Validation is identical on both sides of the wire. The message
 /// names the kind and what it takes, never the value: a value refused as one kind may be a
 /// credential typed or sent in the wrong place.
@@ -33,15 +35,6 @@ impl ValueError {
             expected,
         }
     }
-}
-
-/// Whether `value` is exactly `len` lowercase hexadecimal characters.
-#[must_use]
-pub fn is_lower_hex(value: &str, len: usize) -> bool {
-    value.len() == len
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 fn is_config_file_name(value: &str) -> bool {
@@ -622,6 +615,7 @@ pub enum ManagementClientKind {
 impl ManagementClientLabel {
     const CLOUD: &'static str = "cloud";
     const CLI_PREFIX: &'static str = "cli-";
+    pub const DEVICE_PREFIX: &'static str = "device-";
 
     /// The label Cloud's slot carries.
     #[must_use]
@@ -640,7 +634,7 @@ impl ManagementClientLabel {
             ManagementClientKind::Cloud
         } else if self.as_str().starts_with(Self::CLI_PREFIX) {
             ManagementClientKind::Cli
-        } else if crate::DeviceCode::reserves(self) {
+        } else if self.as_str().starts_with(Self::DEVICE_PREFIX) {
             ManagementClientKind::Device
         } else {
             ManagementClientKind::Other
@@ -1438,6 +1432,30 @@ impl From<CloudEnrollToken> for String {
     }
 }
 
+/// A GitHub token. Its Debug never prints it.
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(transparent)]
+#[ts(type = "string")]
+pub struct GithubToken(String);
+
+impl GithubToken {
+    #[must_use]
+    pub const fn new(token: String) -> Self {
+        Self(token)
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for GithubToken {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("GithubToken(..)")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     // Catches a reserved identity answering as the wrong kind: the daemon's doors and its
@@ -1534,12 +1552,12 @@ mod tests {
     fn hex_and_base64_newtypes_keep_their_wire_strings_and_refusals() {
         use super::ValueError;
         use crate::authority::{
-            deploy::PayloadDigest,
-            keys::SigningPublicKey,
-            proposal::StepDigest,
-            rule::{AttestKey, BuiltImageDigest, RuleId},
+            deploy::PayloadDigest, keys::SigningPublicKey, rule::BuiltImageDigest,
         };
-        use crate::{Ciphertext, FoundingClaim, SealedSealingKey, SealingKeyBackup};
+        use crate::{
+            AttestKey, Ciphertext, FoundingClaim, RuleId, SealedSealingKey, SealingKeyBackup,
+            canonical::StepDigest,
+        };
         use base64::{Engine as _, engine::general_purpose::STANDARD};
 
         fn wire<T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug>(
