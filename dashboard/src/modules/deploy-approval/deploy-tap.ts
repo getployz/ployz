@@ -65,15 +65,6 @@ export type SignedPick = NonNullable<AdmitDeploy["selected"]>[number];
 export const pickedService = (pick: SignedPick): string | null =>
   Option.getOrNull(Option.map(decodePicked(pick.body), ({ builder_service }) => builder_service));
 
-/** Whether `pick` still signs what the fresh plan picks for its builder: the same commit for the same Services. */
-export const pickStands = (pick: SignedPick, planned: readonly PlannedPick[]): boolean =>
-  Option.match(decodePicked(pick.body), {
-    onNone: () => false,
-    onSome: ({ builder_service, commit, run_services }) => planned.some((fresh) => fresh.builder_service === builder_service
-      && fresh.commit === commit && fresh.run_services.length === run_services.length
-      && fresh.run_services.every((service) => run_services.includes(service))),
-  });
-
 type RuleGeneration = "kept" | "new";
 
 export const picksToSign = (picks: readonly PlannedPick[], covered: ReadonlySet<string | null>, generation: RuleGeneration = "kept") =>
@@ -211,8 +202,6 @@ export async function prepareDeploy(
   /** How the rule names its repository's owner; a caller that never reads the rule passes none. */
   ownerOf?: OwnerOf,
   now = Date.now(),
-  /** The bundle's operation ID: a proposal's approval page binds its statement here. */
-  operation = crypto.randomUUID().replaceAll("-", ""),
 ): Promise<Prepared> {
   const planned = await read(command);
   if (planned.kind === "refused") return planned;
@@ -240,7 +229,7 @@ export async function prepareDeploy(
   const specs = (plan.target ?? []).filter((spec) => names.has(spec.name));
   const asked = {
     cluster: gate.cluster, namespace: plan.namespace, volumes: plan.volumes, services: specs, pins: gate.pins,
-    operation, issued_at: now, expires_at: now + WINDOW_MS,
+    operation: crypto.randomUUID().replaceAll("-", ""), issued_at: now, expires_at: now + WINDOW_MS,
     seed: [...crypto.getRandomValues(new Uint8Array(16))], against: gate.against, commits,
   };
   const selecting = (chosen: readonly PlannedPick[]) =>

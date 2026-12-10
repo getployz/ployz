@@ -7,7 +7,7 @@ import { Empty, EmptyDescription } from "#/components/ui/empty";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "#/components/ui/item";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Skeleton } from "#/components/ui/skeleton";
-import { admission, deploymentLabel, deploymentLight, deploymentStatusLabel, deploysLabel, shippedService, uploadLabel } from "#/modules/config-store/store-deployments";
+import { admission, deploymentLabel, deploymentLight, deploymentStatusLabel, deploysLabel, shippedService, stagedByLabel, uploadLabel } from "#/modules/config-store/store-deployments";
 import { RelativeTime } from "#/components/relative-time";
 import { requireView, servicesQuery, useStoreDeployments, useStoreView } from "#/modules/config-store/store-view.queries";
 import { DashboardPage } from "#/components/dashboard-page";
@@ -78,7 +78,7 @@ export function StoreDeploymentRows({ service, origin }: { service: ServiceListi
     {deployments.map((deployment) => {
       const { by, at } = admission(deployment);
       const detail = uploadLabel(deployment)
-        ?? [deploysLabel(deployment), by && `by ${by}`, deployment.push?.head.slice(0, 7)].filter(Boolean).join(" · ");
+        ?? [deploysLabel(deployment), by && `by ${by}`, stagedByLabel(deployment.staged_by, by), deployment.push?.head.slice(0, 7)].filter(Boolean).join(" · ");
       return (
         <Item key={deployment.id} size="sm" render={<Link {...deploymentDestination(params, deployment.id, { job: service?.id, origin })} />}>
           <ItemContent className="min-w-0">

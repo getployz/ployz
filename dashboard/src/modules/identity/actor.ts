@@ -74,6 +74,7 @@ export type Caller = Actor & {
   readonly role: MemberRole | null;
   readonly support: SupportShows | null;
   readonly via: "dashboard" | "cli" | "agent";
+  readonly agent?: { readonly name: string; readonly mcp: boolean };
 };
 
 /** A Caller acting through an agent: the sidebar, or a remote MCP client. */

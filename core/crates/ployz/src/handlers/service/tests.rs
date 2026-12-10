@@ -724,11 +724,16 @@ fn a_stop_signal_docker_would_refuse_is_refused_before_any_server() {
 
 #[test]
 fn a_volume_refusal_names_a_volume_move_that_runs_as_printed() {
-    for (scope, printed) in [
-        (vec![], "ployz volume move data --to s2"),
+    for (scope, printed, mirror) in [
+        (
+            vec![],
+            "ployz volume move data --to s2",
+            "ployz volume mirror --to s2 --wait data",
+        ),
         (
             vec!["--project", "shop", "--env", "production"],
             "ployz volume move data --to s2 --project shop --env production",
+            "ployz volume mirror --to s2 --wait --project shop --env production data",
         ),
     ] {
         let mut argv = vec!["ployz", "service", "move", "db", "--to", "s2"];
@@ -745,7 +750,36 @@ fn a_volume_refusal_names_a_volume_move_that_runs_as_printed() {
         crate::cli::command()
             .try_get_matches_from(line.split(' '))
             .unwrap();
+
+        let line = move_copy::mirror_line(
+            leaf_matches(&matches),
+            &ployz_store::VolumeName::parse("data").unwrap(),
+            &ployz_core::MachineName::parse("s2").unwrap(),
+        );
+
+        assert_eq!(line, mirror);
+        crate::cli::command()
+            .try_get_matches_from(line.split(' '))
+            .unwrap();
     }
+
+    let matches = crate::cli::command()
+        .try_get_matches_from(["ployz", "service", "move", "db", "--to", "s2"])
+        .unwrap();
+    let line = move_copy::mirror_line(
+        leaf_matches(&matches),
+        &ployz_store::VolumeName::parse("rm").unwrap(),
+        &ployz_core::MachineName::parse("s2").unwrap(),
+    );
+    let parsed = crate::cli::command()
+        .try_get_matches_from(line.split(' '))
+        .unwrap();
+    assert_eq!(
+        leaf_matches(&parsed)
+            .get_one::<String>("volume")
+            .map(String::as_str),
+        Some("rm")
+    );
 }
 
 #[test]

@@ -115,8 +115,10 @@ const isWaiting = Schema.is(Waiting);
 
 const inputDigest = (input: JsonValue) => createHash("sha256").update(canonicalJson(input)).digest("base64url");
 
-const approvalMessage = (asked: { readonly title: string; readonly place: string | null }) =>
-  `Approve "${asked.title}"${asked.place === null ? "" : ` in ${asked.place}`}. Nothing runs until you do.`;
+const approvalMessage = (asked: { readonly title: string; readonly place: string | null; readonly deploys?: boolean }) => {
+  const place = asked.place === null ? "" : ` in ${asked.place}`;
+  return asked.deploys === true ? `${asked.title}${place}. Nothing deploys until you do.` : `Approve "${asked.title}"${place}. Nothing runs until you do.`;
+};
 
 const requestStateCodec = (secret: Redacted.Redacted<string>, caller: AgentCaller): RequestStateCodec<Waiting> =>
   createRequestStateCodec<Waiting>({

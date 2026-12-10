@@ -5,6 +5,7 @@ import { expect } from "vitest";
 import { readActivity } from "#/modules/activity/activity.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import type { Caller } from "#/modules/identity/actor";
+import { deployAsks } from "#/modules/deploy-asks/tables";
 import { crashEvent, healthEvent } from "#/modules/observe-ingest/tables";
 import { Database } from "#/server/database.server";
 import { machineId } from "#/test/ids";
@@ -79,4 +80,27 @@ it.live("holds a token to its Environment's rows, and pages through rows with on
       if (before === null) break;
     }
     expect(seen).toEqual(all.ok ? all.value.events.map(({ text, environment }) => `${text} ${environment}`) : []);
+  }));
+
+it.live("an agent's changes waiting for a person and a person's discard of them are in Activity, by who did each", () =>
+  Effect.gen(function* () {
+    const provide = yield* setup();
+    const asked = { organizationId: ORGANIZATION, environmentId: PRODUCTION, askedByUserId: null, credentialKind: "oauth" as const, credentialId: "grant", reason: "remote" as const };
+    yield* provide(Effect.flatMap(Database, ({ drizzle }) => drizzle.insert(deployAsks).values([
+      { ...asked, id: "00000000-0000-4000-8000-00000000a151", client: "Claude", via: "remote_mcp", keys: [], upload: { digest: "sha256:aa", base: null }, createdAt: new Date("2026-11-03T10:00:00Z") },
+      {
+        ...asked, id: "00000000-0000-4000-8000-00000000a152", client: "Cursor", via: "local_mcp", keys: [{ key: "a", at: 1 }, { key: "b", at: 1 }],
+        createdAt: new Date("2026-11-03T09:00:00Z"), settled: "discarded", settledAt: new Date("2026-11-03T11:00:00Z"), settledBy: "Ada",
+      },
+    ])).pipe(Effect.orDie));
+    const read = yield* provide(readActivity(owner, QUERY));
+    expect(read.ok && read.value.events.slice(0, 4).map(({ kind, text, actor, staged_by, environment }) => [kind, text, actor, staged_by, environment])).toEqual([
+      ["deployment", "2 changes discarded", "Ada", "Cursor", "shop/production"],
+      ["deployment", "1 change staged", "Claude · Remote MCP", null, "shop/production"],
+      ["deployment", "2 changes staged", "Cursor · Local MCP", null, "shop/production"],
+      ["health", "Healthcheck failing", null, null, "shop/staging"],
+    ]);
+    const token: Caller = { ...owner, credential: { kind: "token", id: "t", grant: { permissions: null, environment: STAGING }, made: "cli" } };
+    const held = yield* provide(readActivity(token, QUERY));
+    expect(held.ok && held.value.events.map(({ text }) => text)).toEqual(["Healthcheck failing", "Exited with code 137"]);
   }));

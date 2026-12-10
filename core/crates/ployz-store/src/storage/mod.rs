@@ -473,6 +473,10 @@ const MIGRATIONS: &[(&str, Step)] = &[
         "0076_environment_applied",
         Step::Sql(include_str!("migrations/0076_environment_applied.sql")),
     ),
+    (
+        "0077_staged",
+        Step::Sql(include_str!("migrations/0077_staged.sql")),
+    ),
 ];
 
 enum Step {
@@ -681,6 +685,10 @@ pub(crate) trait Tx {
     }
 
     fn observe_expired_cleanup(&mut self, _id: &crate::DeploymentId) {}
+
+    fn staged_by(&self) -> Option<&crate::StagedBy> {
+        None
+    }
 
     /// Run a statement and return how many rows it changed.
     fn execute(&mut self, sql: &str, params: &[Param<'_>]) -> Result<usize, RpcError>;

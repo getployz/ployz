@@ -141,6 +141,7 @@ fn discard(
     store.write(
         who,
         &Discard {
+            paths: Vec::new(),
             environment: EnvironmentRef::default(),
             target: Some(ployz_store::DiscardTarget::Head),
             path: path.map(|path| SettingPath::parse(path).unwrap()),
@@ -630,6 +631,7 @@ fn saved_history_keeps_message_actor_and_no_op_save_immutable() {
         .write_trusted(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(SettingPath::parse("web").unwrap()),
@@ -763,6 +765,7 @@ fn discard_of_a_never_deployed_save_lists_it_and_its_path_brings_it_back() {
         store.write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target,
                 path: Some(SettingPath::parse(path).unwrap()),
@@ -1035,6 +1038,7 @@ fn discard_inverse_returns_to_saved_without_history_and_save_records_reversal() 
         .write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Saved),
                 path: Some(SettingPath::parse("web.replicas").unwrap()),
@@ -1373,6 +1377,7 @@ fn discard_to_saved(store: &ConfigStore, who: &Actor) {
         .write(
             who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Saved),
                 path: None,
