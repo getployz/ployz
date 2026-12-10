@@ -769,8 +769,6 @@ fn at_takes_a_commit_or_its_first_digits_in_either_case() {
     }
 }
 
-/// A person's deploy run without a terminal that removes something stops for `--yes`, as one
-/// that only signs does: shipping it unsigned removed the Service with no yes at all.
 #[test]
 fn a_person_without_a_terminal_removes_nothing_without_yes() {
     let removed = ["w3".to_owned()];
@@ -788,26 +786,24 @@ fn a_person_without_a_terminal_removes_nothing_without_yes() {
     };
     assert!(unattended_removal(&chosen, &removed, deploying()).is_ok());
     assert!(unattended_removal(&decided(Effect::Allow), &[], deploying()).is_ok());
+}
 
+#[test]
+fn a_persons_marked_data_asks_for_yes_an_agents_for_a_link() {
     let mut change = approved(&spec(PINNED));
     change.confirm = vec!["mounts managed volume app_vol-1 at /srv, read-write: …".to_owned()];
     let person = headless((false, false), (&[change.clone()], None, None), deploying())
         .unwrap_err()
         .report();
-    assert_eq!(
-        person.code.to_string(),
-        crate::ui::ALLOWED_NEEDS_CONFIRM,
-        "a person's marked data asks for --yes, not for a link Cloud then admits unsigned"
-    );
+    assert_eq!(person.code.to_string(), crate::ui::ALLOWED_NEEDS_CONFIRM);
     let agent = headless((false, true), (&[change], None, None), deploying())
         .unwrap_err()
         .report();
     assert_eq!(agent.code, ployz_core::RpcErrorCode::ConfirmationRequired);
 }
 
-/// The question names what goes, not a Service signed again unchanged.
 #[test]
-fn a_removal_is_asked_about_by_name() {
+fn a_removal_question_names_what_goes_and_skips_unchanged_services() {
     let mut unchanged = approved(&spec(PINNED));
     unchanged.summary.base = ployz_core::authority::SummaryBase::Update;
     unchanged.summary.rows.clear();
