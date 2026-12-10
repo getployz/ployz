@@ -995,7 +995,7 @@ fn resumes(body: &ConfirmationStep, service: &ServiceName, target: Option<Machin
 }
 
 fn may_have_landed(error: &ployz_core::RpcError) -> bool {
-    error.code.retry() == ployz_core::rpc::Retry::Now || error.code == RpcErrorCode::Internal
+    error.code.retry() == ployz_core::Retry::Now || error.code == RpcErrorCode::Internal
 }
 
 #[derive(Debug, PartialEq)]

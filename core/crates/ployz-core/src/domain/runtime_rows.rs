@@ -13,7 +13,7 @@ use ts_rs::TS;
 
 use crate::{
     CertificateObservation, ContainerObservation, DockerVolume, Machine, MachineId,
-    MembershipEvidence, MembershipObservation, ServiceObservation, authority::Timestamp,
+    MembershipEvidence, MembershipObservation, ServiceObservation, canonical::Timestamp,
     derive_services,
 };
 

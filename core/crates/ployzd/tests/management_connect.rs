@@ -925,7 +925,7 @@ async fn only_a_device_execs_or_tunnels() {
             "ployz.container.exec.v1 needs Full access: run `ployz login` on your computer",
         );
         assert_eq!(
-            ployz_core::rpc::status_details(refused.details()),
+            ployz_core::status_details(refused.details()),
             Some(serde_json::json!({
                 "capability": "ployz.container.exec.v1",
                 "next": "ployz login",

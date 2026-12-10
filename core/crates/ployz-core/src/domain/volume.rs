@@ -14,7 +14,7 @@ use sha2::{Digest as _, Sha256};
 use crate::{
     BindPropagation, BindRecursive, ContainerPath, DockerVolumeId, DockerVolumeName, MachinePath,
     Namespace, ServiceVolumeReference, VOLUME_ORIGIN_CAPABILITY, ValueError,
-    authority::canonical::{self, CanonicalError, Timestamp},
+    canonical::{self, CanonicalError, Timestamp},
     labels,
     value::hex_newtype,
 };

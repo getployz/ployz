@@ -123,7 +123,7 @@ fn only_a_persons_key_confirms_a_start_that_may_lose_data() {
     )
     .unwrap();
     assert_eq!(verified.window, ConfirmationWindow::Open);
-    let body = crate::authority::canonical::to_canonical(&verified.step).unwrap();
+    let body = crate::canonical::to_canonical(&verified.step).unwrap();
     assert_eq!(verified.digest, StepDigest::of(&body));
 }
 

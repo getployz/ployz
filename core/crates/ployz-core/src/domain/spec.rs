@@ -19,6 +19,7 @@ use super::{
     ByteQuantity, CpuNanos, Placement, ServiceConfigGraph, ServiceSpecGraphError,
     ServiceVolumeGraph,
 };
+use crate::PullPolicy;
 use crate::{
     ContainerHostname, ContainerLabels, ContainerPath, EnvValue, ExtraHost, IngressHost,
     IngressLogin, MachinePath, PidMode, RestartPolicy, SealedIdentity, ServiceId, ServiceMount,
@@ -553,14 +554,6 @@ impl Default for ResolvedUpdateConfig {
             snapshot_before_start: Vec::new(),
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum PullPolicy {
-    Always,
-    Missing,
-    Never,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

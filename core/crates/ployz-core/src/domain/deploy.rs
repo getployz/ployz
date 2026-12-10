@@ -1929,7 +1929,7 @@ pub enum ExecutionError {
         /// end was the Leave's doing.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        departing: Option<crate::rpc::Departure>,
+        departing: Option<crate::Departure>,
     },
     #[error("dependency {dependency} failed health gate: {failure}")]
     DependencyHealth {

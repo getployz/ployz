@@ -7,14 +7,18 @@
 
 pub mod authority;
 pub mod backup;
+pub mod baton;
+pub mod canonical;
 pub mod cloud_contract;
 pub mod config;
 mod container_metadata;
+mod data_loss;
 pub mod decode;
 pub mod deploy_progress;
 pub mod deploy_steps;
 mod dockerfile;
 pub mod domain;
+mod doors;
 mod enrollment;
 pub mod error_chain;
 pub mod first_key;
@@ -48,6 +52,7 @@ mod release_mirror;
 pub mod routing;
 pub mod rpc;
 mod rpc_catalog;
+mod rpc_error;
 pub mod scrub;
 mod sealed;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -56,6 +61,7 @@ mod sealed_record;
 mod sealing;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sealing_backup;
+mod selector;
 pub mod separation;
 pub mod service;
 pub mod shell;
@@ -70,8 +76,10 @@ mod volume_switch;
 mod volume_trash;
 
 pub use container_metadata::*;
+pub use data_loss::*;
 pub use dockerfile::DockerfileFacts;
 pub use domain::*;
+pub use doors::*;
 pub use founding::*;
 pub use framing::*;
 pub use hint::*;
@@ -88,9 +96,11 @@ pub use release_mirror::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub use routing::*;
 pub use rpc::*;
+pub use rpc_error::*;
 pub use sealed::*;
 pub use sealed_record::*;
 pub use sealing::*;
+pub use selector::*;
 pub use service::*;
 pub use startup_refusal::{STARTUP_REFUSAL_FILE, STARTUP_REFUSED};
 pub use storage_capacity::*;

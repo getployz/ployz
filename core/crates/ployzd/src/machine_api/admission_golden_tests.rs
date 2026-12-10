@@ -9,9 +9,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use ployz_core::authority::coverage::CASES;
-use ployz_core::{
-    MachineRpcClient, OpaquePayload, RpcResponse, RpcResponseBody, rpc::status_details,
-};
+use ployz_core::{MachineRpcClient, OpaquePayload, RpcResponse, RpcResponseBody, status_details};
 use tonic::{Request, Status, transport::Channel};
 
 use super::{Enforcing, Sample, refusal_in, sample};

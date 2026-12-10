@@ -811,7 +811,7 @@ impl FakeMachine for JoinDaemon {
             && self.inner.refuses_unsigned_joins.load(Ordering::SeqCst)
         {
             self.inner.join_attempts.fetch_add(1, Ordering::SeqCst);
-            return Err(ployz_core::rpc::hinted_status(
+            return Err(ployz_core::hinted_status(
                 tonic::Code::PermissionDenied,
                 &ployz_core::authority::AuthorityRefusal::Unsigned {
                     purpose: ployz_core::authority::Purpose::Join,

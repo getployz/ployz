@@ -317,7 +317,7 @@ pub enum Fresh {
 #[serde(deny_unknown_fields)]
 pub struct ServiceBirth {
     pub namespace: crate::Namespace,
-    pub made_at: crate::authority::Timestamp,
+    pub made_at: crate::canonical::Timestamp,
     pub nonce: crate::BirthNonce,
 }
 

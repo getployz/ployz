@@ -1674,7 +1674,7 @@ impl ConnectError {
     pub(crate) fn large_packets_dropped(&self) -> bool {
         matches!(self, Self::Rpc(error)
             if error.details.get("reason").and_then(Value::as_str)
-                == Some(ployz_core::rpc::LARGE_PACKETS_DROPPED_REASON))
+                == Some(ployz_core::LARGE_PACKETS_DROPPED_REASON))
     }
 
     /// The entry's router could not dial the target, so the target never got the call.
@@ -1951,7 +1951,7 @@ impl From<tonic::Status> for TransportError {
         });
         // A call on a closed session never left this client.
         let unanswered = (status.code() == tonic::Code::Cancelled || local) && !session_closed;
-        let sent = ployz_core::rpc::status_causes(status.details());
+        let sent = ployz_core::status_causes(status.details());
         let cause = match source {
             Some(source) => {
                 let mut lines: Vec<String> = std::iter::once(source.to_string())
@@ -1965,9 +1965,9 @@ impl From<tonic::Status> for TransportError {
         };
         // Tonic merges the response headers into a local failure's metadata.
         let marked = |key| status.metadata().contains_key(key);
-        let routed = if !local && marked(ployz_core::rpc::TARGET_UNREACHED_KEY) {
+        let routed = if !local && marked(ployz_core::TARGET_UNREACHED_KEY) {
             Some(Routed::Unreached)
-        } else if marked(ployz_core::rpc::TARGET_UNANSWERED_KEY) {
+        } else if marked(ployz_core::TARGET_UNANSWERED_KEY) {
             Some(Routed::Unanswered)
         } else {
             None
@@ -1992,7 +1992,7 @@ impl From<tonic::Status> for TransportError {
             details: if status.details().is_empty() {
                 Value::Null
             } else {
-                ployz_core::rpc::status_details(status.details()).unwrap_or_else(
+                ployz_core::status_details(status.details()).unwrap_or_else(
                     || json!({ "grpc_details": String::from_utf8_lossy(status.details()) }),
                 )
             },

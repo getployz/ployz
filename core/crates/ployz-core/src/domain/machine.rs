@@ -16,7 +16,7 @@ use crate::{
     Sealing, SealingPublicKey, SelectedEndpoint, ValueError, WireGuardPublicKey,
 };
 
-pub(super) fn resolve_machine_text<'a>(
+pub(crate) fn resolve_machine_text<'a>(
     text: &str,
     visible: impl IntoIterator<Item = &'a Machine>,
 ) -> NameMatches<&'a Machine> {
@@ -145,7 +145,7 @@ impl Machine {
     /// the founder and for a Machine that joined before approvals were kept. An observation: the
     /// signature is not checked here.
     #[must_use]
-    pub fn joined_at(&self) -> Option<crate::authority::Timestamp> {
+    pub fn joined_at(&self) -> Option<crate::canonical::Timestamp> {
         let approval = self.join_approval.as_ref()?.open().ok()?;
         Some(approval.issued_at)
     }

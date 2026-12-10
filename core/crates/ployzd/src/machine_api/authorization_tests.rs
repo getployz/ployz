@@ -12,7 +12,7 @@ use ployz_core::authority::coverage::{CASES, Case, Expected};
 use ployz_core::authority::{Signed, Signer};
 use ployz_core::{
     DeviceKey, Machine, MachineId, MachineRpcClient, OpaquePayload, Rpc, RpcRequest, RpcResponse,
-    RpcResponseBody, WireGuardPublicKey, op, rpc::status_details,
+    RpcResponseBody, WireGuardPublicKey, op, status_details,
 };
 use serde_json::{Value, json};
 use tokio_stream::wrappers::TcpListenerStream;

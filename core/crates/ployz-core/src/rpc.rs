@@ -12,14 +12,14 @@ use crate::{
     metrics::{MetricsLiveReply, MetricsLiveRequest},
 };
 
+use crate::rpc_error::*;
+
 mod backup;
 mod build_grant;
 mod catalog;
 #[cfg(test)]
 mod catalog_tests;
 mod container;
-mod error;
-mod evidence;
 mod image;
 mod ingress;
 mod inspect;
@@ -35,8 +35,6 @@ pub use backup::*;
 pub use build_grant::*;
 pub use catalog::*;
 pub use container::*;
-pub use error::*;
-pub use evidence::*;
 pub use image::*;
 pub use ingress::*;
 pub use inspect::*;

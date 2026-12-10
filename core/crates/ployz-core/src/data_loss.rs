@@ -6,7 +6,7 @@ use ts_rs::TS;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::PartialResult;
+use crate::PartialResult;
 use crate::{
     CodedRefusal, Evidence, LocalMachineRemoved, Namespace, ObservedVolume, RpcError, RpcErrorCode,
     VolumeMatch,

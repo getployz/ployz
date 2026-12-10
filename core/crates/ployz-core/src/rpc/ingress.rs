@@ -7,7 +7,7 @@ use std::{
 };
 use ts_rs::TS;
 
-use super::error::RpcError;
+use crate::rpc_error::RpcError;
 use crate::{
     CertificateHost, Ciphertext, ContainerAddress, ContainerId, ContainerObservation, MachineId,
     QualifiedService, ServiceId,

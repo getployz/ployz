@@ -8,7 +8,8 @@ use sha2::{Digest as _, Sha256};
 use crate::{
     Admission, ContainerPath, DockerVolumeName, MachineId, Namespace, RawVolumeSource,
     RequestedServiceSpec, TrashId, VolumeBirth, VolumeOrigin,
-    authority::{RuleId, canonical::Timestamp, deploy::host_reach},
+    authority::{RuleId, deploy::host_reach},
+    canonical::Timestamp,
     separation::{PREVIEW_BIRTH, PREVIEW_HOME},
     value::{hex_newtype, is_lower_hex},
 };
