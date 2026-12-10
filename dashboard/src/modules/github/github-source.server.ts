@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, open, readdir, realpath, rm, stat, symlink } fro
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable, Transform, addAbortSignal, compose } from "node:stream";
+import { finished } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import { Data, Effect } from "effect";
 import * as tar from "tar";
@@ -117,12 +118,15 @@ async function extractSourceArchive(chunks: AsyncIterable<Uint8Array>, directory
     if (uploaded && entry.mode !== undefined) entry.mode |= entry.type === "Directory" ? 0o700 : 0o600;
     return entry.type !== "SymbolicLink";
   };
+  const input = addAbortSignal(AbortSignal.any([signal, refused.signal]),
+    compose(Readable.from(chunks), byteLimit(limits.downloadBytes), createGunzip(), byteLimit(limits.expandedBytes)));
   try {
-    const input = addAbortSignal(AbortSignal.any([signal, refused.signal]),
-      compose(Readable.from(chunks), byteLimit(limits.downloadBytes), createGunzip(), byteLimit(limits.expandedBytes)));
-    await tar.extract({ input, cwd: unpack, strict: true, noMtime: true, filter: vet });
+    await tar.extract({ input: input.iterator({ destroyOnReturn: false }), cwd: unpack, strict: true, noMtime: true, filter: vet });
+    await finished(input.resume());
   } catch (error) {
     throw invalid ?? error;
+  } finally {
+    input.destroy();
   }
   if (invalid) throw invalid;
   const roots = new Set([...entries.keys()].map((name) => name.split("/")[0]));
