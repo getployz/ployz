@@ -62,8 +62,12 @@ ployz.ts → shop / staging
 4 changes.
 ```
 
-`ployz apply` stages them. It asks before removing a Volume or a Service with its data; pass
-`--yes` in a script. Both take `--env` and `--project`, and `--json` for the rows.
+`ployz apply` stages them. It asks before removing anything. In a script, pass
+`--yes --confirm-destructive`; `--yes` alone doesn't remove. Both take `--env` and `--project`,
+and `--json` for the rows.
+
+`ployz plan --detailed-exit-code` exits 2 when there are changes and 0 when there are none, so a
+script can tell whether the Environment matches the file.
 
 To review a plan and apply exactly that plan later, save it:
 
@@ -74,9 +78,6 @@ ployz apply --plan plan.json
 
 If `ployz.ts`, a file it imports, or the Environment changed since the plan was saved, the
 apply stages nothing and asks you to plan again.
-
-An agent using `ployz mcp` has the same two as `ployz_ts_plan` and `ployz_ts_apply`. An apply
-that removes something is refused there, so you run `ployz apply` to confirm it.
 
 ## What the file owns
 

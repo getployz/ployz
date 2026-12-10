@@ -33,7 +33,7 @@ pub(crate) fn select(path: &str) -> Result<(), Failure> {
                 crate::env::LOGIN
             )));
         }
-        _ => path == "mcp" || std::env::var_os(crate::env::MCP_CALL).is_some(),
+        _ => path == "mcp",
     };
     ACTING.store(agent, Ordering::Relaxed);
     Ok(())

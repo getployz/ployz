@@ -43,6 +43,10 @@ pub(super) fn plan_command(command: Command) -> Command {
                 .help("Save the plan to PATH for ployz apply --plan"),
         )
         .arg(show_values_arg())
+        .arg(
+            switch("detailed-exit-code", None)
+                .help("Exit 2 when the plan has changes and 0 when it has none"),
+        )
 }
 
 pub(super) fn apply_command(command: Command) -> Command {
@@ -54,7 +58,13 @@ pub(super) fn apply_command(command: Command) -> Command {
                 .value_parser(clap::value_parser!(PathBuf))
                 .help("Apply the plan ployz plan --out saved, if nothing moved since"),
         )
-        .arg(yes("Remove without asking"))
+        .arg(yes(
+            "Don't ask. A plan that removes something also needs --confirm-destructive",
+        ))
+        .arg(
+            switch("confirm-destructive", None)
+                .help("With --yes, remove what the plan removes, and its data, without asking"),
+        )
         .arg(show_values_arg())
 }
 
@@ -167,10 +177,14 @@ pub(super) fn plan(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
     let shown = planned(&view, &project, &changes);
     let next = (!view.is_empty()).then(|| apply_hint(matches));
     let followed = Next::new(&shown, next);
-    out.reply(&followed, || {
+    let done = out.reply(&followed, || {
         rows_out(&view, &project, &applied, &changes);
         followed.say();
-    })
+    })?;
+    if !view.is_empty() && matches.get_flag("detailed-exit-code") {
+        return Err(Error::exit(ui::CHANGES_EXIT));
+    }
+    Ok(done)
 }
 
 pub(super) fn apply(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
@@ -197,8 +211,8 @@ pub(super) fn apply(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
             .iter()
             .map(|change| format!("  - {} {}", node(change.node), change.name))
             .collect::<Vec<_>>();
-        crate::yes::ask(
-            matches,
+        confirm_removal(
+            root,
             &lines,
             &format!(
                 "Remove {} and {} data from {}?",
@@ -206,8 +220,6 @@ pub(super) fn apply(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
                 if removing.len() == 1 { "its" } else { "their" },
                 view.environment.name
             ),
-            "Nothing staged.",
-            Rerun::again(root),
         )?;
     }
     let mut view = view;
@@ -238,6 +250,48 @@ pub(super) fn apply(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
         not_set_out(&view);
         followed.say();
     })
+}
+
+/// A removal goes ahead on `--yes --confirm-destructive`, or the person's yes at the
+/// terminal; `--yes` alone never removes.
+fn confirm_removal(root: &ArgMatches, lines: &[String], question: &str) -> Result<(), Error> {
+    let matches = leaf_matches(root);
+    let yes = crate::yes::said(matches);
+    if yes && matches.get_flag("confirm-destructive") {
+        return Ok(());
+    }
+    let retry = Rerun::again(root)
+        .switch("yes")
+        .switch("confirm-destructive");
+    let details = json!({ "asked": question, "does": lines });
+    if yes && !ui::can_prompt() {
+        return Err(Error::detailed(
+            RpcErrorCode::ConfirmationRequired,
+            "Removing needs --confirm-destructive as well as --yes. Nothing staged.",
+            details,
+        )
+        .hint(retry));
+    }
+    if ui::can_prompt() || !ui::json() {
+        for line in lines {
+            ui::note(line);
+        }
+    }
+    ui::confirm(
+        question,
+        |why| {
+            Error::detailed(
+                RpcErrorCode::ConfirmationRequired,
+                format!(
+                    "{} needs your yes, and {why}. Nothing staged.",
+                    question.trim_end_matches('?')
+                ),
+                details,
+            )
+            .hint(retry)
+        },
+        "Nothing staged.",
+    )
 }
 
 fn saved_plan(
