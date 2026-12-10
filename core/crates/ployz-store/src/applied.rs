@@ -6,7 +6,7 @@ use serde_json::json;
 use ts_rs::TS;
 
 use crate::error;
-use crate::id::EnvironmentId;
+use crate::id::{EnvironmentId, Principal};
 use crate::scope::{self, EnvironmentRef};
 use crate::storage::{Tx, json_text};
 use crate::{Actor, EnvironmentSummary, TemplateSpec, Trusted};
@@ -18,6 +18,10 @@ pub struct RecordApplied {
     pub environment: EnvironmentRef,
     pub spec: Box<TemplateSpec>,
     pub source: String,
+    /// The commit the file was read at, if it was in a repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub commit: Option<String>,
     pub serial: Option<u64>,
 }
 
@@ -27,6 +31,12 @@ pub struct Applied {
     pub source: String,
     /// Seconds since the Unix epoch.
     pub at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub by: Option<Principal>,
     pub serial: u64,
     pub owned: Owned,
 }
@@ -95,6 +105,8 @@ pub(crate) fn record(
         spec: (*c.spec).clone(),
         source: c.source.clone(),
         at: crate::storage::now(),
+        commit: c.commit.clone(),
+        by: who.principal.clone(),
         serial: serial.map_or(1, |serial| serial.saturating_add(1)),
         owned,
     };

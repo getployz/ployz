@@ -189,6 +189,7 @@ function viewRedactions(shows: SupportShows): ViewRedactions {
       batch: { ...view.batch, commands: [] },
       changes: view.changes.map((change) => ({ ...change, fields: change.fields.map((field) => ({ ...field, from: null, to: null })) })),
     }),
+    applied: (view) => ({ ...view, sets: {} }),
   };
 }
 

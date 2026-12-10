@@ -267,4 +267,7 @@ queries! {
     /// the edits since its last apply that it overwrites.
     ProjectPlan(crate::ProjectPlanQuery) -> crate::ProjectPlanView
         => crate::project_plan::plan_query(tx, who, q);
+    /// What an Environment last applied from its project file, and what it set.
+    Applied(crate::AppliedQuery) -> crate::AppliedView
+        => crate::project_plan::applied_query(tx, who, q);
 }

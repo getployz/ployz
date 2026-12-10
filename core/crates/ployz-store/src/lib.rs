@@ -114,7 +114,8 @@ pub use permission::Permission;
 /// A Compare row's id, as Sync names it.
 pub use ployz_core::config::RowId;
 pub use project_plan::{
-    ProjectChange, ProjectChangeKind, ProjectField, ProjectNode, ProjectPlanQuery, ProjectPlanView,
+    AppliedQuery, AppliedSummary, AppliedView, ProjectChange, ProjectChangeKind, ProjectField,
+    ProjectNode, ProjectPlanQuery, ProjectPlanView,
 };
 pub use pull_request::{
     ClosePreview, DeployPullRequestPreview, NotDeployed, OpenPreviewsQuery, OpenPreviewsView,

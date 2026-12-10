@@ -11,6 +11,7 @@ use ts_rs::TS;
 
 use crate::applied::{self, Applied, Owned};
 use crate::error;
+use crate::id::Principal;
 use crate::scope::{self, Environment, EnvironmentRef, EnvironmentSummary};
 use crate::settings::{ServiceSetting, SettingPath};
 use crate::storage::Tx;
@@ -30,6 +31,10 @@ pub struct ProjectPlanQuery {
     pub spec: Box<TemplateSpec>,
     /// Where the spec came from, such as `ployz.ts`, recorded with it on apply.
     pub source: String,
+    /// The commit the file was read at, recorded with it on apply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub commit: Option<String>,
     /// Secret input keys the caller holds and seals into `secretSlots` before
     /// writing `batch`.
     #[serde(default)]
@@ -654,6 +659,7 @@ fn plan(
         environment: env_ref.clone(),
         spec: query.spec.clone(),
         source: query.source.clone(),
+        commit: query.commit.clone(),
         serial: last.map(|applied| applied.serial),
     }));
 
@@ -1078,4 +1084,51 @@ fn removals(
         }
     }
     Ok(removed)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppliedQuery {
+    #[serde(default)]
+    pub environment: EnvironmentRef,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AppliedView {
+    pub environment: EnvironmentSummary,
+    pub applied: Option<AppliedSummary>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AppliedSummary {
+    pub source: String,
+    pub commit: Option<String>,
+    pub by: Option<Principal>,
+    /// Seconds since the Unix epoch.
+    pub at: i64,
+}
+
+pub(crate) fn applied_query(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    query: &AppliedQuery,
+) -> Result<AppliedView, RpcError> {
+    let environment = scope::environment(tx, who, &query.environment)?;
+    let Some(applied) = applied::load(tx, &environment.summary.id)? else {
+        return Ok(AppliedView {
+            environment: environment.summary,
+            applied: None,
+        });
+    };
+    Ok(AppliedView {
+        environment: environment.summary,
+        applied: Some(AppliedSummary {
+            source: applied.source,
+            commit: applied.commit,
+            by: applied.by,
+            at: applied.at,
+        }),
+    })
 }
