@@ -62,7 +62,8 @@ import { useCanvasCreator } from "./useCanvasCreator";
 import { ConfigCreatorDialog } from "./ConfigCreatorDialog";
 import { useDeployPlanAhead } from "#/modules/deploy-approval/deploy-plan.queries";
 import { useStoreChangeActions } from "./useStoreChangeActions";
-import { ruleQuery, useCachedStoreView, useStoreDeployments } from "#/modules/config-store/store-view.queries";
+import { appliedQuery, ruleQuery, useCachedStoreView, useStoreDeployments } from "#/modules/config-store/store-view.queries";
+import { appliedMessage } from "#/modules/config-store/store-applied";
 import { deployWaits } from "#/modules/config-store/deploy-waits";
 import { type ChangeGroup, reviewGroups } from "#/modules/config-store/store-deployments";
 import { useImageStates, useSourceStates, withCommitRows } from "#/modules/config-store/store-freshness";
@@ -838,6 +839,9 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const notPushedSoon = new Map([...sources].filter(([, state]) => !state.auto_deploy));
   const groups = withCommitRows(staged, deploysAnyway ? sources : notPushedSoon, images);
   const rules = useCachedStoreView(params.organizationSlug, ruleQuery(ref));
+  const appliedView = useCachedStoreView(params.organizationSlug, appliedQuery(ref));
+  const lastDeployedAt = deployments === undefined ? undefined
+    : Math.max(-Infinity, ...[deployments.latest, ...deployments.in_flight].flatMap((deployment) => deployment ? [deployment.admitted_at] : []));
   const pausedServices = rules?.ok ? [...rules.value.sources, ...rules.value.images ?? []].filter((source) => source.paused).map((source) => source.service) : [];
   const discardNode = (group: ChangeGroup) => group.owner === "placement" ? placements.discard(group.nodeId) : actions.discard(group.discardPath, group.discardTarget);
   const writer = useStoreWriter(params.organizationSlug);
@@ -892,6 +896,7 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         busy={busy}
         preparingDeploy={actions.preparingDeploy}
         discarding={discarding}
+        suggestedMessage={appliedMessage(appliedView?.ok ? appliedView.value.applied : null, lastDeployedAt)}
       />
       {actions.dialog}
     </>

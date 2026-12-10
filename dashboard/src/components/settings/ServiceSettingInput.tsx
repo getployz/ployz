@@ -3,6 +3,7 @@ import { type ConfirmStatus, ConfirmableInput } from "#/components/store-write/c
 import { SuggestibleConfirmableInput } from "#/components/store-write/suggestible-confirmable-input";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
 import { showRefusalInline, type Write } from "#/modules/config-store/store-write";
+import { hoverTitle } from "#/modules/config-store/store-applied";
 
 type DraftState = {
   source: string;
@@ -25,6 +26,7 @@ export function ServiceSettingInput({
   isChanged,
   baselineLabel = "Deployed",
   baselineValue,
+  fileSets,
   placeholder,
   suggestions,
   suggestionsLoading,
@@ -42,6 +44,7 @@ export function ServiceSettingInput({
   isChanged: boolean;
   baselineLabel?: string;
   baselineValue?: string;
+  fileSets?: string;
   placeholder?: string;
   suggestions?: string[];
   suggestionsLoading?: boolean;
@@ -104,10 +107,7 @@ export function ServiceSettingInput({
     status,
     placeholder,
     onFocus,
-    title:
-      isChanged && baselineValue != null
-        ? `${baselineLabel}: ${baselineValue}`
-        : undefined,
+    title: hoverTitle(isChanged && baselineValue != null ? `${baselineLabel}: ${baselineValue}` : undefined, fileSets),
     value: active.value,
     onValueChange: (next: string) => {
       dismiss();

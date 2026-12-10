@@ -26,7 +26,8 @@ import { scalarSetting, serviceSetting, settingChange, settingError, type Servic
 import { isDatabaseTemplate, templateLabel } from "#/modules/template-catalog/template-catalog";
 import { useCatalogTemplates } from "#/modules/template-catalog/template-catalog.queries";
 import { changedProps, deployedVcpuLimit, serviceChanges, serviceSettingRows, settingText } from "#/modules/config-store/store-services";
-import { diffQuery, domainsQuery, environmentSettingsQuery, namespaceQuery, requireView, servicesQuery, useCachedStoreView, useStoreViews, volumesQuery } from "#/modules/config-store/store-view.queries";
+import { fileSetsLine, hoverTitle } from "#/modules/config-store/store-applied";
+import { appliedQuery, diffQuery, domainsQuery, environmentSettingsQuery, namespaceQuery, requireView, servicesQuery, useCachedStoreView, useStoreViews, volumesQuery } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter, type Write } from "#/modules/config-store/store-write";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
 import { useStorePendingName, useStorePendingNodes } from "#/modules/config-store/store-pending";
@@ -93,6 +94,7 @@ export type StoreService = {
   set: (name: string, value: JsonValue | null) => Write;
   /** The template catalog, once read: names the template a Service came from. */
   catalog?: readonly TemplateIndexEntry[];
+  fileSets?: { readonly [setting in string]?: JsonValue };
 };
 
 /** A Service's source as its Settings say, pending edits included; an upload only while it has none of its own. */
@@ -136,6 +138,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
   const views = useStoreViews(organizationSlug,
     [servicesQuery(store), environmentSettingsQuery(store), diffQuery(store), volumesQuery(store), namespaceQuery(store)] as const);
   const domainsView = useCachedStoreView(organizationSlug, domainsQuery(store));
+  const appliedView = useCachedStoreView(organizationSlug, appliedQuery(store));
   const services = requireView(views[0]).services;
   const settings = requireView(views[1]);
   const diff = requireView(views[2]);
@@ -173,6 +176,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
     edit,
     set: (name, value) => edit(value === null ? { op: "unset", path: path(name) } : { op: "set", path: path(name), value }),
     catalog,
+    fileSets: appliedView?.ok ? appliedView.value.sets[service.name] : undefined,
   };
   const database = isDatabaseTemplate(service.template, catalog);
   const replicasOf = (name: string) => replicaCount(serviceSettingRows(settings, name).get("replicas"));
@@ -385,6 +389,7 @@ function StoreSettingInput({ state, name, setting, row, onCommit }: {
       placeholder={UNSET.get(name) ?? (settingText(setting.default) || undefined)}
       value={settingText(row.value)}
       {...changedProps(state.changes.get(name), (value) => settingText(value) || (UNSET.get(name) ?? ""))}
+      fileSets={fileSetsLine(state.fileSets?.[name], row.value ?? row.default)}
       validate={(raw) => settingError(setting, raw)}
       onCommit={onCommit}
     />
@@ -412,7 +417,7 @@ function StoreSettingField({ state, name, groupLabel }: { state: StoreService; n
     return (
       <ServiceCommandField label={setting.title} groupLabel={groupLabel} description={hint(name, setting)} placeholder={command.placeholder}
         value={row.value === null || settingText(row.value) === command.unset ? null : settingText(row.value)}
-        {...changedProps(change)}
+        {...changedProps(change)} fileSets={fileSetsLine(state.fileSets?.[name], row.value ?? row.default)}
         validate={(raw) => settingError(setting, raw)} onCommit={(value) => edit(value === null || value === command.unset ? "" : value)} />
     );
   }
@@ -437,7 +442,8 @@ function StoreSettingField({ state, name, groupLabel }: { state: StoreService; n
         hold(raw, edit(raw));
       }}>
         <SelectTrigger aria-label={setting.title} className={help(shown) ? "py-1.5 data-[size=default]:h-auto" : undefined} data-changed={change ? true : undefined}
-          title={change ? `Deployed: ${label(choice(settingText(change.before)))}` : undefined}>
+          title={hoverTitle(change ? `Deployed: ${label(choice(settingText(change.before)))}` : undefined,
+            fileSetsLine(state.fileSets?.[name], row.value ?? row.default, (value) => label(choice(settingText(value)))))}>
           <SelectValue>
             <span className="flex flex-col items-start">
               <span>{label(shown)}</span>
@@ -590,7 +596,7 @@ function StoreListField({ state, name, setting, row }: { state: StoreService; na
     <SettingsRow label={setting.title} hint={setting.description} commit="confirm" control={
       <div className="flex items-center gap-2">
         <Input aria-label={`New ${setting.title.toLowerCase()}`} placeholder="/src/**" value={adding}
-          data-changed={change ? true : undefined} title={change ? `Deployed: ${settingText(change.before) || "none"}` : undefined}
+          data-changed={change ? true : undefined} title={hoverTitle(change ? `Deployed: ${settingText(change.before) || "none"}` : undefined, fileSetsLine(state.fileSets?.[name], row.value ?? row.default))}
           onChange={(event) => setAdding(event.target.value)}
           onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); add(); } }} />
         <Button type="button" variant="outline" onClick={add}><PlusIcon data-icon="inline-start" />Add</Button>
@@ -656,6 +662,7 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
   const change = state.changes.get(kind);
   // Its parts change as one row, so what was deployed is the whole source.
   const deployed = `Deployed: ${sourceText(state.changes.get("source")?.before ?? null) || "none"}`;
+  const sourceTitle = hoverTitle(change ? deployed : undefined, fileSetsLine(state.fileSets?.[kind], value));
   const gitRef = useRepositoryRef(state.organizationSlug, state.environment, value);
   const builders = services.filter((service) => service.source === "git" && service.id !== state.service.id);
 
@@ -716,8 +723,8 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
       {others.map((candidate) => <RemovedSource key={candidate} state={state} kind={candidate} />)}
       <SettingsListItem media={SOURCES[kind].icon}
         label={kind === "repository"
-          ? <a className="truncate hover:underline" href={`${githubWeb}/${value}`} target="_blank" rel="noreferrer" title={change ? deployed : undefined}>{value}</a>
-          : <span className={kind === "image" ? "truncate font-mono" : "truncate"} title={change ? deployed : undefined}>{value}</span>}
+          ? <a className="truncate hover:underline" href={`${githubWeb}/${value}`} target="_blank" rel="noreferrer" title={sourceTitle}>{value}</a>
+          : <span className={kind === "image" ? "truncate font-mono" : "truncate"} title={sourceTitle}>{value}</span>}
         hint={connecting ? "Connects on your next deploy." : (
           <StoreSourceRunning organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id}
             fallback={state.service.template ? `From the ${templateLabel(state.service.template, state.catalog)} template.` : undefined} />
