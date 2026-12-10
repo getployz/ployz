@@ -223,9 +223,9 @@ function cpuCount(value: JsonValue): string {
 const withLogin = ({ login }: { login?: unknown }) => login === undefined || login === null ? "" : " · Ployz login";
 
 /**
- * A diff value as a cell shows it: text as is, a sealed one as Sealed or needing a value, a route by its hostname, a
- * healthcheck by its path or command and timeout, generated domains by name and port, a Volume's storage by its limit;
- * else its JSON.
+ * A diff value as a cell shows it: text as is, or quoted with escapes when it has edge whitespace or an invisible
+ * character, a sealed one as Sealed or needing a value, a route by its hostname, a healthcheck by its path or command
+ * and timeout, generated domains by name and port, a Volume's storage by its limit; else its JSON.
  */
 export function shownValue(value: JsonValue): string {
   if (value === null) return "";
@@ -234,13 +234,20 @@ export function shownValue(value: JsonValue): string {
   return Option.match(decodeShown(value), {
     onNone: () => JSON.stringify(value),
     onSome: (shown) => {
-      if (Schema.is(Schema.String)(shown)) return shown;
+      if (Schema.is(Schema.String)(shown)) return shownText(shown);
       if ("hostname" in shown) return `${shown.hostname}${withLogin(shown)}`;
       if ("secret" in shown) return shown.secret ? "Sealed" : "Not set";
       if ("kind" in shown) return volumeStorageText(shown);
       return shown.map((managed) => `${managed.targetPort === null ? managed.prefix : `${managed.prefix} → port ${managed.targetPort}`}${withLogin(managed)}`).join(", ");
     },
   });
+}
+
+const invisible = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+function shownText(text: string): string {
+  if (!invisible.test(text) && text.trim() === text) return text;
+  return JSON.stringify(text).replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => `\\u{${c.codePointAt(0)?.toString(16)}}`);
 }
 
 /** The Deployment as a Cancel the Store hasn't answered shows it: Cancelling, while it still runs or waits. */

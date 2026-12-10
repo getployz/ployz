@@ -107,6 +107,16 @@ it("words a source change readably, repeating only the tag when that is all that
   ]);
 });
 
+it("quotes a value whose difference would otherwise be invisible", () => {
+  expect(shownValue("hello")).toBe("hello");
+  expect(shownValue("two words")).toBe("two words");
+  expect(shownValue("hello ")).toBe("\"hello \"");
+  expect(shownValue("\u00a0hello")).toBe("\"\u00a0hello\"");
+  expect(shownValue("line\r")).toBe("\"line\\r\"");
+  expect(shownValue("hel\u200blo")).toBe("\"hel\\u{200b}lo\"");
+  expect(shownValue("a\u2028b")).toBe("\"a\\u{2028}b\"");
+});
+
 it("words a secret as Sealed, or as needing a value until it has one", () => {
   expect(shownValue({ secret: true })).toBe("Sealed");
   expect(shownValue({ secret: false })).toBe("Not set");
