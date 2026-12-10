@@ -315,12 +315,14 @@ fn nine_trusted_passkeys_under_one_credential_cost_nine_verifications() {
 fn an_ensure_request_carrying_more_than_thirty_two_versions_does_not_parse() {
     let device = signer(1);
     let version = serde_json::to_value(signed(&device, &body(&device, &requested("a")))).unwrap();
+    #[derive(serde::Deserialize)]
+    struct Carrying {
+        #[serde(deserialize_with = "crate::authority::version::at_most_presented")]
+        versions: Vec<Signed<ServiceVersion>>,
+    }
     let parse = |count: usize| {
-        serde_json::from_value::<crate::EnsureContainerRequest>(json!({
-            "want": {"state": "gone", "container": {"id": "a".repeat(64)}, "drain": 0},
-            "versions": vec![version.clone(); count],
-        }))
-        .map(|request| request.versions.len())
+        serde_json::from_value::<Carrying>(json!({"versions": vec![version.clone(); count]}))
+            .map(|request| request.versions.len())
     };
 
     assert_eq!(parse(32).unwrap(), 32);

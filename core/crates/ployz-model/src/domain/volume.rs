@@ -11,7 +11,7 @@ use crate::ProvisionedVolumeMaximumBytes;
 
 use crate::{
     BindPropagation, BindRecursive, ContainerPath, DockerVolumeId, DockerVolumeName, MachinePath,
-    Namespace, ServiceVolumeReference, VOLUME_ORIGIN_CAPABILITY, ValueError,
+    Namespace, ServiceVolumeReference, ValueError,
     canonical::{self, CanonicalError, Timestamp},
     labels,
     value::hex_newtype,
@@ -119,7 +119,7 @@ impl VolumeOrigin {
     fn hashed(kind: &[u8], body: &[u8]) -> Self {
         let mut hasher = Sha256::new();
         for part in [
-            VOLUME_ORIGIN_CAPABILITY.as_bytes(),
+            crate::VOLUME_ORIGIN_CAPABILITY.as_bytes(),
             b"\0",
             kind,
             b"\0",
@@ -425,7 +425,7 @@ impl VolumeSource {
 
     /// This source with a Provisioned Volume's maximum set to one fixed value.
     #[must_use]
-    pub(crate) fn with_bound_cleared(&self) -> Self {
+    pub fn with_bound_cleared(&self) -> Self {
         let mut cleared = self.clone();
         if let RawVolumeSource::Provisioned { maximum_bytes, .. } = &mut cleared.source {
             *maximum_bytes = ProvisionedVolumeMaximumBytes::new(NonZeroU64::MIN);

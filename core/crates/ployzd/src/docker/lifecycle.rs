@@ -1,3 +1,4 @@
+use ployz_core::PlacementEligibility;
 use ployz_core::labels::{self, ServiceLabels};
 use std::future::Future;
 

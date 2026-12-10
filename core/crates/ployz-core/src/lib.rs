@@ -5,34 +5,17 @@
     reason = "wire and request enums keep the whole payload unboxed so serde, ts-rs and `Rpc::Request` see it; one request or reply holds one"
 )]
 
-pub mod authority;
-pub mod backup;
-pub mod baton;
-pub mod canonical;
 pub mod cloud_contract;
-pub mod config;
-mod container_metadata;
 mod data_loss;
 pub mod decode;
 pub mod deploy_progress;
-pub mod deploy_steps;
 mod dockerfile;
-pub mod domain;
 mod doors;
 pub mod first_key;
-mod founding;
 pub mod framing;
-pub mod hex;
-mod hint;
-mod host_config;
 pub mod host_preparation;
-pub mod hpke_suite;
-mod image_name;
-pub mod labels;
-mod log_level;
 mod machine;
 mod machine_layout;
-mod machine_telemetry;
 pub mod memory_size;
 pub mod metrics;
 pub mod namespace;
@@ -49,48 +32,28 @@ mod release_mirror;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod routing;
 pub mod rpc;
-mod rpc_catalog;
-mod rpc_error;
 mod runtime_rows;
-pub mod scrub;
-mod sealed;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod sealed_pins_tests;
-mod sealed_record;
-mod sealing;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sealing_backup;
-mod selector;
-pub mod separation;
 pub mod service;
 pub mod shell;
 pub mod startup_refusal;
-mod storage_capacity;
 pub mod stream;
-pub mod userinfo;
-pub mod value;
 mod volume_copy;
 mod volume_size;
-mod volume_switch;
 mod volume_trash;
 
-pub use container_metadata::*;
 pub use data_loss::*;
 pub use dockerfile::DockerfileFacts;
-pub use domain::*;
 pub use doors::*;
-pub use founding::*;
 pub use framing::*;
-pub use hex::is_lower_hex;
-pub use hint::*;
-pub use host_config::*;
-pub use image_name::*;
-pub use labels::{ContainerKind, CreationKey, Gen};
-pub use log_level::*;
 pub use machine::*;
 pub use machine_layout::*;
-pub use machine_telemetry::*;
 pub use namespace::*;
+pub use ployz_authority::authority;
+pub use ployz_model::*;
 pub use ports::*;
 pub use release::*;
 #[cfg(not(target_arch = "wasm32"))]
@@ -98,20 +61,12 @@ pub use release_mirror::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub use routing::*;
 pub use rpc::*;
-pub use rpc_error::*;
 pub use runtime_rows::*;
-pub use sealed::*;
-pub use sealed_record::*;
-pub use sealing::*;
-pub use selector::*;
 pub use service::*;
 pub use startup_refusal::{STARTUP_REFUSAL_FILE, STARTUP_REFUSED};
-pub use storage_capacity::*;
 pub use stream::*;
-pub use value::*;
 pub use volume_copy::*;
 pub use volume_size::*;
-pub use volume_switch::*;
 pub use volume_trash::*;
 
 /// How long a Machine may take to become ready after start or restart,

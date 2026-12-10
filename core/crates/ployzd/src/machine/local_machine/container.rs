@@ -194,9 +194,11 @@ impl LocalMachine {
             let mut requested = std::collections::BTreeMap::new();
             let mut mounted = std::collections::BTreeMap::new();
             for spec in &specs {
-                crate::docker::require_eligible(
-                    spec.placement_eligibility(machine, storage.as_ref()),
-                )?;
+                crate::docker::require_eligible(ployz_core::storage_placement_eligibility(
+                    spec,
+                    machine,
+                    storage.as_ref(),
+                ))?;
                 for volume in spec.volume_graph().mounted_provisioned_volumes() {
                     let RawVolumeSource::Provisioned {
                         name,

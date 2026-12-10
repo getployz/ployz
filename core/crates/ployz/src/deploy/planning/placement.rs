@@ -1,5 +1,6 @@
 //! Machine placement and replacement planning.
 
+use ployz_core::PlacementEligibility;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::{

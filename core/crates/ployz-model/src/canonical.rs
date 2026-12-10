@@ -65,7 +65,7 @@ pub fn from_canonical<T: Serialize + DeserializeOwned>(body: &str) -> Result<T, 
     Ok(value)
 }
 
-pub(super) fn drop_nulls(value: &mut Value) {
+pub fn drop_nulls(value: &mut Value) {
     match value {
         Value::Object(fields) => {
             fields.retain(|_, field| !field.is_null());
@@ -292,7 +292,7 @@ impl From<Timestamp> for u64 {
 ///
 /// # Errors
 /// Returns a deserialize error when the list is not sorted and distinct.
-pub(super) fn sorted_distinct<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+pub fn sorted_distinct<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de> + Ord,
@@ -304,10 +304,7 @@ where
 ///
 /// # Errors
 /// Returns a deserialize error when the keys are not strictly ascending.
-pub(super) fn sorted_by<'de, D, T, K>(
-    deserializer: D,
-    key: fn(&T) -> &K,
-) -> Result<Vec<T>, D::Error>
+pub fn sorted_by<'de, D, T, K>(deserializer: D, key: fn(&T) -> &K) -> Result<Vec<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,

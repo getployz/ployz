@@ -1,0 +1,30 @@
+[package]
+name = "ployz-authority"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+ployz-model.workspace = true
+base64 = "0.22.1"
+ed25519-dalek = "3.0.0"
+ipnet = { version = "2.12.1", features = ["serde"] }
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
+rand_core = { version = "0.9.5", features = ["os_rng"] }
+serde = { version = "1.0.229", features = ["derive", "rc"] }
+serde_json = "1.0.151"
+sha2 = "0.11.0"
+thiserror = "2.0.20"
+ts-rs.workspace = true
+url = { version = "2.5.8", features = ["serde"] }
+uuid = { version = "1.24.0", features = ["serde", "v4"] }
+
+[features]
+test-keypair = ["ployz-model/test-keypair"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uuid = { version = "1.24.0", features = ["js"] }
+
+[lints]
+workspace = true

@@ -107,7 +107,7 @@ fn ago_cap() -> u8 {
 }
 
 /// What one Machine's probe of the hostname sees (`HostnameVerdict` in
-/// core/crates/ployz-core/src/domain/hostname_verdict.rs), in the one refusal and the one
+/// core/crates/ployz-model/src/domain/hostname_verdict.rs), in the one refusal and the one
 /// route the model explores.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Verdict {

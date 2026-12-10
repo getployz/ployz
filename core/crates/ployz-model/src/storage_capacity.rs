@@ -659,7 +659,7 @@ impl TryFrom<u64> for ProvisionedVolumeMaximumBytes {
     }
 }
 
-pub(crate) const GB: u64 = 1_000_000_000;
+pub const GB: u64 = 1_000_000_000;
 
 /// What a slot holds its copy for, as its own Machine recorded it: a pull makes it a
 /// Mirror, and a cut or a departure leaves the root behind as an old copy. A slot no step

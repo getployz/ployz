@@ -1,3 +1,4 @@
+use ployz_core::PlacementEligibility;
 use std::{io, sync::Arc};
 
 use ployz_core::{

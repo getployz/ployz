@@ -237,7 +237,7 @@ impl ServiceConfigGraph {
         &self.configs
     }
 
-    pub(crate) fn configs_mut(&mut self) -> &mut [ConfigSpec] {
+    pub fn configs_mut(&mut self) -> &mut [ConfigSpec] {
         &mut self.configs
     }
 
@@ -364,7 +364,7 @@ impl ServiceMountGraph {
         &self.configs
     }
 
-    pub(crate) fn configs_mut(&mut self) -> &mut [ConfigSpec] {
+    pub fn configs_mut(&mut self) -> &mut [ConfigSpec] {
         self.configs.configs_mut()
     }
 
@@ -402,7 +402,7 @@ impl ServiceMountGraph {
 
     /// This graph with every Provisioned Volume's maximum set to one fixed value.
     #[must_use]
-    pub(crate) fn with_bounds_cleared(&self) -> Self {
+    pub fn with_bounds_cleared(&self) -> Self {
         let volumes = self
             .volumes
             .volumes

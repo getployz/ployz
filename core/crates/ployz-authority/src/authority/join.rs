@@ -415,7 +415,6 @@ impl From<&JoinAllocation> for Member {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Machine;
     use crate::authority::Signer;
     use crate::authority::trusted_key::{PasskeyApprover, TrustedPasskey};
 
@@ -437,36 +436,30 @@ mod tests {
         SealingPublicKey::from_bytes([seed; 32])
     }
 
-    fn machine(name: &str, subnet: &str, key: u8) -> Machine {
-        Machine {
-            labels: Default::default(),
-            accepts_builds: true,
-            accepts_services: true,
-            accepts_ingress: true,
+    fn machine(name: &str, subnet: &str, key: u8) -> JoinAllocation {
+        JoinAllocation {
             id: MachineId::parse("a".repeat(32)).unwrap(),
             name: MachineName::parse(name).unwrap(),
             subnet: subnet.parse().unwrap(),
             public_key: WireGuardPublicKey([key; 32]),
             public_ip: None,
             advertised_endpoints: vec![AdvertisedEndpoint("192.0.2.2:51820".parse().unwrap())],
-            runtime: Default::default(),
-            join_approval: None,
-            build_concurrency: None,
+            policy: InitialMachinePolicy::default(),
         }
     }
 
     /// The approval Device 1 signs for `joiner` into Cluster 5, admitted by one Machine.
-    fn approval(joiner: &Machine) -> JoinApproval {
+    fn approval(joiner: &JoinAllocation) -> JoinApproval {
         JoinApproval {
             cluster: cluster(5),
-            machine: joiner.into(),
+            machine: joiner.clone(),
             network: "10.210.0.0/16".parse().unwrap(),
             sealing_recipient: joiner.public_key,
             devices: vec![device(1)],
             passkeys: Vec::new(),
             grants: Vec::new(),
             admitting_machines: vec![MachineId::parse("b".repeat(32)).unwrap()],
-            bootstrap: vec![(&machine("entry", "10.210.0.0/24", 9)).into()],
+            bootstrap: vec![machine("entry", "10.210.0.0/24", 9)],
             issued_at: now(),
             expires_at: now().plus(60_000),
             signer: device(1).into(),
@@ -482,7 +475,7 @@ mod tests {
         Signed::sign(body, &signer(seed)).unwrap()
     }
 
-    fn joiner() -> Machine {
+    fn joiner() -> JoinAllocation {
         machine("joining", "10.210.1.0/24", 7)
     }
 
@@ -494,21 +487,14 @@ mod tests {
         let joined = verify_as_joiner(
             &signed,
             &keys(&[device(1)]),
-            &JoinAllocation::from(&joiner),
+            &joiner,
             Some(cluster(5)),
             now(),
         );
         assert_eq!(joined, Ok(approval(&joiner)));
         for anchor in [keys(&[device(2)]), TrustedKeys::default()] {
             assert!(
-                verify_as_joiner(
-                    &signed,
-                    &anchor,
-                    &JoinAllocation::from(&joiner),
-                    Some(cluster(5)),
-                    now()
-                )
-                .is_err(),
+                verify_as_joiner(&signed, &anchor, &joiner, Some(cluster(5)), now()).is_err(),
                 "the body's own Devices never vouch for it"
             );
         }
@@ -552,13 +538,8 @@ mod tests {
             ),
         ];
         for (name, body, opened) in cases {
-            let refused = verify_as_joiner(
-                &sign(&body, 1),
-                &keys(&[device(1)]),
-                &JoinAllocation::from(&joiner),
-                opened,
-                now(),
-            );
+            let refused =
+                verify_as_joiner(&sign(&body, 1), &keys(&[device(1)]), &joiner, opened, now());
             assert_eq!(refused, Err(mismatch.clone()), "{name}");
         }
     }
@@ -577,13 +558,7 @@ mod tests {
         };
         for body in [none, two] {
             assert_eq!(
-                verify_as_joiner(
-                    &sign(&body, 1),
-                    &anchor,
-                    &JoinAllocation::from(&joiner),
-                    Some(cluster(5)),
-                    now()
-                ),
+                verify_as_joiner(&sign(&body, 1), &anchor, &joiner, Some(cluster(5)), now()),
                 Err(AuthorityRefusal::Mismatch {
                     field: MismatchField::OneAdmittingMachine
                 })
@@ -593,77 +568,85 @@ mod tests {
         let late = verify_as_joiner(
             &sign(&approval(&joiner), 1),
             &anchor,
-            &JoinAllocation::from(&joiner),
+            &joiner,
             Some(cluster(5)),
             now().plus(60_000 + crate::authority::validity::CLOCK_SKEW_MILLIS + 1),
         );
         assert_eq!(late, Err(AuthorityRefusal::Expired));
     }
 
-    fn row_carrying(approved: &Machine, body: &JoinApproval, seed: u8) -> Machine {
-        Machine {
-            join_approval: Some(sign(body, seed)),
-            ..approved.clone()
-        }
-    }
-
     #[test]
     fn a_row_is_admitted_only_by_an_approval_for_exactly_that_machine_in_this_cluster() {
         let joiner = joiner();
         let body = approval(&joiner);
+        let signed = sign(&body, 1);
         let keys_1 = keys(&[device(1)]);
         let trusted = || &keys_1;
-
-        let admitted = row_carrying(&joiner, &body, 1);
-        assert!(admitted.admitted_by(trusted(), Some(cluster(5))));
-        // Endpoints and policy may change after the join; only identity, key and subnet bind.
-        let moved_endpoint = Machine {
-            advertised_endpoints: Vec::new(),
-            ..admitted.clone()
+        let admits = |row: &JoinAllocation,
+                      approval: Option<&Signed<JoinApproval>>,
+                      trusted: &TrustedKeys,
+                      cluster: Option<SealingPublicKey>| {
+            admits_row(&Member::from(row), approval, trusted, cluster)
         };
-        assert!(moved_endpoint.admitted_by(trusted(), Some(cluster(5))));
+
+        assert!(admits(&joiner, Some(&signed), trusted(), Some(cluster(5))));
+        // Endpoints and policy may change after the join; only identity, key and subnet bind.
+        let moved_endpoint = JoinAllocation {
+            advertised_endpoints: Vec::new(),
+            ..joiner.clone()
+        };
+        assert!(admits(
+            &moved_endpoint,
+            Some(&signed),
+            trusted(),
+            Some(cluster(5))
+        ));
 
         assert!(
-            !joiner.admitted_by(trusted(), Some(cluster(5))),
+            !admits(&joiner, None, trusted(), Some(cluster(5))),
             "no approval"
         );
         assert!(
-            !admitted.admitted_by(&keys(&[device(2)]), Some(cluster(5))),
+            !admits(
+                &joiner,
+                Some(&signed),
+                &keys(&[device(2)]),
+                Some(cluster(5))
+            ),
             "untrusted signer"
         );
         assert!(
-            !admitted.admitted_by(&keys(&[]), Some(cluster(5))),
+            !admits(&joiner, Some(&signed), &keys(&[]), Some(cluster(5))),
             "no Devices"
         );
         assert!(
-            !admitted.admitted_by(trusted(), Some(cluster(6))),
+            !admits(&joiner, Some(&signed), trusted(), Some(cluster(6))),
             "another Cluster"
         );
         assert!(
-            !admitted.admitted_by(trusted(), None),
+            !admits(&joiner, Some(&signed), trusted(), None),
             "no Cluster known yet"
         );
-        let signed_by_another = row_carrying(&joiner, &body, 2);
         assert!(
-            !signed_by_another.admitted_by(trusted(), Some(cluster(5))),
+            !admits(&joiner, Some(&sign(&body, 2)), trusted(), Some(cluster(5))),
             "signed by 2"
         );
-
-        let other_subnet = machine("joining", "10.210.2.0/24", 7);
-        let wrong_row = Machine {
-            join_approval: admitted.join_approval.clone(),
-            ..other_subnet
-        };
         assert!(
-            !wrong_row.admitted_by(trusted(), Some(cluster(5))),
+            !admits(
+                &machine("joining", "10.210.2.0/24", 7),
+                Some(&signed),
+                trusted(),
+                Some(cluster(5))
+            ),
             "another subnet"
         );
-        let other_key = Machine {
-            join_approval: admitted.join_approval,
-            ..machine("joining", "10.210.1.0/24", 8)
-        };
         assert!(
-            !other_key.admitted_by(trusted(), Some(cluster(5))),
+            !admits(
+                &machine("joining", "10.210.1.0/24", 8),
+                Some(&signed),
+                trusted(),
+                Some(cluster(5))
+            ),
             "another key"
         );
     }
@@ -754,7 +737,7 @@ mod tests {
                 cluster(5),
                 MachineId::parse("b".repeat(32)).unwrap(),
                 &admitting,
-                &JoinAllocation::from(&joiner),
+                &joiner,
                 "10.210.0.0/16".parse().unwrap(),
                 at,
             )
@@ -762,21 +745,12 @@ mod tests {
 
         let signed = passkey_bundle(body.clone(), &authenticator, now());
         assert!(verify_at(&signed, now()).is_ok());
-        assert!(
-            verify_as_joiner(
-                &signed,
-                &admitting,
-                &JoinAllocation::from(&joiner),
-                Some(cluster(5)),
-                now()
-            )
-            .is_ok()
-        );
+        assert!(verify_as_joiner(&signed, &admitting, &joiner, Some(cluster(5)), now()).is_ok());
         assert!(
             verify_as_joiner(
                 &signed,
                 &keys(&[device(1)]),
-                &JoinAllocation::from(&joiner),
+                &joiner,
                 Some(cluster(5)),
                 now()
             )

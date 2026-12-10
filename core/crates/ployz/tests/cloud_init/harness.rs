@@ -1,5 +1,6 @@
 //! Fake enroll HTTP and Machine RPC for membership join tests.
 
+use ployz_core::PlacementEligibility;
 use std::{
     collections::BTreeMap,
     sync::{

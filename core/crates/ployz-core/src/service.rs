@@ -15,7 +15,8 @@ mod serving;
 mod signed;
 
 pub use eligibility::{
-    ServicePlacementEligibility, ServicePlacementIneligibleReason, ServicePlacementUnknownReason,
+    PlacementEligibility, ServicePlacementEligibility, ServicePlacementIneligibleReason,
+    ServicePlacementUnknownReason, storage_placement_eligibility,
 };
 pub use serving::{
     ProxyRoutes, ServingContainer, SlotOccupancy, carried_in_view, proxy_routes,
@@ -300,6 +301,9 @@ pub fn select_service<'a>(
 }
 
 #[cfg(test)]
+mod grouping_tests;
+
+#[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 
@@ -576,12 +580,7 @@ mod tests {
             }],
             failures: vec![MachineFailure {
                 machine_id: failed_id,
-                error: RpcError {
-                    code: RpcErrorCode::Unavailable,
-                    message: "offline".into(),
-                    details: serde_json::Value::Null,
-                    cause: Vec::new(),
-                },
+                error: RpcError::new(RpcErrorCode::Unavailable, "offline"),
             }],
             omissions: vec![omitted_id],
         };
@@ -832,12 +831,7 @@ mod tests {
             }],
             failures: vec![MachineFailure {
                 machine_id: MachineId::parse("2".repeat(32)).unwrap(),
-                error: RpcError {
-                    code: RpcErrorCode::Unavailable,
-                    message: "partitioned".into(),
-                    details: serde_json::Value::Null,
-                    cause: Vec::new(),
-                },
+                error: RpcError::new(RpcErrorCode::Unavailable, "partitioned"),
             }],
             omissions: Vec::new(),
         };

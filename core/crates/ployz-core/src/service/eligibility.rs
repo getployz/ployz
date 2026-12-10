@@ -36,14 +36,24 @@ pub enum ServicePlacementUnknownReason {
     MissingStorageEvidence,
 }
 
-impl RequestedServiceSpec {
+/// Whether a Service spec may run on one Machine.
+pub trait PlacementEligibility {
     /// Assess role admission for this spec under its qualified identity.
     ///
     /// Identity alone decides the role gate. The two Ingress door identities
     /// need `accepts_ingress` whatever their shape, because the daemon is what
     /// admits or refuses the shape.
     #[must_use]
-    pub fn placement_eligibility_in_namespace(
+    fn placement_eligibility_in_namespace(
+        &self,
+        namespace: &crate::Namespace,
+        machine: &Machine,
+        storage: Option<&MachineStorageObservation>,
+    ) -> ServicePlacementEligibility;
+}
+
+impl PlacementEligibility for RequestedServiceSpec {
+    fn placement_eligibility_in_namespace(
         &self,
         namespace: &crate::Namespace,
         machine: &Machine,
@@ -73,14 +83,8 @@ impl RequestedServiceSpec {
     }
 }
 
-impl ResolvedServiceSpec {
-    /// Assess role admission for this spec under its qualified identity.
-    ///
-    /// Identity alone decides the role gate. The two Ingress door identities
-    /// need `accepts_ingress` whatever their shape, because the daemon is what
-    /// admits or refuses the shape.
-    #[must_use]
-    pub fn placement_eligibility_in_namespace(
+impl PlacementEligibility for ResolvedServiceSpec {
+    fn placement_eligibility_in_namespace(
         &self,
         namespace: &crate::Namespace,
         machine: &Machine,
@@ -110,27 +114,25 @@ impl ResolvedServiceSpec {
     }
 }
 
-impl crate::ServiceStorageSpec {
-    /// Recheck storage requirements and selectors on the preparing Machine.
-    #[must_use]
-    pub fn placement_eligibility(
-        &self,
-        machine: &Machine,
-        storage: Option<&MachineStorageObservation>,
-    ) -> ServicePlacementEligibility {
-        placement_eligibility(
-            Where {
-                placement: &self.placement,
-                regions: &BTreeMap::new(),
-                rows: &[],
-                skips_pools: false,
-            },
-            self.volume_graph(),
-            machine,
-            storage,
-            RoleGate::Services,
-        )
-    }
+/// Recheck `spec`'s storage requirements and selectors on the preparing Machine.
+#[must_use]
+pub fn storage_placement_eligibility(
+    spec: &crate::ServiceStorageSpec,
+    machine: &Machine,
+    storage: Option<&MachineStorageObservation>,
+) -> ServicePlacementEligibility {
+    placement_eligibility(
+        Where {
+            placement: &spec.placement,
+            regions: &BTreeMap::new(),
+            rows: &[],
+            skips_pools: false,
+        },
+        spec.volume_graph(),
+        machine,
+        storage,
+        RoleGate::Services,
+    )
 }
 
 /// Whether `namespace` is a preview homed on another Server than `machine`: the Namespace
@@ -225,6 +227,7 @@ fn placement_eligibility(
 
 #[cfg(test)]
 mod tests {
+    use super::{PlacementEligibility, storage_placement_eligibility};
     use std::{
         collections::BTreeMap,
         num::{NonZeroU32, NonZeroU64},
@@ -381,7 +384,7 @@ mod tests {
             }
 
             assert_eq!(
-                storage_spec.placement_eligibility(&machine, storage.as_ref()),
+                storage_placement_eligibility(&storage_spec, &machine, storage.as_ref()),
                 expected
             );
             assert_eq!(

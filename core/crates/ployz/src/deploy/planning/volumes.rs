@@ -4,6 +4,7 @@
 //! capacity read those assignments; preview rows are derived only at finish.
 //! Failed inventory reads remain errors when absence would authorize creation.
 
+use ployz_core::PlacementEligibility;
 use ployz_core::Unheard;
 use std::collections::{BTreeMap, BTreeSet};
 

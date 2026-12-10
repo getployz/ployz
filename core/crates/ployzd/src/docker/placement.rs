@@ -1,5 +1,6 @@
 //! In-place placement updates of a running Service Container.
 
+use ployz_core::PlacementEligibility;
 use std::future::Future;
 
 use ployz_core::labels::ServiceLabels;

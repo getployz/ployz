@@ -1,6 +1,7 @@
 //! Which platforms a Deploy's Railpack Builds must produce, read from the
 //! Machines each Service may be placed on.
 
+use ployz_core::PlacementEligibility;
 use std::collections::BTreeSet;
 
 use ployz_core::{

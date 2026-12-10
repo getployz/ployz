@@ -1,5 +1,6 @@
 //! Qualify existing snapshot warnings against bound work, never the whole desired target.
 
+use ployz_core::PlacementEligibility;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::DeploySnapshot;
