@@ -210,8 +210,13 @@ fn read_inside(real_root: &Path, root: &Path, path: &Path) -> Result<String, Eva
         let shown = path.strip_prefix(root).unwrap_or(path);
         return Err(EvalError::Import(shown.display().to_string()));
     }
-    let size = std::fs::metadata(&real).map_err(unreadable)?.len();
-    if size > u64::try_from(MAX_SOURCE).unwrap_or(u64::MAX) {
+    let metadata = std::fs::metadata(&real).map_err(unreadable)?;
+    if !metadata.is_file() {
+        return Err(unreadable(std::io::Error::from(
+            std::io::ErrorKind::InvalidInput,
+        )));
+    }
+    if metadata.len() > u64::try_from(MAX_SOURCE).unwrap_or(u64::MAX) {
         return Err(EvalError::TooLarge);
     }
     std::fs::read_to_string(&real).map_err(unreadable)
