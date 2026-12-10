@@ -738,6 +738,13 @@ fn a_config_changing_only_its_line_endings_shows_the_lines_that_changed() {
             line(DiffSign::Added, r"a: 1\r", false),
         ]
     );
+    assert_eq!(
+        diff("a: 1\\r\n", "a: 1\r\n"),
+        [
+            line(DiffSign::Removed, r"a: 1\\r", false),
+            line(DiffSign::Added, r"a: 1\r", false),
+        ]
+    );
 }
 
 #[test]

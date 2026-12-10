@@ -14,6 +14,7 @@ export function proposalChangesOptions(queryClient: QueryClient, organizationSlu
         data: { organizationSlug, environment: command.environment, services: [...command.services ?? []], rule: true, ...pickedAt(command) },
       });
       const prepared = await prepareDeploy(command, async () => planned, ownerLookup(queryClient, organizationSlug));
+      if (prepared.kind !== "ask" && prepared.kind !== "admit") return null;
       const draft = prepared.kind === "ask" ? prepared.ask.draft : null;
       const picks = planned.kind === "plan" ? planned.plan.picks ?? [] : [];
       if (draft === null && picks.length === 0) return null;

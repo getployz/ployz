@@ -85,7 +85,7 @@ pub struct ConfigDiff {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
 pub struct DiffLine {
     pub sign: DiffSign,
-    /// The line without its `\n`, each control or format character written as its escape.
+    /// The line without its `\n`, each backslash, control or format character written as its escape.
     pub text: String,
     /// The file's last line, with no `\n` after it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -668,6 +668,7 @@ impl DiffLine {
         let mut shown = String::with_capacity(text.len());
         for c in text.chars() {
             match c {
+                '\\' => shown.push_str("\\\\"),
                 '\r' => shown.push_str("\\r"),
                 '\t' => shown.push_str("\\t"),
                 c if super::super::trusted_key::unprintable(c)

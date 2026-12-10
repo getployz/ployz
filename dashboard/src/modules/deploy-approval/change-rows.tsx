@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { VersionsDraft } from "@ployz/sdk";
-import { ArrowRightIcon, BanIcon, LockIcon, PackageIcon, TriangleAlertIcon } from "lucide-react";
+import { ArrowRightIcon, LockIcon, PackageIcon, TriangleAlertIcon } from "lucide-react";
 import { CopyButton } from "#/components/copy-button";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
@@ -125,7 +125,7 @@ function ChangeRow({ row, summary, names }: { row: Row; summary: Summary; names:
                   {file.lines.map((line, index) => (
                     <span key={index} className={cn("block", line.sign === "removed" && "text-destructive", (line.sign === "kept" || line.sign === "gap") && "text-muted-foreground")}>
                       {line.sign === "gap" ? "…" : `${line.sign === "added" ? "+" : line.sign === "removed" ? "-" : " "} ${line.text}`}
-                      {line.unterminated ? <BanIcon role="img" aria-label="No newline at end of file" className="ml-1 inline size-3 align-middle text-muted-foreground" /> : null}
+                      {line.unterminated ? <span className="block text-muted-foreground">\ No newline at end of file</span> : null}
                     </span>
                   ))}
                 </span>

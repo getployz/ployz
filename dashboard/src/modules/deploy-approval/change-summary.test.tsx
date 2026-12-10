@@ -31,7 +31,7 @@ it("shows a config's line-ending and bidi changes as visible marks, and offers t
 
   expect(screen.getByText(/deny all;\\u\{202e\}/)).toBeTruthy();
   expect(screen.getByText(/allow 10\.0\.0\.0\/8;\\r/)).toBeTruthy();
-  expect(screen.getByRole("img", { name: "No newline at end of file" })).toBeTruthy();
+  expect(screen.getByText("\\ No newline at end of file")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Copy digest" }).getAttribute("title")).toBe(`sha256:65645c7bb6a0${"2".repeat(52)}`);
 });
 
