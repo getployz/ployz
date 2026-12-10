@@ -1187,7 +1187,7 @@ impl Model for UpgradeAttempt {
     /// request. And the same with `.upgrade-active` and no receipt, which no step writes
     /// (`mark_active`, `ployzd::installer::upgrade::request_locked`, follows the Accepted write) but `try_mutation` and
     /// `reconcile_for_install` refuse, as ployzd's
-    /// ``ployzd::machine_api::local_tests::upgrade_and_machine_mutations_refuse_each_other_at_the_rpc_boundary`` and ``ployzd::build::tests::durable_upgrade_marker_refuses_build_before_execution`` write it.
+    /// ``ployzd_api::machine_api::local_tests::upgrade_and_machine_mutations_refuse_each_other_at_the_rpc_boundary`` and ``ployzd_api::build_tests::durable_upgrade_marker_refuses_build_before_execution`` write it.
     fn init_states(&self) -> Vec<State> {
         let start = State {
             receipt: None,
@@ -1377,7 +1377,7 @@ fn story(model: &UpgradeAttempt, path: &[(State, Option<Action>)]) -> String {
         let what = led_by.map_or_else(
             || {
                 if state.marker {
-                    "start: .upgrade-active and no receipt, as ployzd's `ployzd::machine_api::local_tests::upgrade_and_machine_mutations_refuse_each_other_at_the_rpc_boundary` writes it; the daemon serves".to_owned()
+                    "start: .upgrade-active and no receipt, as ployzd-api's `ployzd_api::machine_api::local_tests::upgrade_and_machine_mutations_refuse_each_other_at_the_rpc_boundary` writes it; the daemon serves".to_owned()
                 } else {
                     "start: no receipt, no marker, no upgrade requested; the daemon serves"
                         .to_owned()

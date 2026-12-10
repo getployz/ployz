@@ -3,7 +3,7 @@
 //! the replicated row and each Machine's own Hostname Verdict.
 //!
 //! Each daemon runs one certificate loop, `run`, once it participates
-//! (the certificates arm of `start_planes` in core/crates/ployzd/src/daemon.rs, after `Participation::wait`). Each pass of `issue_wanted` reads the
+//! (the certificates arm of `start_planes` in core/crates/ployzd-api/src/daemon.rs, after `Participation::wait`). Each pass of `issue_wanted` reads the
 //! row, and `step` moves the loop-local `Issuance` it keeps for the hostname (`ployz_decide::issuance::Issuance`, `ployz_decide::issuance::step`;
 //! `Host`, `run`'s `hosts` and `issue_wanted`'s `hosts.insert`). The hostname is pushed to `to_order` only when `issuance_gate` lets it through
 //! (`ployz_core::domain::issuance::issuance_gate`) and `action_due` says the
@@ -198,7 +198,7 @@ impl Clock {
 }
 
 /// Which `last_error` a recorded refusal holds. Only `record_certificate_error` compares it
-/// (core/crates/ployzd/src/corrosion/store.rs, `record_certificate_error`'s `last_error` check), with the policy's reason or
+/// (core/crates/ployzd-core/src/corrosion/store.rs, `record_certificate_error`'s `last_error` check), with the policy's reason or
 /// the Tunnel Door's.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Reason {
@@ -298,10 +298,10 @@ enum Record {
     /// It returned Err and wrote nothing.
     Lost,
     /// `record_certificate_error` found the same reason and wrote nothing
-    /// (core/crates/ployzd/src/corrosion/store.rs, `record_certificate_error`'s `last_error` check).
+    /// (core/crates/ployzd-core/src/corrosion/store.rs, `record_certificate_error`'s `last_error` check).
     Same,
     /// `record_order_failure` found material and wrote nothing
-    /// (core/crates/ployzd/src/corrosion/store.rs, `record_order_failure`'s check for material).
+    /// (core/crates/ployzd-core/src/corrosion/store.rs, `record_order_failure`'s check for material).
     HasMaterial,
     /// The Machine is not rank 0, so it records no refusal, unless `Broken::any_rank_records`.
     NotRankZero,
@@ -989,7 +989,7 @@ struct AcmeIssuance {
 }
 
 /// `record_order_failure`, the record with no material tried
-/// (core/crates/ployzd/src/corrosion/store.rs, `record_order_failure`): `write_acme_row` reads the row; with
+/// (core/crates/ployzd-core/src/corrosion/store.rs, `record_order_failure`): `write_acme_row` reads the row; with
 /// material it writes nothing; otherwise it writes `with_backoff`, which keeps the material and
 /// replaces the refusal (`ployzd::corrosion::certificate::CertificateRow::with_backoff`, `ployzd::corrosion::certificate::CertificateChallenge::parse`).
 /// `None` when the write would be lost but none would be made.
@@ -1013,7 +1013,7 @@ fn block(machine: &mut Machine) {
     machine.unblocked = None;
 }
 
-/// `record_certificate_error` with `reason` (core/crates/ployzd/src/corrosion/store.rs,
+/// `record_certificate_error` with `reason` (core/crates/ployzd-core/src/corrosion/store.rs,
 /// `record_certificate_error`): `write_acme_row` reads the row; when its `last_error` is
 /// already `reason` it writes nothing, and otherwise `with_error` keeps the material and
 /// replaces the refusal with the reason and no clock
@@ -1244,7 +1244,7 @@ impl AcmeIssuance {
             (true, Ends::Rechecked) => Branch::Rechecked { who },
             (true, Ends::Issued | Ends::Failed { .. }) | (false, Ends::Rechecked) => return None,
             // `obtain`'s `order_certificate` and `publish_certificate`: `publish_certificate` writes `CertificateRow::issued`, material with no
-            // challenge and no refusal (core/crates/ployzd/src/corrosion/store.rs, `publish_certificate`,
+            // challenge and no refusal (core/crates/ployzd-core/src/corrosion/store.rs, `publish_certificate`,
             // `ployzd::corrosion::certificate::CertificateRow::issued`).
             (false, Ends::Issued) => {
                 state.row = Row {
@@ -1669,7 +1669,7 @@ fn error_record_words(record: Record, dropped: bool) -> &'static str {
             "with_error keeps the material and replaces the refusal with the reason and no clock"
         }
         Record::Same => {
-            "the row already holds that reason, so it writes nothing (core/crates/ployzd/src/corrosion/store.rs, `record_certificate_error`'s `last_error` check)"
+            "the row already holds that reason, so it writes nothing (core/crates/ployzd-core/src/corrosion/store.rs, `record_certificate_error`'s `last_error` check)"
         }
         Record::Lost | Record::HasMaterial | Record::NotRankZero => {
             unreachable!("record_certificate_error writes or keeps; its Err is Action::Errs")
@@ -1723,7 +1723,7 @@ fn reads_as(model: &AcmeIssuance, before: &State, action: Action, after: &State)
     let wait = || wait_words(who, before, after);
     let what = match after.took {
         Some(Branch::Restarted { ended_order, .. }) => format!(
-            "the daemon restarts, and run builds an empty hosts{}; the loop starts again once the daemon participates (the certificates arm of `start_planes` in core/crates/ployzd/src/daemon.rs, after `Participation::wait`)",
+            "the daemon restarts, and run builds an empty hosts{}; the loop starts again once the daemon participates (the certificates arm of `start_planes` in core/crates/ployzd-api/src/daemon.rs, after `Participation::wait`)",
             if ended_order {
                 "; the obtain in flight ends with nothing recorded"
             } else {
@@ -1731,12 +1731,12 @@ fn reads_as(model: &AcmeIssuance, before: &State, action: Action, after: &State)
             }
         ),
         Some(Branch::PolicyRefused { record, dropped, reset, .. }) => format!(
-            "pass: resolve_certificate_policy refuses the policy, so record_certificate_error records its reason (read_pass's policy refusal arm, core/crates/ployzd/src/corrosion/store.rs, `record_certificate_error`): {}; read_pass stops before the gate{}, and run sleeps 60 s (issue_wanted's Ok(RETRY_INTERVAL))",
+            "pass: resolve_certificate_policy refuses the policy, so record_certificate_error records its reason (read_pass's policy refusal arm, core/crates/ployzd-core/src/corrosion/store.rs, `record_certificate_error`): {}; read_pass stops before the gate{}, and run sleeps 60 s (issue_wanted's Ok(RETRY_INTERVAL))",
             error_record_words(record, dropped),
             reset_words(model, reset),
         ),
         Some(Branch::TunnelServes { record, dropped, reset, .. }) => format!(
-            "pass: door_standing finds no Public Door open and one closed, so every Server uses the Tunnel Door, and record_certificate_error records CertificateHold::TunnelServes (read_pass's standing.public.is_empty() arm, core/crates/ployzd/src/corrosion/store.rs, `record_certificate_error`): {}; read_pass stops before the gate{}, and run sleeps 60 s (issue_wanted's Ok(RETRY_INTERVAL))",
+            "pass: door_standing finds no Public Door open and one closed, so every Server uses the Tunnel Door, and record_certificate_error records CertificateHold::TunnelServes (read_pass's standing.public.is_empty() arm, core/crates/ployzd-core/src/corrosion/store.rs, `record_certificate_error`): {}; read_pass stops before the gate{}, and run sleeps 60 s (issue_wanted's Ok(RETRY_INTERVAL))",
             error_record_words(record, dropped),
             reset_words(model, reset),
         ),
@@ -1820,7 +1820,7 @@ fn reads_as(model: &AcmeIssuance, before: &State, action: Action, after: &State)
         ),
         Some(Branch::Rechecked { .. }) => "obtain: certificate_row re-reads the row, which holds material, and the recheck returns".to_owned(),
         Some(Branch::Issued { over_material, .. }) => format!(
-            "obtain: {}, so it orders and is issued, and publish_certificate writes the material with no challenge and no refusal (obtain's order_certificate and publish_certificate, core/crates/ployzd/src/corrosion/store.rs, `publish_certificate`, `ployzd::corrosion::certificate::CertificateRow::issued`); the next pass skips the hostname",
+            "obtain: {}, so it orders and is issued, and publish_certificate writes the material with no challenge and no refusal (obtain's order_certificate and publish_certificate, core/crates/ployzd-core/src/corrosion/store.rs, `publish_certificate`, `ployzd::corrosion::certificate::CertificateRow::issued`); the next pass skips the hostname",
             reread_words(over_material)
         ),
         Some(Branch::Failed {
@@ -1839,11 +1839,11 @@ fn reads_as(model: &AcmeIssuance, before: &State, action: Action, after: &State)
                 },
                 match record {
                     Record::Wrote => format!(
-                        "record_order_failure writes {} (issue_wanted's record_order_failure call, core/crates/ployzd/src/corrosion/store.rs, `record_order_failure`'s write)",
+                        "record_order_failure writes {} (issue_wanted's record_order_failure call, core/crates/ployzd-core/src/corrosion/store.rs, `record_order_failure`'s write)",
                         after.row.clock().map_or_else(String::new, clock_words)
                     ),
                     Record::Lost => "record_order_failure returns Err and writes nothing, which is only logged".to_owned(),
-                    Record::HasMaterial => "record_order_failure finds material and writes nothing (core/crates/ployzd/src/corrosion/store.rs, `record_order_failure`'s check for material)".to_owned(),
+                    Record::HasMaterial => "record_order_failure finds material and writes nothing (core/crates/ployzd-core/src/corrosion/store.rs, `record_order_failure`'s check for material)".to_owned(),
                     Record::Same | Record::NotRankZero => unreachable!("an authority failure records with record_order_failure"),
                 },
                 if after.row.material {

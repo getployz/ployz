@@ -41,6 +41,8 @@ timeout --kill-after=10s 10m cargo test --locked --no-run \
     --package ployz \
     --package ployz-testkit \
     --package ployzd \
+    --package ployzd-core \
+    --package ployzd-api \
     --tests \
     --lib 2>&1 | tee "$log_dir/compile.log"
 
@@ -93,7 +95,7 @@ run_suite cluster cargo test --locked --no-fail-fast \
     --test cluster \
     -- --ignored --test-threads=1
 
-run_suite replicated_store cargo test --locked --no-fail-fast --package ployzd --lib \
+run_suite replicated_store cargo test --locked --no-fail-fast --package ployzd-core --lib \
     corrosion::integration_tests::replicated_store_preserves_partial_and_contradictory_observations \
     -- --ignored --exact --test-threads=1
 

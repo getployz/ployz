@@ -1,6 +1,6 @@
 ---
 name: verify-upgrade-attempt
-description: Model-check one Machine upgrade attempt (request_locked's Accepted receipt, the .upgrade-active marker and the worker launch, the worker's work, and the settling readers settle, reconcile_locked and reconcile_for_install) and what MutationGate::try_mutation answers around it to daemon RPCs and the volume plugin, against the daemon, the worker and ployzd install being killed between two steps, ployzd install or a late worker holding the lock while daemon start settles, and clear_active returning Io before or after it removes the marker, via core/crates/ployz-verify. Use when a change touches core/crates/ployzd/src/installer/upgrade.rs (request, request_locked, replay, latest, settle, work, reconcile, reconcile_for_install, reconcile_locked, launch_worker, worker_state), core/crates/ployzd-volplugin/src/mutation.rs (MutationGate, try_mutation, try_installation, lock_installation, active, mark_active, clear_active), core/crates/ployzd/src/machine/local_machine.rs (inspect, admit_installation, finish_mutation, finish_installed, update's fast path, depart), core/crates/ployzd/src/machine/local_machine/upgrade.rs (request_machine_upgrade), core/crates/ployzd/src/daemon.rs (the start-up reconcile), core/crates/ployzd/src/installer/mod.rs (install_at), core/crates/ployzd/src/installer/host.rs (the daemon and volume plugin units), core/crates/ployzd-volplugin/src/volume_plugin/storage.rs (creation_gate), or MachineUpgradeOutcome::is_terminal (which MachineUpgradeAttempt::is_terminal delegates to) in core/crates/ployz-core/src/rpc/upgrade.rs.
+description: Model-check one Machine upgrade attempt (request_locked's Accepted receipt, .upgrade-active marker, worker launch and work, settling readers settle/reconcile_locked/reconcile_for_install) and MutationGate::try_mutation for daemon RPCs and volume plugin, against daemon/worker/ployzd install kills, lock holds while daemon start settles, and clear_active Io before/after removing the marker, via core/crates/ployz-verify. Use when a change touches core/crates/ployzd-core/src/installer/upgrade.rs (request, request_locked, replay, latest, settle, work, reconcile, reconcile_for_install, reconcile_locked, launch_worker, worker_state), core/crates/ployzd-volplugin/src/mutation.rs (MutationGate, try_mutation, try_installation, lock_installation, active, mark_active, clear_active), core/crates/ployzd-core/src/machine/local_machine.rs (inspect, admit_installation, finish_mutation, finish_installed, update's fast path, depart), core/crates/ployzd-core/src/machine/local_machine/upgrade.rs (request_machine_upgrade), core/crates/ployzd-api/src/daemon.rs (start-up reconcile), core/crates/ployzd-core/src/installer/mod.rs (install_at), core/crates/ployzd-core/src/installer/host.rs (daemon and volume plugin units), core/crates/ployzd-volplugin/src/volume_plugin/storage.rs (creation_gate), or MachineUpgradeOutcome::is_terminal (MachineUpgradeAttempt::is_terminal) in core/crates/ployz-core/src/rpc/upgrade.rs.
 ---
 
 # Verify the Machine upgrade attempt
@@ -401,13 +401,13 @@ cd core && cargo nextest run -p ployzd mutation::tests installer::upgrade::tests
 
 Each model step is a copy of code at the sync commit. Reread these when a diff touches them:
 
-- `core/crates/ployzd/src/installer/upgrade.rs`: `request`, `request_locked`, `replay`, `latest`, `settle`, `work`, `reconcile`, `reconcile_for_install`, `reconcile_locked`, `launch_worker` and `worker_state`.
+- `core/crates/ployzd-core/src/installer/upgrade.rs`: `request`, `request_locked`, `replay`, `latest`, `settle`, `work`, `reconcile`, `reconcile_for_install`, `reconcile_locked`, `launch_worker` and `worker_state`.
 - `core/crates/ployzd-volplugin/src/mutation.rs`: `try_mutation`, `try_installation`, `lock_installation`, `active`, `mark_active` and `clear_active`.
-- `core/crates/ployzd/src/machine/local_machine.rs`: `inspect`, `admit_installation`, `finish_mutation`, `finish_installed`, `update`'s fast path and `depart`.
-- `core/crates/ployzd/src/machine/local_machine/upgrade.rs`: `request_machine_upgrade`.
-- `core/crates/ployzd/src/daemon.rs`: the start-up `reconcile`, and serving after it.
-- `core/crates/ployzd/src/installer/mod.rs`: `install_at`.
-- `core/crates/ployzd/src/installer/host.rs`: `ployz.service`'s `Restart=always` and `RestartSec=2`, and the volume plugin's own unit.
+- `core/crates/ployzd-core/src/machine/local_machine.rs`: `inspect`, `admit_installation`, `finish_mutation`, `finish_installed`, `update`'s fast path and `depart`.
+- `core/crates/ployzd-core/src/machine/local_machine/upgrade.rs`: `request_machine_upgrade`.
+- `core/crates/ployzd-api/src/daemon.rs`: the start-up `reconcile`, and serving after it.
+- `core/crates/ployzd-core/src/installer/mod.rs`: `install_at`.
+- `core/crates/ployzd-core/src/installer/host.rs`: `ployz.service`'s `Restart=always` and `RestartSec=2`, and the volume plugin's own unit.
 - `core/crates/ployzd-volplugin/src/volume_plugin/storage.rs`: `creation_gate`.
 - `core/crates/ployz-core/src/rpc/upgrade.rs`: `MachineUpgradeOutcome::is_terminal`, which the model calls on one outcome per variant.
 
