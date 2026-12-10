@@ -45,11 +45,12 @@ defaults:
   run:
     working-directory: dashboard
 
-# CI does not use debugger symbols or per-checkout incremental compilation.
 env:
   # Merge queue runs and main's own runs receive write keys; all other runs use R2 read-only keys.
   # Missing credentials (including fork PRs) select the GitHub-cache fallback.
   KACHE_WRITER: ${{ github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}
+  # kache itself writes only from protected-branch pushes and the events listed here.
+  KACHE_GITHUB_WRITES: merge_group,schedule
   KACHE_S3_BUCKET: >-
     ${{ ((github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID) &&
         ((github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY) &&
@@ -60,26 +61,17 @@ env:
   KACHE_S3_SECRET_ACCESS_KEY: ${{ (github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY }}
   # Without write keys a writer silently falls back to read keys, so setup-rust fails it instead.
   KACHE_S3_WRITES: ${{ (github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID != '' && secrets.KACHE_S3_SECRET_ACCESS_KEY != '' && vars.KACHE_S3_BUCKET != '' }}
-  CARGO_PROFILE_DEV_DEBUG: 0
-  CARGO_PROFILE_TEST_DEBUG: 0
+  # artifacts.py's harness builds ask kache to keep incremental state, which it neither stores nor uploads.
   CARGO_INCREMENTAL: 0
 
 jobs:
-  # Every leg needs the SDK. The test suite is CPU-bound, so it splits across legs that each build or
-  # download the SDK themselves; standard runners cost a public repo nothing, and the legs finish sooner
-  # than one job running everything. Within a leg, later checks run after an earlier one fails.
-  check:
-    name: ${{ matrix.part == 'build' && 'Build' || format('Test {0}/3', matrix.part) }}
+  sdk:
+    name: SDK
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        part: ${{ fromJSON(inputs.image-only && '["build"]' || '["build", "1", "2", "3"]') }}
     timeout-minutes: 30
-    permissions:
-      contents: read
-      actions: write
-      packages: write
+    outputs:
+      name: ${{ steps.lookup.outputs.name }}
+      run-id: ${{ steps.lookup.outputs.run-id }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -99,16 +91,10 @@ jobs:
           if [ -n "$RELEASE_TAG" ]; then sed -i 's/^run-id=.*/run-id=/' "$RUNNER_TEMP/lookup.out"; fi
           if [ -z "$RELEASE_TAG" ] && [ "$PUBLISH" != true ] && grep -qx 'run-id=' "$RUNNER_TEMP/lookup.out"; then sed -i 's/^name=.*/&-pr-dev/' "$RUNNER_TEMP/lookup.out"; fi
           cat "$RUNNER_TEMP/lookup.out" >> "$GITHUB_OUTPUT"
-      - uses: ./.github/actions/setup-cloud
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        if: steps.lookup.outputs.run-id == ''
         with:
-          package-cache: ${{ inputs.release-tag == '' }}
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: steps.lookup.outputs.run-id != ''
-        with:
-          name: ${{ steps.lookup.outputs.name }}
-          run-id: ${{ steps.lookup.outputs.run-id }}
-          github-token: ${{ github.token }}
-          path: core/crates/ployz-sdk
+          node-version: 22
       - uses: ./.github/actions/setup-rust
         if: steps.lookup.outputs.run-id == ''
         with:
@@ -123,9 +109,9 @@ jobs:
         env:
           PLOYZ_SDK_PROFILE: ${{ (inputs.release-tag != '' || inputs.publish) && 'release' || 'dev' }}
         run: bash scripts/pr-check.sh sdk
-      # Local verify runs download these too, so main keeps them longer. One leg uploads: a run's artifact names are unique.
+      # Local verify runs download these too, so main keeps them longer.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: steps.lookup.outputs.run-id == '' && matrix.part == 'build'
+        if: steps.lookup.outputs.run-id == ''
         with:
           name: ${{ steps.lookup.outputs.name }}
           path: |
@@ -133,6 +119,35 @@ jobs:
             core/crates/ployz-sdk/generated/**
           retention-days: ${{ inputs.publish && 14 || 3 }}
           if-no-files-found: error
+
+  # The test suite is CPU-bound, so it splits across legs; standard runners cost a public repo nothing, and the
+  # legs finish sooner than one job running everything. Within a leg, later checks run after an earlier one fails.
+  check:
+    name: ${{ matrix.part == 'build' && 'Build' || format('Test {0}/3', matrix.part) }}
+    needs: sdk
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.image-only && '["build"]' || '["build", "1", "2", "3"]') }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.release-tag || inputs.commit }}
+      - uses: ./.github/actions/setup-cloud
+        with:
+          package-cache: ${{ inputs.release-tag == '' }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.sdk.outputs.name }}
+          run-id: ${{ needs.sdk.outputs.run-id || github.run_id }}
+          github-token: ${{ needs.sdk.outputs.run-id && github.token || '' }}
+          path: core/crates/ployz-sdk
       # Runs only when every step above passed; each check below needs the SDK and nothing else before it.
       - name: SDK ready
         id: sdk
