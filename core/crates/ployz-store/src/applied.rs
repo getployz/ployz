@@ -126,36 +126,6 @@ pub(crate) fn record(
     })
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct ForgetApplied {
-    #[serde(default)]
-    pub environment: EnvironmentRef,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct AppliedForgotten {
-    pub environment: EnvironmentSummary,
-}
-
-pub(crate) fn forget(
-    tx: &mut dyn Tx,
-    who: &Actor,
-    c: &ForgetApplied,
-) -> Result<AppliedForgotten, RpcError> {
-    let environment = scope::lock(tx, who, &c.environment)?;
-    crate::storage::ranked::take(crate::storage::ranked::Lock::environment(
-        &environment.summary.id,
-    ));
-    tx.execute(
-        "UPDATE config_environment SET applied = NULL WHERE id = ?1",
-        &[environment.summary.id.as_str().into()],
-    )?;
-    Ok(AppliedForgotten {
-        environment: environment.summary,
-    })
-}
-
 pub(crate) fn load(tx: &mut dyn Tx, id: &EnvironmentId) -> Result<Option<Applied>, RpcError> {
     let rows = tx.query(
         "SELECT applied FROM config_environment WHERE id = ?1",
