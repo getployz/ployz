@@ -507,8 +507,6 @@ impl RoutesRead {
     }
 }
 
-/// Decode an optional declared set as [`declared_doors`] does: an unreadable value
-/// reads as `None`, never as an error.
 pub(crate) fn optional_declared<'de, D>(decoder: D) -> Result<Option<IngressDoors>, D::Error>
 where
     D: serde::Deserializer<'de>,

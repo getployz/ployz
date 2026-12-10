@@ -1463,10 +1463,6 @@ pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
     text.to_owned()
 }
 
-/// A Writer's start of a Container in a preview Namespace, refused as
-/// [`ployz_core::authority::admit_preview`] refuses the Container itself, so a start its create would
-/// refuse promotes nothing first.
-///
 /// # Errors
 /// Returns [`Error::PreviewRefused`] for a refused preview start.
 fn admit_preview_start(

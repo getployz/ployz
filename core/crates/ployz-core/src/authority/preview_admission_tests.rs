@@ -19,7 +19,6 @@ fn physical(namespace: &Namespace) -> DockerVolumeName {
     namespace.volume_name(&DockerVolumeName::parse("db").unwrap())
 }
 
-/// A spec mounting tmpfs at `/tmp` and a Config at `/etc/site.conf`, reaching nothing else.
 fn contained() -> Value {
     json!({
         "name": "web",
@@ -36,7 +35,6 @@ fn spec(value: Value) -> RequestedServiceSpec {
     serde_json::from_value(value).unwrap()
 }
 
-/// [`contained`] with `key` of the object at `parent` set to `value`.
 fn with(parent: &[&str], key: &str, value: Value) -> RequestedServiceSpec {
     let mut spec_value = contained();
     let object = parent
@@ -46,7 +44,6 @@ fn with(parent: &[&str], key: &str, value: Value) -> RequestedServiceSpec {
     spec(spec_value)
 }
 
-/// [`contained`], mounting a Volume of `source` at `/data` too.
 #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
 fn mounting(source: Value) -> RequestedServiceSpec {
     let mut value = contained();
@@ -146,7 +143,6 @@ fn a_preview_reaches_nothing_of_its_server() {
             ),
         ),
         ("host port 8080", with(&[], "ports", host_port)),
-        // Declared, never mounted: the spec is signed whole.
         ("binds /", with(&[], "volumes", bind)),
         (
             "privileged hook",
@@ -196,7 +192,6 @@ fn a_preview_mounts_only_its_own_preview_born_volumes() {
         outside
     );
 
-    // Another preview's Namespace, with that preview's own Volume and birth.
     let sibling =
         Namespace::parse(format!("pv-{RULE}-{}-0000beef", PreviewHome::of(&home))).unwrap();
     let sibling_name = physical(&sibling);

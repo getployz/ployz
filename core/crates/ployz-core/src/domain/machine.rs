@@ -28,17 +28,6 @@ pub struct InitialMachinePolicy {
     pub accepts_ingress: bool,
 }
 
-impl InitialMachinePolicy {
-    /// Whether this complete policy matches the currently observed Machine.
-    #[must_use]
-    pub fn matches<'a, M>(&self, machine: &'a M) -> bool
-    where
-        Self: From<&'a M>,
-    {
-        *self == Self::from(machine)
-    }
-}
-
 impl Default for InitialMachinePolicy {
     fn default() -> Self {
         Self {

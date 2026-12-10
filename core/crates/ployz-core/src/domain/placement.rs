@@ -120,7 +120,6 @@ pub struct Placement {
     pub constraints: std::collections::BTreeSet<PlacementConstraint>,
 }
 
-/// What placement reads of a Machine's record.
 pub trait MachineFacts {
     fn id(&self) -> &crate::MachineId;
     fn name(&self) -> &crate::MachineName;

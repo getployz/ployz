@@ -33,7 +33,6 @@ pub fn decode<const N: usize>(value: &str) -> Option<[u8; N]> {
     Some(bytes)
 }
 
-/// Whether `value` is exactly `len` lowercase hexadecimal characters.
 #[must_use]
 pub fn is_lower_hex(value: &str, len: usize) -> bool {
     value.len() == len

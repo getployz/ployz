@@ -2311,7 +2311,6 @@ pub struct AnonymousVolumes {
 }
 
 impl AnonymousVolumes {
-    /// Keep them.
     #[must_use]
     pub const fn keep() -> Self {
         Self {

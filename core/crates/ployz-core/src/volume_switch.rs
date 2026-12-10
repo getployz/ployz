@@ -886,10 +886,8 @@ const ID_LEN: usize = 26;
 pub struct TrashId([u8; ID_LEN]);
 
 impl TrashId {
-    /// The ID of `bytes`.
     #[must_use]
     pub fn from_bytes(bytes: [u8; 16]) -> Self {
-        // 128 bits fill 26 five-bit characters with two bits to spare, padded with zeros.
         let bits = u128::from_be_bytes(bytes);
         let mut id = [0; ID_LEN];
         for (at, character) in id.iter_mut().enumerate() {

@@ -97,7 +97,6 @@ pub fn admit_preview(
         return Ok(());
     };
     preview.admit_on(machine)?;
-    // What the spec asks is refused before who sent it: no signature makes it a preview's.
     let volumes = spec.volume_graph();
     for mount in volumes.mounts() {
         let target = || mount.target.clone();

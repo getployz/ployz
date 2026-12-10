@@ -461,7 +461,6 @@ impl Approver {
         }
     }
 
-    /// Whether this approver is the key `hint` names.
     #[must_use]
     pub fn is_hinted(&self, hint: &crate::FirstKeyHint) -> bool {
         match (hint, self) {

@@ -1,13 +1,3 @@
-//! Fails when a crate's top-level modules depend on each other in a loop.
-//!
-//! A loop between modules means neither can be read, changed or split into its own crate
-//! without the other. Each top-level module of the crate root is a node; a non-test path
-//! in module `a` that names something module `b` defines (through `crate::b::…`, through a
-//! name the root re-exports from `b`, or through `super::` up to the root) is an edge from
-//! `a` to `b`. Test code (`#[cfg(test)]` items and modules) is left out.
-//!
-//! Usage: `module-cycles <crate dir>...`
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -48,7 +38,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// The loops among `dir`'s top-level modules, written out; empty when there are none.
 fn check_crate(dir: &Path) -> Result<String, String> {
     let lib = dir.join("src/lib.rs");
     if !lib.is_file() {
@@ -82,7 +71,6 @@ fn check_crate(dir: &Path) -> Result<String, String> {
 #[derive(Default)]
 struct Crate {
     tops: BTreeSet<String>,
-    /// Names each top-level module defines with any `pub` visibility.
     defines: HashMap<String, BTreeSet<String>>,
     globs: Vec<String>,
     named: Vec<(String, String)>,
@@ -96,7 +84,6 @@ struct Reference {
 }
 
 impl Crate {
-    /// `scope` is the module path of this file below the root; `top` its first segment.
     fn read_file(
         &mut self,
         path: &Path,
@@ -216,8 +203,6 @@ impl Crate {
         }
     }
 
-    /// Which top-level module each name the root re-exports lives in. A name two globs
-    /// both offer is left out rather than guessed.
     fn root_names(&self) -> HashMap<String, String> {
         let mut offered: HashMap<String, BTreeSet<String>> = HashMap::new();
         for module in &self.globs {
@@ -263,12 +248,10 @@ struct Paths<'a> {
     crate_: &'a mut Crate,
     path: &'a Path,
     top: &'a str,
-    /// How many modules deep the code being visited sits below the root.
     depth: usize,
 }
 
 impl Paths<'_> {
-    /// Records `segments` when they leave this module through the root.
     fn record(&mut self, segments: &[String], span: Span) {
         let rest = match segments.first().map(String::as_str) {
             Some("crate" | "$crate") => &segments[1..],
@@ -459,8 +442,6 @@ fn defined_name(item: &syn::Item) -> Option<String> {
     (!matches!(vis, syn::Visibility::Inherited)).then(|| ident.to_string())
 }
 
-/// Whether `attrs` compile the item only for tests: `#[cfg(test)]` or a `cfg` that
-/// requires `test` without negating it.
 fn is_test(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|attr| {
         let syn::Meta::List(list) = &attr.meta else {
@@ -474,7 +455,6 @@ fn is_test(attrs: &[syn::Attribute]) -> bool {
     })
 }
 
-/// Whether `tokens` are a doc comment's `doc = "…"`, whose links are not dependencies.
 fn is_doc(tokens: &TokenStream) -> bool {
     let mut tokens = tokens.clone().into_iter();
     matches!(
@@ -508,7 +488,6 @@ fn path_attr(attrs: &[syn::Attribute]) -> Option<String> {
     })
 }
 
-/// The strongly connected groups of more than one module, each sorted.
 fn cycles(edges: &BTreeMap<(String, String), Vec<String>>) -> Vec<BTreeSet<String>> {
     let mut out: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (from, to) in edges.keys() {

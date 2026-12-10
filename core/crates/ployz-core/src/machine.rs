@@ -1,6 +1,3 @@
-//! A Machine's advertised record and what reads it whole: placement, selectors,
-//! membership and updates.
-
 use crate::AdvertisedEndpoint;
 use crate::BuildConcurrency;
 use crate::BuildConcurrencyUpdate;

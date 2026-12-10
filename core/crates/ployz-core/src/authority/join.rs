@@ -398,16 +398,6 @@ pub struct Member {
     pub subnet: MachineSubnet,
 }
 
-impl Member {
-    #[must_use]
-    pub fn matches<'a, M>(&self, machine: &'a M) -> bool
-    where
-        Self: From<&'a M>,
-    {
-        self == &Self::from(machine)
-    }
-}
-
 impl From<&JoinAllocation> for Member {
     fn from(allocation: &JoinAllocation) -> Self {
         Self {

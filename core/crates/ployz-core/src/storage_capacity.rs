@@ -568,13 +568,11 @@ fn validate_host(total: u64, available: u64) -> Result<(), StorageCapacityError>
 pub struct ProvisionedVolumeMaximumBytes(NonZeroU64);
 
 impl ProvisionedVolumeMaximumBytes {
-    /// Construct a Provisioned Volume bound from a positive byte count.
     #[must_use]
     pub const fn new(bytes: NonZeroU64) -> Self {
         Self(bytes)
     }
 
-    /// The positive maximum byte count.
     #[must_use]
     pub const fn get(self) -> u64 {
         self.0.get()
@@ -661,7 +659,6 @@ impl TryFrom<u64> for ProvisionedVolumeMaximumBytes {
     }
 }
 
-/// Bytes in the GB every storage limit is written in.
 pub(crate) const GB: u64 = 1_000_000_000;
 
 /// What a slot holds its copy for, as its own Machine recorded it: a pull makes it a
