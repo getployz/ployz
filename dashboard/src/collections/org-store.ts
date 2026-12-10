@@ -15,12 +15,12 @@ export function orgStoreOptions(organizationSlug: string, scope: CollectionScope
     // A table's first load fails at once, so the gate shows its error at once. Each table retries its own refreshes.
     retry: false,
     queryFn: async () => {
-      const missing = collectionNames.some(
+      const missing = collectionNames.filter(
         (table) => scope.queryClient.getQueryData(collectionKey(scope, organizationSlug, table)) === undefined,
       );
-      if (missing) {
+      if (missing.length > 1) {
         const batch = await readOrgStoreBatchServerFn({ data: { organizationSlug, userId: scope.userId } });
-        for (const table of collectionNames) {
+        for (const table of missing) {
           const key = collectionKey(scope, organizationSlug, table);
           if (scope.queryClient.getQueryData(key) === undefined) {
             const entry = batch[table];
