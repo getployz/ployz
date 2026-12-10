@@ -49,7 +49,6 @@ env:
   # Merge queue runs and main's own runs receive write keys; all other runs use R2 read-only keys.
   # Missing credentials (including fork PRs) select the GitHub-cache fallback.
   KACHE_WRITER: ${{ github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}
-  # kache itself writes only from protected-branch pushes and the events listed here.
   KACHE_GITHUB_WRITES: merge_group,schedule
   KACHE_S3_BUCKET: >-
     ${{ ((github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID) &&
@@ -61,8 +60,6 @@ env:
   KACHE_S3_SECRET_ACCESS_KEY: ${{ (github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY }}
   # Without write keys a writer silently falls back to read keys, so setup-rust fails it instead.
   KACHE_S3_WRITES: ${{ (github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID != '' && secrets.KACHE_S3_SECRET_ACCESS_KEY != '' && vars.KACHE_S3_BUCKET != '' }}
-  # artifacts.py's harness builds ask kache to keep incremental state, which it neither stores nor uploads.
-  CARGO_INCREMENTAL: 0
 
 jobs:
   sdk:
@@ -109,7 +106,6 @@ jobs:
         env:
           PLOYZ_SDK_PROFILE: ${{ (inputs.release-tag != '' || inputs.publish) && 'release' || 'dev' }}
         run: bash scripts/pr-check.sh sdk
-      # Local verify runs download these too, so main keeps them longer.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.lookup.outputs.run-id == ''
         with:
@@ -120,8 +116,6 @@ jobs:
           retention-days: ${{ inputs.publish && 14 || 3 }}
           if-no-files-found: error
 
-  # The test suite is CPU-bound, so it splits across legs; standard runners cost a public repo nothing, and the
-  # legs finish sooner than one job running everything. Within a leg, later checks run after an earlier one fails.
   check:
     name: ${{ matrix.part == 'build' && 'Build' || format('Test {0}/3', matrix.part) }}
     needs: sdk

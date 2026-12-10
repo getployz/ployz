@@ -37,7 +37,6 @@ if [ -z "$key" ] || ! { fetch --extra "$release" || { [ "$extra" != "$release" ]
   trap 'rm -f "$TYPE_DEF_TMP_PATH"' EXIT
   # The config WASM depends on fewer crates than the addon, so an addon edit often leaves it current. It builds
   # beside the addon, in its own target directory so neither waits on the other's cargo lock.
-  # A dev SDK takes the config WASM without the size optimizations, which cost minutes of fat LTO.
   wasm_extra=
   wasm_key=
   if [ -n "$key" ]; then
@@ -50,7 +49,7 @@ if [ -z "$key" ] || ! { fetch --extra "$release" || { [ "$extra" != "$release" ]
   (
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/config-wasm"
     if [ -n "$wasm_extra" ]; then
-      export CARGO_PROFILE_CONFIG_WASM_OPT_LEVEL=1 CARGO_PROFILE_CONFIG_WASM_LTO=false CARGO_PROFILE_CONFIG_WASM_CODEGEN_UNITS=16
+      export CONFIG_WASM_PROFILE=config-wasm-dev
     fi
     fetch_wasm() { python3 scripts/artifacts.py fetch config-wasm "$@" crates/ployz-sdk; }
     if [ -z "$wasm_key" ]; then

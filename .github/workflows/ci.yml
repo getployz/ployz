@@ -32,7 +32,6 @@ env:
   # Only merge queue runs receive write keys; all other runs use R2 read-only keys.
   # Missing credentials (including fork PRs) select the GitHub-cache fallback.
   KACHE_WRITER: ${{ github.event_name == 'merge_group' }}
-  # kache itself writes only from protected-branch pushes and the events listed here.
   KACHE_GITHUB_WRITES: merge_group
   KACHE_S3_BUCKET: >-
     ${{ ((github.event_name == 'merge_group') && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID) &&
