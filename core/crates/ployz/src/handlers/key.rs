@@ -183,7 +183,7 @@ pub(crate) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
                 made.code
             ));
         }
-    })
+    }).map_err(Into::into)
 }
 
 /// How long a CI key's Cloud token lasts, the longest Cloud gives one.
@@ -914,17 +914,20 @@ fn scoped(
 
 fn finish_scope(scoped: &Scoped, gaps: &Gaps, out: ui::Answer) -> Result<ui::Done, Error> {
     if scoped.servers.is_empty() && gaps.is_complete() {
-        return out.done(
-            scoped,
-            format_args!(
-                "Key {} already holds that scope on every server.",
-                scoped.key
-            ),
-        );
+        return out
+            .done(
+                scoped,
+                format_args!(
+                    "Key {} already holds that scope on every server.",
+                    scoped.key
+                ),
+            )
+            .map_err(Into::into);
     }
     out.fanout("scope", scoped, gaps, || {
         ui::rows(&results(&scoped.servers));
     })
+    .map_err(Into::into)
 }
 
 pub(crate) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
@@ -983,6 +986,7 @@ pub(crate) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
             ]);
         }
         out.fanout("keys", &rows, &reach.named(gaps), || ui::rows(&table))
+            .map_err(Into::into)
     })
 }
 
@@ -1140,7 +1144,7 @@ impl Removing {
                 ui::note(format_args!(
                     "No server that answered holds a CI or agent key {code}. Nothing was removed."
                 ));
-            }),
+            }).map_err(Into::into),
             Self::Removed {
                 servers,
                 gaps,

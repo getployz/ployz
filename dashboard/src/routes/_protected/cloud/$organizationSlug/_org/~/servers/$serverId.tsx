@@ -9,7 +9,9 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "#/components/u
 import { Skeleton } from "#/components/ui/skeleton";
 import { useServers } from "#/modules/machines/use-servers";
 import { channelReleasesQueryOptions, latestServerUpgradesQueryOptions } from "#/modules/server-upgrade/server-upgrade.queries";
+import { clusterIngressQueryOptions } from "#/modules/ingress/doors.queries";
 import { organizationMembersQueryOptions } from "#/modules/organization/members.queries";
+import { runtimeSnapshotQueryOptions } from "#/modules/runtime/runtime-snapshot.queries";
 import { serverDrains } from "#/modules/machines/server-drain.queries";
 import { serverWebTraffic } from "#/modules/machines/server-web-traffic.queries";
 import { volumePlacementsQueryOptions } from "#/modules/volume-placement/volume-placement.queries";
@@ -37,6 +39,8 @@ export const Route = createFileRoute(
   staticData: { crumb: ServerSwitcher, section: "servers" },
   loader: ({ params, context }) => prefetchRemote(
     context,
+    runtimeSnapshotQueryOptions(params.organizationSlug),
+    clusterIngressQueryOptions(params.organizationSlug),
     latestServerUpgradesQueryOptions(params.organizationSlug),
     channelReleasesQueryOptions(params.organizationSlug),
     serverDrains.options(params.organizationSlug),
@@ -95,15 +99,33 @@ function RouteComponent() {
       ) : <ServerRecoveryNote sealing={machine.sealing} />}
       {server.status === "offline" ? null : <ServerResources organizationSlug={organizationSlug} server={{ id: machine.id, name: server.name, version: machine.daemonVersion }} />}
       <RunningHere organizationSlug={organizationSlug} server={server} servers={servers} stale={stale} />
-      <Suspense fallback={null}>
+      <Suspense fallback={<SettingsSectionSkeleton rows={1} />}>
         <ServerUpgradeSection machine={machine} status={server.status} organizationSlug={organizationSlug} />
       </Suspense>
       {server.status === "offline" ? null : <ServerLeftoversSection organizationSlug={organizationSlug} server={{ id: machine.id, name: server.name }} />}
       {server.status === "offline" ? null : <ServerTrashSection organizationSlug={organizationSlug} server={{ id: machine.id, name: server.name }} />}
-      <Suspense fallback={null}>
+      <Suspense fallback={<ServerSettingsSkeleton />}>
         <ServerSettings organizationSlug={organizationSlug} server={server} servers={servers} stale={stale} />
       </Suspense>
     </DashboardPage>
+  );
+}
+
+/** Sized placeholder for one settings section so cold client navigation never pops sections in from zero height. */
+function SettingsSectionSkeleton({ rows }: { rows: number }) {
+  return (
+    <div aria-hidden="true" className="flex flex-col gap-2">
+      <Skeleton className="h-4 w-24" />
+      {Array.from({ length: rows }, (_, row) => <Skeleton key={row} className="h-14 w-full rounded-lg" />)}
+    </div>
+  );
+}
+
+function ServerSettingsSkeleton() {
+  return (
+    <div aria-hidden="true" className="flex flex-col gap-6">
+      {[2, 1, 2, 1, 1].map((rows, section) => <SettingsSectionSkeleton key={section} rows={rows} />)}
+    </div>
   );
 }
 

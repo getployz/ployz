@@ -4,90 +4,64 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
+autotests = false
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
 
 [dependencies]
-async-trait = "0.1.92"
-axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
-base64 = "0.22.1"
-bollard = { version = "0.21.0", features = ["json_data_content"] }
+clap = { version = "4.6.6", features = ["derive"] }
+ployz-core.workspace = true
+ployzd-api.workspace = true
+ployzd-core.workspace = true
+ployzd-volplugin.workspace = true
+tokio = { version = "1.53.1", features = ["io-std", "io-util", "macros", "net", "rt-multi-thread", "time"] }
+
+[features]
+verify-faults = [
+    "ployzd-api/verify-faults",
+    "ployzd-core/verify-faults",
+    "ployzd-volplugin/verify-faults",
+]
+
+[dev-dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "http2", "json", "tokio"] }
 bytes = "1.12.1"
 chrono = { version = "0.4.41", default-features = false, features = ["clock"] }
-clap = { version = "4.6.6", features = ["derive"] }
 defguard_wireguard_rs = "=0.8.0"
-hkdf = "0.12.4"
-fastrand = "2.5.0"
-fs2 = "0.4.3"
+ed25519-dalek = "3.0.0"
 futures-util = { version = "0.3.34", features = ["sink"] }
-hickory-server = "0.26.1"
 hex = "0.4.3"
 http = "1.4.0"
 http-body = "1.1.0"
 http-body-util = "0.1.5"
 hyper = { version = "1.11.0", features = ["http1", "http2", "server"] }
 hyper-util = { version = "0.1.20", features = ["tokio", "service"] }
-instant-acme = "0.8.5"
-listenfd = "1.0.2"
-opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
-opentelemetry-http = { version = "0.33.1", default-features = false }
-opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client"] }
-opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }
-object_store = { version = "0.14.2", default-features = false, features = ["aws-base", "reqwest", "ring"] }
-nix = { version = "0.29.0", default-features = false, features = ["dir", "fs", "feature"] }
 ipnet = "2.12.1"
-iroh = { version = "1.2", default-features = false, features = ["tls-ring"] }
-ployz-core.workspace = true
-ployz-decide.workspace = true
+iroh = { version = "1.2", default-features = false, features = ["tls-ring", "test-utils"] }
+nix = { version = "0.29.0", default-features = false, features = ["dir", "fs", "feature"] }
 ployz-build.workspace = true
-prost = "0.13.5"
-rcgen = "0.14.6"
-regex = "1.13.1"
-ring = "0.17.14"
-flate2 = "1.1.9"
-reqwest = { version = "0.13.4", default-features = false, features = ["http2", "json", "rustls", "stream"] }
-url = "2.5.8"
-uuid = "1.24.0"
-rusqlite.workspace = true
+ployz-connect.workspace = true
+ployz-decide.workspace = true
+ployz-testkit.workspace = true
+ployzd-core = { workspace = true, features = ["test-support"] }
+reqwest = { version = "0.13.4", default-features = false, features = ["http2", "json", "rustls-no-provider", "stream"] }
+rusqlite = { workspace = true, features = ["hooks"] }
 rustix = { version = "1.1.4", features = ["event", "fs", "net", "param", "process", "time"] }
-sd-notify = { version = "0.5.0", features = ["fdstore"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
-socket2 = "0.6.5"
 sha2 = "0.11.0"
-sha2-0-10 = { package = "sha2", version = "0.10.9", default-features = false }
-thiserror = "2.0.20"
-tar = "0.4.46"
+socket2 = "0.6.5"
 tempfile = "3.27.0"
-tokio = { version = "1.53.1", features = ["io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1.53.1", features = ["io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "test-util", "time"] }
 tokio-stream = { version = "0.1.19", features = ["net"] }
 tokio-util = { version = "0.7.19", features = ["codec", "io"] }
-toml = "1.1.4"
 tonic = { version = "0.13.1", features = ["gzip", "transport"] }
-tower-service = "0.3.3"
-tracing = "0.1.44"
-tracing-opentelemetry = { version = "0.34.0", default-features = false }
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-x509-parser = "0.18.1"
-zeroize = "1.9.0"
-
-[features]
-verify-faults = []
-
-[dev-dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["http2"] }
-ed25519-dalek = "3.0.0"
-hpke = { version = "0.13.0", default-features = false, features = ["x25519", "alloc"] }
-iroh = { version = "1.2", default-features = false, features = ["tls-ring", "test-utils"] }
-p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
-ployz = { path = "../ployz" }
-ployz-testkit.workspace = true
-serde_norway = "0.9.42"
-rand_core = { version = "0.9.5", features = ["os_rng"] }
-rusqlite = { workspace = true, features = ["hooks"] }
-rustls = { version = "0.23.43", default-features = false, features = ["ring", "std", "tls12"] }
-tokio = { version = "1.53.1", features = ["test-util"] }
-tokio-rustls = { version = "0.26.4", default-features = false }
 tower = "0.5.3"
-uuid = "1.24.0"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+url = "2.5.8"
 
 [lints]
 workspace = true

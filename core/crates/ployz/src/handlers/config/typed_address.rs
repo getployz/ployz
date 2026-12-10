@@ -77,7 +77,7 @@ impl Reference {
         let Instead::Reference { value } = &typed.instead;
         Self {
             references: typed.services.iter().map(reference).collect(),
-            value: References::parse(value).map(|references| Shown::of(&references)),
+            value: References::parse(value).map(|references| crate::cli::shown::of(&references)),
         }
     }
 }

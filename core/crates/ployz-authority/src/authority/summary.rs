@@ -164,10 +164,10 @@ impl ChangeSummary {
             prior.map(|prior| prior.container.image.as_str()),
         );
         let image_row = match source {
-            Some(source) if prior.is_none() || image_row.is_some() => Some(SummaryRow::image(
-                "Commit",
-                None,
-                source.source.commit.short(),
+            Some(source) if prior.is_none() || image_row.is_some() => Some(SummaryRow::commit(
+                &source.repository,
+                &source.source.git_ref,
+                &source.source.commit,
             )),
             Some(_) | None => image_row,
         };
@@ -311,8 +311,9 @@ fn image_view(
     let short = |digest: Option<&String>| -> Option<String> {
         digest.map(|hex| hex.chars().take(12).collect())
     };
+    let full = digest.as_ref().map(|hex| format!("sha256:{hex}"));
     let now = shown(&repository, named.as_ref());
-    let row = |before| SummaryRow::image("Image", before, now.clone());
+    let row = |before| SummaryRow::image("Image", before, now.clone()).with_full(full.clone());
     let (was, row) = match prior.map(split_image) {
         None => (None, Some(row(None).with_digest(short(digest.as_ref())))),
         Some((was_repository, was_tag, _)) if was_repository != repository || was_tag != named => {
@@ -328,7 +329,9 @@ fn image_view(
             let was = short(was_digest.as_ref());
             let before = was.clone().unwrap_or_else(|| "untagged".to_owned());
             let after = short(digest.as_ref()).unwrap_or_else(|| now.clone());
-            (was, Some(SummaryRow::image("Image", Some(before), after)))
+            let mut row = SummaryRow::image("Image", Some(before), after).with_full(full.clone());
+            row.subject = Some(now.clone());
+            (was, Some(row))
         }
         Some(_) => (None, None),
     };

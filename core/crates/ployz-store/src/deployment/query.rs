@@ -723,6 +723,18 @@ pub(crate) fn saved_target(
     (environment, target): (&scope::Environment, &SavedEnvironmentIntent),
     services: &[ServiceName],
 ) -> Result<Vec<RequestedServiceSpec>, RpcError> {
+    let namespace = deployment::namespace(tx, who, &environment.summary)?;
+    saved_target_in(tx, who, trusted, (environment, target), services, namespace)
+}
+
+pub(crate) fn saved_target_in(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    trusted: &crate::Trusted,
+    (environment, target): (&scope::Environment, &SavedEnvironmentIntent),
+    services: &[ServiceName],
+    namespace: ployz_core::Namespace,
+) -> Result<Vec<RequestedServiceSpec>, RpcError> {
     let id = &environment.summary.id;
     let mut saved = target.clone();
     crate::volume::size::held(tx, id, &mut saved.volumes)?;
@@ -733,7 +745,6 @@ pub(crate) fn saved_target(
         },
         removals: deployment::ServiceRemovals::default(),
     };
-    let namespace = deployment::namespace(tx, who, &environment.summary)?;
     let cluster_domain = trusted
         .domains
         .cluster_domain
@@ -797,7 +808,16 @@ pub(crate) fn namespace(
     let environment = scope::environment(tx, who, &query.environment)?;
     let namespace = deployment::namespace(tx, who, &environment.summary)?;
     let head = deployment::head(tx, &environment)?;
-    let clusters = deployment::cluster_domains(tx, &environment.summary.id, &head)?;
+    namespace_with_head(tx, &environment, namespace, &head)
+}
+
+pub(crate) fn namespace_with_head(
+    tx: &mut dyn Tx,
+    environment: &scope::Environment,
+    namespace: ployz_core::Namespace,
+    head: &crate::review::Head,
+) -> Result<NamespaceView, RpcError> {
+    let clusters = deployment::cluster_domains(tx, &environment.summary.id, head)?;
     let applied = &head.applied;
     // Containers run as Applied State has them, under the name the Service has now.
     let services = applied
@@ -844,7 +864,7 @@ pub(crate) fn namespace(
         }
     }
     Ok(NamespaceView {
-        environment: environment.summary,
+        environment: environment.summary.clone(),
         namespace,
         services,
         authored: Some(authored),

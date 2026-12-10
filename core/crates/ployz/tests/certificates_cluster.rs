@@ -5,8 +5,7 @@ use std::{
     time::Duration,
 };
 
-#[path = "support/containers.rs"]
-mod containers;
+use crate::support::containers;
 
 use ployz_core::{
     CERTIFICATE_POLICY_CLUSTER_KEY, CORROSION_API_PORT, CertificateHost, CertificateMaterialChange,

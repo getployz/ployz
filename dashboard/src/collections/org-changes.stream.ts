@@ -11,7 +11,10 @@ import { refetchStoreViews } from "#/modules/config-store/store-view.queries";
 import { liveStream } from "#/lib/live.stream";
 import { storeViewNames, type StoreViewName } from "#/modules/config-store/store.change-sources";
 
-const orgChangesEventSchema = Schema.Struct({ collections: Schema.Array(changeNameSchema) });
+const orgChangesEventSchema = Schema.Struct({
+  collections: Schema.Array(changeNameSchema),
+  cursor: Schema.optional(Schema.Number),
+});
 const decodeOrgChangesEvent = Schema.decodeUnknownOption(Schema.fromJsonString(orgChangesEventSchema));
 const decodeOrganizationEvent = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ id: Schema.String })));
 
@@ -32,10 +35,10 @@ const invalidations = new Map<ChangeName, Invalidate>([
 const storeViews: ReadonlySet<ChangeName> = new Set(storeViewNames);
 const isStoreView = (name: ChangeName): name is StoreViewName => storeViews.has(name);
 
-export function applyOrganizationChanges(names: readonly ChangeName[], organizationSlug: string, scope: CollectionScope) {
+export function applyOrganizationChanges(names: readonly ChangeName[], organizationSlug: string, scope: CollectionScope, cursor?: number) {
   // One refetch for every Store family named together, so a view two of them back reads once.
   const views = names.filter(isStoreView);
-  if (views.length > 0) refetchStoreViews(organizationSlug, scope, views);
+  if (views.length > 0) refetchStoreViews(organizationSlug, scope, views, cursor);
   for (const name of names) if (!isStoreView(name)) invalidations.get(name)?.(organizationSlug, scope);
 }
 
@@ -58,10 +61,18 @@ export function watchOrganizationChanges(
   scope: CollectionScope,
   replaced: () => void = () => window.location.reload(),
 ) {
-  // The stream never resumes: each connect starts at the server's current horizon. `open` fires on every
-  // connect and reconnect, and refetching each collection since its own cursor is the only gap recovery.
+  // The stream never resumes: each connect starts at the server's current horizon. Skip the first `open`
+  // because SSR and route loaders just hydrated the tab; every subsequent `open` is a reconnect and runs
+  // gap recovery across every collection.
+  let hasOpened = false;
   return liveStream(buildOrgChangesUrl(organizationSlug), {
-    onOpen: () => applyOrganizationChanges(changeNameSchema.literals, organizationSlug, scope),
+    onOpen: () => {
+      if (!hasOpened) {
+        hasOpened = true;
+        return;
+      }
+      applyOrganizationChanges(changeNameSchema.literals, organizationSlug, scope);
+    },
     on: {
       organization: (event) => {
         const named = decodeOrganizationEvent(event.data);
@@ -69,7 +80,7 @@ export function watchOrganizationChanges(
       },
       changes: (event) => {
         const changes = decodeOrgChangesEvent(event.data);
-        if (Option.isSome(changes)) applyOrganizationChanges(changes.value.collections, organizationSlug, scope);
+        if (Option.isSome(changes)) applyOrganizationChanges(changes.value.collections, organizationSlug, scope, changes.value.cursor);
       },
     },
     silenceMs: 45_000,

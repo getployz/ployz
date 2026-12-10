@@ -38,12 +38,24 @@
     },
     {
       "id": "n8n",
-      "version": 3,
+      "version": 6,
       "name": "n8n",
       "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
       "category": "automation",
       "appVersion": "2",
-      "icon": "icons/n8n.svg"
+      "icon": "icons/n8n.svg",
+      "variants": [
+        {
+          "id": "single",
+          "name": "Single",
+          "description": "One n8n service runs the editor, webhooks and every execution. Simplest, for a few light workflows."
+        },
+        {
+          "id": "queue",
+          "name": "Queue with workers",
+          "description": "Two workers run executions from a Redis queue, so heavy workflows don't slow the editor. Add workers as load grows."
+        }
+      ]
     },
     {
       "id": "postgres",

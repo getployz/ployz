@@ -105,7 +105,7 @@ fn database(
     template: &str,
 ) -> Result<ServiceStaged, Error> {
     let catalog = crate::template_catalog::Catalog::from_env()?;
-    let spec = super::super::runtime()?.block_on(catalog.spec(template))?;
+    let spec = super::super::runtime()?.block_on(catalog.spec(template, None))?;
     if spec.services.len() != 1 {
         return Err(
             Error::usage(format!("{template} has more than one Service."))
@@ -232,7 +232,7 @@ pub(crate) fn inspect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
         domains: &domains,
         domain_changes: store::domain_changes(&view.changes),
     };
-    out.fields(&inspected, &record)
+    out.fields(&inspected, &record).map_err(Into::into)
 }
 
 /// Whether `service inspect`'s Settings or domains were read in another Environment or

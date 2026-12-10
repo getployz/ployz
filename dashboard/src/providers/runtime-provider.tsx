@@ -2,7 +2,7 @@ import { useCollectionScope } from "#/collections/use-collection-scope";
 import { createContext, use, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { replaceEqualDeep } from "@tanstack/react-query";
 import { decodeRuntimeEvent, getRuntimeRows, runtimeEventSchemas, type RuntimeEventName, type RuntimeServiceRecord } from "#/modules/runtime/runtime.collection";
-import { useRuntimeEvidence, useRuntimeServiceRecords } from "#/modules/runtime/use-runtime-lens";
+import { RuntimeEvidenceProvider, useRuntimeEvidence, useRuntimeServiceRecords } from "#/modules/runtime/use-runtime-lens";
 import { buildRuntimeEventsUrl } from "#/providers/runtime-events-url";
 import { liveStream } from "#/lib/live.stream";
 
@@ -36,6 +36,22 @@ function runtimeServices() {
 const EVENT_NAMES = Object.keys(runtimeEventSchemas) as RuntimeEventName[];
 
 export function RuntimeProvider({
+  organizationSlug,
+  children,
+}: {
+  organizationSlug: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <RuntimeEvidenceProvider organizationSlug={organizationSlug}>
+      <RuntimeProviderInner organizationSlug={organizationSlug}>
+        {children}
+      </RuntimeProviderInner>
+    </RuntimeEvidenceProvider>
+  );
+}
+
+function RuntimeProviderInner({
   organizationSlug,
   children,
 }: {

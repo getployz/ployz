@@ -7,8 +7,8 @@ use serde_json::json;
 
 use super::{
     Behind, Enforcing, Probe, Ruled, admit, asked_for, awaits_recovery, commit_prefix, consent,
-    enforced, headless, on_push, outdated, picked, pin_tags, pushes, refused, signable, unclaimed,
-    unpinnable,
+    enforced, headless, on_push, outdated, picked, pin_tags, pushes, refused, signable,
+    signs_unasked, unclaimed, unpinnable,
 };
 use crate::handlers::permissions::{Decision, Effect};
 use crate::image::PinError;
@@ -861,6 +861,48 @@ fn a_run_nobody_is_asked_in_signs_only_a_plain_deploy_cloud_allows() {
 
     let deny = refused(&decided(Effect::Deny)).unwrap_err().report();
     assert_eq!(crate::ui::exit_code(&deny.code), crate::ui::DENIED_EXIT);
+}
+
+#[test]
+fn an_agent_s_deploy_signs_without_a_yes_only_where_allow_was_chosen_and_nothing_is_marked() {
+    let approved = [approved(&spec(PINNED))];
+    let chosen = |effect| Decision {
+        chosen: true,
+        ..decided(effect)
+    };
+    let plain = (&approved[..], None, None);
+    assert!(signs_unasked(
+        &chosen(Effect::Allow),
+        false,
+        plain,
+        deploying()
+    ));
+    assert!(!signs_unasked(
+        &decided(Effect::Allow),
+        false,
+        plain,
+        deploying()
+    ));
+    assert!(
+        !signs_unasked(&chosen(Effect::Ask), false, plain, deploying()),
+        "Agent deploys or Destructive deploys asking first asks the person"
+    );
+    assert!(!signs_unasked(
+        &chosen(Effect::Allow),
+        true,
+        plain,
+        deploying()
+    ));
+    let data = pushes_to_web(&["Storage db at /data, existing data"]);
+    let marked = (
+        &approved[..],
+        Some((&data, RuleChange::Renews)),
+        Some("every push to main of acme/web"),
+    );
+    assert!(
+        !signs_unasked(&chosen(Effect::Allow), false, marked, deploying()),
+        "existing data asks the person even under Allow"
+    );
 }
 
 #[test]

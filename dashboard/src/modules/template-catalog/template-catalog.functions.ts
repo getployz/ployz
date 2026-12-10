@@ -23,5 +23,5 @@ export const readCatalogTemplatesServerFn = createServerFn({ method: "GET" })
 
 export const readTemplateSpecServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)
-  .validator(strictValidator(Schema.Struct({ id: Schema.NonEmptyString })))
-  .handler(({ context, data }) => runActor(context, answered<TemplateSpec>(readTemplateSpec(data.id))));
+  .validator(strictValidator(Schema.Struct({ id: Schema.NonEmptyString, variant: Schema.optional(Schema.NonEmptyString) })))
+  .handler(({ context, data }) => runActor(context, answered<TemplateSpec>(readTemplateSpec(data.id, data.variant))));

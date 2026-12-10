@@ -247,10 +247,13 @@ pub(super) fn approval_wait(root: &ArgMatches, out: ui::Follow) -> Result<ui::Do
     let proposal = required(matches, "id")?;
     match linked::awaited(&out, &store, &proposal).map_err(|error| store.fail(error))? {
         linked::Awaited::Deployment(admitted) => ship(matches, &store, &admitted, None, out),
-        linked::Awaited::Approved => out.answer().reply(
-            &serde_json::json!({ "approval": { "id": proposal, "status": "approved" } }),
-            || ui::note("Approved. Ployz Cloud runs it."),
-        ),
+        linked::Awaited::Approved => out
+            .answer()
+            .reply(
+                &serde_json::json!({ "approval": { "id": proposal, "status": "approved" } }),
+                || ui::note("Approved. Ployz Cloud runs it."),
+            )
+            .map_err(Into::into),
     }
 }
 
@@ -444,10 +447,12 @@ fn save(matches: &ArgMatches, store: &Store, out: ui::Answer) -> Result<ui::Done
         .map_err(|error| store.accepting(store.at_review(error, "diff")))?;
     let where_ = saved.environment.to_string();
     let Some(version) = saved.saved else {
-        return out.done(
-            &Next::new(&saved, None),
-            format_args!("Nothing staged in {where_}."),
-        );
+        return out
+            .done(
+                &Next::new(&saved, None),
+                format_args!("Nothing staged in {where_}."),
+            )
+            .map_err(Into::into);
     };
     let followed = Next::new(&saved, Some(next(matches, &["deploy"])));
     out.reply(&followed, || {
@@ -462,6 +467,7 @@ fn save(matches: &ArgMatches, store: &Store, out: ui::Answer) -> Result<ui::Done
         }
         followed.say();
     })
+    .map_err(Into::into)
 }
 
 /// What a Deploy admits; `source` is the directory it uploads first.
@@ -2042,6 +2048,7 @@ fn plan(
         preview.say();
         followed.say();
     })
+    .map_err(Into::into)
 }
 
 /// The plan's line for a Service whose counts name `empty`, regions no Server is in:
@@ -2577,6 +2584,7 @@ pub(super) fn cancel(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
             say_view(&view);
         },
     )
+    .map_err(Into::into)
 }
 
 pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
@@ -2585,6 +2593,7 @@ pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
     let id = deployment_id(matches, &store, "id")?;
     let view = store.read(&ployz_store::DeploymentQuery { id })?;
     out.reply(&Next::new(&view, None), || say_view(&view))
+        .map_err(Into::into)
 }
 
 pub(super) fn resume_follow(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Error> {
@@ -3432,7 +3441,7 @@ mod tests {
             .first()
             .and_then(|node| node.rows.first())
             .unwrap();
-        let state = super::State::from(&row.state);
+        let state = super::progress::state_from_row(&row.state);
         assert!(state.active());
         assert_eq!(state.word(), "working");
         let lines = step_lines(&view);

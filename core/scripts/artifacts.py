@@ -209,7 +209,8 @@ def run(args, **kwargs):
 
 # Harness builds strip their binaries, so DWARF is wasted work: a third of an edit rebuild. kache
 # strips incremental flags unless told to keep them, which makes a one-line edit recompile whole crates.
-HARNESS_ENV = {"CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_PROFILE_DEV_STRIP": "debuginfo", "KACHE_PRESERVE_INCREMENTAL": "1"}
+HARNESS_ENV = {"CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_PROFILE_DEV_STRIP": "debuginfo",
+               **({} if os.environ.get("CI") else {"KACHE_PRESERVE_INCREMENTAL": "1"})}
 BUILD_SLOTS = 2  # concurrent harness builds per machine; worktrees beyond that wait rather than thrash the cores
 
 

@@ -223,7 +223,7 @@ pub(super) fn list(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
                 .map_or_else(|| Cell::from(""), |word| Cell::status(word, Tone::Change)),
         ]);
     }
-    out.list(&view, &table)
+    out.list(&view, &table).map_err(Into::into)
 }
 
 fn next_deploy(listing: &ConfigListing) -> Option<String> {
@@ -280,6 +280,7 @@ pub(super) fn inspect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
             }
         }
     })
+    .map_err(Into::into)
 }
 
 pub(super) fn rename(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {

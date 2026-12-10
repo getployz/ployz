@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Handle, Position } from "@xyflow/react";
 import {
   CheckIcon,
@@ -31,6 +31,7 @@ import { resolveCanvasGroupColor } from "./group-layout";
 import { GroupDropdownSubmenu } from "./GroupSubmenu";
 import { serviceIcon } from "./service-icon";
 import type { CanvasGroupChildPreview, CanvasGroupNodeData } from "./types";
+import { useIsDropTargetGroup } from "./canvas-node-store";
 
 const EXPANDED_TINTS = {
   neutral: "border-border bg-secondary/70",
@@ -222,9 +223,11 @@ function GroupActionsMenu({
   );
 }
 
-export function CanvasGroupNode({ data }: { data: CanvasGroupNodeData }) {
+export const CanvasGroupNode = memo(function CanvasGroupNode({ data }: { data: CanvasGroupNodeData }) {
   const ctx = useCanvasGroups();
-  const { group, directChildren, serviceCount, resourceCount, stagedCount, isDropTarget, isEditingName } = data;
+  const { group, directChildren, serviceCount, resourceCount, stagedCount, isEditingName } = data;
+  const liveDropTarget = useIsDropTargetGroup(group.id);
+  const isDropTarget = liveDropTarget || data.isDropTarget;
   const color = resolveCanvasGroupColor(group.color);
 
   const startEdit = () => ctx?.setEditingGroupId(group.id);
@@ -368,4 +371,4 @@ export function CanvasGroupNode({ data }: { data: CanvasGroupNodeData }) {
       )}
     </div>
   );
-}
+});

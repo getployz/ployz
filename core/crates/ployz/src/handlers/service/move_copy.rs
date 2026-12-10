@@ -1,3 +1,4 @@
+use crate::service_move::ServiceMoveClientExt as _;
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Command};
 use ployz_core::{
@@ -101,7 +102,7 @@ fn stage_move(
         crate::ui::note(format!(
             "Deploy to move it. It stops for about the time of one mirror pull, up to {max_downtime_secs} s."
         ));
-    })
+    }).map_err(Into::into)
 }
 
 fn parse_seconds(text: &str) -> Result<u32, Error> {

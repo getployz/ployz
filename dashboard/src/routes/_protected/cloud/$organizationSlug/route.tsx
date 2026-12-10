@@ -2,8 +2,7 @@ import { useEffect } from "react";
 import { createFileRoute, Outlet, retainSearchParams, useMatches, useNavigate, useParams } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { useOrganizationChanges } from "#/collections/org-changes.stream";
-import { prefetchOrgStore } from "#/collections/route-data";
-import { requireOrganization, requirePasskey, requireSetup } from "#/modules/organization/organization.route-data";
+import { requireOrganizationWithOrgStore } from "#/modules/organization/organization.route-data";
 import { DashboardShell } from "#/components/shell/dashboard-shell";
 import type { DashboardScope } from "#/components/shell/dashboard-navigation-model";
 import { rememberSelectedOrganization, useOrganizationName } from "#/modules/organization/organization-state.queries";
@@ -21,10 +20,7 @@ export const Route = createFileRoute("/_protected/cloud/$organizationSlug")({
   validateSearch: Schema.toStandardSchemaV1(OrganizationSearch),
   search: { middlewares: [retainSearchParams(["chat"])] },
   loader: async ({ params, context, location }) => {
-    const organization = await requireOrganization(context, params.organizationSlug);
-    requirePasskey(organization);
-    requireSetup(organization, location.pathname);
-    await prefetchOrgStore(context, params.organizationSlug);
+    const organization = await requireOrganizationWithOrgStore(context, params.organizationSlug, location.pathname);
     return { organizationId: organization.id, access: organization.access };
   },
   component: RouteComponent,

@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import type { Change, DomainRow, EnvironmentRef, EnvironmentView, RowId, SecretValue, ServiceListing, SettingRow } from "@ployz/sdk";
 import { getManagedServiceExports } from "#/modules/variables/managed-service-exports";
-import { buildReferenceTargets } from "#/modules/variables/variable-autocomplete";
+import type { ReferenceTarget } from "#/modules/variables/variable-autocomplete";
 import { variableNameFold, type VariableRecord, type VariableWriter } from "#/modules/variables/variables";
 import type { SealItem, Sealing } from "#/modules/sealing/use-sealing";
 import { SealError } from "#/modules/sealing/seal-error";
@@ -52,11 +52,15 @@ const leavesValueless = Schema.is(Schema.Struct({ after: Schema.Struct({ secret:
  * are set. Staging only `.exported` sets nothing, and neither does History bringing one back Not set.
  */
 export function notSetVariables(rows: ReadonlyMap<string, SettingRow>, changes: ReadonlyMap<string, unknown>) {
-  return serviceVariables(rows, "", changes).flatMap((variable) => {
-    const change = changes.get(envSetting(variable.key));
-    return variable.value.type === "sealed" && variable.value.notSet && (change === undefined || leavesValueless(change))
-      ? [variable.key] : [];
-  });
+  const missing: string[] = [];
+  for (const [name, row] of rows) {
+    if (!isValueless(row.value)) continue;
+    const key = VARIABLE.exec(name)?.[1];
+    if (key === undefined) continue;
+    const change = changes.get(envSetting(key));
+    if (change === undefined || leavesValueless(change)) missing.push(key);
+  }
+  return missing.length > 1 ? missing.sort((a, b) => a.localeCompare(b)) : missing;
 }
 
 /**
@@ -132,22 +136,40 @@ export function storeVariableWriter(
   };
 }
 
-/** Primary public hostname for a Service: first custom domain, else first generated domain with a hostname. */
-export function primaryPublicDomain(serviceName: string, domains: readonly Pick<DomainRow, "service" | "kind" | "hostname">[] = []): string | null {
-  let generated: string | null = null;
+type PublicDomainRow = Pick<DomainRow, "service" | "kind" | "hostname">;
+const EMPTY_DOMAINS: readonly PublicDomainRow[] = [];
+const primaryDomainsCache = new WeakMap<readonly PublicDomainRow[], Map<string, string | null>>();
+
+function primaryPublicDomains(domains: readonly PublicDomainRow[]): Map<string, string | null> {
+  const cached = primaryDomainsCache.get(domains);
+  if (cached) return cached;
+  const custom = new Set<string>();
+  const primary = new Map<string, string | null>();
   for (const domain of domains) {
-    if (domain.service !== serviceName) continue;
-    if (domain.kind === "custom") return domain.hostname;
-    if (domain.kind === "generated" && generated === null && domain.hostname) generated = domain.hostname;
+    if (domain.kind === "custom") {
+      if (!custom.has(domain.service)) {
+        custom.add(domain.service);
+        primary.set(domain.service, domain.hostname);
+      }
+    } else if (domain.kind === "generated" && !custom.has(domain.service) && !primary.has(domain.service) && domain.hostname) {
+      primary.set(domain.service, domain.hostname);
+    }
   }
-  return generated;
+  primaryDomainsCache.set(domains, primary);
+  return primary;
+}
+
+/** Primary public hostname for a Service: first custom domain, else first generated domain with a hostname. */
+export function primaryPublicDomain(serviceName: string, domains: readonly PublicDomainRow[] = EMPTY_DOMAINS): string | null {
+  if (domains.length === 0) return null;
+  return primaryPublicDomains(domains).get(serviceName) ?? null;
 }
 
 /** Default built-in reference values; authored variables take precedence. */
 export function storeManagedExports(
   service: ServiceListing,
   environment: EnvironmentView["environment"],
-  domains: readonly Pick<DomainRow, "service" | "kind" | "hostname">[] = [],
+  domains: readonly PublicDomainRow[] = EMPTY_DOMAINS,
 ) {
   return getManagedServiceExports({
     id: service.id,
@@ -158,21 +180,111 @@ export function storeManagedExports(
   });
 }
 
+type ReferenceTargetsIndex = {
+  readonly byServiceId: ReadonlyMap<string, { readonly selfTargets: readonly ReferenceTarget[]; readonly otherStart: number; readonly otherEnd: number }>;
+  readonly allOtherTargets: readonly ReferenceTarget[];
+};
+
+const referenceTargetsCache = new WeakMap<
+  EnvironmentView,
+  WeakMap<readonly ServiceListing[], WeakMap<readonly PublicDomainRow[], ReferenceTargetsIndex>>
+>();
+
+function indexReferenceTargets(
+  view: EnvironmentView,
+  services: readonly ServiceListing[],
+  domains: readonly PublicDomainRow[],
+): ReferenceTargetsIndex {
+  const domainKey = domains.length === 0 ? EMPTY_DOMAINS : domains;
+  let byServices = referenceTargetsCache.get(view);
+  let byDomains = byServices?.get(services);
+  const cached = byDomains?.get(domainKey);
+  if (cached) return cached;
+
+  const byServiceId = new Map<string, { readonly selfTargets: readonly ReferenceTarget[]; readonly otherStart: number; readonly otherEnd: number }>();
+  const allOtherTargets: ReferenceTarget[] = [];
+
+  for (const service of services) {
+    const variables = serviceVariables(serviceSettingRows(view, service.name), service.id);
+    const managedExports = storeManagedExports(service, view.environment, domainKey);
+    const selfTargets: ReferenceTarget[] = [];
+    for (const variable of variables) {
+      selfTargets.push({
+        key: variable.key,
+        ownerSlug: null,
+        kind: "self",
+        ownerLabel: "This service",
+        isSecret: variable.value.type === "sealed",
+        description: null,
+      });
+    }
+    for (const exported of managedExports) {
+      selfTargets.push({
+        key: exported.key,
+        ownerSlug: null,
+        kind: "managed",
+        ownerLabel: "Managed",
+        isSecret: false,
+        description: exported.description,
+      });
+    }
+
+    const otherStart = allOtherTargets.length;
+    for (const variable of variables) {
+      if (!variable.exported) continue;
+      allOtherTargets.push({
+        key: variable.key,
+        ownerSlug: service.name,
+        kind: "service",
+        ownerLabel: service.name,
+        isSecret: variable.value.type === "sealed",
+        description: null,
+      });
+    }
+    for (const exported of managedExports) {
+      allOtherTargets.push({
+        key: exported.key,
+        ownerSlug: service.name,
+        kind: "managed",
+        ownerLabel: service.name,
+        isSecret: false,
+        description: exported.description,
+      });
+    }
+    const otherEnd = allOtherTargets.length;
+    if (!byServiceId.has(service.id)) {
+      byServiceId.set(service.id, { selfTargets, otherStart, otherEnd });
+    }
+  }
+
+  const index: ReferenceTargetsIndex = { byServiceId, allOtherTargets };
+  if (!byServices) {
+    byServices = new WeakMap();
+    referenceTargetsCache.set(view, byServices);
+  }
+  if (!byDomains) {
+    byDomains = new WeakMap();
+    byServices.set(services, byDomains);
+  }
+  byDomains.set(domainKey, index);
+  return index;
+}
+
 /** What a value's `${{ }}` autocomplete offers: this Service's variables and every other Service's exported ones. */
 export function storeReferenceTargets(
   view: EnvironmentView,
   services: readonly ServiceListing[],
   self: string,
-  domains: readonly Pick<DomainRow, "service" | "kind" | "hostname">[] = [],
-) {
-  return buildReferenceTargets({
-    services: services.map((service) => ({
-      slug: service.name, name: service.name, isSelf: service.id === self,
-      variables: serviceVariables(serviceSettingRows(view, service.name), service.id)
-        .map((variable) => ({ key: variable.key, exported: variable.exported, isSecret: variable.value.type === "sealed", description: null })),
-      managedExports: storeManagedExports(service, view.environment, domains),
-    })),
-  });
+  domains: readonly PublicDomainRow[] = EMPTY_DOMAINS,
+): ReferenceTarget[] {
+  const { byServiceId, allOtherTargets } = indexReferenceTargets(view, services, domains);
+  const entry = byServiceId.get(self);
+  if (!entry) return [...allOtherTargets];
+  return [
+    ...entry.selfTargets,
+    ...allOtherTargets.slice(0, entry.otherStart),
+    ...allOtherTargets.slice(entry.otherEnd),
+  ];
 }
 
 /** A Sync or On merge row's node lineage, and its variable key when it is one, as the Store reads the RowId. */

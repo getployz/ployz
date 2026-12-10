@@ -7,7 +7,7 @@ import { toErrorMessage } from "#/lib/error-message";
 import { getCanvasPositionsCollection } from "#/collections/collections";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { canvasPositionKey, type CanvasPlacement, type CanvasPosition, type UpdateCanvasPositionInput } from "#/modules/canvas/canvas-positions";
-import { placeCanvasNodesServerFn, updateCanvasPositionServerFn } from "#/modules/canvas/canvas-positions.functions";
+import { placeCanvasNodesServerFn, updateCanvasPositionServerFn, updateCanvasPositionsBatchServerFn } from "#/modules/canvas/canvas-positions.functions";
 import type { CanvasPositionResourceType } from "./types";
 
 export type PositionWrite = {
@@ -59,6 +59,7 @@ export function useCanvasPositionMutation(params: {
 }) {
   const collection = getCanvasPositionsCollection(params.organizationSlug, useCollectionScope());
   const updatePosition = useServerFn(updateCanvasPositionServerFn);
+  const updatePositionsBatch = useServerFn(updateCanvasPositionsBatchServerFn);
 
   function writeLocalPosition(input: PositionWrite) {
     const nextX = Math.round(input.x);
@@ -98,19 +99,49 @@ export function useCanvasPositionMutation(params: {
       for (const update of updates) writeLocalPosition(update);
     },
     mutationFn: async (updates) => {
-      await persistCanvasPositionBatch(
-        updates.map((update) => updatePosition({
+      const [single] = updates;
+      if (updates.length === 1 && single !== undefined) {
+        await persistCanvasPositionBatch(
+          [updatePosition({
+            data: {
+              organizationSlug: params.organizationSlug,
+              environmentId: single.environmentId,
+              resourceType: single.resourceType,
+              resourceId: single.resourceId,
+              x: Math.round(single.x),
+              y: Math.round(single.y),
+            },
+          })],
+          collection,
+        );
+        return;
+      }
+      const byEnvironment = new Map<string, PositionWrite[]>();
+      for (const update of updates) {
+        const list = byEnvironment.get(update.environmentId);
+        if (list) list.push(update);
+        else byEnvironment.set(update.environmentId, [update]);
+      }
+      const results = await Promise.allSettled([...byEnvironment].map(([environmentId, items]) =>
+        updatePositionsBatch({
           data: {
             organizationSlug: params.organizationSlug,
-            environmentId: update.environmentId,
-            resourceType: update.resourceType,
-            resourceId: update.resourceId,
-            x: Math.round(update.x),
-            y: Math.round(update.y),
+            environmentId,
+            positions: items.map((item) => ({
+              resourceType: item.resourceType,
+              resourceId: item.resourceId,
+              x: Math.round(item.x),
+              y: Math.round(item.y),
+            })),
           },
-        })),
-        collection,
-      );
+        }),
+      ));
+      const committed = results.flatMap((result) => result.status === "fulfilled" ? result.value.data : []);
+      if (committed.length > 0) await writeLatestCanvasPositions(collection, committed);
+      const failure = results.find((result) => result.status === "rejected");
+      if (!failure) return;
+      if (failure.reason instanceof Error) throw failure.reason;
+      throw new Error(toErrorMessage(failure.reason, "The position couldn't be saved."), { cause: failure.reason });
     },
   });
 

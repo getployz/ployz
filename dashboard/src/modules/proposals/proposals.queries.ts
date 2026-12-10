@@ -1,4 +1,4 @@
-/** @data-source remote: proposals waiting on a human, and each one a card shows, polled every 2s while waiting or running: an agent can present, another tab decide, and each step end at any moment */
+/** @data-source remote: proposals waiting on a human (polled every 30s in the always-mounted Inbox), and each open proposal card (polled every 2s while waiting or running): an agent can present, another tab decide, and each step end at any moment */
 import { queryOptions } from "@tanstack/react-query";
 import { decidable, DECIDABLE_POLL_MS } from "#/modules/proposals/decidable";
 import {
@@ -23,12 +23,15 @@ const proposals = decidable({
   unwrap: (answer) => answer.ok ? { ok: true, decided: answer.proposal } : answer,
 });
 
+const PENDING_PROPOSALS_STALE_MS = 15_000;
+const PENDING_PROPOSALS_POLL_MS = 30_000;
+
 export function pendingProposalsOptions(organizationSlug: string) {
   return queryOptions({
     queryKey: proposals.pendingKey(organizationSlug),
     queryFn: () => listPendingProposalsServerFn({ data: { organizationSlug } }),
-    staleTime: 0,
-    refetchInterval: DECIDABLE_POLL_MS,
+    staleTime: PENDING_PROPOSALS_STALE_MS,
+    refetchInterval: PENDING_PROPOSALS_POLL_MS,
   });
 }
 

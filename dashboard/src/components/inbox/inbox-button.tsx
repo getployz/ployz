@@ -61,10 +61,10 @@ export function InboxButton({ organizationSlug }: { organizationSlug: string }) 
     <Sheet open={linked || openOn !== null} onOpenChange={onOpenChange}>
       {/* Polling can add an item while focus is elsewhere, and a changed button name isn't announced. */}
       <span role="status" className="sr-only">{summary}</span>
-      <SheetTrigger render={<Button variant="outline" size="sm" aria-label={summary ? `Inbox, ${summary}` : "Inbox"} onPointerEnter={load} />}>
+      <SheetTrigger render={<Button variant="outline" size="sm" className="relative" aria-label={summary ? `Inbox, ${summary}` : "Inbox"} onPointerEnter={load} />}>
         <BellIcon data-icon="inline-start" aria-hidden />
         <span className="max-wf-nav:hidden">Inbox</span>
-        {total > 0 && <Badge variant={tone}>{total}</Badge>}
+        {total > 0 && <Badge variant={tone} className="pointer-events-none absolute -top-2 -right-2">{total}</Badge>}
       </SheetTrigger>
       <SheetContent side="right" className="gap-0">
         <SheetHeader className="flex-row items-center gap-2">

@@ -28,11 +28,11 @@ concurrency:
 permissions:
   contents: read
 
-# CI does not use debugger symbols or per-checkout incremental compilation.
 env:
   # Only merge queue runs receive write keys; all other runs use R2 read-only keys.
   # Missing credentials (including fork PRs) select the GitHub-cache fallback.
   KACHE_WRITER: ${{ github.event_name == 'merge_group' }}
+  KACHE_GITHUB_WRITES: merge_group
   KACHE_S3_BUCKET: >-
     ${{ ((github.event_name == 'merge_group') && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID) &&
         ((github.event_name == 'merge_group') && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY) &&
@@ -43,9 +43,6 @@ env:
   KACHE_S3_SECRET_ACCESS_KEY: ${{ (github.event_name == 'merge_group') && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY }}
   # Without write keys a writer silently falls back to read keys, so setup-rust fails it instead.
   KACHE_S3_WRITES: ${{ (github.event_name == 'merge_group') && secrets.KACHE_S3_ACCESS_KEY_ID != '' && secrets.KACHE_S3_SECRET_ACCESS_KEY != '' && vars.KACHE_S3_BUCKET != '' }}
-  CARGO_PROFILE_DEV_DEBUG: 0
-  CARGO_PROFILE_TEST_DEBUG: 0
-  CARGO_INCREMENTAL: 0
 
 jobs:
   changes:
@@ -162,11 +159,11 @@ jobs:
       - name: Check the core crates' modules depend on each other in one direction
         run: |
           cargo test --locked --manifest-path scripts/module-cycles/Cargo.toml
-          cargo run --locked --manifest-path scripts/module-cycles/Cargo.toml -- crates/ployz-model crates/ployz-authority crates/ployz-core
+          cargo run --locked --manifest-path scripts/module-cycles/Cargo.toml -- crates/ployz-model crates/ployz-authority crates/ployz-core crates/ployz-ui crates/ployz-connect
       - name: Check the daemon stays outside the CLI graph
         run: |
-          if cargo tree --package ployz --target all --edges normal --prefix none --locked | grep -q '^ployzd '; then
-            echo 'ployz must not depend on the Linux-only ployzd crate'
+          if cargo tree --package ployz --target all --edges normal --prefix none --locked | grep -Eq '^ployzd(-(volplugin|core|api))? '; then
+            echo 'ployz must not depend on the Linux-only ployzd crates'
             exit 1
           fi
 
@@ -231,10 +228,10 @@ jobs:
         include:
           # Every crate the other groups leave out, so a new crate's tests run here.
           - group: cli
-            packages: --workspace --exclude ployzd --exclude ployz-store --exclude ployz-agent-tools --exclude ployz-verify
+            packages: --workspace --exclude ployzd --exclude ployzd-api --exclude ployzd-core --exclude ployzd-volplugin --exclude ployz-store --exclude ployz-agent-tools --exclude ployz-verify
             node: true
           - group: daemon
-            packages: -p ployzd
+            packages: -p ployzd -p ployzd-api -p ployzd-core -p ployzd-volplugin
           # The Store suites, and the agent tools' that drive a Store, on SQLite, then on Postgres.
           - group: store
             packages: -p ployz-store -p ployz-agent-tools

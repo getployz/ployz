@@ -43,6 +43,19 @@ export type UpdateCanvasPositionInput = typeof updateCanvasPositionSchema.Type;
 /** The most nodes one canvas places at once: every node it draws on its first look. */
 export const MAX_PLACED_NODES = 500;
 
+export const updateCanvasPositionsBatchSchema = Schema.Struct({
+  organizationSlug: Schema.NonEmptyString,
+  environmentId: Schema.String.check(Schema.isUUID()),
+  positions: Schema.Array(Schema.Struct({
+    resourceType: Schema.Literals(canvasResourceTypes),
+    resourceId: Schema.String.check(Schema.isUUID()),
+    x: Schema.Finite,
+    y: Schema.Finite,
+    groupId: optionalGroupIdSchema,
+  })).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_PLACED_NODES)),
+});
+export type UpdateCanvasPositionsBatchInput = typeof updateCanvasPositionsBatchSchema.Type;
+
 export const placeCanvasNodesSchema = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
   environmentId: Schema.String.check(Schema.isUUID()),

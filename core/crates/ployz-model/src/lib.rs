@@ -51,3 +51,29 @@ pub use selector::*;
 pub use storage_capacity::*;
 pub use value::*;
 pub use volume_switch::*;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn ensure_tls_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "installs the ring CryptoProvider before constructing a reqwest ClientBuilder"
+)]
+pub fn http_client_builder() -> reqwest::ClientBuilder {
+    ensure_tls_provider();
+    reqwest::Client::builder()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "installs the ring CryptoProvider before constructing a reqwest Client"
+)]
+pub fn http_client() -> reqwest::Client {
+    ensure_tls_provider();
+    reqwest::Client::new()
+}

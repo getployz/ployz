@@ -23,13 +23,28 @@ type Lens = {
 
 type SharedVolume = { readonly id: string; readonly name: string; readonly mounts: readonly { readonly service: string }[] };
 
+const EMPTY_WRITERS: readonly Lens["copies"][number][] = [];
+
 function read({ services, home, copies, servers }: Lens) {
   const regionOf = new Map(servers.map(({ id, region }) => [id, region?.toLowerCase() ?? DEFAULT_REGION]));
   const keptIn = new Map(services.map(({ name, replicas }) =>
     [name, [...new Set(replicaRows(replicas, home).flatMap(({ region, count }) => (count > 0 ? [region] : [])))]]));
-  const writersOf = (volume: string) => copies
-    .filter((copy) => copy.role === "writer" && parseDockerVolumeName(copy.name)?.volumeId === volume && regionOf.has(copy.machineId))
-    .sort((a, b) => a.machineId.localeCompare(b.machineId));
+  const writersByVolume = new Map<string, Lens["copies"][number][]>();
+  for (const copy of copies) {
+    if (copy.role !== "writer" || !regionOf.has(copy.machineId)) continue;
+    const volumeId = parseDockerVolumeName(copy.name)?.volumeId;
+    if (volumeId === undefined) continue;
+    let list = writersByVolume.get(volumeId);
+    if (!list) {
+      list = [];
+      writersByVolume.set(volumeId, list);
+    }
+    list.push(copy);
+  }
+  for (const list of writersByVolume.values()) {
+    if (list.length > 1) list.sort((a, b) => a.machineId.localeCompare(b.machineId));
+  }
+  const writersOf = (volume: string) => writersByVolume.get(volume) ?? EMPTY_WRITERS;
   /** Where Services that share a Volume have to run: the region of the Server that writes it. Null before it is made. */
   const homeOf = (volume: string): string | null => regionOf.get(writersOf(volume)[0]?.machineId ?? "") ?? null;
   return { regionOf, keptIn, writersOf, homeOf };
@@ -81,14 +96,32 @@ export function deployWaits(lens: Lens): DeployWait[] {
   const seen = read(lens);
   const { regionOf, keptIn, writersOf } = seen;
   const placed = servers.map(({ id, name, region, labels }) => ({ id, name, region: region?.toLowerCase() ?? DEFAULT_REGION, labels: labels ?? {} }));
+  const placedById = new Map(placed.map((server) => [server.id, server]));
+  const mountedByService = new Map<string, SharedVolume[]>();
+  for (const volume of volumes) {
+    const seenServices = new Set<string>();
+    for (const { service } of volume.mounts) {
+      if (seenServices.has(service)) continue;
+      seenServices.add(service);
+      let list = mountedByService.get(service);
+      if (!list) {
+        list = [];
+        mountedByService.set(service, list);
+      }
+      list.push(volume);
+    }
+  }
   return services.flatMap(({ name, replicas }): DeployWait[] => {
     const regions = keptIn.get(name) ?? [];
     const [region, ...others] = regions;
-    const mounted = volumes.filter(({ mounts }) => mounts.some(({ service }) => service === name));
+    const mounted = mountedByService.get(name) ?? [];
     const rows = Array.isArray(replicas) ? replicaRows(replicas, home) : null;
     if (rows !== null) {
       for (const volume of mounted) {
-        const holders = writersOf(volume.id).flatMap(({ machineId }) => placed.filter(({ id }) => id === machineId));
+        const holders = writersOf(volume.id).flatMap(({ machineId }) => {
+          const server = placedById.get(machineId);
+          return server ? [server] : [];
+        });
         const [holder] = holders;
         if (holder === undefined || holders.some((server) => rows.every((row) => admits(row, server)))) continue;
         return [{ service: name, why: `its Volume ${volume.name} is on ${holder.name}, which its row of replicas doesn't match. Move it with ployz volume move ${volume.name} --to <a server the row matches>, or set the row to match ${holder.name}`, refused: false }];
@@ -109,7 +142,7 @@ export function deployWaits(lens: Lens): DeployWait[] {
     for (const volume of mounted) {
       const writers = writersOf(volume.id);
       if (writers.length === 0 || writers.some(({ machineId }) => regionOf.get(machineId) === region)) continue;
-      const server = servers.find(({ id }) => id === writers[0]?.machineId);
+      const server = placedById.get(writers[0]?.machineId ?? "");
       if (server === undefined) continue;
       const at = regionOf.get(server.id);
       return [{ service: name, why: `its Volume ${volume.name} is in ${at}. Move it with ployz volume move ${volume.name} --to <a server in ${region}>, or run it in ${at}`, refused: false }];
@@ -118,14 +151,21 @@ export function deployWaits(lens: Lens): DeployWait[] {
   });
 }
 
+/** Pre-indexes `lens` once to check why the Deploy would refuse any Service mounting `volume`. */
+export function mountSplitter(volume: SharedVolume, lens: Omit<Lens, "volumes">): (service: string) => { short: string; why: string } | null {
+  if (lens.servers.length === 0) return () => null;
+  const seen = read({ ...lens, volumes: [] });
+  return (service: string) => {
+    const [region, ...others] = seen.keptIn.get(service) ?? [];
+    if (region === undefined || others.length > 0) return null;
+    const refusal = splitRefusal(service, region, { ...volume, mounts: [...volume.mounts, { service }] }, seen, true);
+    return refusal && { short: refusal.short, why: refusal.mount };
+  };
+}
+
 /** Why the Deploy would refuse `service` once it mounts `volume`, in a few words and as the way to the mount. Null when it wouldn't. */
 export function mountSplit(service: string, volume: SharedVolume, lens: Omit<Lens, "volumes">) {
-  if (lens.servers.length === 0) return null;
-  const seen = read({ ...lens, volumes: [] });
-  const [region, ...others] = seen.keptIn.get(service) ?? [];
-  if (region === undefined || others.length > 0) return null;
-  const refusal = splitRefusal(service, region, { ...volume, mounts: [...volume.mounts, { service }] }, seen, true);
-  return refusal && { short: refusal.short, why: refusal.mount };
+  return mountSplitter(volume, lens)(service);
 }
 
 /** The region a Service has to run in because it shares a Volume, which Volume, who with, and whether the Volume is in it. */
@@ -136,14 +176,15 @@ export type SharedRegion = { readonly region: string; readonly volume: string; r
  * made yet holds its Services to the region they are all set to, when they agree. Null when nothing decides.
  */
 export function sharedRegion(service: string, lens: Lens): SharedRegion | null {
-  const seen = read(lens);
+  let seen: ReturnType<typeof read> | null = null;
   for (const volume of lens.volumes) {
     const all = [...new Set(volume.mounts.map((mount) => mount.service))].sort();
     const sharers = all.filter((other) => other !== service);
     if (sharers.length === all.length || sharers.length === 0) continue;
-    const home = seen.homeOf(volume.id);
+    const resolved = (seen ??= read(lens));
+    const home = resolved.homeOf(volume.id);
     if (home !== null) return { region: home, volume: volume.name, sharers, located: true };
-    const regions = new Set(all.flatMap((sharer) => seen.keptIn.get(sharer) ?? []));
+    const regions = new Set(all.flatMap((sharer) => resolved.keptIn.get(sharer) ?? []));
     const [only] = regions;
     if (only !== undefined && regions.size === 1) return { region: only, volume: volume.name, sharers, located: false };
   }

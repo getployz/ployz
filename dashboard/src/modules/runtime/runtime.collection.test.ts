@@ -94,6 +94,21 @@ describe("getRuntimeRows", () => {
     expect(containers(second)).toEqual([]);
     expect(containers(nextSession)).toEqual([]);
   });
+
+  it("seeds from an SSR snapshot only while connecting and never overwrites live SSE rows", () => {
+    const rows = rowsFor("runtime-seed");
+    rows.seed({ status: { status: "live" }, rows: [api("c1")], at: "2026-11-30T00:00:00Z" });
+    expect(containers(rows)).toEqual(["c1"]);
+    expect(status(rows)).toBe("live");
+    expect(rows.collection.status).toBe("ready");
+
+    // A stale snapshot seed after live data must be ignored.
+    rows.receive({ name: "runtime.rows", data: { at: "2026-11-30T00:00:05Z", ops: [
+      { op: "put", kind: "container", key: "c2", row: containerRow("c2", "m1", "production/api") },
+    ] } });
+    rows.seed({ status: { status: "live" }, rows: [api("stale")], at: "2026-11-30T00:00:00Z" });
+    expect(containers(rows)).toEqual(["c1", "c2"]);
+  });
 });
 
 describe("decodeRuntimeEvent", () => {

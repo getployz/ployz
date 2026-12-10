@@ -133,7 +133,7 @@ pub(crate) fn rotate(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Err
                         "The old key still works. Run ployz key rotate {code} again once those servers answer."
                     )),
                 }
-            });
+            }).map_err(Into::into);
         }
     }
     if old.grant.grant.kind == GrantKind::Ci {

@@ -1,6 +1,7 @@
 //! `ployz server drain`: the CLI's face on [`crate::drain`]. It reads the owned Namespaces
 //! from its Config Store, streams a line per step, and prints the report as `--json`.
 
+use crate::drain::DrainClientExt as _;
 use std::collections::BTreeMap;
 
 use clap::ArgMatches;

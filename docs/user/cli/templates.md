@@ -31,6 +31,11 @@ PLOYZ_TEMPLATES_URL=https://templates.example.com/index.json ployz template ls
 ployz template install n8n
 ```
 
+Some templates come in variants, such as n8n alone or in queue mode with workers. `ployz template ls`
+lists each template's variants, the default first. Without `--variant` you get the default; pick
+another with `ployz template install n8n --variant queue`, and see what it stages with
+`ployz template show n8n --variant queue`. In the dashboard, pick it under **Customize**.
+
 Installing a template stages its Services, Volumes, Configs, and generated public domains in one
 atomic batch. Nothing runs until you run `ployz deploy`.
 
@@ -49,11 +54,13 @@ are made and sealed on your computer, so Ployz Cloud never sees them.
   attached right after the batch commits. A member whose template asks for a
   [Ployz login](../services/domains.md#require-a-ployz-login) (`public.login`) keeps it on
   either domain.
+- `--variant VARIANT`: install that variant instead of the default.
 - `--file PATH`: install a local `TemplateSpec` JSON file instead of a catalog ID.
   Pass `--file -` to read JSON from stdin. A field this version of Ployz doesn't read is refused,
   so a misspelled field never installs silently.
 
-Each Service a template installs records the template's ID and version.
+Each Service a template installs records the template's ID and version, and the variant when the
+template has variants.
 
 A template's service can build from a GitHub repository instead of pulling an image. Installing
 it needs that repository [connected](../deploy/github.md) or public. A template can also set CPU

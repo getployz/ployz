@@ -1,9 +1,9 @@
-import { useDeferredValue, useState } from "react";
-import { Link, createFileRoute, redirect } from "@tanstack/react-router";
+import { Suspense, useDeferredValue, useState } from "react";
+import { Link, Navigate, createFileRoute, redirect } from "@tanstack/react-router";
 import { PlusIcon, SearchIcon } from "lucide-react";
 import { DashboardPage } from "#/components/dashboard-page";
 import { RouteErrorAlert } from "#/components/route-error-alert";
-import { prefetchStoreViews, requireStoreProjects } from "#/modules/config-store/store.route-data";
+import { prefetchStoreProjectsWithDefaults } from "#/modules/config-store/store.route-data";
 import { buttonVariants } from "#/components/ui/button-variants";
 import {
   Card,
@@ -23,13 +23,8 @@ const NEW_PROJECT_ROUTE_TO = "/cloud/$organizationSlug/new";
 export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_org/~/")({
   staticData: { section: "projects" },
   loader: async ({ params, context }) => {
-    const projects = await requireStoreProjects(context, params.organizationSlug);
-    if (projects.length === 0) throw redirect({ to: NEW_PROJECT_ROUTE_TO, params: { organizationSlug: params.organizationSlug } });
-    // Each card draws its Default Environment's Services, and counts those online in its Namespace.
-    await prefetchStoreViews(context, params.organizationSlug, ...projects.flatMap((project) => {
-      const environment = { project: project.name, environment: project.default_environment };
-      return [servicesQuery(environment), namespaceQuery(environment)];
-    }));
+    const projects = await prefetchStoreProjectsWithDefaults(context, params.organizationSlug);
+    if (projects && projects.length === 0) throw redirect({ to: NEW_PROJECT_ROUTE_TO, params: { organizationSlug: params.organizationSlug } });
   },
   pendingComponent: ProjectsPending,
   errorComponent: ProjectsError,
@@ -38,10 +33,9 @@ export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_org/~
 
 function ProjectsPending() {
   return (
-    <DashboardPage width="content" title="Projects">
-      <div className="flex items-center justify-between gap-3">
-        <Skeleton className="h-9 w-full max-w-md" />
-        <Skeleton className="h-9 w-28" />
+    <DashboardPage width="content" title="Projects" actions={<Skeleton className="h-9 w-28" />}>
+      <div className="w-full sm:max-w-xs">
+        <Skeleton className="h-9 w-full" />
       </div>
       <ProjectsGridPending />
     </DashboardPage>
@@ -50,16 +44,16 @@ function ProjectsPending() {
 
 function ProjectsGridPending() {
   return (
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3" aria-label="Loading projects">
-        {Array.from({ length: 3 }, (_, index) => (
-          <Card key={index}>
-            <CardHeader>
-              <Skeleton className="h-5 w-36" />
-            </CardHeader>
-            <CardContent><Skeleton className="h-56 w-full" /></CardContent>
-          </Card>
-        ))}
-      </div>
+    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3" aria-label="Loading projects">
+      {Array.from({ length: 3 }, (_, index) => (
+        <Card key={index} className="h-full">
+          <CardHeader>
+            <Skeleton className="h-5 w-36" />
+          </CardHeader>
+          <CardContent><Skeleton className="h-56 w-full rounded-lg" /></CardContent>
+        </Card>
+      ))}
+    </div>
   );
 }
 
@@ -115,7 +109,9 @@ function RouteComponent() {
           </InputGroup>
         </section>
       </div>
-      <StoreProjectsGrid organizationSlug={organizationSlug} query={deferredQuery} />
+      <Suspense fallback={<ProjectsGridPending />}>
+        <StoreProjectsGrid organizationSlug={organizationSlug} query={deferredQuery} />
+      </Suspense>
     </DashboardPage>
   );
 }
@@ -123,6 +119,7 @@ function RouteComponent() {
 /** The Config Store's Projects, each opening its Default Environment, drawn with that Environment's Services. */
 function StoreProjectsGrid({ organizationSlug, query }: { organizationSlug: string; query: string }) {
   const projects = requireView(useStoreView(organizationSlug, projectsQuery())).projects;
+  if (projects.length === 0) return <Navigate to={NEW_PROJECT_ROUTE_TO} params={{ organizationSlug }} replace />;
   const normalizedQuery = query.trim().toLowerCase();
   const filtered = normalizedQuery ? projects.filter((project) => project.name.includes(normalizedQuery)) : projects;
   if (filtered.length === 0) return <NoMatchingProjects query={query} />;

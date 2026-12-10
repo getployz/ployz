@@ -1,10 +1,9 @@
 import "@tanstack/react-start/server-only";
-import type { Stats } from "node:fs";
 import { chmod, mkdir, mkdtemp, open, readdir, realpath, rm, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Readable, Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
+import { Readable, Transform, addAbortSignal, compose } from "node:stream";
+import { finished } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import { Data, Effect } from "effect";
 import * as tar from "tar";
@@ -101,8 +100,8 @@ async function extractSourceArchive(chunks: AsyncIterable<Uint8Array>, directory
   const refuse = (error: GithubSourceError) => { invalid ??= error; refused.abort(error); };
   const unpack = path.join(directory, "checkout");
   await mkdir(unpack, { mode: 0o700 });
-  const vet = (_name: string, entry: tar.ReadEntry | Stats) => {
-    if (!("type" in entry) || invalid) return false;
+  const vet = (_name: string, entry: tar.ReadEntry) => {
+    if (invalid) return false;
     try {
       const name = safePath(entry.path);
       if (entries.size >= limits.entries || entries.has(name)) throw new GithubSourceError({ message: "Source archive has too many or duplicate entries." });
@@ -119,11 +118,15 @@ async function extractSourceArchive(chunks: AsyncIterable<Uint8Array>, directory
     if (uploaded && entry.mode !== undefined) entry.mode |= entry.type === "Directory" ? 0o700 : 0o600;
     return entry.type !== "SymbolicLink";
   };
+  const input = addAbortSignal(AbortSignal.any([signal, refused.signal]),
+    compose(Readable.from(chunks), byteLimit(limits.downloadBytes), createGunzip(), byteLimit(limits.expandedBytes)));
   try {
-    await pipeline(Readable.from(chunks), byteLimit(limits.downloadBytes), createGunzip(), byteLimit(limits.expandedBytes),
-      tar.x({ cwd: unpack, strict: true, noChmod: true, noMtime: true, filter: vet }), { signal: AbortSignal.any([signal, refused.signal]) });
+    await tar.extract({ input: input.iterator({ destroyOnReturn: false }), cwd: unpack, strict: true, noMtime: true, filter: vet });
+    await finished(input.resume());
   } catch (error) {
     throw invalid ?? error;
+  } finally {
+    input.destroy();
   }
   if (invalid) throw invalid;
   const roots = new Set([...entries.keys()].map((name) => name.split("/")[0]));

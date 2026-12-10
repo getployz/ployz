@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+pub use crate::canvas::{CanvasQuery, CanvasView};
 pub use crate::config_item::query::{
     ConfigItemQuery, ConfigItemView, ConfigListing, ConfigMountChange, ConfigsQuery, ConfigsView,
 };
@@ -25,7 +26,7 @@ pub use crate::service::query::{
     Rollout, RolloutEffect, RolloutStage, ServiceListing, ServiceQuery, ServiceReference,
     ServiceView, ServicesQuery, ServicesView, SourceKind,
 };
-pub use crate::settings::query::{EnvironmentQuery, EnvironmentView, SettingRow};
+pub use crate::settings::query::{EnvironmentQuery, EnvironmentView, SettingDefault, SettingRow};
 pub use crate::template::{TemplatePlanQuery, TemplatePlanView};
 pub use crate::volume::query::{
     BornVolume, RemovalsQuery, RemovalsView, RestoreListing, RestoreState, RestoredBackup,
@@ -151,6 +152,8 @@ macro_rules! queries {
 
 queries! {
     |tx, who, trusted, q|
+    /// An Environment's canvas snapshot: compact Settings, Services, Diff, Volumes, Configs, Namespace and Rule in one transaction.
+    Canvas(CanvasQuery) -> CanvasView as * => crate::canvas::canvas(tx, who, trusted, q);
     /// An Environment's Settings.
     Environment(EnvironmentQuery) -> EnvironmentView
         => crate::settings::query::environment(tx, who, q);
