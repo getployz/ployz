@@ -1,6 +1,3 @@
-//! `ployz init`: a `ployz.ts` written from an Environment as it stands, and the DSL's
-//! types for editors under `.ployz/`.
-
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -20,8 +17,7 @@ const FILE: &str = "ployz.ts";
 const TYPES: &str = ".ployz";
 const TSCONFIG: &str = "tsconfig.json";
 
-/// Names `ployz.ts` can't give a Service's constant.
-const TAKEN: &[&str] = &[
+const RESERVED_NAMES: &[&str] = &[
     "project",
     "secret",
     "service",
@@ -66,19 +62,56 @@ const TAKEN: &[&str] = &[
     "yield",
 ];
 
-/// Settings written as they read, each under the `service()` option it is.
-const OPTIONS: &[(&str, &str)] = &[
-    ("image", "image"),
-    ("repository", "repo"),
-    ("branch", "branch"),
-    ("rootDir", "root"),
-    ("startCommand", "start"),
-    ("preDeployCommand", "preDeploy"),
-    ("replicas", "replicas"),
-    ("stopGracePeriod", "stopGracePeriod"),
-    ("stopSignal", "stopSignal"),
-    ("restartPolicy", "restartPolicy"),
-    ("after", "after"),
+struct SettingOption {
+    setting: &'static str,
+    option: &'static str,
+}
+
+const SETTING_OPTIONS: &[SettingOption] = &[
+    SettingOption {
+        setting: "image",
+        option: "image",
+    },
+    SettingOption {
+        setting: "repository",
+        option: "repo",
+    },
+    SettingOption {
+        setting: "branch",
+        option: "branch",
+    },
+    SettingOption {
+        setting: "rootDir",
+        option: "root",
+    },
+    SettingOption {
+        setting: "startCommand",
+        option: "start",
+    },
+    SettingOption {
+        setting: "preDeployCommand",
+        option: "preDeploy",
+    },
+    SettingOption {
+        setting: "replicas",
+        option: "replicas",
+    },
+    SettingOption {
+        setting: "stopGracePeriod",
+        option: "stopGracePeriod",
+    },
+    SettingOption {
+        setting: "stopSignal",
+        option: "stopSignal",
+    },
+    SettingOption {
+        setting: "restartPolicy",
+        option: "restartPolicy",
+    },
+    SettingOption {
+        setting: "after",
+        option: "after",
+    },
 ];
 
 pub(super) fn init_command(command: Command) -> Command {
@@ -183,9 +216,6 @@ struct Declared {
     env: Vec<(String, Option<String>)>,
 }
 
-/// `ployz.ts` declaring what `rows` hold: each Service by its source and the Settings
-/// [`OPTIONS`] names, its variables with secrets as `secret.elsewhere()`, and each
-/// Volume with its mounts. A Setting it leaves out is never changed by an apply.
 fn written(project: &str, rows: impl IntoIterator<Item = (String, Value)>) -> String {
     let mut services: BTreeMap<String, Declared> = BTreeMap::new();
     let mut volumes: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
@@ -209,8 +239,11 @@ fn written(project: &str, rows: impl IntoIterator<Item = (String, Value)>) -> St
                 .or_default()
                 .push((service.to_owned(), at)),
             (setting, None, value) => {
-                if let Some((_, option)) = OPTIONS.iter().find(|(name, _)| *name == setting) {
-                    declared.options.push((option, value));
+                if let Some(known) = SETTING_OPTIONS
+                    .iter()
+                    .find(|known| known.setting == setting)
+                {
+                    declared.options.push((known.option, value));
                 }
             }
             _ => {}
@@ -274,7 +307,6 @@ fn quoted(text: &str) -> String {
     Value::String(text.to_owned()).to_string()
 }
 
-/// A Service name as a TypeScript name: `api-gateway` is `apiGateway`.
 fn ident(name: &str) -> String {
     let mut out = String::new();
     let mut upper = false;
@@ -288,7 +320,7 @@ fn ident(name: &str) -> String {
             out.push(c);
         }
     }
-    if out.starts_with(|c: char| c.is_ascii_digit()) || TAKEN.contains(&out.as_str()) {
+    if out.starts_with(|c: char| c.is_ascii_digit()) || RESERVED_NAMES.contains(&out.as_str()) {
         out.insert(0, '_');
     }
     out
