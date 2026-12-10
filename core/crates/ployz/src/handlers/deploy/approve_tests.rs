@@ -6,9 +6,9 @@ use ployz_store::CommitSha;
 use serde_json::json;
 
 use super::{
-    Asks, Behind, Enforcing, Probe, Ruled, admit, asked_for, awaits_recovery, commit_prefix,
-    consent, enforced, headless, on_push, outdated, person_answers, pin_tags, pushes, refused,
-    signable, signs_unasked, unclaimed, unpinnable, weighs_relayed,
+    Asks, Behind, Enforcing, Probe, Reader, Ruled, admit, asked_for, awaits_recovery,
+    commit_prefix, consent, enforced, headless, on_push, outdated, pin_tags, pushes, reader,
+    refused, signable, signs_unasked, unclaimed, unpinnable,
 };
 use crate::handlers::permissions::{Decision, Effect};
 use crate::image::PinError;
@@ -982,38 +982,37 @@ fn only_a_deploy_a_person_reads_weighs_what_servers_say_through_cloud() {
     };
     let (allow, ask) = (decided(Effect::Allow), decided(Effect::Ask));
     let cases = [
-        ("terminal", false, None, Asks::IfNeeded, true),
+        ("terminal", false, None, Asks::IfNeeded, Reader::Prompt),
         (
             "unattended under Allow",
             false,
             Some(&allow),
             Asks::IfNeeded,
-            false,
+            Reader::Unread,
         ),
         (
             "form under Ask first",
             true,
             Some(&ask),
             Asks::IfNeeded,
-            true,
+            Reader::Form,
         ),
         (
             "form under Allow",
             true,
             Some(&allow),
             Asks::IfNeeded,
-            false,
+            Reader::Unread,
         ),
         (
             "form under Allow that asks",
             true,
             Some(&allow),
             Asks::Always,
-            true,
+            Reader::Form,
         ),
     ];
-    for (case, form, decided, asks, weighs) in cases {
-        let person = person_answers(form, decided, asks);
-        assert_eq!(weighs_relayed(decided, person), weighs, "{case}");
+    for (case, form, decided, asks, read) in cases {
+        assert_eq!(reader(form, decided, asks), read, "{case}");
     }
 }

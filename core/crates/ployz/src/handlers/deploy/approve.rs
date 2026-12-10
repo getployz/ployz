@@ -153,16 +153,21 @@ enum Asks {
     Always,
 }
 
-/// Whether a person reads the form before this deploy signs: always under Ask first, and
-/// under Allow once the deploy turned out to need a person anyway.
-fn person_answers(form: bool, decided: Option<&Decision>, asks: Asks) -> bool {
-    form && (asks == Asks::Always || decided.is_some_and(|decided| decided.effect != Effect::Allow))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reader {
+    Prompt,
+    Form,
+    Unread,
 }
 
-/// Whether what Servers say through Cloud may set what this deploy compares against. A
-/// deploy that signs with nobody reading it weighs only an entry that answers for itself.
-fn weighs_relayed(decided: Option<&Decision>, person_answers: bool) -> bool {
-    decided.is_none() || person_answers
+fn reader(form: bool, decided: Option<&Decision>, asks: Asks) -> Reader {
+    match (form, decided) {
+        (false, None) => Reader::Prompt,
+        (false, Some(_)) => Reader::Unread,
+        (true, _) if asks == Asks::Always => Reader::Form,
+        (true, Some(decided)) if decided.effect != Effect::Allow => Reader::Form,
+        (true, _) => Reader::Unread,
+    }
 }
 
 enum Outcome {
@@ -291,7 +296,8 @@ fn sign_asking(
         true => Some(decision(store, &plan.environment, &plan.changes)?),
         false => None,
     };
-    let person_answers = person_answers(form.is_some(), decided.as_ref(), asks);
+    let reader = reader(form.is_some(), decided.as_ref(), asks);
+    let person_answers = reader == Reader::Form;
     if let Some(decided) = &decided
         && (form.is_none() || decided.effect == Effect::Deny)
     {
@@ -332,9 +338,8 @@ fn sign_asking(
     let relayed = evidence
         .as_ref()
         .is_some_and(|evidence| !evidence.answers_for_itself);
-    let evidence = evidence.filter(|evidence| {
-        evidence.answers_for_itself || weighs_relayed(decided.as_ref(), person_answers)
-    });
+    let evidence =
+        evidence.filter(|evidence| evidence.answers_for_itself || reader != Reader::Unread);
     let unweighed = relayed && evidence.is_none();
     if evidence.is_none() && mounts && decided.is_none() {
         crate::ui::warn(
@@ -343,19 +348,22 @@ fn sign_asking(
         );
     }
     let before = bases(parents, &namespace, &evidence, enforcing.cluster);
-    let minted = birth::mint(
+    let minted = match birth::mint(
         &mut target,
         (&namespace, &plan.volumes, Some(&before)),
         now,
         |name| birth::nonce(&seed, name),
-    )
-    .map_err(|error| {
-        Error::caused(
-            RpcErrorCode::InvalidArgument,
-            "Can't sign this deploy",
-            error,
-        )
-    })?;
+    ) {
+        Ok(minted) => minted,
+        Err(_) if unweighed && form.is_some() => return Ok(Outcome::AskWithServersEvidence),
+        Err(error) => {
+            return Err(Error::caused(
+                RpcErrorCode::InvalidArgument,
+                "Can't sign this deploy",
+                error,
+            ));
+        }
+    };
     let held = evidence.as_ref().and_then(|evidence| {
         let listing = evidence.listing.as_ref()?;
         let unheard = (unanswered(&enforcing, evidence, listing).into_iter())
@@ -1510,16 +1518,14 @@ fn services<'a>(
     rule: Option<&'a RuleSummary>,
     picked: &'a [ServiceName],
 ) -> Vec<&'a str> {
-    let changed: Vec<&str> = (approved.iter())
-        .filter(|change| !change.summary.is_unchanged())
-        .map(|change| change.service.as_str())
-        .collect();
-    match (changed.is_empty(), rule) {
-        (true, Some(rule)) => (rule.services.iter())
+    match (approved, rule) {
+        ([], Some(rule)) => (rule.services.iter())
             .map(|service| service.name.as_str())
             .collect(),
-        (true, None) => picked.iter().map(ServiceName::as_str).collect(),
-        (false, _) => changed,
+        ([], None) => picked.iter().map(ServiceName::as_str).collect(),
+        _ => (approved.iter())
+            .map(|change| change.service.as_str())
+            .collect(),
     }
 }
 
@@ -1658,11 +1664,28 @@ fn form_lines(
     (picks, changes, ruled): (&[Pick], &[NodeChange], &[String]),
 ) -> Vec<String> {
     let pushes = pushes.map_or_else(String::new, |pushes| format!(", then {pushes}"));
-    let services = services(approved, rule, picked);
+    use ployz_core::config::{EnvironmentNodeType, ReviewLifecycleKind};
     let removed: Vec<String> = (changes.iter())
-        .filter(|change| change.lifecycle == ployz_core::config::ReviewLifecycleKind::Delete)
+        .filter(|change| change.lifecycle == ReviewLifecycleKind::Delete)
         .map(|change| change.name.to_string())
         .collect();
+    let mut services: Vec<&str> = (approved.iter())
+        .filter(|change| !change.summary.is_unchanged())
+        .map(|change| change.service.as_str())
+        .chain(
+            (changes.iter())
+                .filter(|change| {
+                    change.node.node_type == EnvironmentNodeType::Service
+                        && change.lifecycle != ReviewLifecycleKind::Delete
+                })
+                .map(|change| change.name.as_str()),
+        )
+        .collect();
+    services.sort_unstable();
+    services.dedup();
+    if services.is_empty() && removed.is_empty() {
+        services = self::services(approved, rule, picked);
+    }
     let mut lines = vec![match (services.is_empty(), removed.is_empty()) {
         (true, true) => format!("Deploy to {namespace}{pushes}?"),
         (false, true) => format!("Deploy {} to {namespace}{pushes}?", services.join(", ")),
