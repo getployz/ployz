@@ -169,7 +169,6 @@ const ON_DEMAND_READS = {
   proposalChangesOptions: "a pending Deploy card plans its own proposal when it shows; no page owns the card",
   serviceMetricsQueryOptions: "asks every Server live, so a slow Server would hold the drawer open; the Monitoring tab waits on it instead",
   serverMetricsQueryOptions: "asks a Server live, so a slow Server would hold the page; each Servers list row reads its own Server after the list shows, and the Resources section waits on it",
-  latestServiceActQueryOptions: "keyed by the Service's name, which the drawer knows only once it reads the Store; the header shows no run until it answers",
   runtimeServiceMetricsQueryOptions:"asks every Server live, so a slow Server would hold the page; each Running here row waits on its own",
   clusterIngressObservationQueryOptions: "asks every Server live for the doors it holds, so a slow Cluster never holds Settings; the section shows the stored state until it answers",
   privateAccessQueryOptions: "asks every Server live for its router, so a slow Cluster never holds Integrations; the section shows no hint until it answers",

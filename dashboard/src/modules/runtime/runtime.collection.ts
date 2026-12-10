@@ -1,6 +1,6 @@
 /** @data-source runtime: SSE runtime rows */
 import { cachedByCollectionScope, getDbClient, type CollectionScope } from "#/collections/scope";
-import { collectionOptions } from "@tanstack/react-db";
+import { BasicIndex, collectionOptions } from "@tanstack/react-db";
 import { Option, Schema } from "effect";
 
 /**
@@ -245,6 +245,12 @@ export type RuntimeEvent = { [N in RuntimeEventName]: { readonly name: N; readon
 export const clearsRows = (status: RuntimeHubStatus) =>
   status.status === "no_connection" || status.status === "unreachable" || status.status === "needs_upgrade";
 
+function sameHubStatus(a: RuntimeHubStatus, b: RuntimeHubStatus): boolean {
+  if (a.status !== b.status) return false;
+  if (a.status === "unreachable" && b.status === "unreachable") return a.reason === b.reason;
+  return true;
+}
+
 const LOST = new Error("Live status dropped. Showing what Ployz Cloud last saw.");
 
 type SyncControls = Parameters<NonNullable<Parameters<typeof collectionOptions<RuntimeCollectionRow, string>>[0]["sync"]>["sync"]>[0];
@@ -260,6 +266,8 @@ function createRuntimeRows(organizationSlug: string, scope: CollectionScope) {
     startSync: true,
     // The rows live as long as the page, which streams into them whether or not a view reads them now.
     gcTime: 0,
+    autoIndex: "eager",
+    defaultIndexType: BasicIndex,
     sync: {
       sync: (params) => {
         controls = params;
@@ -345,9 +353,12 @@ function createRuntimeRows(organizationSlug: string, scope: CollectionScope) {
       }
       case "runtime.rows": {
         const { at, ops } = event.data;
+        const current = statusRow();
+        const shouldWriteAt = at !== null && current.at !== at;
+        if (ops.length === 0 && !shouldWriteAt) return;
         update(sync, (writes) => {
           for (const op of ops) writes.apply(op);
-          if (at !== null) writes.put({ ...statusRow(), at });
+          if (shouldWriteAt) writes.put({ ...current, at });
         });
         return;
       }
@@ -358,7 +369,9 @@ function createRuntimeRows(organizationSlug: string, scope: CollectionScope) {
           return;
         }
         const status = event.data;
-        update(sync, (writes) => writes.put({ ...statusRow(), status }));
+        const current = statusRow();
+        if (sameHubStatus(current.status, status)) return;
+        update(sync, (writes) => writes.put({ ...current, status }));
       }
     }
   };

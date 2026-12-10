@@ -35,6 +35,7 @@ describe("template-catalog.server", () => {
   });
   afterEach(() => {
     delete process.env["PLOYZ_TEMPLATES_URL"];
+    catalog.clearTemplateCatalogCache();
     vi.unstubAllGlobals();
   });
 
@@ -108,5 +109,17 @@ describe("template-catalog.server", () => {
     const [postgres, redis] = await readCatalogTemplates();
     expect(postgres?.iconUrl).toMatch(/^data:image\/svg\+xml;base64,/);
     expect(redis?.iconUrl).toBeNull();
+  });
+
+  it("reuses the cached catalog within the TTL without re-fetching", async () => {
+    const fetchMock = serve({
+      "index.json": json({ templates: [entry("postgres")] }),
+      "icons/postgres.svg": "<svg viewBox=\"0 0 24 24\"></svg>",
+    });
+    const first = await readCatalogTemplates();
+    const calls = fetchMock.mock.calls.length;
+    const second = await readCatalogTemplates();
+    expect(second).toEqual(first);
+    expect(fetchMock.mock.calls.length).toBe(calls);
   });
 });

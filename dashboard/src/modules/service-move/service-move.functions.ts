@@ -3,8 +3,8 @@ import { Effect, Schema } from "effect";
 import { findService } from "#/modules/config-store/store-lookup.server";
 import { moveService } from "#/modules/operations/operations.server";
 import { requireAccess } from "#/modules/organization/access.server";
-import { MoveServiceInput } from "#/modules/service-move/service-move";
-import { latestServiceMove, moveChoices } from "#/modules/service-move/service-move.server";
+import { EnvironmentMoveSubject, MoveServiceInput } from "#/modules/service-move/service-move";
+import { latestEnvironmentServiceMoves, latestServiceMove, moveChoices } from "#/modules/service-move/service-move.server";
 import { Conflict, NotFound } from "#/server/public-error";
 import { authenticated, callerMiddleware, runActor, strictValidator } from "#/server/tanstack";
 
@@ -20,6 +20,14 @@ export const latestServiceMoveServerFn = createServerFn({ method: "GET" })
   .handler(({ context, data }) => runActor(context, Effect.gen(function* () {
     const { organization } = yield* requireAccess(context.actor, data.organizationSlug, "project:read");
     return yield* latestServiceMove(organization.id, { environment: data.environmentId, service: data.service });
+  })));
+
+export const latestEnvironmentServiceMovesServerFn = createServerFn({ method: "GET" })
+  .middleware(authenticated)
+  .validator(strictValidator(EnvironmentMoveSubject))
+  .handler(({ context, data }) => runActor(context, Effect.gen(function* () {
+    const { organization } = yield* requireAccess(context.actor, data.organizationSlug, "project:read");
+    return yield* latestEnvironmentServiceMoves(organization.id, data.environmentId);
   })));
 
 export const moveChoicesServerFn = createServerFn({ method: "GET" })

@@ -55,6 +55,8 @@ export const storeTablesOf = (family: string) =>
  * or the Organization change stream never refreshes its views.
  */
 export const storeViewRefreshedBy = {
+  // Unified canvas snapshot: settings, services, diff, volumes, configs, namespace and rule.
+  canvas: ["store_environment", "store_deployment"],
   environment: ["store_environment"],
   diff: ["store_environment", "store_deployment"],
   // Live and Failed follow Deployments; a check suite's verdict shows on one waiting for CI.

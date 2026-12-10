@@ -4,6 +4,7 @@ import { Schema } from "effect";
 import { storedHostname } from "./store-hostname";
 import { commandEnvironments } from "./store.contract";
 import { sameEnvironmentRef } from "./environment-ref";
+import { attachCompactDefaults, compactSettingDefault, copyCompactDefaults } from "./store-services";
 
 /** The mutation key of an Environment's pending writes; `store-write.ts` files each with its command. */
 export const storeWriteKey = (organizationSlug: string, key: string) => ["store-write", organizationSlug, key] as const;
@@ -286,8 +287,14 @@ const changeOf = (mark: Mark): Change[] => {
  * write's answer.
  */
 export function showPending<V extends ConfigView>(view: V, marks: readonly Mark[]): V {
-  if (view.view !== "environment") return view;
-  return { ...view, ...withPendingChanges(view, marks.flatMap(changeOf)) };
+  if (view.view === "environment") return { ...view, ...withPendingChanges(view, marks.flatMap(changeOf)) };
+  if (view.view === "canvas") {
+    const changes = marks.flatMap(changeOf);
+    if (changes.length === 0) return view;
+    attachCompactDefaults(view.settings, view.service_defaults, view.services.services);
+    return { ...view, settings: withPendingChanges(view.settings, changes) };
+  }
+  return view;
 }
 
 const isSecret = Schema.is(Schema.Struct({ secret: Schema.Unknown }));
@@ -302,11 +309,19 @@ export function withPendingChanges(view: EnvironmentView, changes: readonly Chan
   for (const change of changes) {
     if (change.op === "patch" || change.op === "rename") continue;
     let row = settings.find((candidate) => candidate.path === change.path);
-    if (!row && change.op === "set") settings.push(row = { path: change.path, value: null, default: null, apply: "staged" });
+    if (!row && change.op === "set") {
+      const compact = compactSettingDefault(view, change.path);
+      settings.push(row = {
+        path: change.path,
+        value: null,
+        default: compact?.default ?? null,
+        apply: compact?.apply ?? "staged",
+      });
+    }
     if (!row) continue;
     const value = change.op === "set" ? change.value : row.default;
     // Keeping a secret (`{"secret": true}`) keeps what it shows, a value or none.
     row.value = !isSecret(value) ? value : value.secret === true && isSecret(row.value) ? row.value : { secret: true };
   }
-  return { ...view, settings };
+  return copyCompactDefaults(view, { ...view, settings });
 }

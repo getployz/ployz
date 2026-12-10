@@ -1,5 +1,5 @@
 import {
-  Suspense, useEffect, useRef, useState,
+  Suspense, useEffect, useMemo, useRef, useState,
   type ReactNode,
 } from "react";
 import { useHydrated, useNavigate, useParams } from "@tanstack/react-router";
@@ -8,29 +8,46 @@ import { leaveFieldOnEscape } from "#/lib/escape-field";
 import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import { CanvasInspectorPending } from "./CanvasInspectorRouteStates";
 import { InspectorPresentation, inspectorExit } from "./CanvasInspectorHeader";
+import { useCanvasInspectorSelection } from "./useCanvasInspectorSelection";
 
 export function CanvasInspectorOverlay({
   children,
   canvas,
-  selection,
+  selection: explicitSelection,
 }: {
   children: ReactNode;
   canvas: ReactNode;
-  selection: { key: string; nodeId: string } | null;
+  selection?: { key: string; nodeId: string } | null;
 }) {
   const navigate = useNavigate();
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
+  const routeSelection = useCanvasInspectorSelection();
+  const selection = explicitSelection !== undefined
+    ? explicitSelection
+    : routeSelection.selectedNodeId
+      ? {
+        key: `${params.organizationSlug}/${params.projectSlug}/${params.environmentSlug}/${routeSelection.selectedServiceId ? "service" : "resource"}/${routeSelection.selectedNodeId}`,
+        nodeId: routeSelection.selectedNodeId,
+      }
+      : null;
   const workspaceRef = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLElement>(null);
   const previousNode = useRef<string | null>(null);
   const selectionKey = selection?.key ?? null;
-  const [preference, setPreference] = useState({ key: selectionKey, full: false });
+  const [fullscreenKey, setFullscreenKey] = useState<string | null>(null);
   const isHydrated = useHydrated();
-  const takeover = preference.key === selectionKey && preference.full;
+  const takeover = selectionKey !== null && fullscreenKey === selectionKey;
 
-  if (preference.key !== selectionKey) {
-    setPreference({ key: selectionKey, full: false });
-  }
+  useEffect(() => {
+    if (fullscreenKey !== null && fullscreenKey !== selectionKey) {
+      setFullscreenKey(null);
+    }
+  }, [fullscreenKey, selectionKey]);
+
+  const presentation = useMemo(() => ({
+    takeover,
+    toggleFullscreen: () => setFullscreenKey((current) => current === selectionKey ? null : selectionKey),
+  }), [takeover, selectionKey]);
 
   useEffect(() => {
     const workspace = workspaceRef.current;
@@ -89,10 +106,7 @@ export function CanvasInspectorOverlay({
             closeInspector();
           }}
         >
-          <InspectorPresentation value={{
-            takeover,
-            toggleFullscreen: () => setPreference({ key: selectionKey, full: !preference.full }),
-          }}>
+          <InspectorPresentation value={presentation}>
             <Suspense fallback={<CanvasInspectorPending />}>{children}</Suspense>
           </InspectorPresentation>
         </section>

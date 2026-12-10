@@ -220,16 +220,19 @@ export const sweepServiceDomainNotifications = Effect.fn("DomainAttentionNotific
         const view = yield* storeTry(() =>
           store.read(organizationId, query, { repositories: [], domains: domainsEvidence }),
         );
-        return yield* syncServiceDomainNotifications(organizationId, view.environment, view.domains, {
-          now,
-          everyDomainListed: true,
-          resolveServiceId: (serviceName) => storeTry(() => read({
+        const servicesByName = yield* Effect.cached(
+          storeTry(() => read({
             query: "services",
             environment,
           })).pipe(
-            Effect.map((servicesView) => servicesView.services.find((service) => service.name === serviceName)?.id ?? null),
-            Effect.catch(() => Effect.succeed(null)),
+            Effect.map((servicesView) => new Map(servicesView.services.map((service) => [service.name, service.id]))),
+            Effect.catch(() => Effect.succeed(new Map<string, string>())),
           ),
+        );
+        return yield* syncServiceDomainNotifications(organizationId, view.environment, view.domains, {
+          now,
+          everyDomainListed: true,
+          resolveServiceId: (serviceName) => Effect.map(servicesByName, (byName) => byName.get(serviceName) ?? null),
         });
       }).pipe(
         Effect.catchCause((cause) =>

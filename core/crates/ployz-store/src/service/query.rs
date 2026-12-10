@@ -107,7 +107,7 @@ pub enum RolloutEffect {
 }
 
 /// Where a Service's image comes from.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceKind {
     /// Nothing yet: a Deploy skips it.
@@ -153,12 +153,21 @@ pub(crate) fn services(
     query: &ServicesQuery,
 ) -> Result<ServicesView, RpcError> {
     let environment = scope::environment(tx, who, &query.environment)?;
-    let services = listed(tx, &environment)?
+    let review = review::review(tx, &environment)?;
+    services_with_review(tx, &environment, &review)
+}
+
+pub(crate) fn services_with_review(
+    tx: &mut dyn Tx,
+    environment: &scope::Environment,
+    review: &review::Review,
+) -> Result<ServicesView, RpcError> {
+    let services = listed_with_review(tx, environment, review)?
         .into_iter()
         .map(|listed| listed.listing)
         .collect();
     Ok(ServicesView {
-        environment: environment.summary,
+        environment: environment.summary.clone(),
         services,
     })
 }
@@ -206,6 +215,14 @@ struct Listed {
 /// Working State's Services, then deployed ones it dropped, sorted by name.
 fn listed(tx: &mut dyn Tx, environment: &scope::Environment) -> Result<Vec<Listed>, RpcError> {
     let review = review::review(tx, environment)?;
+    listed_with_review(tx, environment, &review)
+}
+
+fn listed_with_review(
+    tx: &mut dyn Tx,
+    environment: &scope::Environment,
+    review: &review::Review,
+) -> Result<Vec<Listed>, RpcError> {
     let built = crate::deployment::receipts(tx, &environment.summary.id)?;
     let rollouts = crate::deployment::rollouts(tx, &environment.summary.id, &review.head)?;
     let applied = &review.head.applied;

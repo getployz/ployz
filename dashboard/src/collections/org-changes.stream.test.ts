@@ -6,7 +6,8 @@ import { applyOrganizationChanges, watchOrganizationChanges } from "#/collection
 import * as readFunctions from "#/collections/read.functions";
 import { getDbClient } from "#/collections/scope";
 import { organizationKeys } from "#/modules/organization/organization-state.queries";
-import { environmentSettingsQuery, storeViewOptions } from "#/modules/config-store/store-view.queries";
+import { environmentKey } from "#/modules/config-store/environment-ref";
+import { environmentSettingsQuery, putAnswers, storeViewOptions } from "#/modules/config-store/store-view.queries";
 import { orgStoreSeed, orgStoreTableNames, subscribeOrgStoreTables } from "#/test/org-store-tables";
 
 class FakeEventSource extends EventTarget {
@@ -55,7 +56,7 @@ it("reloads a tab holding a removed Organization's caches once the stream names 
   }
 });
 
-it("rereads every change-log collection on every open", async () => {
+it("skips the first open and rereads every change-log collection on reconnect", async () => {
   vi.stubGlobal("EventSource", FakeEventSource);
   // The Org Store read answers with nothing new, so rereads settle without a network.
   vi.spyOn(readFunctions, "readCollectionServerFn").mockResolvedValue({ full: false, rows: [], deleted: [], cursor: "1" });
@@ -70,9 +71,12 @@ it("rereads every change-log collection on every open", async () => {
   });
   const stop = watchOrganizationChanges("acme", ORG_A, scope);
   try {
+    // First open: SSR / loaders already hydrated the tab, so skip the storm.
+    FakeEventSource.latest?.dispatchEvent(new Event("open"));
+    expect(fetched).toEqual(new Set());
+    // A reconnect never resumes, so it rereads every collection for gap recovery.
     FakeEventSource.latest?.dispatchEvent(new Event("open"));
     expect(fetched).toEqual(new Set(orgStoreTableNames));
-    // A reconnect never resumes, so it rereads again.
     await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
     fetched.clear();
     FakeEventSource.latest?.dispatchEvent(new Event("open"));
@@ -81,6 +85,37 @@ it("rereads every change-log collection on every open", async () => {
   } finally {
     stop();
     for (const subscription of active) subscription.unsubscribe();
+    await getDbClient(queryClient).cleanup();
+    queryClient.clear();
+  }
+});
+
+it("suppresses SSE echoes for Store views already answered up to that cursor, and refetches newer or reconnect events", async () => {
+  vi.stubGlobal("EventSource", FakeEventSource);
+  const queryClient = new QueryClient();
+  const scope = { queryClient, sessionId: "session", userId: "user" };
+  for (const get of Object.values(orgStoreTables)) vi.spyOn(get("acme", scope).utils, "refetch").mockResolvedValue([]);
+  const query = environmentSettingsQuery({ project: "web", environment: "production" });
+  const view = storeViewOptions("acme", scope, query);
+  const answer = { ok: true as const, value: { view: "environment" as const, environment: { id: "env", project: "web", name: "production", revision: 2 }, settings: [] } };
+  queryClient.setQueryData<unknown>(view.queryKey, answer);
+  await putAnswers(queryClient, "acme", new Set([environmentKey({ project: "web", environment: "production" })]), [{ query, result: answer }], 42);
+  const stop = watchOrganizationChanges("acme", ORG_A, scope);
+  try {
+    FakeEventSource.latest?.dispatchEvent(new Event("open"));
+    // Echo of this tab's own write (cursor <= 42): skipped.
+    FakeEventSource.latest?.dispatchEvent(new MessageEvent("changes", { data: JSON.stringify({ collections: ["store_environment"], cursor: 42 }) }));
+    expect(queryClient.getQueryState(view.queryKey)?.isInvalidated).toBe(false);
+    // Newer change from another actor (cursor > 42): refetched.
+    FakeEventSource.latest?.dispatchEvent(new MessageEvent("changes", { data: JSON.stringify({ collections: ["store_environment"], cursor: 43 }) }));
+    expect(queryClient.getQueryState(view.queryKey)?.isInvalidated).toBe(true);
+    // Clear invalidation, then verify reconnect (no cursor) still invalidates.
+    queryClient.setQueryData<unknown>(view.queryKey, answer);
+    expect(queryClient.getQueryState(view.queryKey)?.isInvalidated).toBe(false);
+    FakeEventSource.latest?.dispatchEvent(new Event("open"));
+    expect(queryClient.getQueryState(view.queryKey)?.isInvalidated).toBe(true);
+  } finally {
+    stop();
     await getDbClient(queryClient).cleanup();
     queryClient.clear();
   }

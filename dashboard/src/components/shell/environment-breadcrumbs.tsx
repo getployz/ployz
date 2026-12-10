@@ -100,12 +100,12 @@ function useStoreEnvironments(scope: EnvironmentScope) {
 }
 
 function ProjectCrumb({ scope }: { scope: EnvironmentScope }) {
-  const { result, failed, refetch } = useCachedStoreRead(scope.organizationSlug, projectsQuery());
+  const [open, setOpen] = useState(false);
+  const { result, failed, refetch } = useCachedStoreRead(scope.organizationSlug, open ? projectsQuery() : null);
   const projects = result?.ok ? result.value.projects : [];
   const retry = result?.ok !== true && (failed || result !== undefined) ? refetch : undefined;
   const navigate = useNavigate();
   const section = useDashboardSection();
-  const [open, setOpen] = useState(false);
   const go = (destination: DashboardDestination) => { setOpen(false); void navigate(destination); };
   return (
     <Popover open={open} onOpenChange={setOpen}>

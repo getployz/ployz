@@ -82,7 +82,7 @@ export function getRouter() {
       startPostHog(data.posthog, data.authSession, router);
     },
     defaultPreload: "intent",
-    defaultPreloadStaleTime: 0,
+    defaultPreloadStaleTime: 30_000,
     defaultPendingMs: 220,
     defaultPendingMinMs: 180,
     // A page opened for another Environment, Service or Server starts fresh, so no draft, spinner or open dialog carries over.

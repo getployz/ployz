@@ -282,3 +282,46 @@ it("keeps every place the canvas gave unplaced nodes in one write, once, and tak
     await done();
   }
 });
+
+it("writes multi-position batches in one updateCanvasPositionsBatchServerFn call", async () => {
+  const { collection, done } = await positions([]);
+  const now = new Date(5_000);
+  const stored = (resourceId: string, x: number, y: number): PositionRow => ({
+    id: resourceId, organizationId: "org", environmentId: "env", resourceType: "service", resourceId,
+    x, y, groupId: null, createdAt: now, updatedAt: now,
+  });
+  const batchFn = vi.spyOn(positionFunctions, "updateCanvasPositionsBatchServerFn").mockResolvedValue(asTestDouble<never>()({
+    data: [stored("s1", 100, 200), stored("s2", 300, 400)],
+  }));
+  try {
+    const { result } = renderHook(() => useCanvasPositionMutation({
+      organizationId: "org",
+      organizationSlug: "acme",
+      projectSlug: "shop",
+      environmentSlug: "production",
+    }));
+    act(() => {
+      result.current.savePositionsBatch([
+        { environmentId: "env", resourceType: "service", resourceId: "s1", x: 100.4, y: 199.6 },
+        { environmentId: "env", resourceType: "service", resourceId: "s2", x: 300, y: 400 },
+      ]);
+    });
+    await waitFor(() => {
+      expect(batchFn).toHaveBeenCalledTimes(1);
+      expect(collection.get("service:s1")).toMatchObject({ x: 100, y: 200 });
+      expect(collection.get("service:s2")).toMatchObject({ x: 300, y: 400 });
+    });
+    expect(batchFn.mock.calls[0]?.[0]).toEqual({
+      data: {
+        organizationSlug: "acme",
+        environmentId: "env",
+        positions: [
+          { resourceType: "service", resourceId: "s1", x: 100, y: 200 },
+          { resourceType: "service", resourceId: "s2", x: 300, y: 400 },
+        ],
+      },
+    });
+  } finally {
+    await done();
+  }
+});

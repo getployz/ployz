@@ -10,6 +10,7 @@ mod automation;
 mod branch;
 mod build;
 mod builders;
+mod canvas;
 pub mod catalog;
 mod client_sealed;
 mod command;

@@ -3,7 +3,7 @@ import { notFound } from "@tanstack/react-router";
 import type { EnvironmentRef } from "@ployz/sdk";
 import { prefetchRemote, prefetchRemotePages, scopeOf, streamRemote, type RouteDataContext } from "#/collections/route-data";
 import type { AwaitableQuery, ClusterQuery } from "./cluster-queries";
-import { configQuery, configsQuery, environmentsQuery, projectsQuery, requireView, storeDeploymentsOptions, storeViewOptions } from "./store-view.queries";
+import { canvasQuery, configQuery, environmentsQuery, projectsQuery, requireView, storeDeploymentsOptions, storeViewOptions } from "./store-view.queries";
 
 /** The Organization's Projects in the Config Store. */
 export async function requireStoreProjects(context: RouteDataContext, organizationSlug: string) {
@@ -48,12 +48,44 @@ export async function prefetchStoreEnvironment(context: RouteDataContext, organi
   ]);
 }
 
-/** The files of the Config `resourceId` names, if it names one: the one read a Config's drawer adds to its Environment's. */
-export async function prefetchStoreConfig(context: RouteDataContext, organizationSlug: string, environment: EnvironmentRef, resourceId: string) {
+/**
+ * Resolves the Environment while starting its Store and Remote reads in parallel, so navigation
+ * does not waterfall `canvas` or `deployments` behind the `environments` lookup.
+ */
+export async function requireStoreEnvironmentWith(
+  context: RouteDataContext,
+  input: { organizationSlug: string; projectSlug: string; environmentSlug: string },
+  queries: AwaitableQuery[],
+  ...reads: Array<Pick<FetchQueryOptions, "queryKey">>
+) {
+  const store = { project: input.projectSlug, environment: input.environmentSlug };
+  const prefetched = prefetchStoreEnvironment(context, input.organizationSlug, store, queries, ...reads);
+  try {
+    const environment = await requireStoreEnvironment(context, input);
+    await prefetched;
+    return environment;
+  } catch (error) {
+    void prefetched.catch(() => {});
+    throw error;
+  }
+}
+
+/**
+ * A resource drawer's reads: if `resourceId` names a Config, prefetch only its files; otherwise prefetch the Volume
+ * drawer's reads (`volumeReads`), so Config drawers never fetch Volume or member reads.
+ */
+export async function prefetchStoreResource(
+  context: RouteDataContext,
+  organizationSlug: string,
+  environment: EnvironmentRef,
+  resourceId: string,
+  ...volumeReads: Array<Pick<FetchQueryOptions, "queryKey">>
+) {
   const scope = scopeOf(context);
-  const ready = context.queryClient.ensureQueryData(storeViewOptions(organizationSlug, scope, configsQuery(environment))).then((result) => {
-    const config = result.ok ? result.value.configs.find((candidate) => candidate.id === resourceId) : undefined;
-    return config && context.queryClient.prefetchQuery(storeViewOptions(organizationSlug, scope, configQuery(environment, `@${config.id}`)));
+  const ready = context.queryClient.ensureQueryData(storeViewOptions(organizationSlug, scope, canvasQuery(environment))).then((result) => {
+    const config = result.ok ? result.value.configs.configs.find((candidate) => candidate.id === resourceId) : undefined;
+    if (config) return context.queryClient.prefetchQuery(storeViewOptions(organizationSlug, scope, configQuery(environment, `@${config.id}`)));
+    return prefetchRemote(context, ...volumeReads);
   // The drawer fetches the same reads itself when this prefetch fails.
   }).catch(() => {});
   if (environmentManager.isServer()) await ready;

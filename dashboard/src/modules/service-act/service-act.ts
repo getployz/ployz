@@ -5,6 +5,11 @@ export const SERVICE_ACT_STATES = ["accepted", "running", "done", "failed", "unk
 export type ServiceActState = (typeof SERVICE_ACT_STATES)[number];
 export const SERVICE_ACT_VERBS = ["restart", "start", "stop"] as const satisfies readonly ServiceVerb[];
 
+export const EnvironmentActSubject = Schema.Struct({
+  organizationSlug: Schema.NonEmptyString,
+  environmentId: Schema.NonEmptyString,
+});
+
 export const ServiceSubject = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
   environmentId: Schema.NonEmptyString,
