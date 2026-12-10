@@ -8,7 +8,9 @@ use ployz_build::{
 use ployz_core::{DeployIntent, MachineId, Placement, ServiceName};
 use thiserror::Error;
 
+#[cfg(feature = "ui")]
 mod local;
+#[cfg(feature = "ui")]
 pub use local::{LocalImage, execute_local, export_local_cache};
 mod remote;
 mod reuse;
@@ -315,6 +317,7 @@ pub fn bind(intent: &mut DeployIntent, builds: &[BuiltService]) -> Result<(), Er
     Ok(())
 }
 
+#[cfg(feature = "ui")]
 fn invalid(message: impl Into<String>) -> Error {
     Error::Invalid(message.into())
 }

@@ -45,7 +45,7 @@ hex = "0.4.3"
 hpke = { version = "0.13.0", default-features = false, features = ["x25519", "alloc"] }
 ipnet = "2.12.1"
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
-ployz = { path = "../ployz" }
+ployz-connect.workspace = true
 ployz-testkit.workspace = true
 ployzd-core = { workspace = true, features = ["test-support"] }
 rand_core = { version = "0.9.5", features = ["os_rng"] }

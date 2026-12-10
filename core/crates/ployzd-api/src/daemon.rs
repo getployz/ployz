@@ -1405,7 +1405,7 @@ exit 0
     /// proof of the reset: for the last Server nothing is left to ask afterwards.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_leave_over_management_gets_its_reply_through_the_reset() {
-        use ployz::connect::{Connector as _, ManagementRelay, SystemConnector};
+        use ployz_connect::connect::{Connector as _, ManagementRelay, SystemConnector};
 
         let (_relays, relay_url, _relay) = iroh::test_utils::run_relay_server().await.unwrap();
         let root = TestDir::new("ployzd-daemon-leave-reply");
@@ -1436,7 +1436,8 @@ exit 0
                 iroh::tls::CaTlsConfig::insecure_skip_verify(),
             ))
             .connect(
-                &ployz::context::Connection::management(capability.to_secret_string()).unwrap(),
+                &ployz_connect::context::Connection::management(capability.to_secret_string())
+                    .unwrap(),
             )
             .await
             .unwrap();

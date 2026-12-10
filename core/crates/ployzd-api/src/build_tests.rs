@@ -344,10 +344,10 @@ async fn until_fake_docker(
 }
 
 fn failure(
-    result: Result<Vec<ployz::build::BuiltService>, ployz::build::Error>,
-) -> ployz::build::RemoteBuildFailure {
+    result: Result<Vec<ployz_connect::build::BuiltService>, ployz_connect::build::Error>,
+) -> ployz_connect::build::RemoteBuildFailure {
     match result {
-        Err(ployz::build::Error::RemoteBuild { outcome }) => *outcome,
+        Err(ployz_connect::build::Error::RemoteBuild { outcome }) => *outcome,
         other => panic!("expected remote Build failure evidence: {other:?}"),
     }
 }
@@ -576,7 +576,7 @@ async fn captured_build_crosses_owned_rpc_and_returns_only_remote_image_evidence
     let fixture = Fixture::new().await;
     let capture = fixture.capture();
     fs::write(fixture.root.join("project/payload"), "later-edit").unwrap();
-    let client = ployz::connect::connect(
+    let client = ployz_connect::connect::connect(
         Path::new("/missing-test-config"),
         Some(fixture.address.as_str()),
         None,
@@ -584,7 +584,7 @@ async fn captured_build_crosses_owned_rpc_and_returns_only_remote_image_evidence
     .await
     .unwrap();
     let events = Mutex::new(Vec::new());
-    let images = ployz::build::execute_remote_images(
+    let images = ployz_connect::build::execute_remote_images(
         capture,
         &client,
         fixture.machine.id,
@@ -628,7 +628,7 @@ async fn captured_build_crosses_owned_rpc_and_returns_only_remote_image_evidence
 async fn builds_at_once(fixture: &Fixture, count: usize) -> (Vec<bool>, String) {
     fs::write(&fixture.policy.configuration_file, "min_free_bytes: 1").unwrap();
     fs::write(fixture.root.join("hold-build"), "").unwrap();
-    let client = ployz::connect::connect(
+    let client = ployz_connect::connect::connect(
         Path::new("/missing-test-config"),
         Some(fixture.address.as_str()),
         None,
@@ -636,7 +636,7 @@ async fn builds_at_once(fixture: &Fixture, count: usize) -> (Vec<bool>, String) 
     .await
     .unwrap();
     let build = |queued: mpsc::Sender<()>| {
-        ployz::build::execute_remote_images(
+        ployz_connect::build::execute_remote_images(
             fixture.capture(),
             &client,
             fixture.machine.id,
@@ -751,14 +751,14 @@ async fn a_build_that_cannot_read_its_disk_frees_cache_though_another_waits() {
 #[tokio::test]
 async fn retained_build_images_do_not_block_same_machine_mutation() {
     let fixture = Fixture::new().await;
-    let client = ployz::connect::connect(
+    let client = ployz_connect::connect::connect(
         Path::new("/missing-test-config"),
         Some(fixture.address.as_str()),
         None,
     )
     .await
     .unwrap();
-    let retained = ployz::build::execute_remote_images(
+    let retained = ployz_connect::build::execute_remote_images(
         fixture.capture(),
         &client,
         fixture.machine.id,
@@ -802,7 +802,7 @@ async fn oversized_diagnostics_still_return_a_definite_terminal_failure() {
     let fixture = Fixture::new().await;
     let capture = fixture.capture();
     fs::write(fixture.root.join("oversized-error"), "").unwrap();
-    let client = ployz::connect::connect(
+    let client = ployz_connect::connect::connect(
         Path::new("/missing-test-config"),
         Some(fixture.address.as_str()),
         None,
@@ -810,7 +810,7 @@ async fn oversized_diagnostics_still_return_a_definite_terminal_failure() {
     .await
     .unwrap();
     let result = failure(
-        ployz::build::execute_remote_images(
+        ployz_connect::build::execute_remote_images(
             capture,
             &client,
             fixture.machine.id,
@@ -821,7 +821,7 @@ async fn oversized_diagnostics_still_return_a_definite_terminal_failure() {
         )
         .await,
     );
-    let ployz::build::RemoteBuildFailure::Failed {
+    let ployz_connect::build::RemoteBuildFailure::Failed {
         stage,
         message,
         work,
@@ -982,7 +982,7 @@ async fn active_cancellation_confirms_cleanup_or_quarantines_uncertain_terminati
             fs::write(fixture.root.join("fail-cleanup"), "").unwrap();
         }
         let capture = fixture.capture();
-        let client = ployz::connect::connect(
+        let client = ployz_connect::connect::connect(
             Path::new("/missing-test-config"),
             Some(fixture.address.as_str()),
             None,
@@ -992,7 +992,7 @@ async fn active_cancellation_confirms_cleanup_or_quarantines_uncertain_terminati
         let cancellation = tokio_util::sync::CancellationToken::new();
         let cancel = cancellation.clone();
         let result = failure(
-            ployz::build::execute_remote_images(
+            ployz_connect::build::execute_remote_images(
                 capture,
                 &client,
                 fixture.machine.id,
@@ -1009,7 +1009,10 @@ async fn active_cancellation_confirms_cleanup_or_quarantines_uncertain_terminati
         );
         if uncertain {
             assert!(
-                matches!(result, ployz::build::RemoteBuildFailure::Unknown { .. }),
+                matches!(
+                    result,
+                    ployz_connect::build::RemoteBuildFailure::Unknown { .. }
+                ),
                 "{result:?}"
             );
             assert!(
@@ -1017,7 +1020,7 @@ async fn active_cancellation_confirms_cleanup_or_quarantines_uncertain_terminati
             );
         } else {
             assert!(
-                matches!(result, ployz::build::RemoteBuildFailure::Failed { stage: Stage::Building, message, .. } if message.contains("cancel"))
+                matches!(result, ployz_connect::build::RemoteBuildFailure::Failed { stage: Stage::Building, message, .. } if message.contains("cancel"))
             );
             assert!(Admission::try_acquire_with(&fixture.policy).is_ok());
         }
@@ -1084,7 +1087,7 @@ async fn terminal_failures_preserve_completed_images_and_uncertain_targets() {
         let fixture = Fixture::new().await;
         let capture = fixture.capture();
         fs::write(fixture.root.join(failed), "").unwrap();
-        let client = ployz::connect::connect(
+        let client = ployz_connect::connect::connect(
             Path::new("/missing-test-config"),
             Some(fixture.address.as_str()),
             None,
@@ -1092,7 +1095,7 @@ async fn terminal_failures_preserve_completed_images_and_uncertain_targets() {
         .await
         .unwrap();
         let result = failure(
-            ployz::build::execute_remote_images(
+            ployz_connect::build::execute_remote_images(
                 capture,
                 &client,
                 fixture.machine.id,
@@ -1104,14 +1107,18 @@ async fn terminal_failures_preserve_completed_images_and_uncertain_targets() {
             .await,
         );
         let work = match result {
-            ployz::build::RemoteBuildFailure::Unknown { work, .. } if failed == "fail-cleanup" => {
+            ployz_connect::build::RemoteBuildFailure::Unknown { work, .. }
+                if failed == "fail-cleanup" =>
+            {
                 work
             }
-            ployz::build::RemoteBuildFailure::Failed { work, .. } if failed != "fail-cleanup" => {
+            ployz_connect::build::RemoteBuildFailure::Failed { work, .. }
+                if failed != "fail-cleanup" =>
+            {
                 work
             }
-            other @ (ployz::build::RemoteBuildFailure::Failed { .. }
-            | ployz::build::RemoteBuildFailure::Unknown { .. }) => {
+            other @ (ployz_connect::build::RemoteBuildFailure::Failed { .. }
+            | ployz_connect::build::RemoteBuildFailure::Unknown { .. }) => {
                 panic!("unexpected terminal result: {other:?}")
             }
         };
@@ -1186,7 +1193,7 @@ async fn captured_client_cancels_in_queue_without_uploading() {
     let (_active, mut response) = fixture.request(Output::Load).await;
     assert!(matches!(event(&mut response).await, Event::Admitted { .. }));
     let capture = fixture.capture();
-    let client = ployz::connect::connect(
+    let client = ployz_connect::connect::connect(
         Path::new("/missing-test-config"),
         Some(fixture.address.as_str()),
         None,
@@ -1195,7 +1202,7 @@ async fn captured_client_cancels_in_queue_without_uploading() {
     .unwrap();
     let cancellation = tokio_util::sync::CancellationToken::new();
     let result = failure(
-        ployz::build::execute_remote_images(
+        ployz_connect::build::execute_remote_images(
             capture,
             &client,
             fixture.machine.id,
@@ -1212,7 +1219,7 @@ async fn captured_client_cancels_in_queue_without_uploading() {
         .await,
     );
     assert!(
-        matches!(result, ployz::build::RemoteBuildFailure::Failed { stage: Stage::Queued, message, .. } if message.contains("cancelled"))
+        matches!(result, ployz_connect::build::RemoteBuildFailure::Failed { stage: Stage::Queued, message, .. } if message.contains("cancelled"))
     );
     assert!(!fixture.root.join("executed").exists());
 }
@@ -1223,7 +1230,7 @@ async fn client_waits_past_connection_deadline_and_uploads_only_after_admission(
     let (active, mut response) = fixture.request(Output::Load).await;
     assert!(matches!(event(&mut response).await, Event::Admitted { .. }));
     let capture = fixture.capture();
-    let client = ployz::connect::connect(
+    let client = ployz_connect::connect::connect(
         Path::new("/missing-test-config"),
         Some(fixture.address.as_str()),
         None,
@@ -1233,7 +1240,7 @@ async fn client_waits_past_connection_deadline_and_uploads_only_after_admission(
     let (waiting, mut observed) = mpsc::channel(1);
     let selected = fixture.machine.id;
     let execution = tokio::spawn(async move {
-        ployz::build::execute_remote_images(
+        ployz_connect::build::execute_remote_images(
             capture,
             &client,
             selected,
@@ -1310,14 +1317,14 @@ async fn host_configuration_and_cache_clearing_share_remote_admission() {
 async fn dropping_completed_build_releases_only_its_temporary_tags() {
     for stopping in [false, true] {
         let fixture = Fixture::new().await;
-        let client = ployz::connect::connect(
+        let client = ployz_connect::connect::connect(
             Path::new("/missing-test-config"),
             Some(fixture.address.as_str()),
             None,
         )
         .await
         .unwrap();
-        let images = ployz::build::execute_remote_images(
+        let images = ployz_connect::build::execute_remote_images(
             fixture.capture(),
             &client,
             fixture.machine.id,
@@ -1330,7 +1337,7 @@ async fn dropping_completed_build_releases_only_its_temporary_tags() {
         .unwrap();
         let next = tokio::time::timeout(
             Duration::from_secs(5),
-            ployz::build::execute_remote_images(
+            ployz_connect::build::execute_remote_images(
                 fixture.capture(),
                 &client,
                 fixture.machine.id,
@@ -1370,7 +1377,7 @@ async fn a_sealed_value_opens_into_a_private_file_and_never_into_the_output() {
     let cluster = ployzd_core::sealed_env::test_support::Cluster::new();
     let fixture = Fixture::with(|_| {}, Some(cluster.dir.0.clone())).await;
     let capture = fixture.capture_with(Some(&cluster));
-    let client = ployz::connect::connect(
+    let client = ployz_connect::connect::connect(
         Path::new("/missing-test-config"),
         Some(fixture.address.as_str()),
         None,
@@ -1378,7 +1385,7 @@ async fn a_sealed_value_opens_into_a_private_file_and_never_into_the_output() {
     .await
     .unwrap();
     let output = Mutex::new(Vec::new());
-    let built = ployz::build::execute_remote_images(
+    let built = ployz_connect::build::execute_remote_images(
         capture,
         &client,
         fixture.machine.id,
@@ -1441,14 +1448,14 @@ async fn a_sealed_value_read_only_by_mount_builds_with_no_arg_override() {
         Some(&cluster),
         "FROM scratch\nRUN --mount=type=secret,id=NPM_TOKEN true\nCOPY payload /payload\n",
     );
-    let client = ployz::connect::connect(
+    let client = ployz_connect::connect::connect(
         Path::new("/missing-test-config"),
         Some(fixture.address.as_str()),
         None,
     )
     .await
     .unwrap();
-    ployz::build::execute_remote_images(
+    ployz_connect::build::execute_remote_images(
         capture,
         &client,
         fixture.machine.id,
@@ -1481,7 +1488,7 @@ async fn a_failed_sealed_arg_build_removes_its_private_override() {
     let fixture = Fixture::with(|_| {}, Some(cluster.dir.0.clone())).await;
     fs::write(fixture.root.join("fail-after-output"), "").unwrap();
     let capture = fixture.capture_with(Some(&cluster));
-    let client = ployz::connect::connect(
+    let client = ployz_connect::connect::connect(
         Path::new("/missing-test-config"),
         Some(fixture.address.as_str()),
         None,
@@ -1489,7 +1496,7 @@ async fn a_failed_sealed_arg_build_removes_its_private_override() {
     .await
     .unwrap();
     let result = failure(
-        ployz::build::execute_remote_images(
+        ployz_connect::build::execute_remote_images(
             capture,
             &client,
             fixture.machine.id,
@@ -1502,7 +1509,7 @@ async fn a_failed_sealed_arg_build_removes_its_private_override() {
     );
     assert!(matches!(
         result,
-        ployz::build::RemoteBuildFailure::Failed {
+        ployz_connect::build::RemoteBuildFailure::Failed {
             stage: Stage::Building,
             ..
         }
@@ -1527,7 +1534,7 @@ async fn a_cancelled_sealed_build_leaves_no_opened_file_even_in_a_retained_root(
             fs::write(fixture.root.join("fail-cleanup"), "").unwrap();
         }
         let capture = fixture.capture_with(Some(&cluster));
-        let client = ployz::connect::connect(
+        let client = ployz_connect::connect::connect(
             Path::new("/missing-test-config"),
             Some(fixture.address.as_str()),
             None,
@@ -1537,7 +1544,7 @@ async fn a_cancelled_sealed_build_leaves_no_opened_file_even_in_a_retained_root(
         let cancellation = tokio_util::sync::CancellationToken::new();
         let cancel = cancellation.clone();
         let result = failure(
-            ployz::build::execute_remote_images(
+            ployz_connect::build::execute_remote_images(
                 capture,
                 &client,
                 fixture.machine.id,
@@ -1559,7 +1566,10 @@ async fn a_cancelled_sealed_build_leaves_no_opened_file_even_in_a_retained_root(
         let upload_root = fixture.policy.state_directory.join("build-upload");
         if uncertain {
             assert!(
-                matches!(result, ployz::build::RemoteBuildFailure::Unknown { .. }),
+                matches!(
+                    result,
+                    ployz_connect::build::RemoteBuildFailure::Unknown { .. }
+                ),
                 "{result:?}"
             );
             assert!(upload_root.is_dir(), "an uncertain upload root is retained");
@@ -1567,7 +1577,7 @@ async fn a_cancelled_sealed_build_leaves_no_opened_file_even_in_a_retained_root(
             assert!(
                 matches!(
                     result,
-                    ployz::build::RemoteBuildFailure::Failed {
+                    ployz_connect::build::RemoteBuildFailure::Failed {
                         stage: Stage::Building,
                         ..
                     }
@@ -1606,9 +1616,10 @@ async fn a_build_whose_device_goes_before_its_upload_ends_opens_no_sealed_value(
     let fixture = Fixture::with(|_| {}, Some(cluster.dir.0.clone())).await;
     let (device, address) = fixture.device_in_two_slots().await;
     let capture = fixture.capture_with(Some(&cluster));
-    let client = ployz::connect::connect(Path::new("/missing-test-config"), Some(&address), None)
-        .await
-        .unwrap();
+    let client =
+        ployz_connect::connect::connect(Path::new("/missing-test-config"), Some(&address), None)
+            .await
+            .unwrap();
     let (admitted, uploading) = std::sync::mpsc::channel::<()>();
     let (removed, removal) = std::sync::mpsc::channel::<()>();
     let paused = std::sync::atomic::AtomicBool::new(false);
@@ -1629,7 +1640,7 @@ async fn a_build_whose_device_goes_before_its_upload_ends_opens_no_sealed_value(
             removed.send(()).unwrap();
         }
     });
-    let result = ployz::build::execute_remote_images(
+    let result = ployz_connect::build::execute_remote_images(
         capture,
         &client,
         fixture.machine.id,
@@ -1664,9 +1675,10 @@ async fn a_running_build_whose_device_goes_has_stopped_when_its_removal_returns(
     let fixture = Fixture::with(|_| {}, Some(cluster.dir.0.clone())).await;
     let (device, address) = fixture.device_in_two_slots().await;
     let capture = fixture.capture_with(Some(&cluster));
-    let client = ployz::connect::connect(Path::new("/missing-test-config"), Some(&address), None)
-        .await
-        .unwrap();
+    let client =
+        ployz_connect::connect::connect(Path::new("/missing-test-config"), Some(&address), None)
+            .await
+            .unwrap();
     // The execution thread waits, once the Build said it stopped, until the removal is
     // looked at: what the removal's caller sees can't depend on that thread's pace.
     let (looked, returning) = std::sync::mpsc::channel::<()>();
@@ -1690,7 +1702,7 @@ async fn a_running_build_whose_device_goes_has_stopped_when_its_removal_returns(
         (building, opened)
     };
     let (result, (building, opened)) = tokio::join!(
-        ployz::build::execute_remote_images(
+        ployz_connect::build::execute_remote_images(
             capture,
             &client,
             fixture.machine.id,
@@ -1719,13 +1731,14 @@ async fn a_queued_build_ends_with_its_device() {
     let (_active, mut response) = fixture.request(Output::Load).await;
     assert!(matches!(event(&mut response).await, Event::Admitted { .. }));
     let capture = fixture.capture_with(Some(&cluster));
-    let client = ployz::connect::connect(Path::new("/missing-test-config"), Some(&address), None)
-        .await
-        .unwrap();
+    let client =
+        ployz_connect::connect::connect(Path::new("/missing-test-config"), Some(&address), None)
+            .await
+            .unwrap();
     let (queued, mut waiting) = mpsc::channel(1);
     let selected = fixture.machine.id;
     let execution = tokio::spawn(async move {
-        ployz::build::execute_remote_images(
+        ployz_connect::build::execute_remote_images(
             capture,
             &client,
             selected,
@@ -1749,7 +1762,7 @@ async fn a_queued_build_ends_with_its_device() {
         .expect("the queued Build waited for a slot once its Device's removal returned")
         .unwrap();
     assert!(
-        matches!(failure(result), ployz::build::RemoteBuildFailure::Failed { stage: Stage::Queued, message, .. } if message.contains("no longer has Full access"))
+        matches!(failure(result), ployz_connect::build::RemoteBuildFailure::Failed { stage: Stage::Queued, message, .. } if message.contains("no longer has Full access"))
     );
     assert!(!fixture.root.join("executed").exists());
 }
@@ -1763,9 +1776,10 @@ async fn a_removal_says_when_a_build_cannot_confirm_it_stopped() {
     let fixture = Fixture::with(|_| {}, Some(cluster.dir.0.clone())).await;
     let (device, address) = fixture.device_in_two_slots().await;
     let capture = fixture.capture_with(Some(&cluster));
-    let client = ployz::connect::connect(Path::new("/missing-test-config"), Some(&address), None)
-        .await
-        .unwrap();
+    let client =
+        ployz_connect::connect::connect(Path::new("/missing-test-config"), Some(&address), None)
+            .await
+            .unwrap();
     fs::write(fixture.root.join("hold-build"), "").unwrap();
     fs::write(fixture.root.join("fail-cleanup"), "").unwrap();
     let remove = async {
@@ -1788,7 +1802,7 @@ async fn a_removal_says_when_a_build_cannot_confirm_it_stopped() {
         (removed, opened)
     };
     let (result, (removed, opened)) = tokio::join!(
-        ployz::build::execute_remote_images(
+        ployz_connect::build::execute_remote_images(
             capture,
             &client,
             fixture.machine.id,
@@ -1806,7 +1820,7 @@ async fn a_removal_says_when_a_build_cannot_confirm_it_stopped() {
     assert!(opened.is_empty(), "{opened:?}");
     assert!(matches!(
         failure(result),
-        ployz::build::RemoteBuildFailure::Unknown { .. }
+        ployz_connect::build::RemoteBuildFailure::Unknown { .. }
     ));
 }
 
@@ -1819,11 +1833,12 @@ async fn a_build_that_ended_unconfirmed_before_its_removal_stays_reported_until_
     let fixture = Fixture::with(|_| {}, Some(cluster.dir.0.clone())).await;
     let (device, address) = fixture.device_in_two_slots().await;
     let capture = fixture.capture_with(Some(&cluster));
-    let client = ployz::connect::connect(Path::new("/missing-test-config"), Some(&address), None)
-        .await
-        .unwrap();
+    let client =
+        ployz_connect::connect::connect(Path::new("/missing-test-config"), Some(&address), None)
+            .await
+            .unwrap();
     fs::write(fixture.root.join("fail-cleanup"), "").unwrap();
-    let result = ployz::build::execute_remote_images(
+    let result = ployz_connect::build::execute_remote_images(
         capture,
         &client,
         fixture.machine.id,
@@ -1835,7 +1850,7 @@ async fn a_build_that_ended_unconfirmed_before_its_removal_stays_reported_until_
     .await;
     assert!(matches!(
         failure(result),
-        ployz::build::RemoteBuildFailure::Unknown { .. }
+        ployz_connect::build::RemoteBuildFailure::Unknown { .. }
     ));
 
     let removed = fixture
@@ -1872,7 +1887,7 @@ async fn a_sealed_value_this_machine_cannot_open_fails_closed_before_docker() {
     for key_dir in [None, Some(other_key.dir.0.clone())] {
         let fixture = Fixture::with(|_| {}, key_dir).await;
         let capture = fixture.capture_with(Some(&sealed_by));
-        let client = ployz::connect::connect(
+        let client = ployz_connect::connect::connect(
             Path::new("/missing-test-config"),
             Some(fixture.address.as_str()),
             None,
@@ -1880,7 +1895,7 @@ async fn a_sealed_value_this_machine_cannot_open_fails_closed_before_docker() {
         .await
         .unwrap();
         let result = failure(
-            ployz::build::execute_remote_images(
+            ployz_connect::build::execute_remote_images(
                 capture,
                 &client,
                 fixture.machine.id,
@@ -1891,7 +1906,7 @@ async fn a_sealed_value_this_machine_cannot_open_fails_closed_before_docker() {
             )
             .await,
         );
-        let ployz::build::RemoteBuildFailure::Failed { stage, message, .. } = result else {
+        let ployz_connect::build::RemoteBuildFailure::Failed { stage, message, .. } = result else {
             panic!("{result:?}");
         };
         assert_eq!(stage, Stage::Preparation);
@@ -1922,7 +1937,7 @@ async fn a_build_queues_behind_startup_cleanup_and_then_runs() {
     fixture.service.builds.clean_up_abandoned();
 
     let capture = fixture.capture();
-    let client = ployz::connect::connect(
+    let client = ployz_connect::connect::connect(
         Path::new("/missing-test-config"),
         Some(fixture.address.as_str()),
         None,
@@ -1932,7 +1947,7 @@ async fn a_build_queues_behind_startup_cleanup_and_then_runs() {
     let (waiting, mut observed) = mpsc::channel(1);
     let selected = fixture.machine.id;
     let execution = tokio::spawn(async move {
-        ployz::build::execute_remote_images(
+        ployz_connect::build::execute_remote_images(
             capture,
             &client,
             selected,
@@ -2028,8 +2043,8 @@ async fn set_concurrency(fixture: &Fixture, value: u8) {
         .unwrap();
 }
 
-async fn client(fixture: &Fixture) -> ployz::connect::Client {
-    ployz::connect::connect(
+async fn client(fixture: &Fixture) -> ployz_connect::connect::Client {
+    ployz_connect::connect::connect(
         Path::new("/missing-test-config"),
         Some(fixture.address.as_str()),
         None,
@@ -2063,7 +2078,7 @@ async fn an_admission_recovering_a_slot_queues_and_holds_no_one_else_back() {
     let client = client(&fixture).await;
     let result = tokio::time::timeout(
         Duration::from_secs(20),
-        ployz::build::execute_remote_images(
+        ployz_connect::build::execute_remote_images(
             capture,
             &client,
             fixture.machine.id,
@@ -2119,7 +2134,7 @@ async fn a_build_waits_for_a_recovery_its_requester_left() {
     let (queued, mut heard) = mpsc::channel(1);
     let selected = fixture.machine.id;
     let execution = tokio::spawn(async move {
-        ployz::build::execute_remote_images(
+        ployz_connect::build::execute_remote_images(
             capture,
             &client,
             selected,

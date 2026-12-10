@@ -21,8 +21,10 @@ use iroh::{
     test_utils::run_relay_server,
     tls::CaTlsConfig,
 };
-use ployz::{
-    connect::{ConnectError, Connector, ManagementRelay, SystemConnector, open_grant_registry},
+use ployz_connect::{
+    connect::{
+        CallError, ConnectError, Connector, ManagementRelay, SystemConnector, open_grant_registry,
+    },
     context::Connection,
 };
 use ployz_core::{
@@ -93,9 +95,10 @@ async fn two_holders_of_one_capability_stay_independent_through_the_relay() {
     };
     let cli = process().connect(&connection(&capability)).await.unwrap();
     activate(cli.clone()).await;
-    let cloud = ployz::sdk::connect_connections(vec![connection(&capability)], process())
-        .await
-        .unwrap();
+    let cloud =
+        ployz_connect::connect::connect_connections(vec![connection(&capability)], process())
+            .await
+            .unwrap();
     for _ in 0..3 {
         tokio::time::timeout(Duration::from_secs(5), describe(cli.clone()))
             .await
@@ -151,13 +154,14 @@ async fn a_held_session_with_a_silent_relay_does_not_stall_the_next_dial() {
                 .relay_only(),
         ),
     );
-    let held = ployz::sdk::connect_connections(vec![connection(&capability)], process.clone())
-        .await
-        .unwrap();
+    let held =
+        ployz_connect::connect::connect_connections(vec![connection(&capability)], process.clone())
+            .await
+            .unwrap();
     proxy.freeze();
     let next = tokio::time::timeout(
         Duration::from_secs(5),
-        ployz::sdk::connect_connections(vec![connection(&capability)], process),
+        ployz_connect::connect::connect_connections(vec![connection(&capability)], process),
     )
     .await
     .expect("the next dial waited on the held session's silent relay connection")
@@ -482,7 +486,7 @@ async fn a_management_proof_admits_only_the_connection_it_was_made_on() {
         .connect(machine.clone(), MANAGEMENT_ALPN)
         .await
         .unwrap();
-    let proof = ployz::connect::management_proof(&original, &capability)
+    let proof = ployz_connect::connect::management_proof(&original, &capability)
         .unwrap()
         .to_bytes();
     let replayed = eavesdropper
@@ -721,10 +725,12 @@ async fn verification_racing_removal_does_not_revoke_the_saved_candidate() {
     let previous = connector.connect(&connection(&old)).await.unwrap();
     let replacement = rotate(previous.clone()).await;
     // Cloud has not committed replacement publication: negotiation may only verify identity.
-    let verified =
-        ployz::sdk::connect_connections(vec![connection(&replacement)], connector.clone())
-            .await
-            .unwrap();
+    let verified = ployz_connect::connect::connect_connections(
+        vec![connection(&replacement)],
+        connector.clone(),
+    )
+    .await
+    .unwrap();
     assert_eq!(local.record().accepted_client(&cloud()), Some(old_key));
     // Removal wins publication and retains only the previous saved capability.
     MachineRpcClient::new(previous.clone())
@@ -1072,7 +1078,7 @@ async fn v0_3_4_tunnel(
     let client = raw_endpoint(relay_url).await;
     let connection = client.connect(machine.clone(), TUNNEL_ALPN).await.unwrap();
     let (mut send, mut recv) = connection.open_bi().await.unwrap();
-    let proof = ployz::connect::management_proof(&connection, capability).unwrap();
+    let proof = ployz_connect::connect::management_proof(&connection, capability).unwrap();
     send.write_all(&proof.to_bytes()).await.unwrap();
     send.write_u8(u8::try_from(target.len()).unwrap())
         .await
@@ -1195,9 +1201,12 @@ async fn contract() {
     wait_until(|| gate.active.load(Ordering::SeqCst) == 0).await;
     gate.hold.store(false, Ordering::SeqCst);
     assert_eq!(describe(channel.clone()).await.unwrap(), machine_id);
-    let session = ployz::sdk::connect_connections(vec![connection(&capability)], connector.clone())
-        .await
-        .unwrap();
+    let session = ployz_connect::connect::connect_connections(
+        vec![connection(&capability)],
+        connector.clone(),
+    )
+    .await
+    .unwrap();
     let removal_connection = observed.recv().await.unwrap();
 
     // Revocation must also reach a peer that completed TLS but delayed its first stream.
@@ -1252,12 +1261,12 @@ async fn contract() {
     let cli_dir = tempfile::tempdir().unwrap();
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(cli_dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-    let config = ployz::context::Config::new(
+    let config = ployz_connect::context::Config::new(
         cli_dir.path().join("config.yaml"),
         Some("cloud".into()),
         std::collections::BTreeMap::from([(
             "cloud".into(),
-            ployz::context::Context {
+            ployz_connect::context::Context {
                 connections: vec![connection(&delayed_capability)],
             },
         )]),
@@ -1279,7 +1288,7 @@ async fn contract() {
     tokio::time::timeout(Duration::from_secs(10), activated_connection.closed())
         .await
         .unwrap();
-    let saved = ployz::context::Config::load(config.path()).unwrap();
+    let saved = ployz_connect::context::Config::load(config.path()).unwrap();
     let resumed = connector
         .connect(
             saved
@@ -1301,7 +1310,7 @@ async fn contract() {
     // A proof that arrives after rotation is judged by the record it arrives under.
     let (mut send, _recv) = waiting.open_bi().await.unwrap();
     send.write_all(
-        &ployz::connect::management_proof(&waiting, &delayed_capability)
+        &ployz_connect::connect::management_proof(&waiting, &delayed_capability)
             .unwrap()
             .to_bytes(),
     )
@@ -1324,17 +1333,23 @@ async fn contract() {
 
     // Exercise Cloud's actual SDK path. A replaced key's refusal is not confirmation;
     // the SDK must preserve the daemon's identity refusal.
-    let session = ployz::sdk::connect_connections(vec![connection(&capability)], connector.clone())
-        .await
-        .unwrap();
+    let session = ployz_connect::connect::connect_connections(
+        vec![connection(&capability)],
+        connector.clone(),
+    )
+    .await
+    .unwrap();
     let removal_connection = observed.recv().await.unwrap();
-    let replaced =
-        match ployz::sdk::connect_expecting(vec![connection(&abandoned)], connector.clone(), None)
-            .await
-        {
-            Ok(_) => panic!("abandoned capability must be refused"),
-            Err(error) => refused(error),
-        };
+    let replaced = match ployz_connect::connect::connect_expecting(
+        vec![connection(&abandoned)],
+        connector.clone(),
+        None,
+    )
+    .await
+    {
+        Ok(_) => panic!("abandoned capability must be refused"),
+        Err(error) => refused(error),
+    };
     assert_eq!(replaced.code, RpcErrorCode::Unauthenticated);
     assert_eq!(replaced.details, serde_json::Value::Null);
     // Cloud provisions a device's own slot, and a Clear of it leaves Cloud's slot alone.
@@ -1344,7 +1359,7 @@ async fn contract() {
         .await
         .unwrap();
     let device_session =
-        ployz::sdk::connect_connections(vec![connection(&device)], connector.clone())
+        ployz_connect::connect::connect_connections(vec![connection(&device)], connector.clone())
             .await
             .unwrap();
     let device_connection = observed.recv().await.unwrap();
@@ -1360,17 +1375,19 @@ async fn contract() {
             .set_management_client(ManagementClientLabel::parse("cli-other").unwrap())
             .await,
     ] {
-        let error = refused.expect_err("a cli- slot must not set a slot");
+        let error = CallError::from(refused.expect_err("a cli- slot must not set a slot"));
         assert!(!error.unanswered, "{error}");
         assert!(
             error.to_string().contains("only Cloud manages slots"),
             "{error}"
         );
     }
-    let error = device_session
-        .clear_management_client(device_label.clone())
-        .await
-        .expect_err("a cli- slot must not clear a slot");
+    let error = CallError::from(
+        device_session
+            .clear_management_client(device_label.clone())
+            .await
+            .expect_err("a cli- slot must not clear a slot"),
+    );
     assert!(
         error.to_string().contains("only Cloud manages slots"),
         "{error}"
@@ -1428,13 +1445,16 @@ async fn contract() {
         .await
         .unwrap();
     drop(device_session);
-    let error =
-        match ployz::sdk::connect_expecting(vec![connection(&device)], connector.clone(), None)
-            .await
-        {
-            Ok(_) => panic!("a cleared device capability must be refused"),
-            Err(error) => refused(error),
-        };
+    let error = match ployz_connect::connect::connect_expecting(
+        vec![connection(&device)],
+        connector.clone(),
+        None,
+    )
+    .await
+    {
+        Ok(_) => panic!("a cleared device capability must be refused"),
+        Err(error) => refused(error),
+    };
     assert_eq!(
         error.details,
         serde_json::json!({ "management_client": "cleared" })
@@ -1448,13 +1468,16 @@ async fn contract() {
         .unwrap();
     drop(session);
     // A lost Clear response is confirmed by the redial.
-    let error =
-        match ployz::sdk::connect_expecting(vec![connection(&capability)], connector.clone(), None)
-            .await
-        {
-            Ok(_) => panic!("removed capability must not reconnect through the SDK"),
-            Err(error) => refused(error),
-        };
+    let error = match ployz_connect::connect::connect_expecting(
+        vec![connection(&capability)],
+        connector.clone(),
+        None,
+    )
+    .await
+    {
+        Ok(_) => panic!("removed capability must not reconnect through the SDK"),
+        Err(error) => refused(error),
+    };
     assert_eq!(error.code, RpcErrorCode::Unauthenticated);
     assert_eq!(
         error.details,
@@ -1656,7 +1679,10 @@ impl Tunnels {
         }
     }
 
-    async fn dial(&self, address: String) -> Result<ployz::connect::BoxProxyStream, ConnectError> {
+    async fn dial(
+        &self,
+        address: String,
+    ) -> Result<ployz_connect::connect::BoxProxyStream, ConnectError> {
         self.connector
             .dial_proxy(&self.managed, "tcp", &address)
             .await
@@ -2291,7 +2317,7 @@ fn grpc_response(
 }
 
 /// The Machine's own refusal, which the SDK must not mark unanswered.
-fn refused(failure: ployz::sdk::CallError) -> ployz_core::RpcError {
+fn refused(failure: CallError) -> ployz_core::RpcError {
     assert!(!failure.unanswered, "{failure}");
     failure.error
 }

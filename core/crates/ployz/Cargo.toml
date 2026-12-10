@@ -39,7 +39,7 @@ ipnet = "2.12.1"
 iroh = { version = "1.2", default-features = false, features = ["tls-ring"] }
 oci-client = { version = "0.17.0", default-features = false }
 ployz-build.workspace = true
-ployz-connect.workspace = true
+ployz-connect = { workspace = true, features = ["ui"] }
 ployz-core.workspace = true
 ployz-decide.workspace = true
 ployz-agent-tools.workspace = true

@@ -45,7 +45,7 @@ async fn build_revocation_rejects_new_and_queued_work_but_preserves_admitted_upl
 async fn running_build_finishes_after_build_acceptance_is_revoked() {
     let fixture = Fixture::new().await;
     let capture = fixture.capture();
-    let client = ployz::connect::connect(
+    let client = ployz_connect::connect::connect(
         Path::new("/missing-test-config"),
         Some(fixture.address.as_str()),
         None,
@@ -72,7 +72,7 @@ async fn running_build_finishes_after_build_acceptance_is_revoked() {
         fs::remove_file(fixture.root.join("hold-build")).unwrap();
     };
     let (outcome, ()) = tokio::join!(
-        ployz::build::execute_remote_images(
+        ployz_connect::build::execute_remote_images(
             capture,
             &client,
             fixture.machine.id,

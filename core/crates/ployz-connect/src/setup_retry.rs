@@ -51,6 +51,7 @@ pub struct WaitNotices;
 
 impl Observer for WaitNotices {
     fn waiting(&self, notice: &Notice<'_>) {
+        #[cfg(feature = "ui")]
         match *notice {
             Notice::Expected(Expected(text)) => {
                 ployz_ui::note(text);
@@ -61,9 +62,12 @@ impl Observer for WaitNotices {
                 seconds_left,
             } => ployz_ui::note(retrying_line(operation, error, seconds_left)),
         }
+        #[cfg(not(feature = "ui"))]
+        let _ = notice;
     }
 }
 
+#[cfg(feature = "ui")]
 fn retrying_line(
     operation: &str,
     error: &(dyn std::error::Error + 'static),

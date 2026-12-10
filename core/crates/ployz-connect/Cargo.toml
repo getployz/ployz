@@ -14,7 +14,7 @@ iroh = { version = "1.2", default-features = false, features = ["tls-ring"] }
 oci-client = { version = "0.17.0", default-features = false }
 ployz-build.workspace = true
 ployz-core.workspace = true
-ployz-ui.workspace = true
+ployz-ui = { workspace = true, optional = true }
 rustix = { version = "1.1.4", features = ["fs"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
@@ -34,6 +34,7 @@ uuid = { version = "1.24.0", features = ["v4", "v7"] }
 
 [features]
 test-support = []
+ui = ["dep:ployz-ui"]
 verify-faults = []
 
 [dev-dependencies]
@@ -44,7 +45,6 @@ hyper = { version = "1.11.0", features = ["client", "http2", "server"] }
 ployz-build = { workspace = true, features = ["test-support"] }
 ployz-core = { workspace = true, features = ["test-keypair"] }
 ployz-testkit.workspace = true
-ployz-ui = { workspace = true, features = ["test-support"] }
 tempfile = "3.27.0"
 tokio = { version = "1.53.1", features = ["test-util"] }
 
