@@ -178,6 +178,12 @@ function viewRedactions(shows: SupportShows): ViewRedactions {
     sources: same,
     // A template plan's batch carries rendered env vars and Config file contents: support reads the rest.
     template_plan: (view) => ({ ...view, batch: { ...view.batch, commands: [] } }),
+    // A project plan's batch and its fields' values carry env vars and Config file contents: support reads which fields change.
+    project_plan: (view) => ({
+      ...view,
+      batch: { ...view.batch, commands: [] },
+      changes: view.changes.map((change) => ({ ...change, fields: change.fields.map((field) => ({ ...field, from: null, to: null })) })),
+    }),
   };
 }
 
@@ -226,6 +232,7 @@ export function writtenForSupport(written: ConfigWritten, shows: SupportShows): 
     case "region_named":
     case "removal_cancelled":
     case "pr_plans":
+    case "applied":
       return written;
   }
 }

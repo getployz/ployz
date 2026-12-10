@@ -1,6 +1,3 @@
-//! Planning a project file into its Environment: idempotent applies, removal of only
-//! what the file applied, edits made since named, and stale plans refused.
-
 use std::collections::BTreeMap;
 
 use ployz_core::{Keypair, RpcErrorCode, ServiceName};

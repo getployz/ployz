@@ -95,6 +95,7 @@ function writtenRevision(written: ConfigWritten): number | null {
     case "restored":
     case "failed_over":
     case "started_anyway":
+    case "applied":
       return written.environment.revision;
     case "project":
     case "project_renamed":

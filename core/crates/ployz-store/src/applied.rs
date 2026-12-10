@@ -1,6 +1,3 @@
-//! The last ployz.ts each Environment applied: what a later plan may remove, and
-//! what it compares a person's dashboard edits against.
-
 use ployz_core::RpcError;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -10,18 +7,15 @@ use crate::scope::{self, EnvironmentRef};
 use crate::storage::{Tx, json_text};
 use crate::{Actor, EnvironmentSummary, TemplateSpec, Trusted};
 
-/// Record `spec` as what the Environment last applied from its project file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct RecordApplied {
     #[serde(default)]
     pub environment: EnvironmentRef,
     pub spec: Box<TemplateSpec>,
-    /// Where the spec came from, such as `ployz.ts`.
     pub source: String,
 }
 
-/// What an Environment last applied from its project file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct Applied {
     pub spec: TemplateSpec,
@@ -30,7 +24,6 @@ pub struct Applied {
     pub at: i64,
 }
 
-/// The Environment whose applied record changed.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct AppliedRecorded {
     pub environment: EnvironmentSummary,

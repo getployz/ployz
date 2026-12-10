@@ -662,13 +662,10 @@ pub(crate) fn plan(
     plan_named(spec, environment, query, Naming::Prefixed)
 }
 
-/// How a plan names what it creates.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Naming {
-    /// Free names under the template's prefix, beside whatever the Environment has.
     Prefixed,
-    /// Each key as its name, and what already has that name keeps its IDs.
-    AsDeclared,
+    InPlace,
 }
 
 pub(crate) fn plan_named(
@@ -690,7 +687,7 @@ pub(crate) fn plan_named(
 
     let (service_names, volume_names, config_names) = match naming {
         Naming::Prefixed => assign_names(spec, environment, query.name.as_deref())?,
-        Naming::AsDeclared => declared_names(spec)?,
+        Naming::InPlace => declared_names(spec)?,
     };
     let allowed_live_services: BTreeSet<&str> =
         service_names.values().map(ServiceName::as_str).collect();
@@ -707,21 +704,21 @@ pub(crate) fn plan_named(
         resolved_inputs: &resolved_inputs,
     };
 
-    let kept = |existing: Option<&str>| match (naming, existing) {
-        (Naming::AsDeclared, Some(id)) => id.to_owned(),
+    let lineage_id = |existing: Option<&str>| match (naming, existing) {
+        (Naming::InPlace, Some(id)) => id.to_owned(),
         _ => Uuid::new_v4().to_string(),
     };
     let working = &environment.working;
     let mut service_ids: BTreeMap<String, ServiceLineageId> = BTreeMap::new();
     for service in &spec.services {
         let existing = working.services.iter().find(|s| s.slug == service.key);
-        let id = ServiceLineageId::parse(kept(existing.map(|s| s.lineage_id.as_str())))?;
+        let id = ServiceLineageId::parse(lineage_id(existing.map(|s| s.lineage_id.as_str())))?;
         service_ids.insert(service.key.clone(), id);
     }
     let mut volume_ids: BTreeMap<String, VolumeId> = BTreeMap::new();
     for volume in &spec.volumes {
         let existing = working.volumes.iter().find(|v| v.name == volume.key);
-        let id = VolumeId::parse(kept(existing.map(|v| v.resource_lineage_id.as_str())))?;
+        let id = VolumeId::parse(lineage_id(existing.map(|v| v.resource_lineage_id.as_str())))?;
         volume_ids.insert(volume.key.clone(), id);
     }
     let mut config_ids: BTreeMap<String, ConfigId> = BTreeMap::new();
@@ -730,7 +727,7 @@ pub(crate) fn plan_named(
             .configs
             .iter()
             .find(|c| c.name.as_str() == config.key);
-        let id = ConfigId::parse(kept(existing.map(|c| c.resource_lineage_id.as_str())))?;
+        let id = ConfigId::parse(lineage_id(existing.map(|c| c.resource_lineage_id.as_str())))?;
         config_ids.insert(config.key.clone(), id);
     }
 

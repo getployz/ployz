@@ -1,7 +1,3 @@
-//! Plan a project file into its Environment: only what differs from Working State,
-//! removals of what the file last applied and no longer declares, and the edits made
-//! since that it would overwrite.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::RpcError;
@@ -21,7 +17,6 @@ use crate::{
     TemplateSecretKind, TemplateSecretSlot, TemplateService, TemplateSpec, VolumeName,
 };
 
-/// Plan `spec`, read from a project file, into an Environment.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectPlanQuery {
@@ -68,7 +63,6 @@ impl ProjectPlanView {
     }
 }
 
-/// One Service, Volume or Config the plan creates, changes or removes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectChange {
@@ -96,15 +90,12 @@ pub enum ProjectNode {
     Config,
 }
 
-/// One field a change sets or clears.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectField {
     pub field: String,
     pub from: Option<Value>,
     pub to: Option<Value>,
-    /// Someone changed it after the project file was last applied, and this
-    /// overwrites their change.
     pub changed_since_applied: bool,
 }
 
@@ -130,7 +121,6 @@ fn template_query(
     }
 }
 
-/// Each Service's settings patch in `batch`, by Service name.
 fn patches(batch: &Batch) -> BTreeMap<String, Map<String, Value>> {
     let mut patches = BTreeMap::new();
     for command in &batch.commands {
@@ -203,18 +193,18 @@ fn plan(
             &query.spec,
             query.secret_inputs_provided.clone(),
         ),
-        Naming::AsDeclared,
+        Naming::InPlace,
     )?;
     let last_patches = last
-        .and_then(|spec| {
+        .map(|spec| {
             template::plan_named(
                 spec,
                 environment,
                 &template_query(&query.environment, spec, BTreeSet::new()),
-                Naming::AsDeclared,
+                Naming::InPlace,
             )
-            .ok()
         })
+        .transpose()?
         .map(|plan| patches(&plan.batch));
     let working = &environment.working;
     let names = environment.shown_names();
@@ -521,9 +511,6 @@ fn plan(
     })
 }
 
-/// What `declared` changes on `existing`: `patch` cut to what differs from its
-/// settings, and an unset for each setting or variable the file last applied and no
-/// longer declares.
 fn existing_service(
     tx: &mut dyn Tx,
     environment: &Environment,
@@ -676,7 +663,6 @@ fn existing_service(
     Ok((edit, fields))
 }
 
-/// Remove what `last` declared, `spec` no longer does, and the Environment still has.
 fn removals(
     last: &TemplateSpec,
     spec: &TemplateSpec,

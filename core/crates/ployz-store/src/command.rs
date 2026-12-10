@@ -694,11 +694,8 @@ batch_commands! {
     Edit(Edit);
     /// See [`Command::Discard`].
     Discard(Discard);
-    /// See [`Command::RemoveService`].
     RemoveService(RemoveService);
-    /// See [`Command::RemoveVolume`].
     RemoveVolume(RemoveVolume);
-    /// See [`Command::RecordApplied`].
     RecordApplied(crate::RecordApplied);
 }
 
@@ -798,7 +795,6 @@ written! {
     Deployment(crate::DeploymentSummary),
     /// A public domain was given to a Service, or it already had it.
     DomainAdded(crate::DomainAdded),
-    /// What a project file applied was recorded.
     Applied(crate::AppliedRecorded),
     /// A public domain was changed or removed.
     Domain(crate::DomainStaged),
