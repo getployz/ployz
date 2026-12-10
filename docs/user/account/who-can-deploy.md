@@ -8,10 +8,10 @@ Every deploy either **goes straight out** or **waits for you**. It depends on wh
 ```mermaid
 flowchart LR
   you["You"] --> go(["Goes straight out"])
-  allow["Your agent<br/>set to Allow"] --> go
+  allow["Your agent through ployz mcp<br/>set to Allow"] --> go
   ci["CI"] --> go
-  ask["Your agent<br/>set to Ask first"] --> wait(["Waits for you"])
-  cloud["An agent in the cloud"] --> wait
+  ask["Your agent through ployz mcp<br/>set to Ask first"] --> wait(["Waits for you"])
+  cloud["An agent connected by link"] --> wait
 ```
 
 **Deleting something** and **attaching a volume's existing data** always wait for you, whoever started the deploy.
@@ -20,9 +20,9 @@ flowchart LR
 
 Your deploys go straight out, from the CLI or the dashboard.
 
-## An agent on your computer
+## Your agent through `ployz mcp`
 
-Give the agent the Ployz tools on a computer you've signed in on:
+For Claude Code, Codex, Cursor, Devin and other agents on your computer. Give the agent the Ployz tools on a computer you've signed in on:
 
 ```sh
 ployz login
@@ -38,9 +38,19 @@ Then pick what it may do in each environment, under **Settings → Approvals →
 
 A CI key ships new images, variables and start commands to its environment without asking. Anything else waits for you. See [Deploy from CI](../cli/overview.md#deploy-from-ci).
 
-## An agent in the cloud
+## An agent connected by link
 
-The Ployz agent in the dashboard and agents connected by link, like claude.ai, can't deploy by themselves. Their deploys always wait for you. To let one deploy on its own, run it on your computer with `ployz mcp` instead.
+Chat apps like claude.ai and ChatGPT connect with the link `https://ployz.dev/mcp`. Their deploys always wait for you. If you connected a coding agent on your computer this way, switch it to `ployz mcp` and its deploys follow your setting instead. For Claude Code:
+
+```sh
+claude mcp remove ployz && claude mcp add -s user ployz -- ployz mcp
+```
+
+## Why deploys wait
+
+Ployz Cloud never holds a key to your servers. Your servers only run what a key you control has signed: your passkey, your computer, or a CI key. So even if Ployz Cloud were breached, nobody could deploy to your servers without you.
+
+An agent connected by link only talks to Ployz Cloud, so there's nothing that can sign for it, and you sign instead. An agent through `ployz mcp` runs on your computer and signs with its key, within what you allow.
 
 ## Approving a deploy that waits
 
