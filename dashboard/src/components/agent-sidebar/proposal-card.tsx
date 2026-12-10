@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { RelativeTime } from "#/components/relative-time";
 import { cn } from "#/lib/utils";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
 import { Spinner } from "#/components/ui/spinner";
+import { useDeployApproval } from "#/modules/deploy-approval/approve-deploy";
 import { keptAnswer } from "#/modules/deploy-approval/kept-answer";
+import { destroyedLine } from "#/modules/deploy-approval/review";
 import { ProposalChanges } from "#/modules/deploy-approval/proposal-changes";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import type { Approval } from "#/modules/passkeys/browser-session";
@@ -118,10 +119,15 @@ function PendingProposal({ organizationSlug, proposal, listed }: { organizationS
   const owner = useSessionOwner(organizationSlug);
   const [unanswered, setUnanswered] = useState(false);
   const call = onlyCall(proposal);
-  const losses = proposal.steps.flatMap((step, index) => stepLosses(step).map((loss, at) => ({ key: `${index}-${at}`, ...loss })));
-  const destroys = losses.length > 0;
   const [first] = proposal.steps;
   const deploy = first !== undefined && isDeploy(first) ? first : null;
+  const deploying = useDeployApproval(organizationSlug, deploy === null ? null : proposal, false);
+  const losses = [
+    ...proposal.steps.flatMap((step, index) => stepLosses(step).map((loss, at) => ({ key: `${index}-${at}`, ...loss }))),
+    ...(deploying.review?.effects ?? []).map((effect) => ({ key: `deploy:${effect.kind}:${effect.path}`, ...destroyedLine(effect) })),
+  ];
+  const destroys = losses.length > 0;
+  const deployBusy = deploying.busy !== null && deploying.busy !== "denying";
 
   const land = (answer: Awaited<ReturnType<typeof decideProposal>>) => {
     setSending(false);
@@ -219,11 +225,13 @@ function PendingProposal({ organizationSlug, proposal, listed }: { organizationS
           <DenyReason value={reason} onChange={setReason} />
         )}
         {refused && <ProblemAlert problem={refused} organizationSlug={organizationSlug} from="approval" />}
+        {deploying.problem && <ProblemAlert problem={deploying.problem} organizationSlug={organizationSlug} from="approval" />}
       </CardContent>
       <CardFooter className="flex-wrap gap-1.5">
-        {proposal.steps.some(isDeploy) ? (
-          <Button size="sm" variant={listed ? "outline" : "default"} disabled={sending} render={<Link to="/cloud/$organizationSlug/approve/$proposalId" params={{ organizationSlug, proposalId: proposal.id }} />}>
-            Review and approve
+        {deploy !== null ? (
+          <Button size="sm" variant={listed ? "outline" : "default"} disabled={sending || deployBusy} onClick={() => void deploying.approve()}>
+            {deployBusy ? <Spinner data-icon="inline-start" /> : null}
+            {deploying.busy === "sending" ? "Deploying…" : deploying.retrying ? "Try again" : "Deploy"}
           </Button>
         ) : (
           <Button size="sm" variant={destroys ? "destructive" : listed ? "outline" : "default"} disabled={sending} onClick={() => void approve()}>
@@ -231,12 +239,13 @@ function PendingProposal({ organizationSlug, proposal, listed }: { organizationS
             {unanswered ? "Try again" : call === null ? "Approve all" : "Approve"}
           </Button>
         )}
-        <Button size="sm" variant="outline" disabled={sending} onClick={() => void deny()}>
+        <Button size="sm" variant="outline" disabled={sending || deployBusy} onClick={() => void deny()}>
           {sending && clicked === "deny" ? <Spinner data-icon="inline-start" /> : null}
           Deny
         </Button>
         {reason === null && <DenyWithReasonButton onClick={() => setReason("")} />}
       </CardFooter>
+      {deploying.dialog}
     </Card>
   );
 }

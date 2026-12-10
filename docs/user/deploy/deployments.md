@@ -26,11 +26,12 @@ private image.
 
 1. In the bottom bar, click **Details** to review each change. Add a
    **Message (optional)** if you like.
-2. Click **Deploy changes**. **Deploy** in the bottom bar skips the review.
+2. Click **Deploy changes**. **Deploy** in the bottom bar deploys without opening Details; when
+   your changes hold something risky, the bar lists just those lines first, with **Confirm**.
 
 ![Details: a message box, each staged change, and Discard all, Save only and Deploy changes](../images/review-changes.png)
 
-Ployz opens the new deployment's page. A deploy covers the whole environment, not only what you
+The bottom bar shows the deploy's progress, and **Logs** opens its page. A deploy covers the whole environment, not only what you
 changed: every GitHub service moves to the newest commit on its Git branch, and if you've added
 or lost a server, replicas spread over the servers you have now (if a service's volume was on a
 lost server, see [When a server goes down](../services/scaling.md#when-a-server-goes-down)).
@@ -525,12 +526,17 @@ again once every server answers.
 
 ### Deploy from the dashboard
 
-**Deploy** at the bottom of an environment asks for your passkey once for the services it
-deploys. A dialog lists each service's changes as in `ployz deploy`: lines that can lose data or
-open up access always show, and **Show** opens the rest. A config's **View diff** shows its changed
-lines. Ployz Cloud looks up the digest of each tag, so check it. Click **Deploy**, then **Use passkey** on the **Verify your identity** card:
-one prompt covers them all, and the deploy starts. If your passkey doesn't answer, the card stays
-open so you can try again. **Cancel** on the card goes back to the dialog.
+**Deploy** at the bottom of an environment deploys your changes with one press. When they hold a
+risky change, such as one that loses data, removes a service, opens up access, changes a sealed
+variable, your automatic deploy rule or a picked commit, the bar grows to list just those lines and
+its button reads **Confirm**. **Cancel** keeps your changes staged. **Details** lists every change as
+in `ployz deploy`: risky lines always show, and **Show** opens the rest. A config's **View diff**
+shows its changed lines. **Deploy** in **Details** is the approval itself and skips the bar's list.
+
+When your servers need a signature, the browser's passkey prompt opens at once: one prompt covers
+every service. The bar then shows the deploy queued, then each service as it deploys
+(`Deploying web · 1 of 2`), then **Live**. If the deploy is refused, your changes come back staged
+and the message says why, ending `Nothing deployed.`
 
 For 15 minutes after you use your passkey, **Deploy** in that browser doesn't ask again, even when
 it also signs your automatic deploy rule or a picked commit; see
@@ -563,15 +569,10 @@ Deploy stops and says why, and deploys nothing, when:
   **Open Security**, which shows how to approve it. Until then, `ployz deploy` from an approved device works.
 
 If your changes moved after you looked, Deploy asks nothing and says
-`Your changes moved since you looked. Check them, then deploy again.` If the Config Store refuses
-the deploy, the dialog says why and shows the deploy as it is now. **Deploy** asks for your
-passkey again. If your servers can't be read just then, it offers **Try again**.
-**Cancel** deploys nothing and keeps your changes staged. A deploy that deletes data asks you to
-confirm that too, and your one prompt covers it. Cancel that and the next deploy asks for your
-passkey again.
-
-If Ployz Cloud doesn't answer after you approve, the sheet says
-`Couldn't reach Ployz Cloud. Try again.` **Try again** doesn't ask for your passkey.
+`Your changes moved since you looked. Check them, then deploy again.` A deploy that deletes data
+asks one last time, after you approve it: **Deletes data** lists what goes, and you type the
+environment, like `shop/production`. Your one prompt covers it. Cancel that and the next deploy asks
+for your passkey again.
 
 **Deploy again** after a sync and **Redeploy** on a log card ask the same way.
 
