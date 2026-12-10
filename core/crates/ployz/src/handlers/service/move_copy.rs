@@ -7,7 +7,7 @@ use ployz_core::{
 };
 use ployz_store::{VolumeId, VolumeName, VolumeQuery, VolumeSummary, VolumesQuery};
 
-use crate::cli::{Rerun, base, positional, value};
+use crate::cli::{base, positional, value};
 use crate::deploy::Approvals;
 use crate::drain::Unconfirmed;
 use crate::handlers::{Error, leaf_matches, route, runtime, store};
@@ -95,20 +95,7 @@ fn stage_move(
         .volume
         .name;
     let service = &service.name;
-    let mirror = Rerun::then(
-        root,
-        &[
-            "volume",
-            "mirror",
-            "--to",
-            to_name.as_str(),
-            "--wait",
-            "--",
-            old.as_str(),
-        ],
-    )
-    .carrying(root, &["project", "env"])
-    .line();
+    let mirror = mirror_line(leaf, old, to_name);
     out.reply(&serde_json::json!({ "service": service, "to": to_name, "volume": new }), || {
         crate::ui::stream(format!(
             "{service}  staged to move to {to_name} with its data in new volume {new}; {old} stays Not in use"
@@ -173,7 +160,27 @@ pub(super) fn volume_move_line(
     volume: &VolumeName,
     to: &MachineName,
 ) -> String {
-    let mut words = vec!["volume", "move", volume.as_str(), "--to", to.as_str()];
+    scoped_line(
+        matches,
+        vec!["volume", "move", volume.as_str(), "--to", to.as_str()],
+    )
+}
+
+pub(super) fn mirror_line(matches: &ArgMatches, volume: &VolumeName, to: &MachineName) -> String {
+    scoped_line(
+        matches,
+        vec![
+            "volume",
+            "mirror",
+            volume.as_str(),
+            "--to",
+            to.as_str(),
+            "--wait",
+        ],
+    )
+}
+
+fn scoped_line<'a>(matches: &'a ArgMatches, mut words: Vec<&'a str>) -> String {
     for flag in ["project", "env"] {
         if matches.value_source(flag) == Some(ValueSource::CommandLine)
             && let Some(value) = matches.get_one::<String>(flag)
