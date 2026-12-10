@@ -106,6 +106,23 @@ fn an_import_outside_the_repository_is_refused() {
     )]);
     let error = run(dir.path(), "staging").unwrap_err();
     assert!(error.to_string().contains("can import only"), "{error}");
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(
+        outside.path().join("secret.ts"),
+        "export default \"hunter2\";\n",
+    )
+    .unwrap();
+    let dir = project(&[(
+        "ployz.ts",
+        "import x from \"./linked.ts\";\nexport default x;\n",
+    )]);
+    std::os::unix::fs::symlink(
+        outside.path().join("secret.ts"),
+        dir.path().join("linked.ts"),
+    )
+    .unwrap();
+    let error = run(dir.path(), "staging").unwrap_err();
+    assert!(error.to_string().contains("can import only"), "{error}");
 }
 
 #[test]
@@ -142,7 +159,7 @@ fn modules_carry_their_uses_and_a_digest_of_every_import() {
     let dir = project(&[
         (
             "ployz.ts",
-            "import { use } from \"ployz\";\nimport {\n  db,\n} from \"./db.ts\";\nconst cache = use(\"redis@1\");\n",
+            "import { use } from \"ployz\";\nimport {\n  db,\n} from \"./db.ts\";\n// use(\"mysql@1\")\nconst cache = use (\n  \"redis@1\",\n);\n",
         ),
         (
             "db.ts",

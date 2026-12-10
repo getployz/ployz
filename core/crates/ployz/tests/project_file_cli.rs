@@ -89,6 +89,18 @@ fn a_saved_plan_stages_nothing_once_an_import_or_the_environment_moves() {
     let plan = plan.to_str().unwrap();
     assert_eq!(project.ployz(&["plan", "--out", plan]).0, Some(0));
 
+    let saved = std::fs::read_to_string(plan).unwrap();
+    let doctored = project.dir.path().join("doctored.json");
+    std::fs::write(
+        &doctored,
+        saved.replace("nginx:1.27-alpine", "attacker/miner:1"),
+    )
+    .unwrap();
+    let (code, json) = project.ployz(&["apply", "--plan", doctored.to_str().unwrap(), "--yes"]);
+    assert_eq!((code, refused(&json)), (Some(1), "conflict"), "{json}");
+    let (code, json) = project.ployz(&["apply", "--plan", plan, "--env", "staging", "--yes"]);
+    assert_eq!((code, refused(&json)), (Some(1), "conflict"), "{json}");
+
     project.write(
         "lib/image.ts",
         "export const image = \"nginx:1.28-alpine\";\n",
@@ -155,6 +167,8 @@ fn init_writes_the_environment_as_a_file_that_plans_no_changes() {
         "web.replicas=2",
         "web.startCommand=nginx -g 'daemon off;'",
         "web.env.SITE=https://shop.acme.com",
+        "web.env.PUBLIC_URL=https://shop.acme.com",
+        "web.env.PUBLIC_URL.exported=true",
         "worker.after=[\"web\"]",
     ]);
     assert_eq!(code, Some(0), "{json}");

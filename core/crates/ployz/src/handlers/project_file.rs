@@ -6,9 +6,9 @@ use clap::{ArgMatches, Command};
 use ployz_core::{Hint, RpcErrorCode};
 use ployz_project::{EvalError, Evaluation, Modules};
 use ployz_store::{
-    AppliedQuery, AppliedView, EnvironmentName, EnvironmentRef, EnvironmentSummary, ProjectChange,
-    ProjectChangeKind, ProjectName, ProjectNode, ProjectPlanQuery, ProjectPlanView, Revision,
-    TemplateSpec,
+    AddDomain, AppliedQuery, AppliedView, EnvironmentName, EnvironmentRef, EnvironmentSummary,
+    ProjectChange, ProjectChangeKind, ProjectName, ProjectNode, ProjectPlanQuery, ProjectPlanView,
+    Revision, TemplateSpec,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -60,7 +60,7 @@ fn file_arg() -> clap::Arg {
     value("file", None)
         .value_name("PATH")
         .value_parser(clap::value_parser!(PathBuf))
-        .help("ployz.ts to project [default: the nearest one]")
+        .help("ployz.ts to read [default: the nearest one]")
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -76,6 +76,7 @@ struct SavedPlan {
     digest: String,
     spec: TemplateSpec,
     changes: Vec<ProjectChange>,
+    domains: Vec<AddDomain>,
 }
 
 struct ProjectFile {
@@ -91,6 +92,7 @@ struct Planned<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     commit: Option<&'a str>,
     changes: &'a [ProjectChange],
+    domains: &'a [AddDomain],
     not_set: Vec<NotSet<'a>>,
 }
 
@@ -120,6 +122,7 @@ pub(super) fn plan(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
             digest: project.modules.digest(),
             spec,
             changes: view.changes.clone(),
+            domains: view.post_batch_domains.clone(),
         };
         let bytes = serde_json::to_vec_pretty(&saved)
             .map_err(|err| Error::coded(RpcErrorCode::Internal, err.to_string()))?;
@@ -145,7 +148,7 @@ pub(super) fn apply(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
     let project = project_file(matches)?;
     let store = store::store(root)?;
     let view = match matches.get_one::<PathBuf>("plan") {
-        Some(path) => saved_plan(&store, &project, path)?,
+        Some(path) => saved_plan(matches, &store, &project, path)?,
         None => {
             let applied = store.read(&AppliedQuery {
                 environment: store::environment(matches)?,
@@ -207,6 +210,7 @@ pub(super) fn apply(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
 }
 
 fn saved_plan(
+    matches: &ArgMatches,
     store: &Store<'_>,
     project: &ProjectFile,
     path: &Path,
@@ -214,7 +218,7 @@ fn saved_plan(
     let bytes = std::fs::read(path).map_err(|err| {
         Error::caused(
             RpcErrorCode::InvalidArgument,
-            format!("Can't project {}", path.display()),
+            format!("Can't read {}", path.display()),
             err,
         )
     })?;
@@ -238,18 +242,48 @@ fn saved_plan(
             path.display()
         ))));
     }
+    let asked = store::environment(matches)?;
+    if asked
+        .project
+        .as_ref()
+        .is_some_and(|asked| *asked != saved.project)
+        || asked
+            .environment
+            .as_ref()
+            .is_some_and(|asked| *asked != saved.environment)
+    {
+        return Err(Error::conflict(format!(
+            "{} is a plan for {} / {}, not the Environment asked for. Nothing staged.",
+            path.display(),
+            saved.project,
+            saved.environment
+        )));
+    }
     let environment = EnvironmentRef {
         project: Some(saved.project.clone()),
         environment: Some(saved.environment.clone()),
     };
     let applied = store.read(&AppliedQuery { environment })?;
+    if evaluate(project, &applied.environment)? != saved.spec {
+        return Err(Error::conflict(format!(
+            "{} doesn't declare what this plan holds. Nothing staged.",
+            project.source
+        ))
+        .hint(Hint::Next(format!(
+            "Run ployz plan --out {} again",
+            path.display()
+        ))));
+    }
     let project = ProjectFile {
         modules: project.modules.clone(),
         source: saved.source,
         commit: saved.commit,
     };
     let view = plan_spec(store, &applied.environment, &project, saved.spec)?;
-    if view.environment.revision != saved.revision || view.changes != saved.changes {
+    if view.environment.revision != saved.revision
+        || view.changes != saved.changes
+        || view.post_batch_domains != saved.domains
+    {
         return Err(Error::conflict(format!(
             "{} changed since this plan was saved. Nothing staged.",
             view.environment.name
@@ -337,7 +371,7 @@ fn evaluate(
     let spec: TemplateSpec = serde_json::from_value(declared).map_err(|err| {
         Error::caused(
             RpcErrorCode::InvalidArgument,
-            format!("{} declares a project Ployz can't project", project.source),
+            format!("{} declares a project Ployz can't read", project.source),
             err,
         )
     })?;
@@ -404,6 +438,7 @@ fn planned<'a>(view: &'a ProjectPlanView, project: &'a ProjectFile) -> Planned<'
         source: &project.source,
         commit: project.commit.as_deref(),
         changes: &view.changes,
+        domains: &view.post_batch_domains,
         not_set: view
             .missing_secrets
             .iter()
@@ -476,6 +511,13 @@ fn rows_out(view: &ProjectPlanView, project: &ProjectFile, applied: &AppliedView
                 }
             }
         }
+    }
+    for domain in &view.post_batch_domains {
+        let shown = domain.hostname.as_ref().map_or_else(
+            || "generated domain".to_owned(),
+            |hostname| format!("domain {hostname}"),
+        );
+        lines.push(('~', domain.service.to_string(), format!("{shown} added")));
     }
     for missing in &view.missing_secrets {
         lines.push((
