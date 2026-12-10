@@ -6,19 +6,12 @@ description: Which deploys go straight out, and which wait for you to approve th
 Every deploy either **goes straight out** or **waits for you**. It depends on who started it.
 
 ```mermaid
-flowchart TD
-  start(["Who started the deploy?"])
-  you["You<br/>CLI or dashboard"]
-  local["An agent on your computer<br/>Claude Code, Devin, Cursor…"]
-  ci["CI<br/>GitHub Actions with a CI key"]
-  cloud["An agent in the cloud<br/>the Ployz agent, claude.ai…"]
-  go(["Goes straight out"])
-  wait(["Waits for you"])
-  start --> you --> go
-  start --> local -- "Agent deploys: Allow" --> go
-  local -- "Agent deploys: Ask first" --> wait
-  start --> ci --> go
-  start --> cloud --> wait
+flowchart LR
+  you["You"] --> go(["Goes straight out"])
+  allow["Your agent<br/>set to Allow"] --> go
+  ci["CI"] --> go
+  ask["Your agent<br/>set to Ask first"] --> wait(["Waits for you"])
+  cloud["An agent in the cloud"] --> wait
 ```
 
 **Deleting something** and **attaching a volume's existing data** always wait for you, whoever started the deploy.
