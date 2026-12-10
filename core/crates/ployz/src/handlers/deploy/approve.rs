@@ -141,7 +141,7 @@ pub(in crate::handlers) fn signed(
             by,
             asks,
         )? {
-            Outcome::Done(approval) => return Ok(approval),
+            Outcome::Done(approval) => return Ok(*approval),
             Outcome::AskWithServersEvidence => asks = Asks::Always,
         }
     }
@@ -171,7 +171,7 @@ fn reader(form: bool, decided: Option<&Decision>, asks: Asks) -> Reader {
 }
 
 enum Outcome {
-    Done(Option<DeviceApproval>),
+    Done(Box<Option<DeviceApproval>>),
     AskWithServersEvidence,
 }
 
@@ -199,7 +199,7 @@ fn sign_asking(
             ));
         }
         if !crate::agent_login::acting() && store.heard_as_agent()? {
-            return Ok(Outcome::Done(None));
+            return Ok(Outcome::Done(Box::new(None)));
         }
         silent::refuse_forget(matches)?;
         let view = store
@@ -221,7 +221,7 @@ fn sign_asking(
         silent::servers_ready(matches)?;
         let plan = store.read(&plan_query)?;
         return silent::sign(matches, store, (environment, plan), edits, &key)
-            .map(|approval| Outcome::Done(Some(approval)));
+            .map(|approval| Outcome::Done(Box::new(Some(approval))));
     }
     let key = crate::device::key::path(&super::super::config_path(matches)?);
     let Ok(Some(signing)) = DeviceSigning::load(&key) else {
@@ -231,7 +231,7 @@ fn sign_asking(
                  Cloud. Nothing deployed.",
             ));
         }
-        return Ok(Outcome::Done(None));
+        return Ok(Outcome::Done(Box::new(None)));
     };
     let (decide, decided) = std::sync::mpsc::channel();
     let evidence = {
@@ -484,14 +484,14 @@ fn sign_asking(
                 (&picks, &plan.changes, &[]),
             ))?;
         }
-        return Ok(Outcome::Done(Some(DeviceApproval {
+        return Ok(Outcome::Done(Box::new(Some(DeviceApproval {
             versions: Vec::new(),
             version: plan.version,
             approved,
             rule: None,
             selected: Vec::new(),
             replaced: Vec::new(),
-        })));
+        }))));
     }
     let pushes = (source.as_ref())
         .filter(|drafted| on_push(&drafted.summary, &built))
@@ -683,14 +683,14 @@ fn sign_asking(
             })
         })
         .collect::<Result<_, Error>>()?;
-    Ok(Outcome::Done(Some(DeviceApproval {
+    Ok(Outcome::Done(Box::new(Some(DeviceApproval {
         versions,
         version: plan.version,
         approved,
         rule,
         selected,
         replaced,
-    })))
+    }))))
 }
 
 fn unruled(pick: &Pick) -> Error {
