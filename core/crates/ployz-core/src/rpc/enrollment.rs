@@ -1,4 +1,5 @@
 //! Operator-owned allocation history, never an authoritative Cluster view.
+use crate::MachineObservation;
 use crate::{Machine, MachineSubnet, RegisterRequest};
 use ipnet::Ipv4Net;
 use serde::{Deserialize, Serialize};
@@ -22,7 +23,7 @@ pub struct EnrollmentSnapshot {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::doors::optional_declared"
+        deserialize_with = "super::ingress::optional_declared"
     )]
     #[ts(optional)]
     pub doors: Option<crate::IngressDoors>,
@@ -240,6 +241,14 @@ pub fn allocate_enrollment(
         network: snapshot.network,
         machine,
     })
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct MachineList {
+    /// Enrollment facts observed by this Entry Machine.
+    #[serde(default)]
+    pub enrollment: Option<crate::EnrollmentSnapshot>,
+    pub machines: Vec<MachineObservation>,
 }
 
 #[cfg(test)]

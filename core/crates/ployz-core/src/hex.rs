@@ -4,8 +4,6 @@
 
 use std::fmt;
 
-use crate::value::is_lower_hex;
-
 /// `bytes` as lowercase hex, two digits each.
 #[must_use]
 pub fn encode(bytes: &[u8]) -> String {
@@ -33,6 +31,15 @@ pub fn decode<const N: usize>(value: &str) -> Option<[u8; N]> {
         *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
     }
     Some(bytes)
+}
+
+/// Whether `value` is exactly `len` lowercase hexadecimal characters.
+#[must_use]
+pub fn is_lower_hex(value: &str, len: usize) -> bool {
+    value.len() == len
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 #[cfg(test)]

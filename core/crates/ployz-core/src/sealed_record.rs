@@ -5,7 +5,18 @@ use thiserror::Error;
 use ts_rs::TS;
 use zeroize::Zeroizing;
 
+use crate::value::hex_newtype;
 use crate::{EnvValue, RequestedServiceSpec, SealedIdentity, scrub::SealedValues};
+
+hex_newtype!(
+    /// The X25519 key a builder makes for one build, which its build secrets are sealed to.
+    RecipientKey, "recipient key", 32, ""
+);
+hex_newtype!(
+    /// The X25519 key every Machine of a Cluster derives from its Sealing Key, which seals
+    /// build secrets to a builder and which the builder writes into its image token.
+    AttestKey, "attest key", 32, ""
+);
 
 /// One Service's Sealed values, still sealed, with who they were sealed for.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -190,7 +201,7 @@ mod build_secrets {
     use zeroize::Zeroizing;
 
     use super::OpenedSealed;
-    use crate::authority::{AttestKey, RecipientKey};
+    use super::{AttestKey, RecipientKey};
     use crate::hpke_suite::{self, OpenAs, SealAs};
     use crate::separation;
 

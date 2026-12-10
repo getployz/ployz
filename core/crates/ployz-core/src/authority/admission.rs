@@ -4,6 +4,11 @@
 //! reach its Machine beyond its own Environment, or run an image pulled with a login.
 //! Anything else gets nothing Cloud does not already hold, so Cloud may run it alone.
 
+use crate::Admission;
+use crate::MachineId;
+use crate::Namespace;
+use crate::PreviewNamespace;
+use crate::PreviewRefusal;
 use std::fmt;
 
 use super::deploy::{Creation, host_reach};
@@ -72,6 +77,62 @@ pub fn reach(spec: &RequestedServiceSpec, image_login: bool) -> Option<DataReach
     image_login.then_some(DataReach::ImageLogin)
 }
 
+/// Refuse a Container in a preview Namespace unless this Server is its home, a person's
+/// signature or rule admitted it, it reaches nothing of its Server, and it mounts only tmpfs
+/// and the preview's own Provisioned Volumes, each with its preview birth. A Container in
+/// any other Namespace passes.
+///
+/// Config mounts are the one exception: each binds read only a file this Server wrote from
+/// the signed spec itself, so it carries nothing from outside the preview.
+///
+/// # Errors
+/// Returns the first [`PreviewRefusal`] that holds.
+pub fn admit_preview(
+    machine: &MachineId,
+    namespace: &Namespace,
+    admission: Admission,
+    spec: &RequestedServiceSpec,
+) -> Result<(), PreviewRefusal> {
+    let Some(preview) = PreviewNamespace::of(namespace) else {
+        return Ok(());
+    };
+    preview.admit_on(machine)?;
+    // What the spec asks is refused before who sent it: no signature makes it a preview's.
+    let volumes = spec.volume_graph();
+    for mount in volumes.mounts() {
+        let target = || mount.target.clone();
+        match volumes.volume_for(mount).source.kind() {
+            RawVolumeSource::Tmpfs { .. } => {}
+            RawVolumeSource::Provisioned {
+                name,
+                birth: Some(birth),
+                ..
+            } if preview
+                .logical(name.as_str())
+                .is_some_and(|logical| *birth == preview.birth(logical)) => {}
+            RawVolumeSource::Bind { .. } | RawVolumeSource::External { .. } => {
+                return Err(PreviewRefusal::Outside { target: target() });
+            }
+            RawVolumeSource::Provisioned { .. } | RawVolumeSource::Ordinary { .. } => {
+                return Err(PreviewRefusal::NotItsOwn { target: target() });
+            }
+        }
+    }
+    if let Some(what) = host_reach(spec).first() {
+        return Err(PreviewRefusal::HostReach {
+            what: what.to_string(),
+        });
+    }
+    match admission {
+        Admission::Signed => Ok(()),
+        Admission::Free => Err(PreviewRefusal::Unsigned),
+    }
+}
+
 #[cfg(test)]
 #[path = "admission_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "preview_admission_tests.rs"]
+mod preview_tests;

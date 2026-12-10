@@ -63,7 +63,7 @@ impl PlacementConstraint {
 
     /// Match values case-insensitively; Label keys remain case-sensitive.
     #[must_use]
-    pub fn matches(&self, machine: &crate::Machine) -> bool {
+    pub fn matches(&self, machine: &impl MachineFacts) -> bool {
         let (key, value, equal) = if let Some((key, value)) = self.0.split_once("==") {
             (key, value, true)
         } else {
@@ -75,13 +75,13 @@ impl PlacementConstraint {
         };
         let region;
         let actual = match key.strip_prefix("node.labels.") {
-            None => machine.id.as_str(),
+            None => machine.id().as_str(),
             Some(Region::LABEL) => {
                 region = Region::of(machine);
                 region.as_str()
             }
             Some(label) => machine
-                .labels
+                .labels()
                 .get(label)
                 .map_or("", crate::MachineLabelValue::as_str),
         };
@@ -120,6 +120,31 @@ pub struct Placement {
     pub constraints: std::collections::BTreeSet<PlacementConstraint>,
 }
 
+/// What placement reads of a Machine's record.
+pub trait MachineFacts {
+    fn id(&self) -> &crate::MachineId;
+    fn name(&self) -> &crate::MachineName;
+    fn labels(
+        &self,
+    ) -> &std::collections::BTreeMap<crate::MachineLabelKey, crate::MachineLabelValue>;
+}
+
+impl<T: MachineFacts + ?Sized> MachineFacts for &T {
+    fn id(&self) -> &crate::MachineId {
+        (**self).id()
+    }
+
+    fn name(&self) -> &crate::MachineName {
+        (**self).name()
+    }
+
+    fn labels(
+        &self,
+    ) -> &std::collections::BTreeMap<crate::MachineLabelKey, crate::MachineLabelValue> {
+        (**self).labels()
+    }
+}
+
 /// What the rule for a Cluster's first Server reads of one Server.
 #[derive(Clone, Copy, Debug)]
 pub enum JoinedServer<'a> {
@@ -132,26 +157,6 @@ pub enum JoinedServer<'a> {
     },
     /// Its Machine record is incomplete where the Servers were read, so its region is unknown.
     Unread,
-}
-
-impl<'a> JoinedServer<'a> {
-    /// Every Server in `view`: each Machine whose record decodes, and each whose record
-    /// it holds incomplete.
-    pub fn all(view: &'a crate::RuntimeView) -> impl Iterator<Item = Self> + 'a {
-        let read = view.decoded_machines().map(|row| Self::Read {
-            subnet: row.machine.subnet,
-            joined: row.joined_at(),
-            label: row
-                .machine
-                .labels
-                .get(Region::LABEL)
-                .map(|value| value.as_str()),
-        });
-        let unread = view
-            .incomplete(crate::RowKind::Machine)
-            .map(|_| Self::Unread);
-        read.chain(unread)
-    }
 }
 
 /// Where a Server is, as its `region` Label says: `fsn`, `syd`. Lowercase, as a
@@ -248,10 +253,10 @@ impl Region {
 
     /// The region `machine` is in: the one its Labels name, else default.
     #[must_use]
-    pub fn of(machine: &crate::Machine) -> Self {
+    pub fn of(machine: &impl MachineFacts) -> Self {
         Self::labelled(
             machine
-                .labels
+                .labels()
                 .get(Self::LABEL)
                 .map(crate::MachineLabelValue::as_str),
         )
@@ -370,9 +375,9 @@ impl Pool {
     }
 
     #[must_use]
-    pub fn of(machine: &crate::Machine) -> Option<Self> {
+    pub fn of(machine: &impl MachineFacts) -> Option<Self> {
         machine
-            .labels
+            .labels()
             .get(Self::LABEL)
             .map(|value| Self(value.as_str().to_ascii_lowercase()))
     }
@@ -422,19 +427,19 @@ pub struct ReplicaRowSpec {
 
 impl ReplicaRowSpec {
     #[must_use]
-    pub fn admits(&self, machine: &crate::Machine) -> bool {
+    pub fn admits(&self, machine: &impl MachineFacts) -> bool {
         Region::of(machine) == self.region
             && Pool::of(machine) == self.pool
             && self.labels.iter().all(|(key, value)| {
                 machine
-                    .labels
+                    .labels()
                     .get(key)
                     .is_some_and(|actual| actual.as_str().eq_ignore_ascii_case(value.as_str()))
             })
             && self
                 .without
                 .iter()
-                .all(|key| !machine.labels.contains_key(key))
+                .all(|key| !machine.labels().contains_key(key))
     }
 
     #[must_use]
@@ -529,14 +534,14 @@ impl PlacementMatch {
     /// has a copy on it.
     pub fn names(
         &self,
-        machine: &crate::Machine,
+        machine: &impl MachineFacts,
         runs: impl Fn(&crate::ServiceName) -> bool,
     ) -> bool {
-        self.servers.contains(&machine.name)
+        self.servers.contains(machine.name())
             || self.services.iter().any(runs)
             || self.labels.iter().any(|(key, value)| {
                 machine
-                    .labels
+                    .labels()
                     .get(key)
                     .is_some_and(|actual| actual.as_str().eq_ignore_ascii_case(value.as_str()))
             })

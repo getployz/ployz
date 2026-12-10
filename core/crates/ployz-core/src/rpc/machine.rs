@@ -10,9 +10,8 @@ use ts_rs::TS;
 
 use crate::rpc_error::RpcError;
 use crate::{
-    AdvertisedEndpoint, CapabilityName, Machine, MachineId, MachineName, MachineObservation,
-    MachineRuntime, MachineUpdate, PinnedAddresses, SelectedEndpoint, StorageChoice,
-    WireGuardPublicKey,
+    AdvertisedEndpoint, CapabilityName, Machine, MachineId, MachineName, MachineRuntime,
+    MachineUpdate, PinnedAddresses, SelectedEndpoint, StorageChoice, WireGuardPublicKey,
     authority::{
         AutoDeployRule, CommitApproval, EndSession, ProposalApproval, RemovalApproval,
         SessionAdmission, Signed, Timestamp,
@@ -233,7 +232,7 @@ pub struct RegisterRequest {
     /// against its own file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub first_key: Option<crate::first_key::FirstKeyHint>,
+    pub first_key: Option<crate::FirstKeyHint>,
     /// The `ployz server add` that started this join approves it itself, with its own
     /// Device, for [`ADDING_CLI_APPROVAL_MILLIS`] after the join is drafted. Not part of the
     /// retry identity.
@@ -261,11 +260,8 @@ pub struct PendingJoins {
     /// The key each waiting joiner said its First Key file waits for, by Machine. Only
     /// that key's approval lets such a joiner in, unless the person's CLI pinned another.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    #[ts(
-        optional,
-        as = "Option<BTreeMap<MachineId, crate::first_key::FirstKeyHint>>"
-    )]
-    pub first_keys: BTreeMap<MachineId, crate::first_key::FirstKeyHint>,
+    #[ts(optional, as = "Option<BTreeMap<MachineId, crate::FirstKeyHint>>")]
+    pub first_keys: BTreeMap<MachineId, crate::FirstKeyHint>,
     /// The waiting joiners whose own `ployz server add` is still approving them, so no
     /// person needs to act yet.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -436,14 +432,6 @@ pub struct Registered {
     pub restrictions: Option<JoinRestrictions>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct MachineList {
-    /// Enrollment facts observed by this Entry Machine.
-    #[serde(default)]
-    pub enrollment: Option<crate::EnrollmentSnapshot>,
-    pub machines: Vec<MachineObservation>,
-}
-
 /// Read the Cluster Name on the target Machine's replica.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ReadClusterNameRequest {}
@@ -583,5 +571,21 @@ impl ContractDescription {
         self.capabilities
             .iter()
             .any(|advertised| advertised.as_str() == capability)
+    }
+}
+
+impl crate::authority::join::JoinAllocation {
+    /// Whether this allocation preserves the identity and policy the CLI requested.
+    #[must_use]
+    pub fn matches_request(&self, request: &RegisterRequest) -> bool {
+        self.id == request.machine_id
+            && self.name == request.name
+            && request
+                .assigned_subnet
+                .is_none_or(|subnet| self.subnet == subnet)
+            && self.public_key == request.public_key
+            && self.public_ip == request.public_ip
+            && self.advertised_endpoints == request.advertised_endpoints
+            && self.policy == request.initial_policy
     }
 }

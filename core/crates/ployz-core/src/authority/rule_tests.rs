@@ -1,5 +1,8 @@
 #![expect(clippy::indexing_slicing, reason = "JSON fixtures")]
 
+use crate::AttestKey;
+use crate::RecipientKey;
+use crate::RuleId;
 use crate::authority::MismatchField;
 use serde_json::{Value, json};
 use sha2::Digest as _;

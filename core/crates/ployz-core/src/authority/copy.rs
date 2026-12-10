@@ -9,6 +9,7 @@
 //! so only a version that expects that birth mounts it. The step starts no Container; a
 //! version in the same bundle does.
 
+use crate::canonical::StepDigest;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -16,9 +17,7 @@ use super::{
     canonical::Timestamp,
     keys::{Purpose, Signed, SignerKey, Statement},
     open::{bundle_window, open_approval},
-    proposal::{
-        ProposalApproval, ProposalRef, ProposalStep, StepBody, StepDigest, StepKind, listed_step,
-    },
+    proposal::{ProposalApproval, ProposalRef, ProposalStep, StepBody, StepKind, listed_step},
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
     scope::Ask,
     trusted_key::TrustedKeys,

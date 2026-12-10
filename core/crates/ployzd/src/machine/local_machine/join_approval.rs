@@ -84,7 +84,7 @@ impl LocalMachine {
     ) -> bool {
         first_key.is_some_and(|hint| {
             join::approver(&stored.approval, &self.record().trusted_keys())
-                .is_none_or(|approver| !hint.names(&approver))
+                .is_none_or(|approver| !approver.is_hinted(&hint))
         })
     }
 
@@ -140,7 +140,7 @@ impl LocalMachine {
             return Err(Error::JoinConsumed(body.machine.id));
         };
         let trusted = self.record().trusted_keys();
-        if join::approver(fresh, &trusted).is_none_or(|approver| !hint.names(&approver)) {
+        if join::approver(fresh, &trusted).is_none_or(|approver| !approver.is_hinted(&hint)) {
             return Err(Error::JoinRefused(AuthorityRefusal::Mismatch {
                 field: MismatchField::FirstKey,
             }));

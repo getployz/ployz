@@ -9,6 +9,7 @@
 //! it has no window and may be sent again at any time. Each Machine applies a step to its
 //! own record and nothing else.
 
+use crate::canonical::StepDigest;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -298,7 +299,7 @@ impl KeyStep {
         operation: crate::OperationId,
         (issued_at, expires_at): (Timestamp, Timestamp),
     ) -> Result<PasskeyDeviceDraft, super::canonical::CanonicalError> {
-        use super::proposal::{ProposalApproval, ProposalStep, StepDigest};
+        use super::proposal::{ProposalApproval, ProposalStep};
         let signer = SignerKey::Passkey(super::OwnPrompt::Passkey);
         let step = super::canonical::to_canonical(&Self {
             cluster,
@@ -354,7 +355,7 @@ impl KeyStep {
         operation: crate::OperationId,
         (issued_at, expires_at): (Timestamp, Timestamp),
     ) -> Result<PasskeyRemovalDraft, super::canonical::CanonicalError> {
-        use super::proposal::{ProposalApproval, ProposalStep, StepDigest};
+        use super::proposal::{ProposalApproval, ProposalStep};
         let signer = SignerKey::Passkey(super::OwnPrompt::Passkey);
         let steps = (0u32..)
             .zip(keys)

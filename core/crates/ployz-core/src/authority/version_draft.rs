@@ -1,6 +1,8 @@
 //! The versions a person's passkey signs in one prompt: one step of one bundle per
 //! Service, drafted where the person signs, from specs and tag pins Cloud relays.
 
+use crate::RuleId;
+use crate::canonical::StepDigest;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -13,10 +15,8 @@ use super::{
     canonical::{CanonicalError, Timestamp, to_canonical},
     deploy::{content_addressed, placement_signed},
     keys::Signed,
-    proposal::{ProposalApproval, ProposalRef, ProposalStep, StepDigest, StepKind},
-    rule::{
-        Builder, CommitSha, RegistrySource, RuleBodyDigest, RuleId, RuleSource, SelectedCommit,
-    },
+    proposal::{ProposalApproval, ProposalRef, ProposalStep, StepKind},
+    rule::{Builder, CommitSha, RegistrySource, RuleBodyDigest, RuleSource, SelectedCommit},
     rule_draft::{RuleImageView, RuleSourceView, SourceSummary},
     source::{ReviewedSource, SignedSource, SourceError},
 };

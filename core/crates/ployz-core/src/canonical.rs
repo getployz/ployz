@@ -14,6 +14,9 @@ use serde_json::Value;
 use thiserror::Error;
 use ts_rs::TS;
 
+use crate::value::hex_newtype;
+use sha2::{Digest as _, Sha256};
+
 /// The largest integer a signed body may hold: the largest JavaScript keeps exact.
 pub const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
@@ -315,6 +318,18 @@ where
         return Err(serde::de::Error::custom("must be sorted and distinct"));
     }
     Ok(items)
+}
+
+hex_newtype!(
+    /// SHA-256 of one step's canonical body, written as 64 lowercase hex digits.
+    StepDigest, "step digest", 32, "", "64 lowercase hex digits"
+);
+
+impl StepDigest {
+    #[must_use]
+    pub fn of(body: &str) -> Self {
+        Self(Sha256::digest(body.as_bytes()).into())
+    }
 }
 
 #[cfg(test)]

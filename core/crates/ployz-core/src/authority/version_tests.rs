@@ -1,10 +1,11 @@
 use crate::authority::{MismatchField, SignedSource};
+use crate::canonical::StepDigest;
 use serde_json::json;
 
 use super::*;
 use crate::authority::{
     keys::Signer,
-    proposal::{ProposalApproval, ProposalStep, StepDigest},
+    proposal::{ProposalApproval, ProposalStep},
     scope::{Cap, CapSet, Grant, GrantKind, KeyPlaces, KeyScope, TrustedGrant},
     trusted_key::PasskeyApprover,
     trusted_key::{Base64Url, CredentialId, PasskeyAssertion, tests::trusted_eddsa_passkey},

@@ -5,15 +5,17 @@
 //! ever renamed. Callers ask a question of a label map ([`Class::of`], [`ServiceLabels::parse`],
 //! [`service_pair`]) rather than reading keys.
 
-use std::collections::{BTreeMap, HashMap};
+use crate::ContainerId;
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt,
+};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use ts_rs::TS;
 
-use crate::{
-    ContainerKind, DeploymentLogId, Gen, Namespace, QualifiedService, ServiceId, ServiceName,
-    ValueError,
-};
+use crate::{DeploymentLogId, Namespace, QualifiedService, ServiceId, ServiceName, ValueError};
 
 /// Written, empty, on every container a Machine creates for a Service or a pre-deploy
 /// hook, and on the unregistry.
@@ -257,6 +259,120 @@ pub fn generation(labels: &impl LabelMap) -> Gen {
         .label(GEN)
         .and_then(|label| label.parse().ok())
         .map_or(Gen::FIRST, Gen::new)
+}
+
+/// Orders sibling copies of one Service; newer is higher. Not a fencing token. A copy with no gen reads [`Gen::FIRST`].
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
+#[serde(transparent)]
+#[ts(type = "number")]
+pub struct Gen(u64);
+
+impl Gen {
+    pub const FIRST: Self = Self(1);
+
+    #[must_use]
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl fmt::Display for Gen {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ContainerKind {
+    ServiceContainer,
+    PreDeployHook,
+}
+
+impl fmt::Display for ContainerKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::ServiceContainer => "Service",
+            Self::PreDeployHook => "pre-deploy hook",
+        })
+    }
+}
+
+/// The idempotency key a driver gives a new Container.
+///
+/// Invariant: non-empty, at most 512 bytes. No charset rule: the daemon hashes
+/// the key into the Docker name, and today's Global replacement keys
+/// (`global:{service}:{shape}:replace:{old_container_id}`) run past 128 bytes.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize, TS)]
+#[serde(try_from = "String", into = "String")]
+#[ts(type = "string")]
+pub struct CreationKey(String);
+
+impl CreationKey {
+    pub const MAX_BYTES: usize = 512;
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The slot of operation `index` of `run`'s Deploy Plan, whose operations hash to
+    /// `digest`: `{run}:{digest}:{index}`.
+    #[must_use]
+    pub fn for_slot(run: &DeploymentLogId, digest: &str, index: usize) -> Self {
+        Self(format!("{run}:{digest}:{index}"))
+    }
+
+    /// The slot one drain's move of `old` mints once and every resend carries:
+    /// `move:{old}:{nonce}`.
+    #[must_use]
+    pub fn for_move(old: &ContainerId, nonce: uuid::Uuid) -> Self {
+        Self(format!("move:{old}:{}", nonce.simple()))
+    }
+
+    /// Whether `key`, a `ployz.creation.key` label, names a slot of `run`.
+    #[must_use]
+    pub fn made_under(key: &str, run: &DeploymentLogId) -> bool {
+        key.strip_prefix(run.as_str())
+            .is_some_and(|slot| slot.starts_with(':'))
+    }
+
+    /// Whether `key`, a `ployz.creation.key` label, names a move of `old`: minted
+    /// `move:{old}:{nonce}`, or `move:{old}` from a release before minted keys.
+    #[must_use]
+    pub fn made_by_move(key: &str, old: &ContainerId) -> bool {
+        key.strip_prefix("move:")
+            .and_then(|key| key.strip_prefix(old.to_string().as_str()))
+            .is_some_and(|nonce| nonce.is_empty() || nonce.starts_with(':'))
+    }
+}
+
+impl TryFrom<String> for CreationKey {
+    type Error = String;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.is_empty() {
+            return Err("a creation key must not be empty".to_owned());
+        }
+        if value.len() > Self::MAX_BYTES {
+            return Err(format!(
+                "a creation key must be at most {} bytes; this one is {}",
+                Self::MAX_BYTES,
+                value.len()
+            ));
+        }
+        Ok(Self(value))
+    }
+}
+
+impl From<CreationKey> for String {
+    fn from(key: CreationKey) -> Self {
+        key.0
+    }
 }
 
 #[cfg(test)]

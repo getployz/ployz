@@ -1,4 +1,4 @@
-use std::fmt;
+use crate::backup::RecordDigest;
 
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
@@ -57,44 +57,6 @@ impl BucketApproval {
 #[must_use]
 pub fn bucket_challenge(body: &str) -> [u8; 32] {
     sha2::Sha256::digest(signing_input(Purpose::Workflow, body)).into()
-}
-
-#[derive(Clone, Copy, Eq, Hash, PartialEq, Serialize, Deserialize, TS)]
-#[serde(try_from = "String", into = "String")]
-#[ts(type = "string")]
-pub struct RecordDigest([u8; 32]);
-
-impl RecordDigest {
-    #[must_use]
-    pub fn of_body(body: &str) -> Self {
-        Self(sha2::Sha256::digest(body.as_bytes()).into())
-    }
-
-    pub fn parse(value: &str) -> Result<Self, crate::ValueError> {
-        crate::hex::decode(value).map(Self).ok_or_else(|| {
-            crate::ValueError::new("bucket record digest", value, "64 lowercase hex digits")
-        })
-    }
-}
-
-impl fmt::Display for RecordDigest {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        crate::hex::write(&self.0, formatter)
-    }
-}
-
-impl fmt::Debug for RecordDigest {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "RecordDigest({self})")
-    }
-}
-
-impl TryFrom<String> for RecordDigest {
-    type Error = crate::ValueError;
-
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        Self::parse(&value)
-    }
 }
 
 impl From<RecordDigest> for String {

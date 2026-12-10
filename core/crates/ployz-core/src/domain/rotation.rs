@@ -26,8 +26,6 @@
 //! | Drain retire of this Machine's own copies | Out | Wait unlisted, Gone. Not moved. |
 //! | Drain retire of this Machine's own copies | Held(run) | Stays; reported as stopped by the user. |
 
-use std::fmt;
-
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -48,32 +46,6 @@ pub enum CopyRotation {
     Held(DeploymentLogId),
     /// Out of routing for good. Only removal follows.
     Out,
-}
-
-/// Orders sibling copies of one Service; newer is higher. Not a fencing token. A copy with no gen reads [`Gen::FIRST`].
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
-#[serde(transparent)]
-#[ts(type = "number")]
-pub struct Gen(u64);
-
-impl Gen {
-    pub const FIRST: Self = Self(1);
-
-    #[must_use]
-    pub const fn new(value: u64) -> Self {
-        Self(value)
-    }
-
-    #[must_use]
-    pub const fn get(self) -> u64 {
-        self.0
-    }
-}
-
-impl fmt::Display for Gen {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(formatter)
-    }
 }
 
 /// What a want asks of a copy.

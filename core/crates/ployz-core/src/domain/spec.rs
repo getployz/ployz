@@ -663,7 +663,7 @@ impl ServiceContainerSpec {
     #[must_use]
     pub fn default_stop_signal(&self) -> Option<&'static str> {
         (!(self.command.is_empty() && self.entrypoint.is_empty()))
-            .then(|| crate::config::ServiceStopSignal::Sigterm.name())
+            .then(|| ServiceStopSignal::Sigterm.name())
     }
 }
 
@@ -790,7 +790,7 @@ impl RequestedServiceSpec {
     /// rows that matches it, or its region's count. None when it is in none, or the
     /// Service sets neither rows nor counts by region.
     #[must_use]
-    pub fn held_on(&self, machine: &crate::Machine) -> Option<Self> {
+    pub fn held_on(&self, machine: &impl crate::MachineFacts) -> Option<Self> {
         if !self.rows.is_empty() {
             return self
                 .rows
@@ -992,6 +992,37 @@ pub use serving_shape::{ServingShape, global_creation_key};
 
 mod comparison;
 pub use comparison::{compare_observed, compare_specs};
+
+/// The signal that asks a replica to stop.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum ServiceStopSignal {
+    Sigterm,
+    Sigint,
+    Sigquit,
+    Sighup,
+    Sigusr1,
+    Sigusr2,
+    Sigwinch,
+}
+
+impl ServiceStopSignal {
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Sigterm => "SIGTERM",
+            Self::Sigint => "SIGINT",
+            Self::Sigquit => "SIGQUIT",
+            Self::Sighup => "SIGHUP",
+            Self::Sigusr1 => "SIGUSR1",
+            Self::Sigusr2 => "SIGUSR2",
+            Self::Sigwinch => "SIGWINCH",
+        }
+    }
+}
+
+/// Seconds a replica has to stop when `stopGracePeriod` is unset.
+pub const STOP_GRACE_PERIOD_DEFAULT: u16 = 30;
 
 #[cfg(test)]
 mod tests {

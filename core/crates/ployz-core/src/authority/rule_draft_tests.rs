@@ -1,5 +1,6 @@
 #![expect(clippy::indexing_slicing, reason = "JSON fixtures")]
 
+use crate::RuleId;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 

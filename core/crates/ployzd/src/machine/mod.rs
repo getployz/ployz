@@ -385,11 +385,7 @@ impl LocalMachineRecord {
         if !self.filters_peers || self.pins_machine(machine) {
             return true;
         }
-        ployz_core::authority::join::admits_row(
-            machine,
-            &self.trusted_keys(),
-            self.membership_cluster,
-        )
+        machine.admitted_by(&self.trusted_keys(), self.membership_cluster)
     }
 
     /// Whether this Machine's own record pins `machine` as a Member, with this ID, WireGuard

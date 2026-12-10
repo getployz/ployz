@@ -1464,7 +1464,7 @@ pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
 }
 
 /// A Writer's start of a Container in a preview Namespace, refused as
-/// [`ployz_core::admit_preview`] refuses the Container itself, so a start its create would
+/// [`ployz_core::authority::admit_preview`] refuses the Container itself, so a start its create would
 /// refuse promotes nothing first.
 ///
 /// # Errors
@@ -1478,7 +1478,7 @@ fn admit_preview_start(
     let admission = admitted.map_or(ployz_core::Admission::Free, |admitted| {
         admitted.by().admission()
     });
-    ployz_core::admit_preview(machine, namespace, admission, &spec.to_requested())
+    ployz_core::authority::admit_preview(machine, namespace, admission, &spec.to_requested())
         .map_err(Error::PreviewRefused)
 }
 

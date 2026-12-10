@@ -3,6 +3,7 @@ use crate::authority::{
     PasskeyApprover, ProposalApproval, ProposalStep, Signer,
     scope::{CapSet, Grant, GrantKind, KeyPlaces, KeyScope, TrustedGrant},
 };
+use crate::canonical::StepDigest;
 use crate::{BirthNonce, DeviceKey, OperationId};
 
 const ISSUED: u64 = 1_000_000;

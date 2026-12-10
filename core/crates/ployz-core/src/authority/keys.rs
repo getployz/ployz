@@ -460,6 +460,16 @@ impl Approver {
             _ => false,
         }
     }
+
+    /// Whether this approver is the key `hint` names.
+    #[must_use]
+    pub fn is_hinted(&self, hint: &crate::FirstKeyHint) -> bool {
+        match (hint, self) {
+            (crate::FirstKeyHint::Device { code }, Self::Signing(key)) => key.code() == *code,
+            (crate::FirstKeyHint::Passkey { code }, Self::Passkey(signed)) => signed == code,
+            _ => false,
+        }
+    }
 }
 
 impl fmt::Display for Approver {

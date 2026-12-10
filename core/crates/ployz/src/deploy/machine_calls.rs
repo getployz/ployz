@@ -276,12 +276,12 @@ pub(crate) trait DeployOperations: Session {
     async fn mirror_volume(
         &self,
         machine_id: &MachineId,
-        request: ployz_core::baton::MirrorVolumeRequest,
+        request: ployz_core::MirrorVolumeRequest,
     ) -> Result<ployz_core::baton::VolumeMirrors, RpcError>;
     async fn baton_hand(
         &self,
         machine_id: &MachineId,
-        request: ployz_core::baton::BatonHandRequest,
+        request: ployz_core::BatonHandRequest,
     ) -> Result<ployz_core::baton::BatonHanded, RpcError>;
 }
 
@@ -566,7 +566,7 @@ impl DeployOperations for Client {
     async fn mirror_volume(
         &self,
         machine_id: &MachineId,
-        request: ployz_core::baton::MirrorVolumeRequest,
+        request: ployz_core::MirrorVolumeRequest,
     ) -> Result<ployz_core::baton::VolumeMirrors, RpcError> {
         self.call_shared::<op::MirrorVolume>(
             request,
@@ -579,7 +579,7 @@ impl DeployOperations for Client {
     async fn baton_hand(
         &self,
         machine_id: &MachineId,
-        request: ployz_core::baton::BatonHandRequest,
+        request: ployz_core::BatonHandRequest,
     ) -> Result<ployz_core::baton::BatonHanded, RpcError> {
         self.call_shared::<op::BatonHand>(
             request,
@@ -1004,7 +1004,7 @@ impl DeployOperations for Approved {
     async fn mirror_volume(
         &self,
         machine_id: &MachineId,
-        request: ployz_core::baton::MirrorVolumeRequest,
+        request: ployz_core::MirrorVolumeRequest,
     ) -> Result<ployz_core::baton::VolumeMirrors, RpcError> {
         self.client.mirror_volume(machine_id, request).await
     }
@@ -1012,9 +1012,9 @@ impl DeployOperations for Approved {
     async fn baton_hand(
         &self,
         machine_id: &MachineId,
-        mut request: ployz_core::baton::BatonHandRequest,
+        mut request: ployz_core::BatonHandRequest,
     ) -> Result<ployz_core::baton::BatonHanded, RpcError> {
-        if let ployz_core::baton::BatonAsk::Pass {
+        if let ployz_core::BatonAsk::Pass {
             signed: Some(signed),
             ..
         } = &mut request.ask

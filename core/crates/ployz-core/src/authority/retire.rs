@@ -5,11 +5,12 @@ use super::{
     canonical::Timestamp,
     keys::{Approver, Purpose, Signed, SignerKey, Statement},
     open::open_one_shot,
-    proposal::{ProposalApproval, ProposalRef, ProposalStep, StepBody, StepDigest, StepKind},
+    proposal::{ProposalApproval, ProposalRef, ProposalStep, StepBody, StepKind},
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
     scope::Ask,
     trusted_key::TrustedKeys,
 };
+use crate::canonical::StepDigest;
 use crate::{MachineId, Namespace, OperationId, SealingPublicKey, baton::ServiceBirth};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
