@@ -35,7 +35,7 @@ pub struct HostnameProbe {
 impl HostnameProbe {
     pub fn new(timeout: Duration) -> Result<Self, reqwest::Error> {
         Ok(Self {
-            client: Client::builder()
+            client: crate::http_client_builder()
                 .redirect(Policy::none())
                 .no_proxy()
                 .timeout(timeout)

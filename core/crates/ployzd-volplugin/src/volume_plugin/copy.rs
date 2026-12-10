@@ -972,7 +972,7 @@ impl VolumeStorage {
         from: ployz_core::ManagementAddress,
     ) -> Result<u64, RpcError> {
         let url = protocol::bound_url(from, self.send_port, name);
-        let client = reqwest::Client::builder()
+        let client = ployz_core::http_client_builder()
             .connect_timeout(self.receive_stall)
             .timeout(self.receive_stall)
             .build()

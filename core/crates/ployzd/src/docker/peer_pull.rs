@@ -734,7 +734,7 @@ async fn layers(server: SocketAddr, image: &str, digest: &str, platform: &str) -
         Some((repository, tag)) if !tag.contains('/') => repository,
         _ => path,
     };
-    let client = reqwest::Client::builder()
+    let client = ployz_core::http_client_builder()
         .no_proxy()
         .timeout(LAYERS_PATIENCE)
         .build()
@@ -834,7 +834,7 @@ async fn resolve(server: SocketAddr, image: &str) -> Result<String, Error> {
             ployz_core::error_chain::inline(&error.without_url())
         ))
     };
-    let response = reqwest::Client::builder()
+    let response = ployz_core::http_client_builder()
         .no_proxy()
         .build()
         .map_err(failed)?

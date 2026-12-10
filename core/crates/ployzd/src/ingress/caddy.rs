@@ -112,7 +112,7 @@ impl AdminClient {
             return Ok(None);
         }
         Ok(Some(Self {
-            client: Client::builder()
+            client: ployz_core::http_client_builder()
                 .timeout(ADMIN_TIMEOUT)
                 .unix_socket(socket)
                 .build()?,

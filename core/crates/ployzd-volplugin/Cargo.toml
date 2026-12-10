@@ -18,7 +18,7 @@ listenfd = "1.0.2"
 nix = { version = "0.29.0", default-features = false, features = ["dir", "fs", "feature"] }
 ployz-core.workspace = true
 ployz-decide.workspace = true
-reqwest = { version = "0.13.4", default-features = false, features = ["http2", "json", "rustls", "stream"] }
+reqwest = { version = "0.13.4", default-features = false, features = ["http2", "json", "rustls-no-provider", "stream"] }
 ring = "0.17.14"
 rustix = { version = "1.1.4", features = ["event", "fs", "net", "param", "process", "time"] }
 serde = { version = "1.0.229", features = ["derive"] }

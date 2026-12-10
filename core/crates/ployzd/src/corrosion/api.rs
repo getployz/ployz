@@ -81,7 +81,7 @@ impl ApiClient {
                     request.success()
                 }
             });
-        let client = configure(Client::builder())
+        let client = configure(ployz_core::http_client_builder())
             .connect_timeout(Duration::from_secs(3))
             .http2_keep_alive_interval(KEEP_ALIVE_INTERVAL)
             .http2_keep_alive_timeout(KEEP_ALIVE_TIMEOUT)

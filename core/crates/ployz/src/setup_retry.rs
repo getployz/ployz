@@ -187,7 +187,7 @@ mod tests {
                 false,
             ),
         ] {
-            let http = reqwest::Client::builder()
+            let http = ployz_core::http_client_builder()
                 .no_proxy()
                 .dns_resolver(std::sync::Arc::new(Resolver(message)))
                 .build()
@@ -224,7 +224,10 @@ mod tests {
                 assert!(socket.read(&mut request).await.unwrap() > 0);
                 socket.write_all(reply.as_bytes()).await.unwrap();
             });
-            let http = reqwest::Client::builder().no_proxy().build().unwrap();
+            let http = ployz_core::http_client_builder()
+                .no_proxy()
+                .build()
+                .unwrap();
             let error = match http.get(format!("http://{address}")).send().await {
                 Ok(response) => response.bytes().await.unwrap_err(),
                 Err(error) => error,

@@ -34,7 +34,7 @@ impl Plugin {
         request: &impl Serialize,
     ) -> Result<T, RpcError> {
         async {
-            reqwest::Client::builder()
+            ployz_core::http_client_builder()
                 .unix_socket(self.socket.clone())
                 .timeout(ployz_core::VOLUME_PLUGIN_CALL_TIMEOUT)
                 .build()?
@@ -69,7 +69,7 @@ impl Plugin {
         let request = serde_json::to_string(request)
             .map_err(|error| RpcError::internal(format!("the request doesn't encode: {error}")))?;
         async {
-            reqwest::Client::builder()
+            ployz_core::http_client_builder()
                 .unix_socket(self.socket.clone())
                 .build()?
                 .post(format!("http://localhost/{route}"))

@@ -210,7 +210,7 @@ struct StaysAtEndpoint;
 
 impl HttpConnector for StaysAtEndpoint {
     fn connect(&self, _: &ClientOptions) -> object_store::Result<HttpClient> {
-        let client = reqwest::Client::builder()
+        let client = ployz_core::http_client_builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
             .read_timeout(Duration::from_secs(60))

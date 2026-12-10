@@ -424,7 +424,7 @@ impl<F: Fn() -> bool> Sender<F> {
         receiver: &str,
         connected: F,
     ) -> reqwest::Result<Self> {
-        let client = reqwest::Client::builder()
+        let client = ployz_core::http_client_builder()
             .timeout(REQUEST_TIMEOUT)
             .build()?;
         Ok(Self {

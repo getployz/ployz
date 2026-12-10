@@ -1117,7 +1117,7 @@ pub(crate) mod tests {
                 expires_at: now() + 600,
                 interval_secs: 1,
             };
-            let http = reqwest::Client::new();
+            let http = ployz_core::http_client();
             let read = match poll(&http, &pending).await {
                 Ok(Poll::Pending) => "pending".to_owned(),
                 Ok(Poll::SlowDown) => "slow_down".to_owned(),
@@ -1146,7 +1146,7 @@ pub(crate) mod tests {
             interval_secs: 1,
         };
         assert!(matches!(
-            poll(&reqwest::Client::new(), &pending).await,
+            poll(&ployz_core::http_client(), &pending).await,
             Ok(Poll::Expired)
         ));
     }

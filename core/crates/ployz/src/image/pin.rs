@@ -67,6 +67,7 @@ async fn pin(reference: &str, protocol: ClientProtocol) -> Result<PinnedImage, P
     }
     let parsed: Reference = reference.parse().map_err(|_| not_a_tag())?;
     let registry = parsed.registry().to_owned();
+    ployz_core::ensure_tls_provider();
     let client = Client::new(ClientConfig {
         protocol,
         connect_timeout: Some(LOOKUP_TIMEOUT),

@@ -173,7 +173,7 @@ fn own_public_ip(found: IpAddr, ipv4_route: bool) -> Option<IpAddr> {
 }
 
 async fn discover_public_ip(ipv4_route: bool) -> Option<IpAddr> {
-    let client = reqwest::Client::builder()
+    let client = ployz_core::http_client_builder()
         .timeout(Duration::from_secs(5))
         .build()
         .ok()?;

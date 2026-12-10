@@ -259,7 +259,7 @@ impl IssuerKeys {
     /// # Errors
     /// Returns [`KeysError::Fetch`] when the HTTPS client cannot be built.
     pub fn github() -> Result<Self, KeysError> {
-        let client = reqwest::Client::builder()
+        let client = ployz_core::http_client_builder()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
             .timeout(FETCH_TIMEOUT)
@@ -272,7 +272,7 @@ impl IssuerKeys {
 
     #[cfg(feature = "verify-faults")]
     pub fn lab(origin: &Url) -> Result<Self, KeysError> {
-        let client = reqwest::Client::builder()
+        let client = ployz_core::http_client_builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(FETCH_TIMEOUT)
             .build()

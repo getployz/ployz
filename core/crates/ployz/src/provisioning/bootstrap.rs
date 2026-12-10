@@ -179,7 +179,7 @@ impl Release {
 }
 
 fn download_client() -> Result<reqwest::Client, ProvisionError> {
-    reqwest::Client::builder()
+    ployz_core::http_client_builder()
         .https_only(true)
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(30))
@@ -423,7 +423,10 @@ mod tests {
 
     #[tokio::test]
     async fn missing_signature_reads_as_absent_and_other_failures_stay_errors() {
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let client = ployz_core::http_client_builder()
+            .no_proxy()
+            .build()
+            .unwrap();
 
         let url = serve_status("404 Not Found").await;
         assert_eq!(download_if_present(&client, url).await.unwrap(), None);
@@ -442,7 +445,10 @@ mod tests {
 
     #[tokio::test]
     async fn the_bootstrap_falls_back_past_a_refused_mirror() {
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let client = ployz_core::http_client_builder()
+            .no_proxy()
+            .build()
+            .unwrap();
         let fallback = serve_status("200 OK").await;
         let fallback = fallback.trim_end_matches("/checksums.txt.minisig");
         let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

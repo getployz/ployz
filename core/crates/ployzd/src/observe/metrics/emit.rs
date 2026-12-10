@@ -44,7 +44,7 @@ pub(crate) async fn run(store: StoreRoot, docker: bollard::Docker) {
 }
 
 async fn emit_every_interval(store: StoreRoot, slow: watch::Receiver<SlowReading>) {
-    let client = reqwest::Client::builder()
+    let client = ployz_core::http_client_builder()
         .timeout(SEND_TIMEOUT)
         .build()
         .expect("a plain HTTP client builds");

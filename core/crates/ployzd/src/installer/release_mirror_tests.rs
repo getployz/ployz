@@ -42,7 +42,7 @@ impl Resolve for Dns {
 }
 
 fn client(dns: Option<Dns>) -> reqwest::Client {
-    let builder = reqwest::Client::builder()
+    let builder = ployz_core::http_client_builder()
         .no_proxy()
         .connect_timeout(Duration::from_secs(1));
     match dns {

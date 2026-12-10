@@ -74,7 +74,12 @@ pub(crate) fn token(cloud: &str) -> Credential {
 /// One of every [`LoginError`], named by its variant, with an in-flight failure that never
 /// connected standing in for both transport variants.
 pub(crate) fn every_login_error(status: u16) -> Vec<(&'static str, LoginError)> {
-    let transport = || reqwest::Client::new().get("not a url").build().unwrap_err();
+    let transport = || {
+        ployz_core::http_client()
+            .get("not a url")
+            .build()
+            .unwrap_err()
+    };
     let path = || std::path::PathBuf::from("cloud.json");
     let cloud = || "https://cloud.test".to_owned();
     vec![

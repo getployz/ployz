@@ -33,7 +33,10 @@ fn machine() -> MachineId {
 }
 
 fn reqwest_error() -> reqwest::Error {
-    reqwest::Client::new().get("http://[").build().unwrap_err()
+    ployz_core::http_client()
+        .get("http://[")
+        .build()
+        .unwrap_err()
 }
 
 fn transport(code: tonic::Code) -> TransportError {

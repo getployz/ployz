@@ -15,7 +15,7 @@ pub(super) async fn probe(
             None,
         );
     };
-    let client = match reqwest::Client::builder()
+    let client = match ployz_core::http_client_builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         // ponytail: 1s probes keep inspections responsive; add a separate probe timeout if slow endpoints need it.

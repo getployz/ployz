@@ -199,7 +199,7 @@ async fn fetch_if_present(url: &str, stage: &str) -> Result<Option<Vec<u8>>, Err
 }
 
 fn download_client() -> Result<reqwest::Client, Error> {
-    reqwest::Client::builder()
+    ployz_core::http_client_builder()
         .https_only(true)
         .connect_timeout(DOWNLOAD_TIMEOUT)
         .read_timeout(DOWNLOAD_TIMEOUT)

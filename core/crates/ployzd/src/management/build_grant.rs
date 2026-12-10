@@ -471,7 +471,7 @@ pub(super) async fn serve(
         );
         return;
     };
-    let client = reqwest::Client::new();
+    let client = ployz_core::http_client();
     let mut streams = tokio::task::JoinSet::new();
     loop {
         let (send, recv) = tokio::select! {
@@ -1108,7 +1108,7 @@ mod tests {
             .uri("/ployz/sealed")
             .body(http_body_util::Empty::<Bytes>::new())
             .unwrap();
-        read(handle(request, serving, &reqwest::Client::new()).await).await
+        read(handle(request, serving, &ployz_core::http_client()).await).await
     }
 
     #[tokio::test]
@@ -1347,7 +1347,7 @@ mod tests {
             .unwrap();
         let pushing = tokio::spawn({
             let connected = connected.clone();
-            async move { read(handle(request, &connected, &reqwest::Client::new()).await).await }
+            async move { read(handle(request, &connected, &ployz_core::http_client()).await).await }
         });
         let (head, tail) = MANIFEST.split_at(8);
         let (first, second) = head.split_at(4);
@@ -1401,7 +1401,7 @@ mod tests {
             .unwrap();
         let pushing = tokio::spawn({
             let connected = connected.clone();
-            async move { handle(request, &connected, &reqwest::Client::new()).await }
+            async move { handle(request, &connected, &ployz_core::http_client()).await }
         });
         ingest.read.notified().await;
 
@@ -1532,7 +1532,7 @@ mod tests {
             .unwrap();
         let pushing = tokio::spawn({
             let connected = connected.clone();
-            async move { handle(request, &connected, &reqwest::Client::new()).await }
+            async move { handle(request, &connected, &ployz_core::http_client()).await }
         });
         ingest.read.notified().await;
         let removal = tokio::spawn({
@@ -1895,7 +1895,7 @@ mod tests {
             let response = handle(
                 request,
                 &Serving::new(Arc::clone(&grant)).unwrap(),
-                &reqwest::Client::new(),
+                &ployz_core::http_client(),
             )
             .await;
             assert_eq!(response.status(), StatusCode::OK);
