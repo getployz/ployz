@@ -55,7 +55,7 @@ export function StoreEnvironmentSettings({ organizationSlug, projectSlug, enviro
         {applied !== null ? (
           <SettingsRow label="ployz.ts" commit="none"
             hint={<><span className="font-mono">{appliedFrom(applied)}</span>{applied.by ? ` · ${applied.by}` : null} · <RelativeTime date={new Date(applied.at * 1000)} /></>}
-            control={<DropdownMenu>
+            menu={<DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="ployz.ts actions" />}>
                 <MoreHorizontalIcon />
               </DropdownMenuTrigger>
