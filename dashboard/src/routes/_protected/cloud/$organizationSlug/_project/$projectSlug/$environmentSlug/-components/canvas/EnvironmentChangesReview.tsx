@@ -264,9 +264,9 @@ export function Value({ kind, before, after }: { kind: ChangeKind; before: strin
   return (
     <span className="ph-no-capture flex max-w-[min(15rem,40vw)] min-w-0 items-center justify-end gap-1.5 font-mono text-xs" title={shown}>
       {kind === "update" && before ? (
-        <><span className="truncate text-muted-foreground">{before}</span><ArrowRightIcon className="size-3 shrink-0 text-muted-foreground" /></>
+        <><span className="overflow-hidden text-ellipsis whitespace-pre text-muted-foreground">{before}</span><ArrowRightIcon className="size-3 shrink-0 text-muted-foreground" /></>
       ) : null}
-      <span className={cn("truncate", kindText[kind], kind === "remove" && "line-through")}>{shown}</span>
+      <span className={cn("overflow-hidden text-ellipsis whitespace-pre", kindText[kind], kind === "remove" && "line-through")}>{shown}</span>
     </span>
   );
 }
