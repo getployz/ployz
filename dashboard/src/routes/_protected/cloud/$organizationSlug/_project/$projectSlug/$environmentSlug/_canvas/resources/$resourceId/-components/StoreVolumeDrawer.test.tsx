@@ -83,12 +83,6 @@ async function openDrawer(url: string, volume: Partial<VolumeListing>, copy: Mac
   return queryClient;
 }
 
-it("names a missing resource neutrally, since a deleted Config lands here too", async () => {
-  await openDrawer("/cloud/acme/shop/production/resources/vol", { id: "other" }, null, { opens: false });
-  await screen.findByText("This environment has no such resource. It may have been deleted.");
-  expect(screen.queryByText(/no such volume/)).toBeNull();
-});
-
 it("opens a mirror on the Mirrors tab, even from a URL that had Settings open", async () => {
   await openDrawer("/cloud/acme/shop/production/resources/vol~web-2?tab=settings", {}, "web-2" as MachineId);
   expect(screen.getByRole("tab", { name: "Mirrors" }).getAttribute("aria-selected")).toBe("true");

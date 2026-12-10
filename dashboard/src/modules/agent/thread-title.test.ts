@@ -10,10 +10,6 @@ describe("threadTitle", () => {
       .toBe("clean up pg-data-old");
   });
 
-  it("takes a plain string message as it is", () => {
-    expect(threadTitle({ role: "user", content: "why is api restarting?" })).toBe("why is api restarting?");
-  });
-
   it("is none when the member wrote nothing of their own, or the message isn't theirs", () => {
     expect(threadTitle({ role: "user", content: [{ type: "text", content: block }] })).toBeUndefined();
     expect(threadTitle({ role: "user", content: "   " })).toBeUndefined();

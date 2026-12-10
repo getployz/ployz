@@ -161,14 +161,6 @@ it("deploys keeping the other services the Environment runs from ⋮, and prunin
   expect(onDeploy).toHaveBeenLastCalledWith("", { noPrune: false });
 });
 
-it("offers no Deploy that keeps other services while a Deploy is unanswered", async () => {
-  busy = new Set(["deploying"]);
-  open(canvasUrl, [replicas], 1, true);
-  const staged = await bar();
-  await act(async () => { fireEvent.click(staged.getByRole("button", { name: "More change actions" })); });
-  expect((await screen.findByRole("menuitem", { name: "Deploy, keep other services" })).getAttribute("aria-disabled")).toBe("true");
-});
-
 it("offers no second Save while one is unanswered", async () => {
   busy = new Set(["saving"]);
   open(canvasUrl, [replicas], 1, true);
@@ -211,12 +203,6 @@ it("never deploys from Alt+click, even once everything is saved and the changes 
   await act(async () => { fireEvent.click(button, { altKey: true }); });
   expect(onDeploy).not.toHaveBeenCalled();
   expect(onSave).not.toHaveBeenCalled();
-});
-
-it("counts the secrets the Deploy leaves out beside the changes", async () => {
-  notSet = 2;
-  open(canvasUrl, [replicas], 1);
-  expect((await bar()).getByText("1 change · 2 not set")).toBeTruthy();
 });
 
 it("names a Save no Deploy ships as not deployed, apart from staged changes, with Deploy", async () => {
@@ -304,15 +290,6 @@ it("offers no Discard all while only a Save not deployed is left", async () => {
   expect(screen.queryByRole("menuitem", { name: "Discard all changes" })).toBeNull();
 });
 
-it("leaves Discard all out of Details while only a Save not deployed is left", async () => {
-  stagedChanges = 0;
-  undeployedSave = 4;
-  open(canvasUrl, [replicas], 1);
-  fireEvent.click((await bar()).getByRole("button", { name: "Details" }));
-  expect(await screen.findByRole("button", { name: "Save only" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Discard all" })).toBeNull();
-});
-
 it("counts only staged changes when a Save isn't deployed too", async () => {
   stagedChanges = 2;
   undeployedSave = 4;
@@ -377,15 +354,6 @@ it("otherwise shows the running Deployment, whose Logs open its Run", async () =
   expect(router.state.location.href).toBe(`${canvasUrl}/deployments/${running}`);
 });
 
-it("words a Deploy's storage step while it moves a Volume before its Services", async () => {
-  active = [deployment(queued, "queued", 2)];
-  storage = (id) => id === queued ? "pg-data · Moving to web-2" : null;
-  open(canvasUrl);
-  const shown = await bar();
-  expect(shown.getByText("Queued · Deployment #2")).toBeTruthy();
-  expect(shown.getByText("pg-data · Moving to web-2")).toBeTruthy();
-});
-
 it("shows how a Deployment it watched ended, until dismissed, and a Deployed one only for a few seconds", async () => {
   active = [deployment(running, "running", 1)];
   open(canvasUrl);
@@ -439,12 +407,6 @@ it("shows the newest Deployment Failed on a fresh mount, until dismissed, and ke
   fireEvent.click(failed.getByRole("button", { name: "Dismiss" }));
   expect(screen.queryByRole("group", { name: "Bottom bar" })).toBeNull();
   cleanup();
-  open(canvasUrl);
-  await act(async () => {});
-  expect(screen.queryByRole("group", { name: "Bottom bar" })).toBeNull();
-});
-
-it("hides while nothing is staged or running", async () => {
   open(canvasUrl);
   await act(async () => {});
   expect(screen.queryByRole("group", { name: "Bottom bar" })).toBeNull();

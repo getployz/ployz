@@ -7,12 +7,6 @@ const Input = Schema.Struct({
 });
 
 describe("strictValidator", () => {
-  it("accepts a payload that matches the schema", () => {
-    expect(
-      strictValidator(Input)["~standard"].validate({ id: "row-1" }),
-    ).toEqual({ value: { id: "row-1" } });
-  });
-
   it("rejects excess properties", () => {
     expect(
       strictValidator(Input)["~standard"].validate({

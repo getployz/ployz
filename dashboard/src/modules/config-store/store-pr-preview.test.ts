@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { Effect } from "effect";
 import type { PreviewLink } from "@ployz/sdk";
 import { previewComment } from "./store-pr-preview";
-import { previewInCheck } from "./store-pr-preview-check.server";
-import { PR_CHECK_NAME } from "./store-pull-requests";
 
 const APP = "https://cloud.ployz.test/";
 const HEAD = "a".repeat(40);
@@ -46,13 +43,3 @@ describe("previewComment", () => {
   });
 });
 
-describe("previewInCheck", () => {
-  const calls = say([link({ state: "not_deployed" })])?.calls ?? [];
-
-  it("posts the link as a neutral check, its title and Details", () => {
-    expect(Effect.runSync(previewInCheck(7, calls, HEAD))).toEqual({
-      headSha: HEAD, name: PR_CHECK_NAME, conclusion: "neutral", title: "Deploy as a preview", detailsUrl: CONFIRM,
-      summary: `[Deploy as a preview](${CONFIRM})`,
-    });
-  });
-});

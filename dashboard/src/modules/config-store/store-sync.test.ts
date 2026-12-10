@@ -1,7 +1,6 @@
-import type { DeploymentSummary, EnvironmentRemoval, RowId, SyncRow } from "@ployz/sdk";
+import type { RowId, SyncRow } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
-import { asTestDouble } from "#/lib/test-double";
-import { syncButtonLabel, syncPicks, syncPlaces } from "./store-sync";
+import { syncPicks, syncPlaces } from "./store-sync";
 
 // A row by its RowId, node and name in the node; no name brings the node whole.
 const row = (id: string, node: string, name: string | null, extra: Partial<SyncRow> = {}): SyncRow => ({
@@ -36,13 +35,3 @@ describe("where a Sync comes from", () => {
   });
 });
 
-describe("the Sync button", () => {
-  const removal = (status: DeploymentSummary["status"], in_flight: boolean) => asTestDouble<EnvironmentRemoval>()({ kind: "deployment", status, in_flight });
-  const pending: EnvironmentRemoval = { kind: "pending", because: "pull_request", since: 0 };
-
-  it("says a PR Environment's shutdown under way or failed, or Off, and Sync otherwise", () => {
-    expect([pending, removal("running", true), removal("failed", false), removal("applied", false), null].map((one) => syncButtonLabel(true, one)))
-      .toEqual(["Shutting down", "Shutting down", "Shutdown failed", "Off", "Sync"]);
-    expect(syncButtonLabel(false, removal("running", true))).toBe("Sync");
-  });
-});

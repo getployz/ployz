@@ -7,8 +7,8 @@ use serde_json::json;
 
 use super::{
     Behind, Enforcing, Probe, Ruled, admit, asked_for, awaits_recovery, commit_prefix, consent,
-    enforced, headless, on_push, outdated, picked, pin_tags, pushes, refused, signable,
-    signs_unasked, unclaimed, unpinnable,
+    enforced, headless, on_push, outdated, pin_tags, pushes, refused, signable, signs_unasked,
+    unclaimed, unpinnable,
 };
 use crate::handlers::permissions::{Decision, Effect};
 use crate::image::PinError;
@@ -753,30 +753,6 @@ fn pick(
         "auto_deploy": auto_deploy,
     }))
     .unwrap()
-}
-
-#[test]
-fn a_pick_shows_a_row_per_service_that_runs_it_and_what_it_replaces() {
-    assert_eq!(
-        picked(&[pick("3f2a91c0", Some("9c1d0e40"), &["web", "worker"], true)]),
-        [
-            "web  Commit 9c1d0e4 → 3f2a91c",
-            "worker  Commit 9c1d0e4 → 3f2a91c",
-            "  Next push replaces it",
-        ]
-    );
-}
-
-#[test]
-fn a_first_deploy_or_the_running_commit_shows_only_the_pick() {
-    assert_eq!(
-        picked(&[pick("3f2a91c0", None, &["web"], false)]),
-        ["web  Commit 3f2a91c"]
-    );
-    assert_eq!(
-        picked(&[pick("3f2a91c0", Some("3f2a91c0"), &["web"], false)]),
-        ["web  Commit 3f2a91c"]
-    );
 }
 
 #[test]

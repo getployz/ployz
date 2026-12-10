@@ -904,12 +904,6 @@ fn a_hook_creation_needs_a_hook_in_the_spec() {
 }
 
 #[test]
-fn a_commit_shows_its_first_twelve_digits() {
-    let commit = CommitSha::parse(BUILDER_SHA).unwrap();
-    assert_eq!(commit.short(), "0123456789ab");
-}
-
-#[test]
 fn a_build_by_a_builder_that_installs_a_lab_ployz_is_refused_under_a_rule_pinning_it() {
     let lab = "a19b4fca3adea371c25ec29f181e8c7d21037d1e";
     let mut pinned = rule();

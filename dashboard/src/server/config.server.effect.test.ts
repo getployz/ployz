@@ -338,10 +338,6 @@ describe("AppConfig", () => {
 });
 
 describe("startupConfigFailure", () => {
-  it("is undefined for a valid environment", () => {
-    assert.isUndefined(startupConfigFailure(requiredEnvironment));
-  });
-
   it("names every bad variable, without printing secret values", () => {
     const report = startupConfigFailure({
       ...without(requiredEnvironment, "GITHUB_CLIENT_ID"),

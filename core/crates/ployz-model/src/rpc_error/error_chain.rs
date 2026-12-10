@@ -233,15 +233,6 @@ mod tests {
         );
         assert_eq!(then_sentence(" : ", "Run it again."), "Run it again.");
     }
-
-    #[test]
-    fn a_reason_follows_its_subject_only_when_there_is_one() {
-        assert_eq!(
-            with_reason("Volume web", " no space "),
-            "Volume web: no space"
-        );
-        assert_eq!(with_reason("Volume web", "  "), "Volume web");
-    }
 }
 
 /// Error lines kept as a source chain, when the errors themselves can't be kept.

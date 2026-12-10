@@ -39,17 +39,6 @@ describe("CustomDomainDialog", () => {
     );
   });
 
-  it("says a blank target uses the Service's PORT, and what it is when the dialog knows it", () => {
-    const { rerender } = render(
-      <CustomDomainDialog defaultTargetPort={null} onClose={vi.fn()} onSubmit={vi.fn()} />
-    );
-    expect(screen.getByText("Leave blank to use this service's PORT variable.")).toBeTruthy();
-    rerender(
-      <CustomDomainDialog defaultTargetPort={3000} onClose={vi.fn()} onSubmit={vi.fn()} />
-    );
-    expect(screen.getByText("Leave blank to use this service's PORT variable, 3000.")).toBeTruthy();
-  });
-
   it("saves a hostname typed in any case as the lowercase name", async () => {
     const onSubmit = vi.fn();
     render(

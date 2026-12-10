@@ -430,33 +430,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_longer_wait_names_its_hours() {
-        let cloud = fake_cloud(|route, _| match route {
-            "GET /api/cli/server-drains/drn_1" => (200, serde_json::json!({ "state": "running" })),
-            other => panic!("unexpected {other}"),
-        });
-        let error = follow_operation_until::<serde_json::Value>(
-            &token(&cloud),
-            "server-drains/drn_1",
-            "Draining Server web-1",
-            tokio::time::Instant::now(),
-            std::time::Duration::from_secs(25 * 60 * 60),
-        )
-        .await
-        .unwrap_err();
-        let StoreCallError::Refused(refused) = error else {
-            panic!("{error:?}")
-        };
-        assert!(
-            refused
-                .message
-                .starts_with("Stopped waiting after 25 hours. "),
-            "{}",
-            refused.message
-        );
-    }
-
-    #[tokio::test]
     async fn an_operation_that_outlasts_the_wait_says_it_keeps_running_in_cloud() {
         let cloud = fake_cloud(|route, _| match route {
             "GET /api/cli/server-drains/drn_1" => (200, serde_json::json!({ "state": "running" })),

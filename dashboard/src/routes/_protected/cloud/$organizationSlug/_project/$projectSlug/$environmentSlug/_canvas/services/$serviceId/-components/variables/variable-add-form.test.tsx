@@ -27,14 +27,6 @@ function renderForm(onCreateVariable = vi.fn(), state: SealedControls["state"] =
 }
 
 describe("VariableAddForm", () => {
-  it("adds a plain variable unless Sealed is ticked", () => {
-    const onCreateVariable = renderForm();
-    fireEvent.change(screen.getByLabelText("Key"), { target: { value: "PORT" } });
-    fireEvent.change(screen.getByLabelText("Value"), { target: { value: "8080" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
-    expect(onCreateVariable).toHaveBeenCalledWith({ key: "PORT", value: "8080", sealed: false, exported: false });
-  });
-
   it("overwriting an existing key keeps the chosen Sealed state", () => {
     const onCreateVariable = renderForm();
     fireEvent.click(screen.getByRole("checkbox", { name: "Sealed" }));

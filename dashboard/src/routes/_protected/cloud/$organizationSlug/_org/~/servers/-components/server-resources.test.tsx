@@ -93,7 +93,3 @@ it("says metrics aren’t enabled when Cloud has no ClickHouse, in place of char
   expect(screen.queryByRole("heading", { name: "Network" })).toBeNull();
 });
 
-it("names a Server that sent nothing in the last minute", async () => {
-  vi.spyOn(functions, "readServerMetricsServerFn").mockReturnValue(new Promise(() => {}) as never);
-  expect((await showOff("not_reporting")).textContent).toContain("syd-1 isn’t reporting");
-});

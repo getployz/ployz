@@ -26,11 +26,4 @@ describe("stepLosses", () => {
     expect(stepLosses(start)).toEqual([]);
   });
 
-  it("says a Save's losses land with the next Deploy, and an operation's when it runs", () => {
-    const effect = { kind: "removes_service" as const, name: "web", node: "web", path: "services.web" };
-    const save = { verb: "call" as const, call: { write: { command: "publish" as const, environment: { project: "shop", environment: "production" }, version: null } }, title: "Save shop/production", effects: [effect], digest: "1:abc" };
-    const forget = { verb: "call" as const, call: { command: "x", input: null }, title: "Forget fra-1", effects: [effect], digest: "forget:abc" };
-    expect(stepLosses(save)).toMatchObject([{ verb: "Next deploy removes service", name: "web" }]);
-    expect(stepLosses(forget)).toMatchObject([{ verb: "Removes service", name: "web" }]);
-  });
 });

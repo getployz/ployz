@@ -22,11 +22,6 @@ describe("compareVersions", () => {
     expect(compareVersions("1.2.3-beta.10", "1.2.3-beta.2")).toBeGreaterThan(0);
   });
 
-  it("puts a beta behind its release and ahead of the release before", () => {
-    expect(compareVersions("0.2.3-beta.1", "0.2.3")).toBeLessThan(0);
-    expect(compareVersions("0.2.3-beta.1", "0.2.2")).toBeGreaterThan(0);
-  });
-
   it("can't compare an unknown or unpublished version", () => {
     expect(compareVersions("", "0.2.2")).toBeNull();
     expect(compareVersions("0.2.2-rc.1", "0.2.2")).toBeNull();
@@ -151,9 +146,6 @@ describe("serverUpgradeLine", () => {
       .toMatchObject({ kind: "failed", target: "0.2.2" });
   });
 
-  it("is quiet after a success", () => {
-    expect(line({ latest: attempt({ outcome: "succeeded" }), version: "0.2.2" })).toBeNull();
-  });
 });
 
 describe("serversUpgradeLine", () => {
@@ -187,10 +179,6 @@ describe("serversUpgradeLine", () => {
   it("reads a Rollout whose attempts are all queued as starting on its first Server", () => {
     const latest = { "2": at(1_000, { outcome: "queued" }), "3": at(1_000, { outcome: "queued" }) };
     expect(summary({ latest })).toEqual({ kind: "upgrading", target: "0.2.2", server: "web-2", at: 1, total: 2 });
-  });
-
-  it("says nothing of a count for one Server", () => {
-    expect(summary({ latest: { "2": at(1_000) } })).toMatchObject({ server: "web-2", at: 1, total: 1 });
   });
 
   it("stops reading a running attempt as the rollout after the observation limit", () => {

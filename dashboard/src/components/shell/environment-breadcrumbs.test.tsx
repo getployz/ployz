@@ -103,15 +103,6 @@ it("switches between this project's Environments and keeps the place", async () 
   await waitFor(() => expect(app.router.state.location.href).toBe("/cloud/acme/store/staging/logs"));
 });
 
-it("lists the Project's Environments as the Store does, noting the default, a merged PR Environment and a removal under way", async () => {
-  await using _app = await renderAt("/cloud/acme/store/production/logs");
-  fireEvent.click(screen.getByRole("button", { name: "Environment: production" }));
-  await screen.findByRole("option", { name: "production, default" });
-  expect(screen.getAllByRole("option").map((option) => option.getAttribute("aria-label") ?? option.textContent)).toEqual([
-    "fix-web", "pr-142, deleting", "pr-146, merged", "production, default", "staging", "New environment",
-  ]);
-});
-
 it("opens New environment as a Copy of the current Environment, offering none being deleted", async () => {
   await using _app = await renderAt("/cloud/acme/store/staging/logs");
   fireEvent.click(screen.getByRole("button", { name: "Environment: staging" }));

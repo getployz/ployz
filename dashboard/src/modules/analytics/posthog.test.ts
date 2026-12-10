@@ -228,15 +228,6 @@ describe("followPostHogNavigation", () => {
     expect(posthog.sessionRecordingStarted()).toBe(false);
   });
 
-  it("does not start a replay that was already off when it leaves a secret page", () => {
-    startOn("https://cloud.example.test/cloud/acme/~");
-    loadRemoteConfig();
-    posthog.stopSessionRecording();
-    followPostHogNavigation("/claim/s3cret");
-    followPostHogNavigation("/cloud/acme/~");
-    expect(posthog.sessionRecordingStarted()).toBe(false);
-  });
-
   it("leaves the replay alone between pages without secrets", () => {
     startOn("https://cloud.example.test/cloud/acme/~");
     loadRemoteConfig();

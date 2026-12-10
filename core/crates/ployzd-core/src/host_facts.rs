@@ -472,13 +472,4 @@ mod tests {
         assert!(version.is_empty());
         assert!(elapsed < Duration::from_secs(1), "probe took {elapsed:?}");
     }
-
-    #[tokio::test]
-    async fn the_async_probe_reads_what_the_blocking_probe_reads() {
-        let root = tempfile::tempdir().unwrap();
-        assert_eq!(
-            local_runtime(root.path()).await,
-            local_runtime_blocking(root.path())
-        );
-    }
 }

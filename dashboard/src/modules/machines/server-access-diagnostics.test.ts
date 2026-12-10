@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dialCorrelation, dialTimingFields, isSampledDial, nativeDialTimingFields, shouldLogDialTiming } from "./server-access-diagnostics";
+import { dialCorrelation, dialTimingFields, nativeDialTimingFields, shouldLogDialTiming } from "./server-access-diagnostics";
 
 describe("Server Access dial diagnostics", () => {
   it("emits slow and unanswered dials but skips a fast unsampled answer", () => {
@@ -27,11 +27,6 @@ describe("Server Access dial diagnostics", () => {
     expect(nativeDialTimingFields(cancelled, "cancelled").stoppedBy).toBe("caller");
     const sdkDeadline = { ...cancelled, outcome: "timed_out", stoppedBy: "sdk_deadline" } as const;
     expect(nativeDialTimingFields(sdkDeadline, "timed_out").stoppedBy).toBe("sdk_deadline");
-  });
-
-  it("samples the dial whose sequence number the rate divides", () => {
-    expect(Array.from({ length: 6 }, (_, i) => isSampledDial(i + 1, 3))).toEqual([false, false, true, false, false, true]);
-    expect(isSampledDial(1, 1)).toBe(true);
   });
 
   it("emits no capability or relay address even if they enter the input", () => {

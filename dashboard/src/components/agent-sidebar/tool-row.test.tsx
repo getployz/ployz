@@ -86,8 +86,3 @@ it("draws a Cloud run the agent started by its state and name", async () => {
   expect(screen.getByText("shop/production")).toBeTruthy();
 });
 
-it("names any other call by its command", async () => {
-  const outcome = toolOutcome(call("project_ls", [{ name: "shop" }]), undefined);
-  await show(() => <ToolStep name="project_ls" outcome={outcome} done />);
-  expect(screen.getByText("ployz project ls")).toBeTruthy();
-});

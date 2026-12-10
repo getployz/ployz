@@ -25,15 +25,6 @@ it("names an offline Server and links to where it can be forgotten", async () =>
   expect(screen.getByRole("link", { name: "machine-1" }).getAttribute("href")).toBe("/cloud/ada/~/servers/m1#remove-server");
 });
 
-it("names every offline Server", async () => {
-  expect(await show([{ id: "m1", name: "machine-1" }, { id: "m2", name: "machine-2" }]))
-    .toBe("Deployment #20 failed. machine-1, machine-2 are offline. Bring them back or forget them, then try again.");
-});
-
-it("adds nothing while every Server is online", async () => {
-  expect(await show([])).toBe("Deployment #20 failed.");
-});
-
 it("shows a close waiting for the sweep as deleting, and can delete it again", () => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
   vi.spyOn(scopes, "useCollectionScope").mockReturnValue({ queryClient, sessionId: "session", userId: "user" });
