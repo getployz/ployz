@@ -10,7 +10,7 @@ import {
   useStore,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useHydrated, useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
+import { useHydrated, useLoaderData, useParams } from "@tanstack/react-router";
 import { useMediaQuery } from "#/hooks/use-media-query";
 import { PlusIcon } from "lucide-react";
 import {
@@ -62,14 +62,13 @@ import { useCanvasCreator } from "./useCanvasCreator";
 import { ConfigCreatorDialog } from "./ConfigCreatorDialog";
 import { useDeployPlanAhead } from "#/modules/deploy-approval/deploy-plan.queries";
 import { useStoreChangeActions } from "./useStoreChangeActions";
-import { ruleQuery, useCachedStoreView, useStoreDeployments } from "#/modules/config-store/store-view.queries";
+import { deploymentQuery, ruleQuery, useCachedStoreView, useStoreDeployments } from "#/modules/config-store/store-view.queries";
 import { deployWaits } from "#/modules/config-store/deploy-waits";
-import { type ChangeGroup, reviewGroups } from "#/modules/config-store/store-deployments";
+import { type ChangeGroup, nodeApplied, reviewGroups, shownNodeStatus } from "#/modules/config-store/store-deployments";
 import { useImageStates, useSourceStates, withCommitRows } from "#/modules/config-store/store-freshness";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import { mergeRestoreGroups } from "#/modules/volume-placement/volume-placement.review";
 import { useStagedPlacements, useStorageSteps } from "#/modules/volume-placement/volume-placement.hooks";
-import { deploymentDestination } from "#/modules/config-store/deployments/run-search";
 import { CanvasContextMenu } from "../../../../-components/service-create/CanvasContextMenu";
 import { useEnvironmentRenaming } from "../StoreRenameLock";
 import { CanvasFinder } from "./CanvasFinder";
@@ -814,17 +813,22 @@ function useRefitOnWidthChange(enabled: boolean) {
  */
 function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
-  const navigate = useNavigate();
   const ref = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM }).store;
   const { diff } = store;
   const placements = useStagedPlacements(params.organizationSlug, ref, diff.environment.id, store.volumes);
-  const actions = useStoreChangeActions(params.organizationSlug, ref, diff.version,
-    (deploymentId) => void navigate(deploymentDestination(params, deploymentId)), placements.loss);
+  const storeGroups = reviewGroups(diff, store.services.map(({ service }) => service), store.region);
+  const removed = (diff.effects ?? []).flatMap((effect) => (effect.kind === "removes_service" || effect.kind === "deletes_volume") && effect.name !== undefined ? [effect.name] : []);
+  const [admitted, setAdmitted] = useState<string | null>(null);
+  const actions = useStoreChangeActions(params.organizationSlug, ref, diff.version, setAdmitted, placements.loss, removed);
   const deployments = useStoreDeployments(params.organizationSlug, ref).data.pages[0];
+  const listed = admitted !== null && [...deployments?.in_flight ?? [], ...deployments?.deployments ?? [], ...deployments?.latest ? [deployments.latest] : []].some(({ id }) => id === admitted);
+  useEffect(() => {
+    if (listed) setAdmitted(null);
+  }, [listed]);
   const { noServers } = use(RuntimeLensContext);
   const { machines, volumeCopies } = useRuntimeLens(params.organizationSlug);
   const storage = useStorageSteps(params.organizationSlug);
-  const storeGroups = reviewGroups(diff, store.services.map(({ service }) => service), store.region);
+  const progress = useServiceProgress(params.organizationSlug, [...deployments?.in_flight ?? []].reverse().find((deployment) => deployment.status === "running")?.id ?? null);
   const waits = deployWaits({
     services: store.services.map(({ service, replicas }) => ({ name: service.name, replicas })),
     home: store.region, volumes: store.volumes, copies: volumeCopies, servers: machines,
@@ -860,7 +864,7 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         .then(() => id, () => null);
     })).then((ids) => {
       const first = ids.find((id) => id !== null);
-      if (first) void navigate(deploymentDestination(params, first));
+      if (first) setAdmitted(first);
     }).finally(() => { shipping.current = false; });
   };
   return (
@@ -887,10 +891,15 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         active={deployments?.in_flight ?? []}
         latest={deployments?.latest}
         storage={storage}
+        progress={progress}
         after={diff.broken?.length ? <BrokenReferences broken={diff.broken} /> : undefined}
         noServers={noServers}
         busy={busy}
         preparingDeploy={actions.preparingDeploy}
+        queued={busy.has("deploying") || admitted !== null}
+        admitted={admitted}
+        signing={actions.signing}
+        review={actions.review}
         discarding={discarding}
       />
       {actions.dialog}
@@ -899,3 +908,14 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
 }
 
 const changes = (groups: readonly ChangeGroup[]) => groups.reduce((count, group) => count + group.changeCount, 0);
+
+function useServiceProgress(organizationSlug: string, deploymentId: string | null) {
+  const view = useCachedStoreView(organizationSlug, deploymentId === null ? null : deploymentQuery(deploymentId));
+  return (id: string) => {
+    if (id !== deploymentId || view?.ok !== true) return null;
+    const services = view.value.nodes.flatMap((node) => node.type === "service" ? [node] : []);
+    const done = services.filter((node) => nodeApplied(shownNodeStatus(node))).length;
+    const current = services.find((node) => node.rows.some((row) => row.state === "running")) ?? services.find((node) => node.outcome === "pending");
+    return current === undefined ? null : `Deploying ${current.name} · ${Math.min(done + 1, services.length)} of ${services.length}`;
+  };
+}

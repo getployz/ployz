@@ -1216,7 +1216,7 @@ impl Lifecycle {
             None
         };
         let eligibility =
-            spec.placement_eligibility_in_namespace(namespace, machine, storage.as_ref());
+            ployz_core::resolved_placement_eligibility(spec, namespace, machine, storage.as_ref());
         if matches!(eligibility, ServicePlacementEligibility::Eligible) {
             self.refuse_forgotten(spec.volume_graph().mounted_provisioned_volumes(), plugin)
                 .await?;

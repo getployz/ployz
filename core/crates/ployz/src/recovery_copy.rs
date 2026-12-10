@@ -5,8 +5,8 @@ use ployz_core::{
     DeviceKey, InspectRequest, RecoverWithCopyRequest, RecoveryCopy, Sealing, SealingPublicKey,
     WrapRecoveryCopyRequest,
     authority::{
-        HolderRef, Recover, RecoveryDeclaration, Signed, Signer, Timestamp, UnixSeconds,
-        canonical::CanonicalError, recovery::MAX_LIFETIME_SECONDS,
+        CanonicalError, HolderRef, Recover, RecoveryDeclaration, Signed, Signer, Timestamp,
+        UnixSeconds, recovery::MAX_LIFETIME_SECONDS,
     },
     op,
     recovery_copy::{DeviceRecipient, hand_off},

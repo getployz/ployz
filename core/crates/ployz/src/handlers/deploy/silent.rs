@@ -1,25 +1,14 @@
-//! A deploy signed with no person to ask, under a CI or agent key in `PLOYZ_KEY`. Cloud
-//! relays the plan, so a key that signs it unread would sign whatever Cloud planted.
-//! Instead the signer edits the last version a person approved of each Service `--image`
-//! names: it reads that version and the spec Cloud kept for it, checks the spec against
-//! the signed digest, changes only the image, and signs only when Cloud's plan comes to
-//! the same digest. Each Server then admits the edit only beside a version a person
-//! signed with the digest it names as its parent. Every other Service ships under the
-//! versions already kept for it, and signs nothing new, so the deploy refuses while
-//! anything else is staged. A Device signs whole versions instead, as
-//! [`approve::sign`](super::approve::sign) says.
-
 use std::collections::BTreeMap;
 
 use clap::ArgMatches;
 use ployz_core::authority::{
-    ApprovedChange, Mounts, PayloadDigest, ServiceVersion, SignerKey, Timestamp,
+    ApprovedChange, Mounts, PayloadDigest, ServiceVersion, SignerKey, Start, Timestamp,
     deploy::content_addressed,
 };
 use ployz_core::config::{EnvironmentNodeType, ReviewLifecycleKind};
 use ployz_core::{
-    Hint, Namespace, PARENT_VERSIONS_CAPABILITY, Region, RequestedServiceSpec, RpcErrorCode,
-    SCOPED_KEYS_CAPABILITY, SealingPublicKey, ServiceName,
+    EnvValue, Hint, Namespace, PARENT_VERSIONS_CAPABILITY, Region, RequestedServiceSpec,
+    RpcErrorCode, SCOPED_KEYS_CAPABILITY, SealingPublicKey, ServiceName,
 };
 use ployz_store::{
     EnvironmentRef, EnvironmentSummary, NodeChange, Parent, ParentQuery, PlanView, PostedVersion,
@@ -34,30 +23,44 @@ use crate::cli::Rerun;
 use crate::device::DeviceSigning;
 use crate::image::pin_public;
 
-/// One `--image SERVICE=IMAGE`: the one change a silent deploy makes, and the
-/// content-addressed image IMAGE is pinned to.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::handlers) struct Typed {
+    pub(in crate::handlers) image: Option<String>,
+    pub(in crate::handlers) variables: BTreeMap<String, String>,
+    pub(in crate::handlers) start: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
-pub(in crate::handlers) struct ImageEdit {
+pub(in crate::handlers) struct ServiceEdit {
     /// As typed: the name Setting paths address it by.
     pub(in crate::handlers) service: ServiceName,
     /// The name its spec runs under, which a rename leaves as it was.
     pub(in crate::handlers) runtime: ServiceName,
+    pub(in crate::handlers) image: Option<ImageEdit>,
+    pub(in crate::handlers) variables: BTreeMap<String, String>,
+    pub(in crate::handlers) start: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::handlers) struct ImageEdit {
     /// As typed, which the Saved State keeps.
     pub(in crate::handlers) image: String,
     pub(in crate::handlers) pinned: String,
 }
 
-/// Each `--image SERVICE=IMAGE` typed, unpinned.
-///
-/// # Errors
-/// Returns a usage error for one that isn't `SERVICE=IMAGE`, or names a Service twice.
 pub(in crate::handlers) fn typed(
     matches: &ArgMatches,
-) -> Result<Vec<(ServiceName, String)>, Error> {
-    let mut typed: Vec<(ServiceName, String)> = Vec::new();
-    // `ployz up` shares the deploy path and takes no --image.
-    let typed_images = matches.try_get_many::<String>("image").ok().flatten();
-    for edit in typed_images.into_iter().flatten() {
+) -> Result<BTreeMap<ServiceName, Typed>, Error> {
+    let mut typed: BTreeMap<ServiceName, Typed> = BTreeMap::new();
+    let given = |flag: &str| {
+        matches
+            .try_get_many::<String>(flag)
+            .ok()
+            .flatten()
+            .into_iter()
+            .flatten()
+    };
+    for edit in given("image") {
         let Some((service, image)) = edit.split_once('=').filter(|(_, image)| !image.is_empty())
         else {
             return Err(Error::usage(
@@ -65,12 +68,62 @@ pub(in crate::handlers) fn typed(
             ));
         };
         let service = ServiceName::parse(service)?;
-        if typed.iter().any(|(named, _)| *named == service) {
+        let held = typed.entry(service.clone()).or_default();
+        if held.image.is_some() {
             return Err(Error::usage(format!("--image names {service} twice")));
         }
-        typed.push((service, image.to_owned()));
+        held.image = Some(image.to_owned());
+    }
+    for edit in given("var") {
+        let Some((service, name, value)) = edit
+            .split_once('=')
+            .and_then(|(path, value)| {
+                path.split_once('.')
+                    .map(|(service, name)| (service, name, value))
+            })
+            .filter(|(_, name, _)| variable_name(name))
+        else {
+            return Err(Error::usage(
+                "--var takes SERVICE.NAME=VALUE, for example --var web.APP_VERSION=1.4.2",
+            ));
+        };
+        let service = ServiceName::parse(service)?;
+        let held = typed.entry(service.clone()).or_default();
+        if held
+            .variables
+            .keys()
+            .any(|held| held.eq_ignore_ascii_case(name))
+        {
+            return Err(Error::usage(format!("--var names {service}.{name} twice")));
+        }
+        held.variables.insert(name.to_owned(), value.to_owned());
+    }
+    for edit in given("start-command") {
+        let Some((service, command)) = edit
+            .split_once('=')
+            .filter(|(_, command)| !command.trim().is_empty())
+        else {
+            return Err(Error::usage(
+                "--start-command takes SERVICE=COMMAND, for example --start-command \
+                 web='npm run start'",
+            ));
+        };
+        let service = ServiceName::parse(service)?;
+        let held = typed.entry(service.clone()).or_default();
+        if held.start.is_some() {
+            return Err(Error::usage(format!(
+                "--start-command names {service} twice"
+            )));
+        }
+        held.start = Some(command.to_owned());
     }
     Ok(typed)
+}
+
+fn variable_name(name: &str) -> bool {
+    name.len() <= 128
+        && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// `typed`, each image pinned by its registry, all at once, with the name each Service
@@ -79,30 +132,37 @@ pub(in crate::handlers) fn typed(
 /// # Errors
 /// Returns why an image can't be pinned, naming the `--image` that asked for it.
 pub(in crate::handlers) fn pinned(
-    typed: Vec<(ServiceName, String)>,
+    typed: BTreeMap<ServiceName, Typed>,
     runtime: &BTreeMap<ServiceName, ServiceName>,
-) -> Result<Vec<ImageEdit>, Error> {
-    let lookups = typed.iter().map(|(_, image)| async move {
-        match content_addressed(image) {
-            true => Ok(image.clone()),
-            false => pin_public(image).await.map(|pin| pin.as_str().to_owned()),
+) -> Result<Vec<ServiceEdit>, Error> {
+    let lookups = typed.values().map(|typed| async move {
+        match typed.image.as_deref() {
+            None => Ok(None),
+            Some(image) if content_addressed(image) => Ok(Some(image.to_owned())),
+            Some(image) => pin_public(image)
+                .await
+                .map(|pin| Some(pin.as_str().to_owned())),
         }
     });
     let found = super::super::runtime()?.block_on(futures_util::future::join_all(lookups));
     typed
         .into_iter()
         .zip(found)
-        .map(|((service, image), found)| match found {
-            Ok(pinned) => Ok(ImageEdit {
+        .map(|((service, typed), found)| match found {
+            Ok(pinned) => Ok(ServiceEdit {
                 runtime: runtime.get(&service).unwrap_or(&service).clone(),
+                image: typed
+                    .image
+                    .zip(pinned)
+                    .map(|(image, pinned)| ImageEdit { image, pinned }),
+                variables: typed.variables,
+                start: typed.start,
                 service,
-                image,
-                pinned,
             }),
             Err(error) => Err(Error::detailed_caused(
                 RpcErrorCode::Unavailable,
                 format!("Couldn't pin the image --image gives {service}."),
-                json!({ "service": service, "image": image }),
+                json!({ "service": service, "image": typed.image }),
                 Some(error),
             )),
         })
@@ -258,7 +318,7 @@ pub(in crate::handlers) fn sign(
     matches: &ArgMatches,
     store: &Store,
     (environment, plan): (&EnvironmentRef, PlanView),
-    edits: &[ImageEdit],
+    edits: &[ServiceEdit],
     key: &Key,
 ) -> Result<DeviceApproval, Error> {
     let refuse =
@@ -336,6 +396,7 @@ fn posted(
                 proposal: None,
                 forget_older: false,
                 parent: Some(child.parent),
+                from: Some(child.from),
             })?;
             Ok(PostedVersion {
                 statement,
@@ -356,6 +417,7 @@ pub(super) struct Child {
     pub(super) namespace: Namespace,
     pub(super) digest: PayloadDigest,
     pub(super) parent: PayloadDigest,
+    pub(super) from: Start,
     /// Cloud's plan of it, its image as the Saved State writes it.
     pub(super) planned: RequestedServiceSpec,
     pub(super) pin: Option<TagPin>,
@@ -385,6 +447,11 @@ pub(super) enum Refused {
     Forged(ServiceName),
     /// Cloud's plan changes its Volumes or mounts.
     Mounts(ServiceName),
+    /// It runs its image by a tag, which only `--image` pins again.
+    Unpinned {
+        service: ServiceName,
+        image: String,
+    },
     /// Cloud's plan runs another image than the one `--image` gave it.
     Replaced {
         service: ServiceName,
@@ -397,24 +464,15 @@ pub(super) enum Refused {
     },
 }
 
-/// Refuse a deploy that ships any staged change beyond the images `edits` names, as
-/// `changes` lists them. A silent deploy signs only those images, so anything else staged,
-/// in any Service or node, would ship with no person approving it: `ployz set
-/// web.image=…` then a deploy with no `--image`, or a staged command beside `--image api=…`.
-/// Cloud can hide such a change, but never get it signed.
-///
-/// # Errors
-/// Returns [`Refused::Unnamed`] for the first Service whose only staged change is an image
-/// `--image` doesn't name, and [`Refused::Pending`] for the first other change.
-pub(super) fn pending(changes: &[NodeChange], edits: &[ImageEdit]) -> Result<(), Refused> {
+pub(super) fn pending(changes: &[NodeChange], edits: &[ServiceEdit]) -> Result<(), Refused> {
     for change in changes {
         let service = (change.node.node_type == EnvironmentNodeType::Service)
             .then(|| ServiceName::parse(&change.name).ok())
             .flatten();
-        let source = format!("{}.source", change.name);
-        let named = service
+        let edit = service
             .as_ref()
-            .is_some_and(|service| edits.iter().any(|edit| edit.service == *service));
+            .and_then(|service| edits.iter().find(|edit| edit.service == *service));
+        let source = format!("{}.source", change.name);
         let node = match change.node.node_type {
             EnvironmentNodeType::Service => change.name.clone(),
             EnvironmentNodeType::Volume => format!("volumes.{}", change.name),
@@ -424,20 +482,22 @@ pub(super) fn pending(changes: &[NodeChange], edits: &[ImageEdit]) -> Result<(),
             node: node.clone(),
             field: field.map(str::to_owned),
         };
-        if change.lifecycle != ReviewLifecycleKind::Update {
+        if change.lifecycle != ReviewLifecycleKind::Update || change.settings.is_empty() {
             return Err(pending(None));
         }
-        if let Some(other) = change
-            .settings
-            .iter()
-            .find(|setting| setting.path != source || !image_only(&setting.before, &setting.after))
-        {
+        let swaps_image =
+            |path: &str, before: &Value, after: &Value| path == source && image_only(before, after);
+        if let Some(other) = change.settings.iter().find(|setting| {
+            !swaps_image(&setting.path, &setting.before, &setting.after)
+                && !edit.is_some_and(|edit| edit.stages_setting(&change.name, &setting.path))
+        }) {
             return Err(pending(Some(&other.path)));
         }
-        let Some(staged) = change.settings.first() else {
-            return Err(pending(None));
-        };
-        if !named {
+        let unnamed = change.settings.iter().find(|setting| {
+            swaps_image(&setting.path, &setting.before, &setting.after)
+                && edit.is_none_or(|edit| edit.image.is_none())
+        });
+        if let Some(staged) = unnamed {
             return Err(match service {
                 Some(service) => Refused::Unnamed {
                     service,
@@ -453,6 +513,24 @@ pub(super) fn pending(changes: &[NodeChange], edits: &[ImageEdit]) -> Result<(),
         }
     }
     Ok(())
+}
+
+impl ServiceEdit {
+    fn stages_setting(&self, name: &str, path: &str) -> bool {
+        let Some(field) = path
+            .strip_prefix(name)
+            .and_then(|path| path.strip_prefix('.'))
+        else {
+            return false;
+        };
+        match field.strip_prefix("env.") {
+            Some(variable) => self
+                .variables
+                .keys()
+                .any(|typed| typed.eq_ignore_ascii_case(variable)),
+            None => field == "startCommand" && self.start.is_some(),
+        }
+    }
 }
 
 /// Whether a `SERVICE.source` change, as the Store reports it, only swaps the image: both
@@ -480,15 +558,10 @@ pub(super) fn moves(regions: &BTreeMap<ServiceName, Option<Region>>) -> Result<(
     }
 }
 
-/// Each Service `edits` names, as an edit of its parent in `parents` that changes only its
-/// image, when Cloud's plan of it in `target` comes to the same digest.
-///
-/// # Errors
-/// Returns the first [`Refused`], before anything is signed.
 pub(super) fn children(
     (namespace, target): (&Namespace, &[RequestedServiceSpec]),
     parents: &BTreeMap<ServiceName, Parent>,
-    edits: &[ImageEdit],
+    edits: &[ServiceEdit],
 ) -> Result<Vec<Child>, Refused> {
     edits
         .iter()
@@ -522,32 +595,70 @@ pub(super) fn children(
             {
                 return Err(Refused::Forged(named()));
             }
-            if planned.container.image != edit.image {
-                return Err(Refused::Replaced {
-                    service: named(),
-                    planned: planned.container.image.clone(),
-                });
-            }
+            let differs = |field: &str| Refused::Differs {
+                service: named(),
+                field: field.to_owned(),
+            };
             let mut child = (**approved).clone();
-            child.container.image.clone_from(&edit.pinned);
+            let pin = match &edit.image {
+                Some(image) => {
+                    if planned.container.image != image.image {
+                        return Err(Refused::Replaced {
+                            service: named(),
+                            planned: planned.container.image.clone(),
+                        });
+                    }
+                    child.container.image.clone_from(&image.pinned);
+                    (!content_addressed(&image.image)).then(|| TagPin {
+                        tag: image.image.clone(),
+                        image: image.pinned.clone(),
+                    })
+                }
+                None if planned.container.image == approved.container.image => None,
+                None => {
+                    return Err(Refused::Unpinned {
+                        service: named(),
+                        image: planned.container.image.clone(),
+                    });
+                }
+            };
+            for (name, value) in &edit.variables {
+                let held = child
+                    .container
+                    .environment
+                    .keys()
+                    .find(|held| held.eq_ignore_ascii_case(name))
+                    .cloned()
+                    .unwrap_or_else(|| name.clone());
+                child
+                    .container
+                    .environment
+                    .insert(held, EnvValue::Text(value.clone()));
+            }
+            if let Some(line) = &edit.start {
+                let runs = (
+                    planned.container.entrypoint.clone(),
+                    planned.container.command.clone(),
+                );
+                if Some(&runs) != start_form(line, approved).as_ref() {
+                    return Err(differs("container.command"));
+                }
+                (child.container.entrypoint, child.container.command) = runs;
+            }
             let mut runs = planned.clone();
-            runs.container.image.clone_from(&edit.pinned);
+            runs.container.image.clone_from(&child.container.image);
             if child.mount_graph != runs.mount_graph {
                 return Err(Refused::Mounts(named()));
             }
-            let differs = |field: String| Refused::Differs {
-                service: named(),
-                field,
-            };
             if parent.namespace != *namespace {
-                return Err(differs("namespace".to_owned()));
+                return Err(differs("namespace"));
             }
             let digest = PayloadDigest::of(&child, &parent.namespace)
                 .map_err(|_| Refused::Forged(named()))?;
             if PayloadDigest::of(&runs, namespace).ok() != Some(digest) {
                 let (child, runs) = (json(&child), json(&runs));
                 return Err(differs(
-                    first_difference(&child, &runs).unwrap_or_else(|| "spec".to_owned()),
+                    &first_difference(&child, &runs).unwrap_or_else(|| "spec".to_owned()),
                 ));
             }
             Ok(Child {
@@ -556,14 +667,22 @@ pub(super) fn children(
                 namespace: parent.namespace,
                 digest,
                 parent: parent.digest,
+                from: Start::of(approved),
                 planned: planned.clone(),
-                pin: (!content_addressed(&edit.image)).then(|| TagPin {
-                    tag: edit.image.clone(),
-                    image: edit.pinned.clone(),
-                }),
+                pin,
             })
         })
         .collect()
+}
+
+fn start_form(line: &str, parent: &RequestedServiceSpec) -> Option<(Vec<String>, Vec<String>)> {
+    let words = serde_json::from_str::<Vec<String>>(line)
+        .ok()
+        .or_else(|| ployz_core::config::split_start_command(line).ok())?;
+    Some(match parent.container.entrypoint.is_empty() {
+        true => (Vec::new(), words),
+        false => (words, Vec::new()),
+    })
 }
 
 fn json(spec: &RequestedServiceSpec) -> Value {
@@ -604,6 +723,7 @@ impl Refused {
             Self::Unnamed { .. } | Self::Pending { .. } if imaged => RpcErrorCode::Conflict,
             Self::Forged(_) | Self::Replaced { .. } => RpcErrorCode::Conflict,
             Self::Unnamed { .. }
+            | Self::Unpinned { .. }
             | Self::Pending { .. }
             | Self::NoParent { .. }
             | Self::Mounts(_)
@@ -659,6 +779,15 @@ impl Refused {
                     false => error,
                 }
             }
+            Self::Unpinned { service, image } => Error::detailed(
+                code,
+                format!(
+                    "{service} runs {image} by tag, so name its image with --image too. Nothing \
+                     signed or deployed."
+                ),
+                json!({ "service": service, "image": image }),
+            )
+            .hint(again.add("image", &format!("{service}={image}"))),
             Self::Pending { node, field } => {
                 let at = field
                     .as_deref()
@@ -675,9 +804,9 @@ impl Refused {
                 Error::detailed(
                     code,
                     format!(
-                        "{node} has a staged change{at}. CI and agent keys ship only the \
-                         images --image names, so deploy it from a Device or {discarded} first. \
-                         Nothing signed or deployed."
+                        "{node} has a staged change{at}. CI and agent keys ship only what \
+                         --image, --var and --start-command name, so deploy it from a Device or \
+                         {discarded} first. Nothing signed or deployed."
                     ),
                     json!({ "node": node, "field": field }),
                 )
@@ -739,8 +868,9 @@ impl Refused {
             Self::Differs { service, field } => Error::detailed(
                 code,
                 format!(
-                    "{service} changes more than its image, at {field}. Deploy it on a \
-                     Device. Nothing signed or deployed."
+                    "{service} changes more than what --image, --var and --start-command \
+                     typed, at {field}. Name it with them too, or deploy it on a Device. \
+                     Nothing signed or deployed."
                 ),
                 json!({ "service": service, "field": field }),
             )

@@ -214,7 +214,7 @@ fn an_off_channel_upgrade_refusal_names_its_capability() {
         "{}",
         status.message()
     );
-    let details = ployz_core::rpc::status_details(status.details()).unwrap();
+    let details = ployz_core::status_details(status.details()).unwrap();
     assert_eq!(
         details
             .get("capability")
@@ -6601,7 +6601,7 @@ mod ensure_container {
             DeviceKey, Namespace, OPERATOR_SCOPE_HEADER, SIGNED_VERSION_CAPABILITY,
             SealingPublicKey,
             authority::{PayloadDigest, ServiceVersion, Signed, Signer, Timestamp},
-            rpc::status_details,
+            status_details,
         };
         use tonic::Status;
 
@@ -6975,6 +6975,7 @@ mod ensure_container {
                     signer: ployz_core::authority::SignerKey::Device(self.signer.public().into()),
                     proposal: None,
                     parent: None,
+                    from: None,
                 };
                 Signed::sign(&body, &self.signer).unwrap()
             }

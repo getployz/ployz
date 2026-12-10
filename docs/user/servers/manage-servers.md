@@ -321,8 +321,9 @@ still waiting. Remove any other device of theirs with `ployz device rm <code>`.
 
 ### Add a CI or agent key
 
-A CI or agent key lets a pipeline or an agent ship new images of services a person approved,
-with no terminal and no device. An agent gets its key from
+A CI or agent key lets a pipeline or an agent ship a new image, variables and start command of
+services a person approved, with no terminal and no device. Volumes, domains, ports, registry
+logins, removals and anything outside its environments still need a person. An agent gets its key from
 [`ployz login --agent`](../cli/overview.md#log-an-agent-in). Make a CI key from your approved device:
 
 ```sh

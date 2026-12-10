@@ -54,6 +54,7 @@ def after_merge(paths):
 # dependencies, the docs ployz-agent-tools embeds, and two fixtures.
 STORE_INPUTS = (
     "core/crates/ployz-store/", "core/crates/ployz-agent-tools/", "core/crates/ployz-core/", "core/crates/ployz-decide/",
+    "core/crates/ployz-model/", "core/crates/ployz-authority/",
     "docs/user/", "templates/",
     "core/crates/ployz/tests/fixtures/published-manifest.json",
 )
@@ -115,7 +116,7 @@ def select_normal(paths):
                 return EVERYTHING.copy()
             _, _, crate, relative = path.split("/", 3)
             selected |= RUST
-            if crate == "ployz-core" and not relative.startswith("tests/"):
+            if crate in {"ployz-model", "ployz-authority", "ployz-core"} and not relative.startswith("tests/"):
                 selected.add("uptime")
             if crate == "ployzd":
                 continue

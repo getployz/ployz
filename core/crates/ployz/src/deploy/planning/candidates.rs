@@ -55,7 +55,8 @@ impl DeploySnapshot {
             self.machines
                 .iter()
                 .map(|machine| {
-                    let eligibility = requested.placement_eligibility_in_namespace(
+                    let eligibility = ployz_core::requested_placement_eligibility(
+                        requested,
                         namespace,
                         &machine.machine,
                         machine.storage.as_ref(),

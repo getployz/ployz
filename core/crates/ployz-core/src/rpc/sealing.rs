@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::evidence::Evidence;
+use crate::rpc_error::Evidence;
 use crate::{MachineId, SealedSealingKey, SealingPublicKey, WireGuardPublicKey};
 
 /// Ask a Participating Machine without a Sealing Key to generate one and publish its

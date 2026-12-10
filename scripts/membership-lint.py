@@ -42,7 +42,7 @@ def found(root: Path) -> Counter:
                            check=True).stdout.split()
     hits = Counter()
     for rel in files:
-        if TEST_FILE.search(rel) or rel.startswith("core/crates/ployz-core/"):
+        if TEST_FILE.search(rel) or rel.startswith(("core/crates/ployz-core/", "core/crates/ployz-model/", "core/crates/ployz-authority/")):
             continue
         text = (root / rel).read_text()
         text = without_test_items(text)

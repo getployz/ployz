@@ -1,13 +1,14 @@
 use std::{net::IpAddr, time::Duration};
 
 use ployz_core::{
-    DockerVolumeName, MachineId, ManagementAddress, RpcError, SlotId, VOLUME_SEND_PORT,
+    DockerVolumeName, MachineId, ManagementAddress, MirrorVolumeRequest, RpcError, SlotId,
+    VOLUME_SEND_PORT,
     authority::{
         AuthorityRefusal, MirrorEnd, MirrorStopFacts, MirrorStopStep, Purpose, Signed, mirror_stop,
     },
     baton::{
-        KeptBaton, MirrorAsk, MirrorBaton, MirrorCopying, MirrorVolumeRequest, Record,
-        StampedBaton, To, VolumeMirror, VolumeMirrors, VolumeUsage,
+        KeptBaton, MirrorAsk, MirrorBaton, MirrorCopying, Record, StampedBaton, To, VolumeMirror,
+        VolumeMirrors, VolumeUsage,
     },
     error_chain::inline,
 };

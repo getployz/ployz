@@ -62,7 +62,8 @@ impl ContainerRuntime {
         } else {
             None
         };
-        require_eligible(spec.placement_eligibility_in_namespace(
+        require_eligible(ployz_core::resolved_placement_eligibility(
+            spec,
             &labels.identity.namespace,
             machine,
             storage.as_ref(),

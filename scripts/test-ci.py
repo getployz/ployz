@@ -32,8 +32,8 @@ class CiTest(unittest.TestCase):
             (["core/crates/ployz-decide/src/order.rs"], {"contracts", "rust-lint", "rust-tests", "cloud"}),
             (["core/crates/ployz/src/deploy/planning.rs"], {"contracts", "rust-lint", "rust-tests", "cloud"}),
             (["core/crates/ployz-core/src/volume_copy.rs"], {"contracts", "rust-lint", "rust-tests", "uptime", "cloud"}),
-            (["core/crates/ployz-core/src/domain/rotation.rs"], {"contracts", "rust-lint", "rust-tests", "uptime", "cloud"}),
-            (["core/crates/ployz-core/src/value.rs"], {"contracts", "rust-lint", "rust-tests", "uptime", "cloud"}),
+            (["core/crates/ployz-model/src/domain/rotation.rs"], {"contracts", "rust-lint", "rust-tests", "uptime", "cloud"}),
+            (["core/crates/ployz-model/src/value.rs"], {"contracts", "rust-lint", "rust-tests", "uptime", "cloud"}),
             (["minter/src/routes.ts"], {"contracts", "minter"}),
             (["minter/pnpm-lock.yaml"], {"contracts", "minter"}),
             (["dashboard/uptime/src/main.rs"], {"contracts", "uptime"}),
@@ -99,7 +99,10 @@ class CiTest(unittest.TestCase):
         # dev-dependency on itself turns on test-support.
         metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=SCRIPT.parent.parent / "core"))
         path_deps = {p["name"]: {d["name"] for d in p["dependencies"] if d.get("path") and d["name"] != p["name"]} for p in metadata["packages"]}
-        self.assertEqual(path_deps["ployz-store"] | path_deps["ployz-core"], {"ployz-core", "ployz-decide"})
+        self.assertEqual(
+            path_deps["ployz-store"] | path_deps["ployz-core"] | path_deps["ployz-authority"],
+            {"ployz-core", "ployz-decide", "ployz-model", "ployz-authority"},
+        )
 
     def test_only_dns_soak_reaches_rust_from_the_verify_harness(self):
         # select runs no Rust check for core/scripts/verify/; a crate that reads another of its files must join dns-soak.sh.
@@ -109,7 +112,7 @@ class CiTest(unittest.TestCase):
     def test_sdk_and_config_wasm_crates_follow_their_path_dependencies(self):
         self.assertEqual(
             ci["sdk_and_config_wasm_crates"](),
-            {"ployz-sdk", "ployz-config-wasm", "ployz", "ployz-core", "ployz-decide", "ployz-store", "ployz-agent-tools", "ployz-build"},
+            {"ployz-sdk", "ployz-config-wasm", "ployz", "ployz-core", "ployz-model", "ployz-authority", "ployz-decide", "ployz-store", "ployz-agent-tools", "ployz-build"},
         )
 
     def test_agent_tool_changes_run_the_tool_tests(self):

@@ -1,4 +1,5 @@
-use std::{fmt, str::FromStr};
+use crate::MachineLogService;
+use std::fmt;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
@@ -239,44 +240,6 @@ impl ExecResponseFrame {
             | StreamKind::LogStderr
             | StreamKind::LogHeartbeat
             | StreamKind::LogError) => Err(unexpected("exec response", actual)),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "lowercase")]
-pub enum MachineLogService {
-    Ployz,
-    Docker,
-    Corrosion,
-}
-
-impl MachineLogService {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Ployz => "ployz",
-            Self::Docker => "docker",
-            Self::Corrosion => "corrosion",
-        }
-    }
-}
-
-impl fmt::Display for MachineLogService {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
-
-impl FromStr for MachineLogService {
-    type Err = &'static str;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "ployz" => Ok(Self::Ployz),
-            "docker" => Ok(Self::Docker),
-            "corrosion" => Ok(Self::Corrosion),
-            _ => Err("expected ployz, docker, or corrosion"),
         }
     }
 }

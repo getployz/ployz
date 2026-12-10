@@ -486,7 +486,7 @@ async fn a_refusal_after_a_silence_still_says_the_create_may_have_happened() {
     let machine = machine('1');
     let silent = crate::cluster::answered_by(
         &machine,
-        crate::connect::ConnectError::from(ployz_core::rpc::target_unanswered_status(
+        crate::connect::ConnectError::from(ployz_core::target_unanswered_status(
             &std::io::Error::other("connection reset"),
         )),
     );

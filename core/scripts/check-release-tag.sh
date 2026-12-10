@@ -31,8 +31,8 @@ fi
 # Legacy label. The catalog row is how a Server says it checks them, and its pulls name
 # that capability so peers send it born data. Both are read as written, so any other
 # spelling holds the tag until this check learns it.
-if grep -q '^impl VolumeOrigin' "$root/crates/ployz-core/src/domain/volume.rs"; then
-    if ! grep -Eq '^[[:space:]]*VOLUME_ORIGIN_CAPABILITY: \("ployz\.volume\.origin\.v1",' "$root/crates/ployz-core/src/rpc_catalog.rs"; then
+if grep -q '^impl VolumeOrigin' "$root/crates/ployz-model/src/domain/volume.rs"; then
+    if ! grep -Eq '^[[:space:]]*VOLUME_ORIGIN_CAPABILITY: \("ployz\.volume\.origin\.v1",' "$root/crates/ployz-model/src/rpc_catalog.rs"; then
         echo "tag '$tag' carries Volume origins, but the catalog does not declare ployz.volume.origin.v1" >&2
         exit 1
     fi

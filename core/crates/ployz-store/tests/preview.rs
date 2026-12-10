@@ -971,7 +971,7 @@ fn a_preview_rule_a_device_approved_as_a_bundle_s_source_step_is_kept() {
         operation,
         index: 0,
     });
-    let step = ployz_core::authority::canonical::to_canonical(&body).unwrap();
+    let step = ployz_core::canonical::to_canonical(&body).unwrap();
     let bundle = ProposalApproval {
         cluster: body.cluster,
         environment: body.namespace.clone(),

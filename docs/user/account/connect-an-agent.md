@@ -75,6 +75,10 @@ asks for waits for you, even one that destroys nothing. With **Allow**, a deploy
 your servers need it signed, because the agent holds no key. See
 [Permissions](permissions.md#choose-what-asks-first).
 
+An agent that runs commands on your computer can ship a new image, variables and start command
+without the wait: with **Allow**, `PLOYZ_LOGIN=agent ployz deploy --image SERVICE=IMAGE --var
+SERVICE.NAME=VALUE` signs them with its [agent login](../cli/overview.md#log-an-agent-in).
+
 An agent app that can open links for you, such as a recent Claude Code, asks you to open the
 approval page itself. Otherwise the agent gets a link to the deploy and passes it to you.
 

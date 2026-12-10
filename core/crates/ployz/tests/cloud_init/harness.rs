@@ -501,7 +501,8 @@ impl JoinDaemon {
             }
             self.inner.ensure_requests.lock().unwrap().push(new.clone());
             let machine = self.inner.current_machine.lock().unwrap().clone();
-            let eligibility = new.resolved_spec.placement_eligibility_in_namespace(
+            let eligibility = ployz_core::resolved_placement_eligibility(
+                &new.resolved_spec,
                 &new.slot.namespace,
                 &machine,
                 None,
@@ -811,7 +812,7 @@ impl FakeMachine for JoinDaemon {
             && self.inner.refuses_unsigned_joins.load(Ordering::SeqCst)
         {
             self.inner.join_attempts.fetch_add(1, Ordering::SeqCst);
-            return Err(ployz_core::rpc::hinted_status(
+            return Err(ployz_core::hinted_status(
                 tonic::Code::PermissionDenied,
                 &ployz_core::authority::AuthorityRefusal::Unsigned {
                     purpose: ployz_core::authority::Purpose::Join,

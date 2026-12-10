@@ -773,7 +773,7 @@ fn an_unsigned_deploy_reads_as_the_servers_refusal() {
 
 #[test]
 fn only_a_volume_grant_refusal_fails_the_same_way_again() {
-    use crate::rpc::Evidence as _;
+    use crate::Evidence as _;
     let refused = |gate: crate::Gate| ExecutionError::Machine {
         action: MachineAction::CreateContainer,
         error: RpcError::new(RpcErrorCode::Unauthenticated, "refused")

@@ -1,9 +1,10 @@
 use ployz_core::{
-    ContainerWant, CopyRotation, DeploymentLogId, DockerVolumeName, EnsureContainerRequest,
-    MachineId, QualifiedService, RunTarget, ServiceVolumeGraph, VolumeOrigin,
+    BatonAsk, BatonHandRequest, ContainerWant, CopyRotation, DeploymentLogId, DockerVolumeName,
+    EnsureContainerRequest, MachineId, QualifiedService, RunTarget, ServiceVolumeGraph,
+    VolumeOrigin,
     baton::{
-        BatonAsk, BatonHandRequest, BatonHanded, BatonReceipt, KeptBaton, Landing, MachineIds,
-        Mount, Number, Pass, Proof, Record, To,
+        BatonHanded, BatonReceipt, KeptBaton, Landing, MachineIds, Mount, Number, Pass, Proof,
+        Record, To,
     },
     error_chain::inline,
 };

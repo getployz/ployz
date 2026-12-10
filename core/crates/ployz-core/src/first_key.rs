@@ -5,6 +5,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 use crate::DeviceCode;
+pub use crate::FirstKeyHint;
 use crate::authority::{
     KeyRef, NewKey, Passkey, PasskeyApprover, Timestamp, TrustedKeys, TrustedPasskey,
 };
@@ -111,46 +112,6 @@ impl From<LineKey> for NewKey {
         match key {
             LineKey::Device { key } => Self::Device { key },
             LineKey::Passkey { passkey } => Self::Passkey { passkey },
-        }
-    }
-}
-
-/// The key a joiner's First Key file waits for, as the joiner states it when it asks to
-/// join. A hint for whoever approves, so they sign with the key the joiner takes: the joiner
-/// checks the approval against its own file, so a wrong hint only costs a refusal.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum FirstKeyHint {
-    Device { code: DeviceCode },
-    Passkey { code: DeviceCode },
-}
-
-impl FirstKeyHint {
-    #[must_use]
-    pub fn code(&self) -> DeviceCode {
-        match self {
-            Self::Device { code } | Self::Passkey { code } => *code,
-        }
-    }
-
-    /// Whether `approver` is the key this hint names.
-    #[must_use]
-    pub fn names(&self, approver: &crate::authority::Approver) -> bool {
-        match (self, approver) {
-            (Self::Device { code }, crate::authority::Approver::Signing(key)) => {
-                key.code() == *code
-            }
-            (Self::Passkey { code }, crate::authority::Approver::Passkey(signed)) => signed == code,
-            _ => false,
-        }
-    }
-}
-
-impl std::fmt::Display for FirstKeyHint {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Device { code } => write!(formatter, "device {code}"),
-            Self::Passkey { code } => write!(formatter, "passkey {code}"),
         }
     }
 }

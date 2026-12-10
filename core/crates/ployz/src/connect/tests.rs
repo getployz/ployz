@@ -221,7 +221,7 @@ fn machine_rpc_status_prints_the_message_not_transport_metadata() {
 fn a_daemon_status_carries_its_causes_to_cause_lines() {
     let sent =
         RpcError::unavailable("transport error").with_causes(vec!["keep-alive timed out".into()]);
-    let status = ployz_core::rpc::caused_status(tonic::Code::Unavailable, &sent);
+    let status = ployz_core::caused_status(tonic::Code::Unavailable, &sent);
     let error = TransportError::from(status);
     assert_eq!(error.to_string(), "transport error");
     assert_eq!(error_chain::causes(&error), ["keep-alive timed out"]);
@@ -317,18 +317,16 @@ fn deadline_exceeded_is_retryable_not_unreachable() {
 #[test]
 fn only_a_status_the_router_sent_says_the_target_was_never_reached() {
     let reset = || io::Error::new(io::ErrorKind::ConnectionReset, "stream reset");
-    let mut marked_then_reset = ployz_core::rpc::target_unreached_status(&reset());
+    let mut marked_then_reset = ployz_core::target_unreached_status(&reset());
     marked_then_reset.set_source(std::sync::Arc::new(reset()));
     let lost = crate::sdk::CallError::from(ConnectError::from(marked_then_reset));
     assert!(lost.unanswered, "{lost}");
     assert!(!lost.target_unreached, "{lost}");
 
-    let undialed = crate::sdk::CallError::from(ConnectError::from(
-        ployz_core::rpc::target_unreached_status(&io::Error::new(
-            io::ErrorKind::ConnectionRefused,
-            "tcp connect error",
-        )),
-    ));
+    let undialed =
+        crate::sdk::CallError::from(ConnectError::from(ployz_core::target_unreached_status(
+            &io::Error::new(io::ErrorKind::ConnectionRefused, "tcp connect error"),
+        )));
     assert!(!undialed.unanswered, "{undialed}");
     assert!(undialed.target_unreached, "{undialed}");
 }
@@ -336,12 +334,12 @@ fn only_a_status_the_router_sent_says_the_target_was_never_reached() {
 #[test]
 fn only_a_router_status_on_a_working_channel_says_the_entry_answered() {
     let silent = || io::Error::new(io::ErrorKind::TimedOut, "deadline has elapsed");
-    let routed = ConnectError::from(ployz_core::rpc::target_unanswered_status(&silent()));
+    let routed = ConnectError::from(ployz_core::target_unanswered_status(&silent()));
     assert!(routed.routed_by_entry());
-    let undialed = ConnectError::from(ployz_core::rpc::target_unreached_status(&silent()));
+    let undialed = ConnectError::from(ployz_core::target_unreached_status(&silent()));
     assert!(undialed.routed_by_entry());
 
-    let mut marked_then_reset = ployz_core::rpc::target_unanswered_status(&silent());
+    let mut marked_then_reset = ployz_core::target_unanswered_status(&silent());
     marked_then_reset.set_source(std::sync::Arc::new(io::Error::new(
         io::ErrorKind::ConnectionReset,
         "stream reset",
@@ -361,7 +359,7 @@ fn only_a_spent_budget_or_the_router_reports_the_target_unanswered() {
             true,
         ),
         (
-            ConnectError::from(ployz_core::rpc::target_unanswered_status(&io::Error::new(
+            ConnectError::from(ployz_core::target_unanswered_status(&io::Error::new(
                 io::ErrorKind::TimedOut,
                 "operation timed out",
             ))),
@@ -402,7 +400,7 @@ fn only_a_call_that_got_no_status_back_is_unreplied() {
             true,
         ),
         (
-            ConnectError::from(ployz_core::rpc::target_unanswered_status(&io::Error::new(
+            ConnectError::from(ployz_core::target_unanswered_status(&io::Error::new(
                 io::ErrorKind::TimedOut,
                 "operation timed out",
             ))),
@@ -1282,7 +1280,7 @@ fn a_closed_session_does_not_outlast_a_later_silence() {
         ))
     };
     let routed_silence = || {
-        ConnectError::from(ployz_core::rpc::target_unanswered_status(&io::Error::from(
+        ConnectError::from(ployz_core::target_unanswered_status(&io::Error::from(
             io::ErrorKind::TimedOut,
         )))
     };
@@ -1402,8 +1400,8 @@ fn a_broken_pipe_is_not_a_closed_session() {
 fn a_restarting_target_behind_a_live_entry_is_still_resent() {
     let refused = io::Error::from(io::ErrorKind::ConnectionRefused);
     for status in [
-        ployz_core::rpc::target_unanswered_status(&refused),
-        ployz_core::rpc::target_unreached_status(&refused),
+        ployz_core::target_unanswered_status(&refused),
+        ployz_core::target_unreached_status(&refused),
         tonic::Status::unavailable("daemon is restarting"),
     ] {
         let error = rpc_error(ConnectError::from(status));
@@ -2425,14 +2423,14 @@ fn a_status_decodes_to_the_origin_and_routing_it_carried() {
         }
         TransportError::from(status)
     };
-    let unanswered = marked(&[ployz_core::rpc::TARGET_UNANSWERED_KEY]);
+    let unanswered = marked(&[ployz_core::TARGET_UNANSWERED_KEY]);
     assert_eq!(
         (unanswered.origin, unanswered.routed),
         (Origin::Remote, Some(Routed::Unanswered))
     );
     let unreached = marked(&[
-        ployz_core::rpc::TARGET_UNANSWERED_KEY,
-        ployz_core::rpc::TARGET_UNREACHED_KEY,
+        ployz_core::TARGET_UNANSWERED_KEY,
+        ployz_core::TARGET_UNREACHED_KEY,
     ]);
     assert_eq!(
         (unreached.origin, unreached.routed),

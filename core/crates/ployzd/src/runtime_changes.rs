@@ -376,7 +376,7 @@ async fn produce<S, SFut, T, P, PFut>(
                 let (table, change) = match change {
                     Some(Ok(change)) => change,
                     Some(Err(error)) => {
-                        phase.send_replace(Phase::Failed(ployz_core::rpc::caused_status(
+                        phase.send_replace(Phase::Failed(ployz_core::caused_status(
                             tonic::Code::Unavailable,
                             &error,
                         )));
@@ -675,7 +675,7 @@ async fn send(
     change: &RuntimeChange,
 ) -> bool {
     let payload = OpaquePayload::from_json(change)
-        .map_err(|error| ployz_core::rpc::caused_status(tonic::Code::Internal, &error));
+        .map_err(|error| ployz_core::caused_status(tonic::Code::Internal, &error));
     let failed = payload.is_err();
     sender.send(payload).await.is_ok() && !failed
 }

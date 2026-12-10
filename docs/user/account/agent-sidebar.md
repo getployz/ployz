@@ -110,10 +110,11 @@ CLI at once can leave it either running or stopped.
 ## Approve or deny a deploy
 
 While the environment's **Agent deploys** is **Ask first**, the default, every deploy the agent
-starts waits for you, as a card like **Deploy shop/production** with **Review and approve**. Every card waiting on someone also
+starts waits for you, as a card like **Deploy shop/production** that lists the changes it signs, risky ones first, with **Deploy**. Every card waiting on someone also
 shows under **Needs you** in the **Inbox**, the bell left of **Agent**, which counts them. A coding agent you connected gives you the same page as a link. The page
 shows what the deploy destroys and, when your servers need a signature, each service it
-changes, with **Show** for every detail. Click **Deploy** and tap once, and the deploy starts as whoever asked. Anyone who can deploy to the environment can
+changes, with **Show** for every detail. Click **Deploy** on the card or the page and tap once, and the deploy starts as whoever asked. A deploy
+that deletes data then asks you to type the environment, and that one tap covers it. Anyone who can deploy to the environment can
 approve it. If the environment changed since the agent asked, the page says **This deploy changed
 since it was asked for. Ask again.** and denies it. A deploy that can't ask anyone, like one whose
 servers don't answer, is refused with the reason instead.

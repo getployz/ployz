@@ -179,6 +179,7 @@ pub(super) async fn forget_api(entry: &LocalMachine) -> ployz_core::QualifiedSer
         signer: SignerKey::Device(signer.public().into()),
         proposal: None,
         parent: None,
+        from: None,
     };
     let forgot = entry
         .forget_versions(ployz_core::ForgetVersionsRequest {
