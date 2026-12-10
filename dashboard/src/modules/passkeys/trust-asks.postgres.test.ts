@@ -10,6 +10,7 @@ import { passkeyOf } from "#/test/passkey-approval";
 import { seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000c202";
+const SOLO = "00000000-0000-4000-8000-00000000c203";
 
 const stepNaming = (key: string) => ({
   body: JSON.stringify({ change: { kind: "trust", key: { kind: "passkey", passkey: { public_key: { algorithm: "es256", key } } } } }),
@@ -49,4 +50,20 @@ it.live("only an owner or admin trusts a member's passkey, and only the one that
     expect(yield* run(trust(ownerId, { userId: mo, code: moKey.code, step: stepNaming(moKey.key) })))
       .toMatchObject({ message: "Nobody is waiting for that passkey to be trusted." });
     expect(yield* provided(trustAsks({ userId: ownerId }, "shop"))).toMatchObject({ asks: [{ userId: linus, code: linusKey.code, name: "Linus" }] });
+  }));
+
+it.live("a solo owner whose passkey no Server trusts can't ask themselves to trust it", () =>
+  Effect.gen(function* () {
+    const services = yield* storeTestCloud();
+    const ownerId = yield* seedStoreOrganization(SOLO).pipe(Effect.provide(services));
+    const { drizzle } = yield* Database.pipe(Effect.provide(services));
+    const ownKey = yield* passkeyOf(ownerId).pipe(Effect.provide(services));
+
+    expect(yield* Effect.flip(askTrust({ userId: ownerId }, "shop", ownKey.code).pipe(Effect.provide(services))))
+      .toMatchObject({ _tag: "PasskeyRefused" });
+    expect(yield* drizzle.select().from(passkeyTrustAsk)).toHaveLength(0);
+
+    // An ask filed before Cloud refused them still sits in the table.
+    yield* drizzle.insert(passkeyTrustAsk).values({ organizationId: SOLO, userId: ownerId, passkeyCode: ownKey.code });
+    expect(yield* trustAsks({ userId: ownerId }, "shop").pipe(Effect.provide(services))).toMatchObject({ asks: [] });
   }));

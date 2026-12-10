@@ -97,6 +97,8 @@ it("gives one command that approves a passkey on every server, from the device o
   expect(screen.getByText("ployz device approve q3x7m-fk2pa-b4c5d-e6f7g")).toBeDefined();
   expect(screen.getByText("dddddddddd")).toBeDefined();
   expect(screen.queryByText("web-1")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /each server/ }));
+  expect(screen.getByText("sudo ployz key add pk1_q3x7m")).toBeDefined();
   cleanup();
 
   renderList(<PasskeyList organizationSlug="acme" view={{ observed: true, approveFrom: null, passkeys: [{ ...passkey, servers: [
@@ -105,6 +107,7 @@ it("gives one command that approves a passkey on every server, from the device o
   ] }], devices: [] }} />);
   expect(screen.getByText("Trusted on 1 of 2 servers")).toBeDefined();
   expect(screen.getByText("Approve it from a device your servers trust:")).toBeDefined();
+  expect(screen.getByText("sudo ployz key add pk1_q3x7m")).toBeDefined();
   cleanup();
 
   renderList(<PasskeyList organizationSlug="acme" view={{ observed: true, approveFrom: null, passkeys: [{ ...passkey, servers: [
