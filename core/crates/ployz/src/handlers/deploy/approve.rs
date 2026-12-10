@@ -342,6 +342,13 @@ pub(in crate::handlers) fn signed(
             }
         })?;
     show(&approved, flag(matches, "show-signed"));
+    let removed = removals(&plan.changes);
+    if let Some(decided) = &decided
+        && form.is_none()
+        && !crate::ui::unattended()
+    {
+        unattended_removal(decided, &removed, store.again().switch("yes"))?;
+    }
     let moves = birth::moves(&target, &namespace, &before);
     let volumes = match moves.is_empty() {
         true => Vec::new(),
@@ -412,6 +419,19 @@ pub(in crate::handlers) fn signed(
                 None,
                 (&picks, &plan.changes, &[]),
             ))?;
+        }
+        if form.is_none()
+            && decided.is_none()
+            && !removed.is_empty()
+            && !flag(matches, "yes")
+            && !crate::cli::approves_by_link(matches)
+        {
+            consent(
+                (&namespace, &approved, None, &[]),
+                (None, &removed),
+                store.again().switch("yes"),
+                |question, refusal, declined| crate::ui::confirm(question, refusal, declined),
+            )?;
         }
         return Ok(Some(DeviceApproval {
             versions: Vec::new(),
@@ -508,7 +528,7 @@ pub(in crate::handlers) fn signed(
                 rule.map(|(summary, _)| summary),
                 &picked_services,
             ),
-            pushes.as_deref(),
+            (pushes.as_deref(), &removed),
             store.again().switch("yes"),
             |question, refusal, declined| {
                 if flag(matches, "yes") && !signs_picks {
@@ -1368,6 +1388,29 @@ fn refused(decision: &Decision) -> Result<(), Error> {
     }
 }
 
+fn removals(changes: &[NodeChange]) -> Vec<String> {
+    (changes.iter())
+        .filter(|change| change.lifecycle == ployz_core::config::ReviewLifecycleKind::Delete)
+        .map(|change| change.name.clone())
+        .collect()
+}
+
+fn unattended_removal(decided: &Decision, removed: &[String], yes: Rerun) -> Result<(), Error> {
+    if decided.chosen || removed.is_empty() {
+        return Ok(());
+    }
+    Err(Error::detailed(
+        RpcErrorCode::from(crate::ui::ALLOWED_NEEDS_CONFIRM),
+        format!(
+            "This deploy removes {}. Without a terminal, run it again with --yes. Nothing \
+             deployed.",
+            listed(removed)
+        ),
+        json!({ "decision": "allow", "removes": removed }),
+    )
+    .hint(Hint::from(yes)))
+}
+
 /// `agent` when a coding agent or the agent login runs this, whose words differ from a person's.
 fn headless(
     (chosen, agent): (bool, bool),
@@ -1379,7 +1422,7 @@ fn headless(
     yes: Rerun,
 ) -> Result<(), Error> {
     let marked = marked(approved, rule.map(|(summary, _)| summary));
-    if !marked.is_empty() {
+    if !marked.is_empty() && (agent || chosen) {
         return Err(Error::detailed(
             RpcErrorCode::ConfirmationRequired,
             format!(
@@ -1529,7 +1572,7 @@ fn consent(
         Option<&RuleSummary>,
         &[ServiceName],
     ),
-    pushes: Option<&str>,
+    (pushes, removed): (Option<&str>, &[String]),
     yes: Rerun,
     mut confirm: impl FnMut(&str, &dyn Fn(Unasked) -> Error, &'static str) -> Result<(), Error>,
 ) -> Result<Timestamp, Error> {
@@ -1558,8 +1601,24 @@ fn consent(
         .hint(answer.clone())
     };
     let pushes = pushes.map_or_else(String::new, |pushes| format!(", then {pushes}"));
+    let changed: Vec<&str> = match approved {
+        [] => services.clone(),
+        _ => (approved.iter())
+            .filter(|change| !change.summary.is_unchanged())
+            .map(|change| change.service.as_str())
+            .collect(),
+    };
+    let question = match (changed.as_slice(), removed) {
+        (_, []) => format!("Deploy {} to {namespace}{pushes}?", services.join(", ")),
+        ([], _) => format!("Remove {} from {namespace}{pushes}?", listed(removed)),
+        _ => format!(
+            "Deploy {} and remove {} in {namespace}{pushes}?",
+            changed.join(", "),
+            listed(removed)
+        ),
+    };
     confirm(
-        &format!("Deploy {} to {namespace}{pushes}?", services.join(", ")),
+        &question,
         &refusal,
         "Cancelled. Nothing signed or deployed.",
     )?;

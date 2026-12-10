@@ -8,7 +8,7 @@ use serde_json::json;
 use super::{
     Behind, Enforcing, Probe, Ruled, admit, asked_for, awaits_recovery, commit_prefix, consent,
     enforced, headless, on_push, outdated, pin_tags, pushes, refused, signable, signs_unasked,
-    unclaimed, unpinnable,
+    unattended_removal, unclaimed, unpinnable,
 };
 use crate::handlers::permissions::{Decision, Effect};
 use crate::image::PinError;
@@ -602,7 +602,7 @@ fn no_terminal_refuses_before_signing() {
     let approved = [approved(&spec(PINNED))];
     let error = consent(
         (&Namespace::parse("app").unwrap(), &approved, None, &[]),
-        None,
+        (None, &[]),
         deploying(),
         |question, refusal, declined| crate::ui::confirm(question, refusal, declined),
     )
@@ -625,7 +625,7 @@ fn declining_signs_nothing_and_fails() {
     let mut asked = None;
     let error = consent(
         (&Namespace::parse("app").unwrap(), &approved, None, &[]),
-        None,
+        (None, &[]),
         deploying(),
         |question, _, declined| {
             asked = Some((question.to_owned(), declined));
@@ -651,7 +651,7 @@ fn a_no_to_the_marked_data_signs_nothing() {
     change.confirm = vec!["mounts managed volume app_vol-1 at /srv, read-write: …".to_owned()];
     let error = consent(
         (&Namespace::parse("app").unwrap(), &[change], None, &[]),
-        None,
+        (None, &[]),
         deploying(),
         |question, _, _| match question {
             "Use the data marked above?" => Err(crate::handlers::Error::cancelled()),
@@ -767,6 +767,72 @@ fn at_takes_a_commit_or_its_first_digits_in_either_case() {
             "{refused}"
         );
     }
+}
+
+/// A person's deploy run without a terminal that removes something stops for `--yes`, as one
+/// that only signs does: shipping it unsigned removed the Service with no yes at all.
+#[test]
+fn a_person_without_a_terminal_removes_nothing_without_yes() {
+    let removed = ["w3".to_owned()];
+    let refusal = unattended_removal(&decided(Effect::Allow), &removed, deploying())
+        .unwrap_err()
+        .report();
+    assert_eq!(refusal.code.to_string(), crate::ui::ALLOWED_NEEDS_CONFIRM);
+    assert_eq!(
+        refusal.message,
+        "This deploy removes w3. Without a terminal, run it again with --yes. Nothing deployed."
+    );
+    let chosen = Decision {
+        chosen: true,
+        ..decided(Effect::Allow)
+    };
+    assert!(unattended_removal(&chosen, &removed, deploying()).is_ok());
+    assert!(unattended_removal(&decided(Effect::Allow), &[], deploying()).is_ok());
+
+    let mut change = approved(&spec(PINNED));
+    change.confirm = vec!["mounts managed volume app_vol-1 at /srv, read-write: …".to_owned()];
+    let person = headless((false, false), (&[change.clone()], None, None), deploying())
+        .unwrap_err()
+        .report();
+    assert_eq!(
+        person.code.to_string(),
+        crate::ui::ALLOWED_NEEDS_CONFIRM,
+        "a person's marked data asks for --yes, not for a link Cloud then admits unsigned"
+    );
+    let agent = headless((false, true), (&[change], None, None), deploying())
+        .unwrap_err()
+        .report();
+    assert_eq!(agent.code, ployz_core::RpcErrorCode::ConfirmationRequired);
+}
+
+/// The question names what goes, not a Service signed again unchanged.
+#[test]
+fn a_removal_is_asked_about_by_name() {
+    let mut unchanged = approved(&spec(PINNED));
+    unchanged.summary.base = ployz_core::authority::SummaryBase::Update;
+    unchanged.summary.rows.clear();
+    let changed = approved(&spec(PINNED));
+    let removed = ["w3".to_owned()];
+    let ask = |approved: &[ApprovedChange], removed: &[String]| {
+        let mut asked = None;
+        let _ = consent(
+            (&Namespace::parse("app").unwrap(), approved, None, &[]),
+            (None, removed),
+            deploying(),
+            |question, _, _| {
+                asked = Some(question.to_owned());
+                Err(crate::handlers::Error::cancelled())
+            },
+        );
+        asked.unwrap()
+    };
+    assert_eq!(ask(&[unchanged.clone()], &removed), "Remove w3 from app?");
+    assert_eq!(ask(&[], &removed), "Remove w3 from app?");
+    assert_eq!(
+        ask(&[changed], &removed),
+        "Deploy web and remove w3 in app?"
+    );
+    assert_eq!(ask(&[unchanged], &[]), "Deploy web to app?");
 }
 
 #[test]
@@ -947,7 +1013,7 @@ fn a_rule_with_auto_deploy_off_mentions_no_push() {
             Some(&rule),
             &[],
         ),
-        None,
+        (None, &[]),
         deploying(),
         |question, _, _| {
             asked = Some(question.to_owned());
