@@ -233,7 +233,6 @@ export function writtenForSupport(written: ConfigWritten, shows: SupportShows): 
     case "removal_cancelled":
     case "pr_plans":
     case "applied":
-    case "applied_forgotten":
       return written;
   }
 }

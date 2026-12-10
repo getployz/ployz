@@ -533,12 +533,6 @@ commands! {
         needs ChangesStage
         agent none "Only a project file apply records what it applied."
         => crate::applied::record(tx, who, c, trusted);
-    /// Forget what the Environment last applied from its project file, so no plan
-    /// removes anything on its behalf.
-    ForgetApplied(crate::ForgetApplied) -> AppliedForgotten(crate::AppliedForgotten)
-        needs ChangesStage
-        agent none "Only a person stops using a project file."
-        => crate::applied::forget(tx, who, c);
     /// Set the Organization's Build Order, at once.
     SetBuildOrder(crate::SetBuildOrder) -> BuildOrder(crate::BuildOrderView)
         needs OrgSettings
@@ -802,7 +796,6 @@ written! {
     /// A public domain was given to a Service, or it already had it.
     DomainAdded(crate::DomainAdded),
     Applied(crate::AppliedRecorded),
-    AppliedForgotten(crate::AppliedForgotten),
     /// A public domain was changed or removed.
     Domain(crate::DomainStaged),
     /// What a system event made the Store do.
@@ -908,7 +901,6 @@ touched! {
     crate::DomainStaged => |it| [Touched::Config(&it.environment.id)];
     crate::DomainAdded => |it| [Touched::Config(&it.written.environment.id)];
     crate::AppliedRecorded => |it| [Touched::Config(&it.environment.id)];
-    crate::AppliedForgotten => |it| [Touched::Config(&it.environment.id)];
     crate::Synced => |it| [Touched::Config(&it.into.id)];
     crate::EnvironmentAsksView => |it| [Touched::Asks(&it.environment)];
 }
