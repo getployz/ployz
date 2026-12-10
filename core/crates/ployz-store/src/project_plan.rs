@@ -240,6 +240,23 @@ static NOTHING_OWNED: Owned = Owned {
     configs: BTreeMap::new(),
 };
 
+fn domain_drifted(existing: &SavedServiceIntent, last: Option<&AddDomain>) -> bool {
+    let Some(last) = last else {
+        return false;
+    };
+    existing
+        .config
+        .managed_hostnames
+        .first()
+        .is_none_or(|managed| {
+            last.port.is_some_and(|port| port != managed.target_port)
+                || last
+                    .login
+                    .as_ref()
+                    .is_some_and(|login| *login != managed.login)
+        })
+}
+
 fn owns_service(last: Option<&Applied>, existing: &SavedServiceIntent) -> bool {
     last.is_some_and(|applied| {
         applied.owned.services.get(&existing.slug) == Some(&existing.lineage_id)
@@ -479,22 +496,10 @@ fn plan(
                             .map(|managed| json!({ "port": managed.target_port })),
                         to: Some(json!({ "port": add.port.flatten() })),
                         changed_since_applied: owns_service(last, existing)
-                            && existing
-                                .config
-                                .managed_hostnames
-                                .first()
-                                .is_some_and(|managed| {
-                                    last_desired.domains.get(add.service.as_str()).is_some_and(
-                                        |last| {
-                                            last.port
-                                                .is_some_and(|port| port != managed.target_port)
-                                                || last
-                                                    .login
-                                                    .as_ref()
-                                                    .is_some_and(|login| *login != managed.login)
-                                        },
-                                    )
-                                }),
+                            && domain_drifted(
+                                existing,
+                                last_desired.domains.get(add.service.as_str()),
+                            ),
                     });
                     commands.push(BatchCommand::AddDomain(add));
                 }
@@ -828,6 +833,11 @@ impl ServiceDiff<'_> {
                 continue;
             };
             if setting.unset(&mut existing.config.clone()).is_err() {
+                if std::mem::discriminant(&self.declared.source)
+                    != std::mem::discriminant(&last_service.source)
+                {
+                    continue;
+                }
                 return Err(error::invalid(
                     format!(
                         "The project file no longer sets {key} on {name}, and it has no default to go back to. Set it in the file."
