@@ -1403,7 +1403,7 @@ pub(super) fn removals_need_yes(
     if agent
         || crate::ui::unasked().is_none()
         || flag(matches, "yes")
-        || silent::key(matches)?.is_some()
+        || crate::ci_key::from_env().is_some()
     {
         return Ok(());
     }
