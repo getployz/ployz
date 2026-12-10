@@ -20,7 +20,7 @@ import { InfoHint } from "#/components/info-hint";
 import { Switch } from "#/components/ui/switch";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
 import { CommitRefusal, CommitSwitchRow } from "#/components/settings/commit-switch-row";
-import { serviceSettingRows } from "#/modules/config-store/store-services";
+import { settingRowsByService } from "#/modules/config-store/store-services";
 import { SHARED_VOLUME_WHY } from "#/modules/volume-placement/volume-placement";
 import { SettingsEmpty } from "#/components/settings/settings-list";
 import { SettingsDanger, SettingsRow, SettingsSection } from "#/components/settings/settings-section";
@@ -107,7 +107,8 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   const writer = useStoreWriter(organizationSlug);
   const page = copy !== null || !Schema.is(volumePageSchema)(tab) ? "mirrors" : tab;
   // Staged counts count: a shared volume warns before the Deploy that would share it.
-  const replicasOf = (service: string) => { const row = serviceSettingRows(settings, service).get("replicas"); return row?.value ?? row?.default ?? 1; };
+  const explicitByService = settingRowsByService(settings);
+  const replicasOf = (service: string) => { const row = explicitByService.get(service)?.get("replicas"); return row?.value ?? row?.default ?? 1; };
   const { machines, volumeCopies, offline } = useRuntimeLens(organizationSlug);
   const split = useMemo(
     () => page !== "settings"
@@ -117,11 +118,11 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
         copies: volumeCopies,
         servers: machines,
         services: services.map(({ name }) => {
-          const row = serviceSettingRows(settings, name).get("replicas");
+          const row = explicitByService.get(name)?.get("replicas");
           return { name, replicas: row?.value ?? row?.default ?? 1 };
         }),
       }),
-    [page, volume, settings, volumeCopies, machines, services],
+    [page, volume, settings, explicitByService, volumeCopies, machines, services],
   );
   const state: StoreVolume = { organizationSlug, environment, volume };
   const removing = volume.change === "delete";
