@@ -5,7 +5,7 @@ import { storeReadInput, storeWriteInput } from "./store.contract";
 import { authenticated, runActor, strictValidator } from "#/server/tanstack";
 
 /** One bounded Store view. Read it through `store-view.queries.ts`, never directly. */
-export const readStoreViewServerFn = createServerFn({ method: "GET" })
+export const readStoreViewServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
   .validator(strictValidator(storeReadInput))
   .handler(async ({ context, data }) => {
