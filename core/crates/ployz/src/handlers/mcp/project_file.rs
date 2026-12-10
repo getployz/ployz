@@ -83,11 +83,8 @@ pub(super) async fn run(
         Ok(exe) => exe,
         Err(error) => return refused(error.to_string()),
     };
-    let mut command = tokio::process::Command::new(exe);
-    if std::env::var_os(crate::env::KEY).is_none() {
-        command.env(crate::env::LOGIN, "agent");
-    }
-    let output = command
+    let output = tokio::process::Command::new(exe)
+        .env(crate::env::MCP_CALL, "1")
         .args(&args)
         .env("PLOYZ_CONFIG", config)
         .stdin(Stdio::null())
