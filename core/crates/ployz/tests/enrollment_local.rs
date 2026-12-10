@@ -125,7 +125,7 @@ fn concurrent(directory: &Path, seeds: &[u8]) -> Vec<EnrollmentAssignment> {
         let _ = fs::remove_file(output.with_extension("committed"));
         children.push((
             Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "enrollment_process_worker"])
+                .args(["--exact", "enrollment_local::enrollment_process_worker"])
                 .env("PLOYZ_TEST_ENROLLMENT_DIRECTORY", directory)
                 .env("PLOYZ_TEST_ENROLLMENT_SEED", seed.to_string())
                 .env("PLOYZ_TEST_ENROLLMENT_RESULT", &output)
