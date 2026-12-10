@@ -132,8 +132,8 @@ For Codex, run `codex mcp add ployz -- ployz mcp`.
 `ployz mcp` acts as you, counted as an agent. Where the environment's **Agent deploys** is
 **Allow**, its deploys sign with this computer's device key and go out like yours. Where it's
 **Ask first**, it asks you in the agent's app, or gives a link when the app can't ask. Attaching a
-volume's existing data and deleting things still ask; see
-[Deploy with AI agents](../account/deploy-with-ai-agents.md).
+volume's existing data always asks. Deleting something also asks unless **Destructive deploys** is
+**Allow**. See [Deploy with AI agents](../account/deploy-with-ai-agents.md).
 
 If this computer has an [agent login](#log-an-agent-in), or `PLOYZ_KEY` is set, `ployz mcp` acts
 as that instead and never uses the device key.
