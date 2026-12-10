@@ -161,6 +161,14 @@ it("deploys keeping the other services the Environment runs from ⋮, and prunin
   expect(onDeploy).toHaveBeenLastCalledWith("", { noPrune: false });
 });
 
+it("offers no Deploy that keeps other services while a Deploy is unanswered", async () => {
+  busy = new Set(["deploying"]);
+  open(canvasUrl, [replicas], 1, true);
+  const staged = await bar();
+  await act(async () => { fireEvent.click(staged.getByRole("button", { name: "More change actions" })); });
+  expect((await screen.findByRole("menuitem", { name: "Deploy, keep other services" })).getAttribute("aria-disabled")).toBe("true");
+});
+
 it("offers no second Save while one is unanswered", async () => {
   busy = new Set(["saving"]);
   open(canvasUrl, [replicas], 1, true);
@@ -288,6 +296,15 @@ it("offers no Discard all while only a Save not deployed is left", async () => {
   await act(async () => { fireEvent.click((await bar()).getByRole("button", { name: "More change actions" })); });
   expect(await screen.findByRole("menuitem", { name: "Save only" })).toBeTruthy();
   expect(screen.queryByRole("menuitem", { name: "Discard all changes" })).toBeNull();
+});
+
+it("leaves Discard all out of Details while only a Save not deployed is left", async () => {
+  stagedChanges = 0;
+  undeployedSave = 4;
+  open(canvasUrl, [replicas], 1);
+  fireEvent.click((await bar()).getByRole("button", { name: "Details" }));
+  expect(await screen.findByRole("button", { name: "Save only" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Discard all" })).toBeNull();
 });
 
 it("counts only staged changes when a Save isn't deployed too", async () => {

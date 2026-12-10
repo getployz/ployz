@@ -46,6 +46,10 @@ describe("GitHub build workflows", () => {
     expect(new Set(templates.values())).toEqual(new Set(["build", "rule"]));
   });
 
+  it("shows the rule template verbatim where the docs give it", () => {
+    expect(repositoryFile("docs/user/deploy/github.md")).toContain(`\`\`\`yaml\n${GITHUB_RULE_WORKFLOW}\`\`\``);
+  });
+
   it("dispatches build ids that getployz/build accepts", () => {
     const accepted = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
     const deployment = "36755d9a-dc30-4385-a9bd-86ae1a85e44b";

@@ -42,5 +42,3 @@ describe("volumeWriters", () => {
   });
 });
 
-describe("replicaCount", () => {
-});
