@@ -2148,23 +2148,28 @@ async fn a_build_waits_for_a_recovery_its_requester_left() {
 /// recovery included.
 #[tokio::test]
 async fn the_queue_timeout_covers_a_recovery_wait() {
+    let queue_timeout = Duration::from_millis(250);
     let fixture = Fixture::with_policy(|policy| {
-        policy.queue_timeout = Some(Duration::from_millis(250));
+        policy.queue_timeout = Some(queue_timeout);
     })
     .await;
     abandon_slot_zero(&fixture.root);
-    let sent = tokio::time::Instant::now();
+    tokio::time::pause();
     let (_sender, mut response) = fixture.request(Output::Load).await;
     assert!(matches!(
         event(&mut response).await,
         Event::Progress(Progress::Stage(Stage::Queued))
     ));
+    tokio::time::advance(queue_timeout * 2).await;
+    tokio::time::resume();
     let outcome = terminal(&mut response).await;
-    let waited = sent.elapsed();
+    assert!(
+        !fixture.root.join("stop-ended").exists(),
+        "the queue timeout waited for the recovery to end"
+    );
     assert!(
         matches!(&outcome, Outcome::Failed { stage: Stage::Queued, message, .. } if message.contains("queue timeout expired")),
         "{outcome:?}"
     );
-    assert!(waited < Duration::from_secs(2), "{waited:?}");
     fs::remove_file(fixture.root.join("hold-stop")).unwrap();
 }
