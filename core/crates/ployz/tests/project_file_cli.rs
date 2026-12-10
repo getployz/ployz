@@ -159,6 +159,32 @@ fn a_key_written_into_the_file_is_refused() {
 }
 
 #[test]
+fn a_plan_hides_variable_values_unless_asked() {
+    let project = Project::new(SHOP);
+    assert_eq!(project.ployz(&["apply"]).0, Some(0));
+    let (code, json) = project.ployz(&["set", "web.env.DATABASE_URL=postgres://dashboard-only"]);
+    assert_eq!(code, Some(0), "{json}");
+    project.write(
+        "ployz.ts",
+        &SHOP.replace(
+            "service(\"web\", { image })",
+            "service(\"web\", { image, env: { DATABASE_URL: \"postgres://from-file\" } })",
+        ),
+    );
+    let (code, json) = project.ployz(&["plan"]);
+    assert_eq!(code, Some(0), "{json}");
+    let text = json.to_string();
+    assert!(
+        !text.contains("dashboard-only") && !text.contains("from-file"),
+        "{json}"
+    );
+    assert!(text.contains("env.DATABASE_URL"), "{json}");
+    let (code, json) = project.ployz(&["plan", "--show-values"]);
+    assert_eq!(code, Some(0), "{json}");
+    assert!(json.to_string().contains("dashboard-only"), "{json}");
+}
+
+#[test]
 fn init_writes_the_environment_as_a_file_that_plans_no_changes() {
     let project = Project::new(SHOP);
     assert_eq!(project.ployz(&["apply"]).0, Some(0));

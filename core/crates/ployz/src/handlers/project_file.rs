@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::store::{self, Store};
 use super::{Error, leaf_matches};
-use crate::cli::{Rerun, value, yes};
+use crate::cli::{Rerun, switch, value, yes};
 use crate::template_catalog::Catalog;
 use crate::ui::{self, Next};
 
@@ -42,6 +42,7 @@ pub(super) fn plan_command(command: Command) -> Command {
                 .value_parser(clap::value_parser!(PathBuf))
                 .help("Save the plan to PATH for ployz apply --plan"),
         )
+        .arg(show_values_arg())
 }
 
 pub(super) fn apply_command(command: Command) -> Command {
@@ -54,7 +55,35 @@ pub(super) fn apply_command(command: Command) -> Command {
                 .help("Apply the plan ployz plan --out saved, if nothing moved since"),
         )
         .arg(yes("Remove without asking"))
+        .arg(show_values_arg())
 }
+
+fn show_values_arg() -> clap::Arg {
+    switch("show-values", None).help("Show variable values instead of hiding them")
+}
+
+/// Variable values stay out of the terminal and CI logs unless asked for, as a PR comment is public.
+fn hidden(matches: &ArgMatches, changes: &[ProjectChange]) -> Vec<ProjectChange> {
+    let mut changes = changes.to_vec();
+    if matches.get_flag("show-values") {
+        return changes;
+    }
+    for field in changes
+        .iter_mut()
+        .flat_map(|change| change.fields.iter_mut())
+    {
+        if field.field.starts_with("env.") {
+            for value in [&mut field.from, &mut field.to].into_iter().flatten() {
+                if !value.is_null() {
+                    *value = Value::String(HIDDEN.to_owned());
+                }
+            }
+        }
+    }
+    changes
+}
+
+const HIDDEN: &str = "«hidden»";
 
 fn file_arg() -> clap::Arg {
     value("file", None)
@@ -134,11 +163,12 @@ pub(super) fn plan(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
             )
         })?;
     }
-    let shown = planned(&view, &project);
+    let changes = hidden(matches, &view.changes);
+    let shown = planned(&view, &project, &changes);
     let next = (!view.is_empty()).then(|| apply_hint(matches));
     let followed = Next::new(&shown, next);
     out.reply(&followed, || {
-        rows_out(&view, &project, &applied);
+        rows_out(&view, &project, &applied, &changes);
         followed.say();
     })
 }
@@ -187,7 +217,8 @@ pub(super) fn apply(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
     for domain in &view.post_batch_domains {
         store.write(domain)?;
     }
-    let shown = planned(&view, &project);
+    let changes = hidden(matches, &view.changes);
+    let shown = planned(&view, &project, &changes);
     let next = (!view.is_empty()).then(|| store::next(matches, &["deploy"]));
     let followed = Next::new(&shown, next);
     out.reply(&followed, || {
@@ -432,12 +463,16 @@ fn plan_spec(
     })
 }
 
-fn planned<'a>(view: &'a ProjectPlanView, project: &'a ProjectFile) -> Planned<'a> {
+fn planned<'a>(
+    view: &'a ProjectPlanView,
+    project: &'a ProjectFile,
+    changes: &'a [ProjectChange],
+) -> Planned<'a> {
     Planned {
         environment: &view.environment,
         source: &project.source,
         commit: project.commit.as_deref(),
-        changes: &view.changes,
+        changes,
         domains: &view.post_batch_domains,
         not_set: view
             .missing_secrets
@@ -462,7 +497,12 @@ fn apply_hint(matches: &ArgMatches) -> String {
     store::next(matches, &words)
 }
 
-fn rows_out(view: &ProjectPlanView, project: &ProjectFile, applied: &AppliedView) {
+fn rows_out(
+    view: &ProjectPlanView,
+    project: &ProjectFile,
+    applied: &AppliedView,
+    changes: &[ProjectChange],
+) {
     ui::stream(format_args!(
         "{} → {} / {}",
         project.source, view.environment.project, view.environment.name
@@ -473,7 +513,7 @@ fn rows_out(view: &ProjectPlanView, project: &ProjectFile, applied: &AppliedView
         .and_then(|applied| applied.commit.clone())
         .unwrap_or_else(|| "the last apply".to_owned());
     let mut lines: Vec<(char, String, String)> = Vec::new();
-    for change in &view.changes {
+    for change in changes {
         match change.kind {
             ProjectChangeKind::Create => lines.push((
                 '+',
