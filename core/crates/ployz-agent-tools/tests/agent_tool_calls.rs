@@ -6156,7 +6156,7 @@ fn template_tools_list_show_and_install() {
     )
     .ok();
     assert_eq!(queue["variant"], json!("queue"));
-    assert_eq!(queue["services"]["n8n-worker"], json!("flows-n8n-worker"));
+    assert_eq!(queue["services"]["worker"], json!("flows-worker"));
     assert_eq!(queue["services"]["redis"], json!("flows-redis"));
 
     let unknown = drive_as(
