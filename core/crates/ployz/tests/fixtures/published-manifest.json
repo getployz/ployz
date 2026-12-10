@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "971cf7c10edc",
+  "revision": "0564c5ddce12",
   "permissions": [
     "org:read",
     "org:settings",
@@ -2276,56 +2276,6 @@
               "null"
             ]
           },
-          "deploy": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "project": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "environment": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "services": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "version": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "at": {
-                    "type": "object",
-                    "additionalProperties": {
-                      "type": "string"
-                    }
-                  }
-                },
-                "required": [
-                  "project",
-                  "environment",
-                  "services",
-                  "version",
-                  "at"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "statement": {
             "type": "string"
           },
@@ -2361,7 +2311,6 @@
           "asked_at",
           "steps",
           "reason",
-          "deploy",
           "statement",
           "removes"
         ],

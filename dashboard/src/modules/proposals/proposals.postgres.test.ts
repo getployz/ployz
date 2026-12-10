@@ -558,11 +558,13 @@ it.live("a person who writes over an agent's waiting changes settles its ask as 
   Effect.gen(function* () {
     const { call, provided, agent, write } = yield* deployable();
     expect(yield* call("service_update", { service: "web", set: { replicas: 3 } })).toMatchObject({ ok: true });
-    const { proposal_id: id } = linkOf(yield* call("deploy", {}));
+    const { proposal_id: id } = linkOf(yield* call("deploy", { request_key: "deploy-once" }));
     yield* write({ command: "edit", environment: production, expect: null, changes: [{ op: "set", path: "web.replicas", value: 1 }] });
     expect(yield* provided(askedStanding(agent, id))).toMatchObject({ status: "denied", reason: expect.stringContaining("discarded your 1 change in shop/production") });
     expect(yield* provided(waitingAsks(ORGANIZATION))).toEqual([]);
     expect(yield* provided(linkDeploy(agent, admitDeploy(production, id)))).toMatchObject({ refused: { code: "conflict" } });
+    expect(yield* call("deploy", { request_key: "deploy-once" })).toMatchObject({ ok: false, refusal: { message: expect.stringContaining("discarded your 1 change") } });
+    expect(yield* provided(waitingAsks(ORGANIZATION))).toEqual([]);
   }));
 
 it.live("the same Deploy asked twice at once is one ask, and its ID asked through another credential is refused", () =>
