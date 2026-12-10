@@ -342,6 +342,7 @@ pub(super) fn add(
             crate::ui::note("Its Server pulls a new point every 15 minutes.");
         },
     )
+    .map_err(Into::into)
 }
 
 pub(crate) struct Started {
@@ -526,6 +527,7 @@ pub(in crate::handlers) fn list(
             crate::ui::hint(next);
         }
     })
+    .map_err(Into::into)
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
@@ -1031,6 +1033,7 @@ pub(super) fn remove(
             }
         },
     )
+    .map_err(Into::into)
 }
 
 fn located_named(

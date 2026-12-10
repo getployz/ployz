@@ -443,6 +443,16 @@ impl DeadLink {
     }
 }
 
+impl From<DeadLink> for crate::ui::DeadLinkNote {
+    fn from(link: DeadLink) -> Self {
+        Self {
+            machine: link.machine,
+            summary: link.to_string(),
+            remedy: link.remedy(),
+        }
+    }
+}
+
 /// The Machines `entry`, the Server this command entered by, sees down in its listing.
 pub(crate) fn dead_links(
     machines: &[MachineObservation],

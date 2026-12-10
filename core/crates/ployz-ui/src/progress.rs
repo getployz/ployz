@@ -7,11 +7,11 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
+use ployz_core::deploy_progress::RowPhase;
 use ployz_core::{
     ContainerId, DeployWarning, InPlaceChange, MachineId, MachineName, ObservationKind,
     QualifiedService, ServerStep,
 };
-use ployz_store::{DeploymentId, RowPhase};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -24,14 +24,14 @@ mod terminal;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// The execution whose rows replace the current frame.
-pub(crate) enum Run {
-    Stored(DeploymentId),
+pub enum Run {
+    Stored(String),
     CatchUp(MachineId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// Identity and display labels for located work or an unlocated aggregate.
-pub(crate) enum Subject {
+pub enum Subject {
     ServiceOnServer {
         service: QualifiedService,
         machine: MachineId,
@@ -72,7 +72,7 @@ impl Subject {
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// One Service of a Deploy graph: the depth it starts at and its progress per
 /// Server. Replicas packed onto one Server count once.
-pub(crate) struct GraphService {
+pub struct GraphService {
     pub service: QualifiedService,
     /// `None` until the Deploy is planned.
     pub depth: Option<u32>,
@@ -99,7 +99,7 @@ pub(crate) struct GraphService {
 
 /// What a Service row's running work does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Work {
+pub enum Work {
     /// New Containers start.
     Start,
     /// Old Containers go after the new ones serve.
@@ -216,7 +216,7 @@ impl GraphService {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// Observed work state; catch-up running does not imply health.
-pub(crate) enum State {
+pub enum State {
     Pending,
     Running(RowPhase),
     Completed,
@@ -236,11 +236,13 @@ pub(crate) enum State {
 }
 
 impl State {
-    pub(crate) fn active(&self) -> bool {
+    #[must_use]
+    pub fn active(&self) -> bool {
         matches!(self, Self::Pending | Self::Running(_))
     }
 
-    pub(crate) fn word(&self) -> &'static str {
+    #[must_use]
+    pub fn word(&self) -> &'static str {
         match self {
             Self::Pending => "pending",
             Self::Running(phase) => match phase {
@@ -285,33 +287,9 @@ impl State {
     }
 }
 
-impl From<&ployz_store::RowState> for State {
-    fn from(state: &ployz_store::RowState) -> Self {
-        match state {
-            ployz_store::RowState::Pending => Self::Pending,
-            ployz_store::RowState::Running { phase, .. } => Self::Running(*phase),
-            ployz_store::RowState::Completed => Self::Completed,
-            ployz_store::RowState::Failed {
-                stopped_by: ployz_store::StoppedBy::Cancel,
-                ..
-            } => Self::Cancelled,
-            ployz_store::RowState::Failed {
-                stopped_by: ployz_store::StoppedBy::LostRunner,
-                ..
-            } => Self::Interrupted,
-            ployz_store::RowState::Failed { .. } => Self::Failed,
-            ployz_store::RowState::NotAttempted => Self::NotAttempted,
-            ployz_store::RowState::Unknown => Self::Unknown,
-            ployz_store::RowState::Unrecognized => {
-                Self::Running(ployz_store::RowPhase::Unrecognized)
-            }
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// A known start or elapsed duration, without inventing missing timestamps.
-pub(crate) enum Timing {
+pub enum Timing {
     Unavailable,
     Started(SystemTime),
     Finished(Duration),
@@ -319,7 +297,7 @@ pub(crate) enum Timing {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// One task, its observed state, and optional factual detail.
-pub(crate) struct Row {
+pub struct Row {
     pub subject: Subject,
     pub state: State,
     pub detail: Option<String>,
@@ -328,7 +306,7 @@ pub(crate) struct Row {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// Replacement evidence for one execution, in stable display order.
-pub(crate) struct Frame {
+pub struct Frame {
     pub run: Run,
     pub title: String,
     pub rows: Vec<Row>,
@@ -354,7 +332,7 @@ impl Frame {
 
 #[derive(Clone, Copy, Debug)]
 /// Why presentation ended, independent of the command's exit policy.
-pub(crate) enum Disposition {
+pub enum Disposition {
     Settled,
     UpToDate,
     CloudContinues,
@@ -363,7 +341,7 @@ pub(crate) enum Disposition {
 
 /// Ordered updates deliberately trade memory for keeping every observed transition.
 /// A slow stderr never holds the producer; finish and drop wait for it to drain.
-pub(crate) struct Progress {
+pub struct Progress {
     sender: Sender<Message>,
     worker: Option<JoinHandle<()>>,
     previous: Frame,
@@ -371,7 +349,8 @@ pub(crate) struct Progress {
 
 impl Progress {
     /// Start the sole presentation worker with the caller's resolved output mode.
-    pub(crate) fn start(initial: Frame) -> Self {
+    #[must_use]
+    pub fn start(initial: Frame) -> Self {
         let mode = super::mode();
         let color = mode != Mode::Json && super::stream::stderr_colors();
         let (sender, receiver) = mpsc::channel();
@@ -405,20 +384,20 @@ impl Progress {
     }
 
     /// Queue changed evidence without waiting for stderr. Time-only changes are silent.
-    pub(crate) fn update(&mut self, frame: Frame) {
+    pub fn update(&mut self, frame: Frame) {
         if !self.previous.same_evidence(&frame) {
             let _ = self.sender.send(Message::Update(frame.clone()));
             self.previous = frame;
         }
     }
 
-    pub(crate) fn announce(&mut self, line: String, frame: Frame) {
+    pub fn announce(&mut self, line: String, frame: Frame) {
         let _ = self.sender.send(Message::Announce(line, frame.clone()));
         self.previous = frame;
     }
 
     /// Retain final evidence and join the worker before the caller emits its result.
-    pub(crate) fn finish(mut self, frame: Frame, disposition: Disposition) {
+    pub fn finish(mut self, frame: Frame, disposition: Disposition) {
         let _ = self.sender.send(Message::Finish(frame, disposition));
         self.join();
     }
@@ -1030,7 +1009,8 @@ fn clip(text: &str, width: usize) -> String {
     result
 }
 
-pub(crate) fn live_lines(
+#[must_use]
+pub fn live_lines(
     frame: &Frame,
     tick: usize,
     width: usize,
@@ -1620,8 +1600,9 @@ fn finish(
 mod tests;
 
 /// What plain output prints for a run that settles on `frame`, its summary included.
-#[cfg(test)]
-pub(crate) fn settled_text(frame: &Frame) -> String {
+#[cfg(any(test, feature = "test-support"))]
+#[must_use]
+pub fn settled_text(frame: &Frame) -> String {
     let mut output = Vec::new();
     let printed = NoticeHistory::default();
     changes(&mut output, None, frame, false, false, &printed).unwrap();

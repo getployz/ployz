@@ -6,6 +6,29 @@ use super::super::store::scope_args;
 use crate::cli::Rerun;
 use crate::failure::Failure;
 use crate::failure::{Detail, Diagnostic, LogTail};
+#[cfg(test)]
+pub(crate) fn state_from_row(state: &ployz_store::RowState) -> State {
+    match state {
+        ployz_store::RowState::Pending => State::Pending,
+        ployz_store::RowState::Running { phase, .. } => State::Running(*phase),
+        ployz_store::RowState::Completed => State::Completed,
+        ployz_store::RowState::Failed {
+            stopped_by: ployz_store::StoppedBy::Cancel,
+            ..
+        } => State::Cancelled,
+        ployz_store::RowState::Failed {
+            stopped_by: ployz_store::StoppedBy::LostRunner,
+            ..
+        } => State::Interrupted,
+        ployz_store::RowState::Failed { .. } => State::Failed,
+        ployz_store::RowState::NotAttempted => State::NotAttempted,
+        ployz_store::RowState::Unknown => State::Unknown,
+        ployz_store::RowState::Unrecognized => {
+            State::Running(ployz_core::deploy_progress::RowPhase::Unrecognized)
+        }
+    }
+}
+
 use crate::ui::progress::{Frame, Row, Run, State, Subject, Timing, Work};
 use ployz_core::config::{RuntimeFailureKind, RuntimeOutcomeSummary};
 use ployz_core::error_chain;
@@ -154,7 +177,7 @@ pub(super) fn frame(view: &DeploymentView) -> Frame {
         )
     };
     Frame {
-        run: Run::Stored(deployment.id.clone()),
+        run: Run::Stored(deployment.id.as_str().to_owned()),
         title,
         rows,
         notices: notices(view),
@@ -3491,7 +3514,7 @@ mod tests {
             panic!("two rows: {:?}", web.rows);
         };
         assert_eq!(running.state, RowState::Unrecognized);
-        assert_eq!(State::from(&running.state).word(), "working");
+        assert_eq!(state_from_row(&running.state).word(), "working");
         assert!(matches!(
             failed.state,
             RowState::Failed {

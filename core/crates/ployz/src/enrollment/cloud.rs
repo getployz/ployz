@@ -1297,7 +1297,7 @@ fn retry_local_connect(error: &ConnectError) -> bool {
 async fn wait_client(plan: &EnrollPlan) -> Result<Client, Error> {
     crate::setup_retry::run(
         &mut (),
-        &crate::ui::WaitNotices,
+        &crate::setup_retry::WaitNotices,
         "Waiting for local daemon",
         crate::setup_retry::WAIT,
         retry_local_connect,
@@ -1353,7 +1353,7 @@ async fn wait_phase(
     let (phase, observer, wait): (_, &dyn crate::setup_retry::Observer, _) = match awaited {
         Awaited::Uninitialized => (
             LocalMachinePhase::Uninitialized,
-            &crate::ui::WaitNotices,
+            &crate::setup_retry::WaitNotices,
             Duration::from_secs(60),
         ),
         // The daemon restarts after it enrolls (#3581), then joins; `Joining` says which.

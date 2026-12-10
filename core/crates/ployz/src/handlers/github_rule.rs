@@ -82,6 +82,7 @@ pub(super) fn ls(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
         ]);
     }
     out.list(&json!({ "rules": rules }), &table)
+        .map_err(Into::into)
 }
 
 pub(super) fn end_command(command: Command) -> Command {
@@ -161,10 +162,12 @@ pub(super) fn end(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
     let live: Vec<&AutoDeployRule> = matching.iter().filter(|kept| !kept.ended).collect();
     let kept = match (live.as_slice(), matching.is_empty()) {
         ([], false) => {
-            return out.done(
-                &serde_json::json!({ "ended": true }),
-                "Automatic deploys are already revoked for this environment.",
-            );
+            return out
+                .done(
+                    &serde_json::json!({ "ended": true }),
+                    "Automatic deploys are already revoked for this environment.",
+                )
+                .map_err(Into::into);
         }
         ([one], _) => one.rule,
         ([], true) => {
@@ -243,6 +246,7 @@ pub(super) fn end(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
         builder,
         services: rule.services.iter().map(|service| &service.name).collect(),
     })
+    .map_err(Into::into)
 }
 
 /// This CLI's Device signer. Only a Device signs a rule: it stands for every future push.

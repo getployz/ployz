@@ -39,8 +39,8 @@ impl Surroundings {
 /// Whether nobody is there to answer: the agent login or a coding agent drives this
 /// process. Nothing then prompts, and nothing waits for a person.
 #[must_use]
-pub(crate) fn unattended() -> bool {
-    crate::agent_login::acting() || crate::agent_call::agent_name().is_some()
+pub fn unattended() -> bool {
+    super::agent::acting_as_agent_login() || super::agent::coding_agent().is_some()
 }
 
 impl Mode {

@@ -56,4 +56,5 @@ pub(super) fn rm(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
         environment,
     })?;
     out.done(&removal, format_args!("Deleted {place} for good."))
+        .map_err(Into::into)
 }

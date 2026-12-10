@@ -62,6 +62,7 @@ pub(in crate::handlers) fn now(
         &json!({ "volume": volume, "server": server, "backup": done }),
         || crate::ui::stream(format_args!("{words}")),
     )
+    .map_err(Into::into)
 }
 
 pub(super) fn restore_args() -> [clap::Arg; 2] {
@@ -312,6 +313,7 @@ pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
             ));
         },
     )
+    .map_err(Into::into)
 }
 
 #[cfg(test)]

@@ -57,7 +57,7 @@ pub(super) fn schema(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
     if let (None, Some(object)) = (path, schema.as_object_mut()) {
         object.insert("x-ployz-commands".into(), serde_json::to_value(commands())?);
     }
-    out.show(&schema)
+    out.show(&schema).map_err(Into::into)
 }
 
 /// Who owns a command: this binary, or the Ployz Cloud it is signed in to.
@@ -389,7 +389,7 @@ pub(super) fn explain(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
     }
     record.push("applies", text("x-ployz-apply"));
     record.push("example", &explanation.example);
-    out.fields(&explanation, &record)
+    out.fields(&explanation, &record).map_err(Into::into)
 }
 
 /// `path` with its Setting's name in the catalog's case, so `web.memlimit` and `MEMLIMIT`

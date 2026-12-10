@@ -93,10 +93,12 @@ fn recover_from(root: &ArgMatches, stdin: impl Read, out: ui::Answer) -> Result<
             &config_path(matches)?,
         )) {
             Ok(Some(recovered)) => {
-                return out.fields(
-                    &json!({ "publicKey": recovered }),
-                    &Fields::new().field("Sealing key", recovered),
-                );
+                return out
+                    .fields(
+                        &json!({ "publicKey": recovered }),
+                        &Fields::new().field("Sealing key", recovered),
+                    )
+                    .map_err(Into::into);
             }
             Ok(None) => {}
             Err(crate::recovery_copy::CopyError::Server(refused))
@@ -148,6 +150,7 @@ fn recover_from(root: &ArgMatches, stdin: impl Read, out: ui::Answer) -> Result<
         &json!({ "publicKey": recovered }),
         &Fields::new().field("Sealing key", recovered),
     )
+    .map_err(Into::into)
 }
 
 fn recover_from_bucket(
@@ -195,6 +198,7 @@ fn recover_from_bucket(
         &json!({ "publicKey": recovered.public_key }),
         &Fields::new().field("Sealing key", recovered.public_key),
     )
+    .map_err(Into::into)
 }
 
 /// Try Cloud's backup of the Sealing Key.
@@ -326,7 +330,7 @@ pub(crate) fn print_code(
         ui::note(keep);
     }
     out.json_only(&json!({ "publicKey": public_key, "recoveryCode": code.as_str() }))
-        .map_err(|error| error.context(RECOVERY_CODE_NOT_SAVED))
+        .map_err(|error| Error::from(error).context(RECOVERY_CODE_NOT_SAVED))
 }
 
 pub(super) async fn dial(matches: &ArgMatches, verb: &str) -> Result<Client, Error> {

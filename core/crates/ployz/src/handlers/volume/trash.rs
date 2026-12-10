@@ -214,6 +214,7 @@ pub(in crate::handlers) fn restore(
             }
         },
     )
+    .map_err(Into::into)
 }
 
 async fn restore_on(

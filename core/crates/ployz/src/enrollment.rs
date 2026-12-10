@@ -80,7 +80,7 @@ pub(crate) async fn confirm_join(
     }
     crate::setup_retry::run_expecting(
         &mut (),
-        &crate::ui::WaitNotices,
+        &crate::setup_retry::WaitNotices,
         "Confirming the join",
         Some(crate::setup_retry::STARTING),
         ployz_core::MACHINE_START_WAIT,

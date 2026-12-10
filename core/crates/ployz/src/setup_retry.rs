@@ -61,6 +61,42 @@ pub(crate) trait Observer {
     fn waiting(&self, notice: &Notice<'_>);
 }
 
+pub(crate) struct WaitNotices;
+
+impl Observer for WaitNotices {
+    fn waiting(&self, notice: &Notice<'_>) {
+        match *notice {
+            Notice::Expected(Expected(text)) => {
+                crate::ui::note(text);
+            }
+            Notice::Retrying {
+                operation,
+                error,
+                seconds_left,
+            } => crate::ui::note(retrying_line(operation, error, seconds_left)),
+        }
+    }
+}
+
+fn retrying_line(
+    operation: &str,
+    error: &(dyn std::error::Error + 'static),
+    seconds: u64,
+) -> String {
+    if (error.downcast_ref::<crate::connect::ConnectError>())
+        .is_some_and(crate::connect::ConnectError::target_unreached)
+    {
+        return format!(
+            "{operation}: its ployzd isn't answering; retrying for up to {seconds}s. If ployzd stopped, start it there with {}.",
+            ployz_core::START_PLOYZD
+        );
+    }
+    format!(
+        "{operation}: {}; retrying for up to {seconds}s. Check outbound firewall access if this connection is blocked.",
+        ployz_core::error_chain::row(error)
+    )
+}
+
 /// Only pass reads or operations known to be safe to repeat. The deadline also
 /// bounds any retries inside the operation; it must not wrap a whole setup flow.
 pub(crate) async fn run<C, T, E: std::error::Error + 'static>(

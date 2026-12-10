@@ -71,6 +71,7 @@ pub(crate) fn pin(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
         record = record.field("Replaced", old.to_string());
     }
     out.fields(&serde_json::json!({ "pin": pinned }), &record)
+        .map_err(Into::into)
 }
 
 /// Pin the key `client`'s entry reports for the Organization `credential` acts in,

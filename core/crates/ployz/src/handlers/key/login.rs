@@ -219,7 +219,7 @@ impl DeviceStep {
         if self.refusal.is_some() {
             return Err(crate::handlers::Failure::partial());
         }
-        self.gaps.outcome()
+        self.gaps.outcome().map_err(Into::into)
     }
 }
 

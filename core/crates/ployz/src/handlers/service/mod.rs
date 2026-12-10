@@ -105,6 +105,7 @@ pub fn processes(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
                     super::cloud_read::say_not_running(&then_root, scoped, answer, true);
                 }
             })
+            .map_err(Into::into)
         })
     })?;
     match asked {
@@ -149,6 +150,7 @@ fn no_processes(out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
             crate::ui::rows(&table);
         },
     )
+    .map_err(Into::into)
 }
 
 fn retiring(services: &[&ServiceObservation]) -> HashSet<ContainerId> {

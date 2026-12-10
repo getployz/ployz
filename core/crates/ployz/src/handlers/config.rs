@@ -239,6 +239,7 @@ pub(super) fn get(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
             )),
         }
     })
+    .map_err(Into::into)
 }
 
 /// Each distinct note once, in order: Settings that share a caveat say it once.

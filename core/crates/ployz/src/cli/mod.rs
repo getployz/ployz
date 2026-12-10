@@ -634,4 +634,76 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn the_last_color_wins_anywhere_but_after_a_trailing_command() {
+        use crate::ui::Color;
+        let command = super::command();
+        let color = |args: &[&str]| Color::requested(&command, args);
+        assert_eq!(color(&["ps"]), Color::Auto);
+        assert_eq!(color(&["--color", "never", "ps"]), Color::Never);
+        assert_eq!(
+            color(&["--color=never", "--color", "always", "ps"]),
+            Color::Always
+        );
+        assert_eq!(
+            color(&["--color=never", "ps", "--color", "always"]),
+            Color::Always
+        );
+        assert_eq!(
+            color(&["-c", "prod", "--color", "never", "deploy"]),
+            Color::Never
+        );
+        assert_eq!(color(&["--context", "--color", "deploy"]), Color::Auto);
+        assert_eq!(color(&["--ployz-config", "--color", "ps"]), Color::Auto);
+        assert_eq!(color(&["server", "ls", "--color", "never"]), Color::Never);
+        assert_eq!(
+            color(&["exec", "web", "grep", "--color=always", "foo"]),
+            Color::Auto
+        );
+        assert_eq!(
+            color(&["exec", "--color", "never", "web", "grep", "--color=always"]),
+            Color::Never
+        );
+        assert_eq!(color(&["ps", "--", "--color", "never"]), Color::Auto);
+    }
+
+    #[test]
+    fn an_optional_value_never_swallows_color_and_the_scan_agrees_with_clap() {
+        use crate::ui::Color;
+        let command = super::command();
+        let cases: &[(&[&str], Color)] = &[
+            (
+                &[
+                    "volume",
+                    "add",
+                    "data",
+                    "--shared-writes",
+                    "--color",
+                    "never",
+                ],
+                Color::Never,
+            ),
+            (
+                &[
+                    "volume",
+                    "add",
+                    "data",
+                    "--color",
+                    "always",
+                    "--shared-writes",
+                ],
+                Color::Always,
+            ),
+        ];
+        for (args, expected) in cases {
+            assert_eq!(Color::requested(&command, *args), *expected, "{args:?}");
+            let parsed = command
+                .clone()
+                .try_get_matches_from(std::iter::once("ployz").chain(args.iter().copied()))
+                .unwrap();
+            let seen = parsed.get_one::<String>("color").unwrap();
+            assert_eq!(Color::named(seen), *expected, "clap on {args:?}");
+        }
+    }
 }

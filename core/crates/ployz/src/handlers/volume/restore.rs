@@ -397,6 +397,7 @@ pub(super) fn standalone(
         crate::ui::note("Deploy to start the Services that use it.");
         followed.say();
     })
+    .map_err(Into::into)
 }
 
 /// Send `request`, resending while the Machine is `busy` and once at its floor when it

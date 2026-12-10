@@ -13,7 +13,8 @@ use super::{
     key, link, login, mcp, metrics, open, operator, permissions, preview, private_access, project,
     recovery, region, review, server, service, template, trash, up, volume,
 };
-use crate::ui::{self, Run};
+use crate::ui;
+type Run = ui::Run<Error>;
 use Approval::{Always, Depends, Never};
 
 /// Whether a call can destroy something live, and so whether it needs approval.

@@ -208,15 +208,17 @@ pub(super) fn set(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
             volume,
             shared_writes: *shared_writes,
         })?;
-        return out.reply(&changed, || {
-            crate::ui::stream(format_args!(
-                "Shared writes {} for Volume {} in {}/{}; this applies now.",
-                shared_writes_word(changed.volume.shared_writes),
-                changed.volume.name,
-                changed.environment.project,
-                changed.environment.name,
-            ));
-        });
+        return out
+            .reply(&changed, || {
+                crate::ui::stream(format_args!(
+                    "Shared writes {} for Volume {} in {}/{}; this applies now.",
+                    shared_writes_word(changed.volume.shared_writes),
+                    changed.volume.name,
+                    changed.environment.project,
+                    changed.environment.name,
+                ));
+            })
+            .map_err(Into::into);
     }
     set_storage(
         root,
@@ -445,7 +447,7 @@ pub(super) fn list(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
             }
         }
     }
-    out.list(&value, &table)
+    out.list(&value, &table).map_err(Into::into)
 }
 
 pub(super) fn inspect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
@@ -559,6 +561,7 @@ pub(super) fn inspect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
             crate::ui::hint(next);
         }
     })
+    .map_err(Into::into)
 }
 
 pub(super) fn rename(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {

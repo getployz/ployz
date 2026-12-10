@@ -45,5 +45,6 @@ pub(super) fn reset(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
         ui::stream(format_args!("Reset the founding of {}.", organization.slug));
 
         out.json_only(&serde_json::json!({ "reset": true, "organization": organization }))
+            .map_err(Into::into)
     })
 }

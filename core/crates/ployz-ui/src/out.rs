@@ -16,31 +16,30 @@ use std::io::Write as _;
 use clap::ArgMatches;
 use serde::Serialize;
 
-use super::Gaps;
-use crate::failure::Failure;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Output {
-    Result,
-    Events,
-    Lines,
-    Raw,
-}
+pub use super::result::Output;
+use super::{Gaps, UiError, UiErrorJson};
 
 #[derive(Debug)]
-pub(crate) struct Done(());
+pub struct Done(());
 
-#[derive(Clone, Copy)]
-pub(crate) enum Run {
-    Result(fn(&ArgMatches, Answer) -> Result<Done, Failure>),
-    Events(fn(&ArgMatches, Follow) -> Result<Done, Failure>),
-    Lines(fn(&ArgMatches, Lines) -> Result<Done, Failure>),
-    Raw(fn(&ArgMatches, Raw) -> Result<Done, Failure>),
+pub enum Run<E> {
+    Result(fn(&ArgMatches, Answer) -> Result<Done, E>),
+    Events(fn(&ArgMatches, Follow) -> Result<Done, E>),
+    Lines(fn(&ArgMatches, Lines) -> Result<Done, E>),
+    Raw(fn(&ArgMatches, Raw) -> Result<Done, E>),
 }
 
-impl Run {
-    pub(crate) const fn output(&self) -> Output {
+impl<E> Clone for Run<E> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<E> Copy for Run<E> {}
+
+impl<E> Run<E> {
+    #[must_use]
+    pub const fn output(&self) -> Output {
         match self {
             Self::Result(_) => Output::Result,
             Self::Events(_) => Output::Events,
@@ -49,7 +48,7 @@ impl Run {
         }
     }
 
-    pub(crate) fn call(&self, matches: &ArgMatches) -> Result<(), Failure> {
+    pub fn call(&self, matches: &ArgMatches) -> Result<(), E> {
         super::result::set_kind(self.output());
         match self {
             Self::Result(run) => run(matches, Answer(())).map(drop),
@@ -61,129 +60,141 @@ impl Run {
 }
 
 #[derive(Debug)]
-pub(crate) struct Answer(());
+pub struct Answer(());
 
 impl Answer {
-    #[cfg(test)]
-    pub(crate) const fn granted() -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub const fn granted() -> Self {
         Self(())
     }
 
-    pub(crate) const fn unlisted() -> Self {
+    #[must_use]
+    pub const fn unlisted() -> Self {
         Self(())
     }
 
-    pub(crate) fn reply<T: Serialize + ?Sized>(
+    pub fn reply<T: Serialize + ?Sized>(
         self,
         value: &T,
         human: impl FnOnce(),
-    ) -> Result<Done, Failure> {
+    ) -> Result<Done, UiError> {
         super::finish(value, human).map(|()| Done(()))
     }
 
-    pub(crate) fn done<T: Serialize + ?Sized>(
+    pub fn done<T: Serialize + ?Sized>(
         self,
         value: &T,
         sentence: impl Display,
-    ) -> Result<Done, Failure> {
+    ) -> Result<Done, UiError> {
         self.reply(value, || super::stream(sentence))
     }
 
-    pub(crate) fn list<T: Serialize + ?Sized>(
+    pub fn list<T: Serialize + ?Sized>(
         self,
         value: &T,
         table: &super::Table,
-    ) -> Result<Done, Failure> {
+    ) -> Result<Done, UiError> {
         self.reply(value, || super::rows(table))
     }
 
-    pub(crate) fn fields<T: Serialize + ?Sized>(
+    pub fn fields<T: Serialize + ?Sized>(
         self,
         value: &T,
         fields: &super::Fields,
-    ) -> Result<Done, Failure> {
+    ) -> Result<Done, UiError> {
         self.reply(value, || super::record(fields))
     }
 
-    pub(crate) fn json_only<T: Serialize + ?Sized>(self, value: &T) -> Result<Done, Failure> {
+    pub fn json_only<T: Serialize + ?Sized>(self, value: &T) -> Result<Done, UiError> {
         super::emit(value).map(|()| Done(()))
     }
 
-    pub(crate) fn show<T: Serialize + ?Sized>(self, value: &T) -> Result<Done, Failure> {
+    pub fn show<T: Serialize + ?Sized>(self, value: &T) -> Result<Done, UiError> {
         super::show(value).map(|()| Done(()))
     }
 
-    pub(crate) fn committed(
+    pub fn committed<E: UiErrorJson + From<UiError>>(
         self,
         result: serde_json::Value,
-        follow_up: Result<(), Failure>,
-    ) -> Result<Done, Failure> {
+        follow_up: Result<(), E>,
+    ) -> Result<Done, E> {
         super::emit_committed(result, follow_up).map(|()| Done(()))
     }
 
-    pub(crate) fn failed_after(self, committed: serde_json::Value, error: Failure) -> Failure {
+    #[must_use]
+    pub fn failed_after<E: UiErrorJson + From<UiError>>(
+        self,
+        committed: serde_json::Value,
+        error: E,
+    ) -> E {
         super::emit_committed(committed, Err(error))
             .expect_err("a failed follow-up comes back as the failure")
     }
 
-    pub(crate) fn fanout(
+    pub fn fanout(
         self,
         key: &str,
         value: &impl Serialize,
         gaps: &Gaps,
         human: impl FnOnce(),
-    ) -> Result<Done, Failure> {
+    ) -> Result<Done, UiError> {
         super::finish_fanout(key, value, gaps, human).map(|()| Done(()))
     }
 }
 
 #[derive(Debug)]
-pub(crate) struct Follow(());
+pub struct Follow(());
 
 impl Follow {
-    #[cfg(test)]
-    pub(crate) const fn granted() -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub const fn granted() -> Self {
         Self(())
     }
 
-    pub(crate) const fn past_dispatch() -> Self {
+    #[must_use]
+    pub const fn past_dispatch() -> Self {
         Self(())
     }
 
-    pub(crate) fn event(&self, name: &str, fields: serde_json::Value) {
+    pub fn event(&self, name: &str, fields: serde_json::Value) {
         super::event(name, fields);
     }
 
-    pub(crate) const fn answer(self) -> Answer {
+    #[must_use]
+    pub const fn answer(self) -> Answer {
         Answer(())
     }
 
-    pub(crate) const fn failing(&self) -> Answer {
+    #[must_use]
+    pub const fn failing(&self) -> Answer {
         Answer(())
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Std {
+pub enum Std {
     Out,
     Err,
 }
 
-pub(crate) trait Item {
+pub trait Item {
     fn value(&self) -> Option<serde_json::Value>;
     fn text(&self) -> Option<(Vec<u8>, Std)>;
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Lines(());
+pub struct Lines(());
 
 impl Lines {
-    #[cfg(test)]
-    pub(crate) const fn granted() -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub const fn granted() -> Self {
         Self(())
     }
 
-    pub(crate) fn put(self, item: &impl Item) -> Result<(), Failure> {
+    pub fn put(self, item: &impl Item) -> Result<(), UiError> {
         if super::json() {
             if let Some(value) = item.value() {
                 super::emit_line(&value)?;
@@ -201,31 +212,34 @@ impl Lines {
         Ok(())
     }
 
-    pub(crate) fn stopped(self, gaps: &Gaps) -> Result<(), Failure> {
+    pub fn stopped(self, gaps: &Gaps) -> Result<(), UiError> {
         if super::json() {
             super::emit_line(gaps)?;
         }
         Ok(())
     }
 
-    pub(crate) const fn one_object(self) -> Answer {
+    #[must_use]
+    pub const fn one_object(self) -> Answer {
         Answer(())
     }
 
-    pub(crate) const fn end(self) -> Done {
+    #[must_use]
+    pub const fn end(self) -> Done {
         Done(())
     }
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Raw(());
+pub struct Raw(());
 
 impl Raw {
     #[expect(
         clippy::disallowed_methods,
         reason = "what another program wrote, relayed byte for byte"
     )]
-    pub(crate) fn stdout(self) -> impl std::io::Write {
+    #[must_use]
+    pub fn stdout(self) -> impl std::io::Write {
         super::relayed_stdout()
     }
 
@@ -233,11 +247,13 @@ impl Raw {
         clippy::disallowed_methods,
         reason = "what another program wrote, relayed byte for byte"
     )]
-    pub(crate) fn stderr(self) -> impl std::io::Write {
+    #[must_use]
+    pub fn stderr(self) -> impl std::io::Write {
         super::relayed_stderr()
     }
 
-    pub(crate) const fn end(self) -> Done {
+    #[must_use]
+    pub const fn end(self) -> Done {
         Done(())
     }
 }

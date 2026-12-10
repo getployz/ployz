@@ -174,7 +174,9 @@ fn print(
     out: ui::Answer,
 ) -> Result<ui::Done, Failure> {
     match command.render {
-        Render::Message => out.done(&output, ui::escaped_lines(&message.unwrap_or_default())),
+        Render::Message => out
+            .done(&output, ui::escaped_lines(&message.unwrap_or_default()))
+            .map_err(Into::into),
         Render::Record => {
             let fields = record(&command.output, &output);
             out.reply(&output, || {
@@ -183,6 +185,7 @@ fn print(
                     ui::stream(ui::escaped_lines(&message));
                 }
             })
+            .map_err(Into::into)
         }
         Render::Table => {
             let columns = properties(items_of(&command.output));
@@ -200,7 +203,7 @@ fn print(
                         .map(|column| cell(row.get(column), property(items, column))),
                 );
             }
-            out.list(&output, &table)
+            out.list(&output, &table).map_err(Into::into)
         }
     }
 }

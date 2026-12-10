@@ -208,9 +208,11 @@ fn behind(
     let channel = &rollout.channel;
     match rollout.servers.as_slice() {
         [] => {
-            return out.reply(&json!(rollout), || {
-                crate::ui::stream(format_args!("No Server online is behind {channel}."));
-            });
+            return out
+                .reply(&json!(rollout), || {
+                    crate::ui::stream(format_args!("No Server online is behind {channel}."));
+                })
+                .map_err(Into::into);
         }
         [_] => {}
         many => crate::ui::stream(format_args!(
@@ -273,7 +275,7 @@ fn behind(
     }
     .value();
     if skipped.is_empty() {
-        return out.json_only(&result);
+        return out.json_only(&result).map_err(Into::into);
     }
     let names = rollout
         .servers
@@ -553,7 +555,7 @@ fn through_cloud(
         .map(|(machine, _, _)| machine.name.as_str())
         .collect::<Vec<_>>();
     let message = match names.as_slice() {
-        [] => return out.json_only(&result),
+        [] => return out.json_only(&result).map_err(Into::into),
         [one] => format!("Skipped Server {one}; it took no Upgrade."),
         many => format!("Skipped Servers {}; they took no Upgrade.", many.join(", ")),
     };

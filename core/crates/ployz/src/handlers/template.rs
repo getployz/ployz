@@ -86,7 +86,7 @@ pub(super) fn list(_root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
             Cell::from(entry.description.clone()),
         ]);
     }
-    out.list(&view, &table)
+    out.list(&view, &table).map_err(Into::into)
 }
 
 #[derive(Serialize)]
@@ -162,6 +162,7 @@ pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
         fields = fields.field("Inputs", inputs);
     }
     out.fields(&ShowView { template: spec }, &fields)
+        .map_err(Into::into)
 }
 
 #[derive(Serialize)]

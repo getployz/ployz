@@ -83,6 +83,7 @@ pub(crate) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
                     ui::hint(&Hint::Next("ployz private-access on".into()));
                 }
             })
+            .map_err(Into::into)
         })
     })
 }
@@ -140,7 +141,7 @@ pub(crate) fn on(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> 
             if refused {
                 ui::hint(&refused_retry.into());
             }
-            outcome
+            outcome.map_err(Into::into)
         })
     })
 }
@@ -160,6 +161,7 @@ pub(crate) fn off(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
                     ui::rows(&table);
                 }
             })
+            .map_err(Into::into)
         })
     })
 }

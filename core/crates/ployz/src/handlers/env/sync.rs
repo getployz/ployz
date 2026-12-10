@@ -182,6 +182,7 @@ fn plan_out(
         }
         rows_out(view, rows);
     })
+    .map_err(Into::into)
 }
 
 /// What landed, what changed since it was shown, and `deploy` of where it landed.
@@ -245,6 +246,7 @@ fn synced_out(
         }
         followed.say();
     })
+    .map_err(Into::into)
 }
 
 /// `ployz WORDS…` in the same Project as this command, whatever its Environment.
