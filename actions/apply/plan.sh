@@ -3,16 +3,16 @@ set -euo pipefail
 
 marker='<!-- ployz-plan -->'
 set +e
-text=$(ployz plan --project "$PLOYZ_PROJECT" --env "$PLOYZ_ENV" --file "$PLOYZ_FILE" --out "$RUNNER_TEMP/ployz-plan.json" 2>&1)
+text=$(ployz plan --project "$PLOYZ_PROJECT" --env "$PLOYZ_ENV" --file "$PLOYZ_FILE" --out "$RUNNER_TEMP/ployz-plan.json")
 code=$?
 set -e
 
 if [[ $code -eq 0 ]]; then
     title="**ployz.ts** plan for $PLOYZ_PROJECT / $PLOYZ_ENV, applied when this merges"
+    body=$(printf '%s\n%s\n\n~~~text\n%s\n~~~\n' "$marker" "$title" "$text")
 else
-    title="**ployz.ts** can't be planned for $PLOYZ_PROJECT / $PLOYZ_ENV"
+    body=$(printf '%s\n**ployz.ts** can'"'"'t be planned for %s / %s. The job log says why.\n' "$marker" "$PLOYZ_PROJECT" "$PLOYZ_ENV")
 fi
-body=$(printf '%s\n%s\n\n~~~text\n%s\n~~~\n' "$marker" "$title" "$text")
 
 comment=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
     --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n 1)
