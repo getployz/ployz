@@ -7,12 +7,13 @@ use std::{
 use ployz_core::private_fs::{Durability, Replace, TempName, replace_file};
 
 /// Mode of the Machine API socket, whether systemd or ployzd binds it.
-pub(crate) const MACHINE_API_SOCKET_MODE: u32 = 0o660;
+pub const MACHINE_API_SOCKET_MODE: u32 = 0o660;
 /// Mode of the Ployz runtime and data directories.
-pub(crate) const PLOYZ_DIR_MODE: u32 = 0o750;
+pub const PLOYZ_DIR_MODE: u32 = 0o750;
 
 /// The file [`atomic_write`] writes before it renames it over `path`.
-pub(crate) fn temporary_path(path: &Path) -> std::path::PathBuf {
+#[must_use]
+pub fn temporary_path(path: &Path) -> std::path::PathBuf {
     TempName::Sibling.path(path)
 }
 

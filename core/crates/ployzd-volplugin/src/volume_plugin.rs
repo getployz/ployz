@@ -47,8 +47,6 @@ mod storage;
 mod transfer;
 mod trash;
 
-pub(crate) use trash::TrashSwept;
-
 use crate::{
     dataset_layout::VolumeName,
     volume_copy::{

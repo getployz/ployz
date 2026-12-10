@@ -30,7 +30,7 @@ pub struct DevicePoolFiles {
 
 #[derive(Debug, thiserror::Error)]
 #[error("could not inspect {record} {}", path.display())]
-pub(crate) struct UnreadPoolRecord {
+pub struct UnreadPoolRecord {
     record: &'static str,
     path: PathBuf,
     #[source]
@@ -61,7 +61,7 @@ impl DevicePoolFiles {
         &self.marker
     }
 
-    pub(crate) fn has_held_a_pool(&self, volume_root: &Path) -> Result<bool, UnreadPoolRecord> {
+    pub fn has_held_a_pool(&self, volume_root: &Path) -> Result<bool, UnreadPoolRecord> {
         for (record, path) in [
             ("device Machine Pool marker", self.marker()),
             ("Machine Pool backing file", self.backing()),

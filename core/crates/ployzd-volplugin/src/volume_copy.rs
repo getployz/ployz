@@ -474,3 +474,12 @@ pub struct MirrorHold {
     pub tag: String,
     pub snapshots: Vec<Snapshot>,
 }
+
+/// What one Trash sweep did.
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct TrashSwept {
+    pub hours: u64,
+    pub advanced: bool,
+    pub destroyed: Vec<ployz_core::TrashId>,
+    pub failed: Vec<ployz_core::TrashFailure>,
+}

@@ -30,6 +30,25 @@ const ASK_TIMEOUT: Duration = Duration::from_secs(6);
 
 const ASK_CONNECT: Duration = Duration::from_secs(3);
 
+impl crate::volume_send::Recipients for LocalMachine {
+    type Error = Error;
+
+    async fn accepts(&self, peer: IpAddr) -> Result<bool, Self::Error> {
+        let IpAddr::V6(address) = peer.to_canonical() else {
+            return Ok(false);
+        };
+        Ok(self
+            .machine_at(&ManagementAddress(address))
+            .await?
+            .is_some())
+    }
+
+    fn made_stamp(&self, stamp: &StampedBaton) -> bool {
+        self.held_sealing_key(self.record().phase())
+            .is_some_and(|key| key.made_stamp(stamp))
+    }
+}
+
 enum Pulled {
     Mirror(VolumeMirror),
     Gone,
