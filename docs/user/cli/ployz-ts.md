@@ -78,6 +78,42 @@ apply stages nothing and asks you to plan again.
 An agent using `ployz mcp` has the same two as `ployz_ts_plan` and `ployz_ts_apply`. An apply
 that removes something is refused there, so you run `ployz apply` to confirm it.
 
+## Plan on pull requests, apply on merge
+
+The `getployz/ployz/actions/apply` GitHub Action comments the plan on each pull request that
+changes `ployz.ts`, and applies that same plan to staging when it merges. Make a
+[CI key](overview.md#deploy-from-ci) for staging and store it as the secret `PLOYZ_KEY`:
+
+```yaml
+name: ployz.ts
+on:
+  pull_request:
+    paths: [ployz.ts, "infra/**"]
+  push:
+    branches: [main]
+    paths: [ployz.ts, "infra/**"]
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+jobs:
+  ployz:
+    runs-on: ubuntu-latest
+    env:
+      PLOYZ_KEY: ${{ secrets.PLOYZ_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: getployz/ployz/actions/apply@main
+        with:
+          project: shop
+          env: staging
+```
+
+List every file `ployz.ts` imports under `paths`. The merge applies the plan the pull request's
+last commit showed, removals included. If `ployz.ts` or staging changed since, the job fails and
+stages nothing: re-run the pull request's check, then the job. Previews don't read `ployz.ts`; they
+copy staging as they always do.
+
 ## What the file owns
 
 - A Service, Volume or Config you add in the dashboard is never removed by an apply.
