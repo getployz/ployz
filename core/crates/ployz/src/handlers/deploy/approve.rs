@@ -114,12 +114,14 @@ pub(in crate::handlers) fn sign(
         store,
         (environment, services),
         (edits, at),
-        Consent::Terminal,
+        Consent::Terminal {
+            names_removals: false,
+        },
     )
 }
 
 pub(in crate::handlers) enum Consent<'a> {
-    Terminal,
+    Terminal { names_removals: bool },
     Form(&'a dyn Fn(&[String]) -> Result<(), Error>),
 }
 
@@ -234,9 +236,9 @@ pub(in crate::handlers) fn signed(
             json!({ "service": pick.builder_service, "commit": pick.commit }),
         ));
     }
-    let form = match by {
-        Consent::Form(form) => Some(form),
-        Consent::Terminal => None,
+    let (form, names_removals) = match by {
+        Consent::Form(form) => (Some(form), false),
+        Consent::Terminal { names_removals } => (None, names_removals),
     };
     let decided = match unasked(matches) || form.is_some() {
         true => Some(decision(store, &plan.environment, &plan.changes)?),
@@ -342,13 +344,10 @@ pub(in crate::handlers) fn signed(
             }
         })?;
     show(&approved, flag(matches, "show-signed"));
-    let removed = removals(&plan.changes);
-    if let Some(decided) = &decided
-        && form.is_none()
-        && !crate::ui::unattended()
-    {
-        unattended_removal(decided, &removed, store.again().switch("yes"))?;
-    }
+    let removed = match names_removals {
+        true => removals(&plan.changes),
+        false => Vec::new(),
+    };
     let moves = birth::moves(&target, &namespace, &before);
     let volumes = match moves.is_empty() {
         true => Vec::new(),
@@ -1395,8 +1394,29 @@ fn removals(changes: &[NodeChange]) -> Vec<String> {
         .collect()
 }
 
-fn unattended_removal(decided: &Decision, removed: &[String], yes: Rerun) -> Result<(), Error> {
-    if decided.chosen || removed.is_empty() {
+pub(super) fn removals_need_yes(
+    matches: &ArgMatches,
+    store: &Store,
+    environment: &EnvironmentRef,
+    agent: bool,
+) -> Result<(), Error> {
+    if agent
+        || crate::ui::unasked().is_none()
+        || flag(matches, "yes")
+        || silent::key(matches)?.is_some()
+    {
+        return Ok(());
+    }
+    let plan = store.read(&PlanQuery {
+        reapply: Vec::new(),
+        environment: environment.clone(),
+        services: Vec::new(),
+        target: false,
+        deployment: None,
+        at: BTreeMap::new(),
+    })?;
+    let removed = removals(&plan.changes);
+    if removed.is_empty() {
         return Ok(());
     }
     Err(Error::detailed(
@@ -1404,11 +1424,11 @@ fn unattended_removal(decided: &Decision, removed: &[String], yes: Rerun) -> Res
         format!(
             "This deploy removes {}. Without a terminal, run it again with --yes. Nothing \
              deployed.",
-            listed(removed)
+            listed(&removed)
         ),
         json!({ "decision": "allow", "removes": removed }),
     )
-    .hint(Hint::from(yes)))
+    .hint(Hint::from(store.again().switch("yes"))))
 }
 
 /// `agent` when a coding agent or the agent login runs this, whose words differ from a person's.
@@ -1422,7 +1442,7 @@ fn headless(
     yes: Rerun,
 ) -> Result<(), Error> {
     let marked = marked(approved, rule.map(|(summary, _)| summary));
-    if !marked.is_empty() && (agent || chosen) {
+    if !marked.is_empty() {
         return Err(Error::detailed(
             RpcErrorCode::ConfirmationRequired,
             format!(

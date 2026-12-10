@@ -7,8 +7,8 @@ use serde_json::json;
 
 use super::{
     Behind, Enforcing, Probe, Ruled, admit, asked_for, awaits_recovery, commit_prefix, consent,
-    enforced, headless, on_push, outdated, pin_tags, pushes, refused, signable, signs_unasked,
-    unattended_removal, unclaimed, unpinnable,
+    enforced, headless, on_push, outdated, pin_tags, pushes, refused, removals_need_yes, signable,
+    signs_unasked, unclaimed, unpinnable,
 };
 use crate::handlers::permissions::{Decision, Effect};
 use crate::image::PinError;
@@ -769,37 +769,46 @@ fn at_takes_a_commit_or_its_first_digits_in_either_case() {
     }
 }
 
+fn removals_need_yes_in(args: &[&str], agent: bool) -> Result<(), crate::handlers::Error> {
+    use ployz_store::testing::{backend, shop};
+    let (local, actor) = shop::shop();
+    backend::deploy(&local, &actor, "production", 1);
+    local
+        .write(
+            &actor,
+            &ployz_store::RemoveService {
+                environment: ployz_store::EnvironmentRef::default(),
+                service: ServiceName::parse("api").unwrap(),
+            },
+        )
+        .unwrap();
+    let root = crate::cli::command()
+        .try_get_matches_from(args.iter().copied())
+        .unwrap();
+    let store = crate::handlers::store::Store::for_test(
+        crate::handlers::store::Backend::Local(std::sync::Arc::new(local), actor),
+        &root,
+    );
+    removals_need_yes(
+        crate::handlers::leaf_matches(&root),
+        &store,
+        &ployz_store::EnvironmentRef::default(),
+        agent,
+    )
+}
+
 #[test]
 fn a_person_without_a_terminal_removes_nothing_without_yes() {
-    let removed = ["w3".to_owned()];
-    let refusal = unattended_removal(&decided(Effect::Allow), &removed, deploying())
+    let refusal = removals_need_yes_in(&["ployz", "deploy"], false)
         .unwrap_err()
         .report();
     assert_eq!(refusal.code.to_string(), crate::ui::ALLOWED_NEEDS_CONFIRM);
     assert_eq!(
         refusal.message,
-        "This deploy removes w3. Without a terminal, run it again with --yes. Nothing deployed."
+        "This deploy removes api. Without a terminal, run it again with --yes. Nothing deployed."
     );
-    let chosen = Decision {
-        chosen: true,
-        ..decided(Effect::Allow)
-    };
-    assert!(unattended_removal(&chosen, &removed, deploying()).is_ok());
-    assert!(unattended_removal(&decided(Effect::Allow), &[], deploying()).is_ok());
-}
-
-#[test]
-fn a_persons_marked_data_asks_for_yes_an_agents_for_a_link() {
-    let mut change = approved(&spec(PINNED));
-    change.confirm = vec!["mounts managed volume app_vol-1 at /srv, read-write: …".to_owned()];
-    let person = headless((false, false), (&[change.clone()], None, None), deploying())
-        .unwrap_err()
-        .report();
-    assert_eq!(person.code.to_string(), crate::ui::ALLOWED_NEEDS_CONFIRM);
-    let agent = headless((false, true), (&[change], None, None), deploying())
-        .unwrap_err()
-        .report();
-    assert_eq!(agent.code, ployz_core::RpcErrorCode::ConfirmationRequired);
+    assert!(removals_need_yes_in(&["ployz", "deploy", "--yes"], false).is_ok());
+    assert!(removals_need_yes_in(&["ployz", "deploy"], true).is_ok());
 }
 
 #[test]
