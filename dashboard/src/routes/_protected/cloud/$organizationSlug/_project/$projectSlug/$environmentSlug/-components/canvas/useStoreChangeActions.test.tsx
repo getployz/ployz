@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as scopes from "#/collections/use-collection-scope";
 import * as functions from "#/modules/config-store/store.functions";
 import * as tapFunctions from "#/modules/deploy-approval/deploy-tap.functions";
+import { canvasQuery, storeViewOptions } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import * as lens from "#/modules/runtime/use-runtime-lens";
 import type { PlacementRow } from "#/modules/volume-placement/volume-placement";
@@ -87,7 +88,7 @@ function press(text: string) {
 
 const edited = { ok: true, value: { written: "edited", environment: { revision: 3 } } } as never;
 
-it("sends nothing for a Deploy pressed while a field's draft still stages, then deploys the review that shows it", async () => {
+it("awaits a pending blur edit when Deploy is clicked, then deploys the updated review version seamlessly", async () => {
   const test = setup();
   let land: (value: typeof edited) => void = () => {};
   test.write.mockReturnValueOnce(new Promise<typeof edited>((resolve) => { land = resolve; })).mockResolvedValueOnce(admitted);
@@ -97,20 +98,66 @@ it("sends nothing for a Deploy pressed while a field's draft still stages, then 
     fireEvent.click(screen.getByText("Stage replicas"));
     fireEvent.click(screen.getByText("Deploy now"));
   });
-  land(edited);
   await waitFor(() => expect(test.write).toHaveBeenCalledTimes(1));
-  expect(test.admits()).toMatchObject([{ command: "edit", changes: [{ path: "web.replicas", value: 3 }] }]);
   expect(admittedIds).toEqual([]);
 
-  // The bar now shows the review with the draft; the next press ships exactly that.
+  // The blur edit settles and updates the review version; Deploy proceeds without needing a second click.
   test.shows("3:1:0");
-  press("Deploy now");
+  land(edited);
   await waitFor(() => expect(admittedIds).toHaveLength(1));
-  expect(test.admits()[1]).toMatchObject({ command: "admit", version: "3:1:0", message: "Ship the api" });
+  expect(test.admits()).toMatchObject([
+    { command: "edit", changes: [{ path: "web.replicas", value: 3 }] },
+    { command: "admit", version: "3:1:0", message: "Ship the api" },
+  ]);
   expect(toast.error).not.toHaveBeenCalled();
 });
 
-it("sends nothing for a Deploy whose own press staged a draft that saved before the click, then deploys the next press", async () => {
+it("uses the fresh cached diff version from the awaited edit's canvas answer without waiting for a prop rerender", async () => {
+  const test = setup();
+  const scope = { queryClient: test.queryClient, sessionId: "session", userId: "user" };
+  const canvasKey = storeViewOptions("acme", scope, canvasQuery(ref)).queryKey;
+  const env = (revision: number) => ({ id: "env", project: "shop", name: "production", revision });
+  test.queryClient.setQueryData<unknown>(canvasKey, {
+    ok: true,
+    value: { view: "canvas", environment: env(2), diff: { environment: env(2), version: "2:1:0" } },
+  });
+  let land: (value: typeof edited) => void = () => {};
+  test.write.mockReturnValueOnce(new Promise<typeof edited>((resolve) => { land = resolve; })).mockResolvedValueOnce(admitted);
+  vi.spyOn(tapFunctions, "prepareDeployTapServerFn").mockResolvedValueOnce({ kind: "plan", plan: { version: "3:1:0" }, tap: { kind: "off" } } as never);
+
+  act(() => {
+    fireEvent.click(screen.getByText("Stage replicas"));
+    fireEvent.click(screen.getByText("Deploy now"));
+  });
+  await waitFor(() => expect(test.write).toHaveBeenCalledTimes(1));
+
+  // Notice: `test.shows` is NOT called; the new diff version arrives solely via the edit's answer in the cache.
+  test.queryClient.setQueryData<unknown>(canvasKey, {
+    ok: true,
+    value: { view: "canvas", environment: env(3), diff: { environment: env(3), version: "3:1:0" } },
+  });
+  land(edited);
+  await waitFor(() => expect(admittedIds).toHaveLength(1));
+  expect(test.admits()[1]).toMatchObject({ command: "admit", version: "3:1:0" });
+});
+
+it("aborts Deploy without admitting when the awaited pending edit is refused", async () => {
+  const test = setup();
+  let land: (value: ReturnType<typeof refusal>) => void = () => {};
+  test.write.mockReturnValueOnce(new Promise<ReturnType<typeof refusal>>((resolve) => { land = resolve; }));
+
+  act(() => {
+    fireEvent.click(screen.getByText("Stage replicas"));
+    fireEvent.click(screen.getByText("Deploy now"));
+  });
+  land(refusal("invalid_argument", null));
+  await waitFor(() => expect(test.queryClient.isMutating()).toBe(0));
+  await act(() => Promise.resolve());
+  expect(test.write).toHaveBeenCalledTimes(1);
+  expect(admittedIds).toEqual([]);
+});
+
+it("deploys seamlessly when a blur edit settled between pointerdown and click", async () => {
   const test = setup();
   test.write.mockResolvedValueOnce(edited).mockResolvedValueOnce(admitted);
 
@@ -120,16 +167,14 @@ it("sends nothing for a Deploy whose own press staged a draft that saved before 
   await waitFor(() => expect(test.queryClient.isMutating()).toBe(0));
   test.shows("3:1:0");
   act(() => { fireEvent.click(screen.getByText("Deploy now")); });
-  await act(() => Promise.resolve());
-  expect(test.admits()).toMatchObject([{ command: "edit" }]);
-  expect(admittedIds).toEqual([]);
-
-  press("Deploy now");
   await waitFor(() => expect(admittedIds).toHaveLength(1));
-  expect(test.admits()[1]).toMatchObject({ command: "admit", version: "3:1:0" });
+  expect(test.admits()).toMatchObject([
+    { command: "edit" },
+    { command: "admit", version: "3:1:0" },
+  ]);
 });
 
-it("sends nothing for a Deploy held down while a draft saves, then deploys the next press", async () => {
+it("deploys seamlessly when Deploy is held down while a scalar edit finishes", async () => {
   const test = setup();
   let land: (value: typeof edited) => void = () => {};
   test.write.mockReturnValueOnce(new Promise<typeof edited>((resolve) => { land = resolve; })).mockResolvedValueOnce(admitted);
@@ -141,19 +186,17 @@ it("sends nothing for a Deploy held down while a draft saves, then deploys the n
   await waitFor(() => expect(test.queryClient.isMutating()).toBe(0));
   test.shows("3:1:0");
   act(() => { fireEvent.click(screen.getByText("Deploy now")); });
-  await act(() => Promise.resolve());
-  expect(test.admits()).toMatchObject([{ command: "edit" }]);
-  expect(admittedIds).toEqual([]);
-
-  press("Deploy now");
   await waitFor(() => expect(admittedIds).toHaveLength(1));
-  expect(test.admits()[1]).toMatchObject({ command: "admit", version: "3:1:0" });
+  expect(test.admits()).toMatchObject([
+    { command: "edit" },
+    { command: "admit", version: "3:1:0" },
+  ]);
 });
 
-it("sends nothing for a Deploy whose Space is held while a draft saves", async () => {
+it("deploys seamlessly when Space is held on Deploy while a scalar edit finishes", async () => {
   const test = setup();
   let land: (value: typeof edited) => void = () => {};
-  test.write.mockReturnValueOnce(new Promise<typeof edited>((resolve) => { land = resolve; }));
+  test.write.mockReturnValueOnce(new Promise<typeof edited>((resolve) => { land = resolve; })).mockResolvedValueOnce(admitted);
   press("Stage replicas");
 
   const deploy = screen.getByText("Deploy now");
@@ -163,12 +206,14 @@ it("sends nothing for a Deploy whose Space is held while a draft saves", async (
   test.shows("3:1:0");
   fireEvent.keyDown(deploy, { key: " ", repeat: true });
   act(() => { fireEvent.click(deploy); });
-  await act(() => Promise.resolve());
-  expect(test.admits()).toMatchObject([{ command: "edit" }]);
-  expect(admittedIds).toEqual([]);
+  await waitFor(() => expect(admittedIds).toHaveLength(1));
+  expect(test.admits()).toMatchObject([
+    { command: "edit" },
+    { command: "admit", version: "3:1:0" },
+  ]);
 });
 
-it("judges each press with no pointer or key before it once, so the one after a staging press deploys", async () => {
+it("deploys immediately on an assistive-tech click after a scalar edit has settled", async () => {
   const test = setup();
   test.write.mockResolvedValueOnce(edited).mockResolvedValueOnce(admitted);
   press("Stage replicas");
@@ -176,9 +221,6 @@ it("judges each press with no pointer or key before it once, so the one after a 
   test.shows("3:1:0");
 
   // Assistive tech activates the button without a pointer or key.
-  act(() => { screen.getByText("Deploy now").click(); });
-  await act(() => Promise.resolve());
-  expect(admittedIds).toEqual([]);
   act(() => { screen.getByText("Deploy now").click(); });
   await waitFor(() => expect(admittedIds).toHaveLength(1));
   expect(test.admits()[1]).toMatchObject({ command: "admit", version: "3:1:0" });

@@ -9,7 +9,7 @@ repository.workspace = true
 anstream = "1.0.0"
 anstyle = "1.0.14"
 chrono = { version = "0.4.41", default-features = false, features = ["clock"] }
-clap = { version = "4.6.6", default-features = false, features = ["std"] }
+clap = { version = "4.6.6", default-features = false, features = ["std"], optional = true }
 console = { version = "0.16.6", default-features = false, features = ["std"] }
 crossterm = "0.29.0"
 dialoguer = { version = "0.12.0", default-features = false, features = ["password"] }
@@ -29,6 +29,7 @@ unicode-segmentation = "1.13.3"
 unicode-width = { version = "0.2.2", default-features = false }
 
 [features]
+cli = ["dep:clap"]
 test-support = []
 
 [dev-dependencies]

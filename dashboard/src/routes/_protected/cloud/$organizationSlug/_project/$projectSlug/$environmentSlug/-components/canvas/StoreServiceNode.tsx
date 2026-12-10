@@ -1,53 +1,119 @@
-import { use, useId } from "react";
+import { memo, use } from "react";
 import { Handle, Position } from "@xyflow/react";
-import { Link, useHydrated, useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
+import { useHydrated, useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
 import { LockIcon } from "lucide-react";
+import type { DomainRow } from "@ployz/sdk";
 import { Avatar, AvatarFallback } from "#/components/ui/avatar";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "#/components/ui/card";
 import { cn } from "#/lib/utils";
-import { ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO } from "#/lib/environment-routes";
+import { ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO, type EnvironmentRouteParams } from "#/lib/environment-routes";
 import { serviceIcon } from "./service-icon";
 import { DeployChip, IssuesBadge, STAGED_CLASSES, StatusLine } from "./node-status-view";
-import { chipWord, deployChip, issuesLabel, nodeIssues, nodeLabel, notSetLabel, publicDomain, runtimeLine, stagedChip, stagedSurface, statusWord } from "./node-status";
+import { chipWord, deployChip, issuesLabel, nodeIssues, nodeLabel, notSetLabel, publicDomain, runtimeLine, stagedChip, stagedSurface, statusWord, type ContainerTrouble } from "./node-status";
 import { RuntimeLensContext } from "./RuntimeLensProvider";
-import { ServiceTrays } from "./VolumeTray";
-import { useCanvasInspectorSelection } from "../useCanvasInspectorSelection";
+import { CanvasServiceTrays } from "./VolumeTray";
+import { useIsCanvasNodeSelected } from "../useCanvasInspectorSelection";
 import type { StoreCanvasService } from "./types";
 import { domainsQuery, useCachedStoreView } from "#/modules/config-store/store-view.queries";
 import { useRuntimeService } from "#/providers/runtime-provider";
 import { useUnreachableHost } from "#/modules/uptime/uptime.queries";
 import { useContainerTrouble } from "./use-container-trouble";
 import { usePendingNode } from "./usePendingNode";
+import {
+  CanvasNodeLink,
+  CanvasNodeStoreContext,
+  useCanvasNodeDomains,
+  useCanvasNodePending,
+  useCanvasNodeTrouble,
+  useCanvasNodeUnreachable,
+  type CanvasNodeStore,
+} from "./canvas-node-store";
+
+type StoreServiceCardProps = StoreCanvasService & { selected: boolean; compact?: boolean; className: string };
 
 /**
  * A Config Store Service on the canvas and in its phone list: what runs now on its status line, anything about Deploys
  * in its chip. Opens its drawer; right-click removes it. `compact`: the phone list's two rows.
  */
-export function StoreServiceCard({ service, changeCount, runtimeIdentity, desiredReplicas, notSet, selected, compact = false, className }:
-  StoreCanvasService & { selected: boolean; compact?: boolean; className: string }) {
+export function StoreServiceCard(props: StoreServiceCardProps) {
+  const nodeStore = use(CanvasNodeStoreContext);
+  return nodeStore !== null
+    ? <StoreServiceCardFromStore {...props} nodeStore={nodeStore} />
+    : <StoreServiceCardStandalone {...props} />;
+}
+
+function StoreServiceCardFromStore({ nodeStore, ...props }: StoreServiceCardProps & { nodeStore: CanvasNodeStore }) {
+  const { name, leaving } = useCanvasNodePending(nodeStore, "service", props.service.name);
+  const domains = useCanvasNodeDomains(nodeStore, props.service.name);
+  const unreachable = useCanvasNodeUnreachable(nodeStore, props.service.id);
+  const trouble = useCanvasNodeTrouble(nodeStore, props.service.id);
+  return (
+    <StoreServiceCardView
+      {...props}
+      params={nodeStore.params}
+      navigate={nodeStore.navigate}
+      preloadNode={nodeStore.preloadNode}
+      name={name}
+      leaving={leaving}
+      domains={domains}
+      unreachable={unreachable}
+      trouble={trouble}
+    />
+  );
+}
+
+function StoreServiceCardStandalone(props: StoreServiceCardProps) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
+  const navigate = useNavigate();
   const { store, environmentId } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
-  const { runtime } = useRuntimeService(runtimeIdentity ?? "");
-  const runtimeLens = use(RuntimeLensContext);
-  const { name, leaving } = usePendingNode("service", service.name);
-  const chip = deployChip(service, changeCount);
-  const status = runtimeLine(service, runtime, { lens: runtimeLens, desiredReplicas });
+  const { name, leaving } = usePendingNode("service", props.service.name);
   const scope = { organizationSlug: params.organizationSlug, environmentId };
   const streamedDataShown = useHydrated();
-  const incident = useUnreachableHost(scope, service.id);
+  const incident = useUnreachableHost(scope, props.service.id);
   const unreachable = streamedDataShown ? incident : null;
-  const trouble = useContainerTrouble(scope, service.id);
+  const trouble = useContainerTrouble(scope, props.service.id);
+  const domainsView = useCachedStoreView(params.organizationSlug, domainsQuery(store));
+  const domains = streamedDataShown && domainsView?.ok ? domainsView.value.domains.filter((domain) => domain.service === props.service.name) : [];
+  return (
+    <StoreServiceCardView
+      {...props}
+      params={params}
+      navigate={navigate}
+      name={name}
+      leaving={leaving}
+      domains={domains}
+      unreachable={unreachable}
+      trouble={trouble}
+    />
+  );
+}
+
+function StoreServiceCardView({
+  service, changeCount, runtimeIdentity, desiredReplicas, notSet, selected, compact = false, className,
+  params, navigate, preloadNode,
+  name, leaving, domains, unreachable, trouble,
+}: StoreServiceCardProps & {
+  params: EnvironmentRouteParams;
+  navigate: ReturnType<typeof useNavigate>;
+  preloadNode?: (kind: "service" | "resource", nodeId: string) => void;
+  name: string;
+  leaving: boolean;
+  domains: readonly DomainRow[];
+  unreachable: string | null;
+  trouble: ContainerTrouble | null;
+}) {
+  const { runtime } = useRuntimeService(runtimeIdentity ?? "");
+  const runtimeLens = use(RuntimeLensContext);
+  const chip = deployChip(service, changeCount);
+  const status = runtimeLine(service, runtime, { lens: runtimeLens, desiredReplicas });
   const surface = stagedSurface(service.change);
   const icon = <Avatar><AvatarFallback>{serviceIcon(service.source)}</AvatarFallback></Avatar>;
   const title = <CardTitle className={cn("truncate", surface && STAGED_CLASSES[surface].name)}>{name}</CardTitle>;
-  const domainsView = useCachedStoreView(params.organizationSlug, domainsQuery(store));
-  const domains = streamedDataShown && domainsView?.ok ? domainsView.value.domains.filter((domain) => domain.service === service.name) : [];
   const domain = publicDomain(domains);
   const subtitle = domain ? <CardDescription className={cn("truncate", domain.live && "text-foreground")}>{domain.hostname}</CardDescription> : null;
   // A Deploy in flight takes the chip, so staged work beside it keeps its own word on the pink card.
   const staged = service.change === null || chip?.kind === "staged" ? null : stagedChip(service.change, changeCount);
   const chips = chip === null && staged === null ? null : <><DeployChip chip={chip} /><DeployChip chip={staged} /></>;
-  const navigate = useNavigate();
   // Secrets it has no value for: deploys skip them, so the card counts them and opens its variables.
   const unset = notSetLabel(notSet);
   const notSetChip = unset === undefined ? null : (
@@ -55,30 +121,29 @@ export function StoreServiceCard({ service, changeCount, runtimeIdentity, desire
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        void navigate({ to: ENVIRONMENT_SERVICE_ROUTE_TO, params: { ...params, serviceId: service.id }, search: { tab: "variables" } });
+        void navigate({ to: ENVIRONMENT_SERVICE_ROUTE_TO, params: { ...params, serviceId: service.id }, search: { tab: "variables" }, resetScroll: false });
       }}>
       <LockIcon className="size-3" />{unset}
     </span>
   );
 
-  const labelId = useId();
   const issues = nodeIssues(status, domains, { unreachable, trouble });
-  const statusLine = (lineClassName?: string) => <>
-    <span id={labelId} hidden>
-      {nodeLabel(name, domain?.hostname, chipWord(chip), chipWord(staged), statusWord(status), issues.length > 0 ? issuesLabel(issues) : null, unset)}
-    </span>
-    <StatusLine status={status} className={lineClassName}><IssuesBadge issues={issues} serviceId={service.id} /></StatusLine>
-  </>;
+  const label = nodeLabel(name, domain?.hostname, chipWord(chip), chipWord(staged), statusWord(status), issues.length > 0 ? issuesLabel(issues) : null, unset);
+  const statusLine = (lineClassName?: string) => (
+    <StatusLine status={status} className={lineClassName}>
+      {issues.length > 0 ? <IssuesBadge issues={issues} serviceId={service.id} params={params} navigate={navigate} /> : null}
+    </StatusLine>
+  );
 
   return (
-    <Link
-      to={ENVIRONMENT_SERVICE_ROUTE_TO}
-      params={{ ...params, serviceId: service.id }}
-      search={(prev) => ({ ...prev, tab: selected ? prev.tab : undefined })}
-      data-canvas-node={service.id}
-      aria-labelledby={labelId}
-      aria-current={selected ? "page" : undefined}
-      draggable={false}
+    <CanvasNodeLink
+      kind="service"
+      nodeId={service.id}
+      selected={selected}
+      params={params}
+      navigate={navigate}
+      preloadNode={preloadNode}
+      aria-label={label}
       className={cn("relative z-10 select-none rounded-xl", className)}
     >
       <Card size={compact ? "sm" : "node"} state={surface}
@@ -102,18 +167,19 @@ export function StoreServiceCard({ service, changeCount, runtimeIdentity, desire
           <CardContent className="flex items-center justify-between gap-2">{statusLine()}{notSetChip}</CardContent>
         </>}
       </Card>
-    </Link>
+    </CanvasNodeLink>
   );
 }
 
-export function StoreServiceNode({ data }: { data: StoreCanvasService }) {
-  const { selectedNodeId } = useCanvasInspectorSelection();
+export const StoreServiceNode = memo(function StoreServiceNode({ data }: { data: StoreCanvasService }) {
+  const selected = useIsCanvasNodeSelected(data.service.id);
+  const hasTrays = data.trays.length > 0 || data.configTrays.length > 0;
   return (
     <>
       <Handle type="target" position={Position.Bottom} isConnectable={false} className="opacity-0" />
       <Handle type="source" position={Position.Top} isConnectable={false} className="opacity-0" />
-      <StoreServiceCard {...data} selected={selectedNodeId === data.service.id} className="block h-36 w-72" />
-      <ServiceTrays trays={data.trays} configTrays={data.configTrays} selectedNodeId={selectedNodeId} />
+      <StoreServiceCard {...data} selected={selected} className="block h-36 w-72" />
+      {hasTrays ? <CanvasServiceTrays trays={data.trays} configTrays={data.configTrays} /> : null}
     </>
   );
-}
+});

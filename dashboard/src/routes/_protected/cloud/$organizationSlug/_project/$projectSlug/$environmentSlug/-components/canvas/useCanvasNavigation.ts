@@ -18,6 +18,9 @@ import { prefersReducedMotion } from "#/lib/motion";
 const UNSET = Symbol("canvas-nav-unset");
 const CANVAS_INSPECTOR_PANE_SELECTOR = "[data-canvas-inspector-pane]";
 const CANVAS_INSPECTOR_FULL_WIDTH_RATIO = 0.9;
+const PAN_DURATION_MS = 180;
+const PAN_EPSILON_PX = 1;
+const ZOOM_EPSILON = 0.001;
 
 function getCanvasInspectorGeometryKey() {
   const wrapper = document.querySelector<HTMLElement>(".react-flow");
@@ -44,7 +47,7 @@ function useCanvasInspectorGeometryVersion(enabled: boolean) {
       return;
     }
 
-    let previousGeometryKey = getCanvasInspectorGeometryKey();
+    let previousGeometryKey: string | null = null;
     let frameId: number | null = null;
 
     function notifyGeometryChanged() {
@@ -55,6 +58,11 @@ function useCanvasInspectorGeometryVersion(enabled: boolean) {
       frameId = window.requestAnimationFrame(() => {
         frameId = null;
         const nextGeometryKey = getCanvasInspectorGeometryKey();
+
+        if (previousGeometryKey === null) {
+          previousGeometryKey = nextGeometryKey;
+          return;
+        }
 
         if (nextGeometryKey === previousGeometryKey) {
           return;
@@ -173,6 +181,17 @@ function revealNodes(nodes: readonly CanvasResourceNode[], from: Viewport): View
     wrapper.clientHeight - (controls?.offsetHeight ?? 0), CANVAS_MIN_ZOOM);
 }
 
+export function viewportCenter(flow: Pick<ReturnType<typeof useReactFlow<CanvasResourceNode>>, "getViewport">): FlowPosition {
+  const viewport = flow.getViewport();
+  const wrapper = document.querySelector(".react-flow");
+  const w = wrapper?.clientWidth ?? 800;
+  const h = wrapper?.clientHeight ?? 600;
+  return {
+    x: (w / 2 - viewport.x) / viewport.zoom,
+    y: (h / 2 - viewport.y) / viewport.zoom,
+  };
+}
+
 /**
  * Keeps the canvas focus in view beside the inspector pane: the node that shows the selection (`focusNodeId`, at
  * `focusPositionKey`). It is brought into view when it opens, when the node moves, and when the pane resizes; closing
@@ -201,6 +220,7 @@ export function useCanvasNavigation(
       const nodes = flow.getNodes();
       if (wrapper && nodes.length) void flow.setViewport(fitViewport(nodes, wrapper.clientWidth, wrapper.clientHeight), { duration });
     };
+    let closeFrameId: number | null = null;
     if (!fitted.current && nodesInitialized) {
       fitted.current = true;
       // A link to a node that isn't here (stale, deleted) shows the whole canvas too.
@@ -208,9 +228,15 @@ export function useCanvasNavigation(
     }
     // A closed drawer gives the canvas back whole: undo the pan that opening it caused, and show every node again.
     if (focusNodeId === null && previousFocusNodeId.current !== UNSET && previousFocusNodeId.current !== null) {
-      fit(prefersReducedMotion() ? 0 : 360);
+      closeFrameId = window.requestAnimationFrame(() => {
+        closeFrameId = null;
+        fit(prefersReducedMotion() ? 0 : PAN_DURATION_MS);
+      });
     }
     previousFocusNodeId.current = focusNodeId;
+    return () => {
+      if (closeFrameId != null) window.cancelAnimationFrame(closeFrameId);
+    };
   }, [flow, flowReady, nodesInitialized, focusNodeId]);
 
   useEffect(() => {
@@ -234,32 +260,38 @@ export function useCanvasNavigation(
     function show() {
       const current = flow.getViewport();
       const next = revealNodes(nodes(), current);
-      if (next && (next.x !== current.x || next.y !== current.y || next.zoom !== current.zoom)) {
-        void flow.setViewport(next, { duration: prefersReducedMotion() ? 0 : 360 });
+      if (next) {
+        const needsPan = Math.abs(next.x - current.x) >= PAN_EPSILON_PX
+          || Math.abs(next.y - current.y) >= PAN_EPSILON_PX
+          || Math.abs(next.zoom - current.zoom) >= ZOOM_EPSILON;
+        if (needsPan) {
+          void flow.setViewport(next, { duration: prefersReducedMotion() ? 0 : PAN_DURATION_MS });
+        }
+        shown.current = { focusKey: focusNodeId, positionKey, geometryVersion };
       }
-      if (next) shown.current = { focusKey: focusNodeId, positionKey, geometryVersion };
       return next !== null;
     }
 
-    if (show()) {
-      return;
-    }
-    // The pane mounts with its route; measure again once it has laid out.
-    let frameId = window.requestAnimationFrame(() => {
-      frameId = window.requestAnimationFrame(show);
+    // Defer layout measurement and viewport panning past the drawer's first paint frame so opening or
+    // switching drawers paints immediately without synchronous reflow or pan animation contention.
+    let retryFrameId: number | null = null;
+    let frameId: number | null = window.requestAnimationFrame(() => {
+      frameId = null;
+      if (show()) return;
+      // The pane mounts with its route; measure again once it has laid out.
+      retryFrameId = window.requestAnimationFrame(() => {
+        retryFrameId = null;
+        show();
+      });
     });
-    return () => window.cancelAnimationFrame(frameId);
+    return () => {
+      if (frameId != null) window.cancelAnimationFrame(frameId);
+      if (retryFrameId != null) window.cancelAnimationFrame(retryFrameId);
+    };
   }, [flow, flowReady, nodesInitialized, focusNodeId, focusPositionKey, geometryVersion]);
 
   function getViewportCenter(): FlowPosition {
-    const viewport = flow.getViewport();
-    const wrapper = document.querySelector(".react-flow");
-    const w = wrapper?.clientWidth ?? 800;
-    const h = wrapper?.clientHeight ?? 600;
-    return {
-      x: (w / 2 - viewport.x) / viewport.zoom,
-      y: (h / 2 - viewport.y) / viewport.zoom,
-    };
+    return viewportCenter(flow);
   }
 
   return { getViewportCenter };

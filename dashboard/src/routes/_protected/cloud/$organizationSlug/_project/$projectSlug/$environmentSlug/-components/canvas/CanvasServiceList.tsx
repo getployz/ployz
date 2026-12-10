@@ -5,14 +5,17 @@ import { StoreConfigCard } from "./StoreConfigNode";
 import { ServiceTrays } from "./VolumeTray";
 import type { StoreCanvas } from "./types";
 import { PendingCard } from "./canvas-node-types";
+import { useCanvasInspectorSelection } from "../useCanvasInspectorSelection";
 
 export function CanvasNodeList({
   store,
-  selectedNodeId,
+  selectedNodeId: explicitSelectedNodeId,
 }: {
   store: Pick<StoreCanvas, "services" | "unmountedVolumes" | "unmountedConfigs"> & Partial<Pick<StoreCanvas, "arriving">>;
-  selectedNodeId: string | null;
+  selectedNodeId?: string | null;
 }) {
+  const { selectedNodeId: routeSelectedNodeId } = useCanvasInspectorSelection();
+  const selectedNodeId = explicitSelectedNodeId !== undefined ? explicitSelectedNodeId : routeSelectedNodeId;
   const { services, unmountedVolumes, unmountedConfigs } = store;
   return (
     <NodeContextMenu nodes={store} className="canvas-node-list absolute inset-0 overflow-y-auto px-4 pb-4 pt-16 min-[861px]:hidden">
@@ -20,7 +23,9 @@ export function CanvasNodeList({
         {services.map((service) => (
           <div key={service.service.id}>
             <StoreServiceCard {...service} selected={service.service.id === selectedNodeId} compact className="block" />
-            <ServiceTrays trays={service.trays} configTrays={service.configTrays} selectedNodeId={selectedNodeId} />
+            {service.trays.length > 0 || service.configTrays.length > 0 ? (
+              <ServiceTrays trays={service.trays} configTrays={service.configTrays} selectedNodeId={selectedNodeId} />
+            ) : null}
           </div>
         ))}
         {unmountedVolumes.map((volume) => (

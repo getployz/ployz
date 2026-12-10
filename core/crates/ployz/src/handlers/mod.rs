@@ -1114,9 +1114,12 @@ mod tests {
                 ..Default::default()
             })
             .interrupted();
-        let error =
-            crate::enrollment::output::ingress_hints(error, |args| Rerun::then(&matches, args))
-                .context("Server updated; the Ingress Proxy did not follow.");
+        let error = crate::enrollment::output::ingress_hints(
+            error,
+            |args| ployz_core::Hint::from(Rerun::then(&matches, args)),
+            |args| Rerun::then(&matches, args).line(),
+        )
+        .context("Server updated; the Ingress Proxy did not follow.");
         assert!(error.is_interrupted());
         let mode = crate::ui::test_mode(true);
         let (result, captured) = crate::ui::captured(|| {

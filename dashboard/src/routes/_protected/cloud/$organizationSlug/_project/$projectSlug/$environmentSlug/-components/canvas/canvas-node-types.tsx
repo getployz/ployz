@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { Node } from "@xyflow/react";
 import { Card, CardContent, CardHeader } from "#/components/ui/card";
 import { Skeleton } from "#/components/ui/skeleton";
@@ -17,18 +18,9 @@ export const LOADING_NODE: Node<Record<string, never>, "loading"> = {
   data: {},
 };
 
-export const canvasNodeTypes = {
-  storeService: StoreServiceNode,
-  storeVolume: StoreVolumeNode,
-  storeConfig: StoreConfigNode,
-  canvasGroup: CanvasGroupNode,
-  loading: LoadingNode,
-  pending: PendingNode,
-};
-
-function PendingNode({ data }: { data: { name: string } }) {
+const PendingNode = memo(function PendingNode({ data }: { data: { name: string } }) {
   return <PendingCard name={data.name} className="h-36 w-72" />;
-}
+});
 
 /** A Service, Volume or Config this tab is adding, until the Store's answer draws it. */
 export function PendingCard({ name, className }: { name: string; className?: string }) {
@@ -42,7 +34,7 @@ export function PendingCard({ name, className }: { name: string; className?: str
   );
 }
 
-function LoadingNode() {
+const LoadingNode = memo(function LoadingNode() {
   return (
     <Card size="node" className="h-36 w-72 justify-between">
       <CardHeader>
@@ -62,4 +54,13 @@ function LoadingNode() {
       </CardContent>
     </Card>
   );
-}
+});
+
+export const canvasNodeTypes = {
+  storeService: StoreServiceNode,
+  storeVolume: StoreVolumeNode,
+  storeConfig: StoreConfigNode,
+  canvasGroup: CanvasGroupNode,
+  loading: LoadingNode,
+  pending: PendingNode,
+};

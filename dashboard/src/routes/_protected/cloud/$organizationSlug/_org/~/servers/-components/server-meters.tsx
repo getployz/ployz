@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { MetricMeter } from "./metric-meter";
 import { serverMetrics } from "#/modules/metrics/metrics-model";
-import { serverMetricsQueryOptions } from "#/modules/metrics/metrics.queries";
+import { organizationServerMetersQueryOptions } from "#/modules/metrics/metrics.queries";
 import type { ServerListItem } from "#/modules/machines/use-servers";
 import { NOW_RANGE, serverNow, usageFraction, type ServerNow } from "./server-now";
 
@@ -14,14 +14,14 @@ const METERS: readonly { readonly label: string; readonly fraction: (now: Meters
 ];
 
 /**
- * A Server's CPU and memory now, in a cell the list's container query shows only on a wide row. It reads metrics only
- * while that cell is shown, and stays empty until there is a reading.
+ * A Server's CPU and memory now, in a cell the list's container query shows only on a wide row. Reads from the
+ * Organization's single batched meters query (prefetched by the Servers loader), and stays empty until there is a reading.
  */
 export function ServerMeters({ organizationSlug, server }: { organizationSlug: string; server: ServerListItem }) {
   const [shown, setShown] = useState(false);
   const offline = server.status === "offline";
   const read = useQuery({
-    ...serverMetricsQueryOptions({ organizationSlug, machineId: server.machine.id, ...NOW_RANGE }),
+    ...organizationServerMetersQueryOptions(organizationSlug, NOW_RANGE),
     enabled: shown && !offline,
   });
   const observe = (cell: HTMLElement) => {
@@ -29,10 +29,13 @@ export function ServerMeters({ organizationSlug, server }: { organizationSlug: s
     observer.observe(cell);
     return () => observer.disconnect();
   };
+  const machineRead = read.isSuccess && read.data.type === "servers"
+    ? read.data.servers[server.machine.id]
+    : undefined;
   return (
-    <span ref={observe} className="hidden @4xl:flex">
-      {offline || !read.isSuccess ? null : (
-        <Readings now={serverNow(serverMetrics(read.data), Date.now() - read.dataUpdatedAt)} />
+    <span ref={observe} className="hidden min-h-5 items-center @4xl:flex">
+      {offline || machineRead === undefined ? null : (
+        <Readings now={serverNow(serverMetrics(machineRead), Date.now() - read.dataUpdatedAt)} />
       )}
     </span>
   );

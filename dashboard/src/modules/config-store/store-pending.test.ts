@@ -1,4 +1,7 @@
 import { expect, it } from "vitest";
+import type { ConfigView, SettingDefault } from "@ployz/sdk";
+import { asTestDouble } from "#/lib/test-double";
+import { serviceSettingRows } from "./store-services";
 import { busyIn, marksOf, showPending } from "./store-pending";
 
 const environment = { project: "shop", environment: "production" };
@@ -89,4 +92,127 @@ it("reports a Deploy as pending while an older Discard in the Environment still 
   ];
   expect(busyIn(marks, environment)).toEqual(new Set(["discarding", "deploying"]));
   expect(busyIn(marks, { project: "shop", environment: "staging" })).toEqual(new Set());
+});
+
+it("projects pending staged edits onto CanvasView settings, diff, and services while preserving untouched sub-views and compact defaults", () => {
+  const env = { id: "env", project: "shop", name: "production", revision: 3 };
+  const defaults: SettingDefault[] = [
+    { setting: "replicas", default: 1, apply: "staged" },
+    { setting: "privateDns", default: null, apply: "staged", default_is_service_name: true },
+    { setting: "autoDeploy", default: true, apply: "immediate" },
+  ];
+  const otherService = { id: "api-id", name: "api", private_dns: "api", source: "image" as const, change: null };
+  const canvas: Extract<ConfigView, { view: "canvas" }> = asTestDouble<Extract<ConfigView, { view: "canvas" }>>()({
+    view: "canvas",
+    environment: env,
+    saved: 1,
+    settings: { environment: env, settings: [{ path: "web.image", value: "nginx:1", default: null, apply: "staged" }] },
+    services: {
+      environment: env,
+      services: [
+        { id: "web-id", name: "web", private_dns: "web", source: "image", change: null },
+        otherService,
+      ],
+    },
+    diff: { environment: env, version: "1", saved: 1, holds_staged: true, total_count: 0, changes: [] },
+    volumes: { environment: env, volumes: [], ever_born: [] },
+    configs: { environment: env, configs: [] },
+    namespace: { environment: env, namespace: "shop-prod", services: {} },
+    rule: { environment: env, namespace: "shop-prod", rules: [], sources: [], images: [], target: [], changed: [], held: [], volumes: {} },
+    service_defaults: defaults,
+  });
+
+  const setMarks = marksOf({ command: "edit", environment, expect: 3, changes: [{ op: "set", path: "web.replicas", value: 4 }] });
+  const overlaid = showPending(canvas, setMarks);
+  expect(overlaid.volumes).toBe(canvas.volumes);
+  expect(overlaid.configs).toBe(canvas.configs);
+  expect(overlaid.services.services[0]?.change).toBe("update");
+  // Untouched sibling service preserves object identity for structural sharing.
+  expect(overlaid.services.services[1]).toBe(canvas.services.services[1]);
+  expect(overlaid.diff.total_count).toBe(1);
+  expect(overlaid.diff.holds_staged).toBe(false);
+  expect(overlaid.diff.changes).toEqual([
+    expect.objectContaining({
+      type: "service",
+      id: "web-id",
+      name: "web",
+      lifecycle: "update",
+      settings: [
+        expect.objectContaining({ path: "web.replicas", kind: "update", before: 1, after: 4 }),
+      ],
+    }),
+  ]);
+  expect(serviceSettingRows(overlaid.settings, "web").get("replicas")).toEqual({ path: "web.replicas", value: 4, default: 1, apply: "staged" });
+  expect(serviceSettingRows(overlaid.settings, "web").get("privateDns")?.value).toBe("web");
+
+  // Reverting back to default via unset clears the optimistic diff and service badge.
+  const unsetMarks = marksOf({ command: "edit", environment, expect: 3, changes: [
+    { op: "set", path: "web.replicas", value: 4 },
+    { op: "unset", path: "web.replicas" },
+  ] });
+  const reverted = showPending(canvas, unsetMarks);
+  expect(reverted.diff).toBe(canvas.diff);
+  expect(reverted.services).toBe(canvas.services);
+  expect(serviceSettingRows(reverted.settings, "web").get("replicas")).toEqual({ path: "web.replicas", value: 1, default: 1, apply: "staged" });
+
+  // Immediate settings (like autoDeploy) do not stage a diff change or flip service.change.
+  const immediateMarks = marksOf({ command: "edit", environment, expect: 3, changes: [{ op: "set", path: "web.autoDeploy", value: false }] });
+  const immediate = showPending(canvas, immediateMarks);
+  expect(immediate.diff).toBe(canvas.diff);
+  expect(immediate.services).toBe(canvas.services);
+  expect(serviceSettingRows(immediate.settings, "web").get("autoDeploy")?.value).toBe(false);
+
+  // Adding a new environment variable marks the service and adds one staged diff row (ignoring default exported: false).
+  const envMarks = marksOf({ command: "edit", environment, expect: 3, changes: [
+    { op: "set", path: "web.env.API_KEY", value: "abc" },
+    { op: "set", path: "web.env.API_KEY.exported", value: false },
+  ] });
+  const withEnv = showPending(canvas, envMarks);
+  expect(withEnv.diff.total_count).toBe(1);
+  expect(withEnv.diff.changes[0]?.settings).toEqual([
+    expect.objectContaining({ path: "web.env.API_KEY", kind: "add", before: null, after: "abc" }),
+  ]);
+});
+
+it("drops a staged diff row and clears service.change when a pending edit reverts back to the deployed baseline", () => {
+  const env = { id: "env", project: "shop", name: "production", revision: 4 };
+  const canvas: Extract<ConfigView, { view: "canvas" }> = asTestDouble<Extract<ConfigView, { view: "canvas" }>>()({
+    view: "canvas",
+    environment: env,
+    saved: 1,
+    settings: { environment: env, settings: [{ path: "web.replicas", value: 3, default: 1, apply: "staged" }] },
+    services: { environment: env, services: [{ id: "web-id", name: "web", private_dns: "web", source: "image", change: "update" }] },
+    diff: {
+      environment: env,
+      version: "4:1:0",
+      saved: 1,
+      holds_staged: false,
+      total_count: 1,
+      draft_count: 1,
+      changes: [{
+        type: "service",
+        id: "web-id",
+        name: "web",
+        row: "r1",
+        lifecycle: "update",
+        comparison: "head",
+        data: null,
+        restarts: [],
+        settings: [{ path: "web.replicas", kind: "update", before: 1, after: 3, canRestore: true, row: null }],
+      }],
+    },
+    volumes: { environment: env, volumes: [], ever_born: [] },
+    configs: { environment: env, configs: [] },
+    namespace: { environment: env, namespace: "shop-prod", services: {} },
+    rule: { environment: env, namespace: "shop-prod", rules: [], sources: [], images: [], target: [], changed: [], held: [], volumes: {} },
+    service_defaults: [{ setting: "replicas", default: 1, apply: "staged" }],
+  });
+
+  const revertMarks = marksOf({ command: "edit", environment, expect: 4, changes: [{ op: "set", path: "web.replicas", value: 1 }] });
+  const reverted = showPending(canvas, revertMarks);
+  expect(reverted.diff.changes).toEqual([]);
+  expect(reverted.diff.total_count).toBe(0);
+  expect(reverted.diff.draft_count).toBe(0);
+  expect(reverted.diff.holds_staged).toBe(true);
+  expect(reverted.services.services[0]?.change).toBeNull();
 });

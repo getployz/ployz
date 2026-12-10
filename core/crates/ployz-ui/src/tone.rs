@@ -58,6 +58,7 @@ impl<T: fmt::Display> fmt::Display for Painted<T> {
 }
 
 /// clap's help and parse errors in the same palette.
+#[cfg(feature = "cli")]
 #[must_use]
 pub fn clap_styles() -> clap::builder::Styles {
     clap::builder::Styles::styled()

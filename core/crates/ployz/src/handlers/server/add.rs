@@ -82,7 +82,7 @@ pub(in crate::handlers) fn add(
             && listed.is_none()
         {
             machine::confirm(
-                reset_asks.clone(),
+                reset_asks.clone().map(Hint::from),
                 "Reset the Server before adding it to this Cluster?",
             )?;
             machine::leave(&mut target_client, &details).await?;
@@ -226,7 +226,7 @@ pub(in crate::handlers) fn add(
         })?;
         catch_up.map_err(|error| {
             crate::enrollment::catch_up::joined_catch_up_error(error, &assigned, |args| {
-                crate::cli::Rerun::then(matches, args).set("context", &context_name)
+                Hint::from(crate::cli::Rerun::then(matches, args).set("context", &context_name))
             })
         })?;
         // The wait above may have printed retries; this line says it ended well.
@@ -342,7 +342,7 @@ mod tests {
                 vec![ployz_core::QualifiedService::system_ingress()],
             ),
             &assigned,
-            crate::cli::Rerun::plain,
+            |args| Hint::from(crate::cli::Rerun::plain(args)),
         );
         let message = failure.to_string();
         assert!(message.starts_with("Server joined"), "{message}");

@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use ployz_core::authority::{
     AutoDeployRule, Births, BuildPolicy, PinnedService, PlannedVolumes, RuleBasis, RuleId,
     RuleSource, SealedDigest, Signed, Timestamp,
@@ -486,6 +488,14 @@ pub(crate) fn view(
     view_of(tx, who, &environment, Some(trusted), q.staged)
 }
 
+pub(crate) struct RuleContext<'a> {
+    pub(crate) namespace: Namespace,
+    pub(crate) saved: Option<&'a SavedEnvironmentIntent>,
+    pub(crate) version: Option<String>,
+    pub(crate) policies: &'a std::collections::BTreeMap<String, crate::policy::Policy>,
+    pub(crate) include_target: bool,
+}
+
 fn view_of(
     tx: &mut dyn Tx,
     who: &Actor,
@@ -494,7 +504,6 @@ fn view_of(
     staged: bool,
 ) -> Result<RuleView, RpcError> {
     let id = &environment.summary.id;
-    let rules = stored(tx, id)?;
     let namespace = crate::deployment::namespace(tx, who, &environment.summary)?;
     let (saved, version) = match staged {
         true => {
@@ -507,23 +516,67 @@ fn view_of(
             None,
         ),
     };
-    let mut sources = saved.as_ref().map(sources).unwrap_or_default();
-    let mut images = saved.as_ref().map(images).unwrap_or_default();
-    let target = match (trusted, &saved) {
-        (Some(trusted), Some(saved)) => {
-            crate::deployment::query::saved_target(tx, who, trusted, (environment, saved), &[])?
-        }
+    let policies = crate::policy::load_all(tx, id)?;
+    view_with(
+        tx,
+        who,
+        environment,
+        trusted,
+        RuleContext {
+            namespace,
+            saved: saved.as_ref(),
+            version,
+            policies: &policies,
+            include_target: true,
+        },
+    )
+}
+
+pub(crate) fn view_with(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    environment: &scope::Environment,
+    trusted: Option<&Trusted>,
+    ctx: RuleContext<'_>,
+) -> Result<RuleView, RpcError> {
+    let RuleContext {
+        namespace,
+        saved,
+        version,
+        policies,
+        include_target,
+    } = ctx;
+    let id = &environment.summary.id;
+    let rules = stored(tx, id)?;
+    let kept: Vec<AutoDeployRule> = rules.iter().filter_map(opened).collect();
+    let has_live_rule = kept.iter().any(|rule| !rule.ended);
+    let mut sources = saved.map(sources).unwrap_or_default();
+    let mut images = saved.map(images).unwrap_or_default();
+    // Without `include_target` and with no live rules, `changed`, `held`, and `approved` are empty
+    // and every Image/Git Service in `saved` lowers to `target`, so skip lowering all Services.
+    let needs_target = include_target || has_live_rule;
+    let target = match (trusted, saved) {
+        (Some(trusted), Some(saved)) if needs_target => crate::deployment::query::saved_target_in(
+            tx,
+            who,
+            trusted,
+            (environment, saved),
+            &[],
+            namespace.clone(),
+        )?,
         _ => Vec::new(),
     };
+    let default_policy = crate::policy::Policy::default();
+    let policy_of = |service_id: &str| policies.get(service_id).unwrap_or(&default_policy);
     let mut changed_all = Vec::new();
     let mut held_branches = Vec::new();
     let mut held_rules = Vec::new();
-    if let Some(saved) = saved.as_ref().filter(|_| !target.is_empty()) {
-        for rule in rules.iter().filter_map(opened).filter(|rule| !rule.ended) {
-            let ships = following(tx, id, saved, &rule)?;
-            let mut held = changed(&rule, &namespace, &target, &sources, &ships);
+    if let Some(saved) = saved.filter(|_| !target.is_empty()) {
+        for rule in kept.iter().filter(|rule| !rule.ended) {
+            let ships = following_with_policies(saved, &sources, rule, &policy_of);
+            let mut held = changed(rule, &namespace, &target, &sources, &ships);
             if rule.source.registry().is_some() {
-                let approves = approved(&rule, &namespace, saved, &target);
+                let approves = approved(rule, &namespace, saved, &target);
                 for service in &rule.services {
                     if !approves.contains(&service.name) && !held.contains(&service.name) {
                         held.push(service.name.clone());
@@ -544,35 +597,46 @@ fn view_of(
         }
     }
     changed_all.sort();
-    let volumes = match &saved {
-        Some(saved) => crate::volume::birth::planned(tx, id, saved)?,
-        None => PlannedVolumes::new(),
+    let volumes = match saved {
+        Some(saved) if include_target => crate::volume::birth::planned(tx, id, saved)?,
+        _ => PlannedVolumes::new(),
     };
-    if let Some(saved) = saved.as_ref().filter(|_| !target.is_empty()) {
-        let kept: Vec<AutoDeployRule> = rules.iter().filter_map(opened).collect();
-        let approved = approved_by(&kept, &namespace, saved, &target);
+    if let (Some(_), Some(saved)) = (trusted, saved)
+        && (!needs_target || !target.is_empty())
+    {
+        let target_names: BTreeSet<&ServiceName> = target.iter().map(|spec| &spec.name).collect();
+        let approved: BTreeSet<ServiceName> = if target.is_empty() {
+            BTreeSet::new()
+        } else {
+            approved_by(&kept, &namespace, saved, &target)
+                .into_iter()
+                .collect()
+        };
+        let services_by_dns: BTreeMap<&ServiceName, &SavedServiceIntent> = saved
+            .services
+            .iter()
+            .map(|service| (&service.config.private_dns, service))
+            .collect();
         for view in &mut images {
-            if !target.iter().any(|spec| spec.name == view.service) {
+            if needs_target && !target_names.contains(&view.service) {
                 continue;
             }
-            let Some(service) =
-                (saved.services.iter()).find(|service| service.config.private_dns == view.service)
-            else {
+            let Some(service) = services_by_dns.get(&view.service) else {
                 continue;
             };
-            let follows = crate::tag_follow::followed_tag(tx, id, service)?.is_some();
+            let follows =
+                crate::tag_follow::followed_tag_with_policy(service, policy_of(&service.id))
+                    .is_some();
             view.paused = Some(follows && !approved.contains(&view.service));
         }
         for view in &mut sources {
-            if !target.iter().any(|spec| spec.name == view.service) {
+            if needs_target && !target_names.contains(&view.service) {
                 continue;
             }
-            let Some(service) =
-                (saved.services.iter()).find(|service| service.config.private_dns == view.service)
-            else {
+            let Some(service) = services_by_dns.get(&view.service) else {
                 continue;
             };
-            let follows = crate::policy::load(tx, id, &service.id)?.follows(&service.config.source);
+            let follows = policy_of(&service.id).follows(&service.config.source);
             let held = (held_branches.iter()).any(|(repository_id, branch)| {
                 *repository_id == view.repository_id
                     && view.branch.as_deref() == Some(branch.as_str())
@@ -587,7 +651,7 @@ fn view_of(
         rules,
         sources,
         images,
-        target,
+        target: if include_target { target } else { Vec::new() },
         changed: changed_all,
         held: held_rules,
         volumes,
@@ -608,24 +672,24 @@ pub(crate) fn branch(rule: &AutoDeployRule) -> Option<(RepositoryId, BranchName)
 /// The Services a push of `rule`'s branch ships as following it: each Saved Service
 /// that tracks the branch and deploys on push, as a push's hold counts them. A
 /// Service among them the rule doesn't cover holds the push, so the view shows it too.
-fn following(
-    tx: &mut dyn Tx,
-    id: &EnvironmentId,
+fn following_with_policies<'a>(
     saved: &SavedEnvironmentIntent,
+    sources: &[RuleSourceView],
     rule: &AutoDeployRule,
-) -> Result<Vec<ServiceName>, RpcError> {
+    policy_of: &impl Fn(&str) -> &'a crate::policy::Policy,
+) -> Vec<ServiceName> {
     let Some((repository, branch)) = branch(rule) else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
     let mut ships = Vec::new();
     for service in &saved.services {
         if crate::git::tracks(service, repository, &branch)
-            && crate::policy::load(tx, id, &service.id)?.follows(&service.config.source)
+            && policy_of(&service.id).follows(&service.config.source)
         {
             ships.push(service.config.private_dns.clone());
         }
     }
-    Ok(with_image_runners(&sources(saved), ships))
+    with_image_runners(sources, ships)
 }
 
 pub(crate) fn with_image_runners(

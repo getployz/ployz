@@ -6,6 +6,7 @@ pub mod agent;
 pub mod error;
 pub mod exit;
 mod mode;
+#[cfg(feature = "cli")]
 pub mod out;
 pub mod progress;
 pub mod prompt;
@@ -23,18 +24,21 @@ pub use exit::{
 #[cfg(any(test, feature = "test-support"))]
 pub use exit::{after_result, plain};
 pub use mode::{Mode, Surroundings, mode, unattended};
+#[cfg(feature = "cli")]
 pub use out::{Answer, Done, Follow, Item, Lines, Output, Raw, Run, Std};
 pub use ployz_core::userinfo::mask;
 pub use prompt::{
     ALLOWED_NEEDS_CONFIRM, CHOICE_REQUIRED, PromptError, SECRET_REQUIRED, Unasked, agree,
     can_prompt, confirm, input, secret, select, set_prompt_guard, unasked,
 };
+use result::event;
 pub use result::{
     DeadLinkNote, FULL_DISK_REMEDY, Gaps, Next, REPORTED_FULL_REMEDY, captured, emitted,
     forget_unarrived, hint, interactive, json, note, note_inline, printed, record, record_warning,
     router_not_serving, rows, stream, unanswered, warn, warn_cause, write_fields,
 };
-use result::{emit, emit_committed, emit_line, event, finish, finish_fanout, show};
+#[cfg(feature = "cli")]
+use result::{emit, emit_committed, emit_line, finish, finish_fanout, show};
 pub use stream::{
     Json, async_stdout, child_stderr, mask_panics, relayed_stderr, relayed_stdout, stderr,
     stderr_bytes, stderr_is_terminal, stdout, stdout_bytes, stdout_is_terminal,
@@ -42,7 +46,9 @@ pub use stream::{
 pub use table::{
     Cell, Fields, Table, ago, escaped, escaped_lines, pasteable, printable, short_id, unprintable,
 };
-pub use tone::{Painted, Tone, clap_styles};
+#[cfg(feature = "cli")]
+pub use tone::clap_styles;
+pub use tone::{Painted, Tone};
 pub use tree::Tree;
 
 /// `--color`: when output carries color.
@@ -62,6 +68,7 @@ impl Color {
     ///
     /// Only clap's own output depends on this scan: once clap has parsed,
     /// [`init`] applies the `--color` clap saw.
+    #[cfg(feature = "cli")]
     pub fn requested<I: IntoIterator<Item = S>, S: AsRef<std::ffi::OsStr>>(
         command: &clap::Command,
         args: I,

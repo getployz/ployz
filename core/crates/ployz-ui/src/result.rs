@@ -22,7 +22,9 @@ use ployz_core::{
 };
 use serde::{Serialize, ser::SerializeStruct};
 
-use super::{Fields, Mode, Table, Tone, UiError, UiErrorJson, escaped_lines};
+#[cfg(any(test, feature = "cli"))]
+use super::UiErrorJson;
+use super::{Fields, Mode, Table, Tone, UiError, escaped_lines};
 
 thread_local! {
     // `EMITTED` is per-execution state. Results are printed on the handler's thread,
@@ -220,6 +222,7 @@ pub fn captured<R>(step: impl FnOnce() -> R) -> (R, Option<serde_json::Value>) {
 /// # Errors
 ///
 /// Returns a serialization or stdout write error.
+#[cfg(any(test, feature = "cli"))]
 pub(super) fn finish<T: Serialize + ?Sized>(
     value: &T,
     human: impl FnOnce(),
@@ -260,6 +263,7 @@ pub fn write_fields(record: &Fields) -> io::Result<()> {
 /// # Errors
 ///
 /// Returns a serialization or stdout write error.
+#[cfg(any(test, feature = "cli"))]
 pub(super) fn show<T: Serialize + ?Sized>(value: &T) -> Result<(), UiError> {
     let warnings = WARNINGS.take();
     let mut value = serde_json::to_value(value)?;
@@ -287,6 +291,7 @@ pub(super) fn show<T: Serialize + ?Sized>(value: &T) -> Result<(), UiError> {
 /// # Errors
 ///
 /// Returns a serialization or stdout write error.
+#[cfg(any(test, feature = "cli"))]
 pub(super) fn emit<T: Serialize + ?Sized>(value: &T) -> Result<(), UiError> {
     if json() {
         show(value)
@@ -302,6 +307,7 @@ pub(super) fn emit<T: Serialize + ?Sized>(value: &T) -> Result<(), UiError> {
 /// # Errors
 ///
 /// Returns a serialization or stdout write error, or the follow-up failure.
+#[cfg(any(test, feature = "cli"))]
 pub(super) fn emit_committed<E: UiErrorJson + From<UiError>>(
     mut result: serde_json::Value,
     follow_up: Result<(), E>,
@@ -318,6 +324,7 @@ pub(super) fn emit_committed<E: UiErrorJson + From<UiError>>(
 /// # Errors
 ///
 /// Returns a serialization or stdout write error.
+#[cfg(any(test, feature = "cli"))]
 pub(super) fn emit_line<T: Serialize + ?Sized>(value: &T) -> Result<(), UiError> {
     if json() {
         super::Json::stdout().write(value, false)?;
@@ -768,6 +775,7 @@ pub fn unanswered<'a>(servers: impl IntoIterator<Item = &'a MachineName>) -> Res
 /// # Errors
 ///
 /// Returns a serialization or stdout write error, or [`UiError::Partial`].
+#[cfg(any(test, feature = "cli"))]
 pub(super) fn finish_fanout(
     key: &str,
     value: &impl Serialize,
@@ -779,6 +787,7 @@ pub(super) fn finish_fanout(
     gaps.outcome()
 }
 
+#[cfg(any(test, feature = "cli"))]
 #[derive(Serialize)]
 struct Fanout<'a, T> {
     #[serde(flatten)]
@@ -787,6 +796,7 @@ struct Fanout<'a, T> {
     gaps: &'a Gaps,
 }
 
+#[cfg(any(test, feature = "cli"))]
 impl<'a, T> Fanout<'a, T> {
     fn new(key: &'a str, value: &'a T, gaps: &'a Gaps) -> Self {
         Self {

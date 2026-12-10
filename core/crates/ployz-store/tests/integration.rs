@@ -1,6 +1,7 @@
 mod asks;
 mod automation;
 mod batch;
+mod canvas;
 mod config_item;
 mod decode;
 mod deployment;

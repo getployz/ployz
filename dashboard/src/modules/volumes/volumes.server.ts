@@ -30,7 +30,7 @@ const verifying = Effect.gen(function* () {
 const refuse = (message: string) => new Validation({ message, userFacing: true });
 
 const connected = Effect.fn("Volumes.session")(function* (organizationId: string) {
-  const opened = yield* (yield* OrganizationRuntime).open(organizationId);
+  const opened = yield* (yield* OrganizationRuntime).open(organizationId, undefined, { shared: true });
   return opened.status === "connected" ? opened.connected : null;
 });
 
@@ -42,15 +42,15 @@ const withSession = <A, R>(organizationId: string, work: (session: PloyzSession)
   }).pipe(Effect.scoped);
 
 const storeVolumes = Effect.fn("Volumes.store")(function* (organizationId: string, environment: EnvironmentRef) {
-  const { environment: summary, volumes } = yield* readStore(organizationId, { query: "volumes", environment });
-  const { namespaces } = yield* readStore(organizationId, { query: "namespaces" });
-  const owned = namespaces.find((entry) => entry.project === summary.project && entry.environment === summary.name);
-  return { namespace: owned?.namespace ?? null, volumes };
+  const [{ volumes }, { namespace }] = yield* Effect.all([
+    readStore(organizationId, { query: "volumes", environment }),
+    readStore(organizationId, { query: "namespace", environment }),
+  ], { concurrency: 2 });
+  return { namespace, volumes };
 });
 
 const managedVolumes = Effect.fn("Volumes.managed")(function* (organizationId: string, environment: EnvironmentRef) {
   const { namespace, volumes } = yield* storeVolumes(organizationId, environment);
-  if (namespace === null) return { namespace: null, volumes: [] };
   return {
     namespace,
     volumes: volumes
@@ -326,7 +326,7 @@ export const stageRollback = Effect.fn("Volumes.stageRollback")(function* (by: A
   }
   const { namespace, volumes } = yield* storeVolumes(organizationId, environment);
   const restore = volumes.find((volume) => volume.id === id)?.restore;
-  if (namespace === null || restore?.state !== "pending" || restore.source === undefined || restore.into === undefined || restore.birth === undefined) {
+  if (restore?.state !== "pending" || restore.source === undefined || restore.into === undefined || restore.birth === undefined) {
     return yield* refuse(`${plan.volume.name}'s restore can't be read. Discard the restored volume, then approve again.`);
   }
   return {
@@ -336,7 +336,7 @@ export const stageRollback = Effect.fn("Volumes.stageRollback")(function* (by: A
 
 export const unstageRollback = Effect.fn("Volumes.unstageRollback")(function* (by: Access, environment: EnvironmentRef, from: string, into: string) {
   const { namespace, volumes } = yield* storeVolumes(by.organization.id, environment);
-  const restored = volumes.find((volume) => namespace !== null && dockerVolumeName(namespace, volume.id) === into);
+  const restored = volumes.find((volume) => dockerVolumeName(namespace, volume.id) === into);
   const source = volumes.find((volume) => volume.id === from);
   if (restored?.restore?.state !== "pending" || source === undefined || restored.restore.from !== source.name) return;
   const commands: BatchCommand[] = [
@@ -361,7 +361,7 @@ const CopyBackup = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struc
 export const landRollback = Effect.fn("Volumes.landRollback")(function* (organizationId: string, environment: EnvironmentRef, plan: RollbackPlan, copy: Signed) {
   const { namespace, volumes } = yield* storeVolumes(organizationId, environment);
   const into = Option.getOrUndefined(CopyInto(copy.body))?.into;
-  const restored = volumes.find((volume) => namespace !== null && dockerVolumeName(namespace, volume.id) === into);
+  const restored = volumes.find((volume) => dockerVolumeName(namespace, volume.id) === into);
   const restore = restored?.restore;
   if (restored === undefined || restore === undefined || restore.moved || restore.from !== plan.volume.name || restore.at !== plan.point.takenAtSeconds) {
     return yield* refuse("That rollback's restore was discarded. Ask again.");
@@ -413,8 +413,8 @@ export const runRestore = Effect.fn("Volumes.runRestore")(function* (
   }
   const pending = restored?.restore?.state === "pending" && !restored.restore.moved ? restored.restore : null;
   const from = volumes.find((volume) => volume.name === pending?.from);
-  const source = pending?.source ?? (from === undefined || namespace === null ? undefined : dockerVolumeName(namespace, from.id));
-  const into = pending?.into ?? (restored === undefined || namespace === null ? undefined : dockerVolumeName(namespace, restored.id));
+  const source = pending?.source ?? (from === undefined ? undefined : dockerVolumeName(namespace, from.id));
+  const into = pending?.into ?? (restored === undefined ? undefined : dockerVolumeName(namespace, restored.id));
   if (pending === null || source === undefined || into === undefined) return yield* refuse("That volume has no restore waiting.");
   const backupLandsAs = pending.backup === undefined ? null : restored?.origin ?? null;
   if (pending.backup !== undefined && backupLandsAs === null) return yield* refuse("That restore can't be read. Discard the restored volume, then restore again.");

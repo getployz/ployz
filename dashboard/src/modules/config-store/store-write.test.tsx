@@ -485,6 +485,160 @@ it("refetches only the views a changed Store table family backs", () => {
   expect([invalidated(settings), invalidated(diff), invalidated(deployments)]).toEqual([false, true, true]);
 });
 
+it("preserves unchanged object references across Store view updates via structural sharing", () => {
+  const test = setup(view(2, 1));
+  const key = storeViewOptions("acme", test.scope, environmentSettingsQuery(ref)).queryKey;
+  const before = test.scope.queryClient.getQueryData<{ ok: true; value: EnvironmentView }>(key);
+  const unchangedRow = before?.value.settings[1];
+  // Revision advances and web.replicas changes, while web.startCommand is unchanged.
+  test.scope.queryClient.setQueryData<unknown>(key, { ok: true, value: { view: "environment", ...view(3, 4) } });
+  const after = test.scope.queryClient.getQueryData<{ ok: true; value: EnvironmentView }>(key);
+  expect(after?.value.settings[0]?.value).toBe(4);
+  expect(after?.value.settings[1]).toBe(unchangedRow);
+});
+
+it("skips SSE refetch when the write's answer already covered that change cursor", async () => {
+  const test = setup(view(2, 1));
+  const key = storeViewOptions("acme", test.scope, environmentSettingsQuery(ref)).queryKey;
+  test.write.mockResolvedValueOnce({
+    ...edited(3),
+    changeCursor: 100,
+    answers: [{ query: environmentSettingsQuery(ref), result: { ok: true, value: { view: "environment", ...view(3, 3) } } }],
+  } as never);
+  await test.edit({ environment: ref, changes: replicas(3) });
+  refetchStoreViews("acme", test.scope, ["store_environment"], 100);
+  expect(test.scope.queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+  refetchStoreViews("acme", test.scope, ["store_environment"], 101);
+  expect(test.scope.queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+});
+
+it("buffers an SSE echo arriving while a write is in flight, skips own-write refetches, and flushes newer remote cursors", async () => {
+  const test = setup(view(2, 1));
+  const read = vi.mocked(functions.readStoreViewServerFn);
+  read.mockClear();
+  const key = storeViewOptions("acme", test.scope, environmentSettingsQuery(ref)).queryKey;
+  const inFlight = deferred<StoreResult<ConfigWritten>>();
+  test.write.mockImplementationOnce(() => inFlight.promise);
+
+  const pending = test.edit({ environment: ref, changes: replicas(3) });
+  await waitFor(() => expect(test.write).toHaveBeenCalledTimes(1));
+
+  // SSE echo for our own write arrives BEFORE writeStoreServerFn resolves.
+  refetchStoreViews("acme", test.scope, ["store_environment"], 200);
+  expect(read).not.toHaveBeenCalled();
+  expect(test.scope.queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+
+  inFlight.resolve({
+    ...edited(3),
+    changeCursor: 200,
+    answers: [{ query: environmentSettingsQuery(ref), result: { ok: true, value: { view: "environment", ...view(3, 3) } } }],
+  } as never);
+  await pending;
+  expect(read).not.toHaveBeenCalled();
+  expect(test.scope.queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+
+  // Now a concurrent remote write at cursor 202 arrives while our next write (cursor 201) is in flight.
+  const second = deferred<StoreResult<ConfigWritten>>();
+  test.write.mockImplementationOnce(() => second.promise);
+  const pending2 = test.edit({ environment: ref, changes: replicas(4) });
+  await waitFor(() => expect(test.write).toHaveBeenCalledTimes(2));
+
+  refetchStoreViews("acme", test.scope, ["store_environment"], 201);
+  refetchStoreViews("acme", test.scope, ["store_environment"], 202);
+  expect(read).not.toHaveBeenCalled();
+
+  second.resolve({
+    ...edited(4),
+    changeCursor: 201,
+    answers: [{ query: environmentSettingsQuery(ref), result: { ok: true, value: { view: "environment", ...view(4, 4) } } }],
+  } as never);
+  await pending2;
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+});
+
+it("excludes unaffected external-I/O views from shows on plain scalar edits, but includes them when their fields change", async () => {
+  const test = setup(view(2, 1));
+  const read = vi.mocked(functions.readStoreViewServerFn);
+  read.mockClear();
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={test.scope.queryClient}>{children}</QueryClientProvider>;
+  const sourcesKey = storeViewOptions("acme", test.scope, { query: "sources", environment: ref }).queryKey;
+  const domainsKey = storeViewOptions("acme", test.scope, { query: "domains", environment: ref, service: null }).queryKey;
+  test.scope.queryClient.setQueryData<unknown>(sourcesKey, { ok: true, value: { view: "sources", sources: [], images: [] } });
+  test.scope.queryClient.setQueryData<unknown>(domainsKey, { ok: true, value: { view: "domains", domains: [] } });
+  renderHook(() => useStoreView("acme", { query: "sources", environment: ref }), { wrapper });
+  renderHook(() => useStoreView("acme", { query: "domains", environment: ref, service: null }), { wrapper });
+
+  test.write.mockResolvedValueOnce({
+    ...edited(3),
+    changeCursor: 300,
+    answers: [{ query: environmentSettingsQuery(ref), result: { ok: true, value: { view: "environment", ...view(3, 3) } } }],
+  } as never);
+  await test.edit({ environment: ref, changes: replicas(3) });
+  expect(test.write.mock.calls[0]?.[0]?.data.shows.map((q) => q.query)).toEqual(["environment"]);
+  expect(read).not.toHaveBeenCalled();
+
+  test.write.mockResolvedValueOnce({
+    ...edited(4),
+    changeCursor: 301,
+    answers: [
+      { query: environmentSettingsQuery(ref), result: { ok: true, value: { view: "environment", ...view(4, 3) } } },
+      { query: { query: "sources", environment: ref }, result: { ok: true, value: { view: "sources", sources: [], images: [] } } },
+    ],
+  } as never);
+  await test.edit({ environment: ref, changes: [{ op: "set", path: "web.image", value: "nginx:latest" }] });
+  expect(test.write.mock.calls[1]?.[0]?.data.shows.map((q) => q.query).sort()).toEqual(["environment", "sources"]);
+});
+
+it("does not invalidate or refetch environments or pr_plans on plain scalar edits, while structural commands still invalidate them", async () => {
+  const test = setup(view(2, 1));
+  const read = vi.mocked(functions.readStoreViewServerFn);
+  read.mockClear();
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={test.scope.queryClient}>{children}</QueryClientProvider>;
+  const envsQuery = environmentsQuery("shop");
+  const plansQuery = { query: "pr_plans" as const, project: "shop" };
+  const envsKey = storeViewOptions("acme", test.scope, envsQuery).queryKey;
+  const plansKey = storeViewOptions("acme", test.scope, plansQuery).queryKey;
+  test.scope.queryClient.setQueryData<unknown>(envsKey, { ok: true, value: { view: "environments", project: { name: "shop" }, environments: [{ name: "production" }] } });
+  test.scope.queryClient.setQueryData<unknown>(plansKey, { ok: true, value: { view: "pr_plans", project: { name: "shop" }, plans: [] } });
+  renderHook(() => useStoreView("acme", envsQuery), { wrapper });
+  renderHook(() => useStoreView("acme", plansQuery), { wrapper });
+
+  const inFlight = deferred<StoreResult<ConfigWritten>>();
+  test.write.mockImplementationOnce(() => inFlight.promise);
+  const pending = test.edit({ environment: ref, changes: replicas(3) });
+  await waitFor(() => expect(test.write).toHaveBeenCalledTimes(1));
+  // Own-write SSE echo arrives while the scalar edit is in flight.
+  refetchStoreViews("acme", test.scope, ["store_environment"], 400);
+  inFlight.resolve({
+    ...edited(3),
+    changeCursor: 400,
+    answers: [{ query: environmentSettingsQuery(ref), result: { ok: true, value: { view: "environment", ...view(3, 3) } } }],
+  } as never);
+  await pending;
+
+  expect(read).not.toHaveBeenCalled();
+  expect(test.scope.queryClient.getQueryState(envsKey)?.isInvalidated).toBe(false);
+  expect(test.scope.queryClient.getQueryState(plansKey)?.isInvalidated).toBe(false);
+
+  // Structural commands still invalidate environments and pr_plans.
+  read.mockImplementation(async ({ data }) => ({
+    ok: true,
+    value: data.query.query === "environments"
+      ? { view: "environments", project: { name: "shop" }, environments: [{ name: "production" }, { name: "staging" }] }
+      : data.query.query === "pr_plans"
+        ? { view: "pr_plans", project: { name: "shop" }, plans: [] }
+        : { view: "environment", ...test.store.current },
+  }) as never);
+  test.write.mockResolvedValueOnce({ ok: true, value: { written: "environment" } as never, answers: [] });
+  await test.writer.commit({ command: "create_environment", id: "env-2", project: "shop", name: "staging", from: "production" });
+  expect(read.mock.calls.some(([{ data }]) => data.query.query === "environments")).toBe(true);
+
+  read.mockClear();
+  test.write.mockResolvedValueOnce({ ok: true, value: { written: "pr_plans" } as never, answers: [] });
+  await test.writer.commit({ command: "set_pr_plan", project: "shop", repository: "acme/web", start_from: "production" });
+  expect(read.mock.calls.some(([{ data }]) => data.query.query === "pr_plans")).toBe(true);
+});
+
 it("words a command's conflict as the Store does: a taken domain isn't a stale revision", async () => {
   const test = setup(view(2, 1));
   const error = vi.spyOn(toast, "error").mockImplementation(() => "toast");

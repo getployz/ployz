@@ -10,12 +10,10 @@ use std::time::{Duration, Instant};
 
 use chrono::DateTime;
 use clap::ArgMatches;
-use futures_util::{StreamExt, stream};
 use ployz_core::{
-    Claim, CopyRefusal, DockerVolumeName, ExpectedCopy, Hint, InspectVolumeCopyRequest, MachineId,
-    MachineName, MachineTarget, Namespace, PoolRead, RpcErrorCode, RuntimeView,
-    SetVolumeCopyRefused, SetVolumeCopyRequest, Snapshot, TrashId, VOLUME_FLOOR_CAPABILITY,
-    VolumeCopy, VolumeGen, WantedCopy, WriterEpoch, op,
+    CopyRefusal, DockerVolumeName, ExpectedCopy, Hint, MachineId, MachineName, MachineTarget,
+    Namespace, SetVolumeCopyRefused, SetVolumeCopyRequest, Snapshot, VolumeCopy, VolumeGen,
+    WantedCopy, WriterEpoch, op,
 };
 use ployz_store::{EnvironmentSummary, NamespacesQuery, VolumeId, VolumeName};
 use serde::Serialize;
@@ -28,28 +26,9 @@ use crate::connect::TARGET_RPC_TIMEOUT;
 const BUSY_PATIENCE: Duration = Duration::from_secs(60);
 /// How long between two sends to a Machine that answered `busy`.
 const BUSY_POLL: Duration = Duration::from_secs(5);
-const INSPECTS_AT_ONCE: usize = 8;
-
-/// What one member Server reported for the Volume, or why it didn't. A Machine the entry
-/// lists only by ID goes by that ID.
-#[derive(Debug)]
-pub(crate) struct Seen {
-    pub(super) id: MachineId,
-    pub(super) name: String,
-    pub(super) copy: Result<Option<VolumeCopy>, Unseen>,
-    /// Which Pool it read, when asked to prove and it knows how.
-    pub(super) read: Option<PoolRead>,
-    /// The Volume's entries a restore pinned there, when asked to prove and it knows how.
-    pub(super) pinned: Option<Vec<TrashId>>,
-}
-
-#[derive(Debug)]
-pub(super) enum Unseen {
-    /// Its copy is unknown: it did not answer, is down, or is still arriving at the entry.
-    Silent(String),
-    /// It holds a copy but advertises no Volume floor, so it would ignore the run's `gen`.
-    Unfenced,
-}
+#[cfg(test)]
+pub(crate) use crate::volume::restore::Unseen;
+pub(crate) use crate::volume::restore::{Seen, answered, copies};
 
 #[derive(Debug)]
 #[expect(
@@ -158,41 +137,6 @@ pub(super) fn plan(
     })
 }
 
-/// Refuses unless every member Server answered, and each one holding a copy runs a Ployz that
-/// fences it: a copy on a Server that didn't could become a second writer.
-pub(super) fn answered(volume: &dyn std::fmt::Display, seen: &[Seen]) -> Result<(), Error> {
-    let silent: Vec<String> = seen
-        .iter()
-        .filter_map(|seen| match &seen.copy {
-            Err(Unseen::Silent(why)) => Some(format!("{} {why}", seen.name)),
-            Ok(_) | Err(Unseen::Unfenced) => None,
-        })
-        .collect();
-    if !silent.is_empty() {
-        return Err(Error::unavailable(format!(
-            "Restore needs every Server to answer, since a copy on one that didn't would become a second writer. {}",
-            silent.join("; ")
-        )));
-    }
-    let unfenced: Vec<&str> = seen
-        .iter()
-        .filter(|seen| matches!(seen.copy, Err(Unseen::Unfenced)))
-        .map(|seen| seen.name.as_str())
-        .collect();
-    if !unfenced.is_empty() {
-        return Err(Error::coded(
-            RpcErrorCode::Unsupported,
-            format!(
-                "{} {} a copy of {volume} but {} a Ployz too old for Restore; upgrade Ployz there first",
-                unfenced.join(", "),
-                if unfenced.len() == 1 { "holds" } else { "hold" },
-                if unfenced.len() == 1 { "runs" } else { "run" },
-            ),
-        ));
-    }
-    Ok(())
-}
-
 pub(super) fn newest(copy: &VolumeCopy) -> Option<&Snapshot> {
     match copy {
         VolumeCopy::Root { newest, .. } | VolumeCopy::Slot { newest, .. } => newest.as_ref(),
@@ -247,88 +191,6 @@ pub(super) fn docker_volume(
         })?;
     let docker = ployz_store::docker_volume(&namespace, volume_id.as_str())?;
     Ok((namespace, docker))
-}
-
-/// What every member Server in `view` reports for `docker`, sorted by name. A Server that
-/// can't say is [`Unseen`], with why. With `prove`, each is asked which Pool it read and
-/// what a restore pinned there.
-pub(crate) async fn copies(
-    client: &crate::connect::Client,
-    view: &RuntimeView,
-    docker: &DockerVolumeName,
-    prove: bool,
-) -> Vec<Seen> {
-    // A Server Docker-only now may still hold a Pool it can't import, so every member answers.
-    let inspects: Vec<_> = view
-        .decoded_machines()
-        .map(|row| seen_on(client, row, docker, prove))
-        .collect();
-    let mut seen: Vec<Seen> = stream::iter(inspects)
-        .buffer_unordered(INSPECTS_AT_ONCE)
-        .collect()
-        .await;
-    seen.extend(view.incomplete_machines().map(|id| Seen {
-        id,
-        name: id.to_string(),
-        copy: Err(Unseen::Silent(
-            "is still arriving at the Server this connects through".to_owned(),
-        )),
-        read: None,
-        pinned: None,
-    }));
-    seen.sort_by(|a, b| a.name.cmp(&b.name));
-    seen
-}
-
-/// What `observed` reports for `docker`, or why it can't say.
-async fn seen_on(
-    client: &crate::connect::Client,
-    observed: &ployz_core::MachineRow,
-    docker: &DockerVolumeName,
-    prove: bool,
-) -> Seen {
-    let (copy, read, pinned) = if observed.invites_rpc() {
-        let inspected = client
-            .call_shared::<op::InspectVolumeCopy>(
-                InspectVolumeCopyRequest {
-                    name: docker.clone(),
-                    prove,
-                },
-                Call::once()
-                    .to(&MachineTarget::from(&observed.machine.id))
-                    .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
-            )
-            .await
-            .map_err(crate::connect::rpc_error);
-        let unfenced = observed.machine.runtime.claim(VOLUME_FLOOR_CAPABILITY) == Claim::Lacks;
-        match inspected {
-            Ok(view) if unfenced && view.copy.is_some() => {
-                (Err(Unseen::Unfenced), view.read, view.pinned)
-            }
-            Ok(view) => (Ok(view.copy), view.read, view.pinned),
-            Err(error) => (
-                Err(Unseen::Silent(format!(
-                    "did not answer ({})",
-                    error.message
-                ))),
-                None,
-                None,
-            ),
-        }
-    } else {
-        (
-            Err(Unseen::Silent("is down or hasn't joined yet".to_owned())),
-            None,
-            None,
-        )
-    };
-    Seen {
-        id: observed.machine.id,
-        name: observed.machine.name.to_string(),
-        copy,
-        read,
-        pinned,
-    }
 }
 
 /// `ployz volume restore VOLUME --from SERVER` on a Cluster with no Cloud.

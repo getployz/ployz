@@ -257,6 +257,52 @@ export const readHostReadings = Effect.fn("MetricsStore.hostReadings")(function*
   return { rows, disk, latest };
 });
 
+const METER_METRICS = [HOST_METRICS.cpu, HOST_METRICS.memoryTotal, HOST_METRICS.memoryAvailable].map((name) => `'${name}'`).join(", ");
+
+const latestByMachineRow = Schema.Struct({ machine: Schema.String, readings: Schema.Number, latest: Schema.Number });
+
+/** CPU and memory host rows across every Machine in the Organization, plus each Machine's latest reading timestamp. */
+export const readOrganizationHostMeterReadings = Effect.fn("MetricsStore.organizationHostMeterReadings")(function* (
+  organizationId: string, range: StoreRange, at: number,
+) {
+  const since = Math.min(range.window.from, at - 60_000);
+  const [rows, latestRows] = yield* Effect.all([
+    queryObserveOrg(organizationId, `
+    SELECT MetricName AS metric,
+      ResourceAttributes['ployz.machine'] AS machine,
+      ${identity("Attributes['cpu']", "Attributes['state']", "''", "''")} AS series,
+      Attributes['state'] AS state,
+      '' AS direction,
+      '' AS device,
+      '' AS operation,
+      ${BUCKET} AS bucket,
+      ${SAMPLED_AT} AS sampledAt,
+      ${SAMPLES} AS samples,
+      ${VALUE} AS value
+    FROM otel.otel_metrics_sum
+    WHERE OrgId = {org:String}
+      AND MetricName IN (${METER_METRICS})
+      AND ResourceAttributes['ployz.machine'] != ''
+      AND ${IN_RANGE}
+    GROUP BY metric, machine, series, state, bucket
+    ORDER BY bucket`, params(bounds(range)), metricRow),
+    queryObserveOrg(organizationId, `
+    SELECT ResourceAttributes['ployz.machine'] AS machine,
+      toUInt32(count()) AS readings,
+      ${SAMPLED_AT} AS latest
+    FROM otel.otel_metrics_sum
+    WHERE OrgId = {org:String}
+      AND ResourceAttributes['ployz.machine'] != ''
+      AND TimeUnix >= fromUnixTimestamp64Milli({since:Int64})
+    GROUP BY machine`, params({ since }), latestByMachineRow),
+  ]);
+  const latestByMachine = new Map<string, number>();
+  for (const row of latestRows) {
+    if (row.readings > 0) latestByMachine.set(row.machine, row.latest);
+  }
+  return { rows, latestByMachine };
+});
+
 /**
  * Crash events are log records. Their attributes sit on the record or, when the Collector lifts them, on the resource,
  * so each is read from the record first. The same event can arrive twice, so one row per `ployz.event.id` is kept.

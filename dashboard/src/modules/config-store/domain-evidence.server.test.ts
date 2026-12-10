@@ -250,4 +250,36 @@ describe("gatherDomainEvidence for batch commands", () => {
     expect(topLevel.calls.claimed).toEqual([["org-batch", "add_domain"]]);
     expect(topLevel.calls.reserve).toBe(0);
   });
+
+  it("skips the redundant Store pre-read on domains reads when Cloudflare is inactive, and supplies cluster_domain for canvas reads", async () => {
+    let storeReads = 0;
+    const countingRead: StoreRead = () => {
+      storeReads += 1;
+      return Promise.reject(new Error("should not pre-read domains without Cloudflare"));
+    };
+    const deps = {
+      activeCloudflare: () => Effect.succeed(null),
+      loadClusterDomain: () => Effect.succeed(hostedRow),
+      reserveClusterDomain: () => Effect.succeed(hostedRow),
+      requireClaimed: () => Effect.succeed(undefined),
+    };
+    const domainsEffect = gatherDomainEvidence(
+      "org-domains-no-cf",
+      { operation: "read", query: { query: "domains", environment: here, service: null } },
+      countingRead,
+      { freshObservation: true, frame: Effect.succeed(null) },
+    ).pipe(Effect.provideService(DomainEvidenceDeps, deps)) as Effect.Effect<ConfigDomainEvidence, unknown>;
+    const domainsEvidence = await Effect.runPromise(domainsEffect);
+    expect(storeReads).toBe(0);
+    expect(domainsEvidence.cluster_domain?.name).toBe("acme.ployz.test");
+
+    const canvasEffect = gatherDomainEvidence(
+      "org-canvas-domain",
+      { operation: "read", query: { query: "canvas", environment: here } },
+      countingRead,
+    ).pipe(Effect.provideService(DomainEvidenceDeps, deps)) as Effect.Effect<ConfigDomainEvidence, unknown>;
+    const canvasEvidence = await Effect.runPromise(canvasEffect);
+    expect(storeReads).toBe(0);
+    expect(canvasEvidence.cluster_domain?.name).toBe("acme.ployz.test");
+  });
 });

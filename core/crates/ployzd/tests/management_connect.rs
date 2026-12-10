@@ -1331,8 +1331,9 @@ async fn contract() {
         .unwrap();
     drop(channel);
 
-    // Exercise Cloud's actual SDK path. A replaced key's refusal is not confirmation;
-    // the SDK must preserve the daemon's identity refusal.
+    // Exercise ployz-connect's management transport path (ployz::sdk's boundary is
+    // covered by ployz's sdk_management_client tests). A replaced key's refusal is not
+    // confirmation; the transport must preserve the daemon's identity refusal.
     let session = ployz_connect::connect::connect_connections(
         vec![connection(&capability)],
         connector.clone(),

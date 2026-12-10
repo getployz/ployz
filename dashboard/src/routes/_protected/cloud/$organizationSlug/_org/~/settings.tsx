@@ -1,10 +1,11 @@
+import { Suspense, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
-import type { ReactNode } from "react";
 import { Effect, Option, Schema } from "effect";
 import { prefetchRemote } from "#/collections/route-data";
 import { prefetchRemoteWithStoreViews } from "#/modules/config-store/store.route-data";
 import { DashboardPage } from "#/components/dashboard-page";
+import { Skeleton } from "#/components/ui/skeleton";
 import { ORGANIZATION_SETTINGS_SECTIONS, type OrganizationSettingsSection } from "#/components/shell/dashboard-navigation-model";
 import { CONNECT_NOTICES, OFFER_MAX_LENGTH } from "#/modules/github/github-connect";
 import { githubOfferQueryOptions, organizationGithubQueryOptions } from "#/modules/github/github-connect.queries";
@@ -103,13 +104,29 @@ function RouteComponent() {
   return (
     <DashboardPage width="content" title="Organization">
       {/* The rail, or on phones the strip under the top bar, picks the section. */}
-      <Section
-        organizationSlug={organizationSlug}
-        connect={connect}
-        offer={offer}
-        clearConnectSearch={() => void navigate({ search: { section }, replace: true })}
-      />
+      <Suspense fallback={<SettingsSectionPending />}>
+        <Section
+          organizationSlug={organizationSlug}
+          connect={connect}
+          offer={offer}
+          clearConnectSearch={() => void navigate({ search: { section }, replace: true })}
+        />
+      </Suspense>
     </DashboardPage>
+  );
+}
+
+function SettingsSectionPending() {
+  return (
+    <div aria-hidden className="flex flex-col gap-6">
+      {[0, 1].map((section) => (
+        <div key={section} className="flex flex-col gap-3 rounded-xl border p-4">
+          <Skeleton className="h-5 w-40" />
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-10 w-full" />
+        </div>
+      ))}
+    </div>
   );
 }
 
