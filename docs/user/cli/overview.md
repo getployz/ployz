@@ -124,13 +124,19 @@ An agent app can also use the Ployz tools without the CLI; see
 by hand for every project:
 
 ```sh
-ployz login --agent --env staging
 claude mcp add -s user ployz -- ployz mcp
 ```
 
-For Codex, run `codex mcp add ployz -- ployz mcp`. `ployz mcp` doesn't use your login. It acts as
-this computer's agent login, which `ployz login --agent` adds beside yours. Until you add one,
-every tool call fails and names the command.
+For Codex, run `codex mcp add ployz -- ployz mcp`.
+
+`ployz mcp` acts as you, counted as an agent. Where the environment's **Agent deploys** is
+**Allow**, its deploys sign with this computer's device key and go out like yours. Where it's
+**Ask first**, it asks you in the agent's app, or gives a link when the app can't ask. Attaching a
+volume's existing data always asks. Deleting something also asks unless **Destructive deploys** is
+**Allow**. See [Deploy with AI agents](../account/deploy-with-ai-agents.md).
+
+If this computer has an [agent login](#log-an-agent-in), or `PLOYZ_KEY` is set, `ployz mcp` acts
+as that instead and never uses the device key.
 
 ### Log an agent in
 
@@ -154,7 +160,7 @@ PLOYZ_LOGIN=agent ployz deploy --env staging --approve link
 
 Like a CI key, it signs a new image, variables and start command by itself with
 `ployz deploy --image SERVICE=IMAGE --var SERVICE.NAME=VALUE --start-command SERVICE=COMMAND`;
-see [Deploy from CI with a key](../deploy/deployments.md#deploy-from-ci-with-a-key). The MCP
+see [Deploy from CI with a key](../deploy/deployments.md#deploy-from-ci-with-a-key). Its MCP
 tools sign nothing, so their deploys that change a service wait for a person.
 
 An agent login always counts as an agent, and never says yes for you. Its deploys wait for a
@@ -172,8 +178,8 @@ first line of stderr.
 Your own login still works beside it. An agent that runs commands in your terminal without
 `PLOYZ_LOGIN=agent` acts as you, and can answer your questions. Ployz counts it as an agent only
 when it recognizes one. Ployz can't stop a process that
-runs as you from reading your device key either. To keep every yes with a person, give the agent
-only `ployz mcp`, or set `PLOYZ_LOGIN=agent` in its environment.
+runs as you from reading your device key either. To keep every yes with a person, add an agent
+login and set `PLOYZ_LOGIN=agent` in the agent's environment.
 
 There is one agent login per computer. To replace it, run `ployz logout --agent`, which revokes
 its token and removes its key from your servers, then `ployz login --agent` again. Once its token
