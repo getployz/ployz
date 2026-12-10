@@ -957,6 +957,7 @@ fn row_words(row: &ployz_core::authority::SummaryRow) -> String {
             before,
             after,
             digest,
+            ..
         } => {
             let mut words = match before {
                 Some(before) => format!("{before} → {after}"),
@@ -1028,7 +1029,7 @@ fn show_signed(summary: &ployz_core::authority::ChangeSummary, width: usize) {
             shown = format!("{shown}:{tag}");
         }
         if let Some(digest) = &image.digest {
-            shown = format!("{shown} ({})", digest.get(..12).unwrap_or(digest));
+            shown = format!("{shown} (sha256:{digest})");
         }
         row("Image", shown);
     }

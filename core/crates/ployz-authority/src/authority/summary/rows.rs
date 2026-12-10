@@ -5,6 +5,7 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use super::{StorageView, VariableChange, VariablePart, VariableView};
+use crate::authority::rule::CommitSha;
 use crate::{
     EnvPart, EnvValue, HostBind, HttpProtocol, IngressLogin, LoginPaths, PortPublication,
     RequestedServiceSpec, TransportProtocol, authority::shown::Shown,
@@ -43,6 +44,10 @@ pub enum RowShows {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         digest: Option<String>,
+        /// The whole digest or commit `after` stands for, for a reader to copy.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        full: Option<String>,
     },
     Chips {
         chips: Vec<RowChip>,
@@ -80,7 +85,12 @@ pub struct ConfigDiff {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
 pub struct DiffLine {
     pub sign: DiffSign,
+    /// The line without its `\n`, each control or format character written as its escape.
     pub text: String,
+    /// The file's last line, with no `\n` after it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub unterminated: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, TS)]
@@ -157,6 +167,16 @@ impl SummaryRow {
         Self::new(label, RowRisk::None, plain(before, after))
     }
 
+    pub(super) fn commit(repository: &str, git_ref: &str, commit: &CommitSha) -> Self {
+        let words = Shown::text(repository)
+            .and_words(" on ")
+            .and_text(git_ref)
+            .and_words(" at ")
+            .and_text(&commit.short());
+        Self::new("Commit", RowRisk::None, plain(None, words.to_string()))
+            .with_full(Some(commit.to_string()))
+    }
+
     pub(super) fn mount(mount: &StorageView) -> Self {
         let data = match mount.fresh && !mount.confirm {
             true => "new",
@@ -184,6 +204,14 @@ impl SummaryRow {
         }
         self
     }
+
+    pub(super) fn with_full(mut self, full: Option<String>) -> Self {
+        if let RowShows::Value { full: shown, .. } = &mut self.shows {
+            *shown = full;
+        }
+        self
+    }
+
 }
 
 pub(super) enum Compared {
@@ -202,6 +230,7 @@ fn plain(before: Option<String>, after: String) -> RowShows {
         before,
         after,
         digest: None,
+        full: None,
     }
 }
 
@@ -473,7 +502,13 @@ pub(super) fn ports(
         let mark = match was.as_ref().map(|was| was.get(&key)) {
             None => None,
             Some(None) => Some(VariableChange::Added),
-            Some(Some((_, old))) if *old != change => Some(VariableChange::Changed),
+            Some(Some((_, old))) if *old != change => {
+                ports.push(PortChange {
+                    mark: Some(VariableChange::Removed),
+                    ..old.clone()
+                });
+                Some(VariableChange::Added)
+            }
             Some(Some(_)) => continue,
         };
         domain |= ingress;
@@ -590,8 +625,8 @@ fn text_diff(before: &[u8], after: &[u8]) -> Vec<DiffLine> {
     let (Ok(before), Ok(after)) = (std::str::from_utf8(before), std::str::from_utf8(after)) else {
         return Vec::new();
     };
-    let old: Vec<&str> = before.lines().collect();
-    let new: Vec<&str> = after.lines().collect();
+    let old: Vec<&str> = before.split_inclusive('\n').collect();
+    let new: Vec<&str> = after.split_inclusive('\n').collect();
     let signed = match old.len().saturating_mul(new.len()) > DIFF_CELLS {
         true => (old.iter().map(|line| (DiffSign::Removed, *line)))
             .chain(new.iter().map(|line| (DiffSign::Added, *line)))
@@ -611,24 +646,45 @@ fn text_diff(before: &[u8], after: &[u8]) -> Vec<DiffLine> {
     let mut lines = Vec::new();
     for (index, (sign, text)) in signed.into_iter().enumerate() {
         if near(index) {
-            lines.push(DiffLine {
-                sign,
-                text: text.to_owned(),
-            });
+            lines.push(DiffLine::of(sign, text));
         } else if lines
             .last()
             .is_none_or(|line: &DiffLine| line.sign != DiffSign::Gap)
         {
-            lines.push(DiffLine {
-                sign: DiffSign::Gap,
-                text: String::new(),
-            });
+            lines.push(DiffLine::of(DiffSign::Gap, "\n"));
         }
     }
     if lines.last().is_some_and(|line| line.sign == DiffSign::Gap) {
         lines.pop();
     }
     lines
+}
+
+impl DiffLine {
+    fn of(sign: DiffSign, line: &str) -> Self {
+        let (text, unterminated) = match line.strip_suffix('\n') {
+            Some(text) => (text, false),
+            None => (line, true),
+        };
+        let mut shown = String::with_capacity(text.len());
+        for c in text.chars() {
+            match c {
+                '\r' => shown.push_str("\\r"),
+                '\t' => shown.push_str("\\t"),
+                c if super::super::trusted_key::unprintable(c)
+                    || matches!(c, '\u{2028}' | '\u{2029}') =>
+                {
+                    shown.extend(c.escape_unicode());
+                }
+                c => shown.push(c),
+            }
+        }
+        Self {
+            sign,
+            text: shown,
+            unterminated,
+        }
+    }
 }
 
 fn longest_common_lines<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<(DiffSign, &'a str)> {

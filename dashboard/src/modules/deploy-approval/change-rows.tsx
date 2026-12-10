@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { VersionsDraft } from "@ployz/sdk";
-import { ArrowRightIcon, LockIcon, PackageIcon, TriangleAlertIcon } from "lucide-react";
+import { ArrowRightIcon, BanIcon, LockIcon, PackageIcon, TriangleAlertIcon } from "lucide-react";
+import { CopyButton } from "#/components/copy-button";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
@@ -65,6 +66,7 @@ function ChangeRow({ row, summary, names }: { row: Row; summary: Summary; names:
             <span className={tone[risk]}>{shows.after}</span>
           </span>
           {shows.digest === undefined ? null : <span className="font-mono text-xs text-muted-foreground">{shows.digest.slice(0, 7)}</span>}
+          {shows.full === undefined ? null : <CopyButton value={shows.full} label={row.label === "Commit" ? "Copy commit" : "Copy digest"} size="icon-xs" title={shows.full} />}
         </Line>
       );
     case "chips":
@@ -123,6 +125,7 @@ function ChangeRow({ row, summary, names }: { row: Row; summary: Summary; names:
                   {file.lines.map((line, index) => (
                     <span key={index} className={cn("block", line.sign === "removed" && "text-destructive", (line.sign === "kept" || line.sign === "gap") && "text-muted-foreground")}>
                       {line.sign === "gap" ? "…" : `${line.sign === "added" ? "+" : line.sign === "removed" ? "-" : " "} ${line.text}`}
+                      {line.unterminated ? <BanIcon role="img" aria-label="No newline at end of file" className="ml-1 inline size-3 align-middle text-muted-foreground" /> : null}
                     </span>
                   ))}
                 </span>
@@ -209,12 +212,14 @@ function Line({ row, children }: { row: Pick<Row, "risk" | "subject" | "label">;
   );
 }
 
+const escaped = (text: string) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => `\\u{${c.codePointAt(0)?.toString(16)}}`);
+
 function sealedFrom(summary: Summary, name: string, names: ServiceNames) {
   const parts = summary.variables.find((variable) => variable.name === name)?.value ?? [];
   const labels = parts.flatMap((part) => {
     if (part.kind !== "sealed") return [];
     const from = part.service ?? (part.service_id === undefined ? undefined : names.get(part.service_id) ?? "another service");
-    const words = [part.key === name ? null : `as ${part.key}`, from === undefined || from === summary.service ? null : `from ${from}`];
+    const words = [part.key === name ? null : `as ${escaped(part.key)}`, from === undefined || from === summary.service ? null : `from ${from}`];
     const label = words.filter((word) => word !== null).join(" ");
     return label === "" ? [] : [label];
   });

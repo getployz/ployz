@@ -976,6 +976,7 @@ export const SENTRY: VersionsDraft = {
             "after": "nginx:1.28-alpine",
             "before": "nginx:1.27-alpine",
             "digest": "65645c7bb6a0",
+            "full": "sha256:65645c7bb6a02222222222222222222222222222222222222222222222222222",
             "kind": "value"
           }
         },
@@ -1038,6 +1039,29 @@ export const SENTRY: VersionsDraft = {
                 ],
                 "mark": "added",
                 "name": "sentry.conf.py"
+              },
+              {
+                "lines": [
+                  {
+                    "sign": "removed",
+                    "text": "allow 10.0.0.0/8;"
+                  },
+                  {
+                    "sign": "added",
+                    "text": "allow 10.0.0.0/8;\\r"
+                  },
+                  {
+                    "sign": "removed",
+                    "text": "deny all;"
+                  },
+                  {
+                    "sign": "added",
+                    "text": "deny all;\\u{202e}",
+                    "unterminated": true
+                  }
+                ],
+                "mark": "changed",
+                "name": "nginx.conf"
               }
             ],
             "kind": "configs"
@@ -1197,7 +1221,7 @@ export const NEW_SOURCE: VersionsDraft = {
   ...NEW_SERVICE,
   summaries: NEW_SERVICE.summaries.map((summary) => ({
     ...summary,
-    rows: summary.rows.map((row) => row.label === "Image" ? { label: "Commit", risk: "none", shows: { kind: "value", after: "fb91d13" } } : row),
+    rows: summary.rows.map((row) => row.label === "Image" ? { label: "Commit", risk: "none", shows: { kind: "value", after: "acme/postgres on main at fb91d1365a9a", full: "fb91d1365a9a917736dbcba6200ed9e082bd9958" } } : row),
     source: {
       repository: "acme/postgres",
       source: { repository_id: 4243, repository: "acme/postgres", git_ref: "main", commit: "fb91d1365a9a917736dbcba6200ed9e082bd9958", policy: "0".repeat(64) },

@@ -14,7 +14,10 @@ export function proposalChangesOptions(queryClient: QueryClient, organizationSlu
         data: { organizationSlug, environment: command.environment, services: [...command.services ?? []], rule: true, ...pickedAt(command) },
       });
       const prepared = await prepareDeploy(command, async () => planned, ownerLookup(queryClient, organizationSlug));
-      return prepared.kind === "ask" && prepared.ask.draft !== null ? prepared.ask : null;
+      const draft = prepared.kind === "ask" ? prepared.ask.draft : null;
+      const picks = planned.kind === "plan" ? planned.plan.picks ?? [] : [];
+      if (draft === null && picks.length === 0) return null;
+      return { draft, names: prepared.kind === "ask" ? prepared.ask.names : new Map<string, string>(), picks };
     },
   });
 }
