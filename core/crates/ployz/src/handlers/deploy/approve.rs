@@ -394,17 +394,20 @@ fn sign_asking(
             held: held.as_ref(),
         }),
     };
-    let approved =
-        ApprovedChange::of(&target, &namespace, (&pins, &sources), &mounts).map_err(|error| {
-            match error {
-                ChangeError::Digest(error) => Error::command(error),
-                ChangeError::Mounts(error) => Error::caused(
-                    RpcErrorCode::InvalidArgument,
-                    "Can't sign this deploy",
-                    error,
-                ),
-            }
-        })?;
+    let approved = match ApprovedChange::of(&target, &namespace, (&pins, &sources), &mounts) {
+        Ok(approved) => approved,
+        Err(ChangeError::Mounts(_)) if unweighed && form.is_some() => {
+            return Ok(Outcome::AskWithServersEvidence);
+        }
+        Err(ChangeError::Digest(error)) => return Err(Error::command(error)),
+        Err(ChangeError::Mounts(error)) => {
+            return Err(Error::caused(
+                RpcErrorCode::InvalidArgument,
+                "Can't sign this deploy",
+                error,
+            ));
+        }
+    };
     show(&approved, flag(matches, "show-signed"));
     let moves = birth::moves(&target, &namespace, &before);
     let volumes = match moves.is_empty() {
@@ -1672,17 +1675,16 @@ fn form_lines(
     let mut services: Vec<&str> = (approved.iter())
         .filter(|change| !change.summary.is_unchanged())
         .map(|change| change.service.as_str())
-        .chain(
-            (changes.iter())
-                .filter(|change| {
-                    change.node.node_type == EnvironmentNodeType::Service
-                        && change.lifecycle != ReviewLifecycleKind::Delete
-                })
-                .map(|change| change.name.as_str()),
-        )
         .collect();
-    services.sort_unstable();
-    services.dedup();
+    if services.is_empty() {
+        services = (changes.iter())
+            .filter(|change| {
+                change.node.node_type == EnvironmentNodeType::Service
+                    && change.lifecycle != ReviewLifecycleKind::Delete
+            })
+            .map(|change| change.name.as_str())
+            .collect();
+    }
     if services.is_empty() && removed.is_empty() {
         services = self::services(approved, rule, picked);
     }
