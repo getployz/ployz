@@ -116,7 +116,10 @@ pub fn run() -> Result<(), Error> {
         .get_one::<String>("color")
         .map_or("", String::as_str);
     // Before `ui::init`, which settles whether this run can ask.
-    let login = crate::agent_login::select(&command_path(&matches));
+    let login = crate::agent_login::select(
+        &command_path(&matches),
+        config_path(leaf_matches(&matches)).ok().as_deref(),
+    );
     crate::ui::init(answers_in_json(&matches), crate::ui::Color::named(color));
     // An agent or a script says why it runs a command, and the run is reported once.
     let internal = verbs::find(&command_path(&matches))

@@ -1,9 +1,3 @@
-//! This computer's agent login: an agent token in Ployz Cloud and an agent key each Server
-//! trusts through a Grant this computer's Device signed. It sits beside the full login, in
-//! `agent.json`. A process acts as the agent when `PLOYZ_LOGIN=agent` is set or it is
-//! `ployz mcp`: it then reaches Cloud with the agent token, signs with the agent key, never
-//! opens the Device key, and answers no question itself.
-
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,13 +12,11 @@ use crate::failure::Failure;
 
 // Process config: decided before dispatch, read from any thread.
 static ACTING: AtomicBool = AtomicBool::new(false);
+static SERVING: AtomicBool = AtomicBool::new(false);
 
-/// Decide, before dispatch, which login this process acts as: `ployz mcp` and
-/// `PLOYZ_LOGIN=agent` act as the agent, anything else as the full login.
-///
-/// # Errors
-/// Returns a usage error for a `PLOYZ_LOGIN` other than `agent`.
-pub(crate) fn select(path: &str) -> Result<(), Failure> {
+pub(crate) fn select(path: &str, config: Option<&Path>) -> Result<(), Failure> {
+    let serving = path == "mcp";
+    SERVING.store(serving, Ordering::Relaxed);
     let agent = match std::env::var_os(crate::env::LOGIN) {
         Some(value) if value == "agent" => true,
         Some(value) if !value.is_empty() => {
@@ -33,10 +25,18 @@ pub(crate) fn select(path: &str) -> Result<(), Failure> {
                 crate::env::LOGIN
             )));
         }
-        _ => path == "mcp",
+        _ => {
+            serving
+                && (crate::cloud::account::env_token().is_some()
+                    || config.is_none_or(|config| AgentLogin::path(config).exists()))
+        }
     };
     ACTING.store(agent, Ordering::Relaxed);
     Ok(())
+}
+
+pub(crate) fn serving_mcp() -> bool {
+    SERVING.load(Ordering::Relaxed)
 }
 
 /// Whether `PLOYZ_LOGIN` names the agent login, so nothing else stands in for it.

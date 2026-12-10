@@ -104,7 +104,7 @@ fn aligned() -> bool {
 }
 
 pub(crate) fn stream(line: impl Display) {
-    if json() {
+    if json() || crate::agent_login::serving_mcp() {
         note(line);
     } else {
         let _ = writeln!(super::stdout(), "{line}");

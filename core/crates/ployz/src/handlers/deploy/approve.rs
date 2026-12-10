@@ -109,6 +109,27 @@ pub(in crate::handlers) fn sign(
     edits: &[ServiceEdit],
     at: &BTreeMap<ServiceName, CommitSha>,
 ) -> Result<Option<DeviceApproval>, Error> {
+    signed(
+        matches,
+        store,
+        (environment, services),
+        (edits, at),
+        Consent::Terminal,
+    )
+}
+
+pub(in crate::handlers) enum Consent<'a> {
+    Terminal,
+    Form(&'a dyn Fn(&[String]) -> Result<(), Error>),
+}
+
+pub(in crate::handlers) fn signed(
+    matches: &ArgMatches,
+    store: &Store,
+    (environment, services): (&EnvironmentRef, &[ServiceName]),
+    (edits, at): (&[ServiceEdit], &BTreeMap<ServiceName, CommitSha>),
+    by: Consent<'_>,
+) -> Result<Option<DeviceApproval>, Error> {
     let plan_query = PlanQuery {
         reapply: Vec::new(),
         environment: environment.clone(),
@@ -213,11 +234,17 @@ pub(in crate::handlers) fn sign(
             json!({ "service": pick.builder_service, "commit": pick.commit }),
         ));
     }
-    let decided = match unasked(matches) {
+    let form = match by {
+        Consent::Form(form) => Some(form),
+        Consent::Terminal => None,
+    };
+    let decided = match unasked(matches) || form.is_some() {
         true => Some(decision(store, &plan.environment, &plan.changes)?),
         false => None,
     };
-    if let Some(decided) = &decided {
+    if let Some(decided) = &decided
+        && (form.is_none() || decided.effect == Effect::Deny)
+    {
         refused(decided)?;
     }
     let now = Timestamp::now();
@@ -372,6 +399,20 @@ pub(in crate::handlers) fn sign(
         ));
     }
     if approved.is_empty() && source.is_none() && selecting.is_empty() {
+        if let (Some(form), Some(decided)) = (form, &decided)
+            && !signs_unasked(
+                decided,
+                false,
+                (&approved, None, None),
+                store.again().switch("yes"),
+            )
+        {
+            form(&form_lines(
+                (&namespace, &approved, None, &[]),
+                None,
+                (&picks, &plan.changes, &[]),
+            ))?;
+        }
         return Ok(Some(DeviceApproval {
             versions: Vec::new(),
             version: plan.version,
@@ -415,8 +456,43 @@ pub(in crate::handlers) fn sign(
     let rule = source
         .as_ref()
         .map(|drafted| (&drafted.summary, drafted.change));
-    let signed_at = match decided.is_some() && !signs_picks {
-        true => {
+    let signed_at = match (form, &decided) {
+        (Some(form), Some(decided)) => {
+            let unasked = signs_unasked(
+                decided,
+                signs_picks,
+                (&approved, rule, pushes.as_deref()),
+                store.again().switch("yes"),
+            );
+            if !unasked {
+                let ruled: Vec<String> = (source.iter())
+                    .flat_map(|drafted| {
+                        super::super::github_rule::lines(
+                            plan.environment.name.as_str(),
+                            &drafted.summary,
+                            pushes.is_some(),
+                        )
+                        .into_iter()
+                        .chain(
+                            (drafted.withdrawals.iter())
+                                .map(super::super::github_rule::withdrawal_line),
+                        )
+                    })
+                    .collect();
+                form(&form_lines(
+                    (
+                        &namespace,
+                        &approved,
+                        rule.map(|(summary, _)| summary),
+                        &picked_services,
+                    ),
+                    pushes.as_deref(),
+                    (&picks, &plan.changes, &ruled),
+                ))?;
+            }
+            Timestamp::now()
+        }
+        _ if decided.is_some() && !signs_picks => {
             let chosen = decided.as_ref().is_some_and(|decided| decided.chosen);
             headless(
                 (chosen, crate::ui::unattended()),
@@ -425,7 +501,7 @@ pub(in crate::handlers) fn sign(
             )?;
             Timestamp::now()
         }
-        false => consent(
+        _ => consent(
             (
                 &namespace,
                 &approved,
@@ -944,6 +1020,35 @@ pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
     }
 }
 
+fn rows(approved: &[ApprovedChange]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for change in approved
+        .iter()
+        .filter(|change| !change.summary.is_unchanged())
+    {
+        let summary = &change.summary;
+        for row in &summary.rows {
+            let mark = match row.risk {
+                ployz_core::authority::RowRisk::None => ' ',
+                ployz_core::authority::RowRisk::Loss | ployz_core::authority::RowRisk::Warning => {
+                    '!'
+                }
+            };
+            lines.push(format!("{mark} {}  {}", summary.service, row_words(row)));
+        }
+        if let Some(reviewed) = &summary.source {
+            lines.push(format!(
+                "  {}  Source  {} on {} at {}",
+                summary.service,
+                reviewed.repository,
+                reviewed.source.git_ref,
+                reviewed.source.commit.short()
+            ));
+        }
+    }
+    lines
+}
+
 fn row_words(row: &ployz_core::authority::SummaryRow) -> String {
     use ployz_core::authority::{DiffSign, RowShows, VariableChange};
     let mark = |mark: Option<VariableChange>| match mark {
@@ -1458,6 +1563,53 @@ fn consent(
         "Cancelled. Nothing signed or deployed.",
     )?;
     Ok(Timestamp::now())
+}
+
+fn signs_unasked(
+    decided: &Decision,
+    signs_picks: bool,
+    signs: (
+        &[ApprovedChange],
+        Option<(&RuleSummary, RuleChange)>,
+        Option<&str>,
+    ),
+    yes: Rerun,
+) -> bool {
+    decided.effect == Effect::Allow
+        && !signs_picks
+        && headless((decided.chosen, true), signs, yes).is_ok()
+}
+
+fn form_lines(
+    (namespace, approved, rule, picked): (
+        &Namespace,
+        &[ApprovedChange],
+        Option<&RuleSummary>,
+        &[ServiceName],
+    ),
+    pushes: Option<&str>,
+    (picks, changes, ruled): (&[Pick], &[NodeChange], &[String]),
+) -> Vec<String> {
+    let pushes = pushes.map_or_else(String::new, |pushes| format!(", then {pushes}"));
+    let services = services(approved, rule, picked);
+    let mut lines = vec![match services.is_empty() {
+        true => format!("Deploy to {namespace}{pushes}?"),
+        false => format!("Deploy {} to {namespace}{pushes}?", services.join(", ")),
+    }];
+    lines.extend(
+        (changes.iter())
+            .filter(|change| change.lifecycle == ployz_core::config::ReviewLifecycleKind::Delete)
+            .map(|change| format!("{} (delete)", change.name)),
+    );
+    lines.extend(rows(approved));
+    lines.extend(ruled.iter().cloned());
+    lines.extend(self::picked(picks));
+    let marked = marked(approved, rule);
+    if !marked.is_empty() {
+        lines.push("Needs your yes:".to_owned());
+        lines.extend(marked.iter().map(|line| format!("  {line}")));
+    }
+    lines
 }
 
 /// Lists `marked`, the mount lines a person must say yes to, each after its Service, and

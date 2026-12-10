@@ -53,12 +53,21 @@ pub(crate) fn builder(request_timeout: Duration) -> reqwest::ClientBuilder {
         .timeout(request_timeout)
 }
 
+tokio::task_local! {
+    static PERSON: ();
+}
+
+pub(crate) async fn as_person<T>(call: impl Future<Output = T>) -> T {
+    PERSON.scope((), call).await
+}
+
 /// Cloud's client; its User-Agent marks the sessions it starts as signed-in devices,
 /// and `X-Ployz-Agent` names a detected coding agent: Cloud treats a session's call that
 /// carries it as an agent's, so the agent settings apply. A CI key stays a CI key.
 pub(crate) fn client() -> Result<reqwest::Client, LoginError> {
     let mut headers = reqwest::header::HeaderMap::new();
     if let Some(agent) = crate::agent_call::agent_name()
+        .filter(|_| PERSON.try_with(|()| ()).is_err())
         .and_then(|agent| reqwest::header::HeaderValue::from_str(agent).ok())
     {
         headers.insert(AGENT_HEADER, agent);
