@@ -4,21 +4,19 @@ import { SettingsField } from "#/components/settings/settings-group";
 import { ConfirmableInput } from "#/components/store-write/confirmable-input";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
 import type { Write } from "#/modules/config-store/store-write";
-import { withFileMark } from "#/components/settings/file-mark";
 import { CommandPrefix, type CommandMode } from "./CommandPrefix";
 
 /**
  * An optional command: an input with a placeholder, blank while unset. Enter or leaving the field saves it (blank
  * unsets it); Escape puts back what's saved. A staged change shows pink, titled with what's deployed.
  */
-export function ServiceCommandField({ label, groupLabel, description, placeholder, value: stored, baselineValue, fileMark, isChanged, mode, modeChanged, validate, onCommit, children }: {
+export function ServiceCommandField({ label, groupLabel, description, placeholder, value: stored, baselineValue, isChanged, mode, modeChanged, validate, onCommit, children }: {
   label: string;
   groupLabel?: string;
   description?: string;
   placeholder: string;
   value: string | null;
   baselineValue?: string;
-  fileMark?: string;
   isChanged: boolean;
   mode?: CommandMode;
   modeChanged?: boolean;
@@ -49,6 +47,6 @@ export function ServiceCommandField({ label, groupLabel, description, placeholde
         onCancel={() => setDraft({ source: value, text: value ?? "", error: null })} onConfirm={confirm} />
   );
   return groupLabel
-    ? <SettingsField label={withFileMark(groupLabel, fileMark)} commit="confirm" control={control}>{children?.(current.text)}</SettingsField>
-    : <SettingsRow label={withFileMark(label, fileMark)} hint={description} commit="confirm" control={control}>{children?.(current.text)}</SettingsRow>;
+    ? <SettingsField label={groupLabel} commit="confirm" control={control}>{children?.(current.text)}</SettingsField>
+    : <SettingsRow label={label} hint={description} commit="confirm" control={control}>{children?.(current.text)}</SettingsRow>;
 }
