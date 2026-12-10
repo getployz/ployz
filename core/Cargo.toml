@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/ployz-model", "crates/ployz-authority", "crates/ployz-core", "crates/ployz-decide", "crates/ployz-build", "crates/ployz-ui", "crates/ployz-connect", "crates/ployz", "crates/ployz-sdk", "crates/ployz-config-wasm", "crates/ployz-store", "crates/ployz-agent-tools", "crates/ployzd-volplugin", "crates/ployzd-core", "crates/ployzd-api", "crates/ployzd", "crates/ployz-testkit", "crates/ployz-verify", "crates/sqlite-probe"]
-default-members = ["crates/ployz-model", "crates/ployz-authority", "crates/ployz-core", "crates/ployz-decide", "crates/ployz-build", "crates/ployz-ui", "crates/ployz-connect", "crates/ployz", "crates/ployz-sdk", "crates/ployz-store", "crates/ployz-agent-tools", "crates/ployzd-volplugin", "crates/ployzd-core", "crates/ployzd-api", "crates/ployzd"]
+members = ["crates/ployz-model", "crates/ployz-authority", "crates/ployz-core", "crates/ployz-decide", "crates/ployz-build", "crates/ployz-ui", "crates/ployz-connect", "crates/ployz-client", "crates/ployz", "crates/ployz-sdk", "crates/ployz-config-wasm", "crates/ployz-store", "crates/ployz-agent-tools", "crates/ployzd-volplugin", "crates/ployzd-core", "crates/ployzd-api", "crates/ployzd", "crates/ployz-testkit", "crates/ployz-verify", "crates/sqlite-probe"]
+default-members = ["crates/ployz-model", "crates/ployz-authority", "crates/ployz-core", "crates/ployz-decide", "crates/ployz-build", "crates/ployz-ui", "crates/ployz-connect", "crates/ployz-client", "crates/ployz", "crates/ployz-sdk", "crates/ployz-store", "crates/ployz-agent-tools", "crates/ployzd-volplugin", "crates/ployzd-core", "crates/ployzd-api", "crates/ployzd"]
 resolver = "3"
 
 [workspace.package]
@@ -13,6 +13,7 @@ license = "Apache-2.0"
 [workspace.dependencies]
 ployz-agent-tools = { path = "crates/ployz-agent-tools" }
 ployz-build = { path = "crates/ployz-build" }
+ployz-client = { path = "crates/ployz-client" }
 ployz-connect = { path = "crates/ployz-connect" }
 ployz-authority = { path = "crates/ployz-authority" }
 ployz-core = { path = "crates/ployz-core" }

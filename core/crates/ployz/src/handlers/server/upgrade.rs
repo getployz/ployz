@@ -152,9 +152,11 @@ pub(in crate::handlers) fn upgrade(
             let cancellation = crate::cancellation::on_ctrl_c();
             let (result, outcome) = run_all(client, &machines, release, rerun, &cancellation).await;
             let outcome = outcome.map_err(|error| {
-                crate::enrollment::output::ingress_hints(error, |args| {
-                    Rerun::then(&recovery_matches, args)
-                })
+                crate::enrollment::output::ingress_hints(
+                    error,
+                    |args| Hint::from(Rerun::then(&recovery_matches, args)),
+                    |args| Rerun::then(&recovery_matches, args).line(),
+                )
             });
             match result {
                 Some(result) => out.committed(result, outcome),

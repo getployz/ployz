@@ -29,6 +29,8 @@ use crate::enrollment::output::{ingress_incomplete, server_json};
 
 mod add;
 pub(super) mod clean;
+#[cfg(test)]
+mod direct_apply_tests;
 pub(super) mod drain;
 mod endpoint;
 pub(super) mod enroll;
@@ -303,7 +305,7 @@ impl IngressFollowUp<'_> {
     fn log_hints(&self, error: Error) -> Error {
         crate::enrollment::output::ingress_log_hints(
             error,
-            |args| self.command(args),
+            |args| self.command(args).line(),
             |id| self.server(id),
         )
     }
