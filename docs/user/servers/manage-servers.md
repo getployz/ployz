@@ -618,6 +618,7 @@ shop-production/db  stays on web-1 (it writes a volume here; move it with ployz 
 Move each one yourself, before or after the drain:
 
 ```sh
+ployz volume mirror data --to web-3 --wait
 ployz service move db --to web-3
 ployz deploy
 ```

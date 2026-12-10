@@ -3,14 +3,19 @@ title: Move a volume
 description: Move a volume and the service that mounts it to another server.
 ---
 
-A volume lives on one server. To move a service whose one container writes a volume, move the
-service. Its data moves with it into a new volume on the other server, and the next deploy runs
-the move:
+A volume lives on one server. To move a service whose one container writes a volume, mirror the
+volume onto the other server, then move the service. Its data moves with it into a new volume on
+that server, and the next deploy runs the move:
 
 ```sh
+ployz volume mirror data --to web-2 --wait
 ployz service move db --to web-2
 ployz deploy
 ```
+
+Without a [mirror](mirror-a-volume.md) on `web-2`, the deploy refuses the move and `db` keeps
+running on `web-1`. In Ployz Cloud, **Move** shows such a server as **No mirror** and
+doesn't let you pick it.
 
 The service stops for about the time of one mirror pull, up to `--max-downtime` (20 s by default).
 If the new copy fails before it serves, the deploy starts the old one again. If `web-2` stops
