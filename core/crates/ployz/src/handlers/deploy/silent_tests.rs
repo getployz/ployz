@@ -393,8 +393,12 @@ fn a_plan_that_runs_another_image_than_the_one_typed_signs_nothing() {
 
 fn with(spec: &RequestedServiceSpec, container: Value) -> RequestedServiceSpec {
     let mut value = serde_json::to_value(spec).unwrap();
+    let held = value
+        .get_mut("container")
+        .and_then(Value::as_object_mut)
+        .unwrap();
     for (field, set) in container.as_object().unwrap() {
-        value["container"][field] = set.clone();
+        held.insert(field.clone(), set.clone());
     }
     spec_of(value)
 }
@@ -418,7 +422,7 @@ fn an_image_variable_and_start_command_edit_is_signed_and_a_server_admits_it() {
     );
 
     let [posted] = sign(
-        &[planned.clone()],
+        std::slice::from_ref(&planned),
         &parents(root.clone(), approved),
         &[release(web())],
     )
@@ -432,7 +436,7 @@ fn an_image_variable_and_start_command_edit_is_signed_and_a_server_admits_it() {
 }
 
 #[test]
-fn a_variable_edit_keeps_the_image_its_parent_ran() {
+fn a_variable_edit_keeps_the_digest_its_parent_ran_and_a_tag_needs_its_image() {
     let approved = spec(P1, "a");
     let root = root(&approved);
     let edit = ServiceEdit {
@@ -441,16 +445,22 @@ fn a_variable_edit_keeps_the_image_its_parent_ran() {
     };
 
     let [posted] = sign(
-        &[spec("nginx:1", "b")],
-        &parents(root.clone(), approved),
-        &[edit],
+        &[spec(P1, "b")],
+        &parents(root.clone(), approved.clone()),
+        std::slice::from_ref(&edit),
     )
     .unwrap()
     .try_into()
     .unwrap();
 
-    assert_eq!(posted.pin.map(|pin| pin.image), Some(P1.to_owned()));
-    assert!(admit(&[posted.statement, root], &spec(P1, "b")).is_ok());
+    assert!(admit(&[posted.statement, root.clone()], &spec(P1, "b")).is_ok());
+    assert_eq!(
+        sign(&[spec("nginx:1", "b")], &parents(root, approved), &[edit]),
+        Err(Refused::Unpinned {
+            service: web(),
+            image: "nginx:1".to_owned(),
+        })
+    );
 }
 
 #[test]

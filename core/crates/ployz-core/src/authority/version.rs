@@ -77,7 +77,6 @@ pub struct Start {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<BTreeMap<String, EnvValue>>")]
     pub environment: BTreeMap<String, EnvValue>,
-    /// A start command brings SIGTERM with it where the image set no signal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub stop_signal: Option<String>,
@@ -454,6 +453,12 @@ fn changes_only_its_start(
     let (Some(parent), Some(from)) = (body.parent, &body.from) else {
         return false;
     };
+    let container = &requested.spec.container;
+    if container.stop_signal != from.stop_signal
+        && container.stop_signal.as_deref() != container.default_stop_signal()
+    {
+        return false;
+    }
     let mut spec = requested.spec.clone();
     from.set_on(&mut spec);
     PayloadDigest::of(&spec, namespace).is_ok_and(|digest| digest == parent)

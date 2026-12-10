@@ -382,6 +382,9 @@ version only of each service that these flags name, changing only what they say:
 - `--var SERVICE.NAME=VALUE` sets a variable, as plain text. Repeat it for more.
 - `--start-command SERVICE=COMMAND` sets the start command.
 
+A service that runs its image by a tag needs `--image` in the same deploy, so the key never ships
+an older image of that tag.
+
 Each starts from the last version a person approved of the service, saves what it changes to the
 service's settings and prints the lines it signs. Anything else changed in a service you name,
 such as another variable, a volume, a domain or a port, stops the deploy and names what changed.

@@ -782,7 +782,10 @@ fn stage_typed(
                 path: path.clone(),
                 value: before,
             }),
-            _ => kept.push(service.clone()),
+            serde_json::Value::Bool(_)
+            | serde_json::Value::Number(_)
+            | serde_json::Value::Array(_)
+            | serde_json::Value::Object(_) => kept.push(service.clone()),
         }
         changes.push(Change::Set { path, value });
     }

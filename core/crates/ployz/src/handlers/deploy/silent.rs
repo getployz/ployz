@@ -447,6 +447,11 @@ pub(super) enum Refused {
     Forged(ServiceName),
     /// Cloud's plan changes its Volumes or mounts.
     Mounts(ServiceName),
+    /// It runs its image by a tag, which only `--image` pins again.
+    Unpinned {
+        service: ServiceName,
+        image: String,
+    },
     /// Cloud's plan runs another image than the one `--image` gave it.
     Replaced {
         service: ServiceName,
@@ -565,12 +570,10 @@ pub(super) fn children(
             let Some(planned) = target.iter().find(|spec| spec.name == edit.runtime) else {
                 return Err(Refused::NotShipped(named()));
             };
-            let (statement, approved, kept) = match parents.get(&edit.runtime) {
+            let (statement, approved) = match parents.get(&edit.runtime) {
                 Some(Parent::Signed {
-                    statement,
-                    spec,
-                    pin,
-                }) => (statement, spec, pin),
+                    statement, spec, ..
+                }) => (statement, spec),
                 Some(Parent::Missing { deployed }) => {
                     return Err(Refused::NoParent {
                         service: named(),
@@ -611,14 +614,12 @@ pub(super) fn children(
                         image: image.pinned.clone(),
                     })
                 }
+                None if planned.container.image == approved.container.image => None,
                 None => {
-                    let tag = kept.as_ref().map(|pin| &pin.tag);
-                    if planned.container.image != approved.container.image
-                        && Some(&planned.container.image) != tag
-                    {
-                        return Err(differs("container.image"));
-                    }
-                    kept.clone()
+                    return Err(Refused::Unpinned {
+                        service: named(),
+                        image: planned.container.image.clone(),
+                    });
                 }
             };
             for (name, value) in &edit.variables {
@@ -639,7 +640,7 @@ pub(super) fn children(
                     planned.container.entrypoint.clone(),
                     planned.container.command.clone(),
                 );
-                if !start_forms(line).contains(&runs) {
+                if Some(&runs) != start_form(line, approved).as_ref() {
                     return Err(differs("container.command"));
                 }
                 (child.container.entrypoint, child.container.command) = runs;
@@ -681,13 +682,14 @@ pub(super) fn children(
         .collect()
 }
 
-fn start_forms(line: &str) -> Vec<(Vec<String>, Vec<String>)> {
-    let mut forms = vec![(Vec::new(), vec![line.to_owned()])];
-    if let Ok(words) = ployz_core::config::split_start_command(line) {
-        forms.push((Vec::new(), words.clone()));
-        forms.push((words, Vec::new()));
-    }
-    forms
+fn start_form(line: &str, parent: &RequestedServiceSpec) -> Option<(Vec<String>, Vec<String>)> {
+    let words = serde_json::from_str::<Vec<String>>(line)
+        .ok()
+        .or_else(|| ployz_core::config::split_start_command(line).ok())?;
+    Some(match parent.container.entrypoint.is_empty() {
+        true => (Vec::new(), words),
+        false => (words, Vec::new()),
+    })
 }
 
 fn json(spec: &RequestedServiceSpec) -> Value {
@@ -728,6 +730,7 @@ impl Refused {
             Self::Unnamed { .. } | Self::Pending { .. } if imaged => RpcErrorCode::Conflict,
             Self::Forged(_) | Self::Replaced { .. } => RpcErrorCode::Conflict,
             Self::Unnamed { .. }
+            | Self::Unpinned { .. }
             | Self::Pending { .. }
             | Self::NoParent { .. }
             | Self::Mounts(_)
@@ -783,6 +786,15 @@ impl Refused {
                     false => error,
                 }
             }
+            Self::Unpinned { service, image } => Error::detailed(
+                code,
+                format!(
+                    "{service} runs {image} by tag, so name its image with --image too. Nothing \
+                     signed or deployed."
+                ),
+                json!({ "service": service, "image": image }),
+            )
+            .hint(again.add("image", &format!("{service}={image}"))),
             Self::Pending { node, field } => {
                 let at = field
                     .as_deref()

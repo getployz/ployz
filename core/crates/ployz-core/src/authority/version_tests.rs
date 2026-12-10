@@ -591,8 +591,12 @@ fn a_ci_keys_forget_binds_nothing() {
 
 fn edited(container: serde_json::Value) -> RequestedServiceSpec {
     let mut spec = serde_json::to_value(requested("a")).unwrap();
+    let held = spec
+        .get_mut("container")
+        .and_then(serde_json::Value::as_object_mut)
+        .unwrap();
     for (field, value) in container.as_object().unwrap() {
-        spec["container"][field] = value.clone();
+        held.insert(field.clone(), value.clone());
     }
     serde_json::from_value(spec).unwrap()
 }
@@ -620,6 +624,10 @@ fn a_ci_key_changes_only_the_image_start_command_and_variables_of_its_parent() {
         ("command", json!({"command": ["serve", "--fast"]})),
         ("entrypoint", json!({"entrypoint": ["/bin/sh", "-c"]})),
         (
+            "command and its stop signal",
+            json!({"command": ["serve"], "stop_signal": "SIGTERM"}),
+        ),
+        (
             "variables",
             json!({"environment": {"MODE": "b", "VERSION": "1.31.2"}}),
         ),
@@ -634,6 +642,7 @@ fn a_ci_key_changes_only_the_image_start_command_and_variables_of_its_parent() {
         ("user", json!({"user": "root"})),
         ("init", json!({"init": true})),
         ("working directory", json!({"working_directory": "/srv"})),
+        ("stop signal", json!({"stop_signal": "SIGKILL"})),
     ];
     for (case, container) in refused {
         assert_eq!(
@@ -644,11 +653,19 @@ fn a_ci_key_changes_only_the_image_start_command_and_variables_of_its_parent() {
             "{case}"
         );
     }
-    let mut ports = serde_json::to_value(requested("a")).unwrap();
-    ports["ports"] = json!([{"mode": "ingress", "hostname": "web.example.com",
-        "load_balancer_port": 443, "container_port": 80, "http_protocol": "http"}]);
-    let mut hook = serde_json::to_value(requested("a")).unwrap();
-    hook["pre_deploy"] = json!({"command": ["migrate"]});
+    let with = |field: &str, value: serde_json::Value| {
+        let mut spec = serde_json::to_value(requested("a")).unwrap();
+        spec.as_object_mut()
+            .unwrap()
+            .insert(field.to_owned(), value);
+        spec
+    };
+    let ports = with(
+        "ports",
+        json!([{"mode": "ingress", "hostname": "web.example.com",
+        "load_balancer_port": 443, "container_port": 80, "http_protocol": "http"}]),
+    );
+    let hook = with("pre_deploy", json!({"command": ["migrate"]}));
     for (case, spec) in [("domain", ports), ("hook", hook)] {
         assert_eq!(
             edit(&serde_json::from_value(spec).unwrap()),
