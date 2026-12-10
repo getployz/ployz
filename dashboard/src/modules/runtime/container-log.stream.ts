@@ -128,7 +128,7 @@ function createLogStream(id: string, selection: ContainerLogSelection, scope: Co
               if (decoded._tag === "None") return;
               if (decoded.value.type === "record") {
                 recovered(decoded.value.record.machineId, decoded.value.record.containerId);
-                pending.push(decoded.value.record); flush ??= setTimeout(land, 250);
+                pending.push(decoded.value.record); flush ??= setTimeout(land, snapshot.opened ? 100 : 16);
               } else if (decoded.value.type === "source_gone") {
                 recovered(decoded.value.machineId, decoded.value.containerId);
               } else {
