@@ -321,7 +321,9 @@ async fn catalog(query: &tools::CatalogQuery) -> Result<Value, RpcError> {
     let catalog = crate::template_catalog::Catalog::from_env()?;
     let answer = match query {
         tools::CatalogQuery::Index => serde_json::to_value(catalog.index().await?),
-        tools::CatalogQuery::Template { id } => serde_json::to_value(catalog.spec(id).await?),
+        tools::CatalogQuery::Template { id, variant } => {
+            serde_json::to_value(catalog.spec(id, variant.as_deref()).await?)
+        }
     };
     answer.map_err(|err| RpcError::new(RpcErrorCode::Internal, err.to_string()))
 }

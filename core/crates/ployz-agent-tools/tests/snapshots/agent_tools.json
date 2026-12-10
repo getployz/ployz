@@ -1226,6 +1226,14 @@
             ],
             "minLength": 1,
             "type": "string"
+          },
+          "variant": {
+            "description": "Variant, e.g. `queue`; omit for the default.",
+            "examples": [
+              "queue"
+            ],
+            "minLength": 1,
+            "type": "string"
           }
         },
         "required": [
@@ -1290,6 +1298,14 @@
             "description": "Template ID, e.g. `n8n` or `postgres`.",
             "examples": [
               "n8n"
+            ],
+            "minLength": 1,
+            "type": "string"
+          },
+          "variant": {
+            "description": "Variant, e.g. `queue`; omit for the default.",
+            "examples": [
+              "queue"
             ],
             "minLength": 1,
             "type": "string"

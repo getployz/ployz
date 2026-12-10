@@ -1297,6 +1297,7 @@
                     "private_dns": "whoami"
                   },
                   "staged": [
+                    "whoami.after",
                     "whoami.cpuLimit",
                     "whoami.healthcheck",
                     "whoami.image",
@@ -1306,6 +1307,7 @@
                     "whoami.preDeployCommand",
                     "whoami.preDeployTimeout",
                     "whoami.privateDns",
+                    "whoami.replaceEntrypoint",
                     "whoami.replicas",
                     "whoami.restartPolicy",
                     "whoami.snapshotBeforeStart",
@@ -1400,6 +1402,7 @@
                     "private_dns": "whoami"
                   },
                   "staged": [
+                    "whoami.after",
                     "whoami.cpuLimit",
                     "whoami.healthcheck",
                     "whoami.image",
@@ -1409,6 +1412,7 @@
                     "whoami.preDeployCommand",
                     "whoami.preDeployTimeout",
                     "whoami.privateDns",
+                    "whoami.replaceEntrypoint",
                     "whoami.replicas",
                     "whoami.restartPolicy",
                     "whoami.snapshotBeforeStart",
@@ -2027,7 +2031,19 @@
                   "icon": "icons/n8n.svg",
                   "id": "n8n",
                   "name": "n8n",
-                  "version": 3
+                  "variants": [
+                    {
+                      "description": "One n8n service runs the editor, webhooks and every execution. Simplest, for a few light workflows.",
+                      "id": "single",
+                      "name": "Single"
+                    },
+                    {
+                      "description": "Two workers run executions from a Redis queue, so heavy workflows don't slow the editor. Add workers as load grows.",
+                      "id": "queue",
+                      "name": "Queue with workers"
+                    }
+                  ],
+                  "version": 6
                 },
                 {
                   "appVersion": "18",
@@ -2101,7 +2117,19 @@
                   "category": "automation",
                   "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
                   "id": "n8n",
-                  "name": "n8n"
+                  "name": "n8n",
+                  "variants": [
+                    {
+                      "description": "One n8n service runs the editor, webhooks and every execution. Simplest, for a few light workflows.",
+                      "id": "single",
+                      "name": "Single"
+                    },
+                    {
+                      "description": "Two workers run executions from a Redis queue, so heavy workflows don't slow the editor. Add workers as load grows.",
+                      "id": "queue",
+                      "name": "Queue with workers"
+                    }
+                  ]
                 },
                 {
                   "app_version": "18",
@@ -2202,7 +2230,19 @@
                   "icon": "icons/n8n.svg",
                   "id": "n8n",
                   "name": "n8n",
-                  "version": 3
+                  "variants": [
+                    {
+                      "description": "One n8n service runs the editor, webhooks and every execution. Simplest, for a few light workflows.",
+                      "id": "single",
+                      "name": "Single"
+                    },
+                    {
+                      "description": "Two workers run executions from a Redis queue, so heavy workflows don't slow the editor. Add workers as load grows.",
+                      "id": "queue",
+                      "name": "Queue with workers"
+                    }
+                  ],
+                  "version": 6
                 },
                 {
                   "appVersion": "18",
@@ -2276,7 +2316,19 @@
                   "category": "automation",
                   "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
                   "id": "n8n",
-                  "name": "n8n"
+                  "name": "n8n",
+                  "variants": [
+                    {
+                      "description": "One n8n service runs the editor, webhooks and every execution. Simplest, for a few light workflows.",
+                      "id": "single",
+                      "name": "Single"
+                    },
+                    {
+                      "description": "Two workers run executions from a Redis queue, so heavy workflows don't slow the editor. Add workers as load grows.",
+                      "id": "queue",
+                      "name": "Queue with workers"
+                    }
+                  ]
                 },
                 {
                   "app_version": "18",
@@ -2418,7 +2470,8 @@
                   },
                   "template": {
                     "id": "n8n",
-                    "version": 3
+                    "variant": "single",
+                    "version": 6
                   }
                 },
                 {
@@ -2482,7 +2535,8 @@
                   }
                 }
               ],
-              "version": 3,
+              "variant": "single",
+              "version": 6,
               "volumes": [
                 {
                   "key": "n8n-data",
@@ -2595,7 +2649,8 @@
                     },
                     "template": {
                       "id": "n8n",
-                      "version": 3
+                      "variant": "single",
+                      "version": 6
                     }
                   },
                   {
@@ -2659,7 +2714,8 @@
                     }
                   }
                 ],
-                "version": 3,
+                "variant": "single",
+                "version": 6,
                 "volumes": [
                   {
                     "key": "n8n-data",
@@ -2798,7 +2854,8 @@
                   },
                   "template": {
                     "id": "n8n",
-                    "version": 3
+                    "variant": "single",
+                    "version": 6
                   }
                 },
                 {
@@ -2862,7 +2919,8 @@
                   }
                 }
               ],
-              "version": 3,
+              "variant": "single",
+              "version": 6,
               "volumes": [
                 {
                   "key": "n8n-data",
@@ -2975,7 +3033,8 @@
                     },
                     "template": {
                       "id": "n8n",
-                      "version": 3
+                      "variant": "single",
+                      "version": 6
                     }
                   },
                   {
@@ -3039,7 +3098,8 @@
                     }
                   }
                 ],
-                "version": 3,
+                "variant": "single",
+                "version": 6,
                 "volumes": [
                   {
                     "key": "n8n-data",
@@ -3179,7 +3239,8 @@
                   },
                   "template": {
                     "id": "n8n",
-                    "version": 3
+                    "variant": "single",
+                    "version": 6
                   }
                 },
                 {
@@ -3243,7 +3304,8 @@
                   }
                 }
               ],
-              "version": 3,
+              "variant": "single",
+              "version": 6,
               "volumes": [
                 {
                   "key": "n8n-data",
@@ -3282,7 +3344,8 @@
                 },
                 "spec": {
                   "id": "n8n",
-                  "version": 3,
+                  "version": 6,
+                  "variant": "single",
                   "appVersion": "2",
                   "name": "n8n",
                   "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
@@ -3306,7 +3369,8 @@
                       },
                       "template": {
                         "id": "n8n",
-                        "version": 3
+                        "version": 6,
+                        "variant": "single"
                       },
                       "healthcheck": {
                         "path": "/healthz",
@@ -3466,12 +3530,13 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "adae38c5-b1d4-4239-b31c-2ba847a47054",
+                    "id": "0878004a-313a-4269-8cab-48ca8d3848e2",
                     "image": "docker.io/n8nio/n8n:2",
                     "name": "n8n",
                     "template": {
                       "id": "n8n",
-                      "version": 3
+                      "variant": "single",
+                      "version": 6
                     }
                   },
                   {
@@ -3480,7 +3545,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "8efc9428-0353-4f45-8c88-7a1ce5d04e10",
+                    "id": "475f3873-4a6b-4db9-9350-a8e8b4af3c2c",
                     "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
                     "name": "n8n-postgres",
                     "template": {
@@ -3494,7 +3559,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "15b3fe06-abda-47c0-9a2f-645a5695210c",
+                    "id": "d8bbfa77-5cc0-4801-8ed6-38b342de8668",
                     "mounts": [
                       {
                         "path": "/home/node/.n8n",
@@ -3515,7 +3580,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "e6395c77-d2da-4f42-b551-faa281b0c275",
+                    "id": "e2cd5d1e-07d3-4c18-855c-af726f09b484",
                     "mounts": [
                       {
                         "path": "/var/lib/postgresql/data",
@@ -3657,8 +3722,8 @@
                   "configIds": [],
                   "name": "n8n",
                   "serviceIds": [
-                    "adae38c5-b1d4-4239-b31c-2ba847a47054",
-                    "8efc9428-0353-4f45-8c88-7a1ce5d04e10"
+                    "0878004a-313a-4269-8cab-48ca8d3848e2",
+                    "475f3873-4a6b-4db9-9350-a8e8b4af3c2c"
                   ],
                   "volumeIds": []
                 }
@@ -3673,7 +3738,7 @@
                     "generator": "${{ secret(64, \"0-9a-f\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "adae38c5-b1d4-4239-b31c-2ba847a47054",
+                  "serviceId": "0878004a-313a-4269-8cab-48ca8d3848e2",
                   "serviceName": "n8n"
                 },
                 {
@@ -3683,7 +3748,7 @@
                     "generator": "${{ secret(32, \"a-zA-Z\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "8efc9428-0353-4f45-8c88-7a1ce5d04e10",
+                  "serviceId": "475f3873-4a6b-4db9-9350-a8e8b4af3c2c",
                   "serviceName": "n8n-postgres"
                 }
               ],
@@ -3714,7 +3779,7 @@
               "commands": [
                 {
                   "command": "create_service",
-                  "id": "adae38c5-b1d4-4239-b31c-2ba847a47054",
+                  "id": "0878004a-313a-4269-8cab-48ca8d3848e2",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -3723,12 +3788,13 @@
                   "image": "docker.io/n8nio/n8n:2",
                   "template": {
                     "id": "n8n",
-                    "version": 3
+                    "version": 6,
+                    "variant": "single"
                   }
                 },
                 {
                   "command": "create_service",
-                  "id": "8efc9428-0353-4f45-8c88-7a1ce5d04e10",
+                  "id": "475f3873-4a6b-4db9-9350-a8e8b4af3c2c",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -3742,7 +3808,7 @@
                 },
                 {
                   "command": "create_volume",
-                  "id": "15b3fe06-abda-47c0-9a2f-645a5695210c",
+                  "id": "d8bbfa77-5cc0-4801-8ed6-38b342de8668",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -3763,7 +3829,7 @@
                 },
                 {
                   "command": "create_volume",
-                  "id": "e6395c77-d2da-4f42-b551-faa281b0c275",
+                  "id": "e2cd5d1e-07d3-4c18-855c-af726f09b484",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -4040,7 +4106,8 @@
                   },
                   "template": {
                     "id": "n8n",
-                    "version": 3
+                    "variant": "single",
+                    "version": 6
                   }
                 },
                 {
@@ -4104,7 +4171,8 @@
                   }
                 }
               ],
-              "version": 3,
+              "variant": "single",
+              "version": 6,
               "volumes": [
                 {
                   "key": "n8n-data",
@@ -4143,7 +4211,8 @@
                 },
                 "spec": {
                   "id": "n8n",
-                  "version": 3,
+                  "version": 6,
+                  "variant": "single",
                   "appVersion": "2",
                   "name": "n8n",
                   "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
@@ -4167,7 +4236,8 @@
                       },
                       "template": {
                         "id": "n8n",
-                        "version": 3
+                        "version": 6,
+                        "variant": "single"
                       },
                       "healthcheck": {
                         "path": "/healthz",
@@ -4327,12 +4397,13 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "13b1ae2f-b39d-46b4-9230-df2c59542279",
+                    "id": "45d3daae-aba2-4866-9349-88fab6fc60de",
                     "image": "docker.io/n8nio/n8n:2",
                     "name": "n8n",
                     "template": {
                       "id": "n8n",
-                      "version": 3
+                      "variant": "single",
+                      "version": 6
                     }
                   },
                   {
@@ -4341,7 +4412,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "26d75f37-34de-4bd3-abae-1b6c911cd62f",
+                    "id": "fcad613f-e881-4e1b-bf81-617171980d30",
                     "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
                     "name": "n8n-postgres",
                     "template": {
@@ -4355,7 +4426,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "6a990dd1-e511-4fa1-a292-7906dbffaf89",
+                    "id": "7dd6fe07-d770-4670-8d5c-8c5204ac7836",
                     "mounts": [
                       {
                         "path": "/home/node/.n8n",
@@ -4376,7 +4447,7 @@
                       "environment": null,
                       "project": "shop"
                     },
-                    "id": "5c3c25aa-bce4-42ed-aea9-76c06d40327d",
+                    "id": "6de3941f-5c2a-4de6-a766-b524077a4f64",
                     "mounts": [
                       {
                         "path": "/var/lib/postgresql/data",
@@ -4518,8 +4589,8 @@
                   "configIds": [],
                   "name": "n8n",
                   "serviceIds": [
-                    "13b1ae2f-b39d-46b4-9230-df2c59542279",
-                    "26d75f37-34de-4bd3-abae-1b6c911cd62f"
+                    "45d3daae-aba2-4866-9349-88fab6fc60de",
+                    "fcad613f-e881-4e1b-bf81-617171980d30"
                   ],
                   "volumeIds": []
                 }
@@ -4534,7 +4605,7 @@
                     "generator": "${{ secret(64, \"0-9a-f\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "13b1ae2f-b39d-46b4-9230-df2c59542279",
+                  "serviceId": "45d3daae-aba2-4866-9349-88fab6fc60de",
                   "serviceName": "n8n"
                 },
                 {
@@ -4544,7 +4615,7 @@
                     "generator": "${{ secret(32, \"a-zA-Z\") }}",
                     "kind": "generated"
                   },
-                  "serviceId": "26d75f37-34de-4bd3-abae-1b6c911cd62f",
+                  "serviceId": "fcad613f-e881-4e1b-bf81-617171980d30",
                   "serviceName": "n8n-postgres"
                 }
               ],
@@ -4575,7 +4646,7 @@
               "commands": [
                 {
                   "command": "create_service",
-                  "id": "13b1ae2f-b39d-46b4-9230-df2c59542279",
+                  "id": "45d3daae-aba2-4866-9349-88fab6fc60de",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -4584,12 +4655,13 @@
                   "image": "docker.io/n8nio/n8n:2",
                   "template": {
                     "id": "n8n",
-                    "version": 3
+                    "version": 6,
+                    "variant": "single"
                   }
                 },
                 {
                   "command": "create_service",
-                  "id": "26d75f37-34de-4bd3-abae-1b6c911cd62f",
+                  "id": "fcad613f-e881-4e1b-bf81-617171980d30",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -4603,7 +4675,7 @@
                 },
                 {
                   "command": "create_volume",
-                  "id": "6a990dd1-e511-4fa1-a292-7906dbffaf89",
+                  "id": "7dd6fe07-d770-4670-8d5c-8c5204ac7836",
                   "environment": {
                     "project": "shop",
                     "environment": null
@@ -4624,7 +4696,7 @@
                 },
                 {
                   "command": "create_volume",
-                  "id": "5c3c25aa-bce4-42ed-aea9-76c06d40327d",
+                  "id": "6de3941f-5c2a-4de6-a766-b524077a4f64",
                   "environment": {
                     "project": "shop",
                     "environment": null

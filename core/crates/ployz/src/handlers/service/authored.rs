@@ -105,7 +105,7 @@ fn database(
     template: &str,
 ) -> Result<ServiceStaged, Error> {
     let catalog = crate::template_catalog::Catalog::from_env()?;
-    let spec = super::super::runtime()?.block_on(catalog.spec(template))?;
+    let spec = super::super::runtime()?.block_on(catalog.spec(template, None))?;
     if spec.services.len() != 1 {
         return Err(
             Error::usage(format!("{template} has more than one Service."))

@@ -1,0 +1,324 @@
+{
+  "appVersion": "2",
+  "category": "automation",
+  "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
+  "groups": [
+    {
+      "children": [],
+      "members": [
+        "n8n",
+        "n8n-worker",
+        "postgres",
+        "redis"
+      ],
+      "name": "n8n"
+    }
+  ],
+  "icon": "n8n",
+  "id": "n8n",
+  "inputs": [
+    {
+      "hint": "Optional IANA timezone for scheduled workflows (e.g. America/New_York).",
+      "key": "TIMEZONE",
+      "kind": "string",
+      "label": "Timezone",
+      "required": false
+    }
+  ],
+  "name": "n8n",
+  "services": [
+    {
+      "env": {
+        "DB_POSTGRESDB_DATABASE": {
+          "value": "${{ postgres.PGDATABASE }}"
+        },
+        "DB_POSTGRESDB_HOST": {
+          "value": "${{ postgres.PGHOST }}"
+        },
+        "DB_POSTGRESDB_PASSWORD": {
+          "value": "${{ postgres.POSTGRES_PASSWORD }}"
+        },
+        "DB_POSTGRESDB_PORT": {
+          "value": "${{ postgres.PGPORT }}"
+        },
+        "DB_POSTGRESDB_USER": {
+          "value": "${{ postgres.PGUSER }}"
+        },
+        "DB_TYPE": {
+          "value": "postgresdb"
+        },
+        "EXECUTIONS_MODE": {
+          "value": "queue"
+        },
+        "GENERIC_TIMEZONE": {
+          "value": "${{ inputs.TIMEZONE }}"
+        },
+        "N8N_ENCRYPTION_KEY": {
+          "exported": true,
+          "value": "${{ secret(64, \"0-9a-f\") }}"
+        },
+        "N8N_HOST": {
+          "value": "${{ PLOYZ_PUBLIC_DOMAIN }}"
+        },
+        "N8N_PORT": {
+          "value": "5678"
+        },
+        "N8N_PROTOCOL": {
+          "value": "https"
+        },
+        "OFFLOAD_MANUAL_EXECUTIONS_TO_WORKERS": {
+          "value": "true"
+        },
+        "PORT": {
+          "value": "5678"
+        },
+        "QUEUE_BULL_REDIS_DUALSTACK": {
+          "value": "true"
+        },
+        "QUEUE_BULL_REDIS_HOST": {
+          "value": "${{ redis.REDISHOST }}"
+        },
+        "QUEUE_BULL_REDIS_PASSWORD": {
+          "value": "${{ redis.REDIS_PASSWORD }}"
+        },
+        "QUEUE_BULL_REDIS_PORT": {
+          "value": "${{ redis.REDISPORT }}"
+        },
+        "QUEUE_BULL_REDIS_USERNAME": {
+          "value": "${{ redis.REDISUSER }}"
+        },
+        "WEBHOOK_URL": {
+          "exported": true,
+          "value": "https://${{ PLOYZ_PUBLIC_DOMAIN }}/"
+        }
+      },
+      "healthcheck": {
+        "path": "/healthz",
+        "timeoutSeconds": 60
+      },
+      "key": "n8n",
+      "public": {
+        "port": 5678
+      },
+      "source": {
+        "image": "docker.io/n8nio/n8n:2",
+        "kind": "image"
+      },
+      "template": {
+        "id": "n8n",
+        "variant": "queue",
+        "version": 6
+      }
+    },
+    {
+      "env": {
+        "DB_POSTGRESDB_DATABASE": {
+          "value": "${{ postgres.PGDATABASE }}"
+        },
+        "DB_POSTGRESDB_HOST": {
+          "value": "${{ postgres.PGHOST }}"
+        },
+        "DB_POSTGRESDB_PASSWORD": {
+          "value": "${{ postgres.POSTGRES_PASSWORD }}"
+        },
+        "DB_POSTGRESDB_PORT": {
+          "value": "${{ postgres.PGPORT }}"
+        },
+        "DB_POSTGRESDB_USER": {
+          "value": "${{ postgres.PGUSER }}"
+        },
+        "DB_TYPE": {
+          "value": "postgresdb"
+        },
+        "EXECUTIONS_MODE": {
+          "value": "queue"
+        },
+        "GENERIC_TIMEZONE": {
+          "value": "${{ inputs.TIMEZONE }}"
+        },
+        "N8N_ENCRYPTION_KEY": {
+          "value": "${{ n8n.N8N_ENCRYPTION_KEY }}"
+        },
+        "N8N_PROTOCOL": {
+          "value": "https"
+        },
+        "OFFLOAD_MANUAL_EXECUTIONS_TO_WORKERS": {
+          "value": "true"
+        },
+        "PORT": {
+          "value": "5678"
+        },
+        "QUEUE_BULL_REDIS_DUALSTACK": {
+          "value": "true"
+        },
+        "QUEUE_BULL_REDIS_HOST": {
+          "value": "${{ redis.REDISHOST }}"
+        },
+        "QUEUE_BULL_REDIS_PASSWORD": {
+          "value": "${{ redis.REDIS_PASSWORD }}"
+        },
+        "QUEUE_BULL_REDIS_PORT": {
+          "value": "${{ redis.REDISPORT }}"
+        },
+        "QUEUE_BULL_REDIS_USERNAME": {
+          "value": "${{ redis.REDISUSER }}"
+        },
+        "QUEUE_HEALTH_CHECK_ACTIVE": {
+          "value": "true"
+        },
+        "QUEUE_HEALTH_CHECK_PORT": {
+          "value": "5678"
+        },
+        "WEBHOOK_URL": {
+          "value": "${{ n8n.WEBHOOK_URL }}"
+        }
+      },
+      "healthcheck": {
+        "path": "/healthz/readiness",
+        "timeoutSeconds": 120
+      },
+      "key": "n8n-worker",
+      "replaceEntrypoint": false,
+      "replicas": 2,
+      "source": {
+        "image": "docker.io/n8nio/n8n:2",
+        "kind": "image"
+      },
+      "startCommand": [
+        "worker"
+      ]
+    },
+    {
+      "env": {
+        "DATABASE_URL": {
+          "exported": true,
+          "value": "postgresql://${{ PGUSER }}:${{ POSTGRES_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:5432/${{ PGDATABASE }}"
+        },
+        "PGDATA": {
+          "exported": true,
+          "value": "/var/lib/postgresql/data/pgdata"
+        },
+        "PGDATABASE": {
+          "exported": true,
+          "value": "${{ POSTGRES_DB }}"
+        },
+        "PGHOST": {
+          "exported": true,
+          "value": "${{ PLOYZ_PRIVATE_DOMAIN }}"
+        },
+        "PGPASSWORD": {
+          "exported": true,
+          "value": "${{ POSTGRES_PASSWORD }}"
+        },
+        "PGPORT": {
+          "exported": true,
+          "value": "5432"
+        },
+        "PGUSER": {
+          "exported": true,
+          "value": "${{ POSTGRES_USER }}"
+        },
+        "POSTGRES_DB": {
+          "exported": true,
+          "value": "n8n"
+        },
+        "POSTGRES_PASSWORD": {
+          "exported": true,
+          "value": "${{ secret(32, \"a-zA-Z\") }}"
+        },
+        "POSTGRES_USER": {
+          "exported": true,
+          "value": "postgres"
+        },
+        "SSL_CERT_DAYS": {
+          "exported": true,
+          "value": "820"
+        }
+      },
+      "healthcheck": {
+        "command": "pg_isready -h 127.0.0.1 -p 5432"
+      },
+      "key": "postgres",
+      "source": {
+        "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
+        "kind": "image"
+      },
+      "template": {
+        "id": "postgres",
+        "version": 2
+      }
+    },
+    {
+      "env": {
+        "REDISHOST": {
+          "exported": true,
+          "value": "${{ PLOYZ_PRIVATE_DOMAIN }}"
+        },
+        "REDISPASSWORD": {
+          "exported": true,
+          "value": "${{ REDIS_PASSWORD }}"
+        },
+        "REDISPORT": {
+          "exported": true,
+          "value": "6379"
+        },
+        "REDISUSER": {
+          "exported": true,
+          "value": "default"
+        },
+        "REDIS_PASSWORD": {
+          "exported": true,
+          "value": "${{ secret(32, \"a-zA-Z\") }}"
+        },
+        "REDIS_URL": {
+          "exported": true,
+          "value": "redis://${{ REDISUSER }}:${{ REDIS_PASSWORD }}@${{ REDISHOST }}:${{ REDISPORT }}"
+        }
+      },
+      "healthcheck": {
+        "command": "redis-cli -h 127.0.0.1 -a \"$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"
+      },
+      "key": "redis",
+      "source": {
+        "image": "redis:8",
+        "kind": "image"
+      },
+      "startCommand": "sh -c 'exec docker-entrypoint.sh redis-server --requirepass \"$REDIS_PASSWORD\" --save 60 1 --dir /data'",
+      "template": {
+        "id": "redis",
+        "version": 3
+      }
+    }
+  ],
+  "variant": "queue",
+  "version": 6,
+  "volumes": [
+    {
+      "key": "n8n-data",
+      "mounts": [
+        {
+          "path": "/home/node/.n8n",
+          "service": "n8n"
+        }
+      ]
+    },
+    {
+      "key": "postgres-data",
+      "mounts": [
+        {
+          "path": "/var/lib/postgresql/data",
+          "service": "postgres"
+        }
+      ]
+    },
+    {
+      "key": "redis-data",
+      "mounts": [
+        {
+          "path": "/data",
+          "service": "redis"
+        }
+      ]
+    }
+  ]
+}

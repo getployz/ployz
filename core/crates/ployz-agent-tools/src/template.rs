@@ -42,13 +42,27 @@ impl Tool for TemplateList {
                     .is_none_or(|cat| spec.category.eq_ignore_ascii_case(cat))
             })
             .map(|spec| {
-                json!({
+                let mut listed = json!({
                     "id": spec.id,
                     "name": spec.name,
                     "category": spec.category,
                     "app_version": spec.app_version,
                     "description": spec.description,
-                })
+                });
+                if !spec.variants.is_empty() {
+                    listed["variants"] = spec
+                        .variants
+                        .iter()
+                        .map(|variant| {
+                            json!({
+                                "id": variant.id,
+                                "name": variant.name,
+                                "description": variant.description,
+                            })
+                        })
+                        .collect();
+                }
+                listed
             })
             .collect();
         if let Some(cat) = self.category.as_deref()
@@ -78,6 +92,10 @@ tool_input! {
         /// Template ID, e.g. `n8n` or `postgres`.
         #[schemars(length(min = 1), example = &"n8n")]
         template: String,
+        /// Variant, e.g. `queue`; omit for the default.
+        #[serde(default)]
+        #[schemars(length(min = 1), example = &"queue")]
+        variant: Option<String>,
     }
 }
 
@@ -94,7 +112,7 @@ impl Tool for TemplateShow {
     }
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
-        let spec = cx.catalog_spec(&self.template)?;
+        let spec = cx.catalog_spec(&self.template, self.variant.as_deref())?;
         Ok(json!({ "template": spec }))
     }
 }
@@ -104,6 +122,10 @@ tool_input! {
         /// Template ID, e.g. `n8n` or `postgres`.
         #[schemars(length(min = 1), example = &"n8n")]
         template: String,
+        /// Variant, e.g. `queue`; omit for the default.
+        #[serde(default)]
+        #[schemars(length(min = 1), example = &"queue")]
+        variant: Option<String>,
         /// Optional prefix for staged Service, Volume, and Config names.
         #[serde(default)]
         #[schemars(length(min = 1), example = &"my-n8n")]
@@ -133,7 +155,8 @@ impl Tool for TemplateInstall {
     }
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
-        let spec = cx.catalog_spec(&self.template)?;
+        let spec = cx.catalog_spec(&self.template, self.variant.as_deref())?;
+        let variant = spec.variant.clone();
 
         for input in &spec.inputs {
             if input.kind == TemplateInputKind::Secret && self.inputs.contains_key(&input.key) {
@@ -198,6 +221,7 @@ impl Tool for TemplateInstall {
         Ok(json!({
             "at": planned.environment.to_string(),
             "template": self.template,
+            "variant": variant,
             "services": planned.services,
             "volumes": planned.volumes,
             "configs": planned.configs,

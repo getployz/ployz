@@ -31,6 +31,13 @@ pub(super) fn show_command(command: Command) -> Command {
     command
         .about("Show a template's services, volumes, public routes, and inputs")
         .arg(positional("template", true).help("Template ID, such as n8n or postgres"))
+        .arg(variant_arg())
+}
+
+fn variant_arg() -> clap::Arg {
+    value("variant", None)
+        .value_name("VARIANT")
+        .help("Which variant of the template, such as queue for n8n; the default when omitted")
 }
 
 pub(super) fn install_command(command: Command) -> Command {
@@ -46,6 +53,7 @@ pub(super) fn install_command(command: Command) -> Command {
                 .conflicts_with("template")
                 .help("Install a TemplateSpec JSON file from PATH, or - for stdin"),
         )
+        .arg(variant_arg().conflicts_with("file"))
         .arg(
             value("name", None)
                 .value_name("PREFIX")
@@ -75,14 +83,21 @@ pub(super) fn list(_root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
     let catalog = Catalog::from_env()?;
     let view: TemplateIndex = super::runtime()?.block_on(catalog.index())?;
     let mut table = Table::new(
-        ["TEMPLATE", "CATEGORY", "VERSION", "DESCRIPTION"],
+        ["TEMPLATE", "CATEGORY", "VERSION", "VARIANTS", "DESCRIPTION"],
         "No templates available.",
     );
     for entry in &view.templates {
+        let variants = entry
+            .variants
+            .iter()
+            .map(|variant| variant.id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
         table.row([
             Cell::from(entry.id.to_string()),
             Cell::from(entry.category.clone()),
             Cell::from(entry.app_version.clone().unwrap_or_default()),
+            Cell::from(variants),
             Cell::from(entry.description.clone()),
         ]);
     }
@@ -100,8 +115,9 @@ pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
         .get_one::<String>("template")
         .map(String::as_str)
         .unwrap_or_default();
+    let variant = matches.get_one::<String>("variant").map(String::as_str);
     let catalog = Catalog::from_env()?;
-    let spec = &super::runtime()?.block_on(catalog.spec(id))?;
+    let spec = &super::runtime()?.block_on(catalog.spec(id, variant))?;
 
     let services = spec
         .services
@@ -146,6 +162,9 @@ pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
         .field("Template", spec.id.as_deref().unwrap_or(&spec.name))
         .field("Name", &spec.name)
         .field("Category", &spec.category);
+    if let Some(variant) = &spec.variant {
+        fields = fields.field("Variant", variant.as_str());
+    }
     if let Some(app_version) = &spec.app_version {
         fields = fields.field("App version", app_version);
     }
@@ -443,7 +462,8 @@ pub(super) fn load_spec(matches: &ArgMatches) -> Result<TemplateSpec, Error> {
     }
     if let Some(id) = matches.get_one::<String>("template") {
         let catalog = Catalog::from_env()?;
-        return Ok(super::runtime()?.block_on(catalog.spec(id))?);
+        let variant = matches.get_one::<String>("variant").map(String::as_str);
+        return Ok(super::runtime()?.block_on(catalog.spec(id, variant))?);
     }
     Err(Error::usage(
         "Give a template ID or --file PATH (use --file - for stdin).",

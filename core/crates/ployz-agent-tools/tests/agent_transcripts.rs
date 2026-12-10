@@ -77,9 +77,10 @@ fn catalog_answer(query: &CatalogQuery) -> Value {
         CatalogQuery::Index => {
             serde_json::to_value(ployz_store::testing::catalog::index()).unwrap()
         }
-        CatalogQuery::Template { id } => {
-            serde_json::to_value(ployz_store::testing::catalog::spec(id)).unwrap()
-        }
+        CatalogQuery::Template { id, variant } => serde_json::to_value(
+            ployz_store::testing::catalog::variant_spec(id, variant.as_deref()),
+        )
+        .unwrap(),
     }
 }
 
