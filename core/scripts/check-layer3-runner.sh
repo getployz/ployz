@@ -11,7 +11,30 @@ fail() {
 
 [ -f "$RUNNER" ] || fail "missing $RUNNER"
 
-listed=$(grep -E '^[[:space:]]*--test ' "$RUNNER" | awk '{print $2}' | sort -u)
+listed=$(python3 - "$RUNNER" "$ROOT" <<'PYLIST'
+import pathlib, re, shlex, sys
+
+runner, root = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+entries = []
+for line in runner.read_text().replace("\\\n", " ").splitlines():
+    cmd = shlex.split(line)
+    if "--test" not in cmd or "--package" not in cmd:
+        continue
+    pkg = cmd[cmd.index("--package") + 1]
+    ti = cmd.index("--test")
+    target = cmd[ti + 1]
+    manifest = (root / "crates" / pkg / "Cargo.toml").read_text()
+    merged = bool(re.search(r"^\s*autotests\s*=\s*false\b", manifest, re.M))
+    if merged:
+        if target != "integration" or ti + 2 >= len(cmd) or not cmd[ti + 2].endswith("::"):
+            sys.exit(f"merged crate {pkg} must invoke --test integration <suite>:: (got: {' '.join(cmd[ti:ti+3])})")
+        entries.append(cmd[ti + 2][:-2])
+    else:
+        entries.append(target)
+for entry in sorted(set(entries)):
+    print(entry)
+PYLIST
+)
 
 required_file=$(mktemp)
 trap 'rm -f "$required_file"' EXIT

@@ -47,45 +47,45 @@ timeout --kill-after=10s 10m cargo test --locked --no-run \
 # Seven cluster tests of real builds: ~12 minutes locally, the policy test alone 4-6.
 SUITE_TIMEOUT=20m run_suite build_layer3 cargo test --locked --no-fail-fast \
     --package ployz \
-    --test build_layer3 \
+    --test integration build_layer3:: \
     -- --ignored --test-threads=1
 
 run_suite service_cluster cargo test --locked --no-fail-fast --package ployz \
-    --test service_cluster \
+    --test integration service_cluster:: \
     -- --ignored --test-threads=1
 
 run_suite internal_dns_cluster cargo test --locked --no-fail-fast --package ployz \
-    --test internal_dns_cluster \
+    --test integration internal_dns_cluster:: \
     -- --ignored --test-threads=1
 
 # The three-Machine projection case alone takes about 5 minutes.
 SUITE_TIMEOUT=10m run_suite ingress_cluster cargo test --locked --no-fail-fast --package ployz \
-    --test ingress_cluster \
+    --test integration ingress_cluster:: \
     -- --ignored --test-threads=1
 
 run_suite drain_cluster cargo test --locked --no-fail-fast --package ployz \
-    --test drain_cluster \
+    --test integration drain_cluster:: \
     -- --ignored --test-threads=1
 
 run_suite operator_cluster cargo test --locked --no-fail-fast --package ployz \
-    --test operator_cluster \
+    --test integration operator_cluster:: \
     -- --ignored --test-threads=1
 
 run_suite volume_layer3 cargo test --locked --no-fail-fast --package ployz \
-    --test volume_layer3 \
+    --test integration volume_layer3:: \
     -- --ignored --test-threads=1
 
 run_suite workflow_layer3 cargo test --locked --no-fail-fast --package ployz \
-    --test workflow_layer3 \
+    --test integration workflow_layer3:: \
     -- --ignored --test-threads=1
 
 run_suite store_deploy_cluster cargo test --locked --no-fail-fast --package ployz \
-    --test store_deploy_cluster \
+    --test integration store_deploy_cluster:: \
     -- --ignored --test-threads=1
 
 # Ten certificate cases at 15-180 seconds each; about 15 minutes locally.
 SUITE_TIMEOUT=20m run_suite certificates_cluster cargo test --locked --no-fail-fast --package ployz \
-    --test certificates_cluster \
+    --test integration certificates_cluster:: \
     -- --ignored --test-threads=1
 
 run_suite cluster cargo test --locked --no-fail-fast \

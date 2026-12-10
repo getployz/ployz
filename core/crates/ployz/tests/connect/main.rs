@@ -49,7 +49,7 @@ mod sdk_update_machine;
 mod sdk_upgrade_machine;
 mod sdk_volumes;
 mod server_endpoint_cli;
-mod support;
+pub(crate) mod support;
 mod unix_session;
 mod unknown_service_cli;
 use support::*;

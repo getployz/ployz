@@ -12,8 +12,8 @@ use defguard_wireguard_rs::{
 use ployz_core::{CORROSION_GOSSIP_PORT, MACHINE_API_PORT, ManagementAddress, UNREGISTRY_PORT};
 use ployzd::network::{BridgeFence, NetworkError, Retired, apply_firewall_rules, fence_builder};
 
-const TEST_NAME: &str = "mesh_firewall_policy";
-const ERROR_TEST_NAME: &str = "firewall_surfaces_command_start_errors";
+const TEST_NAME: &str = "network_namespace::mesh_firewall_policy";
+const ERROR_TEST_NAME: &str = "network_namespace::firewall_surfaces_command_start_errors";
 const ERROR_TEST_CHILD: &str = "PLOYZ_FIREWALL_ERROR_TEST_CHILD";
 const LAN: &str = "192.168.77.2";
 const METADATA: &str = "169.254.169.254";
@@ -59,7 +59,7 @@ fn wireguard_multipart_dump_preserves_peer() {
         .arg(env::current_exe().unwrap())
         .args([
             "--exact",
-            "wireguard_multipart_dump_preserves_peer",
+            "network_namespace::wireguard_multipart_dump_preserves_peer",
             "--ignored",
             "--nocapture",
         ])
@@ -832,7 +832,7 @@ fn the_build_worker_reaches_the_image_servers_and_dns_but_not_the_host_the_mesh_
         .args([
             "--ignored",
             "--exact",
-            "the_build_worker_reaches_the_image_servers_and_dns_but_not_the_host_the_mesh_or_a_private_network",
+            "network_namespace::the_build_worker_reaches_the_image_servers_and_dns_but_not_the_host_the_mesh_or_a_private_network",
         ])
         .status()
         .unwrap();

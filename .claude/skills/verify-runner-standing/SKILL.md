@@ -203,7 +203,7 @@ These are out of scope:
 - the select order in `connecting` (`biased`) and `renewing`
 - Applied State: it still lists a deleted Volume under the store fix, since a run that was taken over moves no Applied State (`record`'s `taken_over` branch), and `DELETIONS_KEPT` checks only the node projection
 
-A green model says nothing about them. Cover them with `cargo nextest run -p ployz sdk::store_runner` and `cargo nextest run -p ployz --test deploy_client runner_cancellation`.
+A green model says nothing about them. Cover them with `cargo nextest run -p ployz sdk::store_runner` and `cargo nextest run -p ployz --test integration deploy_client::runner_cancellation`.
 
 ## Coverage
 

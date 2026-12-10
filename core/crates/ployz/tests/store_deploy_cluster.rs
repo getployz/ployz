@@ -6,8 +6,7 @@
     reason = "Fixed JSON results use indexing; missing entries must fail the test."
 )]
 
-#[path = "support/big_stack.rs"]
-mod big_stack;
+use crate::support::big_stack;
 
 use ployz::connect::Call;
 use ployz_store::testing::backend::PinAs;

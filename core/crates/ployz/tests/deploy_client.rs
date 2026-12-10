@@ -17,6 +17,7 @@ mod runner_cancellation;
     reason = "the SDK agent tests share this mock and use helpers this suite does not"
 )]
 mod support;
+use crate::support::{inspect_telemetry as inspect_telemetry_fixture, memory};
 use ployz_store::testing::backend::PinAs;
 use support::*;
 

@@ -40,10 +40,9 @@ use tonic::{Request, Response, Status};
 
 #[path = "enroll_http.rs"]
 mod enroll_http;
-#[path = "../support/inspect_telemetry.rs"]
-mod inspect_telemetry_fixture;
 #[path = "servers.rs"]
 mod servers;
+use crate::support::inspect_telemetry as inspect_telemetry_fixture;
 
 pub use enroll_http::{CallbackReply, EnrollListen, EventLog, ReportReply};
 pub use servers::{

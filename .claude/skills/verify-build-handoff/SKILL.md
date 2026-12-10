@@ -481,7 +481,7 @@ Left out:
 A green model says nothing about them. Cover the code with:
 
 ```
-cd core && cargo nextest run -p ployz-store --test git github
+cd core && cargo nextest run -p ployz-store --test integration -E 'test(/^git::/) & test(github)'
 cd dashboard && pnpm install --frozen-lockfile && pnpm sdk
 cd dashboard && pnpm exec vitest run --project postgres src/modules/config-store/store-github-builds.postgres.test.ts
 ```

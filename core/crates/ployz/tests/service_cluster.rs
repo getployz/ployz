@@ -1,8 +1,7 @@
 use ployz::connect::Call;
 use std::{process, time::Duration};
 
-#[path = "support/containers.rs"]
-mod containers;
+use crate::support::containers;
 
 use ployz_core::{
     ContainerAction, ContainerId, ContainerKind, InspectContainerRequest, Machine, MachineId,
