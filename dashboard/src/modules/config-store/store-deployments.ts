@@ -222,11 +222,6 @@ function cpuCount(value: JsonValue): string {
 
 const withLogin = ({ login }: { login?: unknown }) => login === undefined || login === null ? "" : " · Ployz login";
 
-/**
- * A diff value as a cell shows it: text as is, or quoted with escapes when it has edge whitespace or an invisible
- * character, a sealed one as Sealed or needing a value, a route by its hostname, a healthcheck by its path or command
- * and timeout, generated domains by name and port, a Volume's storage by its limit; else its JSON.
- */
 export function shownValue(value: JsonValue): string {
   if (value === null) return "";
   const check = healthcheckOf(value);
