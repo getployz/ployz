@@ -1,5 +1,9 @@
 **
 !core/Cargo.toml
+!core/crates/ployz-model/
+!core/crates/ployz-model/**
+!core/crates/ployz-authority/
+!core/crates/ployz-authority/**
 !core/crates/ployz-core/
 !core/crates/ployz-core/**
 !dashboard/uptime/
