@@ -104,20 +104,24 @@ fn completion_at_deadline_wins_over_stale_heartbeat() {
 
 #[test]
 fn a_removed_service_counts_as_removed_in_the_summary() {
-    let removal = |state| {
-        crate::handlers::deploy::progress::rows::service_row(
-            QualifiedService::parse("shop/web").unwrap(),
-            None,
-            None,
-            [crate::handlers::deploy::progress::rows::Replica {
-                machine: MachineId::random(),
-                server: "s001",
-                state,
-                timing: Timing::Unavailable,
-                starts: false,
-                updates: None,
-            }],
-        )
+    let removal = |ready, state| Row {
+        subject: Subject::Service(GraphService {
+            service: QualifiedService::parse("shop/web").unwrap(),
+            depth: None,
+            ready,
+            total: 1,
+            in_place: 0,
+            in_place_ready: 0,
+            in_place_change: InPlaceChange::Placement,
+            draining: 0,
+            retired: 0,
+            work: Work::Remove,
+            machines: BTreeSet::from([MachineId::random()]),
+            waiting: None,
+        }),
+        state,
+        detail: None,
+        timing: Timing::Unavailable,
     };
     let frame = |row| Frame {
         run: Run::CatchUp(MachineId::parse("1".repeat(32)).unwrap()),
@@ -127,80 +131,14 @@ fn a_removed_service_counts_as_removed_in_the_summary() {
         held_back: ployz_core::RegionWait::default(),
     };
     let text = plain(
-        frame(removal(&ployz_store::RowState::Pending)),
+        frame(removal(0, State::Pending)),
         vec![(
             1,
-            Message::Finish(
-                frame(removal(&ployz_store::RowState::Completed)),
-                Disposition::Settled,
-            ),
+            Message::Finish(frame(removal(1, State::Completed)), Disposition::Settled),
         )],
     );
     assert!(text.contains("1 removed · across 1 server"), "{text}");
     assert!(!text.contains("deployed"), "{text}");
-}
-
-/// Between two copies' removals, one copy is gone and the other has not begun:
-/// the row still reads as removing.
-#[test]
-fn a_removal_that_has_begun_reads_as_removing_not_starting() {
-    use ployz_store::RowState;
-    let machines = [MachineId::random(), MachineId::random()];
-    let removal = |states: [&RowState; 2]| {
-        let row = crate::handlers::deploy::progress::rows::service_row(
-            QualifiedService::parse("shop/api").unwrap(),
-            None,
-            None,
-            machines.iter().zip(states).map(|(machine, state)| {
-                crate::handlers::deploy::progress::rows::Replica {
-                    machine: *machine,
-                    server: "s001",
-                    state,
-                    timing: Timing::Unavailable,
-                    starts: false,
-                    updates: None,
-                }
-            }),
-        );
-        Frame {
-            run: Run::CatchUp(MachineId::parse("1".repeat(32)).unwrap()),
-            title: "Deploying shop".into(),
-            rows: vec![row],
-            notices: Vec::new(),
-            held_back: ployz_core::RegionWait::default(),
-        }
-    };
-    let removing = RowState::Running {
-        phase: RowPhase::RemovingContainer,
-        serving: false,
-        wait: None,
-    };
-    let text = plain(
-        removal([&RowState::Pending, &RowState::Pending]),
-        vec![
-            (1, Message::Update(removal([&removing, &RowState::Pending]))),
-            (
-                2,
-                Message::Update(removal([&RowState::Completed, &RowState::Pending])),
-            ),
-            (
-                3,
-                Message::Update(removal([&RowState::Completed, &removing])),
-            ),
-            (
-                4,
-                Message::Finish(
-                    removal([&RowState::Completed, &RowState::Completed]),
-                    Disposition::Settled,
-                ),
-            ),
-        ],
-    );
-    assert!(!text.contains("starting"), "{text}");
-    assert!(text.contains("api: waiting to remove 0/2"), "{text}");
-    assert!(text.contains("api: removing 0/2"), "{text}");
-    assert!(text.contains("api: removing 1/2"), "{text}");
-    assert!(text.contains("api: removed 2/2"), "{text}");
 }
 
 #[test]
@@ -254,15 +192,15 @@ fn a_json_event_streams_each_phase_change_once() {
 fn a_json_event_carries_the_wait_beside_an_unchanged_phase() {
     let waiting = |step| {
         let mut frame = frame(State::Pending);
-        frame.rows = vec![service(
+        frame.rows = vec![service_with_wait(
             "web",
             0,
             1,
-            &ployz_store::RowState::Running {
-                phase: RowPhase::CreatingContainer,
-                serving: false,
-                wait: Some(ployz_core::deploy_progress::ServerWait { step }),
-            },
+            State::Running(RowPhase::CreatingContainer),
+            Some((
+                "s001".into(),
+                ployz_core::deploy_progress::ServerWait { step },
+            )),
         )];
         frame
     };
@@ -1096,8 +1034,8 @@ fn live_rows_each_keep_their_own_line_on_an_80_column_terminal() {
         run: Run::CatchUp(MachineId::parse("1".repeat(32)).unwrap()),
         title: "Deploying shop".into(),
         rows: vec![
-            service("api", 0, 1, &ployz_store::RowState::Completed),
-            service("web", 1, 2, &ployz_store::RowState::Pending),
+            service("api", 0, 1, State::Completed),
+            service("web", 1, 2, State::Pending),
         ],
         notices: Vec::new(),
         held_back: ployz_core::RegionWait::default(),
@@ -1118,38 +1056,50 @@ fn live_rows_each_keep_their_own_line_on_an_80_column_terminal() {
     );
 }
 
-fn service(name: &str, depth: u32, servers: usize, state: &ployz_store::RowState) -> Row {
-    crate::handlers::deploy::progress::rows::service_row(
-        QualifiedService::parse(format!("shop/{name}")).unwrap(),
-        Some(depth),
-        None,
-        (0..servers).map(|_| crate::handlers::deploy::progress::rows::Replica {
-            machine: MachineId::random(),
-            server: "s001",
-            state,
-            timing: Timing::Finished(Duration::from_secs(5)),
-            starts: true,
-            updates: None,
+fn service_with_wait(
+    name: &str,
+    depth: u32,
+    servers: usize,
+    state: State,
+    waiting: Option<(String, ployz_core::deploy_progress::ServerWait)>,
+) -> Row {
+    let ready = if matches!(state, State::Completed) {
+        servers
+    } else {
+        0
+    };
+    Row {
+        subject: Subject::Service(GraphService {
+            service: QualifiedService::parse(format!("shop/{name}")).unwrap(),
+            depth: Some(depth),
+            ready,
+            total: servers,
+            in_place: 0,
+            in_place_ready: 0,
+            in_place_change: InPlaceChange::Placement,
+            draining: 0,
+            retired: 0,
+            work: Work::Start,
+            machines: (0..servers).map(|_| MachineId::random()).collect(),
+            waiting,
         }),
-    )
+        state,
+        detail: None,
+        timing: Timing::Finished(Duration::from_secs(5)),
+    }
+}
+
+fn service(name: &str, depth: u32, servers: usize, state: State) -> Row {
+    service_with_wait(name, depth, servers, state, None)
 }
 
 #[test]
 fn an_overflowing_view_drops_switched_rows_before_a_deeper_failure() {
-    let failed = ployz_store::RowState::Failed {
-        reason: "health check failed".into(),
-        cause: Vec::new(),
-        step: None,
-        log: None,
-        unanswered: false,
-        out_of_memory: None,
-        stopped_by: ployz_store::StoppedBy::Nothing,
-    };
     let mut rows: Vec<_> = (0..12)
-        .map(|i| service(&format!("svc{i}"), 0, 1, &ployz_store::RowState::Completed))
+        .map(|i| service(&format!("svc{i}"), 0, 1, State::Completed))
         .collect();
-    rows.push(service("api", 1, 1, &ployz_store::RowState::Pending));
-    rows.push(service("web", 2, 1, &failed));
+    rows.push(service("api", 1, 1, State::Pending));
+    rows.push(service("web", 2, 1, State::Failed));
     let frame = Frame {
         run: Run::CatchUp(MachineId::parse("1".repeat(32)).unwrap()),
         title: "Deploying shop".into(),
@@ -1173,15 +1123,6 @@ fn an_overflowing_view_drops_switched_rows_before_a_deeper_failure() {
 
 #[test]
 fn an_overflowing_view_puts_finished_ingress_repairs_after_a_failure() {
-    let failed = ployz_store::RowState::Failed {
-        reason: "health check failed".into(),
-        cause: Vec::new(),
-        step: None,
-        log: None,
-        unanswered: false,
-        out_of_memory: None,
-        stopped_by: ployz_store::StoppedBy::Nothing,
-    };
     let mut rows: Vec<_> = (0..12)
         .map(|n| Row {
             subject: Subject::ServiceOnServer {
@@ -1194,7 +1135,7 @@ fn an_overflowing_view_puts_finished_ingress_repairs_after_a_failure() {
             timing: Timing::Unavailable,
         })
         .collect();
-    rows.push(service("web", 2, 1, &failed));
+    rows.push(service("web", 2, 1, State::Failed));
     let frame = Frame {
         run: Run::CatchUp(MachineId::parse("1".repeat(32)).unwrap()),
         title: "Deploying shop".into(),
@@ -1224,7 +1165,7 @@ fn a_retained_row_fits_the_terminal_with_its_count_whole() {
     let initial = Frame {
         run: Run::CatchUp(MachineId::parse("1".repeat(32)).unwrap()),
         title: "Deploying shop".into(),
-        rows: vec![service(&name, 0, 10, &ployz_store::RowState::Completed)],
+        rows: vec![service(&name, 0, 10, State::Completed)],
         notices: Vec::new(),
         held_back: ployz_core::RegionWait::default(),
     };
@@ -1335,7 +1276,7 @@ fn copies_left_running_take_the_check_mark_off_the_switched_row_and_count_in_the
     let frame = Frame {
         run: Run::CatchUp(MachineId::parse("1".repeat(32)).unwrap()),
         title: "Deploying shop".into(),
-        rows: vec![service("web", 0, 3, &ployz_store::RowState::Completed)],
+        rows: vec![service("web", 0, 3, State::Completed)],
         notices: vec![left('a', "interrupted"), left('b', "interrupted")],
         held_back: ployz_core::RegionWait::default(),
     };
@@ -1377,8 +1318,8 @@ fn a_service_whose_copies_moved_off_a_skipped_server_says_so_on_its_row() {
         run: Run::CatchUp(MachineId::parse("1".repeat(32)).unwrap()),
         title: "Deploying shop".into(),
         rows: vec![
-            service("web", 0, 1, &ployz_store::RowState::Completed),
-            service("api", 0, 2, &ployz_store::RowState::Completed),
+            service("web", 0, 1, State::Completed),
+            service("api", 0, 2, State::Completed),
         ],
         notices: vec![moved.clone()],
         held_back: ployz_core::RegionWait::default(),
@@ -1418,20 +1359,25 @@ fn a_service_whose_copies_moved_off_a_skipped_server_says_so_on_its_row() {
 /// the second copy off the other Server; the row says so instead of "switched 1/1".
 #[test]
 fn a_service_taken_off_another_server_says_so_on_its_row() {
-    let completed = ployz_store::RowState::Completed;
-    let row = crate::handlers::deploy::progress::rows::service_row(
-        QualifiedService::parse("shop/web").unwrap(),
-        Some(0),
-        None,
-        [true, false].map(|starts| crate::handlers::deploy::progress::rows::Replica {
-            machine: MachineId::random(),
-            server: "s001",
-            state: &completed,
-            timing: Timing::Finished(Duration::from_secs(5)),
-            starts,
-            updates: None,
+    let row = Row {
+        subject: Subject::Service(GraphService {
+            service: QualifiedService::parse("shop/web").unwrap(),
+            depth: Some(0),
+            ready: 1,
+            total: 1,
+            in_place: 0,
+            in_place_ready: 0,
+            in_place_change: InPlaceChange::Placement,
+            draining: 0,
+            retired: 1,
+            work: Work::Start,
+            machines: BTreeSet::from([MachineId::random()]),
+            waiting: None,
         }),
-    );
+        state: State::Completed,
+        detail: None,
+        timing: Timing::Finished(Duration::from_secs(5)),
+    };
     let frame = Frame {
         run: Run::CatchUp(MachineId::parse("1".repeat(32)).unwrap()),
         title: "Deploying shop".into(),

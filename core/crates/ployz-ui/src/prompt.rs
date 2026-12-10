@@ -9,11 +9,48 @@ use dialoguer::{Confirm, Input, Select};
 use rustix::termios::{self, LocalModes, OptionalActions, SpecialCodeIndex, Termios};
 
 use super::mask;
-use crate::failure::Failure;
+
+#[derive(Debug, thiserror::Error)]
+pub enum PromptError {
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error("What you typed isn't UTF-8 text.")]
+    InvalidUtf8,
+    #[error(
+        "That paste held more than one line, and only one is read here; nothing was \
+         kept. Pipe a value of several lines in instead."
+    )]
+    MultilinePaste,
+    #[error("Cancelled.")]
+    Declined,
+}
+
+type PromptGuard = fn(&mut dyn FnMut()) -> io::Result<()>;
+
+static PROMPT_GUARD: OnceLock<PromptGuard> = OnceLock::new();
+
+pub fn set_prompt_guard(guard: PromptGuard) {
+    let _ = PROMPT_GUARD.set(guard);
+}
+
+fn while_prompting<T>(ask: impl FnOnce() -> T) -> io::Result<T> {
+    let mut ask = Some(ask);
+    let mut out = None;
+    if let Some(guard) = PROMPT_GUARD.get() {
+        guard(&mut || {
+            if let Some(ask) = ask.take() {
+                out = Some(ask());
+            }
+        })?;
+    } else if let Some(ask) = ask.take() {
+        out = Some(ask());
+    }
+    Ok(out.expect("prompt guard runs its closure once"))
+}
 
 /// Why this run asks nobody, as the clause each refusal that wanted to ask names it by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Unasked {
+pub enum Unasked {
     /// `/dev/tty` didn't open, or this run is a background job on it.
     NoTerminal,
     Ci,
@@ -68,9 +105,9 @@ static UNASKED: OnceLock<Option<Unasked>> = OnceLock::new();
 /// Decide once, before dispatch, whether this run can ask.
 pub(super) fn settle() {
     let _ = UNASKED.set(Unasked::of(
-        crate::agent_login::acting(),
+        super::agent::acting_as_agent_login(),
         std::env::var_os("CI").is_some(),
-        crate::agent_call::agent_name(),
+        super::agent::coding_agent(),
         super::json(),
         || tty().is_ok(),
     ));
@@ -78,13 +115,13 @@ pub(super) fn settle() {
 
 /// Why this run can't ask, or `None` when it can.
 #[must_use]
-pub(crate) fn unasked() -> Option<Unasked> {
+pub fn unasked() -> Option<Unasked> {
     UNASKED.get().copied().unwrap_or(Some(Unasked::NoTerminal))
 }
 
 /// Whether this run may ask.
 #[must_use]
-pub(crate) fn can_prompt() -> bool {
+pub fn can_prompt() -> bool {
     unasked().is_none()
 }
 
@@ -100,16 +137,16 @@ fn tty() -> io::Result<File> {
     Ok(tty)
 }
 
-pub(crate) const CHOICE_REQUIRED: &str = "choice_required";
-pub(crate) const SECRET_REQUIRED: &str = "secret_required";
-pub(crate) const ALLOWED_NEEDS_CONFIRM: &str = "allowed_needs_confirm";
+pub const CHOICE_REQUIRED: &str = "choice_required";
+pub const SECRET_REQUIRED: &str = "secret_required";
+pub const ALLOWED_NEEDS_CONFIRM: &str = "allowed_needs_confirm";
 
 /// The terminal to ask on, or the refusal naming why this run can't ask.
-fn asking(refusal: impl FnOnce(Unasked) -> Failure) -> Result<File, Failure> {
+fn asking<E: From<PromptError>>(refusal: impl FnOnce(Unasked) -> E) -> Result<File, E> {
     if let Some(why) = unasked() {
         return Err(refusal(why));
     }
-    let tty = tty()?;
+    let tty = tty().map_err(PromptError::from)?;
     if ended(&tty) {
         return Err(refusal(Unasked::Ended));
     }
@@ -139,12 +176,12 @@ fn terminal(tty: File) -> io::Result<Term> {
 }
 
 /// Ask a yes/no question that defaults to no.
-pub(crate) fn confirm(
+pub fn confirm<E: From<PromptError>>(
     question: &str,
-    refusal: impl FnOnce(Unasked) -> Failure,
+    refusal: impl FnOnce(Unasked) -> E,
     declined: &str,
-) -> Result<(), Failure> {
-    let term = terminal(asking(refusal)?)?;
+) -> Result<(), E> {
+    let term = terminal(asking(refusal)?).map_err(PromptError::from)?;
     let answer = ask(&term, |term| {
         Confirm::new()
             .with_prompt(mask(question))
@@ -158,12 +195,12 @@ pub(crate) fn confirm(
     }
 }
 
-pub(crate) fn agree(
+pub fn agree<E: From<PromptError>>(
     question: &str,
-    refusal: impl FnOnce(Unasked) -> Failure,
+    refusal: impl FnOnce(Unasked) -> E,
     declined: &str,
-) -> Result<bool, Failure> {
-    let term = terminal(asking(refusal)?)?;
+) -> Result<bool, E> {
+    let term = terminal(asking(refusal)?).map_err(PromptError::from)?;
     let answer = ask(&term, |term| {
         Confirm::new()
             .with_prompt(mask(question))
@@ -173,13 +210,13 @@ pub(crate) fn agree(
     answer.ok_or_else(|| decline(declined))
 }
 
-pub(crate) fn input<T, E: std::fmt::Display>(
+pub fn input<T, ParseErr: std::fmt::Display, E: From<PromptError>>(
     question: &str,
-    parse: impl Fn(&str) -> Result<T, E>,
-    refusal: impl FnOnce(Unasked) -> Failure,
+    parse: impl Fn(&str) -> Result<T, ParseErr>,
+    refusal: impl FnOnce(Unasked) -> E,
     declined: &str,
-) -> Result<T, Failure> {
-    let term = terminal(asking(refusal)?)?;
+) -> Result<T, E> {
+    let term = terminal(asking(refusal)?).map_err(PromptError::from)?;
     let typed = ask(&term, |term| {
         Input::<String>::new()
             .with_prompt(mask(question))
@@ -198,14 +235,14 @@ pub(crate) fn input<T, E: std::fmt::Display>(
 }
 
 /// Pick one of `items`, starting on `default`. Esc or Ctrl-C declines.
-pub(crate) fn select<T: ToString>(
+pub fn select<T: ToString, E: From<PromptError>>(
     title: &str,
     items: &[T],
     default: usize,
-    refusal: impl FnOnce(Unasked) -> Failure,
+    refusal: impl FnOnce(Unasked) -> E,
     declined: &str,
-) -> Result<usize, Failure> {
-    let term = terminal(asking(refusal)?)?;
+) -> Result<usize, E> {
+    let term = terminal(asking(refusal)?).map_err(PromptError::from)?;
     ask(&term, |term| {
         Select::new()
             .with_prompt(mask(title))
@@ -222,24 +259,23 @@ pub(crate) fn select<T: ToString>(
 
 /// Ask for a secret without echoing it. Ctrl-C, or Ctrl-D on an empty line,
 /// declines; an empty line asks again, and a paste of more than one line is refused, never cut short.
-pub(crate) fn secret(
+pub fn secret<E: From<PromptError>>(
     question: &str,
-    refusal: impl FnOnce(Unasked) -> Failure,
+    refusal: impl FnOnce(Unasked) -> E,
     declined: &str,
-) -> Result<String, Failure> {
+) -> Result<String, E> {
     let tty = asking(refusal)?;
     loop {
-        match crate::cancellation::while_prompting(|| hidden_line(&tty, question))?? {
+        match while_prompting(|| hidden_line(&tty, question))
+            .map_err(PromptError::from)?
+            .map_err(PromptError::from)?
+        {
             Typed::Line(line) if line.is_empty() => {}
             Typed::Line(line) => {
-                return String::from_utf8(line)
-                    .map_err(|_| Failure::usage("What you typed isn't UTF-8 text."));
+                return String::from_utf8(line).map_err(|_| E::from(PromptError::InvalidUtf8));
             }
             Typed::Lines => {
-                return Err(Failure::usage(
-                    "That paste held more than one line, and only one is read here; nothing was \
-                     kept. Pipe a value of several lines in instead.",
-                ));
+                return Err(E::from(PromptError::MultilinePaste));
             }
             Typed::Cancelled => return Err(decline(declined)),
         }
@@ -468,11 +504,11 @@ impl Keys {
 
 /// Ctrl-C reaches the prompt as `Interrupted`: that is a no, and the cursor a
 /// select hid comes back.
-fn ask<T>(
+fn ask<T, E: From<PromptError>>(
     term: &Term,
     prompt: impl FnOnce(&Term) -> dialoguer::Result<Option<T>>,
-) -> Result<Option<T>, Failure> {
-    match crate::cancellation::while_prompting(|| prompt(term))? {
+) -> Result<Option<T>, E> {
+    match while_prompting(|| prompt(term)).map_err(PromptError::from)? {
         Ok(answer) => Ok(answer),
         Err(dialoguer::Error::IO(error)) => {
             let _ = term.show_cursor();
@@ -480,15 +516,15 @@ fn ask<T>(
                 let _ = term.write_line("");
                 Ok(None)
             } else {
-                Err(Failure::from(error))
+                Err(E::from(PromptError::from(error)))
             }
         }
     }
 }
 
-fn decline(declined: &str) -> Failure {
+fn decline<E: From<PromptError>>(declined: &str) -> E {
     super::note(declined);
-    Failure::exit(super::exit::CANCELLED_EXIT).interrupted()
+    E::from(PromptError::Declined)
 }
 
 #[cfg(test)]
@@ -496,11 +532,17 @@ mod tests {
     use super::*;
     use ployz_core::RpcErrorCode;
 
-    fn refusal(why: Unasked) -> Failure {
-        Failure::coded(
-            RpcErrorCode::ConfirmationRequired,
-            format!("Needs your yes, and {why}."),
-        )
+    #[derive(Debug)]
+    struct TestRefusal(RpcErrorCode);
+
+    impl From<PromptError> for TestRefusal {
+        fn from(_: PromptError) -> Self {
+            Self(RpcErrorCode::Internal)
+        }
+    }
+
+    fn refusal(_why: Unasked) -> TestRefusal {
+        TestRefusal(RpcErrorCode::ConfirmationRequired)
     }
 
     #[test]
@@ -539,10 +581,10 @@ mod tests {
     #[test]
     fn every_prompt_refuses_without_an_interactive_terminal() {
         // Tests never settle, so nothing asks.
-        let refused = |result: Result<(), Failure>| {
+        let refused = |result: Result<(), TestRefusal>| {
             let error = result.unwrap_err();
-            assert_eq!(error.report().code, RpcErrorCode::ConfirmationRequired);
-            assert_eq!(crate::ui::exit_code(&error.report().code), 4);
+            assert_eq!(error.0, RpcErrorCode::ConfirmationRequired);
+            assert_eq!(crate::exit_code(&error.0), 4);
         };
         refused(confirm("Reset?", refusal, "Cancelled."));
         refused(select("Pick", &["a", "b"], 0, refusal, "Cancelled.").map(drop));

@@ -495,7 +495,7 @@ pub(crate) async fn enroll(
     loop {
         let response = crate::setup_retry::run(
             &mut (),
-            &crate::ui::WaitNotices,
+            &crate::setup_retry::WaitNotices,
             &format!("Cloud enrollment at {}", diagnostic_origin(url)),
             crate::setup_retry::WAIT,
             Error::is_connect,
@@ -617,7 +617,7 @@ async fn post_callback(
     let sent = sent_strings(token, body);
     crate::setup_retry::run(
         &mut (),
-        &crate::ui::WaitNotices,
+        &crate::setup_retry::WaitNotices,
         &format!("Cloud {operation} at {}", diagnostic_origin(url)),
         crate::setup_retry::WAIT,
         Error::is_callback_retryable,

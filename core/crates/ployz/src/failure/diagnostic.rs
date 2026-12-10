@@ -1,7 +1,9 @@
 //! What a failed run found on its Servers, which a Failure carries and prints after the
 //! outer command adds its context.
 
-use ployz_agent_tools::LogText;
+use std::io;
+
+use ployz_agent_tools::{LogText, Withheld};
 use ployz_core::{MachineId, QualifiedService, ServiceName};
 
 /// Additional execution evidence printed only after the outer command adds context.
@@ -57,5 +59,93 @@ impl Diagnostic {
             "logs": self.logs.iter().map(|tail| serde_json::json!({"service": tail.service, "machine_id": tail.machine, "server": tail.server, "log": tail.log})).collect::<Vec<_>>(),
             "compensation": self.compensation.iter().map(detail).collect::<Vec<_>>(),
         })
+    }
+
+    pub(crate) fn write(&self, writer: &mut dyn io::Write) -> io::Result<()> {
+        for failure in &self.failures {
+            crate::ui::error::write(
+                writer,
+                &failure.message,
+                failure.causes.last().map(String::as_str),
+                &[],
+            )?;
+        }
+        for tail in &self.logs {
+            let (service, server) = (&tail.name, &tail.server);
+            match &tail.log {
+                None => {}
+                Some(LogText::Shown(excerpt)) if excerpt.lines().is_empty() => {}
+                Some(LogText::Shown(excerpt)) => {
+                    let count = excerpt.lines().len();
+                    writeln!(writer, "Last {count} log lines from {service} on {server}:")?;
+                    for line in excerpt.lines() {
+                        writeln!(writer, "  {line}")?;
+                    }
+                }
+                Some(LogText::Withheld {
+                    why: why @ Withheld::NoSecretContext,
+                }) => writeln!(
+                    writer,
+                    "Logs from {service} on {server} withheld: {}.",
+                    why.reason()
+                )?,
+                Some(LogText::Withheld {
+                    why: Withheld::Unanswered,
+                }) => writeln!(writer, "Logs from {service} on {server} unavailable.")?,
+                Some(
+                    LogText::Unrecognized
+                    | LogText::Withheld {
+                        why: Withheld::Unrecognized,
+                    },
+                ) => writeln!(
+                    writer,
+                    "Logs from {service} on {server} withheld: {}.",
+                    Withheld::Unrecognized.reason()
+                )?,
+            }
+        }
+        for fact in &self.compensation {
+            writeln!(writer, "  {}", fact.message)?;
+            if let Some(cause) = fact.causes.last() {
+                writeln!(writer, "  cause: {cause}")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_deploy_report_says_why_logs_were_withheld_in_words() {
+        let tail = |log| LogTail {
+            service: QualifiedService::parse("shop/web").unwrap(),
+            name: ServiceName::parse("web").unwrap(),
+            machine: MachineId::parse("a".repeat(32)).unwrap(),
+            server: "web-1".to_owned(),
+            log: Some(log),
+        };
+        let diagnostic = Diagnostic {
+            failed_machine: None,
+            start_failure: None,
+            failures: Vec::new(),
+            logs: vec![
+                tail(LogText::Withheld {
+                    why: Withheld::NoSecretContext,
+                }),
+                tail(LogText::Withheld {
+                    why: Withheld::Unanswered,
+                }),
+            ],
+            compensation: Vec::new(),
+        };
+        let mut written = Vec::new();
+        diagnostic.write(&mut written).unwrap();
+        assert_eq!(
+            String::from_utf8(written).unwrap(),
+            "Logs from web on web-1 withheld: Ployz couldn't check the variables for secret values, so it can't hide them.\nLogs from web on web-1 unavailable.\n"
+        );
     }
 }

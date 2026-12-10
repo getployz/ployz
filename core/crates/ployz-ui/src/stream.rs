@@ -29,29 +29,33 @@ thread_local! {
 }
 
 /// A stdout writer that dies of SIGPIPE when the reader is gone.
-pub(crate) struct Stdout<W>(pub(super) W);
+pub struct Stdout<W>(pub W);
 
 /// stdout through `anstream`, which strips color `--color` turns off.
 #[expect(clippy::disallowed_methods, reason = "this is the stdout accessor")]
-pub(crate) fn stdout() -> Masked<Stdout<anstream::Stdout>> {
+#[must_use]
+pub fn stdout() -> Masked<Stdout<anstream::Stdout>> {
     Masked::new(Stdout(anstream::stdout()))
 }
 
 /// stdout for lines that keep their own color codes, such as a container's log.
 #[expect(clippy::disallowed_methods, reason = "this is the stdout accessor")]
-pub(crate) fn stdout_bytes() -> Masked<Stdout<io::StdoutLock<'static>>> {
+#[must_use]
+pub fn stdout_bytes() -> Masked<Stdout<io::StdoutLock<'static>>> {
     Masked::new(Stdout(io::stdout().lock()))
 }
 
 /// stderr through `anstream`.
 #[expect(clippy::disallowed_methods, reason = "this is the stderr accessor")]
-pub(crate) fn stderr() -> Masked<anstream::Stderr> {
+#[must_use]
+pub fn stderr() -> Masked<anstream::Stderr> {
     Masked::new(anstream::stderr())
 }
 
 /// stderr for lines that keep their own color codes, such as a container's log.
 #[expect(clippy::disallowed_methods, reason = "this is the stderr accessor")]
-pub(crate) fn stderr_bytes() -> Masked<io::Stderr> {
+#[must_use]
+pub fn stderr_bytes() -> Masked<io::Stderr> {
     Masked::new(io::stderr())
 }
 
@@ -80,12 +84,14 @@ pub(super) fn terminal_buffered() -> console::Term {
 }
 
 #[expect(clippy::disallowed_methods, reason = "this is the stdout accessor")]
-pub(crate) fn stdout_is_terminal() -> bool {
+#[must_use]
+pub fn stdout_is_terminal() -> bool {
     io::stdout().is_terminal()
 }
 
 #[expect(clippy::disallowed_methods, reason = "this is the stderr accessor")]
-pub(crate) fn stderr_is_terminal() -> bool {
+#[must_use]
+pub fn stderr_is_terminal() -> bool {
     io::stderr().is_terminal()
 }
 
@@ -121,22 +127,25 @@ pub(super) fn flush_stdout() {
 
 /// Where a JSON document goes: each string in it, keys too, is masked before it is
 /// written, never the text it serializes to.
-pub(crate) struct Json<W>(W);
+pub struct Json<W>(W);
 
 impl Json<Stdout<io::StdoutLock<'static>>> {
     #[expect(clippy::disallowed_methods, reason = "this is the stdout accessor")]
-    pub(crate) fn stdout() -> Self {
+    #[must_use]
+    pub fn stdout() -> Self {
         Self(Stdout(io::stdout().lock()))
     }
 }
 
 impl<W: Write> Json<W> {
-    pub(super) fn new(out: W) -> Self {
+    #[must_use]
+    pub fn new(out: W) -> Self {
         Self(out)
     }
 
-    #[cfg(test)]
-    pub(super) fn written(&self) -> &W {
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn written(&self) -> &W {
         &self.0
     }
 
@@ -145,7 +154,7 @@ impl<W: Write> Json<W> {
     /// # Errors
     ///
     /// Returns a serialization or write error.
-    pub(crate) fn write<T: Serialize + ?Sized>(
+    pub fn write<T: Serialize + ?Sized>(
         &mut self,
         value: &T,
         pretty: bool,
@@ -164,7 +173,8 @@ impl<W: Write> Json<W> {
 /// stdout for bytes another program or a file wrote, passed on unmasked: what `exec`
 /// relays from its container, or a file `github cat` prints.
 #[expect(clippy::disallowed_methods, reason = "this is the stdout accessor")]
-pub(crate) fn relayed_stdout() -> Stdout<io::StdoutLock<'static>> {
+#[must_use]
+pub fn relayed_stdout() -> Stdout<io::StdoutLock<'static>> {
     Stdout(io::stdout().lock())
 }
 
@@ -172,13 +182,15 @@ pub(crate) fn relayed_stdout() -> Stdout<io::StdoutLock<'static>> {
 /// its container, or the `::add-mask::` lines a GitHub runner reads, which must name a
 /// secret exactly for the runner to hide it.
 #[expect(clippy::disallowed_methods, reason = "this is the stderr accessor")]
-pub(crate) fn relayed_stderr() -> io::Stderr {
+#[must_use]
+pub fn relayed_stderr() -> io::Stderr {
     io::stderr()
 }
 
 /// stderr handed to a child program, which writes on it itself, unmasked.
 #[expect(clippy::disallowed_methods, reason = "this is the stderr accessor")]
-pub(crate) fn child_stderr() -> std::process::Stdio {
+#[must_use]
+pub fn child_stderr() -> std::process::Stdio {
     io::stderr().into()
 }
 
@@ -213,7 +225,8 @@ fn copy(error: &io::Error) -> io::Error {
 }
 
 /// The first stdout write error, once; a result that never reached its reader.
-pub(super) fn take_broken() -> Option<io::Error> {
+#[must_use]
+pub fn take_broken() -> Option<io::Error> {
     BROKEN.take()
 }
 
@@ -227,13 +240,14 @@ fn die_of_sigpipe() -> ! {
 /// Async stdout for the MCP server's JSON-RPC stream to its client, unmasked: it must
 /// stop its work before it exits, so `closed` is cancelled when the reader is gone, and
 /// the process lives on.
-pub(crate) struct AsyncStdout {
+pub struct AsyncStdout {
     stdout: tokio::io::Stdout,
     closed: CancellationToken,
 }
 
 #[expect(clippy::disallowed_methods, reason = "this is the stdout accessor")]
-pub(crate) fn async_stdout(closed: CancellationToken) -> AsyncStdout {
+#[must_use]
+pub fn async_stdout(closed: CancellationToken) -> AsyncStdout {
     AsyncStdout {
         stdout: tokio::io::stdout(),
         closed,

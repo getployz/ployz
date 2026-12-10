@@ -4,20 +4,20 @@ use std::fmt;
 
 use super::Tone;
 
-pub(crate) struct Tree {
+pub struct Tree {
     label: String,
     children: Vec<Self>,
 }
 
 impl Tree {
-    pub(crate) fn new(label: impl Into<String>, children: Vec<Self>) -> Self {
+    pub fn new(label: impl Into<String>, children: Vec<Self>) -> Self {
         Self {
             label: label.into(),
             children,
         }
     }
 
-    pub(crate) fn leaf(label: impl Into<String>) -> Self {
+    pub fn leaf(label: impl Into<String>) -> Self {
         Self::new(label, Vec::new())
     }
 

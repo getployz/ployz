@@ -296,7 +296,7 @@ async fn approve_waiting_join(
         ui::stream(
             "Approved the Server join. Enroll it again from the dashboard, or rerun its join command.",
         )
-    })
+    }).map_err(Into::into)
 }
 
 pub(crate) fn remove(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
@@ -417,6 +417,7 @@ pub(crate) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
                 left::show(left);
             }
         })
+        .map_err(Into::into)
     })
 }
 
@@ -1067,13 +1068,13 @@ impl Settled {
             .map(|answer| answer.server.as_str())
             .collect();
         if unmarked.is_empty() {
-            return finished;
+            return finished.map_err(Into::into);
         }
         ui::warn(format!(
             "No server named this key in full, so {} couldn't mark it removed and would still accept an approval of it already on its way. Check the code with ployz device ls, and run the removal again once a server that trusted the key answers.",
             unmarked.join(", ")
         ));
-        finished.and(Err(Error::partial()))
+        finished.map_err(Error::from).and(Err(Error::partial()))
     }
 }
 

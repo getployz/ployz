@@ -71,4 +71,5 @@ pub(in crate::handlers) fn joins(
         ]);
     }
     out.list(&json!({ "joins": waiting }), &table)
+        .map_err(Into::into)
 }

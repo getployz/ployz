@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/ployz-model", "crates/ployz-authority", "crates/ployz-core", "crates/ployz-decide", "crates/ployz-build", "crates/ployz", "crates/ployz-sdk", "crates/ployz-config-wasm", "crates/ployz-store", "crates/ployz-agent-tools", "crates/ployzd-volplugin", "crates/ployzd", "crates/ployz-testkit", "crates/ployz-verify", "crates/sqlite-probe"]
-default-members = ["crates/ployz-model", "crates/ployz-authority", "crates/ployz-core", "crates/ployz-decide", "crates/ployz-build", "crates/ployz", "crates/ployz-sdk", "crates/ployz-store", "crates/ployz-agent-tools", "crates/ployzd-volplugin", "crates/ployzd"]
+members = ["crates/ployz-model", "crates/ployz-authority", "crates/ployz-core", "crates/ployz-decide", "crates/ployz-build", "crates/ployz-ui", "crates/ployz", "crates/ployz-sdk", "crates/ployz-config-wasm", "crates/ployz-store", "crates/ployz-agent-tools", "crates/ployzd-volplugin", "crates/ployzd", "crates/ployz-testkit", "crates/ployz-verify", "crates/sqlite-probe"]
+default-members = ["crates/ployz-model", "crates/ployz-authority", "crates/ployz-core", "crates/ployz-decide", "crates/ployz-build", "crates/ployz-ui", "crates/ployz", "crates/ployz-sdk", "crates/ployz-store", "crates/ployz-agent-tools", "crates/ployzd-volplugin", "crates/ployzd"]
 resolver = "3"
 
 [workspace.package]
@@ -19,6 +19,7 @@ ployz-model = { path = "crates/ployz-model" }
 ployz-decide = { path = "crates/ployz-decide" }
 ployz-store = { path = "crates/ployz-store" }
 ployz-testkit = { path = "crates/ployz-testkit" }
+ployz-ui = { path = "crates/ployz-ui" }
 ployzd-volplugin = { path = "crates/ployzd-volplugin" }
 rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"] }
 ts-rs = { version = "12.0.1", features = ["serde-compat", "serde-json-impl", "no-serde-warnings"] }

@@ -96,6 +96,7 @@ pub(crate) fn read_bounded(
 }
 
 pub fn run() -> Result<(), Error> {
+    crate::ui::set_prompt_guard(|ask| crate::cancellation::while_prompting(ask));
     let mut command = crate::cli::command();
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     let before_parse = crate::ui::Mode::resolve(crate::ui::Surroundings::of_process(false));
@@ -567,7 +568,8 @@ fn dispatch(matches: &ArgMatches, command: &mut Command) -> Result<(), Error> {
                 &serde_json::json!({ "version": env!("CARGO_PKG_VERSION") }),
                 env!("CARGO_PKG_VERSION"),
             )
-            .map(drop);
+            .map(drop)
+            .map_err(Into::into);
     }
     if matches.subcommand().is_none() {
         if matches.get_flag("json") {
@@ -695,7 +697,7 @@ async fn connect_context_chosen(
     let direct = crate::cli::connection(matches);
     crate::setup_retry::run_expecting(
         &mut (),
-        &crate::ui::WaitNotices,
+        &crate::setup_retry::WaitNotices,
         "Connecting to the Cluster",
         Some(crate::setup_retry::Expected(
             "Waiting for the Cluster to answer…",
@@ -735,7 +737,7 @@ async fn reconnect_client(
     let connect = crate::cli::connection(matches);
     crate::setup_retry::run(
         &mut (),
-        &crate::ui::WaitNotices,
+        &crate::setup_retry::WaitNotices,
         "Reconnecting to the Cluster",
         crate::setup_retry::WAIT,
         crate::connect::ConnectError::is_setup_retryable,

@@ -1,6 +1,5 @@
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use ployz_core::{DeviceCode, DeviceKey};
 use serde::{Deserialize, Serialize};
@@ -10,16 +9,12 @@ use crate::cloud::login::{LoginError, Organization, Secret};
 use crate::device::DeviceSigning;
 use crate::failure::Failure;
 
-// Process config: decided before dispatch, read from any thread.
-static ACTING: AtomicBool = AtomicBool::new(false);
-static SERVING: AtomicBool = AtomicBool::new(false);
-
 pub(crate) fn select(path: &str, config: Option<&Path>) -> Result<(), Failure> {
     let serving = path == "mcp";
-    SERVING.store(serving, Ordering::Relaxed);
     let agent = match std::env::var_os(crate::env::LOGIN) {
         Some(value) if value == "agent" => true,
         Some(value) if !value.is_empty() => {
+            crate::ui::set_agent_login(false, serving);
             return Err(Failure::usage(format!(
                 "{} takes agent, or leave it unset for your own login.",
                 crate::env::LOGIN
@@ -31,12 +26,8 @@ pub(crate) fn select(path: &str, config: Option<&Path>) -> Result<(), Failure> {
                     || config.is_none_or(|config| AgentLogin::path(config).exists()))
         }
     };
-    ACTING.store(agent, Ordering::Relaxed);
+    crate::ui::set_agent_login(agent, serving);
     Ok(())
-}
-
-pub(crate) fn serving_mcp() -> bool {
-    SERVING.load(Ordering::Relaxed)
 }
 
 /// Whether `PLOYZ_LOGIN` names the agent login, so nothing else stands in for it.
@@ -46,7 +37,7 @@ pub(crate) fn named() -> bool {
 
 /// Whether this process acts as the agent login.
 pub(crate) fn acting() -> bool {
-    ACTING.load(Ordering::Relaxed)
+    crate::ui::acting_as_agent_login()
 }
 
 /// What `agent.json` holds. Both secrets stay on this computer: Cloud keeps only a hash of

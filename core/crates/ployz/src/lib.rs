@@ -52,7 +52,7 @@ mod setup_report;
 mod setup_retry;
 mod template_catalog;
 mod trace;
-pub mod ui;
+pub use ployz_ui as ui;
 mod volume_recovery;
 // Shared Machine transport fixtures also exercise the in-process CLI handlers.
 #[cfg(test)]

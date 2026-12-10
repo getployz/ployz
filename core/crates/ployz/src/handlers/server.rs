@@ -71,6 +71,7 @@ pub(super) fn clear_build_cache(
     out.reply(&json!({ "build_cache": { "cleared": true } }), || {
         crate::ui::stream(format_args!("Cleared this host user's Ployz build cache."));
     })
+    .map_err(Into::into)
 }
 
 /// Whether this CLI holds a Device key, so its Management connections dial as that Device.
@@ -448,11 +449,13 @@ pub(crate) async fn apply_update(
             } else {
                 format!("{name} couldn't take the change; its record is unchanged.")
             });
-            return out.json_only(&json!({
-                "server": null,
-                "endpoint": seeding,
-                "target_error": error,
-            }));
+            return out
+                .json_only(&json!({
+                    "server": null,
+                    "endpoint": seeding,
+                    "target_error": error,
+                }))
+                .map_err(Into::into);
         }
         (Err((true, error)), _) => {
             let (ip, link) = unanswered(client, &selector).await;
@@ -552,12 +555,14 @@ pub(crate) async fn apply_update(
         );
     }
     if accepts_ingress != Some(true) {
-        return out.json_only(&json!({
-            "server": server_json(&machine),
-            "endpoint": seeding,
-            "public_ip_pinned": public_ip_pinned,
-            "next": next,
-        }));
+        return out
+            .json_only(&json!({
+                "server": server_json(&machine),
+                "endpoint": seeding,
+                "public_ip_pinned": public_ip_pinned,
+                "next": next,
+            }))
+            .map_err(Into::into);
     }
     let unobserved = |error| match error {
         RoleWaitError::Connect(error) => Error::from(error),

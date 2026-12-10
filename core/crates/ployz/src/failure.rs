@@ -514,6 +514,81 @@ impl From<tonic::Status> for Failure {
     }
 }
 
+impl From<ui::UiError> for Failure {
+    fn from(error: ui::UiError) -> Self {
+        match error {
+            ui::UiError::Io(error) => Self::from(error),
+            ui::UiError::Json(error) => Self::from(error),
+            ui::UiError::Partial => Self::partial(),
+        }
+    }
+}
+
+impl From<ui::PromptError> for Failure {
+    fn from(error: ui::PromptError) -> Self {
+        match error {
+            ui::PromptError::Io(error) => Self::from(error),
+            ui::PromptError::InvalidUtf8 => Self::usage("What you typed isn't UTF-8 text."),
+            ui::PromptError::MultilinePaste => Self::usage(
+                "That paste held more than one line, and only one is read here; nothing was \
+                 kept. Pipe a value of several lines in instead.",
+            ),
+            ui::PromptError::Declined => Self::exit(ui::CANCELLED_EXIT).interrupted(),
+        }
+    }
+}
+
+impl ui::UiErrorJson for Failure {
+    fn error_json(&self) -> Value {
+        self.json()
+    }
+}
+
+impl ui::ExitError for Failure {
+    fn printed_exit(&self) -> Option<u8> {
+        Failure::printed_exit(self)
+    }
+
+    fn is_interrupted(&self) -> bool {
+        Failure::is_interrupted(self)
+    }
+
+    fn is_outcome(&self) -> bool {
+        Failure::is_outcome(self)
+    }
+
+    fn code(&self) -> RpcErrorCode {
+        self.report().code
+    }
+
+    fn message(&self) -> String {
+        self.report().message
+    }
+
+    fn causes(&self) -> Vec<String> {
+        Failure::causes(self)
+    }
+
+    fn hints(&self) -> Vec<Hint> {
+        Failure::hints(self)
+    }
+
+    fn json(&self) -> Value {
+        Failure::json(self)
+    }
+
+    fn write_diagnostic(&self, writer: &mut dyn std::io::Write) -> std::io::Result<()> {
+        if let Some(diagnostic) = self.diagnostic() {
+            diagnostic.write(writer)?;
+        }
+        Ok(())
+    }
+
+    fn stdout_write_failed(error: std::io::Error) -> Self {
+        Self::from(error).context("Could not write the result to stdout.")
+    }
+}
+
 #[cfg(test)]
 mod code_table_tests;
 
@@ -1039,5 +1114,303 @@ mod tests {
             report.message,
             "Too many failed sign-ins from this address. Try again in 42 seconds."
         );
+    }
+
+    mod exit_tests {
+        use std::{fmt, io, process::ExitCode};
+
+        use ployz_core::{Hint, RpcError, RpcErrorCode};
+        use serde_json::{Value, json};
+
+        use crate::failure::Failure;
+        use crate::ui::{Json, Mode, PARTIAL_EXIT, Table, exit};
+
+        struct Ended {
+            code: u8,
+            stdout: String,
+            stderr: String,
+        }
+
+        fn end(failure: &Failure, mode: Mode, emitted: bool) -> Ended {
+            let mut stdout = Json::new(Vec::new());
+            let mut stderr = anstream::StripStream::new(Vec::new());
+            let code = exit::render(failure, mode, emitted, &mut stdout, &mut stderr);
+            Ended {
+                code,
+                stdout: String::from_utf8(stdout.written().clone()).unwrap(),
+                stderr: String::from_utf8(stderr.into_inner()).unwrap(),
+            }
+        }
+
+        #[derive(Debug)]
+        struct Os;
+
+        impl fmt::Display for Os {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("connection refused (os error 111)")
+            }
+        }
+
+        impl std::error::Error for Os {}
+
+        #[derive(Debug)]
+        struct Tcp(Os);
+
+        impl fmt::Display for Tcp {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("tcp connect error")
+            }
+        }
+
+        impl std::error::Error for Tcp {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+
+        #[test]
+        fn cancellation_survives_context_hints_and_committed_json() {
+            let failure = Failure::cancelled()
+                .context("Server initialized; ingress deployment incomplete.")
+                .hint(crate::cli::retry_hint(
+                    "ployz server set alpha --accepts-ingress=true",
+                ));
+            let mut stdout = Json::new(Vec::new());
+            let mut stderr = anstream::StripStream::new(Vec::new());
+            assert_eq!(
+                exit::render(&failure, Mode::Json, true, &mut stdout, &mut stderr),
+                130
+            );
+            assert!(stdout.written().is_empty());
+            let text = String::from_utf8(stderr.into_inner()).unwrap();
+            assert!(text.contains("Server initialized; ingress deployment incomplete."));
+            assert!(text.contains("retry: ployz server set alpha --accepts-ingress=true"));
+            assert_eq!(
+                failure.report().cause.last().map(String::as_str),
+                Some("Cancelled.")
+            );
+            assert_eq!(
+                exit::render(&failure, Mode::Json, false, &mut stdout, &mut Vec::new()),
+                130
+            );
+            let value: Value = serde_json::from_slice(stdout.written()).unwrap();
+            assert_eq!(
+                value.pointer("/error/message").unwrap(),
+                "Server initialized; ingress deployment incomplete."
+            );
+        }
+
+        #[test]
+        fn human_output_prints_the_deepest_cause_and_json_keeps_every_one() {
+            let failure = Failure::caused(
+                RpcErrorCode::Unavailable,
+                "Could not reach Cloud at http://127.0.0.1:9.",
+                Tcp(Os),
+            )
+            .hint(Hint::Next("ployz cloud status".into()));
+            let ended = end(&failure, Mode::Interactive, false);
+            assert_eq!(ended.code, 1);
+            assert_eq!(
+                ended.stderr,
+                "error: Could not reach Cloud at http://127.0.0.1:9.\n  cause: connection refused (os error 111)\nnext: ployz cloud status\n"
+            );
+
+            let failure = Failure::caused(
+                RpcErrorCode::Unavailable,
+                "Could not save the context.",
+                Tcp(Os),
+            )
+            .context("Server removed; local context cleanup failed.");
+            assert_eq!(
+                end(&failure, Mode::Plain, false).stderr,
+                "error: Server removed; local context cleanup failed.\n  cause: connection refused (os error 111)\n"
+            );
+            let object: Value =
+                serde_json::from_str(&end(&failure, Mode::Json, false).stdout).unwrap();
+            assert_eq!(
+                object.pointer("/error/cause").unwrap(),
+                &json!([
+                    "Could not save the context.",
+                    "tcp connect error",
+                    "connection refused (os error 111)"
+                ])
+            );
+        }
+
+        #[test]
+        fn json_prints_one_error_object_on_stdout_and_nothing_on_stderr() {
+            let failure = Failure::caused(RpcErrorCode::Unavailable, "Could not reach Cloud.", Os)
+                .hint(Hint::Inspect("ployz cloud status".into()));
+            let ended = end(&failure, Mode::Json, false);
+            assert_eq!(ended.code, 1);
+            assert_eq!(ended.stderr, "");
+            let object: Value = serde_json::from_str(&ended.stdout).unwrap();
+            assert_eq!(
+                object,
+                json!({ "error": {
+                    "code": "unavailable",
+                    "message": "Could not reach Cloud.",
+                    "cause": ["connection refused (os error 111)"],
+                    "details": { "inspect": ["ployz cloud status"] },
+                }})
+            );
+        }
+
+        #[test]
+        fn json_text_of_a_refusal_carries_every_hint_key_beside_the_other_details() {
+            let near_miss = Failure::from(
+                RpcError::not_found("No Service wbe in production.").with_details(json!({
+                    "did_you_mean": "web",
+                    "valid_children": ["web", "db"],
+                    "project": "blog",
+                })),
+            )
+            .hint(Hint::Next("ployz ps".into()))
+            .hint(Hint::Inspect("ployz service ls".into()))
+            .hint(Hint::Inspect("ployz ps -a".into()));
+            assert_eq!(
+                end(&near_miss, Mode::Json, false).stdout,
+                "{\"error\":{\"cause\":[],\"code\":\"not_found\",\"details\":{\"did_you_mean\":\"web\",\
+                 \"inspect\":[\"ployz service ls\",\"ployz ps -a\"],\"next\":\"ployz ps\",\
+                 \"project\":\"blog\",\"valid_children\":[\"web\",\"db\"]},\
+                 \"message\":\"No Service wbe in production.\"}}\n"
+            );
+
+            let not_running = Failure::from(crate::operator::OperatorError::NotRunning {
+                name: "nope".into(),
+                running_in_scope: vec!["web".into()],
+            })
+            .hint(crate::cli::retry_hint("ployz exec web -- ls"))
+            .hint(Hint::Undo("ployz stop web".into()));
+            assert_eq!(
+                end(&not_running, Mode::Json, false).stdout,
+                "{\"error\":{\"cause\":[],\"code\":\"not_found\",\"details\":{\"retry\":\"ployz exec web -- ls\",\
+                 \"undo\":\"ployz stop web\",\"valid_children\":[\"web\"]},\
+                 \"message\":\"No running Service \\\"nope\\\"\"}}\n"
+            );
+        }
+
+        #[test]
+        fn hints_from_the_wire_print_after_our_own() {
+            let failure = Failure::from(
+                RpcError::not_found("No Service nope in production.")
+                    .with_details(json!({ "valid_children": ["web", "db"] })),
+            );
+            let ended = end(&failure, Mode::Plain, false);
+            assert_eq!(ended.code, 1);
+            assert_eq!(
+                ended.stderr,
+                "error: No Service nope in production.\nvalid: web, db\n"
+            );
+        }
+
+        #[test]
+        fn a_carriage_return_shows_as_its_code_and_json_keeps_it_raw() {
+            let failure = Failure::from(
+                RpcError::conflict("Config app has no file a.txt\r\nIt was removed.")
+                    .with_details(json!({}))
+                    .with_causes(vec!["refused a.txt\r\n".into()]),
+            );
+            let object: Value =
+                serde_json::from_str(&end(&failure, Mode::Json, false).stdout).unwrap();
+            assert_eq!(
+                object.pointer("/error/message").unwrap(),
+                "Config app has no file a.txt\r\nIt was removed."
+            );
+            assert_eq!(
+                object.pointer("/error/cause").unwrap(),
+                &json!(["refused a.txt\r\n"])
+            );
+            assert_eq!(
+                end(&failure, Mode::Plain, false).stderr,
+                "error: Config app has no file a.txt\\u{d}\nIt was removed.\n  \
+                 cause: refused a.txt\\u{d}\n"
+            );
+        }
+
+        #[test]
+        fn a_wrapper_that_repeats_its_source_prints_once() {
+            let inner = Failure::caused(RpcErrorCode::Internal, "Could not save the context.", Os);
+            let failure = inner.context("Server removed; local context cleanup failed.");
+            assert_eq!(
+                failure.causes(),
+                [
+                    "Could not save the context.",
+                    "connection refused (os error 111)"
+                ]
+            );
+        }
+
+        #[test]
+        fn a_failure_after_a_printed_result_is_partial_and_keeps_stdout() {
+            let ended = end(&Failure::usage("Nope."), Mode::Json, true);
+            assert_eq!(ended.code, PARTIAL_EXIT);
+            assert_eq!(ended.stdout, "");
+            assert_eq!(ended.stderr, "error: Nope.\n");
+        }
+
+        struct Full;
+
+        impl io::Write for Full {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::from_raw_os_error(28))
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        #[test]
+        fn a_result_stdout_could_not_take_fails_once_on_stderr() {
+            let mut table = Table::new(["NAME"], "No Services yet.");
+            table.row(["web"]);
+            assert!(
+                table
+                    .write(&mut crate::ui::stream::Stdout(Full), false)
+                    .is_err()
+            );
+            let mut stdout = Json::new(Vec::new());
+            let mut stderr = anstream::StripStream::new(Vec::new());
+            let code = exit::end::<_, Failure>(
+                Ok(()),
+                crate::ui::stream::take_broken(),
+                Mode::Plain,
+                true,
+                &mut stdout,
+                &mut stderr,
+            );
+            assert_eq!(code, 1);
+            assert!(stdout.written().is_empty());
+            assert_eq!(
+                String::from_utf8(stderr.into_inner()).unwrap(),
+                "error: Could not write the result to stdout.\n  cause: No space left on device (os error 28)\n"
+            );
+            assert!(crate::ui::stream::take_broken().is_none());
+        }
+
+        #[test]
+        fn a_failed_outcome_after_a_printed_result_exits_by_its_code() {
+            let failure = Failure::coded(RpcErrorCode::Internal, "Deployment #3 failed.").outcome();
+            for mode in [Mode::Json, Mode::Plain] {
+                let ended = end(&failure, mode, true);
+                assert_eq!(ended.code, 1);
+                assert_eq!(ended.stdout, "");
+                assert_eq!(ended.stderr, "error: Deployment #3 failed.\n");
+            }
+            let ended = end(&failure.context("Ship failed."), Mode::Json, true);
+            assert_eq!(ended.code, 1);
+        }
+
+        #[test]
+        fn printed_exits_print_nothing() {
+            for (failure, code) in [(Failure::partial(), 3), (Failure::exit(7), 7)] {
+                let ended = end(&failure, Mode::Plain, false);
+                assert_eq!(ended.code, code);
+                assert_eq!(ended.stdout, "");
+                assert_eq!(ended.stderr, "");
+            }
+            assert_eq!(exit::exit::<Failure>(Ok(())), ExitCode::SUCCESS);
+        }
     }
 }

@@ -208,6 +208,7 @@ fn adopt_from(root: &ArgMatches, stdin: impl Read, out: ui::Answer) -> Result<ui
             .field("Bucket", url)
             .field("Generation", set.generation.to_string()),
     )
+    .map_err(Into::into)
 }
 
 pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
@@ -251,7 +252,7 @@ pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
             ]);
         }
     }
-    out.list(&json!(listed), &table)
+    out.list(&json!(listed), &table).map_err(Into::into)
 }
 
 pub(crate) async fn listed(client: &mut Client, verb: &str) -> Result<BucketBackups, Error> {

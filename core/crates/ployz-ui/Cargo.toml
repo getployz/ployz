@@ -1,0 +1,39 @@
+[package]
+name = "ployz-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+anstream = "1.0.0"
+anstyle = "1.0.14"
+chrono = { version = "0.4.41", default-features = false, features = ["clock"] }
+clap = { version = "4.6.6", default-features = false, features = ["std"] }
+console = { version = "0.16.6", default-features = false, features = ["std"] }
+crossterm = "0.29.0"
+dialoguer = { version = "0.12.0", default-features = false, features = ["password"] }
+indicatif = { version = "0.18.6", default-features = false, features = ["unicode-width"] }
+is-ai-agent = "0.7"
+ployz-core.workspace = true
+rustix = { version = "1.1.4", features = ["event", "process", "termios"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+shell-words = "1.1.1"
+sigpipe = "0.1.3"
+thiserror = "2.0.20"
+tokio = { version = "1.53.1", default-features = false, features = ["io-std", "io-util"] }
+tokio-util = "0.7.19"
+unicode-properties = { version = "0.1.4", default-features = false, features = ["general-category"] }
+unicode-segmentation = "1.13.3"
+unicode-width = { version = "0.2.2", default-features = false }
+
+[features]
+test-support = []
+
+[dev-dependencies]
+indicatif = { version = "0.18.6", default-features = false, features = ["in_memory", "unicode-width"] }
+tempfile = "3.27.0"
+
+[lints]
+workspace = true

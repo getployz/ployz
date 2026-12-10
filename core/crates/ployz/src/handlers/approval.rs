@@ -177,6 +177,7 @@ pub(super) fn approve(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
                 .unwrap_or("Approved. It's running.")
         ),
     )
+    .map_err(Into::into)
 }
 
 fn confirm(root: &ArgMatches, id: &str, shown: &Shown) -> Result<(), Error> {

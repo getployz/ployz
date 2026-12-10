@@ -85,7 +85,9 @@ pub(super) async fn remove(
     let organization = cloud::account::acting_in(credential).await?;
     let mut removals = read(credential, &organization.id, true, None).await?;
     let Some(cluster) = removals.cluster else {
-        return out.done(&removals, "Nobody who left has keys on your servers.");
+        return out
+            .done(&removals, "Nobody who left has keys on your servers.")
+            .map_err(Into::into);
     };
     let signable = removals
         .removals
@@ -102,10 +104,12 @@ pub(super) async fn remove(
         removals = read(credential, &organization.id, true, Some((&user_id, steps))).await?;
     }
     if removals.removals.is_empty() {
-        return out.done(
-            &removals,
-            "Removed the keys of everyone who left from every server.",
-        );
+        return out
+            .done(
+                &removals,
+                "Removed the keys of everyone who left from every server.",
+            )
+            .map_err(Into::into);
     }
     let refused = removals
         .removals
@@ -113,7 +117,7 @@ pub(super) async fn remove(
         .any(|removal| !removal.refused.is_empty());
     let shown = out.reply(&removals, || show(&removals));
     if refused {
-        return shown.and(Err(Error::partial()));
+        return shown.map_err(Error::from).and(Err(Error::partial()));
     }
-    shown
+    shown.map_err(Into::into)
 }

@@ -2,11 +2,36 @@
 
 use std::io;
 
-use ployz_agent_tools::{LogText, Withheld};
 use ployz_core::Hint;
 
 use super::{Tone, escaped, pasteable, unprintable};
-use crate::failure::Diagnostic;
+
+/// A result printed, but some Servers failed or did not answer, so part of it is missing.
+pub const PARTIAL_EXIT: u8 = 3;
+
+#[derive(Debug, thiserror::Error)]
+pub enum UiError {
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error("partial result")]
+    Partial,
+}
+
+impl UiError {
+    #[must_use]
+    pub const fn printed_exit(&self) -> Option<u8> {
+        match self {
+            Self::Partial => Some(PARTIAL_EXIT),
+            Self::Io(_) | Self::Json(_) => None,
+        }
+    }
+}
+
+pub trait UiErrorJson {
+    fn error_json(&self) -> serde_json::Value;
+}
 
 /// Most choices a `valid:` line lists before it says how many more there are.
 pub const VALID_SHOWN: usize = 8;
@@ -45,7 +70,7 @@ fn text(hint: &Hint) -> String {
 /// # Errors
 ///
 /// Returns the writer's error.
-pub(super) fn write_hint(out: &mut dyn io::Write, hint: &Hint) -> io::Result<()> {
+pub fn write_hint(out: &mut dyn io::Write, hint: &Hint) -> io::Result<()> {
     let text = text(hint);
     match label(hint) {
         Some(label) => writeln!(out, "{} {text}", Tone::Label.paint(label)),
@@ -58,44 +83,6 @@ pub(super) fn write_hint(out: &mut dyn io::Write, hint: &Hint) -> io::Result<()>
 fn shown_line(text: &str) -> String {
     let blank = |c: char| c == '\t' || (c.is_whitespace() && !unprintable(c));
     ployz_core::error_chain::joined(text.split('\n').map(|line| line.trim_matches(blank)))
-}
-
-type Chain<'a> = &'a (dyn std::error::Error + 'static);
-
-pub(crate) fn warn_cause(what: impl std::fmt::Display, error: Chain<'_>) {
-    super::warn(format!("{what}: {}", ployz_core::error_chain::row(error)));
-}
-
-pub(crate) struct WaitNotices;
-
-impl crate::setup_retry::Observer for WaitNotices {
-    fn waiting(&self, notice: &crate::setup_retry::Notice<'_>) {
-        match *notice {
-            crate::setup_retry::Notice::Expected(crate::setup_retry::Expected(text)) => {
-                super::note(text);
-            }
-            crate::setup_retry::Notice::Retrying {
-                operation,
-                error,
-                seconds_left,
-            } => super::note(retrying_line(operation, error, seconds_left)),
-        }
-    }
-}
-
-fn retrying_line(operation: &str, error: Chain<'_>, seconds: u64) -> String {
-    if (error.downcast_ref::<crate::connect::ConnectError>())
-        .is_some_and(crate::connect::ConnectError::target_unreached)
-    {
-        return format!(
-            "{operation}: its ployzd isn't answering; retrying for up to {seconds}s. If ployzd stopped, start it there with {}.",
-            ployz_core::START_PLOYZD
-        );
-    }
-    format!(
-        "{operation}: {}; retrying for up to {seconds}s. Check outbound firewall access if this connection is blocked.",
-        ployz_core::error_chain::row(error)
-    )
 }
 
 /// Write the human error: `error:` with our sentence, one `cause:` line with the
@@ -135,65 +122,13 @@ pub fn write(
     Ok(())
 }
 
-impl Diagnostic {
-    pub(crate) fn write(&self, writer: &mut dyn io::Write) -> io::Result<()> {
-        for failure in &self.failures {
-            write(
-                writer,
-                &failure.message,
-                failure.causes.last().map(String::as_str),
-                &[],
-            )?;
-        }
-        for tail in &self.logs {
-            let (service, server) = (&tail.name, &tail.server);
-            match &tail.log {
-                None => {}
-                Some(LogText::Shown(excerpt)) if excerpt.lines().is_empty() => {}
-                Some(LogText::Shown(excerpt)) => {
-                    let count = excerpt.lines().len();
-                    writeln!(writer, "Last {count} log lines from {service} on {server}:")?;
-                    for line in excerpt.lines() {
-                        writeln!(writer, "  {line}")?;
-                    }
-                }
-                Some(LogText::Withheld {
-                    why: why @ Withheld::NoSecretContext,
-                }) => writeln!(
-                    writer,
-                    "Logs from {service} on {server} withheld: {}.",
-                    why.reason()
-                )?,
-                Some(LogText::Withheld {
-                    why: Withheld::Unanswered,
-                }) => writeln!(writer, "Logs from {service} on {server} unavailable.")?,
-                Some(
-                    LogText::Unrecognized
-                    | LogText::Withheld {
-                        why: Withheld::Unrecognized,
-                    },
-                ) => writeln!(
-                    writer,
-                    "Logs from {service} on {server} withheld: {}.",
-                    Withheld::Unrecognized.reason()
-                )?,
-            }
-        }
-        for fact in &self.compensation {
-            writeln!(writer, "  {}", fact.message)?;
-            if let Some(cause) = fact.causes.last() {
-                writeln!(writer, "  cause: {cause}")?;
-            }
-        }
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::failure::LogTail;
-    use ployz_core::{MachineId, QualifiedService, ServiceName};
+
+    fn retry_hint(command: &str) -> Hint {
+        Hint::Retry(ployz_core::RetryCommand::rendered(command.to_owned()))
+    }
 
     #[test]
     fn a_foreign_cause_stays_on_its_line() {
@@ -264,7 +199,7 @@ mod tests {
             None,
             &[
                 Hint::Next(shell_words::join(next)),
-                crate::cli::retry_hint(&shell_words::join(retry)),
+                retry_hint(&shell_words::join(retry)),
                 Hint::Undo("ployz config rm-file app 'a\u{202E}b.txt".into()),
             ],
         )
@@ -310,7 +245,7 @@ mod tests {
             None,
             &[
                 Hint::Next(hints[0].into()),
-                crate::cli::retry_hint(hints[1]),
+                retry_hint(hints[1]),
                 Hint::Undo(hints[2].into()),
                 Hint::Inspect(hints[3].into()),
             ],
@@ -362,37 +297,6 @@ mod tests {
             "error: No Setting s1l\n\
              did you mean s11?\n\
              valid: s1, s2, s3, s4, s5, s6, s7, s8, and 3 more\n"
-        );
-    }
-
-    #[test]
-    fn a_deploy_report_says_why_logs_were_withheld_in_words() {
-        let tail = |log| LogTail {
-            service: QualifiedService::parse("shop/web").unwrap(),
-            name: ServiceName::parse("web").unwrap(),
-            machine: MachineId::parse("a".repeat(32)).unwrap(),
-            server: "web-1".to_owned(),
-            log: Some(log),
-        };
-        let diagnostic = Diagnostic {
-            failed_machine: None,
-            start_failure: None,
-            failures: Vec::new(),
-            logs: vec![
-                tail(LogText::Withheld {
-                    why: Withheld::NoSecretContext,
-                }),
-                tail(LogText::Withheld {
-                    why: Withheld::Unanswered,
-                }),
-            ],
-            compensation: Vec::new(),
-        };
-        let mut written = Vec::new();
-        diagnostic.write(&mut written).unwrap();
-        assert_eq!(
-            String::from_utf8(written).unwrap(),
-            "Logs from web on web-1 withheld: Ployz couldn't check the variables for secret values, so it can't hide them.\nLogs from web on web-1 unavailable.\n"
         );
     }
 }

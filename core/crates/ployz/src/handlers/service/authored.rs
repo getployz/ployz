@@ -232,7 +232,7 @@ pub(crate) fn inspect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
         domains: &domains,
         domain_changes: store::domain_changes(&view.changes),
     };
-    out.fields(&inspected, &record)
+    out.fields(&inspected, &record).map_err(Into::into)
 }
 
 /// Whether `service inspect`'s Settings or domains were read in another Environment or

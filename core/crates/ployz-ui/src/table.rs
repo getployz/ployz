@@ -108,11 +108,13 @@ impl Table {
         self.rows.push(cells.into_iter().map(Into::into).collect());
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
 
-    pub(crate) fn empty_sentence(&self) -> &str {
+    #[must_use]
+    pub fn empty_sentence(&self) -> &str {
         &self.empty
     }
 
@@ -238,7 +240,8 @@ impl Fields {
 }
 
 /// How long before `now` `at` was, in its largest whole unit, such as `5m ago`.
-pub(crate) fn ago(at: chrono::DateTime<chrono::Utc>, now: chrono::DateTime<chrono::Utc>) -> String {
+#[must_use]
+pub fn ago(at: chrono::DateTime<chrono::Utc>, now: chrono::DateTime<chrono::Utc>) -> String {
     let seconds = now.signed_duration_since(at).num_seconds().max(0);
     match seconds {
         0..60 => format!("{seconds}s ago"),
@@ -248,11 +251,13 @@ pub(crate) fn ago(at: chrono::DateTime<chrono::Utc>, now: chrono::DateTime<chron
     }
 }
 
-pub(crate) fn short_id(id: &str) -> &str {
+#[must_use]
+pub fn short_id(id: &str) -> &str {
     id.get(..12).unwrap_or(id)
 }
 
-pub(crate) fn unprintable(c: char) -> bool {
+#[must_use]
+pub fn unprintable(c: char) -> bool {
     c.is_control()
         || matches!(
             c.general_category(),
@@ -263,7 +268,8 @@ pub(crate) fn unprintable(c: char) -> bool {
 }
 
 /// `text` with each [`unprintable`] character as its `\u{…}` escape, so a value shows as stored.
-pub(crate) fn escaped(text: &str) -> String {
+#[must_use]
+pub fn escaped(text: &str) -> String {
     text.chars()
         .map(|c| {
             if unprintable(c) {
@@ -276,13 +282,13 @@ pub(crate) fn escaped(text: &str) -> String {
 }
 
 /// `text` [`escaped`] line by line, so it keeps its line breaks.
-pub(crate) fn escaped_lines(text: &str) -> String {
+pub fn escaped_lines(text: &str) -> String {
     text.split('\n').map(escaped).collect::<Vec<_>>().join("\n")
 }
 
 /// `arg` as one shell word: a word with an [`unprintable`] character in `$'…'` form, so it
 /// shows as its bytes and pastes back as itself.
-pub(crate) fn shell_word(arg: &str) -> std::borrow::Cow<'_, str> {
+pub fn shell_word(arg: &str) -> std::borrow::Cow<'_, str> {
     use std::fmt::Write as _;
     if !arg.chars().any(unprintable) {
         return shell_words::quote(arg);
@@ -308,7 +314,7 @@ pub(crate) fn shell_word(arg: &str) -> std::borrow::Cow<'_, str> {
 /// `$'…'` form, so it shows safely and still pastes as the same command. Every other word
 /// stays as written; a word bash would read differently, or a command that doesn't parse,
 /// prints [`escaped`].
-pub(crate) fn pasteable(command: &str) -> String {
+pub fn pasteable(command: &str) -> String {
     if !command.chars().any(unprintable) {
         return command.to_owned();
     }
@@ -362,7 +368,8 @@ fn quoted_literally(word: &str) -> bool {
 
 const REPLACED: char = '\u{FFFD}';
 
-pub(crate) fn printable(text: &str) -> String {
+#[must_use]
+pub fn printable(text: &str) -> String {
     text.chars()
         .map(|c| if unprintable(c) { REPLACED } else { c })
         .collect()

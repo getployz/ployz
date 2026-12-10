@@ -115,6 +115,7 @@ pub(super) fn login(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
         ));
         ui::note("ployz mcp, and any command run with PLOYZ_LOGIN=agent, now acts as this agent.");
     })
+    .map_err(Into::into)
 }
 
 /// Refuse to grant on Servers none of which `organization` lists: the agent's token acts
@@ -167,9 +168,11 @@ pub(super) fn logout(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
     let leaf = leaf_matches(root);
     let config = config_path(leaf)?;
     let Some(login) = AgentLogin::load(&config)? else {
-        return out.reply(&serde_json::json!({ "agent_login": null }), || {
-            ui::stream(format_args!("No agent login on this computer."));
-        });
+        return out
+            .reply(&serde_json::json!({ "agent_login": null }), || {
+                ui::stream(format_args!("No agent login on this computer."));
+            })
+            .map_err(Into::into);
     };
     let code = login.code()?;
     let store = CredentialStore::beside(&config);
@@ -207,7 +210,9 @@ pub(super) fn logout(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
     ui::note("Logged the agent out.");
     match answered {
         Ok(done) => Ok(done),
-        Err(out) => out.json_only(&serde_json::json!({ "servers": [] })),
+        Err(out) => out
+            .json_only(&serde_json::json!({ "servers": [] }))
+            .map_err(Into::into),
     }
 }
 

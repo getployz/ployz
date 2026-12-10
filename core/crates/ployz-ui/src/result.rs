@@ -22,8 +22,7 @@ use ployz_core::{
 };
 use serde::{Serialize, ser::SerializeStruct};
 
-use super::{Fields, Mode, Table, Tone, escaped_lines};
-use crate::failure::Failure;
+use super::{Fields, Mode, Table, Tone, UiError, UiErrorJson, escaped_lines};
 
 thread_local! {
     // `EMITTED` is per-execution state. Results are printed on the handler's thread,
@@ -36,15 +35,24 @@ thread_local! {
     static NOTES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
-static KIND: std::sync::Mutex<super::Output> = std::sync::Mutex::new(super::Output::Result);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Output {
+    Result,
+    Events,
+    Lines,
+    Raw,
+}
 
-pub(super) fn set_kind(output: super::Output) {
+static KIND: std::sync::Mutex<Output> = std::sync::Mutex::new(Output::Result);
+
+pub(super) fn set_kind(output: Output) {
     *KIND
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = output;
 }
 
-fn kind() -> super::Output {
+fn kind() -> Output {
     *KIND
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -62,9 +70,9 @@ fn aside() -> Aside {
         return Aside::Stderr;
     }
     match kind() {
-        super::Output::Events => Aside::Events,
-        super::Output::Lines => Aside::Lines,
-        super::Output::Result | super::Output::Raw => Aside::Kept,
+        Output::Events => Aside::Events,
+        Output::Lines => Aside::Lines,
+        Output::Result | Output::Raw => Aside::Kept,
     }
 }
 
@@ -81,7 +89,7 @@ static RESULT_PRINTED: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 pub(super) fn reset_stream() {
     STREAMED.store(false, std::sync::atomic::Ordering::Relaxed);
     RESULT_PRINTED.store(false, std::sync::atomic::Ordering::Relaxed);
-    set_kind(super::Output::Result);
+    set_kind(Output::Result);
     EMITTED.set(false);
     NOTES.take();
     WARNINGS.take();
@@ -94,7 +102,7 @@ pub fn json() -> bool {
 
 /// Whether a person is at both ends, so a browser may open for them.
 #[must_use]
-pub(crate) fn interactive() -> bool {
+pub fn interactive() -> bool {
     !json() && io::stdin().is_terminal() && super::stdout_is_terminal()
 }
 
@@ -103,15 +111,15 @@ fn aligned() -> bool {
     super::stdout_is_terminal()
 }
 
-pub(crate) fn stream(line: impl Display) {
-    if json() || crate::agent_login::serving_mcp() {
+pub fn stream(line: impl Display) {
+    if json() || super::agent::serving_mcp() {
         note(line);
     } else {
         let _ = writeln!(super::stdout(), "{line}");
     }
 }
 
-pub(crate) fn note(line: impl Display) {
+pub fn note(line: impl Display) {
     match aside() {
         Aside::Stderr => {
             let _ = writeln!(super::stderr(), "{line}");
@@ -128,7 +136,7 @@ fn unstyled(line: impl Display) -> String {
 }
 
 /// Text on stderr with no newline, flushed: a prompt, or a line that finishes later.
-pub(crate) fn note_inline(text: impl Display) {
+pub fn note_inline(text: impl Display) {
     if json() {
         return note(text.to_string().trim_end());
     }
@@ -138,7 +146,7 @@ pub(crate) fn note_inline(text: impl Display) {
 }
 
 /// A hint line on stderr. `--json` carries hints as result keys instead.
-pub(crate) fn hint(hint: &Hint) {
+pub fn hint(hint: &Hint) {
     if !json() {
         let _ = super::error::write_hint(&mut super::stderr(), hint);
     }
@@ -147,7 +155,7 @@ pub(crate) fn hint(hint: &Hint) {
 /// A command's result and, when there is one, the command to run next. The one string is
 /// the JSON result's `next` key and, through [`Next::say`], the human `next:` line.
 #[derive(Serialize)]
-pub(crate) struct Next<'a, T> {
+pub struct Next<'a, T> {
     #[serde(flatten)]
     value: &'a T,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -155,19 +163,20 @@ pub(crate) struct Next<'a, T> {
 }
 
 impl<'a, T> Next<'a, T> {
-    pub(crate) fn new(value: &'a T, next: Option<String>) -> Self {
+    #[must_use]
+    pub fn new(value: &'a T, next: Option<String>) -> Self {
         Self { value, next }
     }
 
     /// The `next:` line for a person; `--json` carries the key instead.
-    pub(crate) fn say(&self) {
+    pub fn say(&self) {
         if let Some(next) = &self.next {
             hint(&Hint::Next(next.clone()));
         }
     }
 }
 
-pub(crate) fn warn(warning: impl Into<String>) {
+pub fn warn(warning: impl Into<String>) {
     let warning = warning.into();
     match aside() {
         Aside::Stderr => {
@@ -188,13 +197,17 @@ pub(crate) fn warn(warning: impl Into<String>) {
 }
 
 /// Retain a warning in the next JSON result when a progress worker owns its display.
-pub(crate) fn record_warning(warning: String) {
+pub fn record_warning(warning: String) {
     WARNINGS.with_borrow_mut(|warnings| warnings.push(warning));
+}
+
+pub fn warn_cause(what: impl std::fmt::Display, error: &(dyn std::error::Error + 'static)) {
+    warn(format!("{what}: {}", ployz_core::error_chain::row(error)));
 }
 
 /// Run a command as one step of another: the JSON result it would print is
 /// returned instead, so stdout still carries one object. Human text still shows.
-pub(crate) fn captured<R>(step: impl FnOnce() -> R) -> (R, Option<serde_json::Value>) {
+pub fn captured<R>(step: impl FnOnce() -> R) -> (R, Option<serde_json::Value>) {
     let emitted = EMITTED.get();
     CAPTURED.set(Some(None));
     let result = step();
@@ -210,7 +223,7 @@ pub(crate) fn captured<R>(step: impl FnOnce() -> R) -> (R, Option<serde_json::Va
 pub(super) fn finish<T: Serialize + ?Sized>(
     value: &T,
     human: impl FnOnce(),
-) -> Result<(), Failure> {
+) -> Result<(), UiError> {
     if json() {
         emit(value)
     } else {
@@ -221,7 +234,7 @@ pub(super) fn finish<T: Serialize + ?Sized>(
 }
 
 /// A list's human form, inside a `finish` that owns the result.
-pub(crate) fn rows(table: &Table) {
+pub fn rows(table: &Table) {
     if table.is_empty() {
         note(table.empty_sentence());
     }
@@ -229,7 +242,7 @@ pub(crate) fn rows(table: &Table) {
 }
 
 /// A record's human form, inside a `finish` that owns the result.
-pub(crate) fn record(fields: &Fields) {
+pub fn record(fields: &Fields) {
     let _ = fields.write(&mut super::stdout(), aligned());
 }
 
@@ -238,7 +251,7 @@ pub(crate) fn record(fields: &Fields) {
 /// # Errors
 ///
 /// Returns the stdout write error.
-pub(crate) fn write_fields(record: &Fields) -> io::Result<()> {
+pub fn write_fields(record: &Fields) -> io::Result<()> {
     record.write(&mut super::stdout(), aligned())
 }
 
@@ -247,7 +260,7 @@ pub(crate) fn write_fields(record: &Fields) -> io::Result<()> {
 /// # Errors
 ///
 /// Returns a serialization or stdout write error.
-pub(super) fn show<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
+pub(super) fn show<T: Serialize + ?Sized>(value: &T) -> Result<(), UiError> {
     let warnings = WARNINGS.take();
     let mut value = serde_json::to_value(value)?;
     if let (false, Some(fields)) = (warnings.is_empty(), value.as_object_mut()) {
@@ -274,7 +287,7 @@ pub(super) fn show<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
 /// # Errors
 ///
 /// Returns a serialization or stdout write error.
-pub(super) fn emit<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
+pub(super) fn emit<T: Serialize + ?Sized>(value: &T) -> Result<(), UiError> {
     if json() {
         show(value)
     } else {
@@ -289,14 +302,14 @@ pub(super) fn emit<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
 /// # Errors
 ///
 /// Returns a serialization or stdout write error, or the follow-up failure.
-pub(super) fn emit_committed(
+pub(super) fn emit_committed<E: UiErrorJson + From<UiError>>(
     mut result: serde_json::Value,
-    follow_up: Result<(), Failure>,
-) -> Result<(), Failure> {
+    follow_up: Result<(), E>,
+) -> Result<(), E> {
     if let (Err(error), Some(fields)) = (&follow_up, result.as_object_mut()) {
-        fields.insert("follow_up_error".into(), error.json());
+        fields.insert("follow_up_error".into(), error.error_json());
     }
-    emit(&result)?;
+    emit(&result).map_err(E::from)?;
     follow_up
 }
 
@@ -305,7 +318,7 @@ pub(super) fn emit_committed(
 /// # Errors
 ///
 /// Returns a serialization or stdout write error.
-pub(super) fn emit_line<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
+pub(super) fn emit_line<T: Serialize + ?Sized>(value: &T) -> Result<(), UiError> {
     if json() {
         super::Json::stdout().write(value, false)?;
     }
@@ -336,25 +349,47 @@ pub(super) fn event(name: &str, fields: serde_json::Value) {
 }
 
 /// Note that a human stream printed part of the result, so a later failure is partial.
-pub(crate) fn printed() {
+pub fn printed() {
     EMITTED.set(true);
 }
 
 /// Whether the command already produced its result, so a later failure is partial.
-pub(crate) fn emitted() -> bool {
+#[must_use]
+pub fn emitted() -> bool {
     EMITTED.get()
 }
 
+/// The command that takes out a Server that never joined. By ID, since a rerun of its add
+/// can list a second Server under the same name.
+#[must_use]
+pub fn forget_unarrived(id: MachineId) -> String {
+    shell_words::join(["ployz", "server", "forget", id.as_str()])
+}
+
+/// Whether `error` is a Machine's answer that its router isn't serving, not a Machine
+/// that failed to answer.
+#[must_use]
+pub fn router_not_serving(error: &RpcError) -> bool {
+    error.details.get("problem").is_some()
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DeadLinkNote {
+    pub machine: MachineId,
+    pub summary: String,
+    pub remedy: String,
+}
+
 /// Gaps in a fan-out result: Machines whose answer was an error (`failures`) or
-/// never came (`omitted`). Any gap makes the command exit [`Failure::partial`].
+/// never came (`omitted`). Any gap makes the command exit [`UiError::Partial`].
 #[derive(Debug, Default)]
-pub(crate) struct Gaps {
+pub struct Gaps {
     pub failures: Vec<MachineFailure<RpcError>>,
     pub omitted: Vec<MachineId>,
     /// How a warning names each Machine; one missing here is named by id.
     names: BTreeMap<MachineId, MachineName>,
     /// Why a Machine that didn't answer couldn't, as the entry's WireGuard sees it.
-    dead_links: Vec<crate::deploy::DeadLink>,
+    dead_links: Vec<DeadLinkNote>,
     down_remedies: BTreeMap<MachineId, String>,
 }
 
@@ -394,14 +429,13 @@ impl Serialize for Gaps {
 }
 
 impl Gaps {
-    pub(crate) fn of<T>(result: &PartialResult<T, RpcError>) -> Self {
+    #[must_use]
+    pub fn of<T>(result: &PartialResult<T, RpcError>) -> Self {
         Self::from_parts(result.failures.clone(), result.omissions.clone())
     }
 
-    pub(crate) fn from_parts(
-        failures: Vec<MachineFailure<RpcError>>,
-        omitted: Vec<MachineId>,
-    ) -> Self {
+    #[must_use]
+    pub fn from_parts(failures: Vec<MachineFailure<RpcError>>, omitted: Vec<MachineId>) -> Self {
         Self {
             failures,
             omitted,
@@ -414,7 +448,7 @@ impl Gaps {
     /// Name the Machines in warnings as the entry's listing does, and tell a Machine its
     /// membership reads Down from one that didn't answer.
     #[must_use]
-    pub(crate) fn observed(mut self, machines: &[MachineObservation]) -> Self {
+    pub fn observed(mut self, machines: &[MachineObservation]) -> Self {
         for observed in machines {
             let id = observed.machine.id;
             self.names.insert(id, observed.machine.name.clone());
@@ -429,10 +463,7 @@ impl Gaps {
             // One that never joined goes by id: a rerun of its add can reuse the name.
             let remedy = match (reported_full, observed.unarrived()) {
                 (true, _) => REPORTED_FULL_REMEDY.to_owned(),
-                (false, true) => format!(
-                    "If it's gone: {}",
-                    crate::enrollment::output::forget_unarrived(id)
-                ),
+                (false, true) => format!("If it's gone: {}", forget_unarrived(id)),
                 (false, false) => format!(
                     "If it's gone: {}",
                     shell_words::join([
@@ -449,10 +480,7 @@ impl Gaps {
     }
 
     #[must_use]
-    pub(crate) fn down_with_full_disk(
-        mut self,
-        full: &std::collections::BTreeSet<MachineId>,
-    ) -> Self {
+    pub fn down_with_full_disk(mut self, full: &std::collections::BTreeSet<MachineId>) -> Self {
         for id in full {
             if let Some(remedy) = self.down_remedies.get_mut(id) {
                 FULL_DISK_REMEDY.clone_into(remedy);
@@ -463,14 +491,17 @@ impl Gaps {
 
     /// Say why a Machine didn't answer when the entry's WireGuard sees it down.
     #[must_use]
-    pub(crate) fn explained(mut self, dead_links: Vec<crate::deploy::DeadLink>) -> Self {
-        self.dead_links = dead_links;
+    pub fn explained(
+        mut self,
+        dead_links: impl IntoIterator<Item = impl Into<DeadLinkNote>>,
+    ) -> Self {
+        self.dead_links = dead_links.into_iter().map(Into::into).collect();
         self
     }
 
     /// Name the Machines in warnings by these names.
     #[must_use]
-    pub(crate) fn named<'a>(
+    pub fn named<'a>(
         mut self,
         names: impl IntoIterator<Item = (MachineId, &'a MachineName)>,
     ) -> Self {
@@ -480,7 +511,7 @@ impl Gaps {
     }
 
     /// Add another fan-out's gaps, keeping each Machine once per list.
-    pub(crate) fn extend(&mut self, failures: &[MachineFailure<RpcError>], omitted: &[MachineId]) {
+    pub fn extend(&mut self, failures: &[MachineFailure<RpcError>], omitted: &[MachineId]) {
         for failure in failures {
             if !self.failures.contains(failure) {
                 self.failures.push(failure.clone());
@@ -494,7 +525,7 @@ impl Gaps {
     }
 
     /// Add a Machine that stopped answering partway, warning by name the first time.
-    pub(crate) fn stopped(&mut self, machine_id: MachineId) {
+    pub fn stopped(&mut self, machine_id: MachineId) {
         if self.omitted.contains(&machine_id) {
             return;
         }
@@ -502,19 +533,22 @@ impl Gaps {
         warn(self.stopped_answering(&machine_id));
     }
 
-    pub(crate) fn stopped_answering(&self, machine_id: &MachineId) -> String {
+    #[must_use]
+    pub fn stopped_answering(&self, machine_id: &MachineId) -> String {
         format!(
             "{} stopped answering; its lines are missing from here on.",
             self.name(machine_id)
         )
     }
 
-    pub(crate) fn is_complete(&self) -> bool {
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
         self.failures.is_empty() && self.omitted.is_empty()
     }
 
     /// How a warning names `machine_id`.
-    pub(crate) fn name(&self, machine_id: &MachineId) -> String {
+    #[must_use]
+    pub fn name(&self, machine_id: &MachineId) -> String {
         self.names
             .get(machine_id)
             .map_or_else(|| machine_id.to_string(), ToString::to_string)
@@ -522,13 +556,13 @@ impl Gaps {
 
     /// One warning per Machine that didn't answer or refused, by name, with its cause or
     /// next step.
-    pub(crate) fn warn(&self) {
+    pub fn warn(&self) {
         self.warn_that(ROWS_MISSING);
     }
 
     /// [`Gaps::warn`], saying `missing` of each Machine that didn't answer, such as
     /// "its rows are missing".
-    pub(crate) fn warn_that(&self, missing: &str) {
+    pub fn warn_that(&self, missing: &str) {
         for failure in &self.failures {
             let (warning, under) = self.warning(failure, missing);
             warn(warning);
@@ -559,12 +593,13 @@ impl Gaps {
         self.dead_links
             .iter()
             .find(|link| link.machine == *machine_id)
-            .map(|link| Under::DeadLink(link.to_string(), link.remedy()))
+            .map(|link| Under::DeadLink(link.summary.clone(), link.remedy.clone()))
     }
 
     /// The first line of each failure's warning, in order, as [`Gaps::warn`] prints them.
-    #[cfg(test)]
-    pub(crate) fn failure_warnings(&self) -> Vec<String> {
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn failure_warnings(&self) -> Vec<String> {
         self.failures
             .iter()
             .map(|failure| self.warning(failure, ROWS_MISSING).0)
@@ -628,7 +663,7 @@ impl Gaps {
             );
         }
         // It answered that its router isn't serving, which its message says whole.
-        if crate::private_access::router_not_serving(&failure.error) {
+        if router_not_serving(&failure.error) {
             return (
                 failure.error.message.clone(),
                 ployz_core::error_chain::causes(&failure.error)
@@ -664,11 +699,11 @@ impl Gaps {
     }
 
     /// `Ok` when every Machine answered; otherwise the partial exit.
-    pub(crate) fn outcome(&self) -> Result<(), Failure> {
+    pub fn outcome(&self) -> Result<(), UiError> {
         if self.is_complete() {
             Ok(())
         } else {
-            Err(Failure::partial())
+            Err(UiError::Partial)
         }
     }
 }
@@ -699,10 +734,10 @@ impl Under {
 
 const ROWS_MISSING: &str = "its rows are missing";
 
-pub(crate) const FULL_DISK_REMEDY: &str =
+pub const FULL_DISK_REMEDY: &str =
     "Its disk is full. Free space there and it comes back on its own.";
 
-pub(crate) const REPORTED_FULL_REMEDY: &str = "Its disk was nearly full when it last reported. If that's why, free space there and it comes back on its own.";
+pub const REPORTED_FULL_REMEDY: &str = "Its disk was nearly full when it last reported. If that's why, free space there and it comes back on its own.";
 
 fn unanswered_that(server: &str, missing: &str) -> String {
     format!("{server} did not answer; {missing}.")
@@ -717,14 +752,12 @@ fn did_not_answer(server: &str) {
 ///
 /// # Errors
 ///
-/// Returns [`Failure::partial`] when a Server did not answer.
-pub(crate) fn unanswered<'a>(
-    servers: impl IntoIterator<Item = &'a MachineName>,
-) -> Result<(), Failure> {
+/// Returns [`UiError::Partial`] when a Server did not answer.
+pub fn unanswered<'a>(servers: impl IntoIterator<Item = &'a MachineName>) -> Result<(), UiError> {
     let mut partial = Ok(());
     for server in servers {
         did_not_answer(server.as_str());
-        partial = Err(Failure::partial());
+        partial = Err(UiError::Partial);
     }
     partial
 }
@@ -734,13 +767,13 @@ pub(crate) fn unanswered<'a>(
 ///
 /// # Errors
 ///
-/// Returns a serialization or stdout write error, or [`Failure::partial`].
+/// Returns a serialization or stdout write error, or [`UiError::Partial`].
 pub(super) fn finish_fanout(
     key: &str,
     value: &impl Serialize,
     gaps: &Gaps,
     human: impl FnOnce(),
-) -> Result<(), Failure> {
+) -> Result<(), UiError> {
     finish(&Fanout::new(key, value, gaps), human)?;
     gaps.warn();
     gaps.outcome()
@@ -837,35 +870,32 @@ mod tests {
         );
     }
 
+    fn test_machine(hex: char, name: &str) -> ployz_core::Machine {
+        ployz_core::Machine {
+            labels: Default::default(),
+            accepts_builds: true,
+            accepts_services: true,
+            accepts_ingress: false,
+            id: MachineId::parse(hex.to_string().repeat(32)).unwrap(),
+            name: MachineName::parse(name).unwrap(),
+            subnet: "10.210.1.0/24".parse().unwrap(),
+            public_key: ployz_core::WireGuardPublicKey([0; 32]),
+            public_ip: None,
+            advertised_endpoints: Vec::new(),
+            runtime: Default::default(),
+            join_approval: None,
+            build_concurrency: None,
+        }
+    }
+
     /// A Server that didn't answer, and that the entry's WireGuard sees down, is told apart
     /// from one silent for no reason the entry saw: the link and its fix replace the raw
     /// timeout under its warning.
     #[test]
     fn a_silent_server_the_entry_sees_down_names_the_link() {
-        let server = |hex: char, name: &str| {
-            ployz_core::MachineObservation::new(
-                ployz_core::Machine {
-                    labels: Default::default(),
-                    accepts_builds: true,
-                    accepts_services: true,
-                    accepts_ingress: false,
-                    id: MachineId::parse(hex.to_string().repeat(32)).unwrap(),
-                    name: MachineName::parse(name).unwrap(),
-                    subnet: "10.210.1.0/24".parse().unwrap(),
-                    public_key: ployz_core::WireGuardPublicKey([0; 32]),
-                    public_ip: None,
-                    advertised_endpoints: Vec::new(),
-                    runtime: Default::default(),
-                    join_approval: None,
-                    build_concurrency: None,
-                },
-                ployz_core::MembershipObservation::Up,
-            )
-        };
-        let entry = server('1', "machine-1");
-        let mut silent = server('3', "machine-3");
+        let silent = test_machine('3', "machine-3");
         let failure = MachineFailure {
-            machine_id: silent.machine.id,
+            machine_id: silent.id,
             error: RpcError::unanswered_target(
                 ployz_core::RpcErrorCode::Unavailable,
                 "target Machine RPC timed out".into(),
@@ -873,60 +903,40 @@ mod tests {
             .with_causes(vec!["deadline has elapsed".into()]),
         };
         let answered = MachineFailure {
-            machine_id: silent.machine.id,
+            machine_id: silent.id,
             error: RpcError::internal("storage is busy"),
         };
-        let gaps = |silent: &ployz_core::MachineObservation| {
-            let listed = [entry.clone(), silent.clone()];
-            Gaps::default()
-                .named(
-                    listed
-                        .iter()
-                        .map(|observed| (observed.machine.id, &observed.machine.name)),
-                )
-                .explained(crate::deploy::dead_links(&listed, Some(entry.machine.id)))
+        let link = DeadLinkNote {
+            machine: silent.id,
+            summary: "machine-1, the Server this command entered by, has had no WireGuard handshake with machine-3 for 6m".into(),
+            remedy: "Check UDP 51820 between them.".into(),
         };
-        let warning = |silent: &ployz_core::MachineObservation| {
-            let listed = [entry.clone(), silent.clone()];
-            Gaps::default()
-                .named(
-                    listed
-                        .iter()
-                        .map(|observed| (observed.machine.id, &observed.machine.name)),
-                )
-                .explained(crate::deploy::dead_links(&listed, Some(entry.machine.id)))
-                .warning(&failure, ROWS_MISSING)
-        };
-
-        silent.wireguard = Some(ployz_core::WireGuardObservation::Down {
-            since_handshake_secs: Some(387),
-        });
-        let (line, under) = warning(&silent);
+        let gaps_with_link = Gaps::default()
+            .named([(silent.id, &silent.name)])
+            .explained([link]);
+        let (line, under) = gaps_with_link.warning(&failure, ROWS_MISSING);
         assert_eq!(line, "machine-3 did not answer; its rows are missing.");
-        let Some(Under::DeadLink(link, remedy)) = under else {
+        let Some(Under::DeadLink(summary, remedy)) = under else {
             panic!("expected the link under the warning: {under:?}");
         };
         assert!(
-            link.contains("machine-1, the Server this command entered by, has had no WireGuard handshake with machine-3 for 6m"),
-            "{link}"
+            summary.contains("no WireGuard handshake with machine-3 for 6m"),
+            "{summary}"
         );
         assert!(remedy.contains("UDP 51820"), "{remedy}");
         assert!(
             !matches!(
-                gaps(&silent).warning(&answered, ROWS_MISSING).1,
+                gaps_with_link.warning(&answered, ROWS_MISSING).1,
                 Some(Under::DeadLink(..))
             ),
             "a Server that answered with an error isn't blamed on the link"
         );
-
-        for wireguard in [Some(ployz_core::WireGuardObservation::Up), None] {
-            silent.wireguard = wireguard;
-            assert_eq!(
-                warning(&silent).1,
-                Some(Under::Cause("deadline has elapsed".to_owned())),
-                "no claim about a link the entry sees up or says nothing about"
-            );
-        }
+        let gaps_without_link = Gaps::default().named([(silent.id, &silent.name)]);
+        assert_eq!(
+            gaps_without_link.warning(&failure, ROWS_MISSING).1,
+            Some(Under::Cause("deadline has elapsed".to_owned())),
+            "no claim about a link when none was given"
+        );
     }
 
     /// A Server the entry Machine stopped listing between our membership read and the
@@ -1017,12 +1027,11 @@ mod tests {
     fn a_refusing_server_says_why_and_what_to_do_next() {
         let machine_id = MachineId::parse("4".repeat(32)).unwrap();
         let name = MachineName::parse("machine-4").unwrap();
-        let status = ployz_core::hinted_status(
-            tonic::Code::PermissionDenied,
-            &std::io::Error::other("set_device needs Full access"),
-            serde_json::json!({ "capability": "set_device", "next": "ployz login" }),
-        );
-        let error = crate::connect::TransportError::from(status).to_rpc_error();
+        let error = RpcError::new(
+            ployz_core::RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
+            "set_device needs Full access",
+        )
+        .with_details(serde_json::json!({ "capability": "set_device", "next": "ployz login" }));
         let gaps = Gaps::default().named([(machine_id, &name)]);
 
         assert_eq!(
@@ -1034,11 +1043,10 @@ mod tests {
         );
 
         // A refusal with no next step, whose message already ends its sentence.
-        let status = ployz_core::caused_status(
-            tonic::Code::PermissionDenied,
-            &std::io::Error::other("Only Cloud manages management slots."),
+        let error = RpcError::new(
+            ployz_core::RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
+            "Only Cloud manages management slots.",
         );
-        let error = crate::connect::TransportError::from(status).to_rpc_error();
         assert_eq!(
             gaps.warning(&MachineFailure { machine_id, error }, ROWS_MISSING),
             (
@@ -1050,7 +1058,7 @@ mod tests {
 
     #[test]
     fn a_server_down_on_a_full_disk_says_to_free_space_and_never_forget() {
-        let mut machine = crate::global_fixtures::machine('3', "q3");
+        let mut machine = test_machine('3', "q3");
         machine.runtime.docker_disk_flags = Some(ployz_core::DockerDiskFlags {
             nearly_full: true,
             under_build_floor: false,
@@ -1093,7 +1101,7 @@ mod tests {
     #[test]
     fn a_down_server_reads_down_with_its_forget() {
         let observed = |hex: char, membership| {
-            let mut machine = crate::global_fixtures::machine(hex, &format!("q{hex}"));
+            let mut machine = test_machine(hex, &format!("q{hex}"));
             machine.runtime.daemon_version = "0.4.0".into();
             ployz_core::MachineObservation::new(machine, membership)
         };
@@ -1144,7 +1152,7 @@ mod tests {
 
     #[test]
     fn an_up_server_with_docker_or_ployzd_stopped_names_what_to_start_and_never_forget() {
-        let mut machine = crate::global_fixtures::machine('2', "q2");
+        let mut machine = test_machine('2', "q2");
         machine.runtime.daemon_version = "0.4.0".into();
         let up = ployz_core::MachineObservation::new(machine, MembershipObservation::Up);
         let gaps = Gaps::from_parts(Vec::new(), Vec::new()).observed(std::slice::from_ref(&up));

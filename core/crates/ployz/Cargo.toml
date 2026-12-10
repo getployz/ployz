@@ -19,7 +19,6 @@ test = false
 [dependencies]
 url = "2.5.8"
 anstream = "1.0.0"
-anstyle = "1.0.14"
 base64 = "0.22.1"
 fastrand = "2.5.0"
 chrono = { version = "0.4.41", default-features = false, features = ["clock", "serde"] }
@@ -27,7 +26,6 @@ clap = { version = "4.6.6", features = ["env", "string"] }
 clap_complete = { version = "4.6.9", features = ["unstable-dynamic"] }
 console = { version = "0.16.6", default-features = false, features = ["std"] }
 crossterm = "0.29.0"
-dialoguer = { version = "0.12.0", default-features = false, features = ["password"] }
 flate2 = "1.1.9"
 futures-util = "0.3.32"
 getrandom = "0.4.3"
@@ -39,13 +37,13 @@ hyper-util = { version = "0.1.20", features = ["tokio"] }
 indicatif = { version = "0.18.6", default-features = false, features = ["unicode-width"] }
 ipnet = "2.12.1"
 iroh = { version = "1.2", default-features = false, features = ["tls-ring"] }
-is-ai-agent = "0.7"
 oci-client = { version = "0.17.0", default-features = false }
 ployz-build.workspace = true
 ployz-core.workspace = true
 ployz-decide.workspace = true
 ployz-agent-tools.workspace = true
 ployz-store.workspace = true
+ployz-ui.workspace = true
 regex = "1.13.1"
 opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
 opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client"] }
@@ -58,7 +56,6 @@ sha2 = "0.11.0"
 shell-words = "1.1.1"
 rustix = { version = "1.1.4", features = ["event", "fs", "process", "termios"] }
 signal-hook = "0.3.18"
-sigpipe = "0.1.3"
 socket2 = "0.6.5"
 tar = "0.4.46"
 thiserror = "2.0.20"
@@ -72,7 +69,6 @@ tracing = "0.1.44"
 tracing-opentelemetry = { version = "0.34.0", default-features = false }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt", "registry", "std"] }
 ts-rs.workspace = true
-unicode-properties = { version = "0.1.4", default-features = false, features = ["general-category"] }
 unicode-segmentation = "1.13.3"
 unicode-width = { version = "0.2.2", default-features = false }
 uuid = { version = "1.24.0", features = ["v4", "v7"] }
@@ -93,6 +89,7 @@ ployz-build = { workspace = true, features = ["test-support"] }
 ployz-core = { workspace = true, features = ["test-keypair"] }
 ployz-store = { workspace = true, features = ["test-support"] }
 ployz-testkit.workspace = true
+ployz-ui = { workspace = true, features = ["test-support"] }
 proc-macro2 = "1.0.107"
 syn = { version = "2.0.119", features = ["full", "visit"] }
 tokio-stream = { version = "0.1.19", features = ["net"] }

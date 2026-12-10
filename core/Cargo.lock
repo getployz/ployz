@@ -4059,7 +4059,6 @@ name = "ployz"
 version = "0.4.2"
 dependencies = [
  "anstream",
- "anstyle",
  "base64 0.22.1",
  "bytes",
  "chrono",
@@ -4067,7 +4066,6 @@ dependencies = [
  "clap_complete",
  "console",
  "crossterm",
- "dialoguer",
  "fastrand",
  "flate2",
  "futures-util",
@@ -4082,7 +4080,6 @@ dependencies = [
  "indicatif",
  "ipnet",
  "iroh",
- "is-ai-agent",
  "nix 0.29.0",
  "oci-client",
  "opentelemetry",
@@ -4094,6 +4091,7 @@ dependencies = [
  "ployz-decide",
  "ployz-store",
  "ployz-testkit",
+ "ployz-ui",
  "proc-macro2",
  "regex",
  "reqwest",
@@ -4105,7 +4103,6 @@ dependencies = [
  "sha2 0.11.0",
  "shell-words",
  "signal-hook",
- "sigpipe",
  "socket2 0.6.5",
  "syn 2.0.119",
  "tar",
@@ -4120,7 +4117,6 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "ts-rs",
- "unicode-properties",
  "unicode-segmentation",
  "unicode-width",
  "url",
@@ -4340,6 +4336,34 @@ dependencies = [
  "tokio-stream",
  "tonic",
  "tower",
+]
+
+[[package]]
+name = "ployz-ui"
+version = "0.4.2"
+dependencies = [
+ "anstream",
+ "anstyle",
+ "chrono",
+ "clap",
+ "console",
+ "crossterm",
+ "dialoguer",
+ "indicatif",
+ "is-ai-agent",
+ "ployz-core",
+ "rustix",
+ "serde",
+ "serde_json",
+ "shell-words",
+ "sigpipe",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-util",
+ "unicode-properties",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]

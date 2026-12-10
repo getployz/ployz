@@ -14,7 +14,7 @@ ALLOWED_DOWN_SITES = Counter({
     "core/crates/ployz/src/handlers/service/mod.rs": 1,
     "core/crates/ployz/src/handlers/status_servers.rs": 3,
     "core/crates/ployz/src/service_move.rs": 2,
-    "core/crates/ployz/src/ui/result.rs": 1,
+    "core/crates/ployz-ui/src/result.rs": 1,
 })
 COMPARE = re.compile(r"[!=]=\s*(?:ployz_core::)?MembershipObservation::Down\b|MembershipObservation::Down\s*[!=]=")
 TEST_FILE = re.compile(r"(_tests?\.rs|/tests?/|/tests\.rs)$|/tests/")

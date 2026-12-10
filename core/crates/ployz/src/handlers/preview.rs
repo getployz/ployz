@@ -226,6 +226,7 @@ pub(super) fn ls(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> 
         ui::rows(&table);
         ui::stream(summary);
     })
+    .map_err(Into::into)
 }
 
 fn cells(row: &PreviewRow, start_from: Option<&EnvironmentName>) -> (Cell, String, String, String) {
@@ -313,6 +314,7 @@ pub(super) fn deploy(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
             ui::note(&skipped.reason);
         }
     })
+    .map_err(Into::into)
 }
 
 pub(super) fn close(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
@@ -351,6 +353,7 @@ pub(super) fn close(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
             row.number
         ));
     })
+    .map_err(Into::into)
 }
 
 pub(super) fn off(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
@@ -358,10 +361,12 @@ pub(super) fn off(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
     let store = store::store(root)?;
     let view = previews(&store, matches, None)?;
     let Some(settings) = &view.settings else {
-        return out.done(
-            &json!({ "repository": view.repository, "on": false }),
-            format_args!("Previews are already off for {}.", view.repository),
-        );
+        return out
+            .done(
+                &json!({ "repository": view.repository, "on": false }),
+                format_args!("Previews are already off for {}.", view.repository),
+            )
+            .map_err(Into::into);
     };
     let signer = super::github_rule::signer(root)?;
     let kept = settings
@@ -409,6 +414,7 @@ pub(super) fn off(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
     out.reply(&plans, || {
         ui::stream(format_args!("Previews are off for {}.", view.repository));
     })
+    .map_err(Into::into)
 }
 
 pub(super) fn on(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
@@ -426,6 +432,7 @@ pub(super) fn on(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> 
             )
         ));
     })
+    .map_err(Into::into)
 }
 
 pub(super) fn sign_and_keep(

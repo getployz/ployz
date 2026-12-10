@@ -125,7 +125,7 @@ pub(crate) fn clean(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::
                 crate::ui::hint(&Hint::Next(next));
             }
         })?;
-        return gaps.outcome().map(|()| done);
+        return gaps.outcome().map(|()| done).map_err(Into::into);
     };
     if let Some(owner) = owner(&owned, &namespace) {
         return Err(Error::detailed(
@@ -156,12 +156,14 @@ pub(crate) fn clean(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::
                 "No Server runs Namespace {namespace}"
             )));
         }
-        return out.fanout("namespace", &None::<()>, &gaps, || {
-            crate::ui::stream(format_args!(
-                "Namespace {namespace} isn't on the Servers that answered, but some didn't; \
-                 run the same command again."
-            ));
-        });
+        return out
+            .fanout("namespace", &None::<()>, &gaps, || {
+                crate::ui::stream(format_args!(
+                    "Namespace {namespace} isn't on the Servers that answered, but some didn't; \
+                     run the same command again."
+                ));
+            })
+            .map_err(Into::into);
     }
     let next = retry(root, &namespace);
     let loss = runtime
@@ -252,6 +254,7 @@ fn through_cloud(
             "Removed Namespace {namespace} and the data of its {count} Volumes."
         )),
     })
+    .map_err(Into::into)
 }
 
 /// What removing a Namespace with `volumes` deletes, a line each.

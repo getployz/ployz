@@ -83,6 +83,7 @@ pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
             restored.project
         ),
     )
+    .map_err(Into::into)
 }
 
 pub(super) fn new(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
@@ -102,6 +103,7 @@ pub(super) fn new(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
             created.project.name, created.environment.name
         ));
     })
+    .map_err(Into::into)
 }
 
 pub(super) fn ls(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
@@ -136,13 +138,15 @@ pub(super) fn rename(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
     let acting = super::link::identity(&store)?.organization;
     let renamed = store.write(&rename)?;
     if renamed.name == rename.project {
-        return out.done(
-            &json!({ "project": renamed, "links": 0 }),
-            format_args!(
-                "Nothing changed; Project {} already has that name.",
-                renamed.name
-            ),
-        );
+        return out
+            .done(
+                &json!({ "project": renamed, "links": 0 }),
+                format_args!(
+                    "Nothing changed; Project {} already has that name.",
+                    renamed.name
+                ),
+            )
+            .map_err(Into::into);
     }
     crate::ui::stream(format_args!(
         "Renamed Project {} to {}.",
