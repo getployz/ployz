@@ -1,6 +1,6 @@
 ---
-title: Who can deploy
-description: Which deploys go out on their own, which wait for you, and how to let your agent deploy without asking.
+title: Deploy with AI agents
+description: Let Claude Code, Codex, Cursor or any other AI agent deploy to your servers on its own, and see why an agent's deploy waits for your approval.
 ---
 
 Your own deploys go straight out. An agent's deploy waits for you, unless the agent runs on your

@@ -13,7 +13,7 @@ On a [Self-hosted Cloud](../self-hosting.md), use your own https address instead
 A coding agent on your computer, such as Claude Code or Codex, should use
 [`ployz mcp`](../cli/overview.md#give-the-agent-ployz-tools) instead. It can deploy on its own,
 while an agent connected by link always waits for you; see
-[Who can deploy](who-can-deploy.md#switch-a-linked-agent-to-ployz-mcp).
+[Deploy with AI agents](deploy-with-ai-agents.md#switch-a-linked-agent-to-ployz-mcp).
 
 ## Connect
 
@@ -67,7 +67,7 @@ in your organization. A Self-hosted Cloud sends neither the feedback nor the cal
 ## Approve a deploy
 
 The agent holds no key, so every deploy that changes a service waits for you. To let an agent
-deploy on its own, see [Who can deploy](who-can-deploy.md).
+deploy on its own, see [Deploy with AI agents](deploy-with-ai-agents.md).
 
 An agent app that can open links for you, such as a recent Claude Code, asks you to open the
 approval page itself. Otherwise the agent gets a link to the deploy and passes it to you.

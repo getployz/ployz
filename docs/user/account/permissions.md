@@ -20,7 +20,7 @@ One rule decides who says yes in Ployz:
 
 Your role and your token still decide what you can do at all. The settings below decide only
 who says yes. What your agents and CI keys can deploy without you is under
-[Who can deploy](who-can-deploy.md).
+[Deploy with AI agents](deploy-with-ai-agents.md).
 
 ## Choose what asks first
 
@@ -28,7 +28,7 @@ Your organization has three settings, under **Organization → Permissions → A
 
 | Row | Ask first (default) | Allow |
 | --- | --- | --- |
-| **Agent deploys** | An agent's deploy waits for a person to approve it. | An agent on your computer deploys like you do. An agent [connected by link](who-can-deploy.md#switch-a-linked-agent-to-ployz-mcp) still waits. |
+| **Agent deploys** | An agent's deploy waits for a person to approve it. | An agent on your computer deploys like you do. An agent [connected by link](deploy-with-ai-agents.md#switch-a-linked-agent-to-ployz-mcp) still waits. |
 | **Destructive deploys** | Anything [destructive](#what-counts-as-destructive) an agent does waits for a person. | The agent confirms what it destroys, then it runs. |
 | **Server removals** | An agent removing or forgetting a server waits for a person. | The agent confirms which server goes, then it runs if its `ployz` is on an approved device, which signs the removal. Otherwise it still waits for a person. |
 
@@ -152,7 +152,7 @@ Organization can do this."
 
 A CI key's token acts as the person who made it, narrowed to one job: it reads what they can
 read, and stages and deploys changes. When the key names one environment, it deploys only
-there. What it ships on its own is under [Who can deploy](who-can-deploy.md).
+there. What it ships on its own is in [Deploy with AI agents](deploy-with-ai-agents.md).
 
 `ployz env shutdown` needs a person, and so does a deploy that
 [prunes](../deploy/deployments.md) a service running in the environment that the environment
