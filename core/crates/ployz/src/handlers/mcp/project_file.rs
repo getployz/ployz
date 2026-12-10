@@ -1,7 +1,3 @@
-//! `ployz_ts_plan` and `ployz_ts_apply`: `ployz plan` and `ployz apply` for an agent
-//! working in a repository. Only the local server has them: Cloud never runs ployz.ts.
-//! The apply runs without `--yes`, so removing anything waits for a person.
-
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -70,36 +66,34 @@ fn tool(name: &'static str, title: &'static str, about: &'static str, apply: boo
     Tool::new(name, about, Arc::new(input)).with_title(title)
 }
 
-/// Run the CLI's own `plan` or `apply` with `input`, under the same Ployz config.
-pub(super) async fn run(
-    tool: &str,
-    input: &JsonObject,
-    intent: &str,
-    config: &Path,
-) -> CallToolResult {
+fn arguments(tool: &str, input: &JsonObject, intent: &str) -> Result<Vec<String>, String> {
     let verb = if tool == APPLY { "apply" } else { "plan" };
     let mut args = vec![
         format!("--why={intent}"),
         "--json".to_owned(),
         verb.to_owned(),
     ];
-    let saved = if verb == "apply" {
-        ("plan", "--plan")
-    } else {
-        ("out", "--out")
-    };
-    for (key, flag) in [
-        ("file", "--file"),
-        ("project", "--project"),
-        ("env", "--env"),
-        saved,
-    ] {
+    let saved = if verb == "apply" { "plan" } else { "out" };
+    for key in ["file", "project", "env", saved] {
         match input.get(key) {
-            Some(Value::String(value)) => args.extend([flag.to_owned(), value.clone()]),
-            Some(_) => return refused(format!("{key} must be a string.")),
+            Some(Value::String(value)) => args.push(format!("--{key}={value}")),
+            Some(_) => return Err(format!("{key} must be a string.")),
             None => {}
         }
     }
+    Ok(args)
+}
+
+pub(super) async fn run(
+    tool: &str,
+    input: &JsonObject,
+    intent: &str,
+    config: &Path,
+) -> CallToolResult {
+    let args = match arguments(tool, input, intent) {
+        Ok(args) => args,
+        Err(refusal) => return refused(refusal),
+    };
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(error) => return refused(error.to_string()),
@@ -124,4 +118,31 @@ pub(super) async fn run(
 
 fn refused(text: String) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(text)])
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{APPLY, arguments};
+
+    #[test]
+    fn an_agent_never_says_yes_for_the_person() {
+        let input = json!({ "file": "--yes", "env": "-y", "plan": "p.json", "yes": true });
+        let serde_json::Value::Object(input) = input else {
+            unreachable!("a JSON object literal")
+        };
+        let args = arguments(APPLY, &input, "stage the file").unwrap();
+        assert_eq!(
+            args,
+            [
+                "--why=stage the file",
+                "--json",
+                "apply",
+                "--file=--yes",
+                "--env=-y",
+                "--plan=p.json"
+            ]
+        );
+    }
 }
