@@ -32,6 +32,8 @@ class CiTest(unittest.TestCase):
             (["core/crates/ployz-decide/src/order.rs"], {"contracts", "rust-lint", "rust-tests", "cloud"}),
             (["core/crates/ployz-client/src/deploy/planning.rs"], {"contracts", "rust-lint", "rust-tests", "cloud"}),
             (["core/crates/ployz/src/main.rs"], {"contracts", "rust-lint", "rust-tests"}),
+            (["core/crates/ployz/src/agent_call/mcp.rs"], {"contracts", "rust-lint", "rust-tests", "cloud"}),
+            (["core/crates/ployz/tests/fixtures/enrollment-refusals.json"], {"contracts", "rust-lint", "rust-tests", "cloud"}),
             (["core/crates/ployz-core/src/volume_copy.rs"], {"contracts", "rust-lint", "rust-tests", "uptime", "cloud"}),
             (["core/crates/ployz-model/src/domain/rotation.rs"], {"contracts", "rust-lint", "rust-tests", "uptime", "cloud"}),
             (["core/crates/ployz-model/src/value.rs"], {"contracts", "rust-lint", "rust-tests", "uptime", "cloud"}),
@@ -118,7 +120,7 @@ class CiTest(unittest.TestCase):
 
     def test_agent_tool_changes_run_the_tool_tests(self):
         # Cloud's `pnpm test` drives the sidebar's tools against the Store; rust-tests drives them through `ployz mcp`.
-        for path in ["core/crates/ployz-agent-tools/src/lib.rs", "core/crates/ployz/src/handlers/mcp.rs", "dashboard/src/modules/agent/agent-tools.ts"]:
+        for path in ["core/crates/ployz-agent-tools/src/lib.rs", "core/crates/ployz/src/handlers/mcp.rs", "core/crates/ployz/src/agent_call/mcp.rs", "dashboard/src/modules/agent/agent-tools.ts"]:
             with self.subTest(path=path):
                 self.assertIn("cloud", ci["select"]([path]))
         for path in ["core/crates/ployz-agent-tools/src/lib.rs", "core/crates/ployz/src/handlers/mcp.rs"]:

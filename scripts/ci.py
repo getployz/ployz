@@ -124,8 +124,11 @@ def select_normal(paths):
             if crate == "ployz-testkit":
                 continue
             if crate == "ployz":
-                # Cloud's MCP parity tests track the CLI's MCP handler and published manifest fixture.
-                if relative.startswith("src/handlers/mcp") or relative == "tests/fixtures/published-manifest.json":
+                # Cloud's parity tests read the CLI's MCP sources and shared JSON fixtures.
+                if (
+                    relative.startswith(("src/handlers/mcp", "tests/fixtures/"))
+                    or relative == "src/agent_call/mcp.rs"
+                ):
                     selected.add("cloud")
                 continue
             if crate not in sdk_and_config_wasm_crates():
