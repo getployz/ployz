@@ -273,8 +273,10 @@ fn is_secret(value: &Value) -> bool {
         .is_some_and(|object| object.contains_key("secret"))
 }
 
-/// The variable `key` names in `env`, as the Store matches keys: ignoring case.
-fn variable<'a>(env: Option<&'a Map<String, Value>>, key: &str) -> Option<(&'a String, &'a Value)> {
+fn variable_ignoring_case<'a>(
+    env: Option<&'a Map<String, Value>>,
+    key: &str,
+) -> Option<(&'a String, &'a Value)> {
     env?.iter()
         .find(|(stored, _)| stored.eq_ignore_ascii_case(key))
 }
@@ -652,7 +654,7 @@ fn plan(
         environment: env_ref.clone(),
         spec: query.spec.clone(),
         source: query.source.clone(),
-        serial: last.map_or(0, |applied| applied.serial),
+        serial: last.map(|applied| applied.serial),
     }));
 
     Ok(ProjectPlanView {
@@ -725,7 +727,7 @@ impl ServiceDiff<'_> {
                 };
                 let mut env = Map::new();
                 for (key, to) in variables {
-                    let from = variable(current_env, key).map(|(_, value)| value);
+                    let from = variable_ignoring_case(current_env, key).map(|(_, value)| value);
                     if is_secret(to) && from.is_some_and(holds_sealed) {
                         continue;
                     }
@@ -748,7 +750,7 @@ impl ServiceDiff<'_> {
                         }),
                         changed_since_applied: overwrites(
                             from,
-                            variable(last_env, key).map(|(_, value)| value),
+                            variable_ignoring_case(last_env, key).map(|(_, value)| value),
                         ),
                     });
                     env.insert(key.clone(), to);
@@ -857,10 +859,10 @@ impl ServiceDiff<'_> {
             {
                 continue;
             }
-            let Some((stored, from)) = variable(current_env, key) else {
+            let Some((stored, from)) = variable_ignoring_case(current_env, key) else {
                 continue;
             };
-            let last = variable(last_env, key).map(|(_, value)| value);
+            let last = variable_ignoring_case(last_env, key).map(|(_, value)| value);
             let last = if holds_sealed(from) { Some(from) } else { last };
             unset(
                 format!("env.{stored}"),

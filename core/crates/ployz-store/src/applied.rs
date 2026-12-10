@@ -18,9 +18,7 @@ pub struct RecordApplied {
     pub environment: EnvironmentRef,
     pub spec: Box<TemplateSpec>,
     pub source: String,
-    /// The serial of the record the plan was made against; 0 for none. Refused with
-    /// `conflict` once another apply recorded since.
-    pub serial: u64,
+    pub serial: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -30,8 +28,6 @@ pub struct Applied {
     /// Seconds since the Unix epoch.
     pub at: i64,
     pub serial: u64,
-    /// The lineage each declared key named when it was applied, so a same-named
-    /// replacement made since is never taken for it.
     pub owned: Owned,
 }
 
@@ -55,7 +51,7 @@ pub(crate) fn record(
     _trusted: &Trusted,
 ) -> Result<AppliedRecorded, RpcError> {
     let environment = scope::lock(tx, who, &c.environment)?;
-    let serial = load(tx, &environment.summary.id)?.map_or(0, |applied| applied.serial);
+    let serial = load(tx, &environment.summary.id)?.map(|applied| applied.serial);
     if serial != c.serial {
         return Err(error::conflict(
             "The project file was applied again since this plan. Plan again.",
@@ -99,7 +95,7 @@ pub(crate) fn record(
         spec: (*c.spec).clone(),
         source: c.source.clone(),
         at: crate::storage::now(),
-        serial: serial.saturating_add(1),
+        serial: serial.map_or(1, |serial| serial.saturating_add(1)),
         owned,
     };
     crate::storage::ranked::take(crate::storage::ranked::Lock::environment(
