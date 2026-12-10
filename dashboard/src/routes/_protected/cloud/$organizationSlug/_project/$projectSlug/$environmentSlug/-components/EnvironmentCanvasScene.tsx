@@ -210,8 +210,8 @@ const CanvasWithData = memo(function CanvasWithData() {
   const placements = useMemo(() => store === null ? null : canvasPlacements(store, canvasPositions), [store, canvasPositions]);
   if (!hydrated) {
     if (!canvasResult.ok && canvasResult.refusal.code === "not_found") return <PendingCanvas />;
-    requireView(canvasResult);
-    return <CanvasSsrShell />;
+    const canvas = requireView(canvasResult);
+    return <CanvasSsrShell services={canvas.services.services} />;
   }
   if (store === null || placements === null) return <PendingCanvas />;
 

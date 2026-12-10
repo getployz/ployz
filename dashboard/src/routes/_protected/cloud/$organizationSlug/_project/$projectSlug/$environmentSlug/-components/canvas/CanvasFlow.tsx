@@ -102,14 +102,23 @@ const EMPTY_NODES: CanvasResourceNode[] = [];
 const EMPTY_EDGES: ReturnType<typeof buildScopedServiceEdges> = [];
 
 /**
- * Lightweight SSR / pre-hydration shell matching the canvas toolbar without stringifying ReactFlow nodes,
- * SVG edges, or the mobile list into SSR HTML. Immediately replaced upon client hydration.
+ * Lightweight SSR / pre-hydration shell matching the canvas toolbar and mobile service rows
+ * without stringifying ReactFlow nodes or SVG edges into SSR HTML. Replaced upon client hydration.
  */
-export function CanvasSsrShell() {
+export function CanvasSsrShell({ services }: { services: readonly { id: string; name: string }[] }) {
   const hasSelection = useHasCanvasInspectorSelection();
   return (
     <div className="canvas-graph aria-busy:opacity-60" inert={hasSelection} aria-busy={false}>
       <div className="hidden h-full min-[861px]:block" />
+      <div className="canvas-node-list absolute inset-0 overflow-y-auto px-4 pb-4 pt-16 min-[861px]:hidden">
+        <div className="flex flex-col gap-3">
+          {services.map((service) => (
+            <div key={service.id} data-canvas-node={service.id} className="rounded-xl border bg-card px-4 py-3 text-sm font-medium">
+              {service.name}
+            </div>
+          ))}
+        </div>
+      </div>
       <div className="pointer-events-none absolute top-4 right-4 flex items-center gap-2">
         <SyncButton />
         <CanvasFinder nodes={EMPTY_FINDABLE_NODES} />
