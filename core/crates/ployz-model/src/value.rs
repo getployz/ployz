@@ -398,6 +398,12 @@ validated_string_newtype!(
 );
 
 validated_string_newtype!(
+    /// One build of a Service Template, such as n8n's `queue`: one DNS label.
+    TemplateVariantId, "template variant", "one DNS label: up to 63 lowercase letters, digits and '-', starting and ending with a letter or digit",
+    |value| is_dns_label(value)
+);
+
+validated_string_newtype!(
     /// A Cluster's name in its Internal DNS alias `<service>.<namespace>.<cluster>.ployz.internal`.
     /// It is not unique: two Clusters may share one.
     ClusterName, "Cluster Name", "one DNS label: up to 63 lowercase letters, digits and '-', starting and ending with a letter or digit",

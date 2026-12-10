@@ -6,7 +6,7 @@ import { requireAccess } from "#/modules/organization/access.server";
 import { withMutationResult } from "#/server/mutation-result.server";
 import { Database } from "#/server/database.server";
 import { NotFound, Validation } from "#/server/public-error";
-import { canvasPositionKey, type PlaceCanvasNodesInput, type UpdateCanvasPositionInput } from "./canvas-positions";
+import { canvasPositionKey, type PlaceCanvasNodesInput, type UpdateCanvasPositionInput, type UpdateCanvasPositionsBatchInput } from "./canvas-positions";
 import { environmentCanvasGroup, environmentCanvasNodePosition } from "./tables";
 
 /** Verifies every requested group exists in the caller's `(organizationId, environmentId)` boundary. */
@@ -74,6 +74,65 @@ export const updateCanvasPosition = Effect.fn("Canvas.updatePosition")(function*
       .returning();
     if (!row) return yield* Effect.die("PostgreSQL did not return the canvas position.");
     return row;
+  }));
+});
+
+/**
+ * Updates many node positions in one SQL statement (`INSERT ... VALUES ... ON CONFLICT DO UPDATE`), preserving
+ * each existing row's `groupId` when omitted.
+ */
+export const updateCanvasPositionsBatch = Effect.fn("Canvas.updatePositionsBatch")(function* (actor: Actor, input: UpdateCanvasPositionsBatchInput) {
+  const { organization } = yield* requireAccess(actor, input.organizationSlug, "project:edit");
+  return yield* withMutationResult(Effect.gen(function* () {
+    const database = yield* Database;
+    if (input.positions.some((pos) => pos.resourceType === "group" && pos.groupId != null)) {
+      return yield* new Validation({
+        message: "Use group parent updates to nest groups.",
+        field: "groupId",
+        userFacing: true,
+      });
+    }
+    const groupIds = input.positions.flatMap((pos) => pos.groupId != null ? [pos.groupId] : []);
+    yield* assertCanvasGroupsInEnvironment(organization.id, input.environmentId, groupIds);
+
+    // Deduplicate by (resourceType, resourceId), keeping the last entry so ON CONFLICT DO UPDATE hits each key once.
+    const byKey = new Map<string, UpdateCanvasPositionsBatchInput["positions"][number]>();
+    for (const pos of input.positions) byKey.set(canvasPositionKey(pos), pos);
+    const deduped = [...byKey.values()];
+
+    const withGroup = deduped.filter((pos) => pos.groupId !== undefined);
+    const withoutGroup = deduped.filter((pos) => pos.groupId === undefined);
+
+    const upsert = (items: typeof deduped, updateGroup: boolean) => database.drizzle
+      .insert(environmentCanvasNodePosition)
+      .values(items.map((pos) => ({
+        organizationId: organization.id,
+        environmentId: input.environmentId,
+        resourceType: pos.resourceType,
+        resourceId: pos.resourceId,
+        x: Math.round(pos.x),
+        y: Math.round(pos.y),
+        groupId: pos.groupId ?? null,
+        updatedAt: sql`now()`,
+      })))
+      .onConflictDoUpdate({
+        target: [
+          environmentCanvasNodePosition.environmentId,
+          environmentCanvasNodePosition.resourceType,
+          environmentCanvasNodePosition.resourceId,
+        ],
+        setWhere: eq(environmentCanvasNodePosition.organizationId, organization.id),
+        set: updateGroup
+          ? { x: sql`excluded.x`, y: sql`excluded.y`, groupId: sql`excluded.group_id`, updatedAt: sql`now()` }
+          : { x: sql`excluded.x`, y: sql`excluded.y`, updatedAt: sql`now()` },
+      })
+      .returning();
+
+    const rows = [
+      ...(withoutGroup.length > 0 ? yield* upsert(withoutGroup, false) : []),
+      ...(withGroup.length > 0 ? yield* upsert(withGroup, true) : []),
+    ];
+    return rows;
   }));
 });
 

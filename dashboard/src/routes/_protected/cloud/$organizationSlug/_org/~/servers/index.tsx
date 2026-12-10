@@ -5,6 +5,10 @@ import { regionLabels } from "#/modules/machines/server-region-rules";
 import { useRegions } from "#/modules/machines/server-regions.hooks";
 import { useServers } from "#/modules/machines/use-servers";
 import { channelReleasesQueryOptions, latestServerUpgradesQueryOptions } from "#/modules/server-upgrade/server-upgrade.queries";
+import { clusterIngressQueryOptions } from "#/modules/ingress/doors.queries";
+import { claimsLiveQueryOptions } from "#/modules/machines/add-server/passkey-join.queries";
+import { organizationServerMetersQueryOptions } from "#/modules/metrics/metrics.queries";
+import { runtimeSnapshotQueryOptions } from "#/modules/runtime/runtime-snapshot.queries";
 import { prefetchRemote } from "#/collections/route-data";
 import { AddServerDialog } from "#/modules/machines/add-server/add-server-dialog";
 import { FirstRun } from "./-components/first-run-card";
@@ -26,6 +30,10 @@ export const Route = createFileRoute(
   staticData: { section: "servers" },
   loader: ({ params, context }) => prefetchRemote(
     context,
+    runtimeSnapshotQueryOptions(params.organizationSlug),
+    organizationServerMetersQueryOptions(params.organizationSlug),
+    clusterIngressQueryOptions(params.organizationSlug),
+    claimsLiveQueryOptions(params.organizationSlug),
     latestServerUpgradesQueryOptions(params.organizationSlug),
     channelReleasesQueryOptions(params.organizationSlug),
     organizationMembersQueryOptions(params.organizationSlug),

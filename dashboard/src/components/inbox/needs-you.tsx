@@ -9,8 +9,7 @@ export const approvable = (pending: PendingJoin) => !pending.cliApproving && can
 
 export function useNeedsYou(organizationSlug: string): NeedsYou {
   const proposals = useQuery(pendingProposalsOptions(organizationSlug)).data ?? [];
-  // The shell's change stream refetches this on every connect, so a fetch on mount would only repeat it.
-  const claimsLiveUntil = useQuery({ ...claimsLiveQueryOptions(organizationSlug), refetchOnMount: false, retry: false }).data ?? null;
+  const claimsLiveUntil = useQuery({ ...claimsLiveQueryOptions(organizationSlug), retry: false }).data ?? null;
   const joins = useQuery({ ...pendingJoinsQueryOptions(organizationSlug, claimsLiveUntil), enabled: claimsLiveUntil !== null, retry: false }).data;
   return { proposals, joins: claimsLiveUntil === null ? [] : (joins ?? []).filter(approvable) };
 }

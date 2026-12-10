@@ -114,6 +114,7 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
             ]);
         }
         out.fanout("servers", &listed, &gaps, || ui::rows(&table))
+            .map_err(Into::into)
     })
 }
 
@@ -397,6 +398,7 @@ async fn inspect(
             }
         },
     )
+    .map_err(Into::into)
 }
 
 fn unshown_reason(

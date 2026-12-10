@@ -253,7 +253,7 @@ const storeAnswer = <C extends StoreCall>(caller: AgentCaller, call: C) => Effec
 const catalogAnswer = (query: CatalogQuery): Effect.Effect<StoreResult<unknown>> => {
   const read: Effect.Effect<unknown, TemplateCatalogError> = query.query === "index"
     ? readTemplateIndex().pipe(Effect.map((templates) => ({ templates })))
-    : readTemplateSpec(query.id);
+    : readTemplateSpec(query.id, query.variant);
   return read.pipe(
     Effect.map((value): StoreResult<unknown> => ({ ok: true, value })),
     Effect.catch((error) => Effect.succeed<StoreResult<unknown>>({ ok: false, refusal: catalogRefusal(error) })),

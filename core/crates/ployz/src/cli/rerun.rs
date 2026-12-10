@@ -464,11 +464,21 @@ impl Given {
             let typed = matches
                 .get_raw(id)
                 .is_some_and(|mut raw| raw.next().is_some());
-            Values::Text(typed.then(|| Shown::declared(arg)).into_iter().collect())
+            Values::Text(
+                typed
+                    .then(|| super::shown::declared(arg))
+                    .into_iter()
+                    .collect(),
+            )
         } else if action.takes_values() {
             Values::Text(match matches.try_get_many::<Withheld>(id) {
                 Ok(Some(withheld)) => withheld
-                    .map(|value| value.shown.clone().unwrap_or_else(|| Shown::declared(arg)))
+                    .map(|value| {
+                        value
+                            .shown
+                            .clone()
+                            .unwrap_or_else(|| super::shown::declared(arg))
+                    })
                     .collect(),
                 Ok(None) | Err(_) => matches
                     .get_raw(id)
@@ -503,7 +513,7 @@ fn shown(arg: &Arg, typed: &str) -> Shown {
         .into_iter()
         .find(|choice| choice.matches(typed, arg.is_ignore_case_set()))
     {
-        return Shown::of(&super::shown::Choice(&choice));
+        return super::shown::of(&super::shown::Choice(&choice));
     } else if parser == TypeId::of::<String>() {
         PARSED
             .iter()
@@ -517,7 +527,7 @@ fn shown(arg: &Arg, typed: &str) -> Shown {
     };
     parse
         .and_then(|parse| parse(typed))
-        .unwrap_or_else(|| Shown::declared(arg))
+        .unwrap_or_else(|| super::shown::declared(arg))
 }
 
 /// How a value shows once it parsed: none when it doesn't parse as its kind.
@@ -525,14 +535,17 @@ type Parse = fn(&str) -> Option<Shown>;
 
 /// `typed` as a `T`, shown.
 fn parsed<T: FromStr + Public>(typed: &str) -> Option<Shown> {
-    typed.parse::<T>().ok().map(|value| Shown::of(&value))
+    typed
+        .parse::<T>()
+        .ok()
+        .map(|value| super::shown::of(&value))
 }
 
 /// `typed` as a `T` the Store names things with, shown.
 fn named<T: TryFrom<String> + Public>(typed: &str) -> Option<Shown> {
     T::try_from(typed.to_owned())
         .ok()
-        .map(|value| Shown::of(&value))
+        .map(|value| super::shown::of(&value))
 }
 
 /// The first of `parses` that `typed` parses as.
@@ -557,19 +570,19 @@ fn service(typed: &str) -> Option<Shown> {
 }
 
 fn label(typed: &str) -> Option<Shown> {
-    Label::parse(typed).map(|label| Shown::of(&label))
+    Label::parse(typed).map(|label| super::shown::of(&label))
 }
 
 fn minted(typed: &str) -> Option<Shown> {
-    Minted::parse(typed).map(|minted| Shown::of(&minted))
+    Minted::parse(typed).map(|minted| super::shown::of(&minted))
 }
 
 fn path(typed: &str) -> Option<Shown> {
-    ExistingPath::parse(typed).map(|path| Shown::of(&path))
+    ExistingPath::parse(typed).map(|path| super::shown::of(&path))
 }
 
 fn image(typed: &str) -> Option<Shown> {
-    ImageReference::parse(typed).map(|image| Shown::of(&image))
+    ImageReference::parse(typed).map(|image| super::shown::of(&image))
 }
 
 /// The parsers clap types a value with, each with the parse that shows one again.
@@ -619,7 +632,7 @@ const PARSED: [(&str, Parse); 57] = [
     ("destination", |typed| {
         crate::context::SshDestination::parse(typed.strip_prefix("ssh://").unwrap_or(typed))
             .ok()
-            .map(|destination| Shown::of(&destination))
+            .map(|destination| super::shown::of(&destination))
     }),
     ("domain", parsed::<IngressHost>),
     ("env", named::<EnvironmentName>),
@@ -645,7 +658,7 @@ const PARSED: [(&str, Parse); 57] = [
     ("key", |typed| {
         ployz_core::first_key::LineKey::parse(typed)
             .ok()
-            .map(|key| Shown::of(&key))
+            .map(|key| super::shown::of(&key))
     }),
     ("label-add", |typed| {
         pair(typed, "=", parsed::<MachineLabelKey>, label)
@@ -661,10 +674,10 @@ const PARSED: [(&str, Parse); 57] = [
     ("organization", label),
     ("path", named::<SettingPath>),
     ("pattern", |typed| {
-        NameGlob::parse(typed).map(|glob| Shown::of(&glob))
+        NameGlob::parse(typed).map(|glob| super::shown::of(&glob))
     }),
     ("ployz-config", |typed| {
-        ConfigPath::parse(typed).map(|path| Shown::of(&path))
+        ConfigPath::parse(typed).map(|path| super::shown::of(&path))
     }),
     ("prefix", parsed::<DomainPrefix>),
     ("project", named::<ProjectName>),

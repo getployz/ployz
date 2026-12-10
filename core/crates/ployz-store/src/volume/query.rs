@@ -191,11 +191,23 @@ pub(crate) fn volumes(
     query: &VolumesQuery,
 ) -> Result<VolumesView, RpcError> {
     let environment = scope::environment(tx, who, &query.environment)?;
-    let volumes = listed(tx, &environment)?
+    let review = review::review(tx, &environment)?;
+    let namespace = crate::deployment::kept_namespace(tx, &environment.summary)?;
+    volumes_with_review(tx, &environment, &review, namespace.as_ref())
+}
+
+pub(crate) fn volumes_with_review(
+    tx: &mut dyn Tx,
+    environment: &scope::Environment,
+    review: &review::Review,
+    namespace: Option<&Namespace>,
+) -> Result<VolumesView, RpcError> {
+    let born = crate::volume::birth::born(tx, &environment.summary.id)?;
+    let volumes = listed_with(tx, environment, review, &born, namespace)?
         .into_iter()
         .map(|(listing, _)| listing)
         .collect();
-    let ever_born = crate::volume::birth::born(tx, &environment.summary.id)?
+    let ever_born = born
         .into_iter()
         .map(|(id, birth)| {
             Ok(BornVolume {
@@ -207,7 +219,7 @@ pub(crate) fn volumes(
         })
         .collect::<Result<_, RpcError>>()?;
     Ok(VolumesView {
-        environment: environment.summary,
+        environment: environment.summary.clone(),
         volumes,
         ever_born,
     })
@@ -291,12 +303,21 @@ fn listed(
     environment: &scope::Environment,
 ) -> Result<Vec<(VolumeListing, SavedVolumeIntent)>, RpcError> {
     let review = review::review(tx, environment)?;
-    let locked = crate::volume::locked_storage(tx, &environment.summary.id)?;
     let born = crate::volume::birth::born(tx, &environment.summary.id)?;
     let namespace = crate::deployment::kept_namespace(tx, &environment.summary)?;
+    listed_with(tx, environment, &review, &born, namespace.as_ref())
+}
+
+fn listed_with(
+    tx: &mut dyn Tx,
+    environment: &scope::Environment,
+    review: &review::Review,
+    born: &std::collections::BTreeMap<String, ployz_core::VolumeBirth>,
+    namespace: Option<&Namespace>,
+) -> Result<Vec<(VolumeListing, SavedVolumeIntent)>, RpcError> {
+    let locked = crate::volume::locked_storage(tx, &environment.summary.id)?;
     let physical = |resource_id: &str| {
         namespace
-            .as_ref()
             .map(|namespace| {
                 crate::volume::birth::declared(resource_id)
                     .map(|declared| namespace.volume_name(&declared))

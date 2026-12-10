@@ -1,4 +1,4 @@
-import type { ConfigCommand, DiffView, DomainRow, EnvironmentRef, EnvironmentView, JsonValue, ProjectListing, ServiceListing, ServiceSettingChange, SettingRow } from "@ployz/sdk";
+import type { Apply, ConfigCommand, DiffView, DomainRow, EnvironmentRef, EnvironmentView, JsonValue, ProjectListing, ServiceListing, ServiceSettingChange, SettingDefault, SettingRow, SourceKind } from "@ployz/sdk";
 import { Option, Schema } from "effect";
 import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generator";
 import { asRecord } from "#/lib/json";
@@ -76,42 +76,144 @@ export function createServiceCommand(id: string, environment: EnvironmentRef, na
     : { command: "create_service", id, environment, name, image: source.type === "image" ? source.image : null };
 }
 
-/** One Service's Setting rows from an Environment view, by Setting name. */
-export function serviceSettingRows(view: EnvironmentView, service: string) {
+const EMPTY_SETTING_ROWS = new Map<string, SettingRow>();
+
+type CompactSettingsMeta = {
+  readonly defaults: readonly SettingDefault[];
+  readonly defaultsBySetting: ReadonlyMap<string, SettingDefault>;
+  readonly sources: ReadonlyMap<string, SourceKind>;
+};
+
+const compactMetaByView = new WeakMap<EnvironmentView, CompactSettingsMeta>();
+const expandedRowsByView = new WeakMap<EnvironmentView, Map<string, Map<string, SettingRow>>>();
+
+function defaultValueOf(entry: SettingDefault, service: string, source: SourceKind): JsonValue {
+  if (entry.default_is_service_name) return service;
+  const override = entry.source_defaults?.[source];
+  return override !== undefined ? override : entry.default;
+}
+
+/**
+ * Attaches `CanvasView.service_defaults` and active Service source kinds to a compact `EnvironmentView`
+ * so `serviceSettingRows` expands omitted default rows lazily on demand. Idempotent per view reference.
+ */
+export function attachCompactDefaults(
+  view: EnvironmentView,
+  defaults: readonly SettingDefault[],
+  services: readonly Pick<ServiceListing, "name" | "source" | "change">[],
+): EnvironmentView {
+  if (compactMetaByView.has(view) || defaults.length === 0) return view;
+  const sources = new Map<string, SourceKind>();
+  for (const service of services) {
+    if (service.change !== "delete" && !sources.has(service.name)) sources.set(service.name, service.source);
+  }
+  const defaultsBySetting = new Map(defaults.map((entry) => [entry.setting, entry]));
+  compactMetaByView.set(view, { defaults, defaultsBySetting, sources });
+  return view;
+}
+
+/** Preserves compact setting defaults across a pending overlay copy (`withPendingChanges`). */
+export function copyCompactDefaults(from: EnvironmentView, to: EnvironmentView): EnvironmentView {
+  const meta = compactMetaByView.get(from);
+  if (meta !== undefined) compactMetaByView.set(to, meta);
+  return to;
+}
+
+/** Default metadata for a `SERVICE.SETTING` path omitted from a compact `EnvironmentView`, if it is a known Service Setting. */
+export function compactSettingDefault(view: EnvironmentView, path: string): { readonly default: JsonValue; readonly apply: Apply } | null {
+  const meta = compactMetaByView.get(view);
+  if (meta === undefined) return null;
+  const dot = path.indexOf(".");
+  if (dot < 0) return null;
+  const service = path.slice(0, dot);
+  const setting = path.slice(dot + 1);
+  const entry = meta.defaultsBySetting.get(setting);
+  if (entry === undefined) return null;
+  const source = meta.sources.get(service);
+  if (source === undefined) return null;
+  if (entry.sources !== undefined && !entry.sources.includes(source)) return null;
+  return { default: defaultValueOf(entry, service, source), apply: entry.apply };
+}
+
+/** One Service's Setting rows from an Environment view, by Setting name (expanding compact `service_defaults` lazily). */
+export function serviceSettingRows(view: EnvironmentView, service: string): Map<string, SettingRow> {
   if (service.includes(".")) {
     const prefix = `${service}.`;
     return new Map(view.settings.flatMap((row) => row.path.startsWith(prefix) ? [[row.path.slice(prefix.length), row] as const] : []));
   }
-  return new Map(settingRowsByService(view).get(service));
+  const meta = compactMetaByView.get(view);
+  if (meta === undefined) return settingRowsByService(view).get(service) ?? EMPTY_SETTING_ROWS;
+  let byService = expandedRowsByView.get(view);
+  const cached = byService?.get(service);
+  if (cached !== undefined) return cached;
+  const explicit = settingRowsByService(view).get(service);
+  const source = meta.sources.get(service);
+  if (source === undefined) return explicit ?? EMPTY_SETTING_ROWS;
+  const merged = new Map<string, SettingRow>(explicit);
+  for (const entry of meta.defaults) {
+    if (merged.has(entry.setting)) continue;
+    if (entry.sources !== undefined && !entry.sources.includes(source)) continue;
+    const def = defaultValueOf(entry, service, source);
+    merged.set(entry.setting, { path: `${service}.${entry.setting}`, value: def, default: def, apply: entry.apply });
+  }
+  if (byService === undefined) {
+    byService = new Map();
+    expandedRowsByView.set(view, byService);
+  }
+  byService.set(service, merged);
+  return merged;
 }
 
-const rowsByService = new WeakMap<EnvironmentView, Map<string, [string, SettingRow][]>>();
+const rowsByService = new WeakMap<EnvironmentView, Map<string, Map<string, SettingRow>>>();
 
-function settingRowsByService(view: EnvironmentView) {
+export function settingRowsByService(view: EnvironmentView): Map<string, Map<string, SettingRow>> {
   const known = rowsByService.get(view);
   if (known) return known;
-  const index = new Map<string, [string, SettingRow][]>();
+  const index = new Map<string, Map<string, SettingRow>>();
   for (const row of view.settings) {
     const dot = row.path.indexOf(".");
     if (dot < 0) continue;
     const service = row.path.slice(0, dot);
-    const rows = index.get(service) ?? [];
-    rows.push([row.path.slice(dot + 1), row]);
-    index.set(service, rows);
+    let rows = index.get(service);
+    if (!rows) {
+      rows = new Map();
+      index.set(service, rows);
+    }
+    rows.set(row.path.slice(dot + 1), row);
   }
   rowsByService.set(view, index);
   return index;
 }
 
-const serviceNode = (diff: DiffView, id: string) => diff.changes.find((change) => change.type === "service" && change.id === id);
+type ServiceDiffNode = DiffView["changes"][number];
+
+const serviceNodesByDiff = new WeakMap<DiffView, Map<string, ServiceDiffNode>>();
+const serviceChangesByDiff = new WeakMap<DiffView, Map<string, Map<string, ServiceSettingChange>>>();
+const EMPTY_SERVICE_CHANGES = new Map<string, ServiceSettingChange>();
+
+function serviceNode(diff: DiffView, id: string): ServiceDiffNode | undefined {
+  let index = serviceNodesByDiff.get(diff);
+  if (!index) {
+    index = new Map();
+    for (const change of diff.changes) {
+      if (change.type === "service" && !index.has(change.id)) index.set(change.id, change);
+    }
+    serviceNodesByDiff.set(diff, index);
+  }
+  return index.get(id);
+}
 
 /** How many changes the next Deploy makes to one Service: its rows, as Details lists them, a source change being one. */
 export const serviceChangeCount = (diff: DiffView, id: string) => serviceNode(diff, id)?.settings.length ?? 0;
 
 /** What the next Deploy changes in one Service, by Setting name (`name` for a rename). */
 export function serviceChanges(diff: DiffView, id: string): Map<string, ServiceSettingChange> {
+  let byService = serviceChangesByDiff.get(diff);
+  const cached = byService?.get(id);
+  if (cached !== undefined) return cached;
   const node = serviceNode(diff, id);
-  const changes = new Map(node?.settings.map((row) => [row.path.slice(row.path.indexOf(".") + 1), row]) ?? []);
+  if (!node) return EMPTY_SERVICE_CHANGES;
+  const changes = new Map(node.settings.map((row) => [row.path.slice(row.path.indexOf(".") + 1), row]));
   // The source is one change; each field it holds reads as changed where it differs.
   const source = changes.get("source");
   if (source) {
@@ -124,6 +226,11 @@ export function serviceChanges(diff: DiffView, id: string): Map<string, ServiceS
       if (JSON.stringify(before) !== JSON.stringify(after)) changes.set(name, { ...source, before, after });
     }
   }
+  if (!byService) {
+    byService = new Map();
+    serviceChangesByDiff.set(diff, byService);
+  }
+  byService.set(id, changes);
   return changes;
 }
 
@@ -158,7 +265,7 @@ const decodeManaged = Schema.decodeUnknownOption(Schema.Array(Schema.Struct({
  * Whether the next Deploy changes a domain: a generated one whose prefix or port its Service's `managedHostnames`
  * didn't have, a custom one with the route row whose value before or after has its hostname.
  */
-export function domainChanged(changes: Map<string, ServiceSettingChange>, domain: DomainRow) {
+export function domainChanged(changes: ReadonlyMap<string, ServiceSettingChange>, domain: DomainRow) {
   if (domain.kind === "generated") {
     const change = changes.get("managedHostnames");
     if (change === undefined) return false;

@@ -1,5 +1,5 @@
 //! The Config Store for Cloud: `read` and `write` as Promises. Every Store call,
-//! the runner's and GitHub's included, goes through `ployz::sdk::store_call`: on a
+//! the runner's and GitHub's included, goes through `ployz_client::sdk::store_call`: on a
 //! worker thread, bounded, ending `unavailable` when it waits or runs too long.
 //! The Store's in-process-only operations are never bound here without their own caller checks: Cloud's worker
 //! runs a Deployment in one call, so its secrets and evidence never reach JavaScript.
@@ -33,7 +33,7 @@ pub struct ConfigStore {
 #[napi]
 pub async fn open_config_store(url: String, sealing_secret: String) -> Result<ConfigStore> {
     // Cloud's container log keeps stderr; its own logger never sees the Store's (#3786).
-    ployz::sdk::stderr_log::install();
+    ployz_client::sdk::stderr_log::install();
     let sealing = ployz_store::SealingKey::new(sealing_secret.as_bytes()).map_err(rpc_to_napi)?;
     let store = tokio::task::spawn_blocking(move || ployz_store::ConfigStore::open(&url, sealing))
         .await
@@ -66,7 +66,7 @@ pub async fn observe_volumes(
         .map(ployz_core::DockerVolumeName::parse)
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(|_| invalid_argument("invalid Docker Volume name"))?;
-    to_json(ployz::sdk::observe_volumes(connections, sought, expect).await)
+    to_json(ployz_client::sdk::observe_volumes(connections, sought, expect).await)
 }
 
 /// The Servers of `connections`' Cluster that can hold a preview: each takes Services,
@@ -84,7 +84,7 @@ pub async fn observe_preview_homes(
 ) -> Result<serde_json::Value> {
     let connections = parse_connections(connections)?;
     let expect = parse_expect(expect)?;
-    to_json(ployz::sdk::observe_preview_homes(connections, expect).await)
+    to_json(ployz_client::sdk::observe_preview_homes(connections, expect).await)
 }
 
 /// The keys the first Server of `connections` reaches trusts, as its own record lists
@@ -101,7 +101,7 @@ pub async fn observe_signers(
 ) -> Result<serde_json::Value> {
     let connections = parse_connections(connections)?;
     let expect = parse_expect(expect)?;
-    to_json(ployz::sdk::observe_signers(connections, expect).await)
+    to_json(ployz_client::sdk::observe_signers(connections, expect).await)
 }
 
 /// Every copy of every Volume on `connections`' Servers, by role
@@ -119,7 +119,7 @@ pub async fn observe_copies(
 ) -> Result<serde_json::Value> {
     let connections = parse_connections(connections)?;
     let expect = parse_expect(expect)?;
-    to_json(ployz::sdk::observe_copies(connections, expect).await)
+    to_json(ployz_client::sdk::observe_copies(connections, expect).await)
 }
 
 /// Which Services run on `connections`' Servers, by Namespace
@@ -136,7 +136,7 @@ pub async fn observe_running(
 ) -> Result<serde_json::Value> {
     let connections = parse_connections(connections)?;
     let expect = parse_expect(expect)?;
-    to_json(ployz::sdk::observe_running(connections, expect).await)
+    to_json(ployz_client::sdk::observe_running(connections, expect).await)
 }
 
 #[napi]
@@ -330,7 +330,7 @@ impl ConfigStore {
                 ));
             }
             Some(reason) => Err(reason),
-            None => Ok(ployz::sdk::Sources {
+            None => Ok(ployz_client::sdk::Sources {
                 checkouts: sources.checkouts,
                 upload: sources.upload,
                 readers: (sources.readers.into_iter())
@@ -343,7 +343,7 @@ impl ConfigStore {
         self.run(move |store| store.read(&who, &ployz_store::DeploymentQuery { id: owned }))
             .await?;
         to_json(
-            ployz::sdk::run_deployment_expecting(
+            ployz_client::sdk::run_deployment_expecting(
                 ployz_core::Operator::Cloud,
                 Arc::clone(&self.store),
                 deployment,
@@ -376,11 +376,14 @@ impl ConfigStore {
         #[napi(ts_arg_type = "ExpectedCluster | null")] expect: Option<serde_json::Value>,
     ) -> Result<serde_json::Value> {
         let who = actor(organization, None)?;
-        let scope: ployz::drain::DrainScope = from_js(scope).map_err(invalid_argument)?;
+        let scope: ployz_client::drain::DrainScope = from_js(scope).map_err(invalid_argument)?;
         let connections = parse_connections(connections)?;
         let expect = parse_expect(expect)?;
         let kept = (Arc::clone(&self.store), who.organization);
-        to_json(ployz::sdk::drain_machine_kept(connections, expect, kept, (&machine, &scope)).await)
+        to_json(
+            ployz_client::sdk::drain_machine_kept(connections, expect, kept, (&machine, &scope))
+                .await,
+        )
     }
 
     /// Move `copy`, the copy of `service` (`namespace/name`) on `from`, to `to`, start-first, as
@@ -416,8 +419,14 @@ impl ConfigStore {
         let kept = (Arc::clone(&self.store), who.organization);
         let deadline = std::time::Duration::from_millis(u64::from(deadline_ms));
         to_json(
-            ployz::sdk::move_copy_kept(connections, expect, kept, (&service, &to, &from), deadline)
-                .await,
+            ployz_client::sdk::move_copy_kept(
+                connections,
+                expect,
+                kept,
+                (&service, &to, &from),
+                deadline,
+            )
+            .await,
         )
     }
 
@@ -440,11 +449,12 @@ impl ConfigStore {
         #[napi(ts_arg_type = "ExpectedCluster | null")] expect: Option<serde_json::Value>,
     ) -> Result<serde_json::Value> {
         let who = actor(organization, None)?;
-        let query: ployz::sdk::FailoverTermsQuery = from_js(query).map_err(invalid_argument)?;
+        let query: ployz_client::sdk::FailoverTermsQuery =
+            from_js(query).map_err(invalid_argument)?;
         let connections = parse_connections(connections)?;
         let expect = parse_expect(expect)?;
         let kept = (Arc::clone(&self.store), who.organization);
-        to_json(ployz::sdk::failover_terms_kept(connections, expect, kept, query).await)
+        to_json(ployz_client::sdk::failover_terms_kept(connections, expect, kept, query).await)
     }
 
     /// Every Server holding a copy of `service` (`namespace/name`) the Engine would move,
@@ -466,7 +476,7 @@ impl ConfigStore {
         actor(organization, None)?;
         let connections = parse_connections(connections)?;
         let expect = parse_expect(expect)?;
-        to_json(ployz::sdk::move_choices(connections, expect, &service).await)
+        to_json(ployz_client::sdk::move_choices(connections, expect, &service).await)
     }
 
     /// What admits the start of a moved Volume's Service on its new Server
@@ -485,7 +495,7 @@ impl ConfigStore {
     ) -> Result<serde_json::Value> {
         let who = actor(organization, None)?;
         let query = decode(query, "Expected a Volume start")?;
-        to_json(ployz::sdk::volume_start_proof(&self.store, who.organization, query).await)
+        to_json(ployz_client::sdk::volume_start_proof(&self.store, who.organization, query).await)
     }
 
     /// Claim the Organization's queued Deployment `deployment` as `runner`, and
@@ -546,8 +556,13 @@ impl ConfigStore {
         let connections = parse_connections(connections)?;
         let expect = parse_expect(expect)?;
         to_json(
-            ployz::sdk::close_unheld_previews(Arc::clone(&self.store), who, connections, expect)
-                .await,
+            ployz_client::sdk::close_unheld_previews(
+                Arc::clone(&self.store),
+                who,
+                connections,
+                expect,
+            )
+            .await,
         )
     }
 
@@ -787,8 +802,14 @@ impl ConfigStore {
         let (build, connections) = (github_id(&build)?, parse_connections(connections)?);
         let expect = parse_expect(expect)?;
         to_json(
-            ployz::sdk::github_start(Arc::clone(&self.store), build, connections, expect, runner)
-                .await,
+            ployz_client::sdk::github_start(
+                Arc::clone(&self.store),
+                build,
+                connections,
+                expect,
+                runner,
+            )
+            .await,
         )
     }
 
@@ -887,7 +908,7 @@ impl ConfigStore {
         let connections = parse_connections(connections)?;
         let expect = parse_expect(expect)?;
         to_json(
-            ployz::sdk::github_check_in(
+            ployz_client::sdk::github_check_in(
                 Arc::clone(&self.store),
                 build,
                 claims,
@@ -1016,7 +1037,7 @@ impl ConfigStore {
         let connections = parse_connections(connections)?;
         let expect = parse_expect(expect)?;
         to_json(
-            ployz::sdk::github_rule_check_ins(
+            ployz_client::sdk::github_rule_check_ins(
                 Arc::clone(&self.store),
                 ids,
                 claims,
@@ -1047,11 +1068,11 @@ impl ConfigStore {
         #[napi(ts_arg_type = "ExpectedCluster | null")] expect: Option<serde_json::Value>,
     ) -> Result<serde_json::Value> {
         let (build, claims) = (github_id(&build)?, claims_of(claims)?);
-        let ask: ployz::sdk::RuleAsk = decode(ask, "Expected a rule build's grant ask")?;
+        let ask: ployz_client::sdk::RuleAsk = decode(ask, "Expected a rule build's grant ask")?;
         let connections = parse_connections(connections)?;
         let expect = parse_expect(expect)?;
         to_json(
-            ployz::sdk::github_rule_grant(
+            ployz_client::sdk::github_rule_grant(
                 Arc::clone(&self.store),
                 build,
                 claims,
@@ -1081,7 +1102,7 @@ impl ConfigStore {
             clippy::disallowed_methods,
             reason = "whole numbers first, as `from_js`"
         )]
-        let reported = ployz::sdk::github_report(
+        let reported = ployz_client::sdk::github_report(
             Arc::clone(&self.store),
             build,
             claims,
@@ -1117,7 +1138,7 @@ impl ConfigStore {
         let run_id = u64::try_from(run_id)
             .map_err(|_| napi::Error::from_reason("Expected a GitHub run id"))?;
         to_json(
-            ployz::sdk::github_finish(
+            ployz_client::sdk::github_finish(
                 Arc::clone(&self.store),
                 build,
                 look,
@@ -1246,7 +1267,7 @@ impl ConfigStore {
         + Send
         + 'static,
     ) -> Result<serde_json::Value> {
-        to_json(ployz::sdk::store_call(&self.store, work).await)
+        to_json(ployz_client::sdk::store_call(&self.store, work).await)
     }
 }
 

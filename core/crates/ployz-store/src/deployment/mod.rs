@@ -2025,9 +2025,19 @@ pub(crate) fn namespace(
     who: &Actor,
     environment: &EnvironmentSummary,
 ) -> Result<Namespace, RpcError> {
+    Ok(resolve_namespace(tx, who, environment)?.1)
+}
+
+/// Both the fixed Namespace (none before the first Deployment) and the Namespace the next
+/// Deployment would take, in one lookup.
+pub(crate) fn resolve_namespace(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    environment: &EnvironmentSummary,
+) -> Result<(Option<Namespace>, Namespace), RpcError> {
     match kept_namespace(tx, environment)? {
-        Some(namespace) => Ok(namespace),
-        None => free_namespace(tx, who, environment),
+        Some(namespace) => Ok((Some(namespace.clone()), namespace)),
+        None => Ok((None, free_namespace(tx, who, environment)?)),
     }
 }
 

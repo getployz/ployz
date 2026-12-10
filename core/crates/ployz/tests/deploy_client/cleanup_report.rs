@@ -1,6 +1,7 @@
 //! Rung 3: a cleanup no proxy confirms ends with the old copy left running, named by copy and Machine.
 
 use super::support::*;
+use ployz::deploy::DeployClientExt as _;
 use ployz::deploy::{DeployEvent, DeployIntent, DeployOutcome, DeployWarning};
 use ployz_core::{ContainerId, CopyRotation, Namespace, RequestedServiceSpec};
 use tokio_util::sync::CancellationToken;

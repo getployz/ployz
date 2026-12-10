@@ -231,30 +231,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
-name = "aws-lc-rs"
-version = "1.18.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce2b2dcc879c3bae0d371e77c99f2238400ef24ec001394befa67b6e543add9e"
-dependencies = [
- "aws-lc-sys",
- "untrusted 0.7.1",
- "zeroize",
-]
-
-[[package]]
-name = "aws-lc-sys"
-version = "0.44.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f09fae7be8bb3174e05c6afdb34199e6dc0c7c04ba9fa237b1967adfbde27483"
-dependencies = [
- "cc",
- "cmake",
- "dunce",
- "fs_extra",
- "pkg-config",
-]
-
-[[package]]
 name = "axum"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -515,8 +491,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d262e149917187838d5b42777c8253bcb64500067342904e7d429499a6f277e"
 dependencies = [
  "find-msvc-tools",
- "jobserver",
- "libc",
  "shlex",
 ]
 
@@ -667,15 +641,6 @@ name = "clap_lex"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
-
-[[package]]
-name = "cmake"
-version = "0.1.58"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678"
-dependencies = [
- "cc",
-]
 
 [[package]]
 name = "cmov"
@@ -1394,12 +1359,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "117240f60069e65410b3ae1bb213295bd828f707b5bec6596a1afc8793ce0cbc"
 
 [[package]]
-name = "dunce"
-version = "1.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
-
-[[package]]
 name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1641,12 +1600,6 @@ dependencies = [
  "libc",
  "winapi",
 ]
-
-[[package]]
-name = "fs_extra"
-version = "1.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
 
 [[package]]
 name = "futures"
@@ -2423,7 +2376,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f05ad37c421b962354c358d347d4a6130151df9407978372d3ad7f0c8f71a64"
 dependencies = [
  "async-trait",
- "aws-lc-rs",
  "base64 0.22.1",
  "bytes",
  "http",
@@ -2434,6 +2386,7 @@ dependencies = [
  "hyper-rustls",
  "hyper-util",
  "rcgen",
+ "ring",
  "rustls",
  "rustls-pki-types",
  "serde",
@@ -2800,16 +2753,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jobserver"
-version = "0.1.35"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
-dependencies = [
- "getrandom 0.4.3",
- "libc",
-]
-
-[[package]]
 name = "js-sys"
 version = "0.3.104"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2826,7 +2769,6 @@ version = "10.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eba32bfb4ffdeaca3e34431072faf01745c9b26d25504aa7a6cf5684334fc4fc"
 dependencies = [
- "aws-lc-rs",
  "base64 0.22.1",
  "getrandom 0.2.17",
  "js-sys",
@@ -4117,7 +4059,6 @@ name = "ployz"
 version = "0.4.2"
 dependencies = [
  "anstream",
- "anstyle",
  "base64 0.22.1",
  "bytes",
  "chrono",
@@ -4125,7 +4066,6 @@ dependencies = [
  "clap_complete",
  "console",
  "crossterm",
- "dialoguer",
  "fastrand",
  "flate2",
  "futures-util",
@@ -4140,7 +4080,6 @@ dependencies = [
  "indicatif",
  "ipnet",
  "iroh",
- "is-ai-agent",
  "nix 0.29.0",
  "oci-client",
  "opentelemetry",
@@ -4148,10 +4087,13 @@ dependencies = [
  "opentelemetry_sdk",
  "ployz-agent-tools",
  "ployz-build",
+ "ployz-client",
+ "ployz-connect",
  "ployz-core",
  "ployz-decide",
  "ployz-store",
  "ployz-testkit",
+ "ployz-ui",
  "proc-macro2",
  "regex",
  "reqwest",
@@ -4163,7 +4105,6 @@ dependencies = [
  "sha2 0.11.0",
  "shell-words",
  "signal-hook",
- "sigpipe",
  "socket2 0.6.5",
  "syn 2.0.119",
  "tar",
@@ -4178,7 +4119,6 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "ts-rs",
- "unicode-properties",
  "unicode-segmentation",
  "unicode-width",
  "url",
@@ -4249,6 +4189,70 @@ dependencies = [
 ]
 
 [[package]]
+name = "ployz-client"
+version = "0.4.2"
+dependencies = [
+ "anstream",
+ "base64 0.22.1",
+ "bytes",
+ "chrono",
+ "crossterm",
+ "fastrand",
+ "flate2",
+ "futures-util",
+ "getrandom 0.4.3",
+ "globset",
+ "hex",
+ "hmac 0.13.0",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "indicatif",
+ "ipnet",
+ "iroh",
+ "nix 0.29.0",
+ "oci-client",
+ "opentelemetry",
+ "opentelemetry-otlp",
+ "opentelemetry_sdk",
+ "ployz-agent-tools",
+ "ployz-build",
+ "ployz-connect",
+ "ployz-core",
+ "ployz-decide",
+ "ployz-store",
+ "ployz-testkit",
+ "ployz-ui",
+ "regex",
+ "reqwest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "serde_norway",
+ "sha2 0.11.0",
+ "shell-words",
+ "signal-hook",
+ "socket2 0.6.5",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tonic",
+ "tower",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+ "ts-rs",
+ "unicode-segmentation",
+ "unicode-width",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "ployz-config-wasm"
 version = "0.4.2"
 dependencies = [
@@ -4258,6 +4262,42 @@ dependencies = [
  "serde",
  "serde_json",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "ployz-connect"
+version = "0.4.2"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "hex",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "iroh",
+ "oci-client",
+ "ployz-build",
+ "ployz-core",
+ "ployz-testkit",
+ "ployz-ui",
+ "rustix",
+ "serde",
+ "serde_json",
+ "serde_norway",
+ "sha2 0.11.0",
+ "shell-words",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tonic",
+ "tower",
+ "tracing",
+ "ts-rs",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -4315,6 +4355,7 @@ dependencies = [
  "rand_core 0.9.5",
  "regex",
  "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4335,8 +4376,8 @@ dependencies = [
  "napi",
  "napi-build",
  "napi-derive",
- "ployz",
  "ployz-agent-tools",
+ "ployz-client",
  "ployz-core",
  "ployz-store",
  "serde",
@@ -4400,6 +4441,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "ployz-ui"
+version = "0.4.2"
+dependencies = [
+ "anstream",
+ "anstyle",
+ "chrono",
+ "clap",
+ "console",
+ "crossterm",
+ "dialoguer",
+ "indicatif",
+ "is-ai-agent",
+ "ployz-core",
+ "rustix",
+ "serde",
+ "serde_json",
+ "shell-words",
+ "sigpipe",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-util",
+ "unicode-properties",
+ "unicode-segmentation",
+ "unicode-width",
+]
+
+[[package]]
 name = "ployz-verify"
 version = "0.4.2"
 dependencies = [
@@ -4416,13 +4485,108 @@ dependencies = [
 name = "ployzd"
 version = "0.4.2"
 dependencies = [
+ "axum",
+ "bytes",
+ "chrono",
+ "clap",
+ "defguard_wireguard_rs",
+ "ed25519-dalek",
+ "futures-util",
+ "hex",
+ "http",
+ "http-body",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "ipnet",
+ "iroh",
+ "nix 0.29.0",
+ "ployz-build",
+ "ployz-connect",
+ "ployz-core",
+ "ployz-decide",
+ "ployz-testkit",
+ "ployzd-api",
+ "ployzd-core",
+ "ployzd-volplugin",
+ "reqwest",
+ "rusqlite",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "socket2 0.6.5",
+ "tempfile",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tonic",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
+name = "ployzd-api"
+version = "0.4.2"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "bollard",
+ "bytes",
+ "chrono",
+ "ed25519-dalek",
+ "futures-util",
+ "hex",
+ "hpke",
+ "http",
+ "http-body",
+ "http-body-util",
+ "hyper-util",
+ "ipnet",
+ "iroh",
+ "p256",
+ "ployz-build",
+ "ployz-connect",
+ "ployz-core",
+ "ployz-decide",
+ "ployz-testkit",
+ "ployzd-core",
+ "ployzd-volplugin",
+ "prost 0.13.5",
+ "rand_core 0.9.5",
+ "regex",
+ "rusqlite",
+ "rustix",
+ "rustls",
+ "sd-notify",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-rustls",
+ "tokio-stream",
+ "tokio-util",
+ "tonic",
+ "tower",
+ "tower-service",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ployzd-core"
+version = "0.4.2"
+dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
  "bollard",
  "bytes",
  "chrono",
- "clap",
  "defguard_wireguard_rs",
  "ed25519-dalek",
  "fastrand",
@@ -4449,11 +4613,11 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "p256",
- "ployz",
  "ployz-build",
  "ployz-core",
  "ployz-decide",
  "ployz-testkit",
+ "ployzd-volplugin",
  "prost 0.13.5",
  "rand_core 0.9.5",
  "rcgen",
@@ -4488,6 +4652,36 @@ dependencies = [
  "uuid",
  "x509-parser",
  "zeroize",
+]
+
+[[package]]
+name = "ployzd-volplugin"
+version = "0.4.2"
+dependencies = [
+ "axum",
+ "bollard",
+ "chrono",
+ "fs2",
+ "futures-util",
+ "http",
+ "hyper",
+ "hyper-util",
+ "listenfd",
+ "nix 0.29.0",
+ "ployz-core",
+ "ployz-decide",
+ "reqwest",
+ "ring",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-util",
+ "tower-service",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -4753,63 +4947,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "quinn"
-version = "0.11.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c1a41e437b6bbd489372cd4971de128e85c855f56c57f283d20ff016cf7c0a8"
-dependencies = [
- "bytes",
- "cfg_aliases",
- "pin-project-lite",
- "quinn-proto",
- "quinn-udp",
- "rustc-hash",
- "rustls",
- "socket2 0.6.5",
- "thiserror 2.0.20",
- "tokio",
- "tracing",
- "web-time",
-]
-
-[[package]]
-name = "quinn-proto"
-version = "0.11.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f4bfc015262b9df63c8845072ce59068853ff5872180c2ce2f13038b970e560"
-dependencies = [
- "aws-lc-rs",
- "bytes",
- "getrandom 0.4.3",
- "lru-slab",
- "rand 0.10.2",
- "rand_pcg",
- "ring",
- "rustc-hash",
- "rustls",
- "rustls-pki-types",
- "slab",
- "thiserror 2.0.20",
- "tinyvec",
- "tracing",
- "web-time",
-]
-
-[[package]]
-name = "quinn-udp"
-version = "0.5.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "35a133f956daabe89a61a685c2649f13d82d5aa4bd5d12d1277e1072a21c0694"
-dependencies = [
- "cfg_aliases",
- "libc",
- "once_cell",
- "socket2 0.6.5",
- "tracing",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4920,7 +5057,6 @@ version = "0.14.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "091e7a8e7d86e6feb87a27ce8e2cba29d49eff9507afeebefab7eeb2ca667fb4"
 dependencies = [
- "aws-lc-rs",
  "pem",
  "ring",
  "rustls-pki-types",
@@ -5026,7 +5162,6 @@ dependencies = [
  "log",
  "percent-encoding",
  "pin-project-lite",
- "quinn",
  "rustls",
  "rustls-pki-types",
  "rustls-platform-verifier",
@@ -5067,7 +5202,7 @@ dependencies = [
  "cfg-if",
  "getrandom 0.2.17",
  "libc",
- "untrusted 0.9.0",
+ "untrusted",
  "windows-sys 0.52.0",
 ]
 
@@ -5164,7 +5299,6 @@ version = "0.23.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
 dependencies = [
- "aws-lc-rs",
  "log",
  "once_cell",
  "ring",
@@ -5263,10 +5397,9 @@ version = "0.103.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0527518605e68109d875e248ea259b6758801cf165e4b2c2733ae3b51f12535a"
 dependencies = [
- "aws-lc-rs",
  "ring",
  "rustls-pki-types",
- "untrusted 0.9.0",
+ "untrusted",
 ]
 
 [[package]]
@@ -6767,12 +6900,6 @@ checksum = "b39abd59bf32521c7f2301b52d05a6a2c975b6003521cbd0c6dc1582f0a22104"
 
 [[package]]
 name = "untrusted"
-version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a156c684c91ea7d62626509bce3cb4e1d9ed5c4d978f7b4352658f96a4c26b4a"
-
-[[package]]
-name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
@@ -7466,7 +7593,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d43b0f71ce057da06bc0851b23ee24f3f86190b07203dd8f567d0b706a185202"
 dependencies = [
  "asn1-rs",
- "aws-lc-rs",
  "data-encoding",
  "der-parser",
  "lazy_static",

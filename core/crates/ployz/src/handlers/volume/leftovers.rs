@@ -109,7 +109,7 @@ pub(crate) fn list(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
             Cell::from(&copy.confirm),
         ]);
     }
-    out.list(&listed, &table)
+    out.list(&listed, &table).map_err(Into::into)
 }
 
 pub(crate) fn remove(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
@@ -142,9 +142,11 @@ pub(crate) fn remove(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
     let started = format!("delete of {volume}'s copy on {server}");
     let follow = store::next(matches, &["volume", "leftovers"]);
     if !matches.get_flag("wait") {
-        return out.reply(&run::Started { run: &run }, || {
-            crate::ui::stream(format_args!("Started the {started}: run {}.", run.id));
-        });
+        return out
+            .reply(&run::Started { run: &run }, || {
+                crate::ui::stream(format_args!("Started the {started}: run {}.", run.id));
+            })
+            .map_err(Into::into);
     }
     crate::ui::note(format_args!(
         "Started the {started}: run {}. Waiting for it to end.",

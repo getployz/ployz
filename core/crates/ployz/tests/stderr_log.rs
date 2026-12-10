@@ -25,7 +25,7 @@ fn install_writes_each_store_warning_to_stderr_as_one_redacted_json_line() {
     let out = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "install_writes_each_store_warning_to_stderr_as_one_redacted_json_line",
+            "stderr_log::install_writes_each_store_warning_to_stderr_as_one_redacted_json_line",
             "--nocapture",
             "--test-threads=1",
         ])

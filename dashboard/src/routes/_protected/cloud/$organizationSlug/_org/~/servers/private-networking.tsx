@@ -6,6 +6,7 @@ import { streamRemote } from "#/collections/route-data";
 import { docsUrl } from "#/lib/docs";
 import { clusterScopeOf, useClusterScope } from "#/modules/cluster/cluster-scope";
 import { useMemberGate } from "#/modules/organization/members.queries";
+import { privateAccessQueryOptions } from "#/modules/private-access/private-access.queries";
 import { privateAddressesQueryOptions } from "#/modules/private-addresses/private-addresses.queries";
 import { TailscaleSection } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/integrations";
 import { ClusterNameSection } from "./-components/cluster-name-section";
@@ -17,7 +18,8 @@ const PRIVATE_NETWORKING_DOCS = docsUrl("/docs/services/private-networking");
 export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_org/~/servers/private-networking")({
   staticData: { section: "servers" },
   loader: ({ context, params }) => {
-    streamRemote(context, privateAddressesQueryOptions(clusterScopeOf(params)));
+    const scope = clusterScopeOf(params);
+    streamRemote(context, privateAddressesQueryOptions(scope), privateAccessQueryOptions(scope.organizationSlug));
   },
   component: RouteComponent,
 });

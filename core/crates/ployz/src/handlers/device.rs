@@ -35,7 +35,7 @@ use crate::device::{
     DeviceSigning, key, refuse_another_key, refuse_unpinned, show_join, sign_join,
 };
 pub(super) use pin::seal_to;
-pub(crate) use pin::{join_pin, pin, pin_command};
+pub(crate) use pin::{pin, pin_command};
 
 pub(crate) fn group(command: Command) -> Command {
     command.about("Approve the devices that can exec and port-forward")
@@ -159,19 +159,7 @@ pub(crate) async fn approve_own(client: &Client, config: &Path) -> Result<Device
     Ok(key.code())
 }
 
-/// This computer's Device key beside `config`, made now if it has none.
-pub(crate) fn own_key(config: &Path) -> Result<DeviceKey, Error> {
-    let path = key::path(config);
-    let secret = match key::load(&path)? {
-        Some(secret) => secret,
-        None => {
-            let secret = key::generate();
-            key::store(&path, &secret)?;
-            key::load(&path)?.unwrap_or(secret)
-        }
-    };
-    Ok(key::public(&secret))
-}
+pub(crate) use crate::device::own_key;
 
 /// Approve this computer's own Device on every Server it reaches. The key comes from this
 /// computer's own file, never from Ployz Cloud, though with no `--connect` the route may run
@@ -296,7 +284,7 @@ async fn approve_waiting_join(
         ui::stream(
             "Approved the Server join. Enroll it again from the dashboard, or rerun its join command.",
         )
-    })
+    }).map_err(Into::into)
 }
 
 pub(crate) fn remove(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
@@ -417,6 +405,7 @@ pub(crate) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
                 left::show(left);
             }
         })
+        .map_err(Into::into)
     })
 }
 
@@ -1067,13 +1056,13 @@ impl Settled {
             .map(|answer| answer.server.as_str())
             .collect();
         if unmarked.is_empty() {
-            return finished;
+            return finished.map_err(Into::into);
         }
         ui::warn(format!(
             "No server named this key in full, so {} couldn't mark it removed and would still accept an approval of it already on its way. Check the code with ployz device ls, and run the removal again once a server that trusted the key answers.",
             unmarked.join(", ")
         ));
-        finished.and(Err(Error::partial()))
+        finished.map_err(Error::from).and(Err(Error::partial()))
     }
 }
 

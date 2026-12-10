@@ -1,7 +1,7 @@
 /** @data-source remote: one bounded Config Store view per query (an Environment's Settings, its diff or plan, a Deployments page, one Deployment), prefetched by loaders; the change stream refetches the views each Store table family backs; a domains view polls every 30s while a domain is setting up or needs DNS (certificates and DNS change without a Store write); an in-flight Deployment polls every 5s in case the stream missed its progress; the sources view polls every 60s, since a push no Deploy follows changes no Store table; this tab's pending edits show over it until they commit */
-import { infiniteQueryOptions, queryOptions, useQueries, useSuspenseInfiniteQuery, useSuspenseQueries, type Query, type QueryClient } from "@tanstack/react-query";
+import { hashKey, infiniteQueryOptions, queryOptions, replaceEqualDeep, useQueries, useSuspenseInfiniteQuery, useSuspenseQueries, type Query, type QueryClient } from "@tanstack/react-query";
 import type {
-  BuildLogQuery, ConfigItemQuery, ConfigQuery, ConfigsQuery, ConfigView, HistoryAction, DeploymentQuery, DeploymentsQuery,
+  BuildLogQuery, CanvasQuery, ConfigCommand, ConfigItemQuery, ConfigQuery, ConfigsQuery, ConfigView, HistoryAction, DeploymentQuery, DeploymentsQuery,
   DiffQuery, DomainsQuery, EnvironmentQuery, EnvironmentRef, EnvironmentsQuery, NamespaceQuery,
   ProjectsQuery, RemovalsQuery, RuleQuery, ServicesQuery, SyncQuery, TemplatePlanQuery, TrashQuery, VolumesQuery,
 } from "@ployz/sdk";
@@ -9,10 +9,11 @@ import { Schema } from "effect";
 import type { CollectionScope } from "#/collections/scope";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { storeViewRefreshedBy, type StoreViewName } from "./store.change-sources";
-import { readStoreViewServerFn } from "./store.functions";
-import { MAX_SHOWN_VIEWS, StoreQuery, type StoreResult, type StoreViewOf, type ViewAnswer, viewOf } from "./store.contract";
+import { readStoreViewServerFn, readStoreViewsBatchServerFn } from "./store.functions";
+import { MAX_BATCH_READ_VIEWS, MAX_SHOWN_VIEWS, StoreQuery, type StoreResult, type StoreViewOf, type ViewAnswer, viewOf } from "./store.contract";
 import { usePendingMarks, showPending } from "./store-pending";
 import { environmentKey } from "./environment-ref";
+import { attachCompactDefaults } from "./store-services";
 
 /** How often a domains view rereads while a domain is still setting up or waits on the user's DNS. */
 const DOMAIN_POLL_MS = 30_000;
@@ -69,6 +70,52 @@ async function readView<Q extends ConfigQuery>(organizationSlug: string, query: 
   return { ok: true, value: view };
 }
 
+/**
+ * Prefetches bounded Store views, batching 2+ uncached/stale views into one server round trip.
+ * Never throws: page boundaries own errors when they read each view.
+ */
+export async function seedStoreViews(organizationSlug: string, scope: CollectionScope, queries: readonly ConfigQuery[]) {
+  const seen = new Set<string>();
+  const uncached: Array<{ query: ConfigQuery; options: ReturnType<typeof storeViewOptions> }> = [];
+  for (const query of queries) {
+    const options = storeViewOptions(organizationSlug, scope, query);
+    const hash = hashKey(options.queryKey);
+    if (seen.has(hash)) continue;
+    seen.add(hash);
+    const cached = scope.queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true });
+    const readyOrFetching = cached !== undefined && (
+      cached.state.fetchStatus === "fetching"
+      || (cached.state.data !== undefined && !cached.isStale())
+    );
+    if (!readyOrFetching) uncached.push({ query, options });
+  }
+  if (uncached.length === 0) return;
+  const single = uncached[0];
+  if (uncached.length === 1 && single) {
+    await scope.queryClient.prefetchQuery(single.options);
+    return;
+  }
+  try {
+    for (let offset = 0; offset < uncached.length; offset += MAX_BATCH_READ_VIEWS) {
+      const slice = uncached.slice(offset, offset + MAX_BATCH_READ_VIEWS);
+      const results = await readStoreViewsBatchServerFn({
+        data: { organizationSlug, queries: slice.map((entry) => entry.query) },
+      });
+      for (let index = 0; index < slice.length; index += 1) {
+        const entry = slice[index];
+        const result = results[index];
+        if (!entry || !result) continue;
+        // Skip `unavailable` refusals so the view retries normally when read.
+        if (!result.ok && result.refusal.code === "unavailable") continue;
+        if (result.ok && viewOf(result.value, entry.query) === undefined) continue;
+        scope.queryClient.setQueryData(entry.options.queryKey, (old) => keepNewer(old, result));
+      }
+    }
+  } catch {
+    // Match `prefetchRemote` semantics: never throw from prefetch; page boundaries own errors.
+  }
+}
+
 const isStoreQuery = Schema.is(StoreQuery);
 
 export function queryOf(query: Query): ConfigQuery | null {
@@ -79,17 +126,109 @@ export function queryOf(query: Query): ConfigQuery | null {
 /** Views with one more read queued behind the read in flight. */
 const rereads = new WeakSet<Query>();
 
+/** Highest change-log cursor already covered by a write's answers for each query. */
+const answeredCursor = new WeakMap<Query, number>();
+
+type DeferredStoreRefetch = {
+  scope: CollectionScope;
+  names: Set<StoreViewName>;
+  maxCursor: number;
+};
+
+type OrgWriteSync = {
+  inFlight: number;
+  deferred: DeferredStoreRefetch | null;
+};
+
+const writeSyncByClient = new WeakMap<QueryClient, Map<string, OrgWriteSync>>();
+
+function orgWriteSync(queryClient: QueryClient, organizationSlug: string): OrgWriteSync {
+  let byOrg = writeSyncByClient.get(queryClient);
+  if (!byOrg) {
+    byOrg = new Map();
+    writeSyncByClient.set(queryClient, byOrg);
+  }
+  let state = byOrg.get(organizationSlug);
+  if (!state) {
+    state = { inFlight: 0, deferred: null };
+    byOrg.set(organizationSlug, state);
+  }
+  return state;
+}
+
+/**
+ * Marks a Store write as in flight for `organizationSlug`. Live SSE change events arriving before `putAnswers`
+ * records `answeredCursor` are buffered and flushed when the last in-flight write settles, preventing own-write
+ * echo refetches while preserving concurrent remote updates.
+ */
+export function beginStoreWrite(queryClient: QueryClient, organizationSlug: string) {
+  orgWriteSync(queryClient, organizationSlug).inFlight += 1;
+}
+
+export function endStoreWrite(queryClient: QueryClient, organizationSlug: string) {
+  const state = orgWriteSync(queryClient, organizationSlug);
+  state.inFlight = Math.max(0, state.inFlight - 1);
+  if (state.inFlight > 0 || state.deferred === null) return;
+  const { scope, names, maxCursor } = state.deferred;
+  state.deferred = null;
+  refetchStoreViews(organizationSlug, scope, [...names], maxCursor);
+}
+
+const SOURCE_EDIT_FIELDS = new Set(["image", "repository", "branch", "rootDir", "rootDirectory", "imageFrom", "autoDeploy", "registryCredential"]);
+const DOMAIN_EDIT_FIELDS = new Set(["port", "ports", "privateDns", "domains"]);
+const RULE_EDIT_FIELDS = new Set(["autoDeploy", "waitForCi", "branch", "repository", "image"]);
+
+function editTouches(changes: readonly Extract<ConfigCommand, { command: "edit" }>["changes"][number][], fields: ReadonlySet<string>) {
+  return changes.some((change) => change.path.split(".").some((segment) => fields.has(segment)));
+}
+
+/** Views a plain scalar `edit` cannot change: skipping them avoids external I/O (`sources`, `domains`) and unrelated refetches. */
+function unaffectedByCommand(config: ConfigQuery, command?: ConfigCommand): boolean {
+  if (command?.command !== "edit") return false;
+  switch (config.query) {
+    case "sources": return !editTouches(command.changes, SOURCE_EDIT_FIELDS);
+    case "domains":
+    case "domain": return !editTouches(command.changes, DOMAIN_EDIT_FIELDS);
+    case "deployments":
+    case "deployment":
+    case "numbered_deployment":
+    case "build_log":
+    case "versions":
+    case "namespace": return true;
+    case "rule": return !editTouches(command.changes, RULE_EDIT_FIELDS);
+    default: return false;
+  }
+}
+
 /**
  * The change stream named Store table families: refetch every view of the Organization they back. A read in flight
  * finishes, and one more read follows it, since it may predate the change. Restarting it instead never finishes
  * while changes come faster than it reads, and the Store still does each abandoned read.
  */
-export function refetchStoreViews(organizationSlug: string, scope: CollectionScope, names: readonly StoreViewName[]) {
+export function refetchStoreViews(organizationSlug: string, scope: CollectionScope, names: readonly StoreViewName[], cursor?: number) {
+  if (cursor !== undefined) {
+    const sync = writeSyncByClient.get(scope.queryClient)?.get(organizationSlug);
+    if (sync && sync.inFlight > 0) {
+      if (sync.deferred === null) {
+        sync.deferred = { scope, names: new Set(names), maxCursor: cursor };
+      } else {
+        sync.deferred.scope = scope;
+        for (const name of names) sync.deferred.names.add(name);
+        if (cursor > sync.deferred.maxCursor) sync.deferred.maxCursor = cursor;
+      }
+      return;
+    }
+  }
   const filters = {
     queryKey: storeViewPrefix(organizationSlug),
     predicate: (query: Query) => {
       const config = queryOf(query);
-      return config !== null && storeViewRefreshedBy[config.query].some((name) => names.includes(name));
+      if (config === null || !storeViewRefreshedBy[config.query].some((name) => names.includes(name))) return false;
+      if (cursor !== undefined) {
+        const covered = answeredCursor.get(query);
+        if (covered !== undefined && covered >= cursor) return false;
+      }
+      return true;
     },
   };
   for (const query of scope.queryClient.getQueryCache().findAll({ ...filters, fetchStatus: "fetching" })) {
@@ -116,9 +255,13 @@ function isOfEnvironment(query: Query, key: string) {
  * The views this tab shows of a write's Environments, newest read first (cap `MAX_SHOWN_VIEWS`): the write's answer
  * carries each, read after it committed. Only views with an observer are shown; the rest are invalidated.
  */
-export function shownQueries(queryClient: QueryClient, organizationSlug: string, keys: ReadonlySet<string> | null) {
+export function shownQueries(queryClient: QueryClient, organizationSlug: string, keys: ReadonlySet<string> | null, command?: ConfigCommand) {
   return viewsOf(queryClient, organizationSlug, keys)
-    .filter((query) => query.getObserversCount() > 0 && !isPaged(query))
+    .filter((query) => {
+      if (query.getObserversCount() <= 0 || isPaged(query)) return false;
+      const config = queryOf(query);
+      return config !== null && !unaffectedByCommand(config, command);
+    })
     .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)
     .flatMap((query) => queryOf(query) ?? [])
     .slice(0, MAX_SHOWN_VIEWS);
@@ -153,13 +296,32 @@ const carriesPages = Schema.is(Schema.Struct({ pages: Schema.Array(Schema.Unknow
  * cancelled first, so it can't land over them. Views of the write's Environments it didn't answer, or answered with a
  * refusal, are reread.
  */
-export async function putAnswers(queryClient: QueryClient, organizationSlug: string, keys: ReadonlySet<string> | null, answers: readonly ViewAnswer[]) {
+export async function putAnswers(
+  queryClient: QueryClient,
+  organizationSlug: string,
+  keys: ReadonlySet<string> | null,
+  answers: readonly ViewAnswer[],
+  changeCursor?: number,
+  command?: ConfigCommand,
+) {
   const answered = new Set<Query>();
   for (const query of viewsOf(queryClient, organizationSlug, keys)) {
     const config = queryOf(query);
+    if (config !== null && unaffectedByCommand(config, command)) {
+      answered.add(query);
+      if (changeCursor !== undefined) {
+        const prev = answeredCursor.get(query);
+        if (prev === undefined || changeCursor > prev) answeredCursor.set(query, changeCursor);
+      }
+      continue;
+    }
     const answer = answers.find((candidate) => JSON.stringify(candidate.query) === JSON.stringify(config));
     if (answer === undefined || !answer.result.ok) continue;
     answered.add(query);
+    if (changeCursor !== undefined) {
+      const prev = answeredCursor.get(query);
+      if (prev === undefined || changeCursor > prev) answeredCursor.set(query, changeCursor);
+    }
     await queryClient.cancelQueries({ queryKey: query.queryKey, exact: true });
     queryClient.setQueryData(query.queryKey, answer.result);
   }
@@ -179,9 +341,9 @@ export function invalidateViews(queryClient: QueryClient, organizationSlug: stri
  * progress, which no revision counts.
  */
 function keepNewer<T>(old: T | undefined, next: T): T {
-  if (!carriesRevision(old) || !carriesRevision(next) || old.value.environment.id !== next.value.environment.id) return next;
+  if (!carriesRevision(old) || !carriesRevision(next) || old.value.environment.id !== next.value.environment.id) return replaceEqualDeep(old, next);
   const working = next.value.environment.revision - old.value.environment.revision;
-  return working < 0 || (working === 0 && (next.value.saved ?? 0) < (old.value.saved ?? 0)) ? old : next;
+  return working < 0 || (working === 0 && (next.value.saved ?? 0) < (old.value.saved ?? 0)) ? old : replaceEqualDeep(old, next);
 }
 
 const carriesRevision = Schema.is(Schema.Struct({
@@ -202,6 +364,11 @@ export function cachedRevision(queryClient: QueryClient, organizationSlug: strin
     if (revision !== undefined && (latest === null || revision > latest)) latest = revision;
   }
   return latest;
+}
+
+/** Unified canvas snapshot: compact Settings, Services, Diff, Volumes, Configs, Namespace and Rule in one Store read. */
+export function canvasQuery(environment: EnvironmentRef): { query: "canvas" } & CanvasQuery {
+  return { query: "canvas", environment };
 }
 
 /** An Environment's Settings (every one, defaults included): the view Service editors read and edit. */
@@ -355,6 +522,9 @@ export function useStoreViews<const Qs extends readonly ConfigQuery[]>(organizat
   const marks = usePendingMarks(organizationSlug);
   // SAFETY: `readView` checked each result against the query at its index; `map` types the tuple as an array.
   return results.map(({ data: result }, index) => {
+    if (result.ok && result.value.view === "canvas") {
+      attachCompactDefaults(result.value.settings, result.value.service_defaults, result.value.services.services);
+    }
     const query = queries[index];
     if (marks.length === 0 || !result.ok || !query || !("environment" in query)) return result;
     const key = environmentKey(query.environment);
@@ -390,7 +560,12 @@ export function useCachedStoreRead<Q extends ConfigQuery>(organizationSlug: stri
 function useCachedQuery<Q extends ConfigQuery>(organizationSlug: string, query: Q | null) {
   const scope = useCollectionScope();
   const queries: ReturnType<typeof storeViewOptions<Q>>[] = query ? [storeViewOptions(organizationSlug, scope, query)] : [];
-  return useQueries({ queries })[0];
+  const read = useQueries({ queries })[0];
+  if (read?.data?.ok) {
+    const view: ConfigView = read.data.value;
+    if (view.view === "canvas") attachCompactDefaults(view.settings, view.service_defaults, view.services.services);
+  }
+  return read;
 }
 
 export function useUnstagedVersion(organizationSlug: string, environment: EnvironmentRef) {

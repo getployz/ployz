@@ -50,8 +50,15 @@ export type GroupRemovalLeafNode = CanvasRect & {
   groupId: string | null;
 };
 
+const groupsByIdCache = new WeakMap<readonly CanvasGroup[], Map<string, CanvasGroup>>();
+
 function indexGroups(groups: readonly CanvasGroup[]): Map<string, CanvasGroup> {
-  return new Map(groups.map((group) => [group.id, group]));
+  let byId = groupsByIdCache.get(groups);
+  if (!byId) {
+    byId = new Map(groups.map((group) => [group.id, group]));
+    groupsByIdCache.set(groups, byId);
+  }
+  return byId;
 }
 
 /**
@@ -195,7 +202,26 @@ export function computeGroupBounds(
     (depthById.get(b.id) ?? 0) - (depthById.get(a.id) ?? 0) || a.id.localeCompare(b.id));
 
   const occupied: CanvasRect[] = [...nodeRects.values()].map(({ x, y, width, height }) => ({ x, y, width, height }));
+  const nodeRectsByGroup = new Map<string, CanvasRect[]>();
+  for (const rect of nodeRects.values()) {
+    if (rect.groupId === null) continue;
+    let list = nodeRectsByGroup.get(rect.groupId);
+    if (!list) {
+      list = [];
+      nodeRectsByGroup.set(rect.groupId, list);
+    }
+    list.push({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+  }
+  const childGroupsByParent = new Map<string, CanvasGroup[]>();
   for (const group of groups) {
+    if (group.parentGroupId !== null) {
+      let children = childGroupsByParent.get(group.parentGroupId);
+      if (!children) {
+        children = [];
+        childGroupsByParent.set(group.parentGroupId, children);
+      }
+      children.push(group);
+    }
     const saved = groupPositions.get(group.id);
     if (!saved) continue;
     occupied.push({
@@ -207,17 +233,10 @@ export function computeGroupBounds(
   }
 
   for (const group of deepestFirst) {
-    const childRects: CanvasRect[] = [];
-    for (const rect of nodeRects.values()) {
-      if (rect.groupId === group.id) {
-        childRects.push({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
-      }
-    }
-    for (const candidate of groups) {
-      if (candidate.parentGroupId === group.id) {
-        const childBounds = bounds.get(candidate.id);
-        if (childBounds) childRects.push(childBounds);
-      }
+    const childRects: CanvasRect[] = [...(nodeRectsByGroup.get(group.id) ?? [])];
+    for (const candidate of childGroupsByParent.get(group.id) ?? []) {
+      const childBounds = bounds.get(candidate.id);
+      if (childBounds) childRects.push(childBounds);
     }
 
     if (group.collapsed) {
@@ -574,24 +593,34 @@ export function buildScopedServiceEdges(
     serviceGroupById.set(position.resourceId, validGroupId);
   }
 
+  const resolvedEndpoints = new Map<string, { id: string; label: string; isGroup: boolean } | null>();
   const resolveEndpoint = (serviceId: string): { id: string; label: string; isGroup: boolean } | null => {
+    const cached = resolvedEndpoints.get(serviceId);
+    if (cached !== undefined) return cached;
     const serviceName = serviceNames.get(serviceId);
-    if (serviceName === undefined) return null;
+    if (serviceName === undefined) {
+      resolvedEndpoints.set(serviceId, null);
+      return null;
+    }
     const groupId = serviceGroupById.get(serviceId) ?? null;
     const chain = groupAncestorChain(groups, groupId);
 
+    let endpoint: { id: string; label: string; isGroup: boolean } | null;
     if (activeGroupId !== null) {
       const activeIndex = chain.findIndex((group) => group.id === activeGroupId);
-      if (activeIndex < 0) return null;
-      const belowActive = chain.slice(activeIndex + 1);
-      const collapsed = belowActive.find((group) => group.collapsed);
-      if (collapsed) return { id: collapsed.id, label: collapsed.name, isGroup: true };
-      return { id: serviceId, label: serviceName, isGroup: false };
+      if (activeIndex < 0) {
+        endpoint = null;
+      } else {
+        const belowActive = chain.slice(activeIndex + 1);
+        const collapsed = belowActive.find((group) => group.collapsed);
+        endpoint = collapsed ? { id: collapsed.id, label: collapsed.name, isGroup: true } : { id: serviceId, label: serviceName, isGroup: false };
+      }
+    } else {
+      const collapsed = chain.find((group) => group.collapsed);
+      endpoint = collapsed ? { id: collapsed.id, label: collapsed.name, isGroup: true } : { id: serviceId, label: serviceName, isGroup: false };
     }
-
-    const collapsed = chain.find((group) => group.collapsed);
-    if (collapsed) return { id: collapsed.id, label: collapsed.name, isGroup: true };
-    return { id: serviceId, label: serviceName, isGroup: false };
+    resolvedEndpoints.set(serviceId, endpoint);
+    return endpoint;
   };
 
   const merged = new Map<string, { source: string; target: string; reader: string; read: string; keys: string[] }>();

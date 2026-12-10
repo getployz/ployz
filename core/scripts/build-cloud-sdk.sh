@@ -37,18 +37,26 @@ if [ -z "$key" ] || ! { fetch --extra "$release" || { [ "$extra" != "$release" ]
   trap 'rm -f "$TYPE_DEF_TMP_PATH"' EXIT
   # The config WASM depends on fewer crates than the addon, so an addon edit often leaves it current. It builds
   # beside the addon, in its own target directory so neither waits on the other's cargo lock.
+  wasm_extra=
   wasm_key=
   if [ -n "$key" ]; then
-    wasm_key=$(python3 scripts/artifacts.py key config-wasm)
+    if [ "$extra" != "$release" ]; then
+      wasm_extra=profile=dev
+    fi
+    wasm_key=$(python3 scripts/artifacts.py key config-wasm --extra "$wasm_extra")
   fi
   mkdir -p crates/ployz-sdk/generated
   (
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/config-wasm"
+    if [ -n "$wasm_extra" ]; then
+      export CONFIG_WASM_PROFILE=config-wasm-dev
+    fi
+    fetch_wasm() { python3 scripts/artifacts.py fetch config-wasm "$@" crates/ployz-sdk; }
     if [ -z "$wasm_key" ]; then
       bash scripts/build-config-wasm.sh
-    elif ! python3 scripts/artifacts.py fetch config-wasm crates/ployz-sdk; then
+    elif ! { fetch_wasm || { [ -n "$wasm_extra" ] && fetch_wasm --extra "$wasm_extra"; }; }; then
       python3 scripts/artifacts.py build bash scripts/build-config-wasm.sh
-      python3 scripts/artifacts.py store config-wasm --expect "$wasm_key" crates/ployz-sdk
+      python3 scripts/artifacts.py store config-wasm --extra "$wasm_extra" --expect "$wasm_key" crates/ployz-sdk
     fi
   ) &
   config_wasm=$!

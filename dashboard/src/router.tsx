@@ -53,9 +53,8 @@ export function getRouter() {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
-        // Keep SSR query reuse within a request, but make browser reads
-        // authoritative unless a query opts into its own freshness window.
-        staleTime: environmentManager.isServer() ? 1000 * 5 : 0,
+        // Keep SSR query reuse within a request, and avoid immediate browser refetches across rapid navigations.
+        staleTime: environmentManager.isServer() ? 1000 * 5 : 30_000,
       },
     },
   });
@@ -82,9 +81,9 @@ export function getRouter() {
       startPostHog(data.posthog, data.authSession, router);
     },
     defaultPreload: "intent",
-    defaultPreloadStaleTime: 0,
-    defaultPendingMs: 220,
-    defaultPendingMinMs: 180,
+    defaultPreloadStaleTime: 30_000,
+    defaultPendingMs: 150,
+    defaultPendingMinMs: 0,
     // A page opened for another Environment, Service or Server starts fresh, so no draft, spinner or open dialog carries over.
     defaultRemountDeps: ({ params }) => params,
   });

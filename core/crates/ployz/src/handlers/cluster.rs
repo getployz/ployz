@@ -55,6 +55,7 @@ pub(crate) fn name(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
                     named.name.as_ref().map_or("", ClusterName::as_str)
                 );
                 out.done(&Named { cluster: named }, sentence)
+                    .map_err(Into::into)
             }
             None => {
                 let named = read(&client).await?;
@@ -66,6 +67,7 @@ pub(crate) fn name(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
                         ui::hint(&Hint::Next("ployz cluster name <name>".into()));
                     }
                 })
+                .map_err(Into::into)
             }
         }
     })
@@ -99,7 +101,7 @@ fn through_cloud(
         },
     };
     let sentence = ran.message.unwrap_or_else(|| saved(name.as_str()));
-    out.done(&named, sentence)
+    out.done(&named, sentence).map_err(Into::into)
 }
 
 fn saved(name: &str) -> String {

@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ployz::{
+use ployz_connect::{
     connect::{Connector, SystemConnector},
     context::{Connection, SshDestination},
 };

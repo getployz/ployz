@@ -10,7 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as scopes from "#/collections/use-collection-scope";
 import { asTestDouble } from "#/lib/test-double";
 import * as functions from "#/modules/config-store/store.functions";
-import { configQuery, configsQuery, diffQuery, domainsQuery, environmentSettingsQuery, requireView, servicesQuery, storeViewOptions, useStoreViews } from "#/modules/config-store/store-view.queries";
+import { canvasQuery, configQuery, domainsQuery, requireView, storeViewOptions, useStoreView } from "#/modules/config-store/store-view.queries";
 import type { StoreResult } from "#/modules/config-store/store.contract";
 import { InspectorPresentation } from "../../../../-components/CanvasInspectorHeader";
 import { StoreRenameLock } from "../../../../-components/StoreRenameLock";
@@ -46,18 +46,26 @@ async function openDrawer(item = initial, settings: EnvironmentView["settings"] 
   function read(query: ConfigQuery): ConfigView {
     switch (query.query) {
       case "config": return { view: "config", ...(replacement && query.config !== `@${store.item.id}` ? replacement : store.item) };
-      case "configs": return { view: "configs", environment: env, configs: [store.item, ...replacement ? [replacement] : []] };
-      case "services": return { view: "services", environment: env, services: [asTestDouble<ServiceListing>()({ id: "api", name: "api", private_dns: "api", change: null })] };
       case "domains": return { view: "domains", environment: env, domains: [] };
-      case "environment": return { view: "environment", environment: env, settings };
-      case "diff": return { view: "diff", environment: env, version: "1", saved: 0, holds_staged: false, total_count: 0,
-        changes: [] };
+      case "canvas": return {
+        view: "canvas",
+        environment: env,
+        saved: 0,
+        settings: { environment: env, settings },
+        services: { environment: env, services: [asTestDouble<ServiceListing>()({ id: "api", name: "api", private_dns: "api", change: null })] },
+        diff: { environment: env, version: "1", saved: 0, holds_staged: false, total_count: 0, changes: [] },
+        volumes: { environment: env, volumes: [], ever_born: [] },
+        configs: { environment: env, configs: [store.item, ...replacement ? [replacement] : []] },
+        namespace: { environment: env, namespace: "shop-prod", services: {} },
+        rule: { environment: env, namespace: "shop-prod", rules: [], sources: [], images: [], target: [], changed: [], held: [], volumes: {} },
+        service_defaults: [],
+      };
       default: throw new Error(`Unexpected test query ${query.query}`);
     }
   }
   vi.spyOn(functions, "readStoreViewServerFn").mockImplementation(async ({ data }) => ({ ok: true, value: read(data.query) }));
   const write = vi.spyOn(functions, "writeStoreServerFn");
-  for (const query of [configQuery(environment, `@${item.id}`), configsQuery(environment), servicesQuery(environment), domainsQuery(environment), diffQuery(environment), environmentSettingsQuery(environment)]) {
+  for (const query of [configQuery(environment, `@${item.id}`), canvasQuery(environment), domainsQuery(environment)]) {
     queryClient.setQueryData<unknown>(storeViewOptions("acme", scope, query).queryKey, { ok: true, value: read(query) });
   }
   const root = createRootRoute({ component: Outlet });
@@ -66,7 +74,7 @@ async function openDrawer(item = initial, settings: EnvironmentView["settings"] 
   const project = createRoute({ getParentRoute: () => organization, id: "_project", component: Outlet });
   const environmentRoute = createRoute({ getParentRoute: () => project, path: "$projectSlug/$environmentSlug", loader: () => ({ store: environment }), component: Outlet });
   const resource = createRoute({ getParentRoute: () => environmentRoute, path: "resources/$resourceId", component: () => {
-    const config = requireView(useStoreViews("acme", [configsQuery(environment)] as const)[0]).configs[0];
+    const config = requireView(useStoreView("acme", canvasQuery(environment))).configs.configs[0];
     if (!config) throw new Error("Config listing did not load");
     return (
       <InspectorPresentation value={{ takeover: false, toggleFullscreen() {} }}>

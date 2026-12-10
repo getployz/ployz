@@ -96,6 +96,7 @@ pub(crate) fn read_bounded(
 }
 
 pub fn run() -> Result<(), Error> {
+    crate::ui::set_prompt_guard(|ask| crate::cancellation::while_prompting(ask));
     let mut command = crate::cli::command();
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     let before_parse = crate::ui::Mode::resolve(crate::ui::Surroundings::of_process(false));
@@ -116,7 +117,10 @@ pub fn run() -> Result<(), Error> {
         .get_one::<String>("color")
         .map_or("", String::as_str);
     // Before `ui::init`, which settles whether this run can ask.
-    let login = crate::agent_login::select(&command_path(&matches));
+    let login = crate::agent_login::select(
+        &command_path(&matches),
+        config_path(leaf_matches(&matches)).ok().as_deref(),
+    );
     crate::ui::init(answers_in_json(&matches), crate::ui::Color::named(color));
     // An agent or a script says why it runs a command, and the run is reported once.
     let internal = verbs::find(&command_path(&matches))
@@ -224,7 +228,7 @@ fn placeholder_refusal(tree: &Command, root: &ArgMatches) -> Option<Error> {
             };
             if raw.any(|typed| holds(&typed.to_string_lossy())) {
                 let named = arg.get_long().map_or_else(
-                    || crate::cli::Shown::declared(arg).to_string(),
+                    || crate::cli::shown::declared(arg).to_string(),
                     |long| format!("--{long}"),
                 );
                 return Some(Error::detailed(
@@ -564,7 +568,8 @@ fn dispatch(matches: &ArgMatches, command: &mut Command) -> Result<(), Error> {
                 &serde_json::json!({ "version": env!("CARGO_PKG_VERSION") }),
                 env!("CARGO_PKG_VERSION"),
             )
-            .map(drop);
+            .map(drop)
+            .map_err(Into::into);
     }
     if matches.subcommand().is_none() {
         if matches.get_flag("json") {
@@ -692,7 +697,7 @@ async fn connect_context_chosen(
     let direct = crate::cli::connection(matches);
     crate::setup_retry::run_expecting(
         &mut (),
-        &crate::ui::WaitNotices,
+        &crate::setup_retry::WaitNotices,
         "Connecting to the Cluster",
         Some(crate::setup_retry::Expected(
             "Waiting for the Cluster to answer…",
@@ -732,7 +737,7 @@ async fn reconnect_client(
     let connect = crate::cli::connection(matches);
     crate::setup_retry::run(
         &mut (),
-        &crate::ui::WaitNotices,
+        &crate::setup_retry::WaitNotices,
         "Reconnecting to the Cluster",
         crate::setup_retry::WAIT,
         crate::connect::ConnectError::is_setup_retryable,
@@ -1109,9 +1114,12 @@ mod tests {
                 ..Default::default()
             })
             .interrupted();
-        let error =
-            crate::enrollment::output::ingress_hints(error, |args| Rerun::then(&matches, args))
-                .context("Server updated; the Ingress Proxy did not follow.");
+        let error = crate::enrollment::output::ingress_hints(
+            error,
+            |args| ployz_core::Hint::from(Rerun::then(&matches, args)),
+            |args| Rerun::then(&matches, args).line(),
+        )
+        .context("Server updated; the Ingress Proxy did not follow.");
         assert!(error.is_interrupted());
         let mode = crate::ui::test_mode(true);
         let (result, captured) = crate::ui::captured(|| {

@@ -1,6 +1,6 @@
-/** @data-source remote: a Deploy's plan with what its Servers trust, read ahead while an Environment holds changes to deploy; reread as its review moves, on focus and every 30s, and used at Deploy only while fresh and planning the review the person acts on */
-import { queryOptions, useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
+/** @data-source remote: a Deploy's plan with what its Servers trust, warmed on user intent (hover/focus of Deploy or opening the Changes Review) while an Environment holds changes to deploy, and used at Deploy only while fresh and planning the review the person acts on */
+import { queryOptions } from "@tanstack/react-query";
+import { useCallback } from "react";
 import type { EnvironmentRef } from "@ployz/sdk";
 import type { CollectionScope } from "#/collections/scope";
 import { useCollectionScope } from "#/collections/use-collection-scope";
@@ -28,25 +28,21 @@ export function deployPlanQueryOptions(organizationSlug: string, scope: Collecti
   });
 }
 
-export function useDeployPlanAhead(organizationSlug: string, environment: EnvironmentRef, version: string, hasChangesToDeploy: boolean) {
+export function useDeployPlanAhead(organizationSlug: string, environment: EnvironmentRef, version: string, hasChangesToDeploy: boolean): () => void {
   const scope = useCollectionScope();
-  const { data, refetch } = useQuery({
-    ...deployPlanQueryOptions(organizationSlug, scope, { environment, services: [] }),
-    enabled: hasChangesToDeploy,
-    refetchInterval: FRESH_MS,
-    refetchOnWindowFocus: "always",
-  });
-  const misses = (plan: DeployPlan | undefined) => plan !== undefined && (plan.kind !== "plan" || !namesReview(plan.plan.version, version));
-  const behind = hasChangesToDeploy && misses(data);
-  useEffect(() => {
-    if (!behind) return;
-    void refetch({ cancelRefetch: false }).then((joined) => misses(joined.data) ? refetch({ cancelRefetch: false }) : undefined);
-  }, [behind, version, refetch]);
-  useEffect(() => {
+  return useCallback(() => {
     if (!hasChangesToDeploy) return;
     warmCloudClock();
     void import("@ployz/sdk/authority");
-  }, [hasChangesToDeploy]);
+    const options = deployPlanQueryOptions(organizationSlug, scope, { environment, services: [] });
+    const state = scope.queryClient.getQueryState(options.queryKey);
+    const fetching = state?.fetchStatus === "fetching";
+    const fresh = state !== undefined && !fetching
+      && Date.now() - state.dataUpdatedAt < FRESH_MS
+      && state.data?.kind === "plan" && namesReview(state.data.plan.version, version);
+    if (fresh || fetching) return;
+    void scope.queryClient.prefetchQuery({ ...options, staleTime: 0 });
+  }, [organizationSlug, scope, environment, version, hasChangesToDeploy]);
 }
 
 export async function freshPlanAheadOrNull(scope: CollectionScope, organizationSlug: string, command: AdmitDeploy) {

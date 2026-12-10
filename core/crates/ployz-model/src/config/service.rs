@@ -82,7 +82,7 @@ pub struct AuthoredServiceConfig {
     pub template: Option<ServiceTemplate>,
 }
 
-/// Which Service Template, and which version of it, a Service was created from.
+/// Which Service Template, and which version and variant of it, a Service was created from.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceTemplate {
@@ -90,6 +90,10 @@ pub struct ServiceTemplate {
     /// Starts at 1; zero is rejected.
     #[ts(type = "number")]
     pub version: std::num::NonZeroU32,
+    /// Which of the template's variants was installed; none for a template without variants.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub variant: Option<crate::TemplateVariantId>,
 }
 
 /// Service settings with environment and attachments derived by compilation.

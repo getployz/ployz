@@ -159,6 +159,7 @@ pub(super) fn already_forgotten(
         "server": crate::enrollment::output::server_json(selected),
         "already_forgotten": true,
     }))
+    .map_err(Into::into)
 }
 
 /// Cloud's check, which waits on every Server before it answers.
@@ -197,6 +198,7 @@ fn finished(
         }
         crate::ui::hint(&Hint::Next("ployz server add".into()));
     })
+    .map_err(Into::into)
 }
 
 fn server_names(check: &ForgetCheck) -> String {

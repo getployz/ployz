@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { ConfigCommand, ConfigCommitted, ConfigQuery, ConfigTrusted, ConfigWritten, DeploymentSummary, EnvironmentRef as StoreEnvironmentRef, PullRequestRef, SystemEvent } from "@ployz/sdk";
+import type { ConfigCommand, ConfigCommitted, ConfigQuery, ConfigTrusted, ConfigView, ConfigWritten, DeploymentSummary, EnvironmentRef as StoreEnvironmentRef, PullRequestRef, SystemEvent } from "@ployz/sdk";
 import { eq } from "drizzle-orm";
 import { Effect } from "effect";
 import { gatherDomainEvidence, systemDomainEvidence } from "#/modules/config-store/domain-evidence.server";
@@ -28,6 +28,7 @@ import { answerForSupport } from "#/modules/support-access/support-view";
 import { sendInngestEvent } from "#/modules/inngest/client";
 import { variablesResealRequested } from "#/modules/sealing/sealing.events";
 import { type ConfigDeploymentAdmittedEventData, type DeploymentTrigger, configDeploymentAdmitted, configSweepRequested, createConfigDeploymentStartedEvent, createConfigPrCheckRequestedEvent } from "#/modules/config-store/config-store.events";
+import { currentChangeCursor } from "#/collections/change-log/change-log.server";
 import { Database } from "#/server/database.server";
 import { countOrganizationMachines } from "#/modules/runtime/connections.server";
 import { runsPloyz03 } from "#/modules/runtime/daemon-compat";
@@ -147,11 +148,18 @@ export const storeSystem = Effect.fn("ConfigStore.system")(function* (organizati
  * generated secret is sealed to. Nothing here comes from the caller. Refused `unavailable` when GitHub or the Cluster Domain
  * can't answer.
  */
+const cachedRuntimeRows = (organizationId: string) => Effect.cached(firstRuntimeRows(organizationId));
+
+type GatherShared = {
+  readonly connections: Effect.Success<ReturnType<typeof connectionsLoader>>;
+  readonly frame: Effect.Success<ReturnType<typeof cachedRuntimeRows>>;
+};
+
 export const gatherTrusted = Effect.fn("ConfigStore.gatherTrusted")(function* (
-  organizationId: string, call: StoreCall, read: StoreRead,
+  organizationId: string, call: StoreCall, read: StoreRead, shared?: GatherShared,
 ) {
-  const connections = yield* connectionsLoader(organizationId);
-  const frame = yield* Effect.cached(firstRuntimeRows(organizationId));
+  const connections = shared?.connections ?? (yield* connectionsLoader(organizationId));
+  const frame = shared?.frame ?? (yield* cachedRuntimeRows(organizationId));
   // An admission or start carries how many Servers the Organization has enrolled, so the Store refuses one nothing could run.
   const admits = call.operation === "write" && ADMITS.has(call.command.command);
   // A preview deploys only a member's pull request, on a Server that can hold one. The previews view names the
@@ -291,6 +299,7 @@ export const callStore = <C extends StoreCall>(
   userId: string | null,
   asked: C,
   gate: Pick<ConfigTrusted, "approval" | "asks" | "permissions" | "environment" | "from_cli"> & Partial<Pick<ConfigTrusted, "domains">> = { approval: "not_required" },
+  shared?: GatherShared,
 ) => Effect.gen(function* () {
   const store = yield* cloudStore;
   const read: StoreRead = (query) => store.read(organizationId, query);
@@ -299,7 +308,7 @@ export const callStore = <C extends StoreCall>(
     const call: StoreCall = asked.operation === "write"
       ? { operation: "write", command: yield* resolvePreferredBuilders(organizationId, asked.command) }
       : asked;
-    const trusted: ConfigTrusted = { ...yield* gatherTrusted(organizationId, call, read), ...gate };
+    const trusted: ConfigTrusted = { ...yield* gatherTrusted(organizationId, call, read, shared), ...gate };
     // Who acts by their immutable id: a Deployment is their own by it, never by name, which may repeat.
     if (userId !== null) {
       trusted.user = userId;
@@ -311,14 +320,17 @@ export const callStore = <C extends StoreCall>(
         const value = yield* storeTry(() => store.read(organizationId, query, trusted));
         if (value.view === "domains" || value.view === "domain") {
           const domains = value.view === "domains" ? value.domains : [value.domain];
-          yield* syncServiceDomainNotifications(organizationId, value.environment, domains, {
-            resolveServiceId: (serviceName) => storeTry(() => read({
+          const servicesByName = yield* Effect.cached(
+            storeTry(() => read({
               query: "services",
               environment: { project: value.environment.project, environment: value.environment.name },
             })).pipe(
-              Effect.map((view) => view.services.find((service) => service.name === serviceName)?.id ?? null),
-              Effect.catch(() => Effect.succeed(null)),
+              Effect.map((view) => new Map(view.services.map((service) => [service.name, service.id]))),
+              Effect.catch(() => Effect.succeed(new Map<string, string>())),
             ),
+          );
+          yield* syncServiceDomainNotifications(organizationId, value.environment, domains, {
+            resolveServiceId: (serviceName) => Effect.map(servicesByName, (byName) => byName.get(serviceName) ?? null),
           }).pipe(
             Effect.catchCause((cause) => Effect.logWarning("Could not sync domain attention notifications.", cause)),
           );
@@ -367,8 +379,22 @@ export const callStoreAsMember = <C extends StoreCall>(actor: Actor, organizatio
   return yield* callStoreWith(access, actor, call);
 }).pipe(Effect.withSpan("ConfigStore.callAsMember"));
 
-const callStoreWith = <C extends StoreCall>(access: Access, actor: Actor, call: C) =>
-  Effect.map(callStore(access.organization.id, actor.userId, call, { approval: "not_required", permissions: access.permissions, environment: access.environment }), (result) =>
+/** Several Store views in one request, sharing access check, connections loader, and cached runtime frame. */
+export const readStoreBatchAsMember = (actor: Actor, organizationSlug: string, queries: readonly ConfigQuery[]) => Effect.gen(function* () {
+  const access = yield* requireAccess(actor, organizationSlug, "project:read");
+  if (queries.length === 0) return [] satisfies StoreResult<ConfigView>[];
+  const organizationId = access.organization.id;
+  const connections = yield* connectionsLoader(organizationId);
+  const frame = yield* cachedRuntimeRows(organizationId);
+  const shared: GatherShared = { connections, frame };
+  return yield* Effect.all(
+    queries.map((query) => callStoreWith(access, actor, { operation: "read", query }, shared)),
+    { concurrency: "unbounded" },
+  );
+}).pipe(Effect.withSpan("ConfigStore.readBatchAsMember"));
+
+const callStoreWith = <C extends StoreCall>(access: Access, actor: Actor, call: C, shared?: GatherShared) =>
+  Effect.map(callStore(access.organization.id, actor.userId, call, { approval: "not_required", permissions: access.permissions, environment: access.environment }, shared), (result) =>
     access.kind === "support" ? answerForSupport(call, result, access.shows) : result);
 
 /**
@@ -380,6 +406,15 @@ export const writeStoreAsMember = (actor: Actor, organizationSlug: string, comma
   const access = yield* requireAccess(actor, organizationSlug, writePermission(command), "store");
   const result = yield* callStoreWith(access, actor, { operation: "write", command });
   if (!result.ok) return result satisfies StoreWriteResult;
+  // Taken after the write commits and before the rereads start: every transaction strictly below this
+  // horizon is already visible to the rereads below, so its later SSE echo can be skipped.
+  const changeCursor = yield* currentChangeCursor().pipe(
+    Effect.map((horizon) => {
+      const covered = Number(horizon) - 1;
+      return Number.isSafeInteger(covered) && covered >= 0 ? covered : undefined;
+    }),
+    Effect.catch(() => Effect.succeed(undefined)),
+  );
   const keys = new Set(commandEnvironments(command).map(environmentKey));
   const asked = shows.filter((query) => queryEnvironments(query).some((ref) => keys.has(environmentKey(ref)))).slice(0, MAX_SHOWN_VIEWS);
   // The write committed, so a reread that fails (a database read its evidence needs) only drops that view's answer.
@@ -391,7 +426,9 @@ export const writeStoreAsMember = (actor: Actor, organizationSlug: string, comma
       )),
     ),
   { concurrency: SHOWN_VIEW_READS });
-  return { ...result, answers: answers.flat() } satisfies StoreWriteResult;
+  const written: StoreWriteResult = { ...result, answers: answers.flat() };
+  if (changeCursor !== undefined) written.changeCursor = changeCursor;
+  return written;
 }).pipe(Effect.map((answer): StoreWriteResult => answer), Effect.withSpan("ConfigStore.writeAsMember"));
 
 export const writePermission = (command: ConfigCommand): Permission => {

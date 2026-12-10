@@ -9,7 +9,7 @@ import { useCollectionScope } from "#/collections/use-collection-scope";
 import { writeStoreServerFn } from "./store.functions";
 import { commandEnvironment, commandEnvironments } from "./store.contract";
 import { StoreRefused } from "#/lib/refusal";
-import { cachedRevision, dropHiddenRefusals, invalidateViews, putAnswers, shownQueries } from "./store-view.queries";
+import { beginStoreWrite, cachedRevision, dropHiddenRefusals, endStoreWrite, invalidateViews, putAnswers, shownQueries } from "./store-view.queries";
 import { pendingMarks, renameBlocks, storeWriteKey } from "./store-pending";
 import { environmentKey } from "./environment-ref";
 
@@ -174,12 +174,17 @@ const getStoreWriter = cachedByCollectionScope((organizationSlug, scope) => {
   /** Sends `command` with the views this tab shows of its Environments, and installs their answers. */
   async function send(command: ConfigCommand) {
     const keys = keysOf(command);
-    const shows = shownQueries(queryClient, organizationSlug, keys);
-    const result = await writeStoreServerFn({ data: { organizationSlug, command, shows } });
-    if (!result.ok) throw new StoreRefused(result.refusal);
-    await putAnswers(queryClient, organizationSlug, keys, result.answers ?? []);
-    if (command.command === "rename_project") dropHiddenRefusals(queryClient, organizationSlug);
-    return result.value;
+    const shows = shownQueries(queryClient, organizationSlug, keys, command);
+    beginStoreWrite(queryClient, organizationSlug);
+    try {
+      const result = await writeStoreServerFn({ data: { organizationSlug, command, shows } });
+      if (!result.ok) throw new StoreRefused(result.refusal);
+      await putAnswers(queryClient, organizationSlug, keys, result.answers ?? [], result.changeCursor, command);
+      if (command.command === "rename_project") dropHiddenRefusals(queryClient, organizationSlug);
+      return result.value;
+    } finally {
+      endStoreWrite(queryClient, organizationSlug);
+    }
   }
 
   function expected(key: string) {

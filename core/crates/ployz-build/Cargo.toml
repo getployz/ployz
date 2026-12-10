@@ -10,7 +10,7 @@ ployz-core.workspace = true
 serde_norway = "0.9.42"
 uuid = { version = "1.24.0", features = ["v4"] }
 url = "2.5.8"
-oci-client = "0.17.0"
+oci-client = { version = "0.17.0", default-features = false }
 rustix = { version = "1.1.4", features = ["fs", "process"] }
 base64 = "0.22.1"
 flate2 = "1.1.9"

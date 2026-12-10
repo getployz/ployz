@@ -87,7 +87,9 @@ pub(crate) fn volumes(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
             Some(_) => format!("{server} kept no volume that long ago. Nothing deleted."),
             None => format!("{server} has no kept volumes. Nothing deleted."),
         };
-        return out.done(&json!({ "removals": [] }), printable(&why));
+        return out
+            .done(&json!({ "removals": [] }), printable(&why))
+            .map_err(Into::into);
     }
     let described = match chosen.len() {
         1 => "1 kept volume".to_owned(),
@@ -265,6 +267,7 @@ fn show(
             )));
         }
     })
+    .map_err(Into::into)
 }
 
 fn table(kept: &[KeptVolume], empty: &str) -> Table {

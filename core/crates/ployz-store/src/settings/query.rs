@@ -4,6 +4,8 @@
 //! Setting lists itself. Variables list as `SERVICE.env.KEY`, secrets as
 //! `{"secret": true}`: no read shows a secret.
 
+use std::collections::BTreeMap;
+
 use ployz_core::config::{SavedEnvironmentIntent, SavedServiceIntent};
 use ployz_core::{ConfigName, Region, RpcError};
 use serde::{Deserialize, Serialize};
@@ -12,9 +14,10 @@ use ts_rs::TS;
 
 use crate::Actor;
 use crate::id::VolumeName;
-use crate::policy;
+use crate::policy::{self, Policy};
 use crate::scope::{self, EnvironmentRef, EnvironmentSummary};
-use crate::settings::{Apply, ServiceSetting, SettingPath, Target};
+use crate::service::query::SourceKind;
+use crate::settings::{Apply, Needs, ServiceSetting, SettingPath, Target};
 use crate::storage::Tx;
 use crate::variables::{self, VariableKey};
 
@@ -105,6 +108,93 @@ impl SettingRow {
     }
 }
 
+/// Default metadata for one Service Setting, emitted once per [`crate::CanvasView`] so the client
+/// can expand omitted default rows lazily for any Service without repeating them per Service.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct SettingDefault {
+    pub setting: String,
+    pub default: Value,
+    pub apply: Apply,
+    /// Service source kinds this Setting applies to; absent means every source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sources: Option<Vec<SourceKind>>,
+    /// Per-source default overrides when a Setting's default depends on the Service's source kind.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<SourceKind, Value>>")]
+    pub source_defaults: BTreeMap<SourceKind, Value>,
+    /// True when the Setting's default is the Service's own name (`privateDns`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub default_is_service_name: bool,
+}
+
+#[derive(Clone, Copy)]
+enum SettingsFilter {
+    All,
+    NonDefault,
+    /// Hide rows at their default unless they carry a per-service `note`.
+    Compact,
+}
+
+pub(crate) fn service_defaults() -> Vec<SettingDefault> {
+    ServiceSetting::ALL
+        .into_iter()
+        .map(|setting| {
+            let spec = setting.spec();
+            let sources = match spec.needs {
+                Needs::Any => None,
+                Needs::Image => Some(vec![SourceKind::Image]),
+                Needs::Built => Some(vec![
+                    SourceKind::Empty,
+                    SourceKind::Uploaded,
+                    SourceKind::Git,
+                ]),
+                Needs::Git => Some(vec![SourceKind::Git]),
+                Needs::Sourced => Some(vec![SourceKind::Git, SourceKind::Image]),
+                Needs::ImageFrom => Some(vec![SourceKind::ImageFrom]),
+            };
+            let mut source_defaults = BTreeMap::new();
+            if matches!(
+                setting,
+                ServiceSetting::Policy(crate::policy::PolicySetting::AutoDeploy)
+            ) {
+                source_defaults.insert(SourceKind::Image, json!(false));
+            }
+            SettingDefault {
+                setting: spec.name.to_owned(),
+                default: setting.default(None),
+                apply: spec.apply,
+                sources,
+                source_defaults,
+                default_is_service_name: matches!(setting, ServiceSetting::PrivateDns),
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn compact_environment(
+    environment: &scope::Environment,
+    policies: &BTreeMap<String, Policy>,
+) -> Result<EnvironmentView, RpcError> {
+    let mut services = environment.working.services.iter().collect::<Vec<_>>();
+    services.sort_by(|a, b| a.slug.cmp(&b.slug));
+    let (settings, hidden_defaults) = collect_settings(
+        environment,
+        &services,
+        None,
+        SettingsFilter::Compact,
+        |service_id| Ok(policies.get(service_id).cloned().unwrap_or_default()),
+    )?;
+    Ok(EnvironmentView {
+        region: environment.working.region.clone(),
+        environment: environment.summary.clone(),
+        settings,
+        values: None,
+        hidden_defaults,
+    })
+}
+
 pub(crate) fn environment(
     tx: &mut dyn Tx,
     who: &Actor,
@@ -128,33 +218,79 @@ pub(crate) fn environment(
         .and_then(|_| services.first())
         .map(|service| values(tx, &environment, service))
         .transpose()?;
-    let whole = path.is_none() && !query.all;
+    let filter = if path.is_none() && !query.all {
+        SettingsFilter::NonDefault
+    } else {
+        SettingsFilter::All
+    };
+    let bulk_policies = (services.len() > 1)
+        .then(|| policy::load_all(tx, &environment.summary.id))
+        .transpose()?;
+    let (mut settings, hidden_defaults) = collect_settings(
+        &environment,
+        &services,
+        only,
+        filter,
+        |service_id| match &bulk_policies {
+            Some(policies) => Ok(policies.get(service_id).cloned().unwrap_or_default()),
+            None => policy::load(tx, &environment.summary.id, service_id),
+        },
+    )?;
+    if region {
+        settings.insert(0, SettingRow::region(environment.working.region.as_ref()));
+    }
+    Ok(EnvironmentView {
+        region: environment.working.region.clone(),
+        environment: environment.summary,
+        settings,
+        values,
+        hidden_defaults,
+    })
+}
+
+fn collect_settings(
+    environment: &scope::Environment,
+    services: &[&SavedServiceIntent],
+    only: Option<&Target>,
+    filter: SettingsFilter,
+    mut load_policy: impl FnMut(&str) -> Result<Policy, RpcError>,
+) -> Result<(Vec<SettingRow>, u32), RpcError> {
+    let shown_names = environment.shown_names();
     let mut settings = Vec::new();
     let mut hidden_defaults = 0;
-    if region {
-        settings.push(SettingRow::region(environment.working.region.as_ref()));
-    }
     for service in services {
         let name = crate::scope::service_name(service)?;
         let mut row = |target: Target, value: Value, default: Value, apply: Apply| {
-            if whole && value == default {
+            let note = match &target {
+                Target::Setting(setting) => setting.note(&service.config),
+                Target::Source
+                | Target::Variable(_)
+                | Target::Exported(_)
+                | Target::Description(_)
+                | Target::Mount(_)
+                | Target::ConfigMount(_)
+                | Target::Domains => None,
+            };
+            let hidden = match filter {
+                SettingsFilter::All => false,
+                SettingsFilter::NonDefault => value == default,
+                SettingsFilter::Compact => value == default && note.is_none(),
+            };
+            if hidden {
                 hidden_defaults += 1;
             } else if only.is_none_or(|only| only.matches_ignoring_case(&target)) {
-                let (row, note) = match &target {
-                    Target::Variable(key) => (
-                        Some(crate::branch::row_id(
-                            &service.lineage_id,
-                            &format!("variables.{key}"),
-                        )?),
-                        None,
-                    ),
-                    Target::Setting(setting) => (None, setting.note(&service.config)),
-                    Target::Source
+                let row = match &target {
+                    Target::Variable(key) => Some(crate::branch::row_id(
+                        &service.lineage_id,
+                        &format!("variables.{key}"),
+                    )?),
+                    Target::Setting(_)
+                    | Target::Source
                     | Target::Domains
                     | Target::Exported(_)
                     | Target::Description(_)
                     | Target::Mount(_)
-                    | Target::ConfigMount(_) => (None, None),
+                    | Target::ConfigMount(_) => None,
                 };
                 settings.push(SettingRow {
                     path: SettingPath::at(&name, target),
@@ -167,7 +303,7 @@ pub(crate) fn environment(
             }
             Ok::<_, RpcError>(())
         };
-        let policy = policy::load(tx, &environment.summary.id, &service.id)?;
+        let policy = load_policy(&service.id)?;
         for setting in ServiceSetting::ALL {
             if !setting.applies(&service.config) {
                 continue;
@@ -194,7 +330,7 @@ pub(crate) fn environment(
                 VariableKey::parse(&variable.key).map_err(|_| crate::error::corrupt("variable"))?;
             row(
                 Target::Variable(key.clone()),
-                variables::shown(variable, &environment.shown_names()),
+                variables::shown(variable, &shown_names),
                 Value::Null,
                 Apply::Staged,
             )?;
@@ -237,13 +373,7 @@ pub(crate) fn environment(
             row(target, Value::String(dir), Value::Null, Apply::Staged)?;
         }
     }
-    Ok(EnvironmentView {
-        region: environment.working.region.clone(),
-        environment: environment.summary,
-        settings,
-        values,
-        hidden_defaults,
-    })
+    Ok((settings, hidden_defaults))
 }
 
 /// A Service's Settings as one object, the shape `set --patch` takes. Settings

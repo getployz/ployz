@@ -91,13 +91,16 @@ pub(super) fn login(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::
             Start::Pending { pending, resumed } => {
                 let url = page(&pending.url, key.public());
                 if !wait {
-                    return out.answer().json_only(&PendingReport {
-                        status: "pending",
-                        url: &url,
-                        code: &pending.code,
-                        expires_in: pending.expires_in(),
-                        next: "ployz login --wait",
-                    });
+                    return out
+                        .answer()
+                        .json_only(&PendingReport {
+                            status: "pending",
+                            url: &url,
+                            code: &pending.code,
+                            expires_in: pending.expires_in(),
+                            next: "ployz login --wait",
+                        })
+                        .map_err(Into::into);
                 }
                 announce(&url, &pending, resumed);
                 (cloud::login::wait(&store, pending).await?, true)

@@ -154,19 +154,24 @@ const formerOrganizationName = Effect.fn("Organization.formerOrganizationName")(
 export const getOrganizationState = Effect.fn(
   "Organization.getOrganizationState",
 )(function* (actor: Actor, organizationSlug?: string) {
-  const organizations = yield* listAccessibleOrganizations(actor);
   const staff = yield* SupportStaff;
   const config = yield* AppConfig;
+  const database = yield* Database;
+  const { organizations, billing, passkeys } = yield* Effect.all({
+    organizations: listAccessibleOrganizations(actor),
+    billing: billingEnabled,
+    passkeys: database.drizzle.select({ code: passkey.code }).from(passkey).where(eq(passkey.userId, actor.userId)).limit(1),
+  }, { concurrency: "unbounded" });
   const accessible = organizationSlug !== undefined && organizations.some((organization) => organization.slug === organizationSlug);
   const activeOrganization = organizations.find((organization) => organization.slug === organizationSlug) ?? organizations[0] ?? null;
   return {
     formerOrganization: organizationSlug === undefined || accessible ? null : yield* formerOrganizationName(actor.userId, organizationSlug),
-    billingEnabled: yield* billingEnabled,
+    billingEnabled: billing,
     uptimeEnabled: config.uptimeEnabled,
     /** Whether this Cloud has Ployz support at all, so the support switch means something. */
     supportAvailable: staff.available,
     /** Whether this person filed a passkey, which every Organization they belong to waits on. */
-    hasPasskey: (yield* (yield* Database).drizzle.select({ code: passkey.code }).from(passkey).where(eq(passkey.userId, actor.userId)).limit(1)).length > 0,
+    hasPasskey: passkeys.length > 0,
     activeOrganization,
     organizations,
   };

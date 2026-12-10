@@ -120,4 +120,5 @@ pub fn events(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
             ));
         }
     })
+    .map_err(Into::into)
 }

@@ -3,12 +3,16 @@
 
 use std::path::{Path, PathBuf};
 
+use ployz_core::{SealedIdentity, SealingPublicKey, seal_value};
+use uuid::Uuid;
+
 use super::backend;
 use crate::{
-    Actor, ClusterDomain, ClusterDomainStatus, CreateProject, DiffQuery, DomainEvidence,
-    EnvironmentId, EnvironmentRef, Hostname, MissingTemplateSecret, OrganizationId, ProjectId,
-    ProjectName, SealingRecipient, TemplateIndex, TemplateIndexEntry, TemplatePlanQuery,
-    TemplateSpec, Trusted, template_catalog,
+    Actor, Batch, ClusterDomain, ClusterDomainStatus, ConfigStore, CreateProject, DiffQuery,
+    DomainEvidence, EnvironmentId, EnvironmentRef, Hostname, MissingTemplateSecret, OrganizationId,
+    ProjectId, ProjectName, SealingRecipient, SealingTargetsQuery, SealingTargetsView,
+    TemplateIndex, TemplateIndexEntry, TemplatePlanQuery, TemplateSpec, TemplateVariant, Trusted,
+    template_catalog,
 };
 
 /// The fixture's directory, which holds `index.json`.
@@ -22,12 +26,19 @@ pub fn index() -> TemplateIndex {
     template_catalog::parse_index(&bytes).expect("the fixture's index parses")
 }
 
-/// Template `id`'s latest spec in the fixture.
+/// Template `id`'s latest spec in the fixture, its default variant if it has variants.
 pub fn spec(id: &str) -> TemplateSpec {
+    variant_spec(id, None)
+}
+
+/// Template `id`'s latest spec in the fixture for `variant`, or the default.
+pub fn variant_spec(id: &str, variant: Option<&str>) -> TemplateSpec {
     let index = index();
     let entry = template_catalog::find(&index, id).expect("the fixture has the template");
-    let bytes = std::fs::read(dir().join(entry.spec_path())).expect("the fixture has the spec");
-    template_catalog::parse_spec(entry, &bytes).expect("the fixture's spec parses")
+    let variant = entry.variant(variant).expect("the fixture has the variant");
+    let bytes =
+        std::fs::read(dir().join(entry.spec_path(variant))).expect("the fixture has the spec");
+    template_catalog::parse_spec(entry, variant, &bytes).expect("the fixture's spec parses")
 }
 
 /// Every template's latest spec in the fixture.
@@ -39,10 +50,11 @@ pub fn specs() -> Vec<TemplateSpec> {
         .collect()
 }
 
-/// Install every template `dir`'s `index.json` lists the way `ployz template install` and the
-/// dashboard do: read its index entry and spec, plan it into a fresh Project, commit the Batch
-/// and look for broken references. Each template's ID with ployz's refusal, or the secrets
-/// the person installing it must set.
+/// Install every template `dir`'s `index.json` lists, each of its variants, the way `ployz
+/// template install` and the dashboard do: read its index entry and spec, plan it into a fresh
+/// Project, make and seal its generated secrets, commit the Batch and look for broken
+/// references. Each template's ID, as `<id>/<variant>` for a variant, with ployz's refusal, or
+/// the secrets the person installing it must set.
 pub fn check(dir: &Path) -> Vec<(String, Result<Vec<MissingTemplateSecret>, String>)> {
     #[derive(serde::Deserialize)]
     struct Raw {
@@ -58,25 +70,50 @@ pub fn check(dir: &Path) -> Vec<(String, Result<Vec<MissingTemplateSecret>, Stri
         Ok(raw) => raw
             .templates
             .into_iter()
-            .map(|entry| {
+            .flat_map(|entry| {
                 let id = entry
                     .get("id")
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or("?")
                     .to_owned();
-                (id, install(dir, entry))
+                match serde_json::from_value::<TemplateIndexEntry>(entry) {
+                    Err(err) => vec![(id, Err(format!("its index entry doesn't parse: {err}")))],
+                    Ok(entry) if entry.variants.is_empty() => {
+                        vec![(id, install(dir, &entry, None))]
+                    }
+                    Ok(entry) => entry
+                        .variants
+                        .iter()
+                        .map(|variant| {
+                            (
+                                format!("{id}/{}", variant.id),
+                                install(dir, &entry, Some(variant)),
+                            )
+                        })
+                        .collect(),
+                }
             })
             .collect(),
         Err(err) => vec![("index.json".to_owned(), Err(err))],
     }
 }
 
-fn install(dir: &Path, entry: serde_json::Value) -> Result<Vec<MissingTemplateSecret>, String> {
-    let entry: TemplateIndexEntry = serde_json::from_value(entry)
-        .map_err(|err| format!("its index entry doesn't parse: {err}"))?;
-    let bytes = std::fs::read(dir.join(entry.spec_path()))
-        .map_err(|err| format!("can't read {}: {err}", entry.spec_path()))?;
-    let spec = template_catalog::parse_spec(&entry, &bytes).map_err(|err| err.message)?;
+fn install(
+    dir: &Path,
+    entry: &TemplateIndexEntry,
+    variant: Option<&TemplateVariant>,
+) -> Result<Vec<MissingTemplateSecret>, String> {
+    let path = entry.spec_path(variant);
+    let bytes =
+        std::fs::read(dir.join(&path)).map_err(|err| format!("can't read {path}: {err}"))?;
+    let spec = template_catalog::parse_spec(entry, variant, &bytes).map_err(|err| err.message)?;
+    let listed = variant.map_or(&entry.requires, |variant| &variant.requires);
+    if *listed != spec.requires {
+        return Err(format!(
+            "index.json lists requires {listed:?} but its spec requires {:?}",
+            spec.requires
+        ));
+    }
     let store = backend::open();
     let who = Actor::system(OrganizationId::parse("org").expect("a valid Organization ID"));
     store
@@ -101,13 +138,14 @@ fn install(dir: &Path, entry: serde_json::Value) -> Result<Vec<MissingTemplateSe
             ..DomainEvidence::default()
         },
         sealing: Some(SealingRecipient {
-            public_key: ployz_core::SealingPublicKey::from_bytes([3; 32]),
+            public_key: RECIPIENT,
         }),
         ..Trusted::default()
     };
-    let planned = store
+    let mut planned = store
         .read(&who, &TemplatePlanQuery::of(spec))
         .map_err(|err| err.message)?;
+    seal_generated(&store, &who, &mut planned.batch)?;
     store
         .write_trusted(&who, &planned.batch, &trusted)
         .map_err(|err| err.message)?;
@@ -125,6 +163,52 @@ fn install(dir: &Path, entry: serde_json::Value) -> Result<Vec<MissingTemplateSe
     } else {
         Err(format!("it has broken references: {:?}", diff.broken))
     }
+}
+
+const RECIPIENT: SealingPublicKey = SealingPublicKey::from_bytes([3; 32]);
+
+fn seal_generated(store: &ConfigStore, who: &Actor, batch: &mut Batch) -> Result<(), String> {
+    let targets = store
+        .read(
+            who,
+            &SealingTargetsQuery::Edit {
+                environment: batch.environment.clone(),
+            },
+        )
+        .map_err(|err| err.message)?;
+    let SealingTargetsView::Edit {
+        organization,
+        environment,
+        services,
+    } = targets
+    else {
+        return Err("the Store answered an Edit's sealing targets with a Sync's".to_owned());
+    };
+    let environment_id = Uuid::parse_str(environment.id.as_str())
+        .map_err(|_| "the Environment has no ID a sealed value binds to".to_owned())?;
+    batch.seal_edits(services, |edit, services, _| {
+        edit.map_generated_secrets(
+            |err| err.message,
+            |secret| {
+                secret
+                    .seal_for(
+                        services,
+                        &environment,
+                        |err| err.message,
+                        |service, key, plaintext| {
+                            let identity = SealedIdentity {
+                                organization: organization.clone(),
+                                environment: environment_id,
+                                service,
+                            };
+                            seal_value(&RECIPIENT, &identity, key, plaintext)
+                                .map_err(|err| format!("{key}: {err}"))
+                        },
+                    )
+                    .map(Some)
+            },
+        )
+    })
 }
 
 /// The URL of the fixture's `index.json`, served over HTTP on this machine for as long as the

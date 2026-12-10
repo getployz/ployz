@@ -57,7 +57,7 @@ import {
   fetchStoreView,
   projectsQuery,
 } from "#/modules/config-store/store-view.queries";
-import { catalogTemplatesOptions, templateSpecOptions } from "#/modules/template-catalog/template-catalog.queries";
+import { catalogTemplatesOptions, templateSpecOptions, useCatalogTemplates } from "#/modules/template-catalog/template-catalog.queries";
 import type { CatalogTemplate } from "#/modules/template-catalog/template-catalog";
 import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
 import { useNewEnvironmentRegion } from "#/modules/machines/server-regions.hooks";
@@ -525,6 +525,11 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
     createServiceFromSource,
     createTemplate,
   } = useServiceCreateActions({ props, setPanel, setQuery });
+  const queryClient = useQueryClient();
+  const catalog = useCatalogTemplates();
+  const [switchingVariant, setSwitchingVariant] = useState(false);
+  const panelRef = useRef(panel);
+  panelRef.current = panel;
   const { data: linked } = useQuery({
     ...templateSpecOptions(linkedTemplate ?? ""),
     enabled: linkedTemplate !== undefined,
@@ -575,10 +580,26 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
         />
       ) : panel.kind === "template-configure" ? (
         <TemplateConfigureForm
+          key={`${panel.template.id}:${panel.template.variant ?? ""}`}
           template={panel.template}
-          disabled={isPending}
+          variants={catalog?.find((entry) => entry.id === panel.template.id)?.variants}
+          disabled={isPending || switchingVariant}
           blocked={sealingBlocked?.message ?? null}
           onBack={() => setActivePanel("template")}
+          onVariantChange={(variant) => {
+            const id = panel.template.id;
+            if (id === undefined) return;
+            const asked = panel;
+            setSwitchingVariant(true);
+            void queryClient.fetchQuery(templateSpecOptions(id, variant)).then(
+              (result) => {
+                if (panelRef.current !== asked) return;
+                if (result.ok) openTemplateConfigure(result.value);
+                else toast.error(result.message);
+              },
+              (error: Error) => toast.error(toErrorMessage(error, "Can’t reach the template catalog. Try again.")),
+            ).finally(() => setSwitchingVariant(false));
+          }}
           onSubmit={(submission) => {
             void createTemplate(panel.template, submission);
           }}

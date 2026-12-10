@@ -1,4 +1,4 @@
-/** @data-source remote: organization state: fresh on every mount; the change stream invalidates it when the organization changes */
+/** @data-source remote: organization state: pushed via organizationChange in the change stream and invalidated on mutations */
 import { toast } from "sonner";
 import { environmentManager, queryOptions, useMutation, useQueryClient, useSuspenseQuery, type QueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -20,8 +20,8 @@ export const organizationChange = defineChange({
 export function organizationStateQueryOptions(organizationSlug?: string | null) {
   return queryOptions({
     queryKey: organizationKeys.state(organizationSlug),
-    // Membership and the active organization are authoritative on every mount.
-    staleTime: 0,
+    // Kept fresh by `organizationChange` on the change stream and mutation invalidation.
+    staleTime: Infinity,
     queryFn: ({ signal }) =>
       getOrganizationStateServerFn({
         data: organizationSlug === undefined || organizationSlug === null

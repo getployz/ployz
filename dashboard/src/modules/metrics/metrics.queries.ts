@@ -1,8 +1,8 @@
 /** @data-source remote: one Service's or one Server's metrics for the shown range, read from Cloud's ClickHouse, which the Servers' pushes fill. Stale after 30s and polled every minute because a push brings no change to invalidate on. The canvas's OOM kills and exits in the last hour are one read for every card, stale after a minute and polled every 5 */
 import { queryOptions } from "@tanstack/react-query";
 import { DEFAULT_RANGE } from "#/lib/time-range";
-import type { ReadRuntimeServiceMetricsInput, ReadServerMetricsInput, ReadServiceMetricsInput } from "./metrics";
-import { readEnvironmentCrashesServerFn, readRuntimeServiceMetricsServerFn, readServerMetricsServerFn, readServiceMetricsServerFn } from "./metrics.functions";
+import type { ReadOrganizationServerMetersInput, ReadRuntimeServiceMetricsInput, ReadServerMetricsInput, ReadServiceMetricsInput } from "./metrics";
+import { readEnvironmentCrashesServerFn, readOrganizationServerMetersServerFn, readRuntimeServiceMetricsServerFn, readServerMetricsServerFn, readServiceMetricsServerFn } from "./metrics.functions";
 
 /** One Service's metrics over `from`..`to`, summed across its Servers. */
 export function serviceMetricsQueryOptions(input: ReadServiceMetricsInput) {
@@ -21,6 +21,19 @@ export function serverMetricsQueryOptions(input: typeof ReadServerMetricsInput.E
     queryFn: () => readServerMetricsServerFn({ data: input }),
     staleTime: 30_000,
     // A Server is not reporting after a minute without a reading, so a page shows it within 90 seconds of the last one.
+    refetchInterval: 30_000,
+  });
+}
+
+/** Batched CPU and memory readings for all reporting Servers in an Organization, for the Servers list. */
+export function organizationServerMetersQueryOptions(
+  organizationSlug: string,
+  range: Pick<typeof ReadOrganizationServerMetersInput.Encoded, "from" | "to"> = { from: "5m", to: "now" },
+) {
+  return queryOptions({
+    queryKey: ["metrics", "organization-server-meters", organizationSlug, range.from, range.to] as const,
+    queryFn: () => readOrganizationServerMetersServerFn({ data: { organizationSlug, ...range } }),
+    staleTime: 30_000,
     refetchInterval: 30_000,
   });
 }

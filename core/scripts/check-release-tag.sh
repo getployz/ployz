@@ -41,7 +41,7 @@ if grep -q '^impl VolumeOrigin' "$root/crates/ployz-model/src/domain/volume.rs";
         header && NR == header + 1 && /^[[:space:]]*ployz_core::CAPABILITIES_HEADER,$/ { named = NR }
         named && NR == named + 1 && /^[[:space:]]*ployz_core::VOLUME_ORIGIN_CAPABILITY,$/ { claimed = 1 }
         END { exit !claimed }
-    ' "$root/crates/ployzd/src/volume_plugin/transfer.rs"; then
+    ' "$root/crates/ployzd-volplugin/src/volume_plugin/transfer.rs"; then
         echo "tag '$tag' carries Volume origins, but its pulls do not claim ployz.volume.origin.v1" >&2
         exit 1
     fi

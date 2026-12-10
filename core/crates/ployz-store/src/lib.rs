@@ -10,6 +10,7 @@ mod automation;
 mod branch;
 mod build;
 mod builders;
+mod canvas;
 pub mod catalog;
 mod client_sealed;
 mod command;
@@ -163,7 +164,7 @@ pub use template::{
     TemplateService, TemplateSource, TemplateSpec, TemplateVolume, created, unsupported_features,
     validate_template_spec,
 };
-pub use template_catalog::{TemplateIndex, TemplateIndexEntry};
+pub use template_catalog::{TemplateIndex, TemplateIndexEntry, TemplateVariant};
 pub use trusted::{
     Approval, Asks, ObservationFailure, ObservationStage, RunningObservation, SealingRecipient,
     Signers, Trusted, VolumeObservation,

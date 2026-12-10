@@ -2863,6 +2863,7 @@ mod tests {
         let template = ServiceTemplate {
             id: ServiceTemplateId::parse("redis").unwrap(),
             version: NonZeroU32::new(3).unwrap(),
+            variant: None,
         };
         let http = ServiceHealthcheck::Http {
             path: "/up".to_owned(),

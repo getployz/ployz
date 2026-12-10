@@ -620,14 +620,17 @@ async fn paste(
 ) -> Result<crate::ui::Done, Error> {
     let line = pasted_command(acting.credential.cloud(), shape, key);
     if crate::ui::json() {
-        return out.answer().json_only(&PendingReport {
-            status: "pending",
-            enrollment: &minted.id,
-            command: line,
-            token: &minted.token,
-            expires_at: &minted.expires_at,
-            next: format!("ployz server add --wait {}", minted.id),
-        });
+        return out
+            .answer()
+            .json_only(&PendingReport {
+                status: "pending",
+                enrollment: &minted.id,
+                command: line,
+                token: &minted.token,
+                expires_at: &minted.expires_at,
+                next: format!("ployz server add --wait {}", minted.id),
+            })
+            .map_err(Into::into);
     }
     crate::ui::note(format_args!(
         "Run this on the Server, and paste the token when it asks (expires {}). From a script, export {} with the token first; the line keeps it through sudo.\n\n  {line}\n\n  {}\n",
@@ -733,7 +736,8 @@ async fn wait_joined(
                     crate::ui::stream("The Server joined.");
                     return out
                         .answer()
-                        .json_only(&json!({ "server": { "id": machine_id }, "status": "joined" }));
+                        .json_only(&json!({ "server": { "id": machine_id }, "status": "joined" }))
+                        .map_err(Into::into);
                 }
             },
         }

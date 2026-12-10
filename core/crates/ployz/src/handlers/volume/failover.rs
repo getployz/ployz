@@ -621,7 +621,7 @@ fn failed_over(
                 "Deploy to start it there. If {skipped} comes back, retire its old copy with ployz volume retire {restored} --on {skipped}."
             ));
         },
-    )
+    ).map_err(Into::into)
 }
 
 pub(in crate::handlers) fn start_anyway(
@@ -852,7 +852,7 @@ fn started_anyway(
                 "Deploy to start it there. If {silent} comes back, retire its copy with ployz volume retire {volume} --on {silent}."
             ));
         },
-    )
+    ).map_err(Into::into)
 }
 
 struct Pending {
@@ -1106,7 +1106,7 @@ pub(in crate::handlers) fn retire(
                         "Discarded the failover on {on}, which was already dropped. {service} mounts {from} again."
                     ));
                 },
-            );
+            ).map_err(Into::into);
         }
     };
     let discards = if staged.is_some() && old_writer.is_some() {
@@ -1216,7 +1216,7 @@ pub(in crate::handlers) fn retire(
                 "Retired the old {service} on {on}. It never starts there again."
             )),
         },
-    )
+    ).map_err(Into::into)
 }
 
 fn staged_failover(
