@@ -80,7 +80,7 @@ New to Ployz? Follow these steps from a first deploy to real users.
 - [Security](account/security.md): your passkeys and devices, which servers trust them, sessions and connected agents
 - [Organizations and billing](account/organizations.md): your organization, deleting it, billing
 - [Permissions](account/permissions.md): roles, tokens, and what asks a person first, in one place
-- [Who can deploy](account/who-can-deploy.md): what you, your agents and CI keys deploy on their own, and what waits for you
+- [Who can deploy](account/who-can-deploy.md): which deploys wait for you, and how to let your agent deploy on its own
 - [Try Ployz without an account](account/try-without-an-account.md): let an agent start in a sandbox, then claim it
 - [Notifications](account/notifications.md): choose which emails you get, and unsubscribe from one
 

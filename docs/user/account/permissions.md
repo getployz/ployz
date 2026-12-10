@@ -28,7 +28,7 @@ Your organization has three settings, under **Organization → Permissions → A
 
 | Row | Ask first (default) | Allow |
 | --- | --- | --- |
-| **Agent deploys** | An agent's deploy waits for a person to approve it. | An agent deploys like you do. |
+| **Agent deploys** | An agent's deploy waits for a person to approve it. | An agent on your computer deploys like you do. An agent [connected by link](who-can-deploy.md#switch-a-linked-agent-to-ployz-mcp) still waits. |
 | **Destructive deploys** | Anything [destructive](#what-counts-as-destructive) an agent does waits for a person. | The agent confirms what it destroys, then it runs. |
 | **Server removals** | An agent removing or forgetting a server waits for a person. | The agent confirms which server goes, then it runs if its `ployz` is on an approved device, which signs the removal. Otherwise it still waits for a person. |
 
@@ -91,8 +91,8 @@ each command asks.
 
 Ployz recognizes a coding agent by the variables its harness sets, such as `CLAUDECODE`,
 `CODEX_THREAD_ID` or `CURSOR_AGENT`, or by `AI_AGENT=<name>`. This is best effort: a program
-running as you can hide them. To be sure an agent's deploys ask, give it `ployz mcp` or an agent
-login. If one of these variables leaks into your own shell, set `AI_AGENT=0` there.
+running as you can hide them. To be sure an agent's deploys ask, give it an agent login, alone
+or through `ployz mcp`. If one of these variables leaks into your own shell, set `AI_AGENT=0` there.
 
 A CI key counts as a CI key, whoever runs it.
 
