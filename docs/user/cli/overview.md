@@ -152,6 +152,11 @@ dashboard.
 PLOYZ_LOGIN=agent ployz deploy --env staging --approve link
 ```
 
+Like a CI key, it signs a new image, variables and start command by itself with
+`ployz deploy --image SERVICE=IMAGE --var SERVICE.NAME=VALUE --start-command SERVICE=COMMAND`;
+see [Deploy from CI with a key](../deploy/deployments.md#deploy-from-ci-with-a-key). The MCP
+tools sign nothing, so their deploys that change a service wait for a person.
+
 An agent login always counts as an agent, and never says yes for you. Its deploys wait for a
 person where the environment's **Agent deploys** is **Ask first**, and so does anything
 destructive where **Destructive deploys** is: with `--approve link` it prints a link you approve
@@ -447,10 +452,10 @@ the secret `PLOYZ_KEY`:
 ployz key add --ci --env staging --name github-actions
 
 # In CI, with the secret PLOYZ_KEY set
-ployz deploy web --image web=ghcr.io/acme/web:1.5.0 --project my-app --env staging
+ployz deploy web --image web=ghcr.io/acme/web:1.5.0 --var web.APP_VERSION=1.5.0 --project my-app --env staging
 ```
 
-The key signs new images on your servers, and acts in Ployz Cloud by itself: it needs no other
+The key signs new images, variables and start commands on your servers, and acts in Ployz Cloud by itself: it needs no other
 secret. In Cloud it can read what you can read, and stage and deploy changes, in the one
 Environment it names. A key with several `--env` reaches every Environment in Cloud, and your
 servers still take its deploys only in the ones it names. Its deploys don't wait for anyone's

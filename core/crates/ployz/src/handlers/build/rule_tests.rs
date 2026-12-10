@@ -13,7 +13,6 @@ fn web() -> ServiceName {
     ServiceName::parse("web").unwrap()
 }
 
-/// D2's golden policy (`ployz-core/src/authority/rule_tests.rs`).
 fn golden_policy() -> BuildPolicy {
     BuildPolicy {
         method: PolicyMethod::Dockerfile {

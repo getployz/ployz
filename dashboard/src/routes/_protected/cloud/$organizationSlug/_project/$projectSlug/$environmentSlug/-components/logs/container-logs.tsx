@@ -217,6 +217,5 @@ function Redeploy({ selection }: { selection: ContainerLogSelection }) {
     <Button variant="outline" size="sm" disabled={starting} onClick={() => void start()}>
       {tap.preparing ? <><Spinner data-icon="inline-start" />Preparing…</> : "Redeploy"}
     </Button>
-    {tap.sheet}
   </>;
 }

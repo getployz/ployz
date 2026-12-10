@@ -65,7 +65,7 @@ async fn destination_and_holder(
     tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
 ) {
     let powered_off = || {
-        ployz_core::rpc::target_unanswered_status(&std::io::Error::new(
+        ployz_core::target_unanswered_status(&std::io::Error::new(
             std::io::ErrorKind::TimedOut,
             "deadline has elapsed",
         ))
@@ -398,12 +398,10 @@ async fn live_and_second(
                     match pair.lists {
                         Lists::Never => return std::future::pending().await,
                         Lists::Undialed => {
-                            return Err(ployz_core::rpc::target_unreached_status(
-                                &std::io::Error::new(
-                                    std::io::ErrorKind::ConnectionRefused,
-                                    "tcp connect error",
-                                ),
-                            ));
+                            return Err(ployz_core::target_unreached_status(&std::io::Error::new(
+                                std::io::ErrorKind::ConnectionRefused,
+                                "tcp connect error",
+                            )));
                         }
                     }
                 }

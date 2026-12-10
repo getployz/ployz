@@ -59,8 +59,8 @@ KINDS = {
                 (f"{SDK}/src", f"{SDK}/index.d.ts", f"{SDK}/index.js", f"{SDK}/wrap.js",
                  f"{SDK}/scripts/native-dts.mjs", f"{SDK}/config.d.ts",
                  "crates/ployz-store/src/settings", "crates/ployz-store/src/variables.rs", "crates/ployz-store/src/template_catalog.rs", "crates/ployz-store/src/template.rs",
-                 "crates/ployz-core/src/rpc_catalog.rs", "crates/ployz-core/src/cloud_contract.rs",
-                 "crates/ployz-core/src/authority/session.rs", "crates/ployz-core/src/authority/validity.rs"),
+                 "crates/ployz-model/src/rpc_catalog.rs", "crates/ployz-core/src/cloud_contract.rs",
+                 "crates/ployz-authority/src/authority/session.rs", "crates/ployz-authority/src/authority/validity.rs"),
                 ("config-wasm",), ("ts_rs", "TS")),
     # Part of the SDK, cached on its own so the addon can rebuild without it. CI never uploads it alone.
     "config-wasm": Kind("config-wasm", ("ployz-config-wasm",), ("generated/config-wasm.mjs", "generated/config_wasm_bg.wasm"), "wasm-v2",

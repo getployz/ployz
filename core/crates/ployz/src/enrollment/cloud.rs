@@ -383,8 +383,10 @@ where
         {
             return Err(refuse_another_cluster(join));
         }
-        if !initial_policy.matches(&assigned)
-            || local.is_some_and(|machine| !initial_policy.matches(machine))
+        if ployz_core::InitialMachinePolicy::from(&assigned) != initial_policy
+            || local.is_some_and(|machine| {
+                ployz_core::InitialMachinePolicy::from(machine) != initial_policy
+            })
         {
             return Err(undoable(Error::conflict(
                 "initial policy differs from the currently observed Server; enrollment does not edit an existing Server",
@@ -615,7 +617,7 @@ where
             }
         };
         if let FounderLocalState::Resume { machine } = &state
-            && !initial_policy.matches(machine)
+            && ployz_core::InitialMachinePolicy::from(&**machine) != initial_policy
         {
             return Err(Error::conflict(
                 "initial policy differs from the currently observed Server; enrollment does not edit an existing Server",

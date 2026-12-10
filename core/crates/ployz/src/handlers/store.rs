@@ -526,9 +526,7 @@ impl<'m> Store<'m> {
     /// Server answered, which leaves it in default.
     pub(crate) fn new_environment_region(&self) -> Option<Region> {
         let view = self.observe_rows()?;
-        Some(Region::of_first_server(ployz_core::JoinedServer::all(
-            &view,
-        )))
+        Some(Region::of_first_server(view.joined_servers()))
     }
 
     /// The in-process Store's Servers' certificates, ingress Servers and their addresses.

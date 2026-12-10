@@ -209,8 +209,7 @@ pub fn preview_rule_body(input: &str) -> Result<String, JsError> {
 pub fn commit_approval_body(input: &str) -> Result<String, JsError> {
     let approval: CommitApproval =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    ployz_core::authority::canonical::to_canonical(&approval)
-        .map_err(|error| JsError::new(&error.to_string()))
+    ployz_core::canonical::to_canonical(&approval).map_err(|error| JsError::new(&error.to_string()))
 }
 
 /// The Private Access approval a passkey answers for `terms`, in canonical form, with the
@@ -222,7 +221,7 @@ pub fn commit_approval_body(input: &str) -> Result<String, JsError> {
 pub fn private_access_approval_body(input: &str) -> Result<String, JsError> {
     let terms: PrivateAccessTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    ployz_core::authority::canonical::to_canonical(&PrivateAccessApproval::drafted(&terms))
+    ployz_core::canonical::to_canonical(&PrivateAccessApproval::drafted(&terms))
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
@@ -235,7 +234,7 @@ pub fn private_access_approval_body(input: &str) -> Result<String, JsError> {
 pub fn trash_approval_body(input: &str) -> Result<String, JsError> {
     let terms: TrashTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    ployz_core::authority::canonical::to_canonical(&TrashApproval::drafted(&terms))
+    ployz_core::canonical::to_canonical(&TrashApproval::drafted(&terms))
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
@@ -248,7 +247,7 @@ pub fn trash_approval_body(input: &str) -> Result<String, JsError> {
 pub fn removal_approval_body(input: &str) -> Result<String, JsError> {
     let terms: RemovalTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    ployz_core::authority::canonical::to_canonical(&RemovalApproval::drafted(&terms))
+    ployz_core::canonical::to_canonical(&RemovalApproval::drafted(&terms))
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
@@ -261,7 +260,7 @@ pub fn removal_approval_body(input: &str) -> Result<String, JsError> {
 pub fn login_approval_body(input: &str) -> Result<String, JsError> {
     let terms: LoginTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    ployz_core::authority::canonical::to_canonical(&LoginApproval::drafted(&terms))
+    ployz_core::canonical::to_canonical(&LoginApproval::drafted(&terms))
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
@@ -278,7 +277,7 @@ fn signer_key(signer: &str) -> Result<SignerKey, JsError> {
 pub fn session_grant_body(input: &str) -> Result<String, JsError> {
     let terms: SessionTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    ployz_core::authority::canonical::to_canonical(&SessionGrant::drafted(&terms))
+    ployz_core::canonical::to_canonical(&SessionGrant::drafted(&terms))
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
@@ -290,7 +289,7 @@ pub fn session_grant_body(input: &str) -> Result<String, JsError> {
 pub fn end_session_body(grant: &str) -> Result<String, JsError> {
     let grant: Signed<SessionGrant> =
         serde_json::from_str(grant).map_err(|error| JsError::new(&error.to_string()))?;
-    ployz_core::authority::canonical::to_canonical(&EndSession {
+    ployz_core::canonical::to_canonical(&EndSession {
         grant: GrantDigest::of(&grant),
         signer: OwnSession::Session,
     })
@@ -363,7 +362,7 @@ fn canonical_body<T: serde::Serialize + serde::de::DeserializeOwned>(
 ) -> Result<String, JsError> {
     let statement: T =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    ployz_core::authority::canonical::to_canonical(&statement)
+    ployz_core::canonical::to_canonical(&statement)
         .map_err(|error| JsError::new(&error.to_string()))
 }
 

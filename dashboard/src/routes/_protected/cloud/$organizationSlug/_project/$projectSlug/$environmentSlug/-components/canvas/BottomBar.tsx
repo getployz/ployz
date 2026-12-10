@@ -4,7 +4,7 @@ import { createContext, type RefObject, useContext, useEffect, useRef, useState,
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { Link, useParams } from "@tanstack/react-router";
-import { MoreVerticalIcon, XIcon } from "lucide-react";
+import { CircleDashedIcon, MoreVerticalIcon, XIcon } from "lucide-react";
 import { AgentDock } from "#/components/agent-sidebar/agent-sidebar";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
@@ -15,6 +15,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip
 import type { DeploymentSummary } from "@ployz/sdk";
 import { DeploymentStatusIcon } from "#/components/deployment-status-icon";
 import { deploymentLabel, deploymentLight, deploymentStatusLabel, deploysLabel, uploadLabel, type ChangeGroup } from "#/modules/config-store/store-deployments";
+import { RiskyLines } from "#/modules/deploy-approval/change-rows";
 import { listNames, plural } from "#/lib/plural";
 import { cn } from "#/lib/utils";
 import { deploymentDestination } from "#/modules/config-store/deployments/run-search";
@@ -22,7 +23,7 @@ import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import { EnvironmentChangesReview } from "./EnvironmentChangesReview";
 import type { Busy } from "#/modules/config-store/store-pending";
 import { AddServerDialog } from "#/modules/machines/add-server/add-server-dialog";
-import type { DeployChoice } from "./useStoreChangeActions";
+import type { DeployChoice, DeployReview } from "./useStoreChangeActions";
 
 /**
  * Where the bottom bar renders while the agent is closed: the scene, outside the canvas that turns inert under a panel.
@@ -72,6 +73,7 @@ type BottomBarProps = {
   latest?: DeploymentSummary | null;
   /** A running Deploy's storage step, in words, while it moves or copies a Volume before its Services. */
   storage?: (deploymentId: string) => string | null;
+  progress?: (deploymentId: string) => string | null;
   /** Listed in Details after the changes: the broken references. */
   after?: ReactNode;
   /** The Organization has no Server to deploy to: Deploy becomes Add a server; Save only still works. */
@@ -81,6 +83,10 @@ type BottomBarProps = {
   /** A write the Store hasn't answered for yet, in words (Discarding…). */
   busy?: ReadonlySet<Busy>;
   preparingDeploy?: boolean;
+  queued?: boolean;
+  admitted?: string | null;
+  signing?: boolean;
+  review?: DeployReview | null;
   discarding?: ReadonlySet<string>;
 };
 
@@ -110,11 +116,16 @@ export function BottomBar({
   active: newestFirst,
   latest: newest,
   storage = () => null,
+  progress = () => null,
   after,
   noServers = false,
   notSet = 0,
   busy = new Set(),
   preparingDeploy = false,
+  queued = false,
+  admitted = null,
+  signing = false,
+  review = null,
   discarding,
 }: BottomBarProps) {
   const slot = useContext(BottomBarSlot);
@@ -133,7 +144,7 @@ export function BottomBar({
   // One Save at a time: a second sends the same version and comes back stale.
   const saveable = canSave && !busy.has("saving") && !busy.has("deploying");
   // A double click admits one Deploy: Deploy waits until the Store answers.
-  const admitting = busy.has("saving") || busy.has("deploying") || preparingDeploy;
+  const admitting = busy.has("saving") || busy.has("deploying") || preparingDeploy || signing || review !== null;
   // A rollback to what the Servers already run still deploys: it saves, and its Deployment ends up to date.
   const deployable = hasChanges && !noServers;
   const shown = hasChanges ? undefined : active[0];
@@ -145,8 +156,9 @@ export function BottomBar({
   useEffect(() => {
     const seen = watched.current;
     for (const deployment of active) seen.add(deployment.id);
+    if (admitted !== null) seen.add(admitted);
     for (const id of seen) if (seen.size > WATCHED_LIMIT) seen.delete(id);
-  }, [active]);
+  }, [active, admitted]);
   const latest = active.length > 0 || newest?.in_flight ? undefined : newest ?? undefined;
   const showsLatest = latest !== undefined && (latest.status === "failed" ? latest.id !== dismissedFailure : watched.current.has(latest.id));
   const outcome = shown || !showsLatest || dismissed.has(latest.id) ? undefined : latest;
@@ -162,10 +174,10 @@ export function BottomBar({
     return () => clearTimeout(timer);
   }, [deployed]);
 
-  function deploy(noPrune = false) {
+  function deploy(noPrune = false, approved = false) {
     if (admitting) return;
     setOpen(false);
-    onDeploy(message, { noPrune });
+    onDeploy(message, approved ? { noPrune, approved } : { noPrune });
     setMessage("");
   }
 
@@ -230,7 +242,23 @@ export function BottomBar({
   // With only a Save left to deploy, Discard all returns to that Save: nothing would change.
   const nothingToDiscard = subject.kind === "save";
   const counted = countedWords(subject) ?? (pausedServices.length > 0 ? "Auto-deploy paused" : null);
-  const staged = hasChanges ? (
+  const reviewing = review !== null && !queued ? review : null;
+  const grown = reviewing === null ? null : (
+    <div className="max-h-[50dvh] overflow-y-auto border-b px-4 pt-3 pb-4 whitespace-normal sm:w-[32rem]">
+      <RiskyLines draft={reviewing.ask?.draft ?? null} names={reviewing.ask?.names ?? new Map()} picks={reviewing.ask?.picks ?? []} extra={reviewing.extra} />
+    </div>
+  );
+  const staged = queued ? (
+    <Row icon={<CircleDashedIcon className="size-4 text-muted-foreground" />} title="Queued" detail={null}>{null}</Row>
+  ) : reviewing !== null ? (
+    <Row staged title={counted ?? "Changes to save"} detail={null}>
+      <Button variant="outline" disabled={signing} onClick={reviewing.cancel}>Cancel</Button>
+      <Button variant="intent" disabled={signing} autoFocus onClick={reviewing.confirm}>
+        {signing ? <Spinner data-icon="inline-start" /> : null}
+        Confirm
+      </Button>
+    </Row>
+  ) : hasChanges ? (
     <Row staged title={busy.has("discarding") ? "Discarding…" : ((counted ?? "Changes to save") + (notSet > 0 ? ` · ${notSet} not set` : ""))}
       shortTitle={counted ?? "To save"} detail={null}>
       <Button ref={triggerRef} variant="outline" aria-expanded={open} onClick={openReview}>Details</Button>
@@ -264,11 +292,12 @@ export function BottomBar({
         </DropdownMenuContent>
       </DropdownMenu>
     </Row>
-  ) : shown ? <AttemptState deployment={shown} storage={storage(shown.id)} /> : null;
+  ) : shown ? <AttemptState deployment={shown} storage={storage(shown.id)} progress={progress(shown.id)} /> : null;
   // A failed Deploy hands its unreached changes back: how it ended stays above them until dismissed.
   const bar = staged || outcome ? (
     <div role="group" aria-label="Bottom bar" className="bottom-bar" data-docked={dock ? true : undefined}>
-      {outcome ? <AttemptState deployment={outcome} storage={null} onDismiss={() => dismiss(outcome)} /> : null}
+      {grown}
+      {outcome && !queued ? <AttemptState deployment={outcome} storage={null} progress={null} onDismiss={() => dismiss(outcome)} /> : null}
       {staged}
     </div>
   ) : null;
@@ -277,7 +306,7 @@ export function BottomBar({
   const reviewProps = {
     environment: params.environmentSlug, groups, totalChanges, unsavedChanges: Math.min(stagedChanges, totalChanges), waits,
     canDeploy: deployable, pausedServices, canSave: saveable, ranNothingSave,
-    onClose: () => setOpen(false), onDeploy: () => deploy(), message, onMessageChange: setMessage, busy, discarding,
+    onClose: () => setOpen(false), onDeploy: () => deploy(false, true), message, onMessageChange: setMessage, busy, discarding,
     onSave: save,
     onDiscardAll: nothingToDiscard ? undefined : discardAll,
     onDiscardNode, onDiscardRow,
@@ -341,14 +370,15 @@ function useAltHeld() {
   return held;
 }
 
-function AttemptState({ deployment, storage, onDismiss }: { deployment: DeploymentSummary; storage: string | null; onDismiss?: () => void }) {
+function AttemptState({ deployment, storage, progress, onDismiss }: { deployment: DeploymentSummary; storage: string | null; progress: string | null; onDismiss?: () => void }) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const deploys = deploysLabel(deployment);
   const upload = uploadLabel(deployment);
   const detail = storage ?? (deploys && upload ? `${deploys} · ${upload}` : deploys);
+  const status = deploymentStatusLabel(deployment);
   return (
     <Row icon={<DeploymentStatusIcon status={deploymentLight(deployment)} />}
-      title={`${deploymentStatusLabel(deployment)} · Deployment ${deploymentLabel(deployment)}`} detail={detail}>
+      title={(status === "Deploying" ? progress : null) ?? `${status === "Deployed" ? "Live" : status} · Deployment ${deploymentLabel(deployment)}`} detail={detail}>
       <Link {...deploymentDestination(params, deployment.id)} className={buttonVariants({ variant: "outline" })}>
         Logs
       </Link>
@@ -358,7 +388,6 @@ function AttemptState({ deployment, storage, onDismiss }: { deployment: Deployme
     </Row>
   );
 }
-
 
 /** One row: what, in a few words, then its actions. Changes to deploy take the staged-intent surface. */
 function Row({ staged = false, icon, title, shortTitle, detail, children }: {

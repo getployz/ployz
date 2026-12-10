@@ -132,7 +132,8 @@ pub(super) fn warnings(
         let candidate = requested.iter().any(|spec| {
             relevant_kind(kind, spec)
                 && !matches!(
-                    spec.placement_eligibility_in_namespace(
+                    ployz_core::requested_placement_eligibility(
+                        spec,
                         namespace,
                         &machine.machine,
                         machine.storage.as_ref()
@@ -390,7 +391,8 @@ fn runs_a_global_service(
     requested.iter().any(|spec| {
         matches!(spec.mode, ServiceMode::Global)
             && !matches!(
-                spec.placement_eligibility_in_namespace(
+                ployz_core::requested_placement_eligibility(
+                    spec,
                     namespace,
                     &machine.machine,
                     machine.storage.as_ref()

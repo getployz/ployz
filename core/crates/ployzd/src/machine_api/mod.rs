@@ -285,7 +285,7 @@ fn refuse_local(
     };
     if !local && request.uri().path() == op::SetManagementClient::PATH {
         return Some(
-            ployz_core::rpc::hinted_status(
+            ployz_core::hinted_status(
                 tonic::Code::PermissionDenied,
                 &NeedsManagementConnection,
                 serde_json::json!({ "capability": ployz_core::SET_MANAGEMENT_CLIENT_CAPABILITY }),
@@ -300,7 +300,7 @@ fn refuse_local(
     {
         let capability =
             ployz_core::capability_of(request.uri().path()).expect("catalogued Full route");
-        return Some(ployz_core::rpc::hinted_status(
+        return Some(ployz_core::hinted_status(
             tonic::Code::PermissionDenied,
             &NeedsDirectDevice,
             serde_json::json!({ "capability": capability, "next": "Connect directly to the target Server as an approved Device, or over SSH." }),
@@ -334,7 +334,7 @@ async fn refuse_remote(
     // Negotiation is read-only: Cloud must save a verified candidate before
     // any operational RPC can activate it and retire the previous credential.
     if !verification && let Err(error) = local.activate_management_client(remote).await {
-        return Some(ployz_core::rpc::caused_status(tonic::Code::Unavailable, &error).into_http());
+        return Some(ployz_core::caused_status(tonic::Code::Unavailable, &error).into_http());
     }
     let record = local.record();
     let allowed = if verification {
@@ -363,7 +363,7 @@ async fn refuse_remote(
             &record,
         ) {
             return Some(
-                ployz_core::rpc::caused_status(tonic::Code::PermissionDenied, &error).into_http(),
+                ployz_core::caused_status(tonic::Code::PermissionDenied, &error).into_http(),
             );
         }
         // Forwarding drops the client key, and only a Machine's own `cloud` slot
@@ -428,7 +428,7 @@ fn refuse_old_cli(request: &http::Request<Body>) -> Option<http::Response<Body>>
         .is_some_and(ployz_core::is_ployz_client);
     (!current && UNFINISHABLE_FOR_OLDER_CLI.contains(&request.uri().path())).then(|| {
         let rendered_by_older_cli = serde_json::json!({});
-        ployz_core::rpc::hinted_status(
+        ployz_core::hinted_status(
             tonic::Code::PermissionDenied,
             &OlderCli,
             rendered_by_older_cli,
@@ -444,7 +444,7 @@ fn refuse_scope(path: &str, scope: ManagementScope) -> Option<http::Response<Bod
     }
     let capability = ployz_core::capability_of(path)?;
     Some(
-        ployz_core::rpc::hinted_status(
+        ployz_core::hinted_status(
             tonic::Code::PermissionDenied,
             &NeedsFullAccess { capability },
             serde_json::json!({ "capability": capability, "next": "ployz login" }),

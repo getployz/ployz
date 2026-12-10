@@ -1,6 +1,6 @@
 ---
 name: verify-baton-past
-description: Model-check a Server an earlier Data Loss Confirmation went past (listed in a holder's skipped list) as the target of a later failover from a Mirror or a Start anyway, and as its own supervisor sees it after a reboot or a crash (the peers' ask, the hold at its own record's number, the start gate), against Retire, hand-overs that bring the line back to it and Servers away, with the Stateright model in core/crates/ployz-verify/src/baton_past.rs. Use when a change touches past_closed in core/crates/ployz-core/src/domain/baton.rs, target_past_closed in core/crates/ployz-core/src/authority/confirmation.rs, the held-back ask and hold in ployzd's baton/held_back.rs, or which failover choices the CLI marks blocked.
+description: Model-check a Server an earlier Data Loss Confirmation went past (listed in a holder's skipped list) as the target of a later failover from a Mirror or a Start anyway, and as its own supervisor sees it after a reboot or a crash (the peers' ask, the hold at its own record's number, the start gate), against Retire, hand-overs that bring the line back to it and Servers away, with the Stateright model in core/crates/ployz-verify/src/baton_past.rs. Use when a change touches past_closed in core/crates/ployz-model/src/baton.rs, target_past_closed in core/crates/ployz-authority/src/authority/confirmation.rs, the held-back ask and hold in ployzd's baton/held_back.rs, or which failover choices the CLI marks blocked.
 ---
 
 # Verify a Server gone past

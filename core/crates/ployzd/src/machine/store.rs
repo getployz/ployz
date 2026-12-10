@@ -610,7 +610,7 @@ impl LocalMachineStore {
         let body = ployz_core::authority::join::verify_as_joiner(
             &approval,
             &anchor,
-            &machine,
+            &(&machine).into(),
             Some(sealing_key.public_key()),
             now,
         )
@@ -882,11 +882,7 @@ impl LocalMachineStore {
                 peer.id != machine.id
                     && !bootstrap.iter().any(|known| known.id == peer.id)
                     && !self.record.removes_member(peer.id, Some(peer.public_key))
-                    && ployz_core::authority::join::admits_row(
-                        peer,
-                        &self.record.trusted_keys(),
-                        self.record.membership_cluster,
-                    )
+                    && peer.admitted_by(&self.record.trusted_keys(), self.record.membership_cluster)
             })
             .collect();
         if new.is_empty() {
@@ -1840,7 +1836,7 @@ fn learned_peers(
                 && !removed
                     .iter()
                     .any(|gone| gone.id == peer.id || gone.public_key == Some(peer.public_key))
-                && ployz_core::authority::join::admits_row(peer, keys, Some(cluster))
+                && peer.admitted_by(keys, Some(cluster))
         })
         .collect()
 }

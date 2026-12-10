@@ -1534,21 +1534,38 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
 
 [[package]]
+name = "ployz-authority"
+version = "0.4.2"
+dependencies = [
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "ipnet",
+ "p256",
+ "ployz-model",
+ "rand_core 0.9.5",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "thiserror",
+ "ts-rs",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "ployz-core"
 version = "0.4.2"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
- "ed25519-dalek",
  "hkdf",
  "hpke",
  "ipnet",
  "minisign-verify",
- "oci-spec",
- "p256",
+ "ployz-authority",
+ "ployz-model",
  "prost",
  "rand_core 0.9.5",
- "regex",
  "reqwest",
  "semver",
  "serde",
@@ -1560,6 +1577,33 @@ dependencies = [
  "tokio",
  "tonic",
  "tonic-build",
+ "ts-rs",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "ployz-model"
+version = "0.4.2"
+dependencies = [
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "ed25519-dalek",
+ "hkdf",
+ "hpke",
+ "ipnet",
+ "oci-spec",
+ "rand_core 0.9.5",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sha2 0.11.0",
+ "thiserror",
+ "tokio",
+ "tonic",
  "ts-rs",
  "url",
  "uuid",

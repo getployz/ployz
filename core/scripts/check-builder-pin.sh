@@ -19,8 +19,8 @@ fail() {
 if [ $# -gt 0 ]; then
     cp -- "$1" "$work/build.yml"
 else
-    sha=$(sed -n 's/^pub const BUILDER_SHA: &str = "\([0-9a-f]\{40\}\)";$/\1/p' "$root/crates/ployz-core/src/authority/rule.rs")
-    [ -n "$sha" ] || fail "no BUILDER_SHA in crates/ployz-core/src/authority/rule.rs"
+    sha=$(sed -n 's/^pub const BUILDER_SHA: &str = "\([0-9a-f]\{40\}\)";$/\1/p' "$root/crates/ployz-authority/src/authority/rule.rs")
+    [ -n "$sha" ] || fail "no BUILDER_SHA in crates/ployz-authority/src/authority/rule.rs"
     curl -fsSL --proto '=https' --retry 5 --retry-all-errors --retry-max-time 120 --max-time 30 -o "$work/build.yml" \
         "https://raw.githubusercontent.com/getployz/build/$sha/.github/workflows/build.yml"
 fi

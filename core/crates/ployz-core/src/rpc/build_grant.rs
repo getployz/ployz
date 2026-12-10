@@ -1,5 +1,6 @@
 //! Typed requests and outcomes for minting and inspecting a Build Grant.
 
+use crate::GithubToken;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -50,30 +51,6 @@ pub struct RuleGrant {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub reader: Option<GithubToken>,
-}
-
-/// A GitHub token. Its Debug never prints it.
-#[derive(Clone, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(transparent)]
-#[ts(type = "string")]
-pub struct GithubToken(String);
-
-impl GithubToken {
-    #[must_use]
-    pub const fn new(token: String) -> Self {
-        Self(token)
-    }
-
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::fmt::Debug for GithubToken {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("GithubToken(..)")
-    }
 }
 
 /// A minted grant. The Machine keeps it in memory only; a restart ends it.
