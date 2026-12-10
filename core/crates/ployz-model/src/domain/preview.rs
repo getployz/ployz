@@ -137,7 +137,8 @@ impl PreviewNamespace {
 
     /// The name the preview's drafts give `physical`, when it is a Docker Volume of this
     /// Namespace.
-    pub(crate) fn logical<'a>(&self, physical: &'a str) -> Option<&'a str> {
+    #[must_use]
+    pub fn logical<'a>(&self, physical: &'a str) -> Option<&'a str> {
         physical
             .strip_prefix(self.namespace.as_str())
             .and_then(|declared| declared.strip_prefix('_'))

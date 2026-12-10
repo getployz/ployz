@@ -44,7 +44,6 @@ pub mod version_draft;
 pub use crate::backup::RecordDigest;
 use crate::canonical;
 pub use crate::canonical::{CanonicalError, StepDigest, Timestamp};
-pub use crate::{AttestKey, RecipientKey, RuleId};
 pub use admission::{DataReach, admit_preview, needs_signature, reach};
 pub use birth::{
     Against, Approved, Before, BirthError, Births, Held, HeldContainer, MountLines, Mounts,
@@ -72,6 +71,7 @@ pub use login::{LoginAccepted, LoginApproval, LoginFacts, LoginNonce, LoginTerms
 pub use mirror_stop::{
     MirrorEnd, MirrorStopDraft, MirrorStopFacts, MirrorStopStep, MirrorStopTerms,
 };
+pub use ployz_model::{AttestKey, RecipientKey, RuleId};
 pub use preview_draft::{PreviewBasis, PreviewSummary};
 pub use private_access::{
     AuthKeyDigest, KeyApproval, PrivateAccessApproval, PrivateAccessFacts, PrivateAccessTerms,
@@ -116,3 +116,7 @@ pub use trusted_key::{
     TrustedKeys, TrustedPasskey,
 };
 pub use version::{Budget, Charged, ServiceVersion, Start, VersionAdmitted, VersionFacts};
+
+#[cfg(test)]
+#[path = "newtype_wire_tests.rs"]
+mod newtype_wire_tests;

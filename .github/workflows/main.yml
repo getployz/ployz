@@ -210,4 +210,4 @@ jobs:
       - uses: taiki-e/install-action@c3ec0de9ae7f1019cea21aa96aa0a895b9552063 # v2
         with:
           tool: cargo-nextest@0.9.143
-      - run: cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=3' -p ployz-verify --all-features --locked --no-fail-fast
+      - run: cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=3' --config 'profile.dev.package.ployz-model.opt-level=3' --config 'profile.dev.package.ployz-authority.opt-level=3' -p ployz-verify --all-features --locked --no-fail-fast

@@ -36,23 +36,6 @@ use ts_rs::TS;
 
 use crate::domain::NameMatches;
 
-pub(crate) fn resolve_machine_text<'a>(
-    text: &str,
-    visible: impl IntoIterator<Item = &'a Machine>,
-) -> NameMatches<&'a Machine> {
-    let mut exact_id = None;
-    let mut names = Vec::new();
-    for machine in visible {
-        if machine.id.as_str() == text {
-            exact_id = Some(machine);
-        }
-        if machine.name.as_str() == text {
-            names.push(machine);
-        }
-    }
-    exact_id.map_or_else(|| NameMatches::from_matches(names), NameMatches::One)
-}
-
 /// One Machine's durable advertised record.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct Machine {

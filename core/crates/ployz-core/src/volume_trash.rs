@@ -18,12 +18,6 @@ use crate::{
 /// hours the Server ran.
 pub const TRASH_SWEEP_HOURS: u64 = 168;
 
-impl From<TrashId> for String {
-    fn from(id: TrashId) -> Self {
-        id.as_str().to_owned()
-    }
-}
-
 /// Which copy of a Volume an entry was before its delete.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]

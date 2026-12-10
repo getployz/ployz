@@ -969,6 +969,12 @@ pub enum Replace {
 /// [`Replace::Empty`]: a new Volume an app has only opened.
 pub const REPLACE_EMPTY_BYTES: u64 = 1024 * 1024;
 
+impl From<TrashId> for String {
+    fn from(id: TrashId) -> Self {
+        id.as_str().to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

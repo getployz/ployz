@@ -501,7 +501,8 @@ impl JoinDaemon {
             }
             self.inner.ensure_requests.lock().unwrap().push(new.clone());
             let machine = self.inner.current_machine.lock().unwrap().clone();
-            let eligibility = new.resolved_spec.placement_eligibility_in_namespace(
+            let eligibility = ployz_core::resolved_placement_eligibility(
+                &new.resolved_spec,
                 &new.slot.namespace,
                 &machine,
                 None,

@@ -1099,7 +1099,8 @@ impl LocalMachine {
             let record = self.record();
             let machine = record.cluster_machine().ok_or(Error::NotParticipating)?;
             let storage = self.observe_storage().await;
-            crate::docker::require_eligible(resolved_spec.placement_eligibility_in_namespace(
+            crate::docker::require_eligible(ployz_core::resolved_placement_eligibility(
+                resolved_spec,
                 namespace,
                 machine,
                 storage.as_ref(),

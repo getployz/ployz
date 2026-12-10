@@ -1,6 +1,7 @@
 //! Each closed risk of scoped keys, through the verifier a Machine runs.
 
 use crate::authority::MismatchField;
+use crate::authority::join::JoinAllocation;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -500,12 +501,8 @@ fn a_ci_trust_carries_the_issue_time_of_its_bundle() {
     );
 }
 
-fn joiner() -> crate::Machine {
-    crate::Machine {
-        labels: Default::default(),
-        accepts_builds: true,
-        accepts_services: true,
-        accepts_ingress: true,
+fn joiner() -> JoinAllocation {
+    JoinAllocation {
         id: MachineId::parse("d".repeat(32)).unwrap(),
         name: crate::MachineName::parse("joining").unwrap(),
         subnet: "10.210.1.0/24".parse().unwrap(),
@@ -514,9 +511,7 @@ fn joiner() -> crate::Machine {
         advertised_endpoints: vec![crate::AdvertisedEndpoint(
             "192.0.2.2:51820".parse().unwrap(),
         )],
-        runtime: Default::default(),
-        join_approval: None,
-        build_concurrency: None,
+        policy: crate::InitialMachinePolicy::default(),
     }
 }
 
@@ -528,7 +523,7 @@ fn join_body(by: &Signer, grants: Vec<Grant>) -> JoinApproval {
     let joiner = joiner();
     JoinApproval {
         cluster: cluster(),
-        machine: (&joiner).into(),
+        machine: joiner.clone(),
         network: "10.210.0.0/16".parse().unwrap(),
         sealing_recipient: joiner.public_key,
         devices: vec![device().public().into()],
@@ -552,7 +547,7 @@ fn admit_join(
         cluster(),
         admitting(),
         trusted,
-        &(&joiner()).into(),
+        &joiner(),
         "10.210.0.0/16".parse().unwrap(),
         at(NOW + 1),
     )

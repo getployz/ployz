@@ -574,18 +574,17 @@ impl ContractDescription {
     }
 }
 
-impl crate::authority::join::JoinAllocation {
-    /// Whether this allocation preserves the identity and policy the CLI requested.
+impl RegisterRequest {
     #[must_use]
-    pub fn matches_request(&self, request: &RegisterRequest) -> bool {
-        self.id == request.machine_id
-            && self.name == request.name
-            && request
+    pub fn matches_allocation(&self, allocation: &crate::authority::join::JoinAllocation) -> bool {
+        allocation.id == self.machine_id
+            && allocation.name == self.name
+            && self
                 .assigned_subnet
-                .is_none_or(|subnet| self.subnet == subnet)
-            && self.public_key == request.public_key
-            && self.public_ip == request.public_ip
-            && self.advertised_endpoints == request.advertised_endpoints
-            && self.policy == request.initial_policy
+                .is_none_or(|subnet| allocation.subnet == subnet)
+            && allocation.public_key == self.public_key
+            && allocation.public_ip == self.public_ip
+            && allocation.advertised_endpoints == self.advertised_endpoints
+            && allocation.policy == self.initial_policy
     }
 }

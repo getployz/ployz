@@ -3,37 +3,32 @@
 use thiserror::Error;
 
 use crate::{
-    ContainerId, ContainerObservation, ContainerSelector, Machine, MachineTarget, NameMatches,
-    Namespace, QualifiedService, ServiceId, ServiceName, ServiceObservation, ServiceSelector,
-    ServiceSelectorError, ValueError, select_service,
+    ContainerId, ContainerObservation, ContainerSelector, MachineFacts, MachineTarget, NameMatches,
+    Namespace, QualifiedService, ServiceId, ServiceName, ServiceSelector, ValueError,
 };
 
 impl MachineTarget {
     /// Resolve an exact Machine ID, then an observer-relative Machine Name.
     #[must_use]
-    pub fn resolve<'a>(
+    pub fn resolve<'a, M: MachineFacts>(
         &self,
-        visible: impl IntoIterator<Item = &'a Machine>,
-    ) -> NameMatches<&'a Machine> {
-        crate::resolve_machine_text(self.as_str(), visible)
+        visible: impl IntoIterator<Item = &'a M>,
+    ) -> NameMatches<&'a M> {
+        let mut exact_id = None;
+        let mut names = Vec::new();
+        for machine in visible {
+            if machine.id().as_str() == self.as_str() {
+                exact_id = Some(machine);
+            }
+            if machine.name().as_str() == self.as_str() {
+                names.push(machine);
+            }
+        }
+        exact_id.map_or_else(|| NameMatches::from_matches(names), NameMatches::One)
     }
 }
 
 impl ServiceSelector {
-    /// Resolve an exact Service ID, then a Qualified Service, then a unique Service Name.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ServiceSelectorError::NotFound`] when no Service matches, or
-    /// [`ServiceSelectorError::NameAmbiguity`] when a short name matches more than one
-    /// Qualified Service.
-    pub fn resolve<'a>(
-        &self,
-        services: &'a [ServiceObservation],
-    ) -> Result<&'a ServiceObservation, ServiceSelectorError> {
-        select_service(services, self)
-    }
-
     /// Qualify a Service Name with `namespace`. Service IDs and Qualified Services are unchanged.
     ///
     /// # Errors

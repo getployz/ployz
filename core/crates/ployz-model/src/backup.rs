@@ -419,7 +419,7 @@ mod keys {
         use uuid::Uuid;
 
         use super::*;
-        use crate::authority::RecordDigest;
+        use crate::backup::RecordDigest;
         use crate::backup::{Base, Catalog, Tier};
 
         fn origin(byte: u8) -> crate::VolumeOrigin {
@@ -594,6 +594,12 @@ impl RecordDigest {
 impl fmt::Display for RecordDigest {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         crate::hex::write(&self.0, formatter)
+    }
+}
+
+impl From<RecordDigest> for String {
+    fn from(digest: RecordDigest) -> Self {
+        digest.to_string()
     }
 }
 

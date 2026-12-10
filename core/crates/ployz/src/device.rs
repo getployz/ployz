@@ -124,7 +124,7 @@ fn sign_offered_join(
     mut body: ployz_core::authority::JoinApproval,
     entry: &JoinEntry,
 ) -> Result<ployz_core::authority::Signed<ployz_core::authority::JoinApproval>, Error> {
-    if !body.machine.matches_request(expected) {
+    if !expected.matches_allocation(&body.machine) {
         return Err(Error::conflict(
             "The waiting join does not match the Server identity, keys, allocation, or policy requested. Nothing was approved.",
         ));

@@ -4205,6 +4205,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "ployz-authority"
+version = "0.4.2"
+dependencies = [
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "ipnet",
+ "p256",
+ "ployz-model",
+ "rand_core 0.9.5",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "thiserror 2.0.20",
+ "ts-rs",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "ployz-build"
 version = "0.4.2"
 dependencies = [
@@ -4247,16 +4266,14 @@ version = "0.4.2"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
- "ed25519-dalek",
  "hkdf",
  "hpke",
  "ipnet",
  "minisign-verify",
- "oci-spec",
- "p256",
+ "ployz-authority",
+ "ployz-model",
  "prost 0.13.5",
  "rand_core 0.9.5",
- "regex",
  "reqwest",
  "semver",
  "serde",
@@ -4282,6 +4299,33 @@ dependencies = [
  "ployz-core",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ployz-model"
+version = "0.4.2"
+dependencies = [
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "ed25519-dalek",
+ "hkdf",
+ "hpke",
+ "ipnet",
+ "oci-spec",
+ "rand_core 0.9.5",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sha2 0.11.0",
+ "thiserror 2.0.20",
+ "tokio",
+ "tonic",
+ "ts-rs",
+ "url",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]

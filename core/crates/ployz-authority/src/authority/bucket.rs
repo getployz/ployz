@@ -59,12 +59,6 @@ pub fn bucket_challenge(body: &str) -> [u8; 32] {
     sha2::Sha256::digest(signing_input(Purpose::Workflow, body)).into()
 }
 
-impl From<RecordDigest> for String {
-    fn from(digest: RecordDigest) -> Self {
-        digest.to_string()
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VerifiedBucket {
     pub record: BucketRecord,
