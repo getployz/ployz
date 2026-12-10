@@ -1,8 +1,9 @@
 import type {
   BuildView, ChangeKind, DiscardTarget, DeploymentStatus, DeploymentSummary, DeploymentView, DeploymentWarning, DeployWarning, DiffView, JsonValue, NodeChange, NodeOutcome, NodeStatus, Outcome, RowId,
-  ServiceListing,
+  ServiceListing, StagedBy,
 } from "@ployz/sdk";
 import { Option, Schema } from "effect";
+import { listNames } from "#/lib/plural";
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { settingTitle } from "./catalog";
 import { healthcheckOf } from "./healthcheck";
@@ -384,6 +385,11 @@ export function deploysLabel({ services, ships, remove }: Pick<DeploymentSummary
 }
 
 const time = (seconds: number | null) => seconds === null ? null : new Date(seconds * 1000);
+
+export function stagedByLabel(staged: readonly StagedBy[] | undefined, by: string | null | undefined) {
+  const names = [...new Set((staged ?? []).filter((one) => one.agent !== undefined || one.name !== by).map((one) => one.agent?.client ?? one.name))];
+  return names.length > 0 ? `staged by ${listNames(names)}` : null;
+}
 
 /** Who admitted a Deployment (nobody for the Store's own automation), and when it was admitted, started and ended. */
 export function admission(deployment: DeploymentSummary) {

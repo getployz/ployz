@@ -263,6 +263,7 @@ impl Tool for DiscardInput {
             .map_err(|_| Refusal::internal("A discard path did not parse"))?;
         let scope = cx.scope(&self);
         let discard = Discard {
+            paths: Vec::new(),
             environment: scope.clone(),
             target: None,
             path,

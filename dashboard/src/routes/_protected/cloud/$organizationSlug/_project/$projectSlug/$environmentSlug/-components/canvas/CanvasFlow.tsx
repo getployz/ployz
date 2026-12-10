@@ -64,6 +64,7 @@ import { useCanvasCreator } from "./useCanvasCreator";
 import { ConfigCreatorDialog } from "./ConfigCreatorDialog";
 import { useDeployPlanAhead } from "#/modules/deploy-approval/deploy-plan.queries";
 import { useStoreChangeActions } from "./useStoreChangeActions";
+import { useEnvironmentAsks, useStagedAuthors } from "./useStagedAuthors";
 import { canvasQuery, deploymentQuery, useCachedStoreView, useStoreDeployments } from "#/modules/config-store/store-view.queries";
 import { deployWaits } from "#/modules/config-store/deploy-waits";
 import { type ChangeGroup, nodeApplied, reviewGroups, shownNodeStatus } from "#/modules/config-store/store-deployments";
@@ -995,7 +996,8 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const storeGroups = reviewGroups(diff, store.services.map(({ service }) => service), store.region);
   const removed = (diff.effects ?? []).flatMap((effect) => (effect.kind === "removes_service" || effect.kind === "deletes_volume") && effect.name !== undefined ? [effect.name] : []);
   const [admitted, setAdmitted] = useState<string | null>(null);
-  const actions = useStoreChangeActions(params.organizationSlug, ref, diff.version, setAdmitted, placements.loss, removed);
+  const { asks, waitingUpload } = useEnvironmentAsks(params.organizationSlug, diff.environment.id);
+  const actions = useStoreChangeActions(params.organizationSlug, ref, diff.version, setAdmitted, placements.loss, removed, waitingUpload);
   const deployments = useStoreDeployments(params.organizationSlug, ref).data.pages[0];
   const listed = admitted !== null && [...deployments?.in_flight ?? [], ...deployments?.deployments ?? [], ...deployments?.latest ? [deployments.latest] : []].some(({ id }) => id === admitted);
   useEffect(() => {
@@ -1016,12 +1018,16 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const staged = mergeRestoreGroups(storeGroups, placements.groups);
   const deploysAnyway = hasSomethingToSave || staged.some((group) => group.changeCount > 0);
   const notPushedSoon = new Map([...sources].filter(([, state]) => !state.auto_deploy));
-  const groups = withCommitRows(staged, deploysAnyway ? sources : notPushedSoon, images);
+  const { groups, authors } = useStagedAuthors({
+    organizationSlug: params.organizationSlug, environmentId: diff.environment.id,
+    groups: withCommitRows(staged, deploysAnyway ? sources : notPushedSoon, images), staged: diff.staged_by ?? [], asks, discard: (paths) => actions.discardPaths(paths).then(() => undefined),
+  });
+  const uploads = asks.filter((ask) => ask.upload).length;
   const canvas = useCachedStoreView(params.organizationSlug, canvasQuery(ref));
   const pausedServices = canvas?.ok ? [...canvas.value.rule.sources, ...canvas.value.rule.images ?? []].filter((source) => source.paused).map((source) => source.service) : [];
   const discardNode = (group: ChangeGroup) => group.owner === "placement" ? placements.discard(group.nodeId) : actions.discard(group.discardPath, group.discardTarget);
   const writer = useStoreWriter(params.organizationSlug);
-  const stagedCount = placements.groups.reduce((count, group) => count + group.changeCount, draftCount);
+  const stagedCount = placements.groups.reduce((count, group) => count + group.changeCount, draftCount + uploads);
   const undeployedSave = draftCount === 0 && diff.total_count > 0 ? diff.saved : null;
   const moved = groups.filter((group) => group.rows.some((row) => row.row === null && /^(commit|image):/.test(row.changeKey))).map((group) => group.nodeName);
   const busy = useStoreBusy(params.organizationSlug, ref);
@@ -1061,7 +1067,8 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         onSave={actions.save}
         // The Store goes first, at the version the user sees: a staged restore's own discard writes the Store too.
         onDiscardAll={() => placements.discardAll(() =>
-          storeGroups.length > 0 || diff.total_count > 0 ? actions.discard(null, "review") : Promise.resolve(undefined))}
+          (storeGroups.length > 0 || diff.total_count > 0 ? actions.discard(null, "review") : Promise.resolve(undefined))
+            .then((discarded) => uploads > 0 ? actions.dismiss(diff.environment.id, asks.filter((ask) => ask.upload).map((ask) => ask.id)).then(() => discarded) : discarded))}
         onDiscardNode={discardNode}
         onDiscardRow={(group, path) => group.owner === "placement" ? placements.undo(group.nodeId, path)
           : actions.discard(path, group.rows.find((row) => row.path === path)?.discardTarget)}
@@ -1078,6 +1085,7 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         signing={actions.signing}
         review={actions.review}
         discarding={discarding}
+        authors={authors}
       />
       {actions.dialog}
     </>

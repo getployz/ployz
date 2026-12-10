@@ -346,8 +346,7 @@ ployz deploy web --at 3f2a91c
 It prints the same rows, and your yes signs the version with this device. A version that needs
 signing always asks, even with `--yes`. A CI or agent key can't pick a version.
 
-An agent asks with its `deploy` tool's `at`: one service and a full commit SHA. You approve it
-like [any deploy the agent asks for](../account/connect-an-agent.md#approve-a-deploy).
+An agent can't pick a version. It asks you to choose **Deploy a version…** here instead.
 
 - **Auto-deploy stays as it is.** With it on, the review says **Next push replaces it**: your
   next push deploys the branch's newest commit again. Turn **Auto-deploy** off first to stay on

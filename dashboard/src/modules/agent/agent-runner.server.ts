@@ -18,7 +18,8 @@ import type { StoreAnswer, StoreCall, StoreResult } from "#/modules/config-store
 import { refused, type StoreRefusal } from "#/lib/refusal";
 import type { JsonObject } from "#/db/tables";
 import { type AgentCaller, callerEnvironment, callerPermissions } from "#/modules/identity/actor";
-import { type DeployLinked, linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
+import { askDestructive, askOnVolumeLoss, type DeployLinked, linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
+import { stagingAgent } from "#/modules/deploy-asks/staging-agent";
 import { changeDecision } from "#/modules/policy/asks.server";
 import { createProposal, presentProposal, proposalStatus, stageStep, waitingProposals } from "#/modules/proposals/proposals.server";
 import type { ProposalStatus } from "#/modules/proposals/proposal";
@@ -180,12 +181,20 @@ export const runGated = Effect.fn("Agent.runGated")(function* (caller: AgentCall
   }
   const required = approver && (decision === null || decision.effect === "ask");
   const call = { operation: "write", command: asked } as const;
-  const gate = { asks: approvalAsks(decision), permissions: callerPermissions(caller), environment: callerEnvironment(caller) };
+  const gate = { asks: approvalAsks(decision), permissions: callerPermissions(caller), environment: callerEnvironment(caller), agent: stagingAgent(caller) };
   const { result: stored, confirmed } = yield* writeDecided(decision, (approval) => callStore(caller.organization.id, caller.userId, call, { ...gate, approval }), required);
   if (!stored.ok && stored.refusal.code === "approval_required") {
+    if (asked.command === "admit" && asked.admit === "deploy") {
+      const waits = yield* askDestructive(caller, asked);
+      if (waits !== null) return "refused" in waits ? { result: { ok: false, refusal: waits.refused }, nothingDestroyed: false } satisfies Gated : { linked: waits.linked } satisfies Gated;
+    }
     const proposed = yield* proposeStoreWrite(caller, asked, stored.refusal);
     const linked = proposed === null ? null : linkedOf(proposed);
     return linked === null ? { result: { ok: false, refusal: needsPerson(asked) }, nothingDestroyed: false } satisfies Gated : { linked } satisfies Gated;
+  }
+  if (!stored.ok && asked.command === "admit" && asked.admit === "deploy") {
+    const waits = yield* askOnVolumeLoss(caller, asked, stored.refusal);
+    if (waits !== null) return "refused" in waits ? { result: { ok: false, refusal: waits.refused }, nothingDestroyed: false } satisfies Gated : { linked: waits.linked } satisfies Gated;
   }
   const result = shownTo(caller, call, stored);
   return { result, nothingDestroyed: result.ok && required && !confirmed } satisfies Gated;
@@ -245,7 +254,9 @@ const ran = (caller: AgentCaller, run: CommandRun) => Effect.gen(function* () {
 const storeAnswer = <C extends StoreCall>(caller: AgentCaller, call: C) => Effect.gen(function* () {
   const secret = call.operation === "write" ? agentSecretRefusal(call.command) : null;
   if (secret !== null) return answered({ ok: false, refusal: secret });
-  const result = yield* callStore(caller.organization.id, caller.userId, call, { approval: "not_required", permissions: callerPermissions(caller), environment: callerEnvironment(caller) });
+  const result = yield* callStore(caller.organization.id, caller.userId, call, {
+    approval: "not_required", permissions: callerPermissions(caller), environment: callerEnvironment(caller), agent: stagingAgent(caller),
+  });
   return answered(shownTo(caller, call, result));
 });
 

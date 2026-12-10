@@ -95,6 +95,11 @@ pub struct DiffView {
     #[serde(default)]
     #[ts(as = "Option<Vec<crate::BrokenReference>>", optional)]
     pub broken: Vec<crate::BrokenReference>,
+    /// Who staged each change people wrote: first the rows the review lists, then rows
+    /// staged before that it no longer lists.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<crate::Staged>>", optional)]
+    pub staged_by: Vec<crate::Staged>,
 }
 
 /// An Environment's default region on both sides of a comparison.
@@ -361,7 +366,57 @@ pub(crate) fn review(tx: &mut dyn Tx, environment: &Environment) -> Result<Revie
     }
     by_name(&mut view.changes);
     by_name(&mut view.draft_changes);
+    view.staged_by = crate::staged::of(tx, id, &view)?;
     Ok(Review { view, saved, head })
+}
+
+const REGION_ROW: &str = "region";
+
+fn row_keys(change: &NodeChange) -> impl Iterator<Item = (String, String)> + '_ {
+    let lineage = change.row.lineage();
+    let node = change.path();
+    let whole = (change.lifecycle != ReviewLifecycleKind::Update)
+        .then(|| (format!("{lineage}:node"), node.clone()));
+    let settings = (change.lifecycle == ReviewLifecycleKind::Update)
+        .then_some(&change.settings)
+        .into_iter()
+        .flatten()
+        .map(move |row| {
+            let place = row
+                .path
+                .strip_prefix(&node)
+                .and_then(|rest| rest.strip_prefix('.'))
+                .unwrap_or(&row.path);
+            (format!("{lineage}:{place}"), row.path.clone())
+        });
+    whole.into_iter().chain(settings)
+}
+
+pub(crate) fn changed_rows(
+    before: &SavedEnvironmentIntent,
+    after: &SavedEnvironmentIntent,
+) -> Result<BTreeSet<String>, RpcError> {
+    let mut keys: BTreeSet<String> = authored::compare(before, after, &[])?
+        .changes
+        .iter()
+        .flat_map(|change| row_keys(change).map(|(key, _)| key).collect::<Vec<_>>())
+        .collect();
+    if !same_region(before.region.as_ref(), after.region.as_ref()) {
+        keys.insert(REGION_ROW.to_owned());
+    }
+    Ok(keys)
+}
+
+pub(crate) fn staged_rows(view: &DiffView) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = view
+        .review_changes()
+        .iter()
+        .flat_map(|change| row_keys(change).collect::<Vec<_>>())
+        .collect();
+    if view.region.is_some() || view.draft_region.is_some() {
+        rows.push((REGION_ROW.to_owned(), SettingPath::REGION.to_string()));
+    }
+    rows
 }
 
 /// Services, then Volumes, then Configs, each by name. A node removed and one recreated
@@ -518,6 +573,7 @@ fn compare(
         saved_ran_nothing: false,
         effects: BTreeSet::new(),
         broken: Vec::new(),
+        staged_by: Vec::new(),
         changes: changes
             .groups
             .into_iter()

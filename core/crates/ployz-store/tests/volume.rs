@@ -724,6 +724,7 @@ fn a_discard_never_puts_a_mount_back_where_another_volume_now_mounts() {
         .write(
             &who,
             &ployz_store::Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(path("web.mounts.data")),
@@ -781,6 +782,7 @@ fn a_deployed_volume_removal_discards_alone() {
         .write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(SettingPath::parse("volumes.data").unwrap()),
@@ -1692,6 +1694,7 @@ fn a_deployed_volume_rename_discards_by_its_row() {
         .write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(path(&row.path)),
@@ -2511,6 +2514,7 @@ fn shared_writes_applies_at_once_and_is_no_diff_row() {
         .write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(SettingPath::parse("volumes.data").unwrap()),
@@ -3218,6 +3222,7 @@ fn discarding_a_staged_restore_and_its_mount_change_leaves_the_volume_as_deploye
             .write(
                 &who,
                 &Discard {
+                    paths: Vec::new(),
                     environment: EnvironmentRef::default(),
                     target: None,
                     path: Some(path(&discarded)),

@@ -1495,6 +1495,7 @@ fn a_deployed_configs_rename_and_file_edits_discard_by_their_rows() {
         store.write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(SettingPath::parse(path).unwrap()),
@@ -3015,6 +3016,7 @@ fn a_save_whose_deploy_ran_nothing_is_marked_in_the_review() {
         .write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: None,
@@ -4995,6 +4997,7 @@ fn renaming_a_deployed_service_is_a_staged_change_discard_undoes() {
         .write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(SettingPath::parse("front").unwrap()),
@@ -6017,6 +6020,7 @@ fn deleted_config_discard_does_not_target_same_name_replacement() {
         store.write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(SettingPath::parse(path).unwrap()),
@@ -6116,6 +6120,7 @@ fn discard_config_mount_preserves_same_name_replacement() {
     let result = store.write(
         &who,
         &Discard {
+            paths: Vec::new(),
             environment: EnvironmentRef::default(),
             target: Some(ployz_store::DiscardTarget::Head),
             path: Some(SettingPath::parse(&removed.path).unwrap()),
@@ -6128,6 +6133,7 @@ fn discard_config_mount_preserves_same_name_replacement() {
         .write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(SettingPath::parse("web.configs.sentry").unwrap()),
@@ -9666,6 +9672,7 @@ fn a_region_deploy_that_left_a_service_not_attempted_still_deployed_the_region()
     };
     let discard = || {
         let discard = Discard {
+            paths: Vec::new(),
             environment: EnvironmentRef::default(),
             target: None,
             path: Some(SettingPath::REGION),
@@ -9771,6 +9778,7 @@ fn discarding_everything_names_the_region_it_dropped() {
         .write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: None,
@@ -11817,6 +11825,7 @@ fn a_move_signed_as_a_new_volume_is_redone_by_discarding_it_and_staging_it_again
         .write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: None,

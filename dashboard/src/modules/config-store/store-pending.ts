@@ -43,7 +43,8 @@ export function marksOf(command: ConfigCommand | BatchCommand): Mark[] {
   switch (command.command) {
     case "edit": return changeMarks(command.environment, command.changes);
     case "discard": return [
-      { mark: "leaving", environment: command.environment, scope: { path: command.path, target: command.target ?? "head" } },
+      ...(command.paths?.length ? command.paths : [command.path]).map((path): Mark =>
+        ({ mark: "leaving", environment: command.environment, scope: { path, target: command.target ?? "head" } })),
       { mark: "busy", environment: command.environment, why: "discarding" },
     ];
     case "remove_service": return [{ mark: "leaving", environment: command.environment, scope: { node: "service", name: command.service } }];

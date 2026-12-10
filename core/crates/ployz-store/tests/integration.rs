@@ -27,6 +27,7 @@ mod removal;
 mod review;
 mod sealed_variables;
 mod service;
+mod staged;
 mod store;
 mod sync;
 mod tag_follow;

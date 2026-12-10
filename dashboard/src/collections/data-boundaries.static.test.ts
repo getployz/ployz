@@ -69,7 +69,6 @@ const SPINNER_FILES = {
   "modules/machines/add-server/join-approval.tsx": "a join's approval waiting on the identity step, then on the Server",
   "modules/passkeys/identity-step-dialog.tsx": "the browser's passkey prompt, open",
   "modules/deploy-approval/save-sheet.tsx": "a Save waiting on the identity step, then on the Store",
-  "modules/deploy-approval/approve-deploy.tsx": "an approved Deploy waiting on the identity step, then on Cloud",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/sync/SyncDialog.tsx": "sync in flight",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/EnvironmentHistory.tsx": "a Restore waiting on the Store",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/BottomBar.tsx": "a Save or Deploy waiting on the Store",
@@ -163,12 +162,13 @@ const ON_DEMAND_READS = {
   pendingProposalsOptions: "polled by the agent sidebar, which every Organization page mounts; no page owns it",
   inboxNotificationsOptions: "polled by the top-bar Inbox button, which every Organization page mounts; no page owns it",
   proposalOptions: "a card's own proposal, named by the waiting list or this browser's Recent list",
-  proposalChangesOptions: "a pending Deploy card plans its own proposal when it shows; no page owns the card",
   serviceMetricsQueryOptions: "asks every Server live, so a slow Server would hold the drawer open; the Monitoring tab waits on it instead",
   runtimeServiceMetricsQueryOptions:"asks every Server live, so a slow Server would hold the page; each Running here row waits on its own",
   clusterIngressObservationQueryOptions: "asks every Server live for the doors it holds, so a slow Cluster never holds Settings; the section shows the stored state until it answers",
   lastAnswerOptions: "fetches nothing: it holds the Servers' last answer to a Connect or Turn off made in this tab",
   planDoorsSwitchQueryOptions: "the switch's own review of what changes, read when its Review step opens",
+  waitingAsksOptions: "polled by the Inbox's Needs you list, which every Organization page mounts; no page owns it",
+  environmentAsksOptions: "polled by the canvas bar for the Environment it shows, beside the Store's own reads; the bar shows no ask until it answers",
   deployPlanQueryOptions: "read ahead by the canvas bar only while the Environment holds changes to deploy, and taken by Deploy only while fresh; a Deploy without it reads its plan itself",
 };
 
@@ -181,7 +181,6 @@ const HOOK_FILES_NOT_COMMANDS = {
 const COMMAND_FILES = {
   "modules/previews/preview-writes.ts": "a preview's Deploy is refused at the limit or for a newer commit, and a Close deletes the preview's data, so the page shows only what the Store answers",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/previews/PreviewSettingsPage.tsx": "turning previews on or changing where they start signs the preview rule with a passkey first; the sheet stays open to show a refusal and sign again",
-  "modules/deploy-approval/approve-deploy.tsx": "an approval page plans the Deploy again and waits on the passkey prompt before it decides; what shows next is the Store's and the Servers' answer, which can't be guessed",
   "modules/devices/device-trust.tsx": "waits on the passkey prompt, then keeps the answer for the terminal; nothing shows approved before both land",
   "modules/deploy-approval/deploy-sheet.tsx": "a Deploy its Servers run only signed waits for its own passkey prompt before it is sent; the bar shows it queued meanwhile and hands the changes back with the refusal",
   "modules/deploy-approval/save-sheet.tsx": "a Save that signs the automatic deploy rule waits for its own passkey prompt before it is sent; the sheet stays open to show a refusal and sign again, and a Volume-loss retry carries the same answer",
