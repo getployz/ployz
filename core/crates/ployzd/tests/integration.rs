@@ -1,0 +1,9 @@
+mod dial_stdio;
+mod machine_record;
+mod management_connect;
+mod network_namespace;
+mod network_plane;
+mod process_smoke;
+mod ssh_transport;
+mod startup_refusal;
+mod test_dir;

@@ -32,14 +32,10 @@ use tonic::{
     transport::{Channel, Server},
 };
 
-#[path = "../support/inspect_telemetry.rs"]
-mod inspect_telemetry_fixture;
-
-#[path = "../support/memory.rs"]
-mod memory;
+use crate::support::{inspect_telemetry as inspect_telemetry_fixture, memory};
 pub(super) use memory::connected_in_memory as connected_client;
 
-pub(super) async fn serve_discovery(
+pub(crate) async fn serve_discovery(
     service: DiscoveryService,
 ) -> (
     SocketAddr,
@@ -145,7 +141,7 @@ fn send_changes_event(sender: &mpsc::Sender<Result<OpaquePayload, Status>>, even
 }
 
 #[derive(Clone)]
-pub(super) struct DiscoveryService {
+pub(crate) struct DiscoveryService {
     pub(super) advertises_enrollment: bool,
     pub(super) builds: Option<Arc<BuildRecorder>>,
     description: ContractDescription,
@@ -175,11 +171,11 @@ pub(super) struct DiscoveryService {
     pub(super) changes_requests: Arc<Mutex<Vec<RuntimeChangesRequest>>>,
     pub(super) changes_accept_gzip: Arc<AtomicBool>,
     changes: Arc<ChangesHub>,
-    pub(super) machines: Vec<MachineObservation>,
+    pub(crate) machines: Vec<MachineObservation>,
     pub(super) listed_volumes: Arc<Mutex<BTreeMap<MachineId, Vec<DockerVolume>>>>,
     pub(super) volume_observation_failures:
         Arc<Mutex<BTreeMap<MachineId, Vec<VolumeObservationFailure>>>>,
-    pub(super) listed_containers: Arc<Mutex<Vec<ployz_core::ContainerObservation>>>,
+    pub(crate) listed_containers: Arc<Mutex<Vec<ployz_core::ContainerObservation>>>,
     pub(super) exec_frames: Option<Vec<ployz_core::ExecResponseFrame>>,
     /// The containers this Machine lists once an exec starts, as when a Deploy
     /// replaces the exec's container while it runs.
@@ -226,7 +222,7 @@ pub(super) struct DiscoveryService {
     /// How SetVolumeCopy fails on these targets; every other target leaves it unimplemented.
     pub(super) set_volume_copy_failures: BTreeMap<MachineId, SwitchFailure>,
     /// How long each routes read takes to answer, as a slow target does.
-    pub(super) routes_delay: std::time::Duration,
+    pub(crate) routes_delay: std::time::Duration,
 }
 
 #[derive(Clone)]
@@ -244,7 +240,7 @@ pub(super) enum SwitchFailure {
 }
 
 impl DiscoveryService {
-    pub(super) fn new(description: ContractDescription) -> Self {
+    pub(crate) fn new(description: ContractDescription) -> Self {
         Self {
             advertises_enrollment: false,
             builds: None,
@@ -1511,7 +1507,7 @@ pub(super) fn empty_storage() -> ployz_core::StorageCapacity {
     }
 }
 
-pub(super) fn machine(hex: char, name: &str) -> MachineObservation {
+pub(crate) fn machine(hex: char, name: &str) -> MachineObservation {
     MachineObservation::new(
         Machine {
             labels: Default::default(),
@@ -1568,7 +1564,7 @@ pub(super) fn machine_named(id: &MachineId, name: &str) -> MachineObservation {
     observation
 }
 
-pub(super) fn machine_id(hex: char) -> MachineId {
+pub(crate) fn machine_id(hex: char) -> MachineId {
     MachineId::parse(hex.to_string().repeat(32)).unwrap()
 }
 
@@ -1581,7 +1577,7 @@ pub(super) fn confirmation(data_loss: impl IntoIterator<Item = DataLoss>) -> Dat
         .expect("all observed Data Loss is named")
 }
 
-pub(super) fn test_description() -> ContractDescription {
+pub(crate) fn test_description() -> ContractDescription {
     ContractDescription {
         attest: None,
         machine_id: MachineId::parse("0123456789abcdef0123456789abcdef").unwrap(),

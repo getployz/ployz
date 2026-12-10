@@ -11,7 +11,7 @@ fail() {
 
 [ -f "$RUNNER" ] || fail "missing $RUNNER"
 
-listed=$(grep -E '^[[:space:]]*--test ' "$RUNNER" | awk '{print $2}' | sort -u)
+listed=$(awk '/^[[:space:]]*--test / { if ($2 == "integration" && $3 ~ /::$/) { sub(/::$/, "", $3); print $3 } else { print $2 } }' "$RUNNER" | sort -u)
 
 required_file=$(mktemp)
 trap 'rm -f "$required_file"' EXIT

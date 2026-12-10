@@ -1,4 +1,4 @@
-mod test_dir;
+use crate::test_dir;
 
 use std::{
     collections::BTreeMap,
