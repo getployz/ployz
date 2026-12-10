@@ -1,0 +1,115 @@
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use ployz_core::{LiveRoutesRead, RouteQuestion, RoutesRead, RpcError};
+use ployz_decide::route_rounds::{Rounds, Step, Ticket};
+use tokio::sync::Notify;
+use tokio::time::Instant;
+
+use super::{Observer, answer_of};
+use crate::deploy::cleanup::ACK_POLL;
+
+type Batch = Arc<Result<BTreeMap<RouteQuestion, RoutesRead>, RpcError>>;
+
+#[derive(Default)]
+pub struct RouteWatch {
+    observers: Mutex<BTreeMap<Observer, Rounds<RouteQuestion, Batch, Instant>>>,
+    changed: Notify,
+}
+
+/// One waiter's place in its observer's rounds, left when dropped before it took an answer.
+struct Place<'w> {
+    watch: &'w RouteWatch,
+    observer: Observer,
+    ticket: Ticket,
+}
+
+impl RouteWatch {
+    fn rounds(&self) -> MutexGuard<'_, BTreeMap<Observer, Rounds<RouteQuestion, Batch, Instant>>> {
+        self.observers.lock().expect("route watch lock")
+    }
+
+    pub async fn read<Sent>(
+        &self,
+        observer: Observer,
+        question: &RouteQuestion,
+        send: impl Fn(Vec<RouteQuestion>) -> Sent,
+    ) -> Result<RoutesRead, RpcError>
+    where
+        Sent: Future<Output = Result<LiveRoutesRead, RpcError>>,
+    {
+        let ticket = self
+            .rounds()
+            .entry(observer)
+            .or_default()
+            .join(question.clone());
+        let mut place = Place {
+            watch: self,
+            observer,
+            ticket,
+        };
+        loop {
+            let changed = self.changed.notified();
+            let mut changed = std::pin::pin!(changed);
+            changed.as_mut().enable();
+            let step = place.with(|rounds, ticket| rounds.step(ticket, Instant::now()));
+            match step {
+                Step::Taken(batch) => {
+                    return match batch.as_ref() {
+                        Ok(answers) => answers.get(question).cloned().ok_or_else(|| {
+                            RpcError::new(
+                                ployz_core::RpcErrorCode::Internal,
+                                "the routes read answered fewer questions than it was asked",
+                            )
+                        }),
+                        Err(error) => Err(error.clone()),
+                    };
+                }
+                Step::Wait => changed.await,
+                Step::Lead(start) => {
+                    tokio::time::sleep_until(start).await;
+                    // Waiters woken with this one join before the round goes out.
+                    tokio::task::yield_now().await;
+                    let questions: Vec<_> = place
+                        .with(|rounds, ticket| rounds.send(ticket, start + ACK_POLL))
+                        .into_iter()
+                        .collect();
+                    let batch = send(questions.clone()).await.and_then(|read| {
+                        questions
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, question)| Ok((question, answer_of(&read, index)?)))
+                            .collect()
+                    });
+                    place.with(|rounds, ticket| rounds.answer(ticket, Arc::new(batch)));
+                    self.changed.notify_waiters();
+                }
+            }
+        }
+    }
+}
+
+impl Place<'_> {
+    fn with<R>(
+        &mut self,
+        decide: impl FnOnce(&mut Rounds<RouteQuestion, Batch, Instant>, &mut Ticket) -> R,
+    ) -> R {
+        let mut observers = self.watch.rounds();
+        let rounds = observers
+            .get_mut(&self.observer)
+            .expect("a joined observer has rounds");
+        decide(rounds, &mut self.ticket)
+    }
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        let ticket = self.ticket;
+        self.with(|rounds, _| rounds.leave(ticket));
+        self.watch.changed.notify_waiters();
+    }
+}
+
+#[cfg(test)]
+#[path = "route_watch_tests.rs"]
+mod tests;

@@ -123,6 +123,14 @@ def select_normal(paths):
             selected.add("macos-cli")
             if crate == "ployz-testkit":
                 continue
+            if crate == "ployz":
+                # Cloud's parity tests read the CLI's MCP sources and shared JSON fixtures.
+                if (
+                    relative.startswith(("src/handlers/mcp", "tests/fixtures/"))
+                    or relative == "src/agent_call/mcp.rs"
+                ):
+                    selected.add("cloud")
+                continue
             if crate not in sdk_and_config_wasm_crates():
                 return EVERYTHING.copy()
             # The Cloud's parity tests read ployz-agent-tools' snapshots.

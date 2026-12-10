@@ -4,8 +4,8 @@ use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
-pub(crate) use ployz_connect::shown::{
-    ExistingPath, Label, Shown, is_placeholder, may_hold_user_info, placeholder_in,
+pub(crate) use ployz_client::shown::{
+    ExistingPath, Label, Minted, Shown, is_placeholder, may_hold_user_info, placeholder_in,
 };
 use ployz_core::config::{ValuePart, parse_variable_template};
 use ployz_core::{
@@ -40,27 +40,6 @@ pub(crate) fn declared(arg: &clap::Arg) -> Shown {
         ToString::to_string,
     );
     Shown::placeholder_owned(name)
-}
-
-/// An ID or digest Cloud or a Store minted and printed, such as an approval digest or a
-/// Deployment's `#12`: ASCII letters, digits and `-_.:#`, at most 128.
-#[derive(Clone, Debug)]
-pub(crate) struct Minted(String);
-
-impl Minted {
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        let minted = (1..=128).contains(&text.len())
-            && text
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:#".contains(&byte));
-        minted.then(|| Self(text.to_owned()))
-    }
-}
-
-impl fmt::Display for Minted {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
-    }
 }
 
 /// An image reference Docker can pull, such as `nginx:1.27`: the rule the Store checks.

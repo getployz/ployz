@@ -508,7 +508,7 @@ where
             serde_json::json!({ "server": super::output::server_json(&assigned), "founded": false }),
             catch_up.map_err(|error| {
                 super::catch_up::joined_catch_up_error(error, &assigned, |args| {
-                    plan.reach().rerun(args)
+                    Hint::from(plan.reach().rerun(args))
                 })
             }),
         );
@@ -693,7 +693,11 @@ where
             let elsewhere = error.only_elsewhere(&machine.id);
             let error = ingress_incomplete(
                 plan,
-                super::output::ingress_hints(error.into(), |args| plan.reach().rerun(args)),
+                super::output::ingress_hints(
+                    error.into(),
+                    |args| Hint::from(plan.reach().rerun(args)),
+                    |args| plan.reach().rerun(args).line(),
+                ),
             );
             if !elsewhere {
                 return Err(error);
@@ -1324,7 +1328,7 @@ async fn ensure_uninitialized(plan: &EnrollPlan, mut client: Client) -> Result<C
         ));
     }
     machine::confirm(
-        (!plan.shaping().yes()).then(|| plan.reach().again().switch("yes")),
+        (!plan.shaping().yes()).then(|| Hint::from(plan.reach().again().switch("yes"))),
         "Reset this Server before joining the Cluster?",
     )?;
     machine::leave(&mut client, &details).await?;

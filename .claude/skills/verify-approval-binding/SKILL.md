@@ -128,7 +128,7 @@ Reread these when a diff touches them:
 - `dashboard/src/modules/machines/server-drain.server.ts`: `stillCovered`, `executeDrainOnce`, `requestServerDrain`, `previewServerDrain`.
 - `dashboard/src/modules/machines/server-operations.server.ts`: `drainPlan`, `drainRefusal`, `unseenDrain`.
 - `dashboard/src/modules/machines/server-drain-volumes.server.ts`: `noteDrainStays`, which runs after the Engine's answer and moves nothing.
-- `core/crates/ployz/src/drain.rs`: `preflight`'s first listing, `services_off`'s second, and `chosen_on`, which refuses an unlisted Server and any user Global on it, chosen or not.
+- `core/crates/ployz-client/src/drain.rs`: `preflight`'s first listing, `services_off`'s second, and `chosen_on`, which refuses an unlisted Server and any user Global on it, chosen or not.
 - `core/crates/ployz-core/src/service.rs`: `observed_global_slot`, and `core/crates/ployzd-core/src/machine/local_machine/admission.rs`: the `Scope::Full` arm (how a user's Global reaches a Drain).
 - `dashboard/src/modules/service-act/service-act.server.ts`: `claimServiceAct` (the table row above).
 - `core/crates/ployzd-core/src/machine/local_machine/turns.rs`: `admit_installation`, `finish_mutation`, `finish_shared`, `finish_admitted`, `finish_installed`, `exclusive_turn`.
