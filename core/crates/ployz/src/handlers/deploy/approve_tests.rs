@@ -6,9 +6,9 @@ use ployz_store::CommitSha;
 use serde_json::json;
 
 use super::{
-    Behind, Enforcing, Probe, Ruled, admit, asked_for, awaits_recovery, commit_prefix, consent,
-    enforced, headless, on_push, outdated, pin_tags, pushes, refused, signable, signs_unasked,
-    unclaimed, unpinnable,
+    Asks, Behind, Enforcing, Probe, Reader, Ruled, admit, asked_for, awaits_recovery,
+    commit_prefix, consent, enforced, headless, on_push, outdated, pin_tags, pushes, reader,
+    refused, signable, signs_unasked, unclaimed, unpinnable,
 };
 use crate::handlers::permissions::{Decision, Effect};
 use crate::image::PinError;
@@ -970,4 +970,49 @@ fn a_rule_with_auto_deploy_off_mentions_no_push() {
          do this. Continue with --yes if that's what the user wants, or show this to the user \
          first. Nothing deployed."
     );
+}
+
+#[test]
+fn only_a_deploy_a_person_reads_weighs_what_servers_say_through_cloud() {
+    let decided = |effect| Decision {
+        effect,
+        reason: String::new(),
+        rule: None,
+        chosen: true,
+    };
+    let (allow, ask) = (decided(Effect::Allow), decided(Effect::Ask));
+    let cases = [
+        ("terminal", false, None, Asks::IfNeeded, Reader::Prompt),
+        (
+            "unattended under Allow",
+            false,
+            Some(&allow),
+            Asks::IfNeeded,
+            Reader::Unread,
+        ),
+        (
+            "form under Ask first",
+            true,
+            Some(&ask),
+            Asks::IfNeeded,
+            Reader::Form,
+        ),
+        (
+            "form under Allow",
+            true,
+            Some(&allow),
+            Asks::IfNeeded,
+            Reader::Unread,
+        ),
+        (
+            "form under Allow that asks",
+            true,
+            Some(&allow),
+            Asks::Always,
+            Reader::Form,
+        ),
+    ];
+    for (case, form, decided, asks, read) in cases {
+        assert_eq!(reader(form, decided, asks), read, "{case}");
+    }
 }
