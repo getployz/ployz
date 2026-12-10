@@ -165,10 +165,10 @@ fn dropping_a_service_with_data_needs_more_than_a_yes() {
 }
 
 #[test]
-fn a_detailed_plan_exits_2_until_the_environment_matches() {
+fn a_detailed_plan_exits_6_until_the_environment_matches() {
     let project = Project::new(SHOP);
     let (code, json) = project.ployz(&["plan", "--detailed-exit-code"]);
-    assert_eq!(code, Some(2), "{json}");
+    assert_eq!(code, Some(6), "{json}");
     assert_eq!(project.changes().len(), 3);
     assert_eq!(project.ployz(&["apply"]).0, Some(0));
     let (code, json) = project.ployz(&["plan", "--detailed-exit-code"]);

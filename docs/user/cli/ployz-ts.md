@@ -66,7 +66,7 @@ ployz.ts → shop / staging
 `--yes --confirm-destructive`; `--yes` alone doesn't remove. Both take `--env` and `--project`,
 and `--json` for the rows.
 
-`ployz plan --detailed-exit-code` exits 2 when there are changes and 0 when there are none, so a
+`ployz plan --detailed-exit-code` exits 6 when there are changes and 0 when there are none, so a
 script can tell whether the Environment matches the file.
 
 To review a plan and apply exactly that plan later, save it:
