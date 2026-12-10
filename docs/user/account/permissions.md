@@ -28,7 +28,7 @@ Your organization has three settings, under **Organization → Permissions → A
 
 | Row | Ask first (default) | Allow |
 | --- | --- | --- |
-| **Agent deploys** | An agent's deploy waits for a person to approve it. | An agent on your computer deploys like you do. An agent [connected by link](deploy-with-ai-agents.md#switch-a-linked-agent-to-ployz-mcp) still waits. |
+| **Agent deploys** | An agent's deploy waits for a person to approve it. | An agent on your computer deploys like you do. An agent through [Remote MCP](deploy-with-ai-agents.md#switch-from-remote-mcp-to-local-mcp) still asks. |
 | **Destructive deploys** | Anything [destructive](#what-counts-as-destructive) an agent does waits for a person. | The agent confirms what it destroys, then it runs. |
 | **Server removals** | An agent removing or forgetting a server waits for a person. | The agent confirms which server goes, then it runs if its `ployz` is on an approved device, which signs the removal. Otherwise it still waits for a person. |
 
@@ -85,7 +85,7 @@ each command asks.
 ## Who counts as an agent
 
 - The [Ployz agent](agent-sidebar.md) in the dashboard.
-- An agent you [connected to Ployz Cloud](connect-an-agent.md), and `ployz mcp`.
+- An agent through [Remote MCP](connect-an-agent.md) or Local MCP (`ployz mcp`).
 - Anything signed in with [`ployz login --agent`](../cli/overview.md#log-an-agent-in), always.
 - Your own `ployz` login run by a coding agent, when Ployz recognizes it.
 

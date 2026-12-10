@@ -1,19 +1,19 @@
 ---
 title: Connect an agent to Ployz Cloud
-description: Give Claude, Codex or another MCP app the Ployz tools with a link, no CLI or token to install.
+description: Give claude.ai, ChatGPT or another MCP app the Ployz tools through Remote MCP, with no CLI or token to install.
 ---
 
-A chat app that speaks MCP, such as claude.ai or ChatGPT, can use the Ployz tools straight from Ployz Cloud. You add one link,
+A chat app that speaks MCP, such as claude.ai or ChatGPT, can use the Ployz tools straight from Ployz Cloud through **Remote MCP**. You add one link,
 sign in once in your browser, and pick the organization the agent works in. Nothing to install on
 your computer, and no token to copy.
 
 On a [Self-hosted Cloud](../self-hosting.md), use your own https address instead of
 `https://ployz.dev`, such as `https://cloud.example.com/mcp`.
 
-A coding agent on your computer, such as Claude Code or Codex, should use
-[`ployz mcp`](../cli/overview.md#give-the-agent-ployz-tools) instead. It can deploy on its own,
-while an agent connected by link always waits for you; see
-[Deploy with AI agents](deploy-with-ai-agents.md#switch-a-linked-agent-to-ployz-mcp).
+A coding agent on your computer, such as Claude Code or Codex, should use **Local MCP**,
+[`ployz mcp`](../cli/overview.md#give-the-agent-ployz-tools), instead. It can deploy on its own,
+while **Remote MCP** always asks you; see
+[Deploy with AI agents](deploy-with-ai-agents.md#switch-from-remote-mcp-to-local-mcp).
 
 ## Connect
 

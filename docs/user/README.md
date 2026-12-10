@@ -80,7 +80,7 @@ New to Ployz? Follow these steps from a first deploy to real users.
 - [Security](account/security.md): your passkeys and devices, which servers trust them, sessions and connected agents
 - [Organizations and billing](account/organizations.md): your organization, deleting it, billing
 - [Permissions](account/permissions.md): roles, tokens, and what asks a person first, in one place
-- [Deploy with AI agents](account/deploy-with-ai-agents.md): which deploys wait for you, and how to let your agent deploy on its own
+- [Deploy with AI agents](account/deploy-with-ai-agents.md): Local MCP and Remote MCP, which deploys wait for you, and how to let your agent deploy on its own
 - [Try Ployz without an account](account/try-without-an-account.md): let an agent start in a sandbox, then claim it
 - [Notifications](account/notifications.md): choose which emails you get, and unsubscribe from one
 
@@ -88,7 +88,7 @@ New to Ployz? Follow these steps from a first deploy to real users.
 
 - [Production checklist](production-checklist.md): before you move real users
 - [The Ployz agent](account/agent-sidebar.md): ask the dashboard's agent to look around or deploy, and approve each deploy
-- [Connect an agent to Ployz Cloud](account/connect-an-agent.md): add Ployz to Claude, Codex or another MCP app with a link
+- [Connect an agent to Ployz Cloud](account/connect-an-agent.md): add Ployz to claude.ai, ChatGPT or another MCP app through Remote MCP
 - [CLI and coding agents](cli/overview.md): install the CLI, set up your coding agent, MCP tools, tokens for CI
 - [Self-host Ployz Cloud](self-hosting.md): run the dashboard on your own infrastructure
 
