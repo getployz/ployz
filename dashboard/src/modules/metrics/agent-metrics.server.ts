@@ -53,7 +53,10 @@ export const answerMetrics = Effect.fn("Metrics.answerForAgent")(function* (
     ...(subject.kind === "service" ? { namespace: subject.namespace, service: subject.service } : { machine: subject.server.machine }),
     ...(readable !== null && { namespaces: readable }),
   };
-  const [crashes, counted] = yield* Effect.all([readCrashEvents(organizationId, range, crashFilter), countCrashEvents(organizationId, range, crashFilter)]);
+  const [crashes, counted] = yield* Effect.all([
+    readCrashEvents(organizationId, range, crashFilter),
+    countCrashEvents(organizationId, range, crashFilter),
+  ], { concurrency: "unbounded" });
   const notes: string[] = [];
   let metrics: MetricsAnswer["metrics"] = [];
   let services: MetricsAnswer["services"];
@@ -88,7 +91,10 @@ export const answerMetrics = Effect.fn("Metrics.answerForAgent")(function* (
     }
     // Only the newest buckets can be a Service's reading of now, so the read starts there.
     const recent = { window: { from: Math.max(window.from, window.to - FRESH_STEPS * range.stepMs), to: window.to }, stepMs: range.stepMs };
-    const [serviceRowsHere, owned] = yield* Effect.all([readMachineServiceRows(organizationId, recent, machine, readable), owners(organizationId)]);
+    const [serviceRowsHere, owned] = yield* Effect.all([
+      readMachineServiceRows(organizationId, recent, machine, readable),
+      owners(organizationId),
+    ], { concurrency: "unbounded" });
     const named = new Map(owned.map((row): [string, NamespaceOwner] => [row.namespace, { project: row.project, environment: row.environment }]));
     services = serviceUses(serviceRowsHere, recent.window, range.stepMs, silent !== undefined, named);
   }

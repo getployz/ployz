@@ -221,7 +221,7 @@ const readEnvironmentResourceIds = Effect.fn("ConfigStore.readEnvironmentResourc
     storeTry(() => store.read(organizationId, { query: "services", environment })),
     storeTry(() => store.read(organizationId, { query: "volumes", environment })),
     storeTry(() => store.read(organizationId, { query: "configs", environment })),
-  ]);
+  ], { concurrency: "unbounded" });
   return {
     services: new Set(servicesView.services.map((service) => service.id)),
     volumes: new Set(volumesView.volumes.map((volume) => volume.id)),

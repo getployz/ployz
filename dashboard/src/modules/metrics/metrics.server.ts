@@ -7,10 +7,10 @@ import { observeConfigured } from "#/modules/observe-store/clickhouse.server";
 import { requireAccess } from "#/modules/organization/access.server";
 import { AppConfig } from "#/server/config.server";
 import { resolveRange } from "#/lib/time-range";
-import { hostHistory, markerOf, serviceHistory, type CrashEvent, type DiskRow, type MetricRow } from "./metrics-history";
+import { hostHistory, markerOf, serviceHistory, servicePoints, type CrashEvent, type DiskRow, type MetricRow } from "./metrics-history";
 import { silentSince, stepFor } from "./metrics-series";
-import { readCrashEvents, readEachServiceCrashEvents, readHostReadings, readOrganizationHostMeterReadings, readServiceReadings, type StoreRange } from "./metrics-store.server";
-import type { EnvironmentCrashes, HostHistory, MetricRead, MetricWindow, OrganizationServerMetersRead, ReadEnvironmentCrashesInput, ReadOrganizationServerMetersInput, ReadRuntimeServiceMetricsInput, ReadServerMetricsInput, ReadServiceMetricsInput, ServiceHistory } from "./metrics";
+import { readCrashEvents, readEachServiceCrashEvents, readHostReadings, readMachineServiceRows, readOrganizationHostMeterReadings, readServiceReadings, type StoreRange } from "./metrics-store.server";
+import { serverServiceUsageKey, type EnvironmentCrashes, type HostHistory, type MetricRead, type MetricWindow, type OrganizationServerMetersRead, type ReadEnvironmentCrashesInput, type ReadOrganizationServerMetersInput, type ReadRuntimeServiceMetricsInput, type ReadServerMetricsInput, type ReadServerServiceUsageInput, type ReadServiceMetricsInput, type ServerServiceUsageRead, type ServiceHistory, type ServicePoint } from "./metrics";
 
 /** Runs `reading` against this Cloud's ClickHouse, or answers that metrics aren't enabled. */
 const readStore = Effect.fn("Metrics.readStore")(function* <History, E, R>(
@@ -37,8 +37,10 @@ const readService = Effect.fn("Metrics.readService")(function* (organizationId: 
     return asRead(range, rows, crashes, rows.length > 0 ? at : null);
   }
   return yield* readStore(window, at, (range) => Effect.gen(function* () {
-    const crashes = yield* readCrashEvents(organizationId, range, { namespace, service });
-    const { rows, latest } = yield* readServiceReadings(organizationId, range, namespace, service);
+    const [crashes, { rows, latest }] = yield* Effect.all([
+      readCrashEvents(organizationId, range, { namespace, service }),
+      readServiceReadings(organizationId, range, namespace, service),
+    ], { concurrency: "unbounded" });
     return asRead(range, rows, crashes, latest);
   }));
 });
@@ -144,4 +146,40 @@ export const readOrganizationServerMeters = Effect.fn("Metrics.readOrganizationS
     servers[machineId] = asMachineRead(rowsByMachine.get(machineId) ?? [], latestByMachine.get(machineId) ?? null);
   }
   return { type: "servers", window, at, servers } satisfies OrganizationServerMetersRead;
+});
+
+/** CPU and memory points for every Service running on one Server, in one batched ClickHouse query. */
+export const readServerServiceUsage = Effect.fn("Metrics.readServerServiceUsage")(function* (
+  actor: Actor, input: ReadServerServiceUsageInput,
+) {
+  const { organization } = yield* requireAccess(actor, input.organizationSlug, "metrics:read");
+  const at = yield* Clock.currentTimeMillis;
+  const window = resolveRange(input, at);
+  const range: StoreRange = { window, stepMs: stepFor(window) };
+  if (import.meta.env.DEV && (yield* AppConfig).verify.metrics) {
+    const { verifyServiceData } = yield* Effect.promise(() => import("./metrics.verify-fixture"));
+    const services: Record<string, readonly ServicePoint[]> = {};
+    for (const service of ["web", "api", "worker", "postgres"] as const) {
+      const { rows } = verifyServiceData(service, range);
+      const here = rows.filter((row) => row.machine === input.machineId);
+      if (here.length > 0) {
+        services[serverServiceUsageKey("shop-production", service)] = servicePoints(here, range.window, range.stepMs);
+      }
+    }
+    return { type: "services", window, at, stepMs: range.stepMs, services } satisfies ServerServiceUsageRead;
+  }
+  if (!(yield* observeConfigured)) return { type: "not_configured", window, at } satisfies ServerServiceUsageRead;
+  const rows = yield* readMachineServiceRows(organization.id, range, input.machineId, null);
+  const byService = new Map<string, MetricRow[]>();
+  for (const row of rows) {
+    const key = serverServiceUsageKey(row.namespace, row.service);
+    const list = byService.get(key);
+    if (list) list.push(row);
+    else byService.set(key, [row]);
+  }
+  const services: Record<string, readonly ServicePoint[]> = {};
+  for (const [key, group] of byService) {
+    services[key] = servicePoints(group, range.window, range.stepMs);
+  }
+  return { type: "services", window, at, stepMs: range.stepMs, services } satisfies ServerServiceUsageRead;
 });

@@ -9,6 +9,7 @@ import { SettingsRow, SettingsSection } from "#/components/settings/settings-sec
 import { toErrorMessage } from "#/lib/error-message";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
+import { Skeleton } from "#/components/ui/skeleton";
 import { Spinner } from "#/components/ui/spinner";
 import { OPERATE_REFUSED } from "#/modules/machines/server-policy.hooks";
 import { bytesText } from "#/modules/metrics/metric-chart-data";
@@ -45,7 +46,13 @@ function entryHint(entry: TrashEntry) {
  */
 export function ServerTrashSection({ organizationSlug, server }: { organizationSlug: string; server: { id: string; name: string } }) {
   const { data } = useQuery(serverTrash(organizationSlug, server.id));
-  if (data === undefined) return null;
+  if (data === undefined) {
+    return (
+      <SettingsSection id="server-trash" title="Trash" description={DESCRIPTION}>
+        <Skeleton aria-hidden="true" className="h-14 w-full rounded-lg" />
+      </SettingsSection>
+    );
+  }
   if (data.kind === "unread") {
     return (
       <SettingsSection id="server-trash" title="Trash" description={DESCRIPTION}>

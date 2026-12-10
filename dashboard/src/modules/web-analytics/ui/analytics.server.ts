@@ -44,11 +44,12 @@ const siteRow = Effect.fn("WebAnalyticsView.site")(function* (organizationId: st
 
 /** Whether the Organization may see this Environment's analytics: its plan, then whether the Environment counts. */
 const gateFor = Effect.fn("WebAnalyticsView.gate")(function* (organizationId: string, environmentId: string) {
-  const plan = yield* analyticsPlan();
-  const entitled = yield* includesMonitoring(organizationId);
-  const clickhouse = yield* observeConfigured;
-  const site = plan === "self-host-off" || !entitled || !clickhouse ? undefined : yield* siteRow(organizationId, environmentId);
-  return analyticsGate(plan, entitled, clickhouse, site);
+  const [plan, clickhouse] = yield* Effect.all([analyticsPlan(), observeConfigured], { concurrency: "unbounded" });
+  const [entitled, site] = yield* Effect.all([
+    includesMonitoring(organizationId),
+    plan === "self-host-off" || !clickhouse ? Effect.succeed(undefined) : siteRow(organizationId, environmentId),
+  ], { concurrency: "unbounded" });
+  return analyticsGate(plan, entitled, clickhouse, entitled ? site : undefined);
 });
 
 const siteOf = Effect.fn("WebAnalyticsView.siteOf")(function* (organizationId: string, environmentId: string, timezone: string) {
@@ -64,9 +65,11 @@ export const readAnalyticsView = Effect.fn("WebAnalyticsView.read")(function* (a
   const { site } = open;
 
   const { drizzle } = yield* Database;
-  const goals = yield* drizzle.select({ id: analyticsGoal.id, name: analyticsGoal.name, pathPattern: analyticsGoal.pathPattern })
-    .from(analyticsGoal).where(eq(analyticsGoal.environmentId, input.environmentId)).orderBy(asc(analyticsGoal.createdAt));
-  const siteQuery = yield* siteOf(organization.id, input.environmentId, site.timezone);
+  const [goals, siteQuery] = yield* Effect.all([
+    drizzle.select({ id: analyticsGoal.id, name: analyticsGoal.name, pathPattern: analyticsGoal.pathPattern })
+      .from(analyticsGoal).where(eq(analyticsGoal.environmentId, input.environmentId)).orderBy(asc(analyticsGoal.createdAt)),
+    siteOf(organization.id, input.environmentId, site.timezone),
+  ], { concurrency: "unbounded" });
 
   const now = yield* Clock.currentTimeMillis;
   const { range, interval } = resolveRange(isRangeSpec(input.range) ? input.range : DEFAULT_RANGE, site.timezone, now);

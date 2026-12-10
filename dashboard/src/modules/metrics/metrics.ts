@@ -44,6 +44,14 @@ export const ReadOrganizationServerMetersInput = Schema.Struct({
 });
 export type ReadOrganizationServerMetersInput = typeof ReadOrganizationServerMetersInput.Type;
 
+export const ReadServerServiceUsageInput = Schema.Struct({
+  organizationSlug: Schema.NonEmptyString,
+  machineId: rustMachineIdSchema,
+  from: RangeEdge,
+  to: RangeEdge,
+});
+export type ReadServerServiceUsageInput = typeof ReadServerServiceUsageInput.Type;
+
 /** The range a read covers, in Unix milliseconds. */
 export type MetricWindow = { readonly from: number; readonly to: number };
 
@@ -111,3 +119,16 @@ export type MetricRead<History> =
 export type OrganizationServerMetersRead =
   | { readonly type: "not_configured"; readonly window: MetricWindow; readonly at: number }
   | { readonly type: "servers"; readonly window: MetricWindow; readonly at: number; readonly servers: Readonly<Record<string, MetricRead<HostHistory>>> };
+
+export const serverServiceUsageKey = (namespace: string, service: string) => `${namespace}\0${service}`;
+
+/** Batched CPU and memory points for every Service running on one Server, keyed by `serverServiceUsageKey`. */
+export type ServerServiceUsageRead =
+  | { readonly type: "not_configured"; readonly window: MetricWindow; readonly at: number }
+  | {
+    readonly type: "services";
+    readonly window: MetricWindow;
+    readonly at: number;
+    readonly stepMs: number;
+    readonly services: Readonly<Record<string, readonly ServicePoint[]>>;
+  };
