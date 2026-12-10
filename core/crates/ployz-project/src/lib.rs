@@ -9,6 +9,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use oxc_allocator::Allocator;
+use oxc_ast::ast::{Argument, CallExpression};
+use oxc_ast_visit::{Visit, walk};
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
@@ -24,6 +26,8 @@ const DSL_NAME: &str = "ployz";
 const CPU: Duration = Duration::from_secs(2);
 const HEAP: usize = 64 * 1024 * 1024;
 const STACK: usize = 1024 * 1024;
+const MAX_MODULES: usize = 256;
+const MAX_SOURCE: usize = 4 * 1024 * 1024;
 
 /// The DSL's source, for editors: it imports its types from `./template-spec.d.ts`.
 pub const DSL_SOURCE: &str = DSL;
@@ -48,6 +52,8 @@ pub enum EvalError {
     Thrown(String),
     #[error("ployz.ts ran longer than {} seconds.", CPU.as_secs())]
     TooLong,
+    #[error("ployz.ts and its imports are over {MAX_MODULES} files or 4 MB.")]
+    TooLarge,
     #[error("ployz.ts must `export default project(...)`.")]
     NoProject,
 }
@@ -58,50 +64,52 @@ pub struct Modules {
     root: PathBuf,
     entry: PathBuf,
     sources: BTreeMap<PathBuf, String>,
+    uses: BTreeSet<String>,
 }
 
 impl Modules {
     /// `file` and every module it imports, inside `root`.
     pub fn read(root: &Path, file: &Path) -> Result<Self, EvalError> {
         let root = normalize(root);
+        let real_root = std::fs::canonicalize(&root).map_err(|source| EvalError::Read {
+            path: root.clone(),
+            source,
+        })?;
         let entry = absolute(&root, file)?;
         let mut sources = BTreeMap::new();
+        let mut uses = BTreeSet::new();
+        let mut total = 0_usize;
         let mut queue = vec![entry.clone()];
         while let Some(path) = queue.pop() {
             if sources.contains_key(&path) {
                 continue;
             }
-            let source = read(&path)?;
-            for specifier in imports(&path, &source)? {
+            let source = read_inside(&real_root, &root, &path)?;
+            total = total.saturating_add(source.len());
+            if sources.len() >= MAX_MODULES || total > MAX_SOURCE {
+                return Err(EvalError::TooLarge);
+            }
+            let parsed = scan(&path, &source)?;
+            for specifier in parsed.imports {
                 if specifier != DSL_NAME {
                     queue.push(resolve(&root, &path, &specifier)?);
                 }
             }
+            uses.extend(parsed.uses);
             sources.insert(path, source);
         }
         Ok(Self {
             root,
             entry,
             sources,
+            uses,
         })
     }
 
     /// Every `use("…")` the modules make, for the caller to fetch first.
     #[must_use]
     pub fn uses(&self) -> BTreeSet<String> {
-        let mut found = BTreeSet::new();
-        for source in self.sources.values() {
-            for call in source.split("use(").skip(1) {
-                let call = call.trim_start();
-                let Some(quote) = call.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
-                    continue;
-                };
-                if let Some(id) = call.get(1..).and_then(|rest| rest.split(quote).next()) {
-                    found.insert(id.to_owned());
-                }
-            }
-        }
-        found
+        self.uses.clone()
     }
 
     /// SHA-256 over each module's path in the repository and its text.
@@ -127,18 +135,42 @@ pub struct Evaluation<'a> {
     pub catalog: BTreeMap<String, Value>,
 }
 
-fn imports(path: &Path, source: &str) -> Result<Vec<String>, EvalError> {
+struct Scanned {
+    imports: Vec<String>,
+    uses: BTreeSet<String>,
+}
+
+#[derive(Default)]
+struct UseCalls(BTreeSet<String>);
+
+impl<'a> Visit<'a> for UseCalls {
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if call.callee.without_parentheses().is_specific_id("use")
+            && let Some(Argument::StringLiteral(id)) = call.arguments.first()
+        {
+            self.0.insert(id.value.as_str().to_owned());
+        }
+        walk::walk_call_expression(self, call);
+    }
+}
+
+fn scan(path: &Path, source: &str) -> Result<Scanned, EvalError> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, source_type(path)).parse();
     if let Some(error) = parsed.diagnostics.first() {
         return Err(syntax(path, source, error));
     }
-    Ok(parsed
-        .module_record
-        .requested_modules
-        .keys()
-        .map(|specifier| specifier.as_str().to_owned())
-        .collect())
+    let mut uses = UseCalls::default();
+    uses.visit_program(&parsed.program);
+    Ok(Scanned {
+        imports: parsed
+            .module_record
+            .requested_modules
+            .keys()
+            .map(|specifier| specifier.as_str().to_owned())
+            .collect(),
+        uses: uses.0,
+    })
 }
 
 fn source_type(path: &Path) -> SourceType {
@@ -168,11 +200,21 @@ fn syntax(path: &Path, source: &str, error: &oxc_diagnostics::OxcDiagnostic) -> 
     }
 }
 
-fn read(path: &Path) -> Result<String, EvalError> {
-    std::fs::read_to_string(path).map_err(|source| EvalError::Read {
+fn read_inside(real_root: &Path, root: &Path, path: &Path) -> Result<String, EvalError> {
+    let unreadable = |source| EvalError::Read {
         path: path.to_owned(),
         source,
-    })
+    };
+    let real = std::fs::canonicalize(path).map_err(unreadable)?;
+    if !real.starts_with(real_root) {
+        let shown = path.strip_prefix(root).unwrap_or(path);
+        return Err(EvalError::Import(shown.display().to_string()));
+    }
+    let size = std::fs::metadata(&real).map_err(unreadable)?.len();
+    if size > u64::try_from(MAX_SOURCE).unwrap_or(u64::MAX) {
+        return Err(EvalError::TooLarge);
+    }
+    std::fs::read_to_string(&real).map_err(unreadable)
 }
 
 fn normalize(path: &Path) -> PathBuf {

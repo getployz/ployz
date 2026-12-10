@@ -16,7 +16,6 @@ pub(super) fn tools() -> [Tool; 2] {
             PLAN,
             "Plan ployz.ts",
             "Show what the repository's ployz.ts changes in an Environment: each Service, Volume and Config it creates, changes or removes, edits made in the dashboard it would undo, and secrets not set yet. Changes nothing.",
-            false,
         )
         .annotate(
             ToolAnnotations::new()
@@ -29,7 +28,6 @@ pub(super) fn tools() -> [Tool; 2] {
             APPLY,
             "Apply ployz.ts",
             "Stage what ployz.ts changes in an Environment; deploy ships it. A plan that removes something is refused here: the person runs ployz apply to confirm it.",
-            true,
         )
         .annotate(
             ToolAnnotations::new()
@@ -41,23 +39,11 @@ pub(super) fn tools() -> [Tool; 2] {
     ]
 }
 
-fn tool(name: &'static str, title: &'static str, about: &'static str, apply: bool) -> Tool {
-    let (key, description) = if apply {
-        (
-            "plan",
-            "A plan ployz_ts_plan saved with out; refused if anything moved since.",
-        )
-    } else {
-        (
-            "out",
-            "Save the plan to this path, for ployz_ts_apply's plan.",
-        )
-    };
+fn tool(name: &'static str, title: &'static str, about: &'static str) -> Tool {
     let properties = json!({
         "file": { "type": "string", "description": "Path to ployz.ts. Default: the nearest one from the working directory up." },
         "project": { "type": "string", "description": "Project. Default: the linked or only one." },
         "env": { "type": "string", "description": "Environment. Default: the Project's Default Environment." },
-        key: { "type": "string", "description": description },
     });
     let mut input = JsonObject::new();
     input.insert("type".to_owned(), json!("object"));
@@ -73,8 +59,7 @@ fn arguments(tool: &str, input: &JsonObject, intent: &str) -> Result<Vec<String>
         "--json".to_owned(),
         verb.to_owned(),
     ];
-    let saved = if verb == "apply" { "plan" } else { "out" };
-    for key in ["file", "project", "env", saved] {
+    for key in ["file", "project", "env"] {
         match input.get(key) {
             Some(Value::String(value)) => args.push(format!("--{key}={value}")),
             Some(_) => return Err(format!("{key} must be a string.")),
@@ -101,6 +86,7 @@ pub(super) async fn run(
     let output = tokio::process::Command::new(exe)
         .args(&args)
         .env("PLOYZ_CONFIG", config)
+        .env(crate::env::LOGIN, "agent")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -128,7 +114,7 @@ mod tests {
 
     #[test]
     fn an_agent_never_says_yes_for_the_person() {
-        let input = json!({ "file": "--yes", "env": "-y", "plan": "p.json", "yes": true });
+        let input = json!({ "file": "--yes", "env": "-y", "out": "/etc/passwd", "yes": true });
         let serde_json::Value::Object(input) = input else {
             unreachable!("a JSON object literal")
         };
@@ -141,7 +127,6 @@ mod tests {
                 "apply",
                 "--file=--yes",
                 "--env=-y",
-                "--plan=p.json"
             ]
         );
     }
