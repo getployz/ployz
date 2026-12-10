@@ -257,9 +257,7 @@ fn domain_drifted(existing: &SavedServiceIntent, last: Option<&AddDomain>) -> bo
         })
 }
 
-/// A Setting the file decides even where it says nothing: left out, it goes back to its default.
-/// The source, its credential, the name others reach it at and the auto-deploy rule aren't.
-const fn file_owned(setting: ServiceSetting) -> bool {
+const fn resets_when_left_out(setting: ServiceSetting) -> bool {
     !matches!(
         setting,
         ServiceSetting::Image
@@ -836,7 +834,7 @@ impl ServiceDiff<'_> {
             let Ok(setting) = ServiceSetting::parse(key) else {
                 continue;
             };
-            if !file_owned(setting) {
+            if !resets_when_left_out(setting) {
                 continue;
             }
             let mut config = existing.config.clone();
