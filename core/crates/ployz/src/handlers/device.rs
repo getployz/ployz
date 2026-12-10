@@ -35,7 +35,7 @@ use crate::device::{
     DeviceSigning, key, refuse_another_key, refuse_unpinned, show_join, sign_join,
 };
 pub(super) use pin::seal_to;
-pub(crate) use pin::{join_pin, pin, pin_command};
+pub(crate) use pin::{pin, pin_command};
 
 pub(crate) fn group(command: Command) -> Command {
     command.about("Approve the devices that can exec and port-forward")
@@ -159,19 +159,7 @@ pub(crate) async fn approve_own(client: &Client, config: &Path) -> Result<Device
     Ok(key.code())
 }
 
-/// This computer's Device key beside `config`, made now if it has none.
-pub(crate) fn own_key(config: &Path) -> Result<DeviceKey, Error> {
-    let path = key::path(config);
-    let secret = match key::load(&path)? {
-        Some(secret) => secret,
-        None => {
-            let secret = key::generate();
-            key::store(&path, &secret)?;
-            key::load(&path)?.unwrap_or(secret)
-        }
-    };
-    Ok(key::public(&secret))
-}
+pub(crate) use crate::device::own_key;
 
 /// Approve this computer's own Device on every Server it reaches. The key comes from this
 /// computer's own file, never from Ployz Cloud, though with no `--connect` the route may run

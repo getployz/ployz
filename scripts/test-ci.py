@@ -30,7 +30,8 @@ class CiTest(unittest.TestCase):
             (["core/crates/ployz-store/src/lib.rs"], {"contracts", "rust-lint", "rust-tests", "cloud"}),
             (["core/crates/ployz-agent-tools/tests/snapshots/agent_tools.json"], {"contracts", "rust-lint", "rust-tests", "cloud"}),
             (["core/crates/ployz-decide/src/order.rs"], {"contracts", "rust-lint", "rust-tests", "cloud"}),
-            (["core/crates/ployz/src/deploy/planning.rs"], {"contracts", "rust-lint", "rust-tests", "cloud"}),
+            (["core/crates/ployz-client/src/deploy/planning.rs"], {"contracts", "rust-lint", "rust-tests", "cloud"}),
+            (["core/crates/ployz/src/main.rs"], {"contracts", "rust-lint", "rust-tests"}),
             (["core/crates/ployz-core/src/volume_copy.rs"], {"contracts", "rust-lint", "rust-tests", "uptime", "cloud"}),
             (["core/crates/ployz-model/src/domain/rotation.rs"], {"contracts", "rust-lint", "rust-tests", "uptime", "cloud"}),
             (["core/crates/ployz-model/src/value.rs"], {"contracts", "rust-lint", "rust-tests", "uptime", "cloud"}),
@@ -112,7 +113,7 @@ class CiTest(unittest.TestCase):
     def test_sdk_and_config_wasm_crates_follow_their_path_dependencies(self):
         self.assertEqual(
             ci["sdk_and_config_wasm_crates"](),
-            {"ployz-sdk", "ployz-config-wasm", "ployz", "ployz-core", "ployz-model", "ployz-authority", "ployz-decide", "ployz-store", "ployz-agent-tools", "ployz-build", "ployz-ui", "ployz-connect"},
+            {"ployz-sdk", "ployz-config-wasm", "ployz-client", "ployz-core", "ployz-model", "ployz-authority", "ployz-decide", "ployz-store", "ployz-agent-tools", "ployz-build", "ployz-ui", "ployz-connect"},
         )
 
     def test_agent_tool_changes_run_the_tool_tests(self):

@@ -88,7 +88,7 @@ pub(in crate::handlers) fn init(
             machine::inspect_token(&mut target, token_request.clone()).await?;
         if details.phase != LocalMachinePhase::Uninitialized {
             machine::confirm(
-                reset_asks.clone(),
+                reset_asks.clone().map(Hint::from),
                 "Reset the Server before initialising a new Cluster?",
             )?;
             machine::leave(&mut target, &details).await?;
@@ -191,7 +191,11 @@ pub(in crate::handlers) fn init(
             .map_err(|error| {
                 crate::enrollment::output::ingress_incomplete(
                     "Server initialized",
-                    crate::enrollment::output::ingress_hints(error.into(), recovery),
+                    crate::enrollment::output::ingress_hints(
+                        error.into(),
+                        |args| Hint::from(recovery(args)),
+                        |args| recovery(args).line(),
+                    ),
                     Hint::Next(ingress_recovery.clone()),
                 )
             })

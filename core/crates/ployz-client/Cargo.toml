@@ -1,0 +1,84 @@
+[package]
+name = "ployz-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+base64 = "0.22.1"
+chrono = { version = "0.4.41", default-features = false, features = ["clock", "serde"] }
+crossterm = "0.29.0"
+fastrand = "2.5.0"
+flate2 = "1.1.9"
+futures-util = "0.3.32"
+getrandom = "0.4.3"
+globset = { version = "0.4.20", default-features = false }
+hex = "0.4.3"
+hmac = "0.13.0"
+http = "1.4.0"
+hyper-util = { version = "0.1.20", features = ["tokio"] }
+indicatif = { version = "0.18.6", default-features = false, features = ["unicode-width"] }
+ipnet = "2.12.1"
+iroh = { version = "1.2", default-features = false, features = ["tls-ring"] }
+oci-client = { version = "0.17.0", default-features = false }
+opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client"] }
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }
+ployz-agent-tools.workspace = true
+ployz-build.workspace = true
+ployz-connect = { workspace = true, features = ["ui"] }
+ployz-core.workspace = true
+ployz-decide.workspace = true
+ployz-store.workspace = true
+ployz-ui.workspace = true
+regex = "1.13.1"
+reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls-no-provider"] }
+rustix = { version = "1.1.4", features = ["event", "fs", "process", "termios"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+serde_norway = "0.9.42"
+sha2 = "0.11.0"
+shell-words = "1.1.1"
+signal-hook = "0.3.18"
+socket2 = "0.6.5"
+tar = "0.4.46"
+tempfile = "3.27.0"
+thiserror = "2.0.20"
+tokio = { version = "1.53.1", features = ["io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-stream = "0.1.19"
+tokio-util = "0.7.19"
+tonic = { version = "0.13.1", features = ["gzip", "transport"] }
+tower = { version = "0.5.3", features = ["util"] }
+tracing = "0.1.44"
+tracing-opentelemetry = { version = "0.34.0", default-features = false }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt", "registry", "std"] }
+ts-rs.workspace = true
+unicode-segmentation = "1.13.3"
+unicode-width = { version = "0.2.2", default-features = false }
+url = "2.5.8"
+uuid = { version = "1.24.0", features = ["v4", "v7"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { version = "0.29.0", default-features = false, features = ["fs"] }
+
+[features]
+test-support = []
+verify-faults = ["ployz-connect/verify-faults"]
+
+[dev-dependencies]
+anstream = "1.0.0"
+bytes = "1.12.1"
+http-body-util = "0.1.5"
+hyper = { version = "1.11.0", features = ["client", "http2", "server"] }
+ployz-build = { workspace = true, features = ["test-support"] }
+ployz-connect = { workspace = true, features = ["test-support"] }
+ployz-core = { workspace = true, features = ["test-keypair"] }
+ployz-store = { workspace = true, features = ["test-support"] }
+ployz-testkit.workspace = true
+ployz-ui = { workspace = true, features = ["test-support"] }
+tokio = { version = "1.53.1", features = ["test-util"] }
+tokio-stream = { version = "0.1.19", features = ["net"] }
+
+[lints]
+workspace = true

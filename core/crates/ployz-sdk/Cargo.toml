@@ -19,7 +19,7 @@ eval = []
 url = "2.5.8"
 napi = { version = "2.16.17", default-features = false, features = ["napi4", "async", "tokio_rt", "serde-json"] }
 napi-derive = "2.16.13"
-ployz = { path = "../ployz" }
+ployz-client.workspace = true
 ployz-core.workspace = true
 ployz-agent-tools.workspace = true
 ployz-store.workspace = true

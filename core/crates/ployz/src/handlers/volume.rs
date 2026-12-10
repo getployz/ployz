@@ -553,7 +553,7 @@ pub(super) fn inspect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
     }
     let next = places
         .as_ref()
-        .map(|places| places.pull_now(root, &listing.volume.name))
+        .map(|places| mirror::pull_now(places, root, &listing.volume.name))
         .unwrap_or_default();
     out.reply(&value, || {
         crate::ui::record(&record);
