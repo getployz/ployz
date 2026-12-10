@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Effect, Schema } from "effect";
@@ -6,6 +6,7 @@ import { CheckIcon } from "lucide-react";
 import { prefetchRemote } from "#/collections/route-data";
 import { DashboardPage } from "#/components/dashboard-page";
 import { Button } from "#/components/ui/button";
+import { Skeleton } from "#/components/ui/skeleton";
 import { Spinner } from "#/components/ui/spinner";
 import { toErrorMessage } from "#/lib/error-message";
 import { cn } from "#/lib/utils";
@@ -55,6 +56,29 @@ export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_org/~
  * app, each of which can wait. Every page of the Organization opens here until it finishes.
  */
 function SetupPage() {
+  return (
+    <DashboardPage width="content" title="Set up your organization" className="max-w-2xl">
+      <Suspense fallback={<SetupStepsPending />}>
+        <SetupSteps />
+      </Suspense>
+    </DashboardPage>
+  );
+}
+
+function SetupStepsPending() {
+  return (
+    <div aria-hidden className="flex flex-col gap-3">
+      {STEPS.map((step) => (
+        <div key={step} className="flex items-center gap-3 rounded-xl border border-transparent bg-muted/50 p-4">
+          <Skeleton className="size-6 shrink-0 rounded-full" />
+          <Skeleton className="h-5 w-52 max-w-full" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SetupSteps() {
   const { organizationSlug } = Route.useParams();
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
@@ -78,8 +102,7 @@ function SetupPage() {
   });
 
   return (
-    <DashboardPage width="content" title="Set up your organization" className="max-w-2xl">
-      <ol className="flex flex-col gap-3">
+    <ol className="flex flex-col gap-3">
         <Step n={1} title="Choose how visitors reach your apps" {...stepProps("traffic")}
           summary={hasServer ? "Your servers chose already. Change it under Servers, Public networking."
             : traffic.plan === null ? null
@@ -126,7 +149,6 @@ function SetupPage() {
           </div>
         </Step>
       </ol>
-    </DashboardPage>
   );
 }
 

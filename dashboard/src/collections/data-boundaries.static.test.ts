@@ -170,7 +170,6 @@ const ON_DEMAND_READS = {
   serverMetricsQueryOptions: "asks a Server live, so a slow Server would hold the page; each Servers list row reads its own Server after the list shows, and the Resources section waits on it",
   runtimeServiceMetricsQueryOptions:"asks every Server live, so a slow Server would hold the page; each Running here row waits on its own",
   clusterIngressObservationQueryOptions: "asks every Server live for the doors it holds, so a slow Cluster never holds Settings; the section shows the stored state until it answers",
-  privateAccessQueryOptions: "asks every Server live for its router, so a slow Cluster never holds Integrations; the section shows no hint until it answers",
   lastAnswerOptions: "fetches nothing: it holds the Servers' last answer to a Connect or Turn off made in this tab",
   planDoorsSwitchQueryOptions: "the switch's own review of what changes, read when its Review step opens",
   deployPlanQueryOptions: "read ahead by the canvas bar only while the Environment holds changes to deploy, and taken by Deploy only while fresh; a Deploy without it reads its plan itself",

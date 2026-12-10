@@ -117,7 +117,7 @@ function LogViewer({ selection }: { selection: ContainerLogSelection }) {
     : failures.length ? null
     : <LogEmpty title="No logs yet">Output shows up here as soon as the service writes any.</LogEmpty>;
   return <div className="flex min-h-0 grow flex-col gap-3">
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex min-h-9 flex-wrap items-center gap-2">
       <Input aria-label={historyOn ? "Search logs" : "Search loaded logs"} placeholder={historyOn ? "Search logs" : "Search loaded logs"} value={search} onChange={event => setSearch(event.target.value)} className="min-w-40 flex-1" />
       {servicesVary ? <LogFilter label="All services" value={service} onChange={setService} options={services.map(name => [name, name])} /> : null}
       {machinesVary ? <LogFilter label="All servers" value={machine} onChange={setMachine} options={[...machines]} /> : null}
@@ -125,16 +125,6 @@ function LogViewer({ selection }: { selection: ContainerLogSelection }) {
         {LEVELS.map(level => <ToggleGroupItem key={level} value={level} className="capitalize">{level}</ToggleGroupItem>)}
       </ToggleGroup>
     </div>
-    {status && !status.history ? <ObserveOffState title="Log history isn’t set up" action={<a href={LOG_HISTORY_DOCS} target="_blank" rel="noreferrer" className={linkClass}>Set up log history</a>}>
-      Live output still works. Add ClickHouse to keep logs and search them.
-    </ObserveOffState> : null}
-    {off.onLocal ? <ObserveOffState title="This service isn’t sending logs yet" action={<Redeploy selection={selection} />}>
-      It started before logs were kept. Redeploy it to start sending them.
-    </ObserveOffState> : null}
-    {off.silent.map(server => <ObserveOffState key={server.machineId} title={`${serverNames.get(server.machineId) ?? "A server"} ${server.silentMs === null ? "hasn’t sent logs yet" : `hasn’t sent logs for ${Math.floor(server.silentMs / 60_000)} minutes`}`}
-      action={<Link to="/cloud/$organizationSlug/~/servers/$serverId" params={{ organizationSlug: selection.organizationSlug, serverId: server.machineId }} className={linkClass}>Open {serverNames.get(server.machineId) ?? "server"}</Link>}>
-      Its log collector may be stopped or unable to reach Cloud, or the service may be quiet. Live output still works.
-    </ObserveOffState>)}
     {searching ? <p className="text-muted-foreground">Showing stored logs that match. Clear the search to follow live logs.</p> : null}
     {offline && rows.length ? <p className="text-muted-foreground">Your servers are offline, so these are the latest logs they sent. {offlineLink}</p> : null}
     {refused && rows.length ? <p role="alert" className="text-muted-foreground">Couldn’t reach the log stream, so new lines are paused. Trying again…</p> : null}
@@ -145,7 +135,7 @@ function LogViewer({ selection }: { selection: ContainerLogSelection }) {
     </Alert> : null}
     <div className="flex min-h-0 flex-1 flex-col">
       <LogHeader time={LOG_TIME_COLUMN.container}>Message</LogHeader>
-      {historyPending ? <LogSkeleton rows={1} label="Loading older logs" time={LOG_TIME_COLUMN.container} /> : null}
+      {historyPending && loaded.length > 0 ? <LogSkeleton rows={1} label="Loading older logs" time={LOG_TIME_COLUMN.container} /> : null}
       {historyError ? <div role="alert" className="flex items-center gap-2"><span>Couldn’t load older logs.</span> <Button variant="ghost" size="sm" onClick={() => void stream.loadOlder()}>Retry</Button></div> : null}
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div ref={element} role="region" tabIndex={0} aria-label="Container logs" className="flex min-h-0 flex-1 flex-col overflow-auto font-mono text-xs"
@@ -177,6 +167,16 @@ function LogViewer({ selection }: { selection: ContainerLogSelection }) {
         {rows.length > 0 && !virtual.isAtEnd() ? <LatestButton onClick={() => virtual.scrollToEnd()} /> : null}
       </div>
     </div>
+    {status && !status.history ? <ObserveOffState title="Log history isn’t set up" action={<a href={LOG_HISTORY_DOCS} target="_blank" rel="noreferrer" className={linkClass}>Set up log history</a>}>
+      Live output still works. Add ClickHouse to keep logs and search them.
+    </ObserveOffState> : null}
+    {off.onLocal ? <ObserveOffState title="This service isn’t sending logs yet" action={<Redeploy selection={selection} />}>
+      It started before logs were kept. Redeploy it to start sending them.
+    </ObserveOffState> : null}
+    {off.silent.map(server => <ObserveOffState key={server.machineId} title={`${serverNames.get(server.machineId) ?? "A server"} ${server.silentMs === null ? "hasn’t sent logs yet" : `hasn’t sent logs for ${Math.floor(server.silentMs / 60_000)} minutes`}`}
+      action={<Link to="/cloud/$organizationSlug/~/servers/$serverId" params={{ organizationSlug: selection.organizationSlug, serverId: server.machineId }} className={linkClass}>Open {serverNames.get(server.machineId) ?? "server"}</Link>}>
+      Its log collector may be stopped or unable to reach Cloud, or the service may be quiet. Live output still works.
+    </ObserveOffState>)}
   </div>;
 }
 

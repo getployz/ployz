@@ -3,11 +3,35 @@ import { notFound } from "@tanstack/react-router";
 import type { EnvironmentRef } from "@ployz/sdk";
 import { prefetchRemote, prefetchRemotePages, scopeOf, streamRemote, type RouteDataContext } from "#/collections/route-data";
 import type { AwaitableQuery, ClusterQuery } from "./cluster-queries";
-import { canvasQuery, configQuery, environmentsQuery, projectsQuery, requireView, seedStoreViews, storeDeploymentsOptions, storeViewOptions } from "./store-view.queries";
+import { canvasQuery, configQuery, environmentsQuery, namespaceQuery, projectsQuery, requireView, seedStoreViews, servicesQuery, storeDeploymentsOptions, storeViewOptions } from "./store-view.queries";
 
 /** The Organization's Projects in the Config Store. */
 export async function requireStoreProjects(context: RouteDataContext, organizationSlug: string) {
   return requireView(await context.queryClient.ensureQueryData(storeViewOptions(organizationSlug, scopeOf(context), projectsQuery()))).projects;
+}
+
+/**
+ * Prefetches the Organization's Projects and each Project's Default Environment Services + Namespace.
+ * Awaits on SSR (returning the Projects so empty Orgs redirect before render); fires in the background on client navigation.
+ */
+export async function prefetchStoreProjectsWithDefaults(context: RouteDataContext, organizationSlug: string) {
+  const scope = scopeOf(context);
+  const prefetchDefaults = (projects: Awaited<ReturnType<typeof requireStoreProjects>>) => {
+    if (projects.length === 0) return;
+    return seedStoreViews(organizationSlug, scope, projects.flatMap((project) => {
+      const environment = { project: project.name, environment: project.default_environment };
+      return [servicesQuery(environment), namespaceQuery(environment)];
+    }));
+  };
+  if (environmentManager.isServer()) {
+    const projects = await requireStoreProjects(context, organizationSlug);
+    await prefetchDefaults(projects);
+    return projects;
+  }
+  const ready = context.queryClient.ensureQueryData(storeViewOptions(organizationSlug, scope, projectsQuery()))
+    .then((result) => (result.ok ? prefetchDefaults(result.value.projects) : undefined));
+  void ready.catch(() => {});
+  return undefined;
 }
 
 /** The Config Store Environment a route names by its Project's name and its own; not found otherwise. */
