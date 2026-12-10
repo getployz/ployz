@@ -124,6 +124,57 @@ fn every_catalog_template_plans_commits_and_lowers_cleanly() {
 }
 
 #[test]
+fn the_catalog_check_installs_a_template_that_references_a_keypair_s_public_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = json!({
+        "id": "relay",
+        "version": 1,
+        "name": "Relay",
+        "description": "A relay and the app that trusts it.",
+        "category": "networking",
+        "appVersion": "1",
+        "icon": "icons/relay.svg",
+    });
+    let service = |key: &str, env: Value| {
+        json!({
+            "key": key,
+            "source": { "kind": "image", "image": "busybox:1" },
+            "env": env,
+            "template": { "id": "relay", "version": 1 },
+        })
+    };
+    let spec = json!({
+        "id": "relay",
+        "version": 1,
+        "name": "Relay",
+        "description": "A relay and the app that trusts it.",
+        "category": "networking",
+        "appVersion": "1",
+        "icon": "relay",
+        "services": [
+            service("relay", json!({
+                "RELAY_SECRET_KEY": { "value": r#"${{ keypair("ed25519", "RELAY_PUBLIC_KEY") }}"# },
+            })),
+            service("web", json!({
+                "TRUSTED_RELAY": { "value": "${{ relay.RELAY_PUBLIC_KEY }}" },
+            })),
+        ],
+    });
+    std::fs::write(
+        dir.path().join("index.json"),
+        json!({ "templates": [entry] }).to_string(),
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("templates/relay")).unwrap();
+    std::fs::write(dir.path().join("templates/relay/1.json"), spec.to_string()).unwrap();
+
+    assert_eq!(
+        catalog::check(dir.path()),
+        vec![("relay".to_owned(), Ok(Vec::new()))]
+    );
+}
+
+#[test]
 fn a_repository_service_installs_with_its_build_limits_and_domains_only_when_required() {
     let (_keypair, mut trusted) = with_cluster_domain();
     trusted.repositories = vec![AuthorizedRepository {
