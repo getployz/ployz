@@ -2,7 +2,7 @@
 //! details a CLI, Cloud and an older daemon read, one literal per arm.
 
 use ployz_core::authority::{AuthorityRefusal, Purpose};
-use ployz_core::{MachineId, rpc::status_details};
+use ployz_core::{MachineId, status_details};
 use serde_json::json;
 
 use super::local_failure;

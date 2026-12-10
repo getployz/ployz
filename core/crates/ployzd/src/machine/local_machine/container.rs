@@ -194,9 +194,11 @@ impl LocalMachine {
             let mut requested = std::collections::BTreeMap::new();
             let mut mounted = std::collections::BTreeMap::new();
             for spec in &specs {
-                crate::docker::require_eligible(
-                    spec.placement_eligibility(machine, storage.as_ref()),
-                )?;
+                crate::docker::require_eligible(ployz_core::storage_placement_eligibility(
+                    spec,
+                    machine,
+                    storage.as_ref(),
+                ))?;
                 for volume in spec.volume_graph().mounted_provisioned_volumes() {
                     let RawVolumeSource::Provisioned {
                         name,
@@ -2532,7 +2534,7 @@ impl LocalMachine {
         let record = self.record();
         let machine = record.cluster_machine().ok_or(Error::NotParticipating)?;
         // Before its Volumes are ensured, so a refused preview leaves nothing here.
-        ployz_core::admit_preview(
+        ployz_core::authority::admit_preview(
             &machine.id,
             namespace,
             admitted.by().admission(),

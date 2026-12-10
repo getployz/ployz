@@ -184,12 +184,11 @@ fn version(
         proposal: None,
         forget_older,
         parent: None,
+        from: None,
     };
     Signed::sign(&body, signer).unwrap()
 }
 
-/// Admit `spec` under the CI key's edit of `root`, signed at `at`, as an Operator's
-/// deploy does, with `root` presented beside it.
 async fn admit_ci(
     fixture: &Fixture,
     spec: &Value,
@@ -206,6 +205,9 @@ async fn admit_ci(
         proposal: None,
         forget_older: false,
         parent: Some(root.open().unwrap().digest),
+        from: Some(ployz_core::authority::Start::of(&requested(&approved(
+            spec,
+        )))),
     };
     let versions = [Signed::sign(&body, &ci()).unwrap(), root.clone()];
     let admitted = fixture
@@ -1141,6 +1143,7 @@ async fn a_session_deploy_is_kept_under_its_passkey_and_outlives_the_window() {
         proposal: None,
         forget_older: false,
         parent: None,
+        from: None,
     };
     let versions = [Signed::in_session(&body, &browser(), session(&fixture, now)).unwrap()];
     let operator = fixture.machine.clone().at_operator_scope();
@@ -1275,6 +1278,7 @@ fn session_version(
         proposal: None,
         forget_older: false,
         parent: None,
+        from: None,
     };
     Signed::in_session(&body, &browser(), grant).unwrap()
 }

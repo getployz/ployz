@@ -92,17 +92,17 @@ fn route_status(error: &TargetResolutionError, visible: &[Machine]) -> Status {
     if let TargetResolutionError::NotFound(targets) = error
         && !visible.is_empty()
     {
-        return ployz_core::rpc::hinted_status(
+        return ployz_core::hinted_status(
             tonic::Code::NotFound,
             error,
             serde_json::json!({
                 "inspect": ["ployz server ls"],
-                "reason": ployz_core::rpc::NO_SUCH_SERVER_REASON,
+                "reason": ployz_core::NO_SUCH_SERVER_REASON,
                 "targets": targets.iter().map(|target| target.as_str()).collect::<Vec<_>>(),
             }),
         );
     }
-    ployz_core::rpc::caused_status(tonic::Code::InvalidArgument, error)
+    ployz_core::caused_status(tonic::Code::InvalidArgument, error)
 }
 
 #[derive(Clone)]
@@ -175,9 +175,7 @@ impl MachineProxy {
                 store
                     .machines()
                     .await
-                    .map_err(|error| {
-                        ployz_core::rpc::caused_status(tonic::Code::Unavailable, &error)
-                    })?
+                    .map_err(|error| ployz_core::caused_status(tonic::Code::Unavailable, &error))?
                     .observations
             }
         };
@@ -254,8 +252,8 @@ impl MachineProxy {
     /// their own cause.
     fn explained(&self, status: Status, target: &RouteTarget) -> Status {
         let metadata = status.metadata();
-        let unanswered = metadata.contains_key(ployz_core::rpc::TARGET_UNANSWERED_KEY)
-            && !metadata.contains_key(ployz_core::rpc::TARGET_UNREACHED_KEY);
+        let unanswered = metadata.contains_key(ployz_core::TARGET_UNANSWERED_KEY)
+            && !metadata.contains_key(ployz_core::TARGET_UNREACHED_KEY);
         let dropped = self
             .paths
             .get(&target.id)
@@ -263,7 +261,7 @@ impl MachineProxy {
         if !unanswered || !dropped {
             return status;
         }
-        ployz_core::rpc::large_packets_dropped_status(
+        ployz_core::large_packets_dropped_status(
             status,
             format!(
                 "large packets to {} are dropped on the mesh path from the Server that routed this call",
@@ -283,8 +281,7 @@ impl MachineProxy {
         let request_body = match body.collect().await {
             Ok(body) => body.to_bytes(),
             Err(error) => {
-                return ployz_core::rpc::caused_status(tonic::Code::InvalidArgument, &error)
-                    .into_http();
+                return ployz_core::caused_status(tonic::Code::InvalidArgument, &error).into_http();
             }
         };
         let (sender, receiver) = mpsc::channel(targets.len().max(1));
@@ -327,15 +324,15 @@ impl MachineProxy {
     ) -> Result<http::Response<Body>, Status> {
         let mut channel = self
             .remote_backend(address)
-            .map_err(|error| ployz_core::rpc::caused_status(tonic::Code::Internal, &error))?;
+            .map_err(|error| ployz_core::caused_status(tonic::Code::Internal, &error))?;
         poll_fn(|context| channel.poll_ready(context))
             .await
-            .map_err(|error| ployz_core::rpc::target_unreached_status(&error))?;
+            .map_err(|error| ployz_core::target_unreached_status(&error))?;
         channel.call(request).await.map_err(|error| {
             if dial_failed(&error) {
-                ployz_core::rpc::target_unreached_status(&error)
+                ployz_core::target_unreached_status(&error)
             } else {
-                ployz_core::rpc::target_unanswered_status(&error)
+                ployz_core::target_unanswered_status(&error)
             }
         })
     }
@@ -378,8 +375,8 @@ fn without_router_marks(response: http::Response<Body>) -> http::Response<Body> 
 }
 
 fn clear_router_marks(headers: &mut http::HeaderMap) {
-    headers.remove(ployz_core::rpc::TARGET_UNANSWERED_KEY);
-    headers.remove(ployz_core::rpc::TARGET_UNREACHED_KEY);
+    headers.remove(ployz_core::TARGET_UNANSWERED_KEY);
+    headers.remove(ployz_core::TARGET_UNREACHED_KEY);
 }
 
 /// Tonic wraps only its connector's failures in [`tonic::ConnectError`]: the connection to
@@ -444,7 +441,7 @@ async fn stream_target(
                             send_failure(
                                 &sender,
                                 &target,
-                                ployz_core::rpc::caused_status(tonic::Code::Internal, &error),
+                                ployz_core::caused_status(tonic::Code::Internal, &error),
                             )
                             .await;
                             return;
@@ -468,7 +465,7 @@ async fn stream_target(
         send_failure(
             &sender,
             &target,
-            ployz_core::rpc::caused_status(tonic::Code::Internal, &error),
+            ployz_core::caused_status(tonic::Code::Internal, &error),
         )
         .await;
     } else if !sent_payload {
@@ -562,7 +559,7 @@ pub(super) fn routing_of(
 }
 
 fn invalid_routing(error: &RoutingMetadataError) -> http::Response<Body> {
-    ployz_core::rpc::caused_status(tonic::Code::InvalidArgument, error).into_http()
+    ployz_core::caused_status(tonic::Code::InvalidArgument, error).into_http()
 }
 
 fn refuse_fanout(

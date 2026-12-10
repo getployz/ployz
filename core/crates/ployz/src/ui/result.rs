@@ -1017,7 +1017,7 @@ mod tests {
     fn a_refusing_server_says_why_and_what_to_do_next() {
         let machine_id = MachineId::parse("4".repeat(32)).unwrap();
         let name = MachineName::parse("machine-4").unwrap();
-        let status = ployz_core::rpc::hinted_status(
+        let status = ployz_core::hinted_status(
             tonic::Code::PermissionDenied,
             &std::io::Error::other("set_device needs Full access"),
             serde_json::json!({ "capability": "set_device", "next": "ployz login" }),
@@ -1034,7 +1034,7 @@ mod tests {
         );
 
         // A refusal with no next step, whose message already ends its sentence.
-        let status = ployz_core::rpc::caused_status(
+        let status = ployz_core::caused_status(
             tonic::Code::PermissionDenied,
             &std::io::Error::other("Only Cloud manages management slots."),
         );

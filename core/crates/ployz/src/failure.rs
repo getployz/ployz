@@ -552,7 +552,7 @@ mod tests {
         #[derive(Debug, thiserror::Error)]
         #[error("ployz.container.exec.v1 needs Full access")]
         struct NeedsFullAccess;
-        let status = ployz_core::rpc::hinted_status(
+        let status = ployz_core::hinted_status(
             tonic::Code::PermissionDenied,
             &NeedsFullAccess,
             serde_json::json!({
@@ -780,7 +780,7 @@ mod tests {
         let sent = RpcError::internal("Corrosion HTTP request failed")
             .with_causes(vec!["Connection refused (os error 111)".into()]);
         let failure = Failure::from(ConnectError::Rpc(crate::connect::TransportError::from(
-            ployz_core::rpc::caused_status(tonic::Code::Internal, &sent),
+            ployz_core::caused_status(tonic::Code::Internal, &sent),
         )));
         assert_eq!(failure.to_string(), "Corrosion HTTP request failed");
         assert_eq!(failure.causes(), ["Connection refused (os error 111)"]);
@@ -954,7 +954,7 @@ mod tests {
         let missing =
             MachineSelectorError::NotFound(vec![ployz_core::MachineTarget::parse("nope").unwrap()]);
         let local = Failure::from(missing.clone());
-        let wire = Failure::from(ployz_core::rpc::hinted_status(
+        let wire = Failure::from(ployz_core::hinted_status(
             tonic::Code::NotFound,
             &missing,
             serde_json::json!({ "inspect": ["ployz server ls"] }),

@@ -249,7 +249,6 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
           </TabsContent>
         </Tabs>
       </div>
-      {tap.sheet}
     </div>
   );
 }

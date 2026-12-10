@@ -291,7 +291,7 @@ it("names the Save not deployed under how its Deploy ended, with Save and Deploy
   act(() => settle({ active: [], latest: deployment(running, "applied", 3, 3) }));
   const both = await bar();
   const rows = both.getAllByText(/Deployment #3|Save #3/).map((node) => node.textContent);
-  expect(rows).toEqual(["Deployed · Deployment #3", "Save #3 not deployed", "Save #3 not deployed"]);
+  expect(rows).toEqual(["Live · Deployment #3", "Save #3 not deployed", "Save #3 not deployed"]);
   expect(both.getByRole("button", { name: /^Deploy$/ })).toBeTruthy();
 });
 
@@ -401,7 +401,7 @@ it("shows how a Deployment it watched ended, until dismissed, and a Deployed one
   act(() => settle({ active: [deployment(queued, "running", 2)], latest: deployment(queued, "running", 2) }));
   expect((await bar()).getByText("Deploying · Deployment #2")).toBeTruthy();
   act(() => settle({ active: [], latest: deployment(queued, "applied", 2) }));
-  expect((await bar()).getByText("Deployed · Deployment #2")).toBeTruthy();
+  expect((await bar()).getByText("Live · Deployment #2")).toBeTruthy();
   act(() => { vi.advanceTimersByTime(6_000); });
   expect(screen.queryByRole("group", { name: "Bottom bar" })).toBeNull();
   vi.useRealTimers();

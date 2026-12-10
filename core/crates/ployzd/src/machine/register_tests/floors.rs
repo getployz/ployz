@@ -100,6 +100,7 @@ async fn a_server_still_joining_takes_a_forget() {
         signer: SignerKey::Device(signer.public().into()),
         proposal: None,
         parent: None,
+        from: None,
     };
     let forgot = joiner
         .forget_versions(ForgetVersionsRequest {

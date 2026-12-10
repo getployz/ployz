@@ -6,15 +6,13 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+ployz-authority.workspace = true
+ployz-model.workspace = true
 base64 = "0.22.1"
-ed25519-dalek = "3.0.0"
 hpke = { version = "0.13.0", default-features = false, features = ["x25519", "alloc"] }
 ipnet = { version = "2.12.1", features = ["serde"] }
-oci-spec = { version = "0.9.0", default-features = false, features = ["distribution"] }
-p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
 prost = "0.13.5"
 rand_core = { version = "0.9.5", features = ["os_rng"] }
-regex = "1.13.1"
 serde = { version = "1.0.229", features = ["derive", "rc"] }
 serde_json = "1.0.151"
 serde_path_to_error = "0.1.20"
@@ -29,7 +27,7 @@ zeroize = "1.9.0"
 
 [features]
 # A throwaway Sealing keypair that opens what `seal_value` sealed, for tests only.
-test-keypair = []
+test-keypair = ["ployz-model/test-keypair", "ployz-authority/test-keypair"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }

@@ -196,10 +196,8 @@ impl ContainerRuntime {
             () = bound.ended() => return Err(Status::unauthenticated(EXEC_ENDED).into()),
         }
         .ok_or_else(|| Status::invalid_argument("exec stream is empty"))?;
-        let ExecRequestFrame::Config(config) =
-            ExecRequestFrame::decode(&first).map_err(|error| {
-                ployz_core::rpc::caused_status(tonic::Code::InvalidArgument, &error)
-            })?
+        let ExecRequestFrame::Config(config) = ExecRequestFrame::decode(&first)
+            .map_err(|error| ployz_core::caused_status(tonic::Code::InvalidArgument, &error))?
         else {
             return Err(
                 Status::invalid_argument("first exec stream frame must contain config").into(),
@@ -339,7 +337,7 @@ async fn exec_cgroup(init: Option<i64>) -> Result<Cgroup, Unstarted> {
         .await
         .unwrap_or_else(|failed| Err(std::io::Error::other(failed)));
     read.map_err(|error| {
-        ployz_core::rpc::caused_status(tonic::Code::Internal, &Unfollowable(error)).into()
+        ployz_core::caused_status(tonic::Code::Internal, &Unfollowable(error)).into()
     })
 }
 
@@ -442,7 +440,7 @@ async fn send_exec(
 ) -> Result<(), Status> {
     let payload = frame
         .encode()
-        .map_err(|error| ployz_core::rpc::caused_status(tonic::Code::Internal, &error))?;
+        .map_err(|error| ployz_core::caused_status(tonic::Code::Internal, &error))?;
     sender
         .send(Ok(payload))
         .await
@@ -484,7 +482,7 @@ fn docker_status(error: super::Error) -> Status {
         RpcErrorCode::Internal | RpcErrorCode::Unknown(_) => tonic::Code::Internal,
         RpcErrorCode::Unauthenticated => tonic::Code::Unauthenticated,
     };
-    ployz_core::rpc::caused_status(code, &error)
+    ployz_core::caused_status(code, &error)
 }
 
 fn parse_log_output(output: LogOutput) -> RawLogEntry {

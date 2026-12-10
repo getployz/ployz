@@ -33,7 +33,7 @@ pub struct SetVolumeSizeRequest {
 /// write while the bound comes down.
 #[must_use]
 pub fn shrink_floor(referenced_bytes: u64) -> ProvisionedVolumeMaximumBytes {
-    let floor = referenced_bytes.saturating_add((referenced_bytes / 10).max(crate::domain::GB));
+    let floor = referenced_bytes.saturating_add((referenced_bytes / 10).max(crate::GB));
     ProvisionedVolumeMaximumBytes::new(NonZeroU64::new(floor).expect("a floor is at least 1 GB"))
 }
 

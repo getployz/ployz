@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { approved } from "#/modules/passkeys/browser-session.test-fixture";
@@ -34,9 +34,9 @@ const proposal: ProposalView = {
   decided_at: null,
 };
 
-function show() {
+function show(shown: ProposalView = proposal) {
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
-  client.setQueryData(proposalOptions("acme", "p1").queryKey, proposal);
+  client.setQueryData(proposalOptions("acme", "p1").queryKey, shown);
   plan.mockResolvedValue({ kind: "plan", plan: { version: "7:3:t", namespace: "shop-prod-a1b2" }, tap: { kind: "off" } } as never);
   render(<QueryClientProvider client={client}><ApproveDeploy organizationSlug="acme" id="p1" /></QueryClientProvider>);
   return client;
@@ -64,4 +64,18 @@ it("plans again and asks the passkey again after Cloud refuses the approval", as
   await vi.waitFor(() => expect(client.getQueryData<ProposalView>(proposalOptions("acme", "p1").queryKey)?.status).toBe("approved"));
   expect(plan).toHaveBeenCalledTimes(2);
   expect(sign).toHaveBeenCalledTimes(2);
+});
+
+it("asks to type the environment after signing a Deploy that accepts a Volume loss its review doesn't name, and approves only then", async () => {
+  decide.mockResolvedValueOnce({ ok: true, proposal: { ...proposal, status: "approved" } } as never);
+  show({ ...proposal, steps: [{ verb: "deploy", deploy: { command: { ...command, accept_volume_loss: ["data"] }, asked: "digest" } }] });
+  fireEvent.click(await screen.findByRole("button", { name: "Deploy" }));
+
+  expect(await screen.findByText("data")).toBeTruthy();
+  expect(sign).toHaveBeenCalledTimes(1);
+  expect(decide).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByPlaceholderText("shop/production"), { target: { value: "shop/production" } });
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Deploy" }));
+  await vi.waitFor(() => expect(decide).toHaveBeenCalledTimes(1));
+  expect(sign).toHaveBeenCalledTimes(1);
 });

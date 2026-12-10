@@ -7,7 +7,7 @@ use std::{
 };
 use ts_rs::TS;
 
-use super::error::RpcError;
+use crate::rpc_error::RpcError;
 use crate::{
     CertificateHost, Ciphertext, ContainerAddress, ContainerId, ContainerObservation, MachineId,
     QualifiedService, ServiceId,
@@ -505,4 +505,14 @@ impl RoutesRead {
                 routed.as_ref().is_some_and(&satisfied).then_some(*machine)
             })
     }
+}
+
+pub(crate) fn optional_declared<'de, D>(decoder: D) -> Result<Option<IngressDoors>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = <Option<serde_json::Value> as serde::Deserialize>::deserialize(decoder)?;
+    Ok(value
+        .and_then(|value| serde_json::from_value::<IngressDoors>(value).ok())
+        .filter(IngressDoors::is_known))
 }

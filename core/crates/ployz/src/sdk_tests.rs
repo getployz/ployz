@@ -293,7 +293,7 @@ fn every_plan_refusals_code_and_retry_through_preparation() {
             for error in [refusal, in_service] {
                 let error = preparation_error(through_preparation(DeployError::Plan(error)), false);
                 assert_eq!(error.code, code, "{named}");
-                assert_eq!(error.code.retry(), ployz_core::rpc::Retry::Never, "{named}");
+                assert_eq!(error.code.retry(), ployz_core::Retry::Never, "{named}");
             }
         }
     }

@@ -870,7 +870,7 @@ impl MachineRpc for MachineService {
                 request,
             )
             .await
-            .map_err(|error| ployz_core::rpc::caused_status(tonic::Code::Unavailable, &error))?;
+            .map_err(|error| ployz_core::caused_status(tonic::Code::Unavailable, &error))?;
         Ok(Response::new(stream))
     }
 
@@ -902,7 +902,7 @@ impl MachineRpc for MachineService {
             .images()
             .list_images(request.reference.as_deref(), request.last_tagged)
             .await
-            .map_err(|error| ployz_core::rpc::caused_status(tonic::Code::Internal, &error))?;
+            .map_err(|error| ployz_core::caused_status(tonic::Code::Internal, &error))?;
         respond(images)
     }
 
@@ -1406,12 +1406,12 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         LocalMachineError::Departing { server, source } => {
             Ok(local_failure(*source)?.overlapping_leave(&server))
         }
-        LocalMachineError::ManagementRevoked => Err(ployz_core::rpc::caused_status(
+        LocalMachineError::ManagementRevoked => Err(ployz_core::caused_status(
             tonic::Code::Unauthenticated,
             &error,
         )),
         LocalMachineError::OnlyCloudManagesSlots | LocalMachineError::NeedsFullScope => Err(
-            ployz_core::rpc::caused_status(tonic::Code::PermissionDenied, &error),
+            ployz_core::caused_status(tonic::Code::PermissionDenied, &error),
         ),
         LocalMachineError::DeployRefused(ployz_core::authority::AuthorityRefusal::VolumeNotGranted {
             code, ref named, ..
@@ -1613,15 +1613,15 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         LocalMachineError::EmptyUpdate => Ok(RpcError::invalid_argument(
             "at least one Machine update is required",
         )),
-        LocalMachineError::RecordOwner(error) => Err(ployz_core::rpc::caused_status(
+        LocalMachineError::RecordOwner(error) => Err(ployz_core::caused_status(
             tonic::Code::Internal,
             &error,
         )),
-        LocalMachineError::OperationTask(error) => Err(ployz_core::rpc::caused_status(
+        LocalMachineError::OperationTask(error) => Err(ployz_core::caused_status(
             tonic::Code::Internal,
             &error,
         )),
-        LocalMachineError::Cluster(error) => Err(ployz_core::rpc::caused_status(
+        LocalMachineError::Cluster(error) => Err(ployz_core::caused_status(
             tonic::Code::Internal,
             &error,
         )),
@@ -1676,7 +1676,7 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         | LocalMachineError::PrivateAccessRouterStays { .. } => {
             Ok(RpcError::caused(RpcErrorCode::Internal, &error))
         }
-        LocalMachineError::Network(error) => Err(ployz_core::rpc::caused_status(
+        LocalMachineError::Network(error) => Err(ployz_core::caused_status(
             tonic::Code::Internal,
             &error,
         )),
@@ -1706,7 +1706,7 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             "a Ployz installation or upgrade is active",
         )),
         LocalMachineError::Admission(crate::mutation::Error::Io(error)) => Err(
-            ployz_core::rpc::caused_status(tonic::Code::Internal, &error),
+            ployz_core::caused_status(tonic::Code::Internal, &error),
         ),
         LocalMachineError::Upgrade(error) => upgrade_error(error),
         LocalMachineError::Sealing(error) => Ok(sealing_error(error)),
@@ -1797,7 +1797,7 @@ fn upgrade_error(error: crate::installer::upgrade::Error) -> Result<RpcError, St
     use crate::{installer::upgrade::Error, mutation};
     let code = match &error {
         Error::OffChannel { .. } => {
-            return Err(ployz_core::rpc::hinted_status(
+            return Err(ployz_core::hinted_status(
                 tonic::Code::PermissionDenied,
                 &error,
                 serde_json::json!({
@@ -1909,7 +1909,7 @@ fn respond(response: impl Into<RpcResponse>) -> Answer {
 }
 
 fn invalid_request(error: impl std::error::Error + 'static) -> Status {
-    ployz_core::rpc::caused_status(tonic::Code::InvalidArgument, &error)
+    ployz_core::caused_status(tonic::Code::InvalidArgument, &error)
 }
 
 fn request_body(request: Request<OpaquePayload>) -> Result<RpcRequestBody, Status> {
@@ -1932,7 +1932,7 @@ pub(super) fn build_refused(error: &LocalMachineError, capability: &'static str)
 /// `error` as the status a gate answers with: its message and causes, and `gate` as the
 /// details.
 fn gated(code: tonic::Code, error: &LocalMachineError, gate: &Gate) -> Status {
-    ployz_core::rpc::hinted_status(code, error, gate.to_details())
+    ployz_core::hinted_status(code, error, gate.to_details())
 }
 
 fn withhold_opened(environment: &mut Option<BTreeMap<String, String>>, opened: &BTreeSet<String>) {
@@ -1946,7 +1946,7 @@ fn expect<T: Rpc>(request: Request<OpaquePayload>) -> Result<T::Request, Status>
 }
 
 fn internal_response(error: impl std::error::Error + 'static) -> Status {
-    ployz_core::rpc::caused_status(tonic::Code::Internal, &error)
+    ployz_core::caused_status(tonic::Code::Internal, &error)
 }
 
 #[cfg(test)]

@@ -1530,7 +1530,8 @@ fn refused_location(
         .all(|machine| {
             machine.invites_rpc()
                 && matches!(
-                    spec.placement_eligibility_in_namespace(
+                    ployz_core::requested_placement_eligibility(
+                        spec,
                         &plan.namespace,
                         &machine.machine,
                         machine.storage.as_ref()

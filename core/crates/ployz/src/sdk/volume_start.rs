@@ -284,6 +284,7 @@ mod tests {
             &ServiceVersion {
                 forget_older: false,
                 parent: None,
+                from: None,
                 cluster: ployz_core::SealingPublicKey::from_bytes([3; 32]),
                 digest: digest(spec),
                 namespace: namespace(),

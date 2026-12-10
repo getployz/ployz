@@ -1963,6 +1963,7 @@ fn version(
             signer: SignerKey::Device(signer.public().into()),
             proposal: None,
             parent: None,
+            from: None,
         },
         &signer,
     )

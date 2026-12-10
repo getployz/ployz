@@ -1176,7 +1176,7 @@ mod tests {
         assert_eq!(error_chain::row(&error), said);
         assert_eq!(
             crate::failure::Failure::from(error).report().code,
-            ployz_core::rpc::RpcErrorCode::Conflict
+            ployz_core::RpcErrorCode::Conflict
         );
     }
 
@@ -1244,7 +1244,7 @@ mod tests {
             assert_eq!(last.to_string(), said);
             assert_eq!(
                 crate::failure::Failure::from(error).report().code,
-                ployz_core::rpc::RpcErrorCode::Unavailable
+                ployz_core::RpcErrorCode::Unavailable
             );
         }
         ticker.abort();

@@ -2,7 +2,7 @@ import type { PasskeyAssertion, Signed } from "@ployz/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import { canonicalJson, projectJsonValue } from "#/lib/json";
 import { type Approval, approve, type SessionOwner } from "#/modules/passkeys/browser-session";
-import { statementChallenge } from "#/modules/passkeys/passkey-statement";
+import { type IdentityCard, statementChallenge } from "#/modules/passkeys/passkey-statement";
 import { freshSealing } from "#/modules/sealing/sealing.queries";
 import type { ProposalStep } from "#/modules/proposals/proposal";
 
@@ -28,11 +28,12 @@ export type StatementAnswer = { readonly passkey: PasskeyAssertion; readonly ses
 
 export async function signProposal(
   queryClient: QueryClient, organizationSlug: string, owner: SessionOwner | null, proposal: { readonly id: string; readonly steps: readonly ProposalStep[] },
+  card: IdentityCard = "shown",
 ): Promise<Approval<StatementAnswer>> {
   const sealing = await freshSealing(queryClient, organizationSlug, () => new Error("Couldn't read your cluster.")).then(({ sealing }) => sealing, () => null);
   const statement = await proposalStatement(proposal);
   return approve({
-    owner, cluster: sealing?.state === "ready" ? sealing.publicKey : null, purpose: "proposal",
+    owner, cluster: sealing?.state === "ready" ? sealing.publicKey : null, purpose: "proposal", card,
     answer: async (_signer, sign) => {
       const signed = await sign(statement);
       const assertion = signed.assertions?.[0];

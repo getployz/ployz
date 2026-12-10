@@ -104,7 +104,8 @@ pub fn placeable<'observed>(
     machines.iter().filter(|machine| {
         machine.invites_rpc()
             && !matches!(
-                spec.placement_eligibility_in_namespace(
+                ployz_core::requested_placement_eligibility(
+                    spec,
                     namespace,
                     &machine.machine,
                     machine.storage.as_ref()

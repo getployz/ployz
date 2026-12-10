@@ -171,13 +171,13 @@ The model calls these as they are, so a change to them is checked as written. Re
 - `core/crates/ployz/src/deploy/planning/placement.rs`: `Spread` (`of`, `wait_for`, `hold`, `standing`, `replicas`, `supplied`), `Quota`, `select_replicated`, `plan_replicated`, `withdraw`, `remove_unused`.
 - `core/crates/ployz/src/deploy/planning/volumes.rs`: `refuse_volume_conflicts`, `shared_elsewhere`, `reserve_shared`, `place`, `constrain_candidates`, `planned_volume_constraints`.
 - `core/crates/ployz/src/deploy.rs`: `PlanError::blocked_kind`.
-- `core/crates/ployz-core/src/domain/deploy.rs`: `DeployPreview::waits`, `WaitingReplicas`, `RegionWait`, `RowWait`.
-- `core/crates/ployz-core/src/domain/placement.rs`: `Pool`, `ReplicaRowSpec::admits`.
+- `core/crates/ployz-model/src/domain/deploy.rs`: `DeployPreview::waits`, `WaitingReplicas`, `RegionWait`, `RowWait`.
+- `core/crates/ployz-model/src/domain/placement.rs`: `Pool`, `ReplicaRowSpec::admits`.
 - `core/crates/ployz-core/src/service/eligibility.rs`: `Where` (rows, and the pooled-Server skip).
 
 These the model copies, and they drift unless you keep them in step:
 
-- `core/crates/ployz-core/src/config/lowering.rs`: the `placement`, `regions` and `rows` fields `lower_snapshot` builds (`RegionPlacement::requested`, through `lower_placement`).
+- `core/crates/ployz-model/src/config/lowering.rs`: the `placement`, `regions` and `rows` fields `lower_snapshot` builds (`RegionPlacement::requested`, through `lower_placement`).
 - `core/crates/ployz-store/src/rules.rs`: `Problem::Regions` in `problems` (`counts_menu`).
 - `core/crates/ployz-store/src/deployment/outcomes.rs` `node_outcomes`, `deployment/record.rs` `record` (a Refusal ends the Deployment Failed), `deployment/mod.rs` `all_waiting` and `NodeStatus::advances`, `deployment/history.rs` `live` (`Verdict::advanced`, `applied`, `all_waiting`, `live`).
 
