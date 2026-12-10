@@ -32,29 +32,36 @@ Each passkey you added is listed by the code `ployz device ls` shows, with which
 To add one, choose **Add passkey**. With none, the list says **No passkey yet** and offers
 **Add a passkey**.
 
-A passkey that some server doesn't trust yet shows the command that approves it on every server.
-Run it on a computer whose device your servers trust. Security names that device when it knows
-one:
+A passkey that some server doesn't trust yet shows how to approve it. When Security knows a device
+of yours that your servers trust, it names that device and shows the command to run on it:
 
 ```sh
 ployz device approve 3dcgu-crdnx-p3w7d-xa5re
 ```
 
-When no device of yours is trusted, choose **No trusted device? Add it on each server instead**
-for the `sudo ployz key add pk1_…` command to run on each server. See
+If you don't have that device, choose **Don't have that device? Add it on each server instead** for
+the `sudo ployz key add pk1_…` command to run on each server. When Security knows no trusted device
+of yours, it shows both `sudo ployz key add pk1_…` and `ployz device approve` directly. See
 [Add a passkey](../servers/manage-servers.md#add-a-passkey).
 
-With no trusted device, choose **Ask to be trusted**. Your organization's owners and admins see
-your passkey on their Security page under **Waiting for trust**, and the row says **Waiting for an
-owner or admin** until one of them trusts it. A deploy or approval your servers refuse because they
-don't trust your passkey shows the same command and button.
+When an owner or admin has a passkey your servers already trust, you can also choose **Ask to be
+trusted**. Your organization's owners and admins see your passkey on their Security page under
+**Waiting for trust**, and the row says **Waiting for an owner or admin** until one of them trusts
+it. A deploy or approval your servers refuse because they don't trust your passkey shows the same
+steps.
 
 ## Waiting for trust
 
 Owners and admins see each member's passkey that member asked to have trusted, with who asked and
-when. Choose **Trust** on a row, confirm, and use your passkey. Each server checks your approval
-itself before it trusts that passkey, as it does for `ployz device approve`. The row goes away once
-every server trusts it. If a server refuses, the dialog says which and why, and you can try again.
+when. If your servers don't trust any of your own passkeys yet, the section says so and **Trust** is
+disabled. Your own asks stay hidden until you approve one of your passkeys from a trusted device or
+on each server.
+
+When your servers trust a passkey of yours, choose **Trust** on a row, confirm, and use a passkey
+your servers trust. Each server checks your approval itself before it trusts that passkey, as it
+does for `ployz device approve`. The row goes away once every server trusts it. If a server refuses,
+the dialog says which server refused and why. If it refused because it doesn't trust your passkey,
+the dialog links to Security and shows how to trust it. Trying again asks your passkey again.
 
 The list checks again every few seconds until every server trusts each passkey.
 

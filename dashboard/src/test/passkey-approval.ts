@@ -73,7 +73,7 @@ export const signedApproval = Effect.fn(function* (decider: Decider, id: string,
 
 export const trusting = (passkey: Pick<TestPasskey, "code">) => ({
   entry: () => Effect.succeed(null),
-  trusted: () => Effect.succeed([{ id: "b".repeat(32), server: "machine-2", passkeys: [{ code: passkey.code, trusted: asTestDouble<TrustedPasskey>()({}) }], keys: null }]),
+  trusted: () => Effect.succeed([{ id: "b".repeat(32), server: "machine-2", passkeys: [{ code: passkey.code, trusted: asTestDouble<TrustedPasskey>()({ approved_by: { by: "server" } }) }], keys: null }]),
 });
 
 /** Approve proposal `id` as `decider`, signed with their passkey, which the Servers trust. */

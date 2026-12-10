@@ -1,0 +1,63 @@
+[package]
+name = "ployzd-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+bollard = { version = "0.21.0", features = ["json_data_content"] }
+bytes = "1.12.1"
+futures-util = { version = "0.3.34", features = ["sink"] }
+http = "1.4.0"
+http-body = "1.1.0"
+http-body-util = "0.1.5"
+hyper-util = { version = "0.1.20", features = ["tokio", "service"] }
+iroh = { version = "1.2", default-features = false, features = ["tls-ring"] }
+ployz-build.workspace = true
+ployz-core.workspace = true
+ployz-decide.workspace = true
+ployzd-core.workspace = true
+ployzd-volplugin.workspace = true
+prost = "0.13.5"
+rusqlite.workspace = true
+rustix = { version = "1.1.4", features = ["event", "fs", "net", "param", "process", "time"] }
+sd-notify = { version = "0.5.0", features = ["fdstore"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+thiserror = "2.0.20"
+tokio = { version = "1.53.1", features = ["io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-stream = { version = "0.1.19", features = ["net"] }
+tokio-util = { version = "0.7.19", features = ["codec", "io"] }
+tonic = { version = "0.13.1", features = ["gzip", "transport"] }
+tower-service = "0.3.3"
+tracing = "0.1.44"
+
+[features]
+verify-faults = ["ployzd-core/verify-faults", "ployzd-volplugin/verify-faults"]
+
+[dev-dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "http2", "json", "tokio"] }
+base64 = "0.22.1"
+chrono = { version = "0.4.41", default-features = false, features = ["clock"] }
+ed25519-dalek = "3.0.0"
+hex = "0.4.3"
+hpke = { version = "0.13.0", default-features = false, features = ["x25519", "alloc"] }
+ipnet = "2.12.1"
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
+ployz = { path = "../ployz" }
+ployz-testkit.workspace = true
+ployzd-core = { workspace = true, features = ["test-support"] }
+rand_core = { version = "0.9.5", features = ["os_rng"] }
+regex = "1.13.1"
+rusqlite = { workspace = true, features = ["hooks"] }
+rustls = { version = "0.23.43", default-features = false, features = ["ring", "std", "tls12"] }
+sha2 = "0.11.0"
+tempfile = "3.27.0"
+tokio = { version = "1.53.1", features = ["test-util"] }
+tokio-rustls = { version = "0.26.4", default-features = false }
+tower = "0.5.3"
+uuid = "1.24.0"
+
+[lints]
+workspace = true

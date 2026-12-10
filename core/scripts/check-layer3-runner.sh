@@ -76,7 +76,7 @@ PYLIB
             fail "cannot map $rel to a cargo test binary"
             ;;
     esac
-done < <(grep -rl --include='*.rs' 'ignore = "informing' "$ROOT/crates/ployz" "$ROOT/crates/ployz-testkit" "$ROOT/crates/ployzd") |
+done < <(grep -rl --include='*.rs' 'ignore = "informing' "$ROOT/crates/ployz" "$ROOT/crates/ployz-testkit" "$ROOT/crates/ployzd" "$ROOT/crates/ployzd-core" "$ROOT/crates/ployzd-api") |
     sort -u > "$required_file"
 
 required=$(cat "$required_file")
