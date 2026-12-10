@@ -160,27 +160,19 @@ pub(super) fn volume_move_line(
     volume: &VolumeName,
     to: &MachineName,
 ) -> String {
-    scoped_line(
-        matches,
-        vec!["volume", "move", volume.as_str(), "--to", to.as_str()],
-    )
+    let mut words = vec!["volume", "move", volume.as_str(), "--to", to.as_str()];
+    scope(matches, &mut words);
+    crate::cli::rerun(matches, &words)
 }
 
 pub(super) fn mirror_line(matches: &ArgMatches, volume: &VolumeName, to: &MachineName) -> String {
-    scoped_line(
-        matches,
-        vec![
-            "volume",
-            "mirror",
-            volume.as_str(),
-            "--to",
-            to.as_str(),
-            "--wait",
-        ],
-    )
+    let mut words = vec!["volume", "mirror", "--to", to.as_str(), "--wait"];
+    scope(matches, &mut words);
+    words.extend(["--", volume.as_str()]);
+    crate::cli::rerun(matches, &words)
 }
 
-fn scoped_line<'a>(matches: &'a ArgMatches, mut words: Vec<&'a str>) -> String {
+fn scope<'a>(matches: &'a ArgMatches, words: &mut Vec<&'a str>) {
     for flag in ["project", "env"] {
         if matches.value_source(flag) == Some(ValueSource::CommandLine)
             && let Some(value) = matches.get_one::<String>(flag)
@@ -195,7 +187,6 @@ fn scoped_line<'a>(matches: &'a ArgMatches, mut words: Vec<&'a str>) -> String {
             ]);
         }
     }
-    crate::cli::rerun(matches, &words)
 }
 
 fn refused(root: &ArgMatches, refusal: MoveRefusal) -> Error {
