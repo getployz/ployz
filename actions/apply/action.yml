@@ -1,0 +1,53 @@
+name: Ployz apply
+description: Comment the ployz.ts plan on each pull request, and apply that plan when it merges.
+branding:
+  icon: layers
+  color: gray-dark
+inputs:
+  project:
+    description: Ployz Project the file describes.
+    required: true
+  env:
+    description: Environment the merged file is applied to.
+    required: true
+  file:
+    description: Path to ployz.ts.
+    default: ployz.ts
+  version:
+    description: ployz version to install. Default is the latest release.
+    default: ""
+  github-token:
+    description: Token that comments on the pull request and reads its plan on merge.
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PLOYZ_VERSION: ${{ inputs.version }}
+      run: '"$GITHUB_ACTION_PATH/install.sh"'
+    - id: plan
+      if: github.event_name == 'pull_request'
+      shell: bash
+      env:
+        PLOYZ_PROJECT: ${{ inputs.project }}
+        PLOYZ_ENV: ${{ inputs.env }}
+        PLOYZ_FILE: ${{ inputs.file }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR: ${{ github.event.pull_request.number }}
+      run: '"$GITHUB_ACTION_PATH/plan.sh"'
+    - if: github.event_name == 'pull_request'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: ployz-plan
+        path: ${{ runner.temp }}/ployz-plan.json
+        retention-days: 30
+    - if: github.event_name == 'push'
+      shell: bash
+      env:
+        PLOYZ_PROJECT: ${{ inputs.project }}
+        PLOYZ_ENV: ${{ inputs.env }}
+        PLOYZ_FILE: ${{ inputs.file }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        PLOYZ_WORKFLOW: ${{ github.workflow_ref }}
+      run: '"$GITHUB_ACTION_PATH/apply.sh"'

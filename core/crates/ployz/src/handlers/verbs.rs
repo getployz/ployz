@@ -11,7 +11,8 @@ use super::{
     Error, account, approval, backup, build, catalog, cloud, cluster, completion, config,
     config_item, context, deploy, device, docs, domain, env, events, github, github_rule, ingress,
     key, link, login, mcp, metrics, open, operator, permissions, preview, private_access, project,
-    recovery, region, review, server, service, template, trash, up, volume,
+    project_file, project_init, recovery, region, review, server, service, template, trash, up,
+    volume,
 };
 use crate::ui::{self, Run};
 use Approval::{Always, Depends, Never};
@@ -1224,6 +1225,27 @@ pub(crate) const VOLUME_RM: Verb = Verb::cloud(
     Run::Result(volume::remove),
 )
 .docs("services/volumes.md");
+pub(crate) const INIT: Verb = Verb::cloud(
+    "init",
+    Never,
+    project_init::init_command,
+    Run::Result(project_init::init),
+)
+.docs("cli/ployz-ts.md");
+pub(crate) const PLAN: Verb = Verb::cloud(
+    "plan",
+    Never,
+    project_file::plan_command,
+    Run::Result(project_file::plan),
+)
+.docs("cli/ployz-ts.md");
+pub(crate) const APPLY: Verb = Verb::cloud(
+    "apply",
+    Depends,
+    project_file::apply_command,
+    Run::Result(project_file::apply),
+)
+.docs("cli/ployz-ts.md");
 pub(crate) const TEMPLATE_INSTALL: Verb = Verb::cloud(
     "template install",
     Never,
@@ -1328,6 +1350,7 @@ pub(crate) const VOLUME_SYNC: Verb = Verb::cloud(
 .docs("services/mirror-a-volume.md");
 
 pub(crate) const VERBS: &[Verb] = &[
+    APPLY,
     APPROVAL_APPROVE,
     APPROVAL_WAIT,
     BACKUP_ADD,
@@ -1403,6 +1426,7 @@ pub(crate) const VERBS: &[Verb] = &[
     HISTORY_RESTORE,
     INGRESS,
     INGRESS_USE,
+    INIT,
     HISTORY_UNDO,
     KEY_ADD,
     KEY_LS,
@@ -1423,6 +1447,7 @@ pub(crate) const VERBS: &[Verb] = &[
     ORG_RM,
     ORG_USE,
     PERMISSIONS,
+    PLAN,
     PERMISSIONS_CHECK,
     PREVIEW_CLOSE,
     PREVIEW_DEPLOY,
