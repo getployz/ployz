@@ -875,7 +875,6 @@ impl Refused {
                 json!({ "service": service, "field": field }),
             )
             .hint(on_device(&service)),
-            }
         }
     }
 }
