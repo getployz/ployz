@@ -20,7 +20,7 @@ import { InfoHint } from "#/components/info-hint";
 import { Switch } from "#/components/ui/switch";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
 import { CommitRefusal, CommitSwitchRow } from "#/components/settings/commit-switch-row";
-import { serviceSettingRows } from "#/modules/config-store/store-services";
+import { settingRowsByService } from "#/modules/config-store/store-services";
 import { SHARED_VOLUME_WHY } from "#/modules/volume-placement/volume-placement";
 import { SettingsEmpty } from "#/components/settings/settings-list";
 import { SettingsDanger, SettingsRow, SettingsSection } from "#/components/settings/settings-section";
@@ -107,7 +107,8 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   const writer = useStoreWriter(organizationSlug);
   const page = copy !== null || !Schema.is(volumePageSchema)(tab) ? "mirrors" : tab;
   // Staged counts count: a shared volume warns before the Deploy that would share it.
-  const replicasOf = (service: string) => { const row = serviceSettingRows(settings, service).get("replicas"); return row?.value ?? row?.default ?? 1; };
+  const explicitByService = settingRowsByService(settings);
+  const replicasOf = (service: string) => { const row = explicitByService.get(service)?.get("replicas"); return row?.value ?? row?.default ?? 1; };
   const { machines, volumeCopies, offline } = useRuntimeLens(organizationSlug);
   const split = useMemo(
     () => page !== "settings"
@@ -117,11 +118,11 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
         copies: volumeCopies,
         servers: machines,
         services: services.map(({ name }) => {
-          const row = serviceSettingRows(settings, name).get("replicas");
+          const row = explicitByService.get(name)?.get("replicas");
           return { name, replicas: row?.value ?? row?.default ?? 1 };
         }),
       }),
-    [page, volume, settings, volumeCopies, machines, services],
+    [page, volume, settings, explicitByService, volumeCopies, machines, services],
   );
   const state: StoreVolume = { organizationSlug, environment, volume };
   const removing = volume.change === "delete";
@@ -157,7 +158,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   async function move(choice: MoveChoice) {
     await writer.commit(stageMoveCommand({ environment, service: choice.service, volume, volumes, to: choice.to.id,
       maxDowntimeSecs: choice.maxDowntimeSecs, keepMirror: choice.keepMirror }));
-    void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev });
+    void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev, resetScroll: false });
   }
 
   async function restore(snapshot: ListedSnapshot, keepAsNew: boolean) {
@@ -173,7 +174,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
       throw error;
     });
     restoreRun.mutate({ volumeId: staged.volume.id, terms, step: approved.approval, expiresAt: approved.expiresAt });
-    void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev });
+    void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev, resetScroll: false });
   }
 
   const undoRestore = (staged: RestoreStaged) => writer.commit(undoRestoreCommand(environment, staged, volume.name)).then(() => undefined, () => undefined);
@@ -203,8 +204,8 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
         <Tabs value={page}
           onValueChange={(value) => {
             if (!Schema.is(volumePageSchema)(value)) return;
-            if (copy !== null) void navigate({ params: { ...params, resourceId: volume.id }, search: (prev) => ({ ...prev, tab: value }) });
-            else void navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true });
+            if (copy !== null) void navigate({ params: { ...params, resourceId: volume.id }, search: (prev) => ({ ...prev, tab: value }), resetScroll: false });
+            else void navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true, resetScroll: false });
           }}
           className="flex min-h-0 flex-1 flex-col overflow-visible sm:overflow-clip">
           <TabsList variant="line" className="-mx-4 max-w-none shrink-0 overflow-x-auto sm:mx-0 sm:max-w-full">
@@ -359,7 +360,7 @@ function StoreVolumeDanger({ state, params, version, environmentId, volumes }: {
   function remove() {
     // Staged: the canvas marks it Removing, and a Deploy that deletes its data asks first.
     writer.commit({ command: "remove_volume", environment: state.environment, volume: volume.name });
-    void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev });
+    void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev, resetScroll: false });
   }
 
   return (

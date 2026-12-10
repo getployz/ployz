@@ -25,7 +25,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { scalarSetting, serviceSetting, settingChange, settingError, type ServiceSettingName, type SettingSchema } from "#/modules/config-store/catalog";
 import { isDatabaseTemplate, templateLabel } from "#/modules/template-catalog/template-catalog";
 import { useCatalogTemplates } from "#/modules/template-catalog/template-catalog.queries";
-import { changedProps, deployedVcpuLimit, serviceChanges, serviceSettingRows, settingText } from "#/modules/config-store/store-services";
+import { changedProps, deployedVcpuLimit, serviceChanges, serviceSettingRows, settingRowsByService, settingText } from "#/modules/config-store/store-services";
 import { canvasQuery, domainsQuery, requireView, useCachedStoreView, useStoreView } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter, type Write } from "#/modules/config-store/store-write";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
@@ -204,7 +204,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
         <ServiceMoveAlert move={move} />
         <Tabs value={activeTab}
           onValueChange={(value) => {
-            if (Schema.is(servicePageSchema)(value)) void navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true });
+            if (Schema.is(servicePageSchema)(value)) void navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true, resetScroll: false });
           }}
           className="flex min-h-0 flex-1 flex-col overflow-visible sm:overflow-clip">
           <TabsList variant="line" className="-mx-4 max-w-none shrink-0 overflow-x-auto sm:mx-0 sm:max-w-full">
@@ -234,7 +234,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
                     vcpuLimit={vcpuLimit} volume={managedVolume}
                     onRange={(next) => {
                       const fallback = next.from === DEFAULT_RANGE.from && next.to === DEFAULT_RANGE.to;
-                      void navigate({ search: (prev) => ({ ...prev, from: fallback ? undefined : next.from, to: fallback ? undefined : next.to }), replace: true });
+                      void navigate({ search: (prev) => ({ ...prev, from: fallback ? undefined : next.from, to: fallback ? undefined : next.to }), replace: true, resetScroll: false });
                     }}
                     healthcheck={healthcheck} />
                 ) : null}
@@ -286,7 +286,8 @@ function StoreServiceSettingsTab({
   const { service } = state;
   const { machines, volumeCopies } = useRuntimeLens(organizationSlug);
   const database = isDatabaseTemplate(service.template, catalog);
-  const replicasOf = (name: string) => replicaCount(serviceSettingRows(settings, name).get("replicas"));
+  const explicitByService = settingRowsByService(settings);
+  const replicasOf = (name: string) => replicaCount(explicitByService.get(name)?.get("replicas"));
   const home = settings.region ?? DEFAULT_REGION;
   // A volume without shared writes holds this service to one replica. More than one already (from before the rule)
   // isn't capped: its volume's writers warning says so, with the fix.
@@ -299,7 +300,7 @@ function StoreServiceSettingsTab({
   const buildMethod = settingText(state.rows.get("buildMethod")?.value ?? state.rows.get("buildMethod")?.default);
   const field = (name: ServiceSettingName) => <StoreSettingField key={`${service.id}:${name}`} state={state} name={name} />;
   const consumers = services
-    .filter((other) => settingText(serviceSettingRows(settings, other.name).get("imageFrom")?.value) === service.name)
+    .filter((other) => settingText(explicitByService.get(other.name)?.get("imageFrom")?.value) === service.name)
     .map(({ name }) => name);
   const sharing = hasSharedVolume
     ? sharedRegion(service.name, {
@@ -307,7 +308,7 @@ function StoreServiceSettingsTab({
       volumes,
       copies: volumeCopies,
       servers: machines,
-      services: services.map(({ name }) => ({ name, replicas: replicasValue(serviceSettingRows(settings, name).get("replicas")) })),
+      services: services.map(({ name }) => ({ name, replicas: replicasValue(explicitByService.get(name)?.get("replicas")) })),
     })
     : null;
   const bodies = {

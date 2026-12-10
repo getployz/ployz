@@ -105,9 +105,9 @@ describe("ServiceSettingInput commit", () => {
     expect(onCommit).toHaveBeenCalledExactlyOnceWith("5");
   });
 
-  it("shows the committed text while the write runs, and the stored value again when it fails", async () => {
+  it("shows the committed text without a blocking spinner while the write runs, and restores the stored value when it fails", async () => {
     let fail = (_error: Error) => {};
-  const write = { promise: new Promise<void>((_resolve, reject) => { fail = reject; }) };
+    const write = { promise: new Promise<void>((_resolve, reject) => { fail = reject; }) };
     const field = (value: string) => (
       <ServiceSettingInput ariaLabel="Replicas" value={value} isChanged={false} onCommit={() => write.promise} />
     );
@@ -117,7 +117,7 @@ describe("ServiceSettingInput commit", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     rerender(field("1"));
     expect(input.value).toBe("4");
-    expect(screen.getByRole("status", { name: "Saving" })).toBeTruthy();
+    expect(screen.queryByRole("status", { name: "Saving" })).toBeNull();
 
     await act(async () => {
       fail(new Error("refused"));
