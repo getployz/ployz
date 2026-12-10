@@ -199,7 +199,7 @@ pub(super) fn apply(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
         } else {
             ui::stream(format_args!(
                 "Staged {} in {} / {}.",
-                count(view.changes.len()),
+                count(view.changes.len() + view.post_batch_domains.len()),
                 view.environment.project,
                 view.environment.name
             ));
@@ -513,11 +513,14 @@ fn rows_out(view: &ProjectPlanView, project: &ProjectFile, applied: &AppliedView
         }
     }
     for domain in &view.post_batch_domains {
-        let shown = domain.hostname.as_ref().map_or_else(
+        let mut shown = domain.hostname.as_ref().map_or_else(
             || "generated domain".to_owned(),
             |hostname| format!("domain {hostname}"),
         );
-        lines.push(('~', domain.service.to_string(), format!("{shown} added")));
+        if let Some(Some(port)) = domain.port {
+            shown = format!("{shown} on port {port}");
+        }
+        lines.push(('~', domain.service.to_string(), shown));
     }
     for missing in &view.missing_secrets {
         lines.push((
@@ -543,7 +546,10 @@ fn rows_out(view: &ProjectPlanView, project: &ProjectFile, applied: &AppliedView
             view.environment.name, project.source
         ));
     } else {
-        ui::stream(format_args!("{}.", count(view.changes.len())));
+        ui::stream(format_args!(
+            "{}.",
+            count(view.changes.len() + view.post_batch_domains.len())
+        ));
     }
 }
 
