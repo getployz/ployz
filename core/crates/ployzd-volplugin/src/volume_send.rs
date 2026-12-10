@@ -753,7 +753,11 @@ esac
     }
 
     async fn get(base: &str, path: &str) -> (StatusCode, String) {
-        let response = reqwest::get(format!("{base}{path}")).await.unwrap();
+        let response = ployz_core::http_client()
+            .get(format!("{base}{path}"))
+            .send()
+            .await
+            .unwrap();
         text(response).await
     }
 

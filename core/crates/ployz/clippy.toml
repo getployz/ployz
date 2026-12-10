@@ -24,4 +24,8 @@ disallowed-methods = [
     { path = "ployz_core::RetryCommand::rendered", reason = "build a retry from the command line clap parsed: crate::cli::Rerun, which keeps the flags given and withholds secrets" },
     { path = "ployz::cli::shown::Shown::verbatim", allow-invalid = true, reason = "a Shown never comes from text: output repeats a value only once it parsed into a Public type, else its placeholder" },
     { path = "clap::Command::print_long_help", reason = "print clap's render_long_help through crate::ui so a closed stdout dies of SIGPIPE" },
+    { path = "reqwest::get", reason = "use ployz_core::http_client().get(...) so the ring TLS provider is installed" },
+    { path = "reqwest::Client::new", reason = "use ployz_core::http_client() so the ring TLS provider is installed" },
+    { path = "reqwest::Client::default", reason = "use ployz_core::http_client() so the ring TLS provider is installed" },
+    { path = "reqwest::Client::builder", reason = "use ployz_core::http_client_builder() so the ring TLS provider is installed" },
 ]
