@@ -1,6 +1,5 @@
 //! Machine placement and replacement planning.
 
-use ployz_core::PlacementEligibility;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::{
@@ -1559,7 +1558,8 @@ fn remove_unused(
             .get(&observation.machine_id)
             .is_some_and(|machine| {
                 !matches!(
-                    requested.placement_eligibility_in_namespace(
+                    ployz_core::requested_placement_eligibility(
+                        requested,
                         &observation.namespace,
                         &machine.machine,
                         machine.storage.as_ref()

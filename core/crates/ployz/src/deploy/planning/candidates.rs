@@ -1,7 +1,6 @@
 //! Which Machines may take a Service's Containers, decided once per Machine on the
 //! snapshot.
 
-use ployz_core::PlacementEligibility;
 use ployz_core::{
     Claim, MachineName, MachineObservation, MembershipObservation, Namespace,
     PLACEMENT_ROWS_CAPABILITY, RequestedServiceSpec, ServicePlacementEligibility,
@@ -56,7 +55,8 @@ impl DeploySnapshot {
             self.machines
                 .iter()
                 .map(|machine| {
-                    let eligibility = requested.placement_eligibility_in_namespace(
+                    let eligibility = ployz_core::requested_placement_eligibility(
+                        requested,
                         namespace,
                         &machine.machine,
                         machine.storage.as_ref(),

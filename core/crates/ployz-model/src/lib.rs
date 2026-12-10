@@ -1,6 +1,3 @@
-//! The vocabulary every Ployz layer shares: values, the domain model, Service config
-//! and sealed values.
-
 #![expect(
     clippy::large_enum_variant,
     reason = "wire and request enums keep the whole payload unboxed so serde, ts-rs and `Rpc::Request` see it; one request or reply holds one"

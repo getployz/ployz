@@ -1,5 +1,3 @@
-/// Wire strings and refusal texts of the hex and base64 newtypes: replicated, signed and
-/// sealed values spell these exactly, and `decode::reason` reads the refusal text.
 #[test]
 fn hex_and_base64_newtypes_keep_their_wire_strings_and_refusals() {
     use crate::ValueError;

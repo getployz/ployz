@@ -720,7 +720,6 @@ pub struct ContainerDetails {
 }
 
 impl ContainerObservationParts {
-    /// Whether its Machine reports it admitted signed, which keeps its name.
     #[must_use]
     pub fn signed(&self) -> bool {
         self.admission == Some(Admission::Signed)

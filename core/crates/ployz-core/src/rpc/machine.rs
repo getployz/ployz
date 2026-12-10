@@ -575,7 +575,6 @@ impl ContractDescription {
 }
 
 impl RegisterRequest {
-    /// Whether `allocation` preserves the identity and policy this request asked for.
     #[must_use]
     pub fn matches_allocation(&self, allocation: &crate::authority::join::JoinAllocation) -> bool {
         allocation.id == self.machine_id

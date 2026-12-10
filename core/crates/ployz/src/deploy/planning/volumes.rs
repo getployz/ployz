@@ -4,7 +4,6 @@
 //! capacity read those assignments; preview rows are derived only at finish.
 //! Failed inventory reads remain errors when absence would authorize creation.
 
-use ployz_core::PlacementEligibility;
 use ployz_core::Unheard;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1531,7 +1530,8 @@ fn refused_location(
         .all(|machine| {
             machine.invites_rpc()
                 && matches!(
-                    spec.placement_eligibility_in_namespace(
+                    ployz_core::requested_placement_eligibility(
+                        spec,
                         &plan.namespace,
                         &machine.machine,
                         machine.storage.as_ref()

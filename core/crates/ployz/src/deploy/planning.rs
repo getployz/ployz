@@ -1,4 +1,3 @@
-use ployz_core::PlacementEligibility;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use thiserror::Error;
@@ -2452,7 +2451,8 @@ fn moved_off(
         .flat_map(|why| candidates.excluded(why))
         .filter(|machine| {
             !matches!(
-                requested.placement_eligibility_in_namespace(
+                ployz_core::requested_placement_eligibility(
+                    requested,
                     namespace,
                     &machine.machine,
                     machine.storage.as_ref()
@@ -3462,7 +3462,8 @@ fn storage_eligibility_warnings(
                 .filter(|machine| machine.invites_rpc())
                 .filter(move |machine| {
                     matches!(
-                        spec.placement_eligibility_in_namespace(
+                        ployz_core::requested_placement_eligibility(
+                            spec,
                             namespace,
                             &machine.machine,
                             machine.storage.as_ref()

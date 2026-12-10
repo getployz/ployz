@@ -1,5 +1,3 @@
-//! Every capability name a Machine advertises, one per RPC catalog row and behaviour.
-
 macro_rules! define_capability_names {
     (
         package $package:literal

@@ -1,7 +1,6 @@
 //! Which platforms a Deploy's Railpack Builds must produce, read from the
 //! Machines each Service may be placed on.
 
-use ployz_core::PlacementEligibility;
 use std::collections::BTreeSet;
 
 use ployz_core::{
@@ -105,7 +104,8 @@ pub fn placeable<'observed>(
     machines.iter().filter(|machine| {
         machine.invites_rpc()
             && !matches!(
-                spec.placement_eligibility_in_namespace(
+                ployz_core::requested_placement_eligibility(
+                    spec,
                     namespace,
                     &machine.machine,
                     machine.storage.as_ref()

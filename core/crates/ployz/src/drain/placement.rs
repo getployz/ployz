@@ -10,7 +10,6 @@
 //! returns an error: whatever moved before a failure stays in its result.
 
 use crate::cluster::{Call, Deadline};
-use ployz_core::PlacementEligibility;
 use ployz_core::error_chain;
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
@@ -854,14 +853,12 @@ fn stranded<'a>(
                     .find(|machine| machine.machine.id == container.machine_id)
                     .is_some_and(|machine| {
                         matches!(
-                            container
-                                .resolved_spec
-                                .to_requested()
-                                .placement_eligibility_in_namespace(
-                                    &service.namespace,
-                                    &machine.machine,
-                                    machine.storage.as_ref(),
-                                ),
+                            ployz_core::requested_placement_eligibility(
+                                &container.resolved_spec.to_requested(),
+                                &service.namespace,
+                                &machine.machine,
+                                machine.storage.as_ref(),
+                            ),
                             ServicePlacementEligibility::Ineligible(_)
                         )
                     })

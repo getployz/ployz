@@ -15,8 +15,8 @@ mod serving;
 mod signed;
 
 pub use eligibility::{
-    PlacementEligibility, ServicePlacementEligibility, ServicePlacementIneligibleReason,
-    ServicePlacementUnknownReason, storage_placement_eligibility,
+    ServicePlacementEligibility, ServicePlacementIneligibleReason, ServicePlacementUnknownReason,
+    requested_placement_eligibility, resolved_placement_eligibility, storage_placement_eligibility,
 };
 pub use serving::{
     ProxyRoutes, ServingContainer, SlotOccupancy, carried_in_view, proxy_routes,

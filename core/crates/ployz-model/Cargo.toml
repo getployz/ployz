@@ -23,7 +23,6 @@ uuid = { version = "1.24.0", features = ["serde", "v4"] }
 zeroize = "1.9.0"
 
 [features]
-# A throwaway Sealing keypair that opens what `seal_value` sealed, for tests only.
 test-keypair = []
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
