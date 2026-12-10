@@ -871,19 +871,17 @@ mod session_parent {
     #[test]
     fn a_parent_a_server_admitted_in_its_session_reviews_as_the_approved_version() {
         let summary = web_summary(Some(ISSUED + 2_000));
-        assert!(summary.is_unchanged(), "{:?}", summary.changes);
+        assert!(summary.is_unchanged(), "{:?}", summary.rows);
     }
 
     #[test]
     fn a_session_signed_parent_no_server_admitted_reviews_as_unchecked() {
         let summary = web_summary(None);
-        assert!(
-            summary
-                .changes
-                .iter()
-                .any(|change| change == "against an unchecked version"),
+        assert_eq!(
+            summary.rows.last().map(|row| row.label.as_str()),
+            Some("First signed version"),
             "{:?}",
-            summary.changes
+            summary.rows
         );
     }
 

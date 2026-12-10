@@ -156,27 +156,40 @@ Run `ployz deploy` on that device. It works out what each service will run, prin
 for each service, and asks before it signs with your device key:
 
 ```text
-web  Image 1.27-alpine → 1.29-alpine, 1 variable added
-worker  New service
-  Host       adds NET_ADMIN, host port 9000
+! web     acme.com  Ployz login  on → off
+! web     Variables  sealed ~SENTRY_DSN  ~LOG_LEVEL
+! worker  Host access  adds NET_ADMIN  host port 9000
+  web     Image  nginx:1.27-alpine → nginx:1.29-alpine  65645c7
+  worker  Image  ghcr.io/acme/worker:2  9f2c1e0
+          New service
 Add --show-signed to see every detail and the exact text your key signs.
 Deploy web, worker to shop-production? [y/N]
 ```
 
-Each service shows what changes since the version you last approved, or `New service`, and
-anything it asks of the server. `--show-signed` adds its image, variables, storage, placement,
-start command and health check in words, against an approved version only what differs. A sealed value shows by the name it was sealed as
-and the service it comes from, never its value. Since the approval shows a sealed value's name and
-not its contents, Ployz Cloud could replace a sealed value before a deploy you approve. `Host`
-lists anything the service asks of the server: privileged mode, devices and GPUs, added
-capabilities, PID mode, sysctls, host ports, bind mounts, Docker volumes it names itself or gives a
-driver or options beyond a plain or tmpfs volume, the ingress network and its pre-deploy hook.
-Labels Ployz Cloud sets for itself and the default stop timeout don't show.
+Each service lists one line per change since the version you last approved, or each of its
+settings with `New service` when there is none. Lines that can lose data or open up access come
+first, marked `!`: a volume whose data needs your yes, a domain's Ployz login turned off or held to
+fewer paths, open paths added, a domain added or routed elsewhere, a sealed variable changed or
+replaced, and anything new the service asks of its server. Variables and the pre-deploy hook's
+variables show by name, `+` added, `~` changed, `-` removed, never their values. Configs show by
+file name with where each is mounted, volumes with their path and whether they're read-only, ports as `hostname:public → container/protocol`,
+and an image with the start of its digest. When no version you approved checks out against your
+servers' keys, the service lists every setting, as a new one does, and ends with `First signed version`.
+
+`--show-signed` adds its image, variables, storage, placement, start command and health check in
+words. A sealed value shows by the name it was sealed as and the service it comes from, never its
+value. Since the approval shows a sealed value's name and not its contents, Ployz Cloud could
+replace a sealed value before a deploy you approve. `Host` lists anything the service asks of the
+server: privileged mode, devices and GPUs, added capabilities, PID mode, sysctls, host ports, bind
+mounts, Docker volumes it names itself or gives a driver or options beyond a plain or tmpfs volume,
+the ingress network and its pre-deploy hook. Labels Ployz Cloud sets for itself and the default stop
+timeout don't show.
 
 `--show-signed` also prints the exact text your key signs: every setting the signature covers that
 isn't Ployz's default, by its name in the spec. An image named by digest shows its whole digest,
 and a tag your CLI resolved itself shows the tag and the start of its digest. A setting added to
-Ployz later shows there too. The dashboard shows the same summary under **Show** on each service.
+Ployz later shows there too. The dashboard shows the same lines, its risky ones first and the rest
+under **Show** on each service.
 The question names the namespace the signature is for. A deploy for a
 [copy](../environments/environments.md) names the copy's own namespace, so if it names
 another environment's, answer no.
@@ -513,9 +526,9 @@ again once every server answers.
 ### Deploy from the dashboard
 
 **Deploy** at the bottom of an environment asks for your passkey once for the services it
-deploys. A dialog lists each service with what changes, and **Show** opens its
-image with its digest, variables, storage and settings. Ployz Cloud looks up the digest of each
-tag, so check it. Click **Deploy**, then **Use passkey** on the **Verify your identity** card:
+deploys. A dialog lists each service's changes as in `ployz deploy`: lines that can lose data or
+open up access always show, and **Show** opens the rest. A config's **View diff** shows its changed
+lines. Ployz Cloud looks up the digest of each tag, so check it. Click **Deploy**, then **Use passkey** on the **Verify your identity** card:
 one prompt covers them all, and the deploy starts. If your passkey doesn't answer, the card stays
 open so you can try again. **Cancel** on the card goes back to the dialog.
 

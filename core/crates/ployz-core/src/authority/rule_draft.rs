@@ -3,7 +3,7 @@
 //! draft here, so a rule a passkey answers in the browser has the bytes a Device would
 //! sign for the same settings.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -947,42 +947,33 @@ pub fn settings(spec: &RequestedServiceSpec, mounted: MountLines) -> Vec<Shown> 
     lines
 }
 
-pub(super) fn others(spec: &RequestedServiceSpec, lined: &[String], scoped: bool) -> Vec<Shown> {
+pub(super) fn settings_by_path(
+    spec: &RequestedServiceSpec,
+    shown_in_rows: &[String],
+) -> BTreeMap<String, Value> {
     let mut value =
         serde_json::to_value(run_fields_cleared(spec)).expect("a spec serializes to JSON");
     drop_nulls(&mut value);
     hide_cleared_values(&mut value);
     let Value::Object(mut fields) = value else {
-        return Vec::new();
+        return BTreeMap::new();
     };
     let mut container = object(fields.remove("container"));
     let defaults = defaults();
-    let mut lines = Vec::new();
+    let mut settings = BTreeMap::new();
     if let Some(hook) = fields.remove("pre_deploy") {
         let mut hook = object(Some(hook));
         if let Some(command) = hook.remove("command") {
-            lines.push(Shown::words("pre-deploy ").and_value(&command));
+            settings.insert("pre_deploy.command".to_owned(), command);
         }
-        variables(
-            &mut lines,
-            "pre-deploy variables ",
-            hook.remove("environment"),
-            scoped,
-        );
-        lines.extend(
-            hook.remove("timeout_millis")
-                .map(|millis| hook_timeout(&millis)),
-        );
-        changed(&mut lines, "pre-deploy ", hook, &defaults.hook);
+        hook.remove("environment");
+        by_path(&mut settings, "pre_deploy.", hook, &defaults.hook);
     }
-    leave_out_mounts(spec, &mut fields, lined);
-    if let Some(Value::Array(configs)) = fields.get_mut("configs") {
-        configs.iter_mut().for_each(config_text);
-    }
-    for field in ["name", "placement", "regions"] {
+    leave_out_mounts(spec, &mut fields, shown_in_rows);
+    for field in ["name", "placement", "regions", "ports", "configs"] {
         fields.remove(field);
     }
-    changed(&mut lines, "", fields, &defaults.service);
+    by_path(&mut settings, "", fields, &defaults.service);
     for field in [
         "image",
         "sealed_identity",
@@ -991,6 +982,10 @@ pub(super) fn others(spec: &RequestedServiceSpec, lined: &[String], scoped: bool
         "healthcheck",
         "command",
         "entrypoint",
+        "config_mounts",
+        "privileged",
+        "cap_add",
+        "pid_mode",
     ] {
         container.remove(field);
     }
@@ -1002,8 +997,38 @@ pub(super) fn others(spec: &RequestedServiceSpec, lined: &[String], scoped: bool
     {
         container.remove("stop_timeout_secs");
     }
-    changed(&mut lines, "", container, &defaults.container);
-    lines
+    by_path(&mut settings, "", container, &defaults.container);
+    settings
+}
+
+fn by_path(
+    settings: &mut BTreeMap<String, Value>,
+    prefix: &str,
+    fields: Map<String, Value>,
+    defaults: &Map<String, Value>,
+) {
+    fn flat(settings: &mut BTreeMap<String, Value>, path: String, value: Value) {
+        match value {
+            Value::Object(fields) => {
+                for (name, value) in fields {
+                    flat(settings, format!("{path}.{name}"), value);
+                }
+            }
+            Value::Array(items) if items.is_empty() => {}
+            value @ (Value::Null
+            | Value::Bool(_)
+            | Value::Number(_)
+            | Value::String(_)
+            | Value::Array(_)) => {
+                settings.insert(path, value);
+            }
+        }
+    }
+    for (name, value) in fields {
+        if defaults.get(&name) != Some(&value) {
+            flat(settings, format!("{prefix}{name}"), value);
+        }
+    }
 }
 
 fn hook_timeout(millis: &Value) -> Shown {

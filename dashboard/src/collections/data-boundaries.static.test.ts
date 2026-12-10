@@ -167,6 +167,7 @@ const ON_DEMAND_READS = {
   pendingProposalsOptions: "polled by the agent sidebar, which every Organization page mounts; no page owns it",
   inboxNotificationsOptions: "polled by the top-bar Inbox button, which every Organization page mounts; no page owns it",
   proposalOptions: "a card's own proposal, named by the waiting list or this browser's Recent list",
+  proposalChangesOptions: "a pending Deploy card plans its own proposal when it shows; no page owns the card",
   serviceMetricsQueryOptions: "asks every Server live, so a slow Server would hold the drawer open; the Monitoring tab waits on it instead",
   serverMetricsQueryOptions: "asks a Server live, so a slow Server would hold the page; each Servers list row reads its own Server after the list shows, and the Resources section waits on it",
   latestServiceActQueryOptions: "keyed by the Service's name, which the drawer knows only once it reads the Store; the header shows no run until it answers",
