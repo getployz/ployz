@@ -2,17 +2,17 @@
 set -euo pipefail
 
 merged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
-    --jq '[.[] | select(.merged_at != null)][0] | select(. != null) | "\(.number) \(.head.sha)"')
+    --jq '[.[] | select(.merged_at != null)][0] | select(. != null) | "\(.number) \(.head.sha) \(.head.ref)"')
 if [[ -z "$merged" ]]; then
     echo "::error::$GITHUB_SHA came from no merged pull request, so no reviewed plan exists. Nothing staged; run ployz apply yourself."
     exit 1
 fi
-read -r number head <<<"$merged"
+read -r number head branch <<<"$merged"
 
 workflow=${PLOYZ_WORKFLOW%%@*}
 workflow=${workflow##*/}
-run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow "$workflow" --commit "$head" --event pull_request \
-    --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$head&event=pull_request&status=success" |
+    jq -r --arg branch "$branch" '[.workflow_runs[] | select(.head_branch == $branch)] | max_by(.run_number) | .id // empty')
 if [[ -z "$run" ]]; then
     echo "::error::Pull request #$number has no plan from its last commit. Re-run its check, then this job."
     exit 1
