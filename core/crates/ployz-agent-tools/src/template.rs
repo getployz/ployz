@@ -49,8 +49,10 @@ impl Tool for TemplateList {
                     "app_version": spec.app_version,
                     "description": spec.description,
                 });
-                if !spec.variants.is_empty() {
-                    listed["variants"] = spec
+                if let Some(fields) = listed.as_object_mut()
+                    && !spec.variants.is_empty()
+                {
+                    let variants = spec
                         .variants
                         .iter()
                         .map(|variant| {
@@ -61,6 +63,7 @@ impl Tool for TemplateList {
                             })
                         })
                         .collect();
+                    fields.insert("variants".to_owned(), variants);
                 }
                 listed
             })
@@ -94,7 +97,7 @@ tool_input! {
         template: String,
         /// Variant, e.g. `queue`; omit for the default.
         #[serde(default)]
-        #[schemars(length(min = 1), example = &"queue")]
+        #[schemars(length(min = 1))]
         variant: Option<String>,
     }
 }
@@ -124,7 +127,7 @@ tool_input! {
         template: String,
         /// Variant, e.g. `queue`; omit for the default.
         #[serde(default)]
-        #[schemars(length(min = 1), example = &"queue")]
+        #[schemars(length(min = 1))]
         variant: Option<String>,
         /// Optional prefix for staged Service, Volume, and Config names.
         #[serde(default)]

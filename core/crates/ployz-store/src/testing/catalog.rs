@@ -11,7 +11,8 @@ use crate::{
     Actor, Batch, ClusterDomain, ClusterDomainStatus, ConfigStore, CreateProject, DiffQuery,
     DomainEvidence, EnvironmentId, EnvironmentRef, Hostname, MissingTemplateSecret, OrganizationId,
     ProjectId, ProjectName, SealingRecipient, SealingTargetsQuery, SealingTargetsView,
-    TemplateIndex, TemplateIndexEntry, TemplatePlanQuery, TemplateSpec, TemplateVariant, Trusted, template_catalog,
+    TemplateIndex, TemplateIndexEntry, TemplatePlanQuery, TemplateSpec, TemplateVariant, Trusted,
+    template_catalog,
 };
 
 /// The fixture's directory, which holds `index.json`.

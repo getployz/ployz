@@ -1229,9 +1229,6 @@
           },
           "variant": {
             "description": "Variant, e.g. `queue`; omit for the default.",
-            "examples": [
-              "queue"
-            ],
             "minLength": 1,
             "type": "string"
           }
@@ -1304,9 +1301,6 @@
           },
           "variant": {
             "description": "Variant, e.g. `queue`; omit for the default.",
-            "examples": [
-              "queue"
-            ],
             "minLength": 1,
             "type": "string"
           }
