@@ -215,10 +215,15 @@ mod tests {
 
     #[test]
     fn only_pin_writes_a_bridge_endpoints_address() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let here = root.join("network/linux/bridge/address.rs");
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("ployzd-core lives under crates/");
+        let here = crates.join("ployzd-core/src/network/linux/bridge/address.rs");
         let mut writers = Vec::new();
-        let mut directories = vec![root];
+        let mut directories: Vec<_> = ["ployzd-core", "ployzd-api", "ployzd-volplugin", "ployzd"]
+            .into_iter()
+            .map(|name| crates.join(name).join("src"))
+            .collect();
         while let Some(directory) = directories.pop() {
             for entry in std::fs::read_dir(&directory).unwrap() {
                 let path = entry.unwrap().path();

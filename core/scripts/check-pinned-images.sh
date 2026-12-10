@@ -4,7 +4,7 @@
 # address. Run from core/.
 set -euo pipefail
 
-pins=$(grep -rhoE '"ghcr\.io/[^"]+@sha256:[0-9a-f]{64}"' crates/ployzd-core/src | tr -d '"' | sort -u)
+pins=$(grep -rhoE '"ghcr\.io/[^"]+@sha256:[0-9a-f]{64}"' crates/ployzd-core/src crates/ployzd-api/src crates/ployzd-volplugin/src crates/ployzd/src | tr -d '"' | sort -u)
 status=0
 for pin in $pins; do
     # ployz.sh first, while no layer is local yet, so its blobs really come through it.
