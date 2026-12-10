@@ -528,6 +528,8 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
   const queryClient = useQueryClient();
   const catalog = useCatalogTemplates();
   const [switchingVariant, setSwitchingVariant] = useState(false);
+  const panelRef = useRef(panel);
+  panelRef.current = panel;
   const { data: linked } = useQuery({
     ...templateSpecOptions(linkedTemplate ?? ""),
     enabled: linkedTemplate !== undefined,
@@ -587,9 +589,11 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
           onVariantChange={(variant) => {
             const id = panel.template.id;
             if (id === undefined) return;
+            const asked = panel;
             setSwitchingVariant(true);
             void queryClient.fetchQuery(templateSpecOptions(id, variant)).then(
               (result) => {
+                if (panelRef.current !== asked) return;
                 if (result.ok) openTemplateConfigure(result.value);
                 else toast.error(result.message);
               },

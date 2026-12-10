@@ -83,24 +83,21 @@ const getJson = <S extends Schema.Top>(url: URL, schema: S) => get(url).pipe(
   Effect.mapError(() => new TemplateCatalogUnavailable()),
 );
 
-/**
- * An index entry this Cloud can install, with only the variants it can install: none when it can't read the entry or
- * the default variant, whose spec an older reader takes.
- */
-function installable(raw: unknown): TemplateIndexEntry[] {
-  return Option.toArray(Schema.decodeUnknownOption(Entry)(raw)).flatMap(({ variants: listed, ...entry }) => {
-    if (listed === undefined || listed.length === 0) return [entry];
-    const decoded = listed.map((variant) => Schema.decodeUnknownOption(Variant)(variant));
-    if (Option.isNone(decoded[0]!)) return [];
-    const variants = decoded.flatMap((variant): TemplateVariant[] => Option.toArray(variant).map(({ requires, ...each }) => (requires ? { ...each, requires: [...requires] } : each)));
-    return [{ ...entry, variants }];
-  });
+/** `entry` with only the variants this Cloud can install: none when it can't read the default, whose spec an older reader takes. */
+function installable({ variants: listed, ...entry }: typeof Entry.Type): TemplateIndexEntry[] {
+  if (listed === undefined) return [entry];
+  const [first, ...rest] = listed.map((variant) => Schema.decodeUnknownOption(Variant)(variant));
+  if (first === undefined) return [entry];
+  if (Option.isNone(first)) return [];
+  const variants = [first, ...rest].flatMap((variant): TemplateVariant[] =>
+    Option.toArray(variant).map(({ requires, ...each }) => (requires ? { ...each, requires: [...requires] } : each)));
+  return [{ ...entry, variants }];
 }
 
 /** The templates this Cloud can install. An entry it can't read, or one requiring a feature it lacks, is left out; fields it doesn't know are ignored. */
 export const readTemplateIndex = Effect.fn("readTemplateIndex")(function* () {
   const index = yield* getJson(yield* catalogUrl, Index);
-  return index.templates.flatMap(installable);
+  return index.templates.flatMap((entry) => Option.toArray(Schema.decodeUnknownOption(Entry)(entry)).flatMap(installable));
 });
 
 /** Where `variant`'s spec sits beside `index.json`: the version's own path for the default or a template without variants. */

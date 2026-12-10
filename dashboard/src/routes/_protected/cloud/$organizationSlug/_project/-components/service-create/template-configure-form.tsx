@@ -183,10 +183,10 @@ export function TemplateConfigureForm({
         </div>
 
         <div className="flex max-h-80 flex-col gap-4 overflow-y-auto pr-1">
-          {variants.length > 1 ? (
+          {variants[0] !== undefined && variants.length > 1 ? (
             <VariantField
               variants={variants}
-              current={template.variant ?? variants[0]!.id}
+              current={template.variant ?? variants[0].id}
               disabled={disabled}
               onChange={(next) => onVariantChange?.(next)}
             />
