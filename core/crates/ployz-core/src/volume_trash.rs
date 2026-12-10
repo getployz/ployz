@@ -2,7 +2,9 @@
 //! routes that list, restore and empty it. An Operator lists it; it restores or empties only
 //! with a person's [`TrashApproval`] of those entries on that Server.
 
-use std::{fmt, str::FromStr};
+use crate::Replace;
+use crate::TrashId;
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -15,95 +17,6 @@ use crate::{
 /// How many hourly sweeps a Trash entry waits before the sweep destroys it: 7 days of
 /// hours the Server ran.
 pub const TRASH_SWEEP_HOURS: u64 = 168;
-
-/// Lowercase RFC 4648 base32, which ZFS takes in a dataset name.
-const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
-const ID_LEN: usize = 26;
-
-/// One Trash entry's name under `<pool>/ployz-trash`: 16 random bytes in base32. The Server
-/// that made the entry minted it and never reuses one.
-#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
-#[serde(try_from = "String", into = "String")]
-#[ts(type = "string")]
-pub struct TrashId([u8; ID_LEN]);
-
-impl TrashId {
-    /// The ID of `bytes`.
-    #[must_use]
-    pub fn from_bytes(bytes: [u8; 16]) -> Self {
-        // 128 bits fill 26 five-bit characters with two bits to spare, padded with zeros.
-        let bits = u128::from_be_bytes(bytes);
-        let mut id = [0; ID_LEN];
-        for (at, character) in id.iter_mut().enumerate() {
-            let shift = 5 * (ID_LEN - 1 - at);
-            let value = if shift >= 2 {
-                bits >> (shift - 2)
-            } else {
-                bits << (2 - shift)
-            };
-            *character = ALPHABET.get((value & 31) as usize).copied().unwrap_or(b'a');
-        }
-        Self(id)
-    }
-
-    /// # Errors
-    /// Returns a [`ValueError`] for anything but 26 lowercase base32 characters.
-    pub fn parse(value: impl AsRef<str>) -> Result<Self, ValueError> {
-        let value = value.as_ref();
-        let mut id = [0; ID_LEN];
-        if value.len() != ID_LEN || !value.bytes().all(|byte| ALPHABET.contains(&byte)) {
-            return Err(ValueError::new(
-                "trash ID",
-                value,
-                "26 characters from a-z and 2-7",
-            ));
-        }
-        id.copy_from_slice(value.as_bytes());
-        Ok(Self(id))
-    }
-
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        std::str::from_utf8(&self.0).expect("a trash ID is ASCII")
-    }
-}
-
-impl fmt::Display for TrashId {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
-
-impl fmt::Debug for TrashId {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_tuple("TrashId")
-            .field(&self.as_str())
-            .finish()
-    }
-}
-
-impl FromStr for TrashId {
-    type Err = ValueError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        Self::parse(value)
-    }
-}
-
-impl TryFrom<String> for TrashId {
-    type Error = ValueError;
-
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        Self::parse(value)
-    }
-}
-
-impl From<TrashId> for String {
-    fn from(id: TrashId) -> Self {
-        id.as_str().to_owned()
-    }
-}
 
 /// Which copy of a Volume an entry was before its delete.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -205,20 +118,6 @@ pub struct RestoreTrashRequest {
     pub approval: Option<Signed<TrashApproval>>,
 }
 
-/// Which copy of the same data a promote moves to the Trash to make room for the entry.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum Replace {
-    /// Only one that holds no more than [`REPLACE_EMPTY_BYTES`].
-    Empty,
-    /// One that holds data of its own too.
-    Any,
-}
-
-/// The most a copy holds and still counts as holding nothing of its own for
-/// [`Replace::Empty`]: a new Volume an app has only opened.
-pub const REPLACE_EMPTY_BYTES: u64 = 1024 * 1024;
-
 /// Where a restore of `id` stands, under the entry's Docker Volume name.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct TrashRestored {
@@ -274,6 +173,24 @@ pub struct TrashEmptied {
 pub struct TrashFailure {
     pub id: TrashId,
     pub reason: String,
+}
+
+impl<'a> From<&'a RestoreTrashRequest> for crate::authority::TrashAsk<'a> {
+    fn from(request: &'a RestoreTrashRequest) -> Self {
+        Self::Restore {
+            id: request.id,
+            replace: request.replace,
+        }
+    }
+}
+
+impl<'a> From<&'a EmptyTrashRequest> for crate::authority::TrashAsk<'a> {
+    fn from(request: &'a EmptyTrashRequest) -> Self {
+        Self::Empty {
+            ids: &request.ids,
+            bulk: request.bulk,
+        }
+    }
 }
 
 #[cfg(test)]

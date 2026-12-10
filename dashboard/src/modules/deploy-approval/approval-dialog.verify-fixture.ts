@@ -32,9 +32,6 @@ export const NEW_SERVICE: VersionsDraft = {
   "summaries": [
     {
       "base": "new",
-      "changes": [
-        "New service"
-      ],
       "health": "pg_isready -h 127.0.0.1 -p 5432 every 10 s, 5 s timeout, 3 retries, up to 5 min to start",
       "host": [],
       "image": {
@@ -42,7 +39,6 @@ export const NEW_SERVICE: VersionsDraft = {
         "repository": "ghcr.io/railwayapp-templates/postgres-ssl",
         "tag": "18"
       },
-      "other": [],
       "placement": "Default region",
       "service": "postgres",
       "storage": [
@@ -93,6 +89,70 @@ export const NEW_SERVICE: VersionsDraft = {
             }
           ]
         }
+      ],
+      "rows": [
+        {
+          "label": "Image",
+          "risk": "none",
+          "shows": {
+            "after": "ghcr.io/railwayapp-templates/postgres-ssl:18",
+            "digest": "b0e2b5723f1a",
+            "kind": "value"
+          }
+        },
+        {
+          "label": "Variables",
+          "risk": "none",
+          "shows": {
+            "chips": [
+              {
+                "sealed": true,
+                "text": "DATABASE_URL"
+              },
+              {
+                "sealed": false,
+                "text": "PGDATA"
+              },
+              {
+                "sealed": true,
+                "text": "POSTGRES_PASSWORD"
+              }
+            ],
+            "kind": "chips"
+          }
+        },
+        {
+          "label": "Volume",
+          "risk": "none",
+          "shows": {
+            "after": "/var/lib/postgresql/data, new",
+            "kind": "value"
+          },
+          "subject": "postgres-data"
+        },
+        {
+          "label": "Placement",
+          "risk": "none",
+          "shows": {
+            "after": "Default region",
+            "kind": "value"
+          }
+        },
+        {
+          "label": "Health check",
+          "risk": "none",
+          "shows": {
+            "after": "pg_isready -h 127.0.0.1 -p 5432 every 10 s, 5 s timeout, 3 retries, up to 5 min to start",
+            "kind": "value"
+          }
+        },
+        {
+          "label": "New service",
+          "risk": "none",
+          "shows": {
+            "kind": "note"
+          }
+        }
       ]
     }
   ]
@@ -114,12 +174,6 @@ export const UPDATE: VersionsDraft = {
   "summaries": [
     {
       "base": "update",
-      "changes": [
-        "Image 17 \u2192 18",
-        "2 variables added",
-        "1 variable changed",
-        "Health check changed"
-      ],
       "health": "pg_isready -h 127.0.0.1 -p 5432 every 10 s, 5 s timeout, 3 retries, up to 5 min to start",
       "host": [],
       "image": {
@@ -128,7 +182,6 @@ export const UPDATE: VersionsDraft = {
         "tag": "18",
         "was": "17"
       },
-      "other": [],
       "service": "postgres",
       "storage": [],
       "variables": [
@@ -162,6 +215,51 @@ export const UPDATE: VersionsDraft = {
             }
           ]
         }
+      ],
+      "rows": [
+        {
+          "label": "Image",
+          "risk": "none",
+          "shows": {
+            "kind": "value",
+            "before": "ghcr.io/railwayapp-templates/postgres-ssl:17",
+            "after": "ghcr.io/railwayapp-templates/postgres-ssl:18",
+            "digest": "b0e2b5723f1a"
+          }
+        },
+        {
+          "label": "Variables",
+          "risk": "none",
+          "shows": {
+            "kind": "chips",
+            "chips": [
+              {
+                "text": "PGDATA",
+                "mark": "added",
+                "sealed": false
+              },
+              {
+                "text": "PGPORT",
+                "mark": "changed",
+                "sealed": false
+              },
+              {
+                "text": "POSTGRES_DB",
+                "mark": "added",
+                "sealed": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "Health check",
+          "risk": "none",
+          "shows": {
+            "kind": "value",
+            "before": "pg_isready -h 127.0.0.1 -p 5432 every 10 s, 5 s timeout, 4 retries, up to 5 min to start",
+            "after": "pg_isready -h 127.0.0.1 -p 5432 every 10 s, 5 s timeout, 3 retries, up to 5 min to start"
+          }
+        }
       ]
     }
   ]
@@ -188,9 +286,6 @@ export const SEALED_ELSEWHERE: VersionsDraft = {
   "summaries": [
     {
       "base": "new",
-      "changes": [
-        "New service"
-      ],
       "command": "node server.js",
       "health": "HTTP /health on port 8080, up to 1 min to start",
       "host": [],
@@ -198,7 +293,6 @@ export const SEALED_ELSEWHERE: VersionsDraft = {
         "digest": "3333333333333333333333333333333333333333333333333333333333333333",
         "repository": "ghcr.io/acme/web"
       },
-      "other": [],
       "service": "web",
       "storage": [],
       "variables": [
@@ -283,6 +377,81 @@ export const SEALED_ELSEWHERE: VersionsDraft = {
             }
           ]
         }
+      ],
+      "rows": [
+        {
+          "label": "Image",
+          "risk": "none",
+          "shows": {
+            "kind": "value",
+            "after": "ghcr.io/acme/web",
+            "digest": "333333333333"
+          }
+        },
+        {
+          "label": "Variables",
+          "risk": "none",
+          "shows": {
+            "kind": "chips",
+            "chips": [
+              {
+                "text": "DATABASE_URL",
+                "sealed": true
+              },
+              {
+                "text": "FEATURE_SEARCH",
+                "sealed": false
+              },
+              {
+                "text": "LOG_LEVEL",
+                "sealed": false
+              },
+              {
+                "text": "NODE_ENV",
+                "sealed": false
+              },
+              {
+                "text": "PORT",
+                "sealed": false
+              },
+              {
+                "text": "REDIS_URL",
+                "sealed": false
+              },
+              {
+                "text": "SENTRY_DSN",
+                "sealed": false
+              },
+              {
+                "text": "SESSION_SECRET",
+                "sealed": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "Start command",
+          "risk": "none",
+          "shows": {
+            "kind": "value",
+            "after": "node server.js"
+          }
+        },
+        {
+          "label": "Health check",
+          "risk": "none",
+          "shows": {
+            "kind": "value",
+            "after": "HTTP /health on port 8080, up to 1 min to start"
+          }
+        },
+        {
+          "label": "New service",
+          "risk": "none",
+          "shows": {
+            "kind": "note"
+          }
+        }
       ]
     }
   ]
@@ -340,9 +509,6 @@ export const THREE_SERVICES: VersionsDraft = {
   "summaries": [
     {
       "base": "new",
-      "changes": [
-        "New service"
-      ],
       "health": "pg_isready -h 127.0.0.1 -p 5432 every 10 s, 5 s timeout, 3 retries, up to 5 min to start",
       "host": [],
       "image": {
@@ -350,7 +516,6 @@ export const THREE_SERVICES: VersionsDraft = {
         "repository": "ghcr.io/railwayapp-templates/postgres-ssl",
         "tag": "18"
       },
-      "other": [],
       "placement": "Default region",
       "service": "postgres",
       "storage": [
@@ -401,13 +566,74 @@ export const THREE_SERVICES: VersionsDraft = {
             }
           ]
         }
+      ],
+      "rows": [
+        {
+          "label": "Image",
+          "risk": "none",
+          "shows": {
+            "after": "ghcr.io/railwayapp-templates/postgres-ssl:18",
+            "digest": "b0e2b5723f1a",
+            "kind": "value"
+          }
+        },
+        {
+          "label": "Variables",
+          "risk": "none",
+          "shows": {
+            "chips": [
+              {
+                "sealed": true,
+                "text": "DATABASE_URL"
+              },
+              {
+                "sealed": false,
+                "text": "PGDATA"
+              },
+              {
+                "sealed": true,
+                "text": "POSTGRES_PASSWORD"
+              }
+            ],
+            "kind": "chips"
+          }
+        },
+        {
+          "label": "Volume",
+          "risk": "none",
+          "shows": {
+            "after": "/var/lib/postgresql/data, new",
+            "kind": "value"
+          },
+          "subject": "postgres-data"
+        },
+        {
+          "label": "Placement",
+          "risk": "none",
+          "shows": {
+            "after": "Default region",
+            "kind": "value"
+          }
+        },
+        {
+          "label": "Health check",
+          "risk": "none",
+          "shows": {
+            "after": "pg_isready -h 127.0.0.1 -p 5432 every 10 s, 5 s timeout, 3 retries, up to 5 min to start",
+            "kind": "value"
+          }
+        },
+        {
+          "label": "New service",
+          "risk": "none",
+          "shows": {
+            "kind": "note"
+          }
+        }
       ]
     },
     {
       "base": "new",
-      "changes": [
-        "New service"
-      ],
       "command": "node server.js",
       "health": "HTTP /health on port 8080, up to 1 min to start",
       "host": [],
@@ -415,7 +641,6 @@ export const THREE_SERVICES: VersionsDraft = {
         "digest": "3333333333333333333333333333333333333333333333333333333333333333",
         "repository": "ghcr.io/acme/web"
       },
-      "other": [],
       "service": "web",
       "storage": [],
       "variables": [
@@ -500,20 +725,91 @@ export const THREE_SERVICES: VersionsDraft = {
             }
           ]
         }
+      ],
+      "rows": [
+        {
+          "label": "Image",
+          "risk": "none",
+          "shows": {
+            "kind": "value",
+            "after": "ghcr.io/acme/web",
+            "digest": "333333333333"
+          }
+        },
+        {
+          "label": "Variables",
+          "risk": "none",
+          "shows": {
+            "kind": "chips",
+            "chips": [
+              {
+                "text": "DATABASE_URL",
+                "sealed": true
+              },
+              {
+                "text": "FEATURE_SEARCH",
+                "sealed": false
+              },
+              {
+                "text": "LOG_LEVEL",
+                "sealed": false
+              },
+              {
+                "text": "NODE_ENV",
+                "sealed": false
+              },
+              {
+                "text": "PORT",
+                "sealed": false
+              },
+              {
+                "text": "REDIS_URL",
+                "sealed": false
+              },
+              {
+                "text": "SENTRY_DSN",
+                "sealed": false
+              },
+              {
+                "text": "SESSION_SECRET",
+                "sealed": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "Start command",
+          "risk": "none",
+          "shows": {
+            "kind": "value",
+            "after": "node server.js"
+          }
+        },
+        {
+          "label": "Health check",
+          "risk": "none",
+          "shows": {
+            "kind": "value",
+            "after": "HTTP /health on port 8080, up to 1 min to start"
+          }
+        },
+        {
+          "label": "New service",
+          "risk": "none",
+          "shows": {
+            "kind": "note"
+          }
+        }
       ]
     },
     {
       "base": "new",
-      "changes": [
-        "New service"
-      ],
       "command": "node worker.js",
       "host": [],
       "image": {
         "digest": "2222222222222222222222222222222222222222222222222222222222222222",
         "repository": "ghcr.io/acme/worker"
       },
-      "other": [],
       "service": "worker",
       "storage": [],
       "variables": [
@@ -544,6 +840,354 @@ export const THREE_SERVICES: VersionsDraft = {
             }
           ]
         }
+      ],
+      "rows": [
+        {
+          "label": "Image",
+          "risk": "none",
+          "shows": {
+            "kind": "value",
+            "after": "ghcr.io/acme/worker",
+            "digest": "222222222222"
+          }
+        },
+        {
+          "label": "Variables",
+          "risk": "none",
+          "shows": {
+            "kind": "chips",
+            "chips": [
+              {
+                "text": "DATABASE_URL",
+                "sealed": true
+              },
+              {
+                "text": "QUEUE",
+                "sealed": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "Start command",
+          "risk": "none",
+          "shows": {
+            "kind": "value",
+            "after": "node worker.js"
+          }
+        },
+        {
+          "label": "New service",
+          "risk": "none",
+          "shows": {
+            "kind": "note"
+          }
+        }
+      ]
+    }
+  ]
+};
+
+export const SENTRY: VersionsDraft = {
+  "bundle": "",
+  "confirm": [],
+  "lines": [],
+  "steps": [],
+  "summaries": [
+    {
+      "base": "update",
+      "host": [],
+      "image": {
+        "digest": "65645c7bb6a02222222222222222222222222222222222222222222222222222",
+        "repository": "nginx",
+        "tag": "1.28-alpine",
+        "was": "1.27-alpine"
+      },
+      "rows": [
+        {
+          "label": "Variables",
+          "risk": "warning",
+          "shows": {
+            "chips": [
+              {
+                "mark": "changed",
+                "sealed": false,
+                "text": "LOG_LEVEL"
+              },
+              {
+                "mark": "removed",
+                "sealed": false,
+                "text": "OLD_KEY"
+              },
+              {
+                "mark": "added",
+                "sealed": false,
+                "text": "PORT"
+              },
+              {
+                "mark": "changed",
+                "sealed": true,
+                "text": "SENTRY_DSN"
+              }
+            ],
+            "kind": "chips"
+          }
+        },
+        {
+          "label": "Open paths",
+          "risk": "warning",
+          "shows": {
+            "chips": [
+              {
+                "mark": "added",
+                "sealed": false,
+                "text": "/webhook/*"
+              },
+              {
+                "mark": "added",
+                "sealed": false,
+                "text": "/api/health"
+              }
+            ],
+            "kind": "chips"
+          },
+          "subject": "acme.com"
+        },
+        {
+          "label": "Ports",
+          "risk": "warning",
+          "shows": {
+            "kind": "ports",
+            "ports": [
+              {
+                "container": "8080",
+                "hostname": "web.ada.ployz.test",
+                "mark": "added",
+                "protocol": "https",
+                "public": "443"
+              }
+            ]
+          }
+        },
+        {
+          "label": "Image",
+          "risk": "none",
+          "shows": {
+            "after": "nginx:1.28-alpine",
+            "before": "nginx:1.27-alpine",
+            "digest": "65645c7bb6a0",
+            "kind": "value"
+          }
+        },
+        {
+          "label": "Sends who signed in as",
+          "risk": "none",
+          "shows": {
+            "chips": [
+              {
+                "mark": "added",
+                "sealed": false,
+                "text": "X-WEBAUTH-USER"
+              }
+            ],
+            "kind": "chips"
+          },
+          "subject": "acme.com"
+        },
+        {
+          "label": "Configs",
+          "risk": "none",
+          "shows": {
+            "files": [
+              {
+                "lines": [
+                  {
+                    "sign": "kept",
+                    "text": "redis:"
+                  },
+                  {
+                    "sign": "removed",
+                    "text": "  host: redis.internal"
+                  },
+                  {
+                    "sign": "added",
+                    "text": "  host: redis.shop.internal"
+                  },
+                  {
+                    "sign": "kept",
+                    "text": "  port: 6379"
+                  }
+                ],
+                "mark": "changed",
+                "name": "config.yml"
+              },
+              {
+                "lines": [
+                  {
+                    "sign": "added",
+                    "text": "SENTRY_OPTIONS = {"
+                  },
+                  {
+                    "sign": "added",
+                    "text": "  \"system.url-prefix\": \"https://sentry.acme.com\","
+                  },
+                  {
+                    "sign": "added",
+                    "text": "}"
+                  }
+                ],
+                "mark": "added",
+                "name": "sentry.conf.py"
+              }
+            ],
+            "kind": "configs"
+          }
+        },
+        {
+          "label": "Stop grace period",
+          "risk": "none",
+          "shows": {
+            "after": "40 s",
+            "before": "30 s",
+            "kind": "value"
+          }
+        }
+      ],
+      "service": "web",
+      "storage": [],
+      "variables": [
+        {
+          "change": "changed",
+          "name": "LOG_LEVEL",
+          "value": [
+            {
+              "kind": "text",
+              "text": "debug"
+            }
+          ]
+        },
+        {
+          "change": "removed",
+          "name": "OLD_KEY",
+          "value": []
+        },
+        {
+          "change": "added",
+          "name": "PORT",
+          "value": [
+            {
+              "kind": "text",
+              "text": "8080"
+            }
+          ]
+        },
+        {
+          "change": "changed",
+          "name": "SENTRY_DSN",
+          "value": [
+            {
+              "key": "POSTGRES_PASSWORD",
+              "kind": "sealed",
+              "service": "web"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "base": "unknown",
+      "health": "pg_isready -h 127.0.0.1 -p 5432 every 10 s, 5 s timeout, 3 retries, up to 5 min to start",
+      "host": [],
+      "image": {
+        "repository": "ghcr.io/railwayapp-templates/postgres-ssl",
+        "tag": "18"
+      },
+      "rows": [
+        {
+          "label": "Image",
+          "risk": "none",
+          "shows": {
+            "after": "ghcr.io/railwayapp-templates/postgres-ssl:18",
+            "kind": "value"
+          }
+        },
+        {
+          "label": "Variables",
+          "risk": "none",
+          "shows": {
+            "chips": [
+              {
+                "sealed": true,
+                "text": "DATABASE_URL"
+              },
+              {
+                "sealed": false,
+                "text": "PGDATA"
+              },
+              {
+                "sealed": true,
+                "text": "POSTGRES_PASSWORD"
+              }
+            ],
+            "kind": "chips"
+          }
+        },
+        {
+          "label": "Health check",
+          "risk": "none",
+          "shows": {
+            "after": "pg_isready -h 127.0.0.1 -p 5432 every 10 s, 5 s timeout, 3 retries, up to 5 min to start",
+            "kind": "value"
+          }
+        },
+        {
+          "label": "First signed version",
+          "risk": "none",
+          "shows": {
+            "kind": "note"
+          }
+        }
+      ],
+      "service": "worker",
+      "storage": [],
+      "variables": [
+        {
+          "name": "DATABASE_URL",
+          "value": [
+            {
+              "kind": "text",
+              "text": "postgresql://postgres:"
+            },
+            {
+              "key": "POSTGRES_PASSWORD",
+              "kind": "sealed",
+              "service": "worker"
+            },
+            {
+              "kind": "text",
+              "text": "@postgres.internal:5432/ployz"
+            }
+          ]
+        },
+        {
+          "name": "PGDATA",
+          "value": [
+            {
+              "kind": "text",
+              "text": "/var/lib/postgresql/data/pgdata"
+            }
+          ]
+        },
+        {
+          "name": "POSTGRES_PASSWORD",
+          "value": [
+            {
+              "key": "POSTGRES_PASSWORD",
+              "kind": "sealed",
+              "service": "worker"
+            }
+          ]
+        }
       ]
     }
   ]
@@ -553,6 +1197,7 @@ export const NEW_SOURCE: VersionsDraft = {
   ...NEW_SERVICE,
   summaries: NEW_SERVICE.summaries.map((summary) => ({
     ...summary,
+    rows: summary.rows.map((row) => row.label === "Image" ? { label: "Commit", risk: "none", shows: { kind: "value", after: "fb91d13" } } : row),
     source: {
       repository: "acme/postgres",
       source: { repository_id: 4243, repository: "acme/postgres", git_ref: "main", commit: "fb91d1365a9a917736dbcba6200ed9e082bd9958", policy: "0".repeat(64) },

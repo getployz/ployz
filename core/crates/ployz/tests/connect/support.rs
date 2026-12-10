@@ -916,12 +916,12 @@ impl FakeMachine for DiscoveryService {
             return Err(Status::unavailable("Machine is not participating"));
         }
         if let Some(id) = self.storage_unlisted {
-            return Err(ployz_core::rpc::hinted_status(
+            return Err(ployz_core::hinted_status(
                 tonic::Code::NotFound,
                 &std::io::Error::other(format!("No Server named {:?}", id.to_string())),
                 serde_json::json!({
                     "inspect": ["ployz server ls"],
-                    "reason": ployz_core::rpc::NO_SUCH_SERVER_REASON,
+                    "reason": ployz_core::NO_SUCH_SERVER_REASON,
                     "targets": [id.to_string()],
                 }),
             ));
@@ -1342,9 +1342,10 @@ impl FakeMachine for DiscoveryService {
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         if self.update_unavailable {
-            return Err(ployz_core::rpc::target_unanswered_status(
-                &std::io::Error::new(std::io::ErrorKind::TimedOut, "target Machine RPC timed out"),
-            ));
+            return Err(ployz_core::target_unanswered_status(&std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "target Machine RPC timed out",
+            )));
         }
         if let Some(error) = &self.update_refusal {
             return reply(error.clone());
@@ -1376,10 +1377,10 @@ impl FakeMachine for DiscoveryService {
         let machine_id = target(&request)?;
         match self.set_volume_copy_failures.get(&machine_id) {
             Some(SwitchFailure::Refused(status)) => Err(status.clone()),
-            Some(SwitchFailure::Unanswered) => Err(ployz_core::rpc::target_unanswered_status(
+            Some(SwitchFailure::Unanswered) => Err(ployz_core::target_unanswered_status(
                 &std::io::Error::new(std::io::ErrorKind::ConnectionReset, "connection reset"),
             )),
-            Some(SwitchFailure::Undialed) => Err(ployz_core::rpc::target_unreached_status(
+            Some(SwitchFailure::Undialed) => Err(ployz_core::target_unreached_status(
                 &std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "tcp connect error"),
             )),
             Some(SwitchFailure::Hangs) => std::future::pending().await,

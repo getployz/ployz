@@ -85,7 +85,7 @@ fn an_unknown_server_is_not_found_only_when_members_are_visible() {
     assert_eq!(status.code(), tonic::Code::NotFound);
     assert_eq!(status.message(), r#"No Server named "nope""#);
     assert_eq!(
-        ployz_core::rpc::status_details(status.details()),
+        ployz_core::status_details(status.details()),
         Some(serde_json::json!({
             "inspect": ["ployz server ls"],
             "reason": "no_such_server",
@@ -225,13 +225,13 @@ async fn a_dial_the_target_refuses_is_marked_as_never_reaching_it() {
     assert!(
         status
             .metadata()
-            .contains_key(ployz_core::rpc::TARGET_UNANSWERED_KEY),
+            .contains_key(ployz_core::TARGET_UNANSWERED_KEY),
         "an older client must still read a failed dial as the router's own failure: {status:?}"
     );
     assert!(
         status
             .metadata()
-            .contains_key(ployz_core::rpc::TARGET_UNREACHED_KEY),
+            .contains_key(ployz_core::TARGET_UNREACHED_KEY),
         "a refused dial never sent the call: {status:?}"
     );
 }
@@ -251,13 +251,13 @@ async fn a_target_that_drops_the_call_after_taking_it_may_have_reached_it() {
     assert!(
         status
             .metadata()
-            .contains_key(ployz_core::rpc::TARGET_UNANSWERED_KEY),
+            .contains_key(ployz_core::TARGET_UNANSWERED_KEY),
         "{status:?}"
     );
     assert!(
         !status
             .metadata()
-            .contains_key(ployz_core::rpc::TARGET_UNREACHED_KEY),
+            .contains_key(ployz_core::TARGET_UNREACHED_KEY),
         "the target held the call before it dropped: {status:?}"
     );
 }
@@ -280,13 +280,13 @@ async fn a_target_that_outlives_the_call_deadline_may_have_reached_it() {
     assert!(
         status
             .metadata()
-            .contains_key(ployz_core::rpc::TARGET_UNANSWERED_KEY),
+            .contains_key(ployz_core::TARGET_UNANSWERED_KEY),
         "{status:?}"
     );
     assert!(
         !status
             .metadata()
-            .contains_key(ployz_core::rpc::TARGET_UNREACHED_KEY),
+            .contains_key(ployz_core::TARGET_UNREACHED_KEY),
         "the target held the call when its deadline passed: {status:?}"
     );
 }
@@ -323,8 +323,8 @@ async fn a_target_s_own_router_marks_never_reach_the_caller() {
 
     for (place, headers) in [("headers", &parts.headers), ("trailers", &trailers)] {
         for mark in [
-            ployz_core::rpc::TARGET_UNANSWERED_KEY,
-            ployz_core::rpc::TARGET_UNREACHED_KEY,
+            ployz_core::TARGET_UNANSWERED_KEY,
+            ployz_core::TARGET_UNREACHED_KEY,
         ] {
             assert!(
                 !headers.contains_key(mark),
@@ -375,8 +375,8 @@ impl tower_service::Service<http::Request<Body>> for MarkingService {
 
 fn mark(headers: &mut http::HeaderMap) {
     for key in [
-        ployz_core::rpc::TARGET_UNANSWERED_KEY,
-        ployz_core::rpc::TARGET_UNREACHED_KEY,
+        ployz_core::TARGET_UNANSWERED_KEY,
+        ployz_core::TARGET_UNREACHED_KEY,
     ] {
         headers.insert(key, http::HeaderValue::from_static("1"));
     }
@@ -620,7 +620,7 @@ async fn an_operator_is_refused_the_route_no_statement_admits_and_nothing_else()
         "This server runs only builds an approved device starts."
     );
     assert_eq!(
-        ployz_core::rpc::status_details(status.details()),
+        ployz_core::status_details(status.details()),
         Some(serde_json::json!({ "capability": ployz_core::BUILD_CAPABILITY }))
     );
 

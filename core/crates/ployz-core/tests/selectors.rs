@@ -195,24 +195,22 @@ fn service_selector_resolution_prefers_ids_then_qualified_then_unique_short_name
     ]);
 
     assert_eq!(
-        ServiceSelector::from(&staging_id)
-            .resolve(&services)
+        ployz_core::select_service(&services, &ServiceSelector::from(&staging_id))
             .unwrap()
             .service_id,
         staging_id
     );
     assert_eq!(
-        ServiceSelector::parse("shop-staging/web")
-            .unwrap()
-            .resolve(&services)
-            .unwrap()
-            .service_id,
+        ployz_core::select_service(
+            &services,
+            &ServiceSelector::parse("shop-staging/web").unwrap()
+        )
+        .unwrap()
+        .service_id,
         staging_id
     );
     assert_eq!(
-        ServiceSelector::parse("unique")
-            .unwrap()
-            .resolve(&services)
+        ployz_core::select_service(&services, &ServiceSelector::parse("unique").unwrap())
             .unwrap()
             .service_id,
         unique_id
@@ -228,10 +226,8 @@ fn service_selector_resolution_prefers_ids_then_qualified_then_unique_short_name
         .unwrap(),
         json!({"error": "not_found", "selector": "missing"})
     );
-    let error = ServiceSelector::parse("web")
-        .unwrap()
-        .resolve(&services)
-        .unwrap_err();
+    let error =
+        ployz_core::select_service(&services, &ServiceSelector::parse("web").unwrap()).unwrap_err();
     assert_eq!(
         serde_json::to_value(&error).unwrap(),
         json!({
@@ -241,9 +237,7 @@ fn service_selector_resolution_prefers_ids_then_qualified_then_unique_short_name
         })
     );
     assert!(matches!(
-        ServiceSelector::parse("missing")
-            .unwrap()
-            .resolve(&services),
+        ployz_core::select_service(&services, &ServiceSelector::parse("missing").unwrap()),
         Err(ServiceSelectorError::NotFound { selector })
             if selector.as_str() == "missing"
     ));

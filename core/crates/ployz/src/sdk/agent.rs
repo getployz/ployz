@@ -169,9 +169,7 @@ async fn new_environment_region(client: &crate::connect::Client) -> Option<Regio
         .await
         .ok()?
         .ok()?;
-    Some(Region::of_first_server(ployz_core::JoinedServer::all(
-        &view,
-    )))
+    Some(Region::of_first_server(view.joined_servers()))
 }
 
 fn server(

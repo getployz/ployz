@@ -2,16 +2,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use futures_util::{StreamExt as _, stream};
 use ployz_core::{
-    CopyMove, DeployIntent, DeployWarning, DockerVolumeName, MachineId, MachineObservation,
-    MachineTarget, Namespace, OldWriter, OperationId, RpcError, RpcErrorCode, SealingPublicKey,
-    ServiceName, SlotId, SnapshotGuid, VolumeBirth, VolumeOrigin,
+    BatonAsk, BatonHandRequest, CopyMove, DeployIntent, DeployWarning, DockerVolumeName, MachineId,
+    MachineObservation, MachineTarget, Namespace, OldWriter, OperationId, RpcError, RpcErrorCode,
+    SealingPublicKey, ServiceName, SlotId, SnapshotGuid, VolumeBirth, VolumeOrigin,
     authority::{
         ConfirmationStep, ConfirmationTerms, ConfirmedMirror, ConfirmedVolume, RetireStep,
         RetireTerms, Signed, SkippedHolder, StepDigest, Timestamp,
     },
     baton::{
-        BatonAsk, BatonHandRequest, BatonHanded, BatonStatus, BatonStatusRequest,
-        ListSnapshotsRequest, Number, Record, ServiceBirth,
+        BatonHanded, BatonStatus, BatonStatusRequest, ListSnapshotsRequest, Number, Record,
+        ServiceBirth,
     },
     op,
 };

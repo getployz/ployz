@@ -833,12 +833,12 @@ function DeployVersion({ state, consumers, repository, gitRef, onDone }: {
     onDone();
     if (started) void navigate(deploymentDestination(params, id));
   };
-  return <>
-    <DeployVersionDialog open={picking || tap.preparing} onOpenChange={(open) => { if (!open && !tap.preparing) onDone(); }}
-      preparingSha={tap.preparing ? picked : null} organizationSlug={state.organizationSlug}
+  const working = tap.preparing || tap.signing;
+  return (
+    <DeployVersionDialog open={picking || working} onOpenChange={(open) => { if (!open && !working) onDone(); }}
+      preparingSha={working ? picked : null} organizationSlug={state.organizationSlug}
       repository={repository} gitRef={gitRef} branch={branch} onPick={(commit) => void deploy(commit)} />
-    {tap.sheet}
-  </>;
+  );
 }
 
 /**

@@ -4,7 +4,7 @@
 
 use ployz_core::{
     DockerVolumeName, MountOrigins, VOLUME_ORIGIN_CAPABILITY, VolumeBirth, VolumeOrigin,
-    authority::canonical::to_canonical, claims_capability, single_origin,
+    canonical::to_canonical, claims_capability, single_origin,
 };
 use serde_json::Value;
 

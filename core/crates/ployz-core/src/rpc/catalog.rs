@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use super::{CapabilityAdvertisement, ManagementScope};
 use crate::CapabilityName;
+use crate::capability::*;
 
 /// How a route moves messages.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -37,12 +38,6 @@ macro_rules! define_capabilities {
         bidi_streaming { $($bidi_variant:ident: ($bidi_method:ident, $bidi_capability:ident, $bidi_capability_name:literal, $bidi_advertisement:ident, $bidi_scope:ident $(, $($bidi_more:tt)*)?),)+ }
         capabilities { $($(#[$extra_meta:meta])* $extra_capability:ident: ($extra_capability_name:literal, $extra_advertisement:ident),)+ }
     ) => {
-        $(pub const $unary_capability: &str = $unary_capability_name;)+
-        $(pub const $progress_capability: &str = $progress_capability_name;)+
-        $(pub const $stream_capability: &str = $stream_capability_name;)+
-        $(pub const $bidi_capability: &str = $bidi_capability_name;)+
-        $($(#[$extra_meta])* pub const $extra_capability: &str = $extra_capability_name;)+
-
         /// Every route, unary then progress then server-streaming then bidi, in catalog order.
         pub const ROUTES: &[RouteRow] = &[
             $(RouteRow {

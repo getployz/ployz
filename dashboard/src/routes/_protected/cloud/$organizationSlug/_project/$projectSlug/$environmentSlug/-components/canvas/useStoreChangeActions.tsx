@@ -9,17 +9,21 @@ import { useVolumeLossCheck, type VolumeLossCheck } from "#/modules/config-store
 import type { PlacementLoss } from "#/modules/volume-placement/volume-placement.review";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { admitDeploy } from "#/modules/config-store/admit-deploy";
-import { useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
+import type { RiskLine } from "#/modules/deploy-approval/change-rows";
+import { hasRisk } from "#/modules/deploy-approval/change-rows";
+import { type Confirm, useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
+import type { Ask } from "#/modules/deploy-approval/deploy-tap";
 import { useSaveTap } from "#/modules/deploy-approval/save-sheet";
 type Action = "deploy" | "publish";
 const NO_PLACEMENT_LOSS: PlacementLoss = { items: [], losesWrites: false, accept: [], version: (version) => version };
 /** A Deploy's own words: what it ships (optional; the Store trims it). */
 type Message = string | null;
 /** Whether a Deploy keeps the Services the Environment runs but doesn't hold; by default it removes them. */
-export type DeployChoice = { noPrune: boolean };
+export type DeployChoice = { noPrune: boolean; approved?: boolean };
 const PRUNES: DeployChoice = { noPrune: false };
 /** What a Deploy or Save would delete, waiting on the user. */
 type Loss = { action: Action; check: VolumeLossCheck; message: Message; choice: DeployChoice };
+export type DeployReview = { ask: Ask | null; extra: readonly RiskLine[]; confirm: () => void; cancel: () => void };
 /** How a Deploy or Save went: done, failed (the writer toasted why), asking first, or not sent while a field still stages. */
 type Outcome = { status: "done" } | { status: "failed" } | { status: "asks"; loss: Loss } | { status: "staging" };
 
@@ -41,7 +45,8 @@ type Outcome = { status: "done" } | { status: "failed" } | { status: "asks"; los
  */
 export function useStoreChangeActions(organizationSlug: string, environment: EnvironmentRef,
   /** The version of the review the user sees: every action acts on exactly it, and a newer one is refused. */
-  version: string, onAdmitted: (deploymentId: string) => void, placementLoss: PlacementLoss = NO_PLACEMENT_LOSS) {
+  version: string, onAdmitted: (deploymentId: string) => void, placementLoss: PlacementLoss = NO_PLACEMENT_LOSS,
+  removed: readonly string[] = []) {
   const writer = useStoreWriter(organizationSlug);
   const tap = useDeployTap(organizationSlug);
   const saveTap = useSaveTap(organizationSlug);
@@ -50,6 +55,7 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
   // What the user types to confirm: where the data goes from.
   const place = environmentKey(environment);
   const [loss, setLoss] = useState<Loss | null>(null);
+  const [review, setReview] = useState<DeployReview | null>(null);
   // Settles the Save waiting on the dialog: true once it saves, false when the dialog closes first.
   const savePending = useRef<((saved: boolean) => void) | null>(null);
   const admitting = useStoreBusy(organizationSlug, environment).has("deploying") || tap.preparing;
@@ -73,21 +79,34 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
   }, [queryClient, organizationSlug, environment]);
 
   /** Deploys or saves; resolves with how it went, holding what it would delete when the Store asks first. */
-  async function run(action: Action, { accept, version }: { accept: readonly string[]; version: string }, message: Message = null, choice = PRUNES): Promise<Outcome> {
+  const extra: RiskLine[] = [
+    ...placementLoss.items.map((item): RiskLine => ({ key: `loss:${item.name}`, subject: item.name, label: "Deletes data", risk: "loss", detail: item.detail })),
+    ...removed.map((name): RiskLine => ({ key: `removed:${name}`, subject: name, label: "Removed", risk: "loss" })),
+  ];
+  const confirm: Confirm = (ask) => {
+    if (!hasRisk(ask?.draft ?? null, ask?.picks ?? [], extra)) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const cancel = () => {
+        setReview(null);
+        resolve(false);
+      };
+      setReview({ ask, extra, confirm: () => resolve(true), cancel });
+    });
+  };
+
+  async function run(action: Action, { accept, version }: { accept: readonly string[]; version: string }, message: Message = null, choice = PRUNES,
+    asks: Confirm | null = null): Promise<Outcome> {
     // Read now, not from the last render: the press that got here may have just staged the field it left.
     const { mark, saving } = gesture.current;
     // Each press is judged once: a later one with no pointer or key before it (assistive tech) starts from here.
     gesture.current = { mark: writeMark(queryClient), saving: false };
     if (saving || reviewMoving(queryClient, organizationSlug, environment, mark)) return { status: "staging" };
     const id = crypto.randomUUID();
-    const words = message?.trim() || null;
     const command: ConfigCommand = action === "deploy"
-      ? admitDeploy(environment, id, { version, acceptVolumeLoss: accept, message: words })
-      : { command: "publish", environment, version, accept_volume_loss: [...accept], message: words };
-    // A Store from before no_prune refuses a Deploy carrying it, so only a Deploy that keeps other services sends it.
-    if (command.command === "admit" && command.admit === "deploy" && choice.noPrune) command.no_prune = true;
+      ? deployCommand(id, { accept, version }, message, choice)
+      : { command: "publish", environment, version, accept_volume_loss: [...accept], message: message?.trim() || null };
     try {
-      if (command.command === "admit" && command.admit === "deploy") await tap.admit(command, ["confirmation_required"]);
+      if (command.command === "admit" && command.admit === "deploy") await tap.admit(command, ["confirmation_required"], asks);
       else if (command.command === "publish") await saveTap.save(command, ["confirmation_required"]);
       if (action === "deploy") onAdmitted(id);
       return { status: "done" };
@@ -96,6 +115,12 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
       // Anything else the writer toasted.
       return check ? { status: "asks", loss: { action, check, message, choice } } : { status: "failed" };
     }
+  }
+
+  function deployCommand(id: string, { accept, version }: { accept: readonly string[]; version: string }, message: Message, choice: DeployChoice) {
+    const command = admitDeploy(environment, id, { version, acceptVolumeLoss: accept, message: message?.trim() || null });
+    if (choice.noPrune) command.no_prune = true;
+    return command;
   }
 
   function ask(outcome: Outcome) {
@@ -119,12 +144,20 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
 
   function deploy(message: Message, choice = PRUNES) {
     if (inFlight.current) return;
+    inFlight.current = true;
+    const asks = choice.approved === true ? null : confirm;
+    const done = () => {
+      inFlight.current = false;
+      setReview(null);
+    };
     if (placementLoss.items.length > 0) {
-      setLoss({ action: "deploy", check: { items: placementLoss.items, evidence: { accept: placementLoss.accept, version: placementLoss.version(version) }, losesWrites: placementLoss.losesWrites }, message, choice });
+      const check = { items: placementLoss.items, evidence: { accept: placementLoss.accept, version: placementLoss.version(version) }, losesWrites: placementLoss.losesWrites };
+      void tap.approve(deployCommand(crypto.randomUUID(), { accept: [], version }, message, choice), asks)
+        .then((signed) => { if (signed) setLoss({ action: "deploy", check, message, choice }); })
+        .finally(done);
       return;
     }
-    inFlight.current = true;
-    void run("deploy", { accept: [], version }, message, choice).then(ask).finally(() => { inFlight.current = false; });
+    void run("deploy", { accept: [], version }, message, choice, asks).then(ask).finally(done);
   }
 
   function discard(path: string | null, target: DiscardTarget = "head") {
@@ -135,10 +168,11 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
     deploy,
     admitting,
     preparingDeploy: tap.preparing,
+    signing: tap.signing,
+    review,
     save,
     discard,
     dialog: (<>
-      {tap.sheet}
       {saveTap.sheet}
       <DeletionDialog
         open={loss !== null}

@@ -12,7 +12,7 @@ use super::*;
 #[test]
 fn an_unanswered_call_names_the_machine_in_its_deepest_line() {
     let machine = machine_id('a');
-    let lost = ployz_core::rpc::target_unanswered_status(&std::io::Error::new(
+    let lost = ployz_core::target_unanswered_status(&std::io::Error::new(
         std::io::ErrorKind::TimedOut,
         "deadline has elapsed",
     ));
@@ -1263,12 +1263,12 @@ async fn a_server_the_entry_no_longer_lists_reads_gone() {
                 "{body:?}"
             );
             let id = machine_id('b').to_string();
-            Err(ployz_core::rpc::hinted_status(
+            Err(ployz_core::hinted_status(
                 tonic::Code::NotFound,
                 &std::io::Error::other(format!("No Server named {id:?}")),
                 json!({
                     "inspect": ["ployz server ls"],
-                    "reason": ployz_core::rpc::NO_SUCH_SERVER_REASON,
+                    "reason": ployz_core::NO_SUCH_SERVER_REASON,
                     "targets": [id],
                 }),
             ))
@@ -1297,9 +1297,10 @@ async fn a_server_the_entry_reports_silent_reads_dead_without_reconnecting_to_th
                     tokio::time::sleep(std::time::Duration::from_millis(4900)).await;
                     return Err(tonic::Status::unavailable("busy"));
                 }
-                Err(ployz_core::rpc::target_unanswered_status(
-                    &std::io::Error::new(std::io::ErrorKind::TimedOut, "deadline has elapsed"),
-                ))
+                Err(ployz_core::target_unanswered_status(&std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "deadline has elapsed",
+                )))
             }
         })
         .await;
@@ -1315,17 +1316,17 @@ async fn a_server_the_entry_reports_silent_reads_dead_without_reconnecting_to_th
 #[test]
 fn an_unanswered_listing_keeps_whether_the_router_could_dial_the_target() {
     let timed_out = std::io::Error::new(std::io::ErrorKind::TimedOut, "deadline has elapsed");
-    let silent = unanswered_kept(ConnectError::from(
-        ployz_core::rpc::target_unanswered_status(&timed_out),
-    ));
+    let silent = unanswered_kept(ConnectError::from(ployz_core::target_unanswered_status(
+        &timed_out,
+    )));
     assert!(
         silent.target_unanswered() && !silent.undialed(),
         "{silent:?}"
     );
     let refused = std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "connect refused");
-    let undialed = unanswered_kept(ConnectError::from(
-        ployz_core::rpc::target_unreached_status(&refused),
-    ));
+    let undialed = unanswered_kept(ConnectError::from(ployz_core::target_unreached_status(
+        &refused,
+    )));
     assert!(
         undialed.target_unanswered() && undialed.undialed(),
         "{undialed:?}"

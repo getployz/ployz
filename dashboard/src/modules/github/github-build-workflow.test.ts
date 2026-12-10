@@ -29,7 +29,7 @@ describe("GitHub build workflows", () => {
 
   it("calls the reusable builder each Server checks a rule build ran", () => {
     expect(uses(GITHUB_RULE_WORKFLOW)).toEqual([`getployz/build/.github/workflows/build.yml@${GITHUB_BUILDER_COMMIT}`]);
-    const pinned = /pub const BUILDER_SHA: &str = "([0-9a-f]{40})";/.exec(repositoryFile("core/crates/ployz-core/src/authority/rule.rs"))?.[1];
+    const pinned = /pub const BUILDER_SHA: &str = "([0-9a-f]{40})";/.exec(repositoryFile("core/crates/ployz-authority/src/authority/rule.rs"))?.[1];
     expect(GITHUB_BUILDER_COMMIT).toBe(pinned);
   });
 
