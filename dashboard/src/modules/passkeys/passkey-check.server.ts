@@ -2,10 +2,10 @@ import "@tanstack/react-start/server-only";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import type { PasskeyAssertion, Signed } from "@ployz/sdk";
 import { and, eq } from "drizzle-orm";
-import { Context, Effect, Option, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import type { PasskeyKey } from "#/modules/passkeys/passkey-key";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
-import { entryTrust, relyingPartyOf, trustedPasskeys } from "#/modules/passkeys/passkeys.server";
+import { PasskeyTrust, relyingPartyOf } from "#/modules/passkeys/passkeys.server";
 import { type Purpose, signingInput, statementChallenge } from "#/modules/passkeys/passkey-statement";
 import { passkey } from "#/modules/passkeys/tables";
 import { readOrganizationSealingKey } from "#/modules/sealing/sealing-key.server";
@@ -13,9 +13,7 @@ import { AppConfig } from "#/server/config.server";
 import type { DeviceAnswer } from "#/modules/proposals/proposal-decision";
 import { Database } from "#/server/database.server";
 
-export const PasskeyTrust = Context.Reference<{ readonly entry: typeof entryTrust; readonly trusted: typeof trustedPasskeys }>("ployz/PasskeyTrust", {
-  defaultValue: () => ({ entry: entryTrust, trusted: trustedPasskeys }),
-});
+export { PasskeyTrust } from "#/modules/passkeys/passkeys.server";
 
 const ClientData = Schema.fromJsonString(Schema.Struct({
   type: Schema.String,
