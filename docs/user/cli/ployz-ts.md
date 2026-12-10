@@ -129,8 +129,8 @@ The whole Environment. What `ployz.ts` leaves out, an apply removes:
 
 You can still edit anything in the dashboard. The next plan names that edit with `!`, so you
 see that the apply would undo it. `ployz init` writes the Environment as it is now, so a file you
-start from plans no changes.
-- The Environment's settings show the commit last applied, who applied it and when.
+start from plans no changes. The Environment's settings in the dashboard show the commit last
+applied, who applied it and when.
 
 ## Secrets
 
