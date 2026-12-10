@@ -385,6 +385,10 @@ version only of each service that these flags name, changing only what they say:
 A service that runs its image by a tag needs `--image` in the same deploy, so the key never ships
 an older image of that tag.
 
+Each deploy starts again from the last version a person approved, so name every variable and start
+command the key changed since then, as a CI job that runs the same command each time does. One you
+leave out stops the deploy and names the flag to add.
+
 Each starts from the last version a person approved of the service, saves what it changes to the
 service's settings and prints the lines it signs. Anything else changed in a service you name,
 such as another variable, a volume, a domain or a port, stops the deploy and names what changed.
