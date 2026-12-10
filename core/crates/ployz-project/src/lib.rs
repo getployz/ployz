@@ -106,6 +106,25 @@ impl Modules {
         })
     }
 
+    /// `source` as `file` inside `root`, before it is written there.
+    pub fn unwritten(root: &Path, file: &Path, source: String) -> Result<Self, EvalError> {
+        let root = normalize(root);
+        let entry = absolute(&root, file)?;
+        if source.len() > MAX_SOURCE {
+            return Err(EvalError::TooLarge);
+        }
+        let parsed = scan(&entry, &source)?;
+        if let Some(import) = parsed.imports.into_iter().find(|import| import != DSL_NAME) {
+            return Err(EvalError::Import(import));
+        }
+        Ok(Self {
+            root,
+            sources: BTreeMap::from([(entry.clone(), source)]),
+            entry,
+            uses: parsed.uses,
+        })
+    }
+
     /// Every `use("…")` the modules make, for the caller to fetch first.
     #[must_use]
     pub fn uses(&self) -> BTreeSet<String> {

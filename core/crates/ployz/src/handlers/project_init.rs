@@ -4,12 +4,17 @@ use std::path::{Path, PathBuf};
 
 use clap::{ArgMatches, Command};
 use ployz_core::RpcErrorCode;
-use ployz_store::EnvironmentQuery;
+use ployz_core::config::{ReviewLifecycleKind, VolumeKind};
+use ployz_project::Modules;
+use ployz_store::{
+    ConfigItemQuery, ConfigRef, ConfigsQuery, EnvironmentQuery, EnvironmentRef, ProjectChangeKind,
+    ProjectNode, ProjectPlanView, VolumeListing, VolumesQuery,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::store;
 use super::{Error, leaf_matches};
+use super::{project_file, store};
 use crate::cli::switch;
 use crate::ui::{self, Next};
 
@@ -18,6 +23,7 @@ const TYPES: &str = ".ployz";
 const TSCONFIG: &str = "tsconfig.json";
 
 const RESERVED_NAMES: &[&str] = &[
+    "config",
     "project",
     "secret",
     "service",
@@ -67,52 +73,39 @@ struct SettingOption {
     option: &'static str,
 }
 
-const SETTING_OPTIONS: &[SettingOption] = &[
-    SettingOption {
-        setting: "image",
-        option: "image",
-    },
-    SettingOption {
-        setting: "repository",
-        option: "repo",
-    },
-    SettingOption {
-        setting: "branch",
-        option: "branch",
-    },
-    SettingOption {
-        setting: "rootDir",
-        option: "root",
-    },
-    SettingOption {
-        setting: "startCommand",
-        option: "start",
-    },
-    SettingOption {
-        setting: "preDeployCommand",
-        option: "preDeploy",
-    },
-    SettingOption {
-        setting: "replicas",
-        option: "replicas",
-    },
-    SettingOption {
-        setting: "stopGracePeriod",
-        option: "stopGracePeriod",
-    },
-    SettingOption {
-        setting: "stopSignal",
-        option: "stopSignal",
-    },
-    SettingOption {
-        setting: "restartPolicy",
-        option: "restartPolicy",
-    },
-    SettingOption {
-        setting: "after",
-        option: "after",
-    },
+const fn option(setting: &'static str, option: &'static str) -> SettingOption {
+    SettingOption { setting, option }
+}
+
+const SOURCE_OPTIONS: &[SettingOption] = &[
+    option("image", "image"),
+    option("repository", "repo"),
+    option("branch", "branch"),
+    option("rootDir", "root"),
 ];
+
+const BUILD_OPTIONS: &[SettingOption] = &[
+    option("buildMethod", "method"),
+    option("dockerfilePath", "dockerfile"),
+    option("buildCommand", "command"),
+];
+
+const RUN_OPTIONS: &[SettingOption] = &[
+    option("startCommand", "start"),
+    option("replaceEntrypoint", "replaceEntrypoint"),
+    option("preDeployCommand", "preDeploy"),
+    option("preDeployTimeout", "preDeployTimeout"),
+    option("healthcheck", "healthcheck"),
+    option("replicas", "replicas"),
+    option("stopGracePeriod", "stopGracePeriod"),
+    option("stopSignal", "stopSignal"),
+    option("restartPolicy", "restartPolicy"),
+    option("cpuLimit", "cpu"),
+    option("memLimit", "memory"),
+    option("after", "after"),
+];
+
+const GB: u64 = 1_000_000_000;
 
 pub(super) fn init_command(command: Command) -> Command {
     store::scoped(command.about("Write ployz.ts from an Environment as it stands"))
@@ -147,11 +140,63 @@ pub(super) fn init(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
         path: None,
         all: false,
     })?;
+    let environment = EnvironmentRef {
+        project: Some(view.environment.project.clone()),
+        environment: Some(view.environment.name.clone()),
+    };
+    let volumes = store
+        .read(&VolumesQuery {
+            environment: environment.clone(),
+        })?
+        .volumes
+        .into_iter()
+        .filter(|listing| listing.change != Some(ReviewLifecycleKind::Delete))
+        .map(|listing| volume(&listing))
+        .collect::<Vec<_>>();
+    let mut configs = Vec::new();
+    for listing in store
+        .read(&ConfigsQuery {
+            environment: environment.clone(),
+        })?
+        .configs
+    {
+        if listing.change == Some(ReviewLifecycleKind::Delete) {
+            continue;
+        }
+        let item = store.read(&ConfigItemQuery {
+            environment: environment.clone(),
+            config: ConfigRef::Id(listing.config.id.clone()),
+        })?;
+        configs.push(Config {
+            name: listing.config.name.to_string(),
+            files: item
+                .contents
+                .into_iter()
+                .map(|(name, text)| (name.to_string(), text))
+                .collect(),
+            mounts: listing
+                .mounts
+                .into_iter()
+                .map(|mount| (mount.service.to_string(), mount.dir))
+                .collect(),
+        });
+    }
     let rows = view
         .settings
         .iter()
         .map(|row| (row.path.to_string(), row.value.clone()));
-    let source = written(view.environment.project.as_str(), rows);
+    let source = written(view.environment.project.as_str(), rows, &volumes, &configs);
+    let modules = Modules::unwritten(&here, Path::new(FILE), source.clone()).map_err(|err| {
+        Error::caused(
+            RpcErrorCode::Internal,
+            "The written ployz.ts didn't parse",
+            err,
+        )
+    })?;
+    let plan = project_file::plan_unwritten(&store, &view.environment, modules)?;
+    if !plan.is_empty() {
+        return Err(unwritable(&plan));
+    }
     let mut files = types(&here)?;
     write(&file, &source)?;
     files.push(FILE.to_owned());
@@ -167,6 +212,76 @@ pub(super) fn init(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
         ui::stream(format_args!("Wrote {}.", shown.files.join(", ")));
         followed.say();
     })
+}
+
+fn volume(listing: &VolumeListing) -> Volume {
+    let size_gb = match listing.volume.storage {
+        VolumeKind::Provisioned { maximum_bytes }
+            if listing.volume.storage != VolumeKind::provisioned_default()
+                && maximum_bytes.get() % GB == 0 =>
+        {
+            Some(maximum_bytes.get() / GB)
+        }
+        VolumeKind::Provisioned { .. } | VolumeKind::Docker {} => None,
+    };
+    Volume {
+        name: listing.volume.name.to_string(),
+        size_gb,
+        shared_writes: listing.volume.shared_writes,
+        mounts: listing
+            .mounts
+            .iter()
+            .map(|mount| (mount.service.to_string(), mount.path.clone()))
+            .collect(),
+    }
+}
+
+fn unwritable(plan: &ProjectPlanView) -> Error {
+    let mut rows: Vec<(&str, String, Vec<String>)> = plan
+        .changes
+        .iter()
+        .map(|change| {
+            let node = match change.node {
+                ProjectNode::Service => "Service",
+                ProjectNode::Volume => "Volume",
+                ProjectNode::Config => "Config",
+            };
+            let fields = match change.kind {
+                ProjectChangeKind::Create => vec!["created".to_owned()],
+                ProjectChangeKind::Remove => vec!["removed".to_owned()],
+                ProjectChangeKind::Change => change
+                    .fields
+                    .iter()
+                    .map(|field| field.field.clone())
+                    .collect(),
+            };
+            (node, change.name.clone(), fields)
+        })
+        .collect();
+    rows.extend(plan.post_batch_domains.iter().map(|domain| {
+        (
+            "Service",
+            domain.service.to_string(),
+            vec!["domain".to_owned()],
+        )
+    }));
+    let shown = rows
+        .iter()
+        .map(|(node, name, fields)| format!("{node} {name} ({})", fields.join(", ")))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let details = rows
+        .iter()
+        .map(|(node, name, fields)| json!({ "node": node, "name": name, "fields": fields }))
+        .collect::<Vec<_>>();
+    Error::detailed(
+        RpcErrorCode::Conflict,
+        format!(
+            "{FILE} can't describe {} yet: planning it would change {shown}. Nothing written.",
+            plan.environment.name
+        ),
+        json!({ "changes": details }),
+    )
 }
 
 fn types(here: &Path) -> Result<Vec<String>, Error> {
@@ -210,9 +325,22 @@ fn tsconfig_json() -> String {
     format!("{config:#}\n")
 }
 
+struct Volume {
+    name: String,
+    size_gb: Option<u64>,
+    shared_writes: bool,
+    mounts: Vec<(String, String)>,
+}
+
+struct Config {
+    name: String,
+    files: BTreeMap<String, String>,
+    mounts: Vec<(String, String)>,
+}
+
 #[derive(Default)]
 struct Declared {
-    options: Vec<(&'static str, Value)>,
+    settings: BTreeMap<String, Value>,
     env: BTreeMap<String, Variable>,
 }
 
@@ -222,9 +350,13 @@ struct Variable {
     exported: bool,
 }
 
-fn written(project: &str, rows: impl IntoIterator<Item = (String, Value)>) -> String {
+fn written(
+    project: &str,
+    rows: impl IntoIterator<Item = (String, Value)>,
+    volumes: &[Volume],
+    configs: &[Config],
+) -> String {
     let mut services: BTreeMap<String, Declared> = BTreeMap::new();
-    let mut volumes: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
     for (path, value) in rows {
         if value.is_null() {
             continue;
@@ -253,37 +385,70 @@ fn written(project: &str, rows: impl IntoIterator<Item = (String, Value)>) -> St
                     };
                 }
             },
-            ("mounts", Some(volume), Value::String(at)) => volumes
-                .entry(volume.to_owned())
-                .or_default()
-                .push((service.to_owned(), at)),
             (setting, None, value) => {
-                if let Some(known) = SETTING_OPTIONS
-                    .iter()
-                    .find(|known| known.setting == setting)
-                {
-                    declared.options.push((known.option, value));
-                }
+                declared.settings.insert(setting.to_owned(), value);
             }
             _ => {}
         }
     }
     services.retain(|_, declared| {
-        declared
-            .options
-            .iter()
-            .any(|(option, _)| matches!(*option, "image" | "repo"))
+        declared.settings.contains_key("image") || declared.settings.contains_key("repository")
     });
+    let declared = |service: &str| services.contains_key(service);
 
-    let mut file = String::from("import { project, secret, service, volume } from \"ployz\";\n\n");
-    for (name, declared) in &services {
+    let mut imports = vec!["project"];
+    if services.values().any(|service| {
+        service
+            .env
+            .values()
+            .any(|variable| variable.plain.is_none())
+    }) {
+        imports.push("secret");
+    }
+    imports.push("service");
+    if !volumes.is_empty() {
+        imports.push("volume");
+    }
+    if !configs.is_empty() {
+        imports.insert(0, "config");
+    }
+    let mut file = format!("import {{ {} }} from \"ployz\";\n\n", imports.join(", "));
+    for (name, service) in &services {
         let _ = writeln!(file, "const {} = service({}, {{", ident(name), quoted(name));
-        for (option, value) in &declared.options {
-            let _ = writeln!(file, "  {option}: {value},");
+        for known in SOURCE_OPTIONS {
+            if let Some(value) = service.settings.get(known.setting) {
+                let _ = writeln!(file, "  {}: {value},", known.option);
+            }
         }
-        if !declared.env.is_empty() {
+        let build = BUILD_OPTIONS
+            .iter()
+            .filter_map(|known| {
+                let value = service.settings.get(known.setting)?;
+                Some(format!("{}: {value}", known.option))
+            })
+            .collect::<Vec<_>>();
+        if !build.is_empty() {
+            let _ = writeln!(file, "  build: {{ {} }},", build.join(", "));
+        }
+        for known in RUN_OPTIONS {
+            let Some(value) = service.settings.get(known.setting) else {
+                continue;
+            };
+            let value = match (known.setting, value) {
+                ("after", Value::Array(after)) => Value::Array(
+                    after
+                        .iter()
+                        .filter(|name| name.as_str().is_some_and(declared))
+                        .cloned()
+                        .collect(),
+                ),
+                (_, value) => value.clone(),
+            };
+            let _ = writeln!(file, "  {}: {value},", known.option);
+        }
+        if !service.env.is_empty() {
             file.push_str("  env: {\n");
-            for (key, variable) in &declared.env {
+            for (key, variable) in &service.env {
                 let value = variable
                     .plain
                     .as_ref()
@@ -308,24 +473,57 @@ fn written(project: &str, rows: impl IntoIterator<Item = (String, Value)>) -> St
     );
     if !volumes.is_empty() {
         file.push_str("  volumes: [\n");
-        for (volume, mounts) in &volumes {
-            let mounts = mounts
-                .iter()
-                .map(|(service, at)| {
-                    format!("{{ service: {}, path: {} }}", quoted(service), quoted(at))
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            let _ = writeln!(
-                file,
-                "    volume({}, {{ mounts: [{mounts}] }}),",
-                quoted(volume)
-            );
+        for volume in volumes {
+            let mut options = Vec::new();
+            if let Some(size) = volume.size_gb {
+                options.push(format!("sizeGb: {size}"));
+            }
+            if volume.shared_writes {
+                options.push("sharedWrites: true".to_owned());
+            }
+            if let Some(mounts) = mounted(&volume.mounts, declared) {
+                options.push(format!("mounts: {mounts}"));
+            }
+            if options.is_empty() {
+                let _ = writeln!(file, "    volume({}),", quoted(&volume.name));
+            } else {
+                let _ = writeln!(
+                    file,
+                    "    volume({}, {{ {} }}),",
+                    quoted(&volume.name),
+                    options.join(", ")
+                );
+            }
+        }
+        file.push_str("  ],\n");
+    }
+    if !configs.is_empty() {
+        file.push_str("  configs: [\n");
+        for config in configs {
+            let _ = writeln!(file, "    config({}, {{", quoted(&config.name));
+            file.push_str("      files: {\n");
+            for (name, text) in &config.files {
+                let _ = writeln!(file, "        {}: {},", quoted(name), quoted(text));
+            }
+            file.push_str("      },\n");
+            if let Some(mounts) = mounted(&config.mounts, declared) {
+                let _ = writeln!(file, "      mounts: {mounts},");
+            }
+            file.push_str("    }),\n");
         }
         file.push_str("  ],\n");
     }
     file.push_str("});\n");
     file
+}
+
+fn mounted(mounts: &[(String, String)], declared: impl Fn(&str) -> bool) -> Option<String> {
+    let mounts = mounts
+        .iter()
+        .filter(|(service, _)| declared(service))
+        .map(|(service, at)| format!("{{ service: {}, path: {} }}", quoted(service), quoted(at)))
+        .collect::<Vec<_>>();
+    (!mounts.is_empty()).then(|| format!("[{}]", mounts.join(", ")))
 }
 
 fn quoted(text: &str) -> String {
