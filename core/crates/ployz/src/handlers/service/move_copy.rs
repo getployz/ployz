@@ -7,7 +7,7 @@ use ployz_core::{
 };
 use ployz_store::{VolumeId, VolumeName, VolumeQuery, VolumeSummary, VolumesQuery};
 
-use crate::cli::{base, positional, value};
+use crate::cli::{Rerun, base, positional, value};
 use crate::deploy::Approvals;
 use crate::drain::Unconfirmed;
 use crate::handlers::{Error, leaf_matches, route, runtime, store};
@@ -95,13 +95,28 @@ fn stage_move(
         .volume
         .name;
     let service = &service.name;
+    let mirror = Rerun::then(
+        root,
+        &[
+            "volume",
+            "mirror",
+            "--to",
+            to_name.as_str(),
+            "--wait",
+            "--",
+            old.as_str(),
+        ],
+    )
+    .carrying(root, &["project", "env"])
+    .line();
     out.reply(&serde_json::json!({ "service": service, "to": to_name, "volume": new }), || {
         crate::ui::stream(format!(
             "{service}  staged to move to {to_name} with its data in new volume {new}; {old} stays Not in use"
         ));
         crate::ui::note(format!(
-            "Deploy to move it once {to_name} holds a mirror of {old}: ployz volume mirror {old} --to {to_name} --wait. It stops for about the time of one mirror pull, up to {max_downtime_secs} s."
+            "Deploy to move it once {to_name} holds a mirror of {old}. It stops for about the time of one mirror pull, up to {max_downtime_secs} s."
         ));
+        crate::ui::hint(&Hint::Next(mirror));
     }).map_err(Into::into)
 }
 
