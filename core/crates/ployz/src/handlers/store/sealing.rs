@@ -148,64 +148,23 @@ impl Store<'_> {
         let SealingTargetsView::Edit {
             organization,
             environment,
-            mut services,
+            services,
         } = targets
         else {
             return Err(unexpected("an Edit's targets"));
         };
         let environment_id = bound(&environment)?;
-        let mut created_images = BTreeMap::new();
-        for command in &mut batch.commands {
-            match command {
-                BatchCommand::CreateService(create) => {
-                    let entry = SealingService {
-                        name: create.name.clone(),
-                        service: Uuid::parse_str(create.id.as_str()).ok(),
-                        image: None,
-                        variables: Vec::new(),
-                    };
-                    if let Some(existing) = services
-                        .iter_mut()
-                        .find(|target| target.name == create.name)
-                    {
-                        *existing = entry;
-                    } else {
-                        services.push(entry);
-                    }
-                    if let Some(image) = &create.image {
-                        created_images.insert(create.name.clone(), image.clone());
-                    } else {
-                        created_images.remove(&create.name);
-                    }
-                }
-                BatchCommand::Edit(edit) => {
-                    let context = SealingContext {
-                        recipient: &recipient,
-                        organization: &organization,
-                        environment_id,
-                        environment: &environment,
-                        services: &services,
-                        created_images: &created_images,
-                    };
-                    seal_edit_in(edit, &context, None, &refused)?;
-                }
-                BatchCommand::CreateVolume(_)
-                | BatchCommand::StageMove(_)
-                | BatchCommand::RestoreVolume(_)
-                | BatchCommand::CreateConfig(_)
-                | BatchCommand::PutConfigFile(_)
-                | BatchCommand::RemoveConfigFile(_)
-                | BatchCommand::RenameConfig(_)
-                | BatchCommand::DeleteConfig(_)
-                | BatchCommand::AttachConfig(_)
-                | BatchCommand::DetachConfig(_)
-                | BatchCommand::AddDomain(_)
-                | BatchCommand::Discard(_)
-                | BatchCommand::RemoveService(_)
-                | BatchCommand::RemoveVolume(_)
-                | BatchCommand::RecordApplied(_) => {}
-            }
-        }
+        batch.seal_edits(services, |edit, services, created_images| {
+            let context = SealingContext {
+                recipient: &recipient,
+                organization: &organization,
+                environment_id,
+                environment: &environment,
+                services,
+                created_images,
+            };
+            seal_edit_in(edit, &context, None, &refused)
+        })?;
         Ok(batch)
     }
 
@@ -345,25 +304,21 @@ fn seal_edit_in(
         seal(context.recipient, &identity, key, plaintext).map(Some)
     })?;
     edit.map_generated_secrets(refused, |secret| {
-        let service = SealingService::bind(
-            context.services,
-            context.environment,
-            secret.service(),
-            secret.key(),
-        )
-        .map_err(refused)?;
-        let identity = SealedIdentity {
-            organization: context.organization.to_owned(),
-            environment: context.environment_id,
-            service,
-        };
-        let made = secret.generate().map_err(refused)?;
-        let key = SealingService::spelling(context.services, secret.service(), secret.key());
-        let sealed = seal(context.recipient, &identity, key, &made.secret)?;
-        Ok(Some(ployz_store::SealedGenerated {
-            sealed,
-            public: made.public,
-        }))
+        secret
+            .seal_for(
+                context.services,
+                context.environment,
+                refused,
+                |service, key, plaintext| {
+                    let identity = SealedIdentity {
+                        organization: context.organization.to_owned(),
+                        environment: context.environment_id,
+                        service,
+                    };
+                    seal(context.recipient, &identity, key, plaintext)
+                },
+            )
+            .map(Some)
     })?;
     edit.map_plaintext_logins(refused, |service, set, login| {
         // Docker sends a login only with a username, so one without would pull as
