@@ -1,28 +1,24 @@
 ---
 title: Connect an agent to Ployz Cloud
-description: Give Claude, Codex or another MCP app the Ployz tools with a link, no CLI or token to install.
+description: Give claude.ai, ChatGPT or another MCP app the Ployz tools through Remote MCP, with no CLI or token to install.
 ---
 
-An agent app that speaks MCP can use the Ployz tools straight from Ployz Cloud. You add one link,
+A chat app that speaks MCP, such as claude.ai or ChatGPT, can use the Ployz tools straight from Ployz Cloud through **Remote MCP**. You add one link,
 sign in once in your browser, and pick the organization the agent works in. Nothing to install on
 your computer, and no token to copy.
 
 On a [Self-hosted Cloud](../self-hosting.md), use your own https address instead of
 `https://ployz.dev`, such as `https://cloud.example.com/mcp`.
 
-To give an agent the tools without a browser sign-in, use
-[`ployz mcp`](../cli/overview.md#give-the-agent-ployz-tools) instead. It acts as this computer's agent
-login. Run `ployz login --agent --env ENV` once to add one; it can't approve anything.
+A coding agent on your computer, such as Claude Code or Codex, should use **Local MCP**,
+[`ployz mcp`](../cli/overview.md#give-the-agent-ployz-tools), instead. It can deploy on its own,
+while **Remote MCP** always asks you; see
+[Deploy with AI agents](deploy-with-ai-agents.md#switch-from-remote-mcp-to-local-mcp).
 
 ## Connect
 
-1. Add `https://ployz.dev/mcp` to your agent as a remote MCP server. In Claude Code:
-
-   ```sh
-   claude mcp add --transport http ployz https://ployz.dev/mcp
-   ```
-
-   In other apps, look for **Add custom connector** or **Remote MCP server** and paste the link.
+1. Add `https://ployz.dev/mcp` to your app as a remote MCP server. Look for **Add custom
+   connector** or **Remote MCP server** and paste the link.
 2. The app opens Ployz in your browser. Sign in if you aren't already.
 3. Check that you recognize **Returns to**, where your approval goes, and **From**, the domain that
    serves the app's connection details, when the page shows it. An app can pick any name.
@@ -70,14 +66,8 @@ in your organization. A Self-hosted Cloud sends neither the feedback nor the cal
 
 ## Approve a deploy
 
-While the environment's **Agent deploys** is **Ask first**, the default, every deploy the agent
-asks for waits for you, even one that destroys nothing. With **Allow**, a deploy still waits when
-your servers need it signed, because the agent holds no key. See
-[Permissions](permissions.md#choose-what-asks-first).
-
-An agent that runs commands on your computer can ship a new image, variables and start command
-without the wait: with **Allow**, `PLOYZ_LOGIN=agent ployz deploy --image SERVICE=IMAGE --var
-SERVICE.NAME=VALUE` signs them with its [agent login](../cli/overview.md#log-an-agent-in).
+The agent holds no key, so every deploy that changes a service waits for you. To let an agent
+deploy on its own, see [Deploy with AI agents](deploy-with-ai-agents.md).
 
 An agent app that can open links for you, such as a recent Claude Code, asks you to open the
 approval page itself. Otherwise the agent gets a link to the deploy and passes it to you.
