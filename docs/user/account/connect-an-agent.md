@@ -11,8 +11,9 @@ On a [Self-hosted Cloud](../self-hosting.md), use your own https address instead
 `https://ployz.dev`, such as `https://cloud.example.com/mcp`.
 
 To give an agent the tools without a browser sign-in, use
-[`ployz mcp`](../cli/overview.md#give-the-agent-ployz-tools) instead. It acts as this computer's agent
-login. Run `ployz login --agent --env ENV` once to add one; it can't approve anything.
+[`ployz mcp`](../cli/overview.md#give-the-agent-ployz-tools) instead. It acts as you, or as this
+computer's agent login when there is one, and can deploy on its own; see
+[Who can deploy](who-can-deploy.md).
 
 ## Connect
 
@@ -70,14 +71,8 @@ in your organization. A Self-hosted Cloud sends neither the feedback nor the cal
 
 ## Approve a deploy
 
-While the environment's **Agent deploys** is **Ask first**, the default, every deploy the agent
-asks for waits for you, even one that destroys nothing. With **Allow**, a deploy still waits when
-your servers need it signed, because the agent holds no key. See
-[Permissions](permissions.md#choose-what-asks-first).
-
-An agent that runs commands on your computer can ship a new image, variables and start command
-without the wait: with **Allow**, `PLOYZ_LOGIN=agent ployz deploy --image SERVICE=IMAGE --var
-SERVICE.NAME=VALUE` signs them with its [agent login](../cli/overview.md#log-an-agent-in).
+The agent holds no key, so every deploy that changes a service waits for you. To let an agent
+deploy on its own, see [Who can deploy](who-can-deploy.md).
 
 An agent app that can open links for you, such as a recent Claude Code, asks you to open the
 approval page itself. Otherwise the agent gets a link to the deploy and passes it to you.
