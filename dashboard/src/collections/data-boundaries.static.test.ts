@@ -142,7 +142,6 @@ const ON_DEMAND_READS = {
   recoveryAwaitedQueryOptions: "read only once a Server holds the key, by an owner or admin; the locked alert shows nothing until it lands",
   recoveryQueryOptions: "read only while a Server awaits the key, by an owner or admin; Recover shows once it lands",
   passkeyCopySetupQueryOptions: "read by the passkey list once it shows; the Add recovery copy offer appears once it lands",
-  logHistoryStatusQueryOptions: "the Logs view reads it once mounted and polls it, and a log line never waits on it",
   logHistoryServicesQueryOptions: "the Logs view reads it once the Environment's history is on, and the picker shows the loaded Services until it lands",
   runningServersQueryOptions: "read only once Cloud can't reach the Cluster; Forget stays hidden until it lands",
   machineRemoveAttemptQueryOptions: "named by the attempt the user's confirmed Remove or Forget just queued, known only once the Servers take it",

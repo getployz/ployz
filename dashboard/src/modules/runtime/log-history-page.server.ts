@@ -46,7 +46,15 @@ export const machineNames = Effect.fn("Runtime.historyMachineNames")(function* (
   const rows = yield* drizzle.select({ machineId: organizationMachine.machineId, machineName: organizationMachine.machineName })
     .from(organizationMachine)
     .where(and(eq(organizationMachine.organizationId, organizationId), inArray(organizationMachine.machineId, known)));
-  return new Map(rows.flatMap((row) => row.machineName === null ? [] : [[row.machineId, row.machineName] as const]));
+  return new Map<string, string>(rows.flatMap((row) => row.machineName === null ? [] : [[row.machineId, row.machineName] as const]));
+});
+
+const organizationMachineNames = Effect.fn("Runtime.historyOrganizationMachineNames")(function* (organizationId: string) {
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.select({ machineId: organizationMachine.machineId, machineName: organizationMachine.machineName })
+    .from(organizationMachine)
+    .where(and(eq(organizationMachine.organizationId, organizationId), isNotNull(organizationMachine.machineName)));
+  return new Map<string, string>(rows.flatMap((row) => row.machineName === null ? [] : [[row.machineId, row.machineName] as const]));
 });
 
 /** The newest page of `scope`'s stored lines, or the one behind `cursor`, each with its Machine's name. */
@@ -55,8 +63,10 @@ export const readLogPage = Effect.fn("Runtime.readLogPage")(function* (
   scope: LogHistoryScope,
   paging: { readonly limit: number; readonly cursor?: string | undefined },
 ) {
-  const page = yield* readLogHistory(endpoint, scope, paging);
-  const names = yield* machineNames(scope.organizationId, [...new Set(page.rows.map((row) => row.machineId))]);
+  const [page, names] = yield* Effect.all([
+    readLogHistory(endpoint, scope, paging),
+    organizationMachineNames(scope.organizationId),
+  ], { concurrency: "unbounded" });
   return {
     rows: page.rows.map((row) => ({ row, machineName: names.get(row.machineId) ?? row.machineId })),
     cursor: page.cursor,

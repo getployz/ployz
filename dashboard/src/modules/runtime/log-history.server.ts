@@ -31,7 +31,7 @@ export const isLogHistoryCursor = Schema.is(logHistoryCursor);
 export const cursorBefore = (nanos: bigint) => `${nanos}.0`;
 export const cursorOf = (row: LogHistoryRow) => `${row.timestamp}.${row.hash}`;
 
-const WINDOWS_SECONDS = [3_600, 86_400, 7 * 86_400, 30 * 86_400] as const;
+const RECENT_WINDOW_SECONDS = 86_400;
 const NANOS = 1_000_000_000n;
 
 const rowSchema = Schema.Struct({
@@ -47,7 +47,7 @@ const rowSchema = Schema.Struct({
 /** Orders lines that share a timestamp. Every field that can tell two lines apart goes in, so a cursor between them is exact. */
 const TIE_BREAK = "cityHash64(Body, LogAttributes['container.id'], ResourceAttributes['ployz.machine'], LogAttributes['log.iostream'])";
 
-const statement = (scope: LogHistoryScope, cursor: boolean, from: boolean) => `
+const statement = (scope: LogHistoryScope, bounds: { readonly cursor: boolean; readonly from: boolean; readonly until: boolean }) => `
 SELECT
   toString(toUnixTimestamp64Nano(Timestamp)) AS ts,
   toString(${TIE_BREAK}) AS hash,
@@ -62,8 +62,9 @@ WHERE OrgId = {org:String}
   ${scope.serviceName === undefined ? "" : "AND LogAttributes['ployz.service.name'] = {serviceName:String}"}
   ${scope.machineId === undefined ? "" : "AND ResourceAttributes['ployz.machine'] = {machine:String}"}
   ${scope.search === undefined ? "" : "AND positionCaseInsensitiveUTF8(Body, {search:String}) > 0"}
-  ${from ? "AND TimestampTime >= toDateTime({from:UInt32})" : ""}
-  ${cursor ? `AND TimestampTime <= toDateTime(intDiv({cursorTs:Int64}, 1000000000))
+  ${bounds.from ? "AND TimestampTime >= toDateTime({from:UInt32})" : ""}
+  ${bounds.until ? "AND TimestampTime < toDateTime({until:UInt32})" : ""}
+  ${bounds.cursor ? `AND TimestampTime <= toDateTime(intDiv({cursorTs:Int64}, 1000000000))
   AND (Timestamp < fromUnixTimestamp64Nano({cursorTs:Int64})
     OR (Timestamp = fromUnixTimestamp64Nano({cursorTs:Int64}) AND ${TIE_BREAK} < {cursorHash:UInt64}))` : ""}
 ORDER BY Timestamp DESC, ${TIE_BREAK} DESC
@@ -115,22 +116,40 @@ export const readLogHistory = Effect.fn("Runtime.readLogHistory")(function* (
     params.set("cursorTs", cursorTs);
     params.set("cursorHash", cursorHash);
   }
-  for (const [index, window] of WINDOWS_SECONDS.entries()) {
-    const last = index === WINDOWS_SECONDS.length - 1;
-    const rows = yield* queryObserveOrgAt(
+  const toRow = (row: typeof rowSchema.Type): LogHistoryRow => ({
+    timestamp: row.ts, machineId: row.machine, containerId: row.container, serviceName: row.service,
+    stream: row.stream === "stderr" ? "stderr" : "stdout", message: row.body, hash: row.hash,
+  });
+  const hasCursor = cursorTs !== undefined && cursorHash !== undefined;
+  const recentFrom = Math.max(0, startSeconds - RECENT_WINDOW_SECONDS);
+  const recent = yield* queryObserveOrgAt(
+    endpoint,
+    scope.organizationId,
+    statement(scope, { cursor: hasCursor, from: recentFrom > 0, until: false }),
+    recentFrom > 0 ? new Map([...params, ["from", String(recentFrom)]]) : params,
+    rowSchema,
+  );
+  let rows = recent.map(toRow);
+  // If the last 24h didn't fill the page, read only the strictly older slice for the remaining lines instead of rescanning.
+  if (rows.length < options.limit && recentFrom > 0) {
+    const remaining = options.limit - rows.length;
+    const olderParams = new Map<string, string>([
+      ["namespace", scope.namespace],
+      ["limit", String(remaining)],
+      ["until", String(recentFrom)],
+    ]);
+    if (scope.serviceName !== undefined) olderParams.set("serviceName", scope.serviceName);
+    if (scope.machineId !== undefined) olderParams.set("machine", scope.machineId);
+    if (scope.search !== undefined) olderParams.set("search", scope.search);
+    const older = yield* queryObserveOrgAt(
       endpoint,
       scope.organizationId,
-      statement(scope, cursorTs !== undefined, !last),
-      last ? params : new Map([...params, ["from", String(Math.max(0, startSeconds - window))]]),
+      statement(scope, { cursor: false, from: false, until: true }),
+      olderParams,
       rowSchema,
     );
-    if (rows.length < options.limit && !last) continue;
-    const page = rows.map((row): LogHistoryRow => ({
-      timestamp: row.ts, machineId: row.machine, containerId: row.container, serviceName: row.service,
-      stream: row.stream === "stderr" ? "stderr" : "stdout", message: row.body, hash: row.hash,
-    }));
-    const oldest = page.at(-1);
-    return { rows: page, cursor: oldest === undefined || page.length < options.limit ? null : cursorOf(oldest) } satisfies LogHistoryPage;
+    rows = [...rows, ...older.map(toRow)];
   }
-  return { rows: [], cursor: null } satisfies LogHistoryPage;
+  const oldest = rows.at(-1);
+  return { rows, cursor: oldest === undefined || rows.length < options.limit ? null : cursorOf(oldest) } satisfies LogHistoryPage;
 });
