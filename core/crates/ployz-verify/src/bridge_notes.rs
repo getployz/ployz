@@ -13,7 +13,7 @@
 //! core/crates/ployzd/src/machine/local_machine/container.rs, `converge_now`) run only between daemon
 //! starts. Docker's restart policy acts at any step. A crash ends the process: the in-memory
 //! `Stopped`, `Pins` and member list go, and the files and Docker's state stay. Each Docker call
-//! is one atomic step, and so is each `atomic_write` (core/crates/ployzd/src/filesystem.rs, which
+//! is one atomic step, and so is each `atomic_write` (core/crates/ployzd-volplugin/src/filesystem.rs, which
 //! calls `replace_file` in core/crates/ployz-core/src/private_fs.rs).
 //!
 //! The first finding: a member Docker refused to start stays in `bridge-stopped-members.json`

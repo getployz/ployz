@@ -2,7 +2,7 @@
 //! run by an operator against the Server whose Trash holds the entry, while others run.
 //!
 //! A restore pins its entry under its Server's lock (`pin` in
-//! core/crates/ployzd/src/volume_plugin/trash.rs), asks each Server in turn for its copy, and
+//! core/crates/ployzd-volplugin/src/volume_plugin/trash.rs), asks each Server in turn for its copy, and
 //! sends the promote (`promote`), which may land at any later moment, after the CLI timed
 //! out or gave up. The promote runs under its Server's lock and refuses unless the entry is
 //! still there with its own pin, the Server holds no root of the Volume, and no other entry
@@ -14,7 +14,7 @@
 //! the promote without asking anyone (`direct`). Across Servers, a restore whose promote is
 //! still in flight is invisible to another restore's reads unless each Server's answer lists
 //! the pins it holds, which a proof asks for (`prove_copy` in
-//! core/crates/ployzd/src/volume_plugin/inspect.rs, `proven` in
+//! core/crates/ployzd-volplugin/src/volume_plugin/inspect.rs, `proven` in
 //! core/crates/ployz/src/handlers/volume/trash.rs): every restore pins before it reads, so of
 //! two in flight, one then reads the other's pin.
 //!
