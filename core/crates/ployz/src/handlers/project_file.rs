@@ -45,7 +45,7 @@ pub(super) fn plan_command(command: Command) -> Command {
         .arg(show_values_arg())
         .arg(
             switch("detailed-exit-code", None)
-                .help("Exit 2 when the plan has changes and 0 when it has none"),
+                .help("Exit 6 when the plan has changes and 0 when it has none"),
         )
 }
 
@@ -69,19 +69,24 @@ pub(super) fn apply_command(command: Command) -> Command {
 }
 
 fn show_values_arg() -> clap::Arg {
-    switch("show-values", None).help("Show variable values instead of hiding them")
+    switch("show-values", None)
+        .help("Show variable values and Config file contents instead of hiding them")
 }
 
-fn env_values_hidden(matches: &ArgMatches, changes: &[ProjectChange]) -> Vec<ProjectChange> {
-    let mut changes = changes.to_vec();
+fn values_hidden(matches: &ArgMatches, changes: &[ProjectChange]) -> Vec<ProjectChange> {
     if matches.get_flag("show-values") {
-        return changes;
+        return changes.to_vec();
     }
+    hide_values(changes)
+}
+
+fn hide_values(changes: &[ProjectChange]) -> Vec<ProjectChange> {
+    let mut changes = changes.to_vec();
     for field in changes
         .iter_mut()
         .flat_map(|change| change.fields.iter_mut())
     {
-        if field.field.starts_with("env.") {
+        if carries_values(&field.field) {
             for value in [&mut field.from, &mut field.to].into_iter().flatten() {
                 if !value.is_null() {
                     *value = Value::String(HIDDEN.to_owned());
@@ -159,7 +164,7 @@ pub(super) fn plan(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
             commit: project.commit.clone(),
             digest: project.modules.digest(),
             spec,
-            changes: view.changes.clone(),
+            changes: hide_values(&view.changes),
             domains: view.post_batch_domains.clone(),
         };
         let bytes = serde_json::to_vec_pretty(&saved)
@@ -172,7 +177,7 @@ pub(super) fn plan(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
             )
         })?;
     }
-    let changes = env_values_hidden(matches, &view.changes);
+    let changes = values_hidden(matches, &view.changes);
     let shown = planned(&view, &project, &changes);
     let next = (!view.is_empty()).then(|| apply_hint(matches));
     let followed = Next::new(&shown, next);
@@ -208,15 +213,26 @@ pub(super) fn apply(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
     if !removing.is_empty() {
         let lines = removing
             .iter()
-            .map(|change| format!("  - {} {}", node(change.node), change.name))
+            .flat_map(|change| match change.kind {
+                ProjectChangeKind::Remove => {
+                    vec![format!("  - {} {}", node(change.node), change.name)]
+                }
+                ProjectChangeKind::Create | ProjectChangeKind::Change => change
+                    .fields
+                    .iter()
+                    .filter(|field| field.to.is_none() && carries_values(&field.field))
+                    .map(|field| {
+                        format!("  - {} {}: {}", node(change.node), change.name, field.field)
+                    })
+                    .collect(),
+            })
             .collect::<Vec<_>>();
         confirm_removal(
             root,
             &lines,
             &format!(
-                "Remove {} and {} data from {}?",
-                if removing.len() == 1 { "it" } else { "them" },
-                if removing.len() == 1 { "its" } else { "their" },
+                "Delete {} from {}?",
+                if lines.len() == 1 { "it" } else { "them" },
                 view.environment.name
             ),
         )?;
@@ -228,7 +244,7 @@ pub(super) fn apply(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
     for domain in &view.post_batch_domains {
         store.write(domain)?;
     }
-    let changes = env_values_hidden(matches, &view.changes);
+    let changes = values_hidden(matches, &view.changes);
     let shown = planned(&view, &project, &changes);
     let next = (!view.is_empty()).then(|| store::next(matches, &["deploy"]));
     let followed = Next::new(&shown, next);
@@ -249,6 +265,10 @@ pub(super) fn apply(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
         not_set_out(&view);
         followed.say();
     })
+}
+
+fn carries_values(field: &str) -> bool {
+    field.starts_with("env.") || field.starts_with("files.")
 }
 
 fn confirm_removal(root: &ArgMatches, lines: &[String], question: &str) -> Result<(), Error> {
@@ -363,7 +383,7 @@ fn saved_plan(
     };
     let view = plan_spec(store, &applied.environment, &project, saved.spec)?;
     if view.environment.revision != saved.revision
-        || view.changes != saved.changes
+        || hide_values(&view.changes) != saved.changes
         || view.post_batch_domains != saved.domains
     {
         return Err(Error::conflict(format!(

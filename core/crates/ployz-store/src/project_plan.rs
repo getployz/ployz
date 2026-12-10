@@ -258,15 +258,26 @@ fn domain_drifted(existing: &SavedServiceIntent, last: Option<&AddDomain>) -> bo
 }
 
 const fn resets_when_left_out(setting: ServiceSetting) -> bool {
-    !matches!(
+    matches!(
         setting,
-        ServiceSetting::Image
-            | ServiceSetting::ImageFrom
-            | ServiceSetting::RegistryCredential
-            | ServiceSetting::Template
-            | ServiceSetting::PrivateDns
-            | ServiceSetting::Policy(_)
-            | ServiceSetting::Git(GitSetting::Repository | GitSetting::Branch)
+        ServiceSetting::StartCommand
+            | ServiceSetting::ReplaceEntrypoint
+            | ServiceSetting::PreDeployCommand
+            | ServiceSetting::PreDeployTimeout
+            | ServiceSetting::Healthcheck
+            | ServiceSetting::Replicas
+            | ServiceSetting::StopGracePeriod
+            | ServiceSetting::StopSignal
+            | ServiceSetting::RestartPolicy
+            | ServiceSetting::CpuLimit
+            | ServiceSetting::MemLimit
+            | ServiceSetting::After
+            | ServiceSetting::Git(
+                GitSetting::RootDir
+                    | GitSetting::BuildMethod
+                    | GitSetting::DockerfilePath
+                    | GitSetting::BuildCommand
+            )
     )
 }
 
@@ -574,14 +585,14 @@ fn plan(
             });
         }
         if !diff.fields.is_empty() {
-            change(
+            let changed = change(
                 &mut changes,
                 ProjectChangeKind::Change,
                 ProjectNode::Service,
                 name,
-            )
-            .fields
-            .extend(diff.fields);
+            );
+            changed.destructive |= diff.deletes_variables;
+            changed.fields.extend(diff.fields);
         }
     }
 
@@ -692,6 +703,7 @@ struct ServiceChanges {
     unsets: Vec<Change>,
     patch: Map<String, Value>,
     fields: Vec<ProjectField>,
+    deletes_variables: bool,
 }
 
 impl ServiceDiff<'_> {
@@ -725,6 +737,7 @@ impl ServiceDiff<'_> {
             unsets: Vec::new(),
             patch: Map::new(),
             fields: Vec::new(),
+            deletes_variables: false,
         };
         for (key, to) in &patch {
             if key == "env" {
@@ -809,6 +822,7 @@ impl ServiceDiff<'_> {
             out.patch.insert(key.clone(), to.clone());
         }
 
+        let mut deletes_variables = false;
         let mut unset = |field: String,
                          from: &Value,
                          last: Option<&Value>,
@@ -858,6 +872,7 @@ impl ServiceDiff<'_> {
                 continue;
             }
             let last = variable_ignoring_case(last_env, stored).map(|(_, value)| value);
+            deletes_variables = true;
             unset(
                 format!("env.{stored}"),
                 from,
@@ -904,6 +919,7 @@ impl ServiceDiff<'_> {
                 )?;
             }
         }
+        out.deletes_variables = deletes_variables;
         Ok(out)
     }
 }
@@ -996,14 +1012,14 @@ fn removals(
             if kept.files.iter().any(|f| f.name == *file) {
                 continue;
             }
-            change(
+            let changed = change(
                 changes,
                 ProjectChangeKind::Change,
                 ProjectNode::Config,
                 &key,
-            )
-            .fields
-            .push(field(file, current));
+            );
+            changed.destructive = true;
+            changed.fields.push(field(file, current));
             removed
                 .before
                 .push(BatchCommand::RemoveConfigFile(RemoveConfigFile {

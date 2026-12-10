@@ -217,6 +217,36 @@ fn a_plan_hides_variable_values_unless_asked() {
 }
 
 #[test]
+fn deleting_a_variable_the_file_leaves_out_is_confirmed_and_never_saved() {
+    let project = Project::new(SHOP);
+    assert_eq!(project.ployz(&["apply"]).0, Some(0));
+    let (code, json) = project.ployz(&["set", "web.env.TOKEN=dashboard-only-value"]);
+    assert_eq!(code, Some(0), "{json}");
+    let plan = project.dir.path().join("plan.json");
+    let plan = plan.to_str().unwrap();
+    let (code, json) = project.ployz(&["plan", "--out", plan]);
+    assert_eq!(code, Some(0), "{json}");
+    assert!(!json.to_string().contains("dashboard-only-value"), "{json}");
+    let saved = std::fs::read_to_string(plan).unwrap();
+    assert!(!saved.contains("dashboard-only-value"), "{saved}");
+
+    for flags in [&[][..], &["--yes"], &["--confirm-destructive"]] {
+        let mut args = vec!["apply", "--plan", plan];
+        args.extend_from_slice(flags);
+        let (code, json) = project.ployz(&args);
+        assert_eq!(
+            (code, refused(&json)),
+            (Some(4), "confirmation_required"),
+            "{json}"
+        );
+        assert!(json.to_string().contains("env.TOKEN"), "{json}");
+    }
+    let (code, json) = project.ployz(&["apply", "--plan", plan, "--yes", "--confirm-destructive"]);
+    assert_eq!(code, Some(0), "{json}");
+    assert!(project.changes().is_empty());
+}
+
+#[test]
 fn init_writes_the_environment_as_a_file_that_plans_no_changes() {
     let project = Project::new(SHOP);
     assert_eq!(project.ployz(&["apply"]).0, Some(0));
