@@ -64,6 +64,7 @@ where
     if !configured() {
         return None;
     }
+    ployz_connect::trace::set_traceparent_hook(traceparent);
     let provider = match PROVIDER.get() {
         Some(provider) => provider.clone(),
         None => {
@@ -158,6 +159,7 @@ pub(crate) struct Run {
 /// The root span of a runner's attempt at the Deployment whose trace id is `trace_id`: 32
 /// lowercase hex digits. Every attempt has its own root span id.
 pub(crate) fn run(trace_id: &str, deployment: &str) -> Run {
+    ployz_connect::trace::set_traceparent_hook(traceparent);
     let root = RandomIdGenerator::default().new_span_id();
     let span = tracing::info_span!(
         target: TARGET,

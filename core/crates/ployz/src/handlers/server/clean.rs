@@ -1,3 +1,5 @@
+use crate::cluster_teardown::TeardownClientExt as _;
+use crate::deploy::DeployClientExt as _;
 use clap::{ArgMatches, Command};
 use ployz_core::{DeployOutcome, DockerVolumeId, Hint, Namespace, RpcErrorCode};
 use ployz_store::{NamespacesQuery, OwnedNamespace};

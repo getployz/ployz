@@ -4087,6 +4087,7 @@ dependencies = [
  "opentelemetry_sdk",
  "ployz-agent-tools",
  "ployz-build",
+ "ployz-connect",
  "ployz-core",
  "ployz-decide",
  "ployz-store",
@@ -4196,6 +4197,42 @@ dependencies = [
  "serde",
  "serde_json",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "ployz-connect"
+version = "0.4.2"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "hex",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "iroh",
+ "oci-client",
+ "ployz-build",
+ "ployz-core",
+ "ployz-testkit",
+ "ployz-ui",
+ "rustix",
+ "serde",
+ "serde_json",
+ "serde_norway",
+ "sha2 0.11.0",
+ "shell-words",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tonic",
+ "tower",
+ "tracing",
+ "ts-rs",
+ "url",
+ "uuid",
 ]
 
 [[package]]

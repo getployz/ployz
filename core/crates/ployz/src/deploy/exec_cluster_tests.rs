@@ -1,4 +1,5 @@
 use crate::cluster::Call;
+use crate::deploy::DeployClientExt as _;
 use std::{process, time::Duration};
 
 use crate::{

@@ -8,17 +8,17 @@
 mod agent_call;
 mod agent_login;
 mod atomic_file;
-pub mod build;
+pub use ployz_connect::{build, connect, context};
 mod cancellation;
 mod ci_key;
 pub mod cli;
 mod cloud;
-mod cluster;
+pub mod cluster;
 mod cluster_teardown;
 mod coded;
 mod config_dir;
-pub mod connect;
-pub mod context;
+#[cfg(test)]
+mod connect_tests;
 pub mod deploy;
 mod device;
 pub(crate) mod dns;

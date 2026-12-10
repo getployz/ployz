@@ -1,3 +1,4 @@
+use ployz::cluster::ClientExt as _;
 use std::{collections::BTreeSet, path::Path, process, time::Duration};
 
 use crate::support::containers;

@@ -39,6 +39,7 @@ ipnet = "2.12.1"
 iroh = { version = "1.2", default-features = false, features = ["tls-ring"] }
 oci-client = { version = "0.17.0", default-features = false }
 ployz-build.workspace = true
+ployz-connect.workspace = true
 ployz-core.workspace = true
 ployz-decide.workspace = true
 ployz-agent-tools.workspace = true
@@ -78,7 +79,7 @@ rmcp = { version = "3.10.0", default-features = false, features = ["elicitation"
 nix = { version = "0.29.0", default-features = false, features = ["fs"] }
 
 [features]
-verify-faults = []
+verify-faults = ["ployz-connect/verify-faults"]
 
 [dev-dependencies]
 bytes = "1.12.1"
@@ -86,6 +87,7 @@ http-body-util = "0.1.5"
 hyper = { version = "1.11.0", features = ["client", "http2", "server"] }
 indicatif = { version = "0.18.6", default-features = false, features = ["in_memory", "unicode-width"] }
 ployz-build = { workspace = true, features = ["test-support"] }
+ployz-connect = { workspace = true, features = ["test-support"] }
 ployz-core = { workspace = true, features = ["test-keypair"] }
 ployz-store = { workspace = true, features = ["test-support"] }
 ployz-testkit.workspace = true

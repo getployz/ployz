@@ -1,4 +1,5 @@
 use ployz::connect::Call;
+use ployz::deploy::DeployClientExt as _;
 use std::{
     collections::{BTreeMap, BTreeSet},
     process::{self, Command},

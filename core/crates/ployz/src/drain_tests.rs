@@ -1,5 +1,7 @@
 //! The Drain's wire contract and scope, and how execution sequences what it observes.
 
+use crate::drain::DrainClientExt as _;
+
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

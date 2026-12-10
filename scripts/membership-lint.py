@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWED_DOWN_SITES = Counter({
-    "core/crates/ployz/src/cluster.rs": 1,
+    "core/crates/ployz-connect/src/cluster.rs": 1,
     "core/crates/ployz/src/deploy/planning/candidates.rs": 1,
     "core/crates/ployz/src/deploy/planning/volumes.rs": 1,
     "core/crates/ployz/src/handlers/server/show.rs": 1,

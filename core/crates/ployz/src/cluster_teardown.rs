@@ -7,12 +7,26 @@ use ployz_core::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    cluster::{Client, evict_machine, forget},
-    deploy::{DeploySnapshot, VolumeFate},
+    cluster::{Client, ClientExt as _, evict_machine, forget},
+    deploy::{DeployClientExt as _, DeploySnapshot, VolumeFate},
     ui::Gaps,
 };
 
-impl Client {
+pub trait TeardownClientExt {
+    async fn namespaces(
+        &mut self,
+    ) -> Result<(Vec<ployz_core::NamespaceObservation>, Gaps), RpcError>;
+
+    async fn data_loss_if_cluster_destroyed(&mut self) -> Result<ObservedDataLoss, RpcError>;
+
+    async fn destroy_cluster(
+        &mut self,
+        confirm_data_loss: &DataLossConfirmation,
+        cancellation: &CancellationToken,
+    ) -> Result<ClusterTeardown, RpcError>;
+}
+
+impl TeardownClientExt for Client {
     /// Every user Namespace the Cluster runs, with its Services and Docker Volumes,
     /// as far as the Machines that answered show it, and the Machines whose
     /// Containers or Volumes went unseen.
@@ -20,7 +34,7 @@ impl Client {
     /// # Errors
     ///
     /// Returns a generated [`RpcError`] when listing Machines fails.
-    pub(crate) async fn namespaces(
+    async fn namespaces(
         &mut self,
     ) -> Result<(Vec<ployz_core::NamespaceObservation>, Gaps), RpcError> {
         let machines = self.machines().await.map_err(RpcError::from)?;
@@ -62,7 +76,7 @@ impl Client {
     /// # Errors
     ///
     /// Returns a generated [`RpcError`] when listing Machines fails.
-    pub async fn data_loss_if_cluster_destroyed(&mut self) -> Result<ObservedDataLoss, RpcError> {
+    async fn data_loss_if_cluster_destroyed(&mut self) -> Result<ObservedDataLoss, RpcError> {
         let machines = self.machines().await.map_err(RpcError::from)?;
         let snapshot = self
             .deploy_snapshot(machines)
@@ -84,7 +98,7 @@ impl Client {
     /// Returns a generated [`RpcError`] when the confirmation does not cover
     /// the fresh Data Loss. Unconfirmed names are in `UnconfirmedDataLoss`
     /// details. Execution is otherwise a [`ClusterTeardown`] Partial Result.
-    pub async fn destroy_cluster(
+    async fn destroy_cluster(
         &mut self,
         confirm_data_loss: &DataLossConfirmation,
         cancellation: &CancellationToken,

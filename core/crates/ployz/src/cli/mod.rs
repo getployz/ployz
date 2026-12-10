@@ -9,7 +9,7 @@ pub(crate) mod shown;
 #[cfg(test)]
 pub(crate) use rerun::retry_hint;
 pub(crate) use rerun::{Rerun, Withheld, withheld};
-pub(crate) use shown::{ExistingPath, References, Shown};
+pub(crate) use shown::{References, Shown};
 
 #[must_use]
 /// The whole tree: every compiled command plus the ones the signed-in Cloud publishes,

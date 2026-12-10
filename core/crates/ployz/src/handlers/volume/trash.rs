@@ -1,3 +1,4 @@
+use crate::cluster::ClientExt as _;
 use std::path::PathBuf;
 
 use chrono::DateTime;

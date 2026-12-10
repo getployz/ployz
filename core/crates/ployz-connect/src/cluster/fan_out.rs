@@ -11,7 +11,7 @@ use futures_util::{StreamExt, stream::FuturesUnordered};
 use ployz_core::{Machine, MachineId, MachineObservation, PartialResult};
 
 /// What a fan-out needs to know of a target before it calls it.
-pub(crate) trait Target {
+pub trait Target {
     fn machine_id(&self) -> MachineId;
 
     /// False when the Machine is left out of the fan-out as an omission.
@@ -54,7 +54,7 @@ impl<T: Target + ?Sized> Target for &T {
 
 /// Call every target that invites an RPC at once. `call` gives each target its own
 /// future; clone the `Client` inside it, since a call on `&mut Client` redials its own fork.
-pub(crate) async fn fan_out<Each, T, E, Fut>(
+pub async fn fan_out<Each, T, E, Fut>(
     targets: impl IntoIterator<Item = Each>,
     call: impl Fn(Each) -> Fut,
 ) -> PartialResult<T, E>
@@ -68,7 +68,7 @@ where
 /// [`fan_out`], calling the `entry` Machine only after every other has answered: a Device
 /// change that would close this CLI's own path goes last. Answers keep the targets' order;
 /// the entry's failure or omission is recorded last.
-pub(crate) async fn fan_out_entry_last<Each, T, E, Fut>(
+pub async fn fan_out_entry_last<Each, T, E, Fut>(
     targets: impl IntoIterator<Item = Each>,
     entry: Option<MachineId>,
     call: impl Fn(Each) -> Fut,
@@ -124,7 +124,7 @@ mod tests {
 
     fn observed(hex: char, membership: MembershipObservation) -> MachineObservation {
         MachineObservation::new(
-            crate::global_fixtures::machine(hex, &format!("machine-{hex}")),
+            crate::connect::test_support::test_machine(hex, &format!("machine-{hex}")),
             membership,
         )
     }

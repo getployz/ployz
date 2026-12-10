@@ -8,7 +8,7 @@ use ployz_core::{
 };
 use tokio_util::sync::CancellationToken;
 
-pub(crate) async fn reuse_images(
+pub async fn reuse_images(
     build: &mut CapturedBuild,
     client: &Client,
     intent: &DeployIntent,
@@ -81,7 +81,8 @@ fn reusable(
 /// The Machine that can serve `built` for `spec`: one that runs it everywhere `spec`
 /// may be placed and still holds the image. `preferred` is the Machine of the
 /// receipt, kept while it qualifies.
-pub(crate) fn place(
+#[must_use]
+pub fn place(
     built: &ployz_build::BuiltImage,
     preferred: MachineId,
     spec: &RequestedServiceSpec,
@@ -95,11 +96,11 @@ pub(crate) fn place(
 }
 
 /// The reads were cancelled before every Machine's image store was listed.
-pub(crate) struct Cancelled;
+pub struct Cancelled;
 
 /// [`place`] for one image, listing the Machines' image stores only once `built` runs
 /// everywhere `spec` may be placed.
-pub(crate) async fn place_listing(
+pub async fn place_listing(
     client: &Client,
     built: &ployz_build::BuiltImage,
     preferred: MachineId,
@@ -118,10 +119,11 @@ pub(crate) async fn place_listing(
 }
 
 /// Every Machine's image store, or the Machines that couldn't be asked.
-pub(crate) type ImageStores = PartialResult<crate::cluster::MachineImagesObservation, RpcError>;
+pub type ImageStores = PartialResult<crate::cluster::MachineImagesObservation, RpcError>;
 
 /// Whether `built` has a platform for every Machine `spec` may be placed on.
-pub(crate) fn runs_everywhere(
+#[must_use]
+pub fn runs_everywhere(
     built: &ployz_build::BuiltImage,
     spec: &RequestedServiceSpec,
     namespace: &Namespace,
@@ -138,7 +140,7 @@ pub(crate) fn runs_everywhere(
 }
 
 /// Every reachable Machine's image store; `None` once cancelled.
-pub(crate) async fn image_stores(
+pub async fn image_stores(
     client: &Client,
     machines: &[MachineObservation],
     cancellation: &CancellationToken,
@@ -168,7 +170,7 @@ fn holder(
         .iter()
         .filter(|source| {
             built.platforms.iter().all(|platform| {
-                crate::image::holds_platform(&source.value.images, &built.reference, platform)
+                crate::image_store::holds_platform(&source.value.images, &built.reference, platform)
             })
         })
         .min_by_key(|source| source.machine_id != preferred)

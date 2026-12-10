@@ -5,6 +5,7 @@
 //! print, read stdin, or exit the process.
 
 use crate::cluster::Call;
+use crate::cluster::ClientExt as _;
 use ployz_core::error_chain;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
@@ -41,7 +42,73 @@ pub enum DeployError {
     Namespace(#[from] crate::namespace::NamespaceError),
 }
 
-impl Client {
+#[expect(
+    async_fn_in_trait,
+    reason = "extension trait on ployz_connect::cluster::Client"
+)]
+pub trait DeployClientExt {
+    async fn preview(&mut self, intent: DeployIntent) -> Result<DeployPlan, DeployError>;
+
+    async fn plan_ingress_repairs(
+        &mut self,
+        asked: &[MachineId],
+    ) -> Result<super::IngressRepairs, DeployError>;
+
+    async fn preview_namespace_removal(
+        &mut self,
+        namespace: &Namespace,
+        volumes: super::VolumeFate,
+    ) -> Result<DeployPlan, DeployError>;
+
+    async fn data_loss_if_namespace_destroyed(
+        &mut self,
+        namespace: &Namespace,
+        volumes: super::VolumeFate,
+    ) -> Result<ObservedDataLoss, RpcError>;
+
+    async fn destroy_namespace(
+        &mut self,
+        namespace: &Namespace,
+        confirm_data_loss: &DataLossConfirmation,
+        volumes: super::VolumeFate,
+        cancellation: &CancellationToken,
+        progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
+    ) -> Result<DeployOutcome<ExecutionError>, RpcError>;
+
+    async fn confirm(
+        &self,
+        preview: &DeployPlan,
+        cancellation: &CancellationToken,
+        progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
+    ) -> DeployOutcome<ExecutionError>;
+
+    async fn run(
+        &mut self,
+        intent: DeployIntent,
+        cancellation: &CancellationToken,
+        progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
+    ) -> Result<DeployOutcome<ExecutionError>, DeployError>;
+}
+
+pub(crate) trait DeployClientInternalExt {
+    async fn plan(&mut self, intent: DeployIntent)
+    -> Result<(DeployPlan, CensusTail), DeployError>;
+
+    async fn stored_ingress_with_live_suspects(
+        &self,
+        machines: Vec<MachineObservation>,
+        asked: &[MachineId],
+    ) -> Result<DeploySnapshot, DeployError>;
+
+    async fn prepare_namespace_destroy(
+        &mut self,
+        namespace: &Namespace,
+        confirm_data_loss: &DataLossConfirmation,
+        volumes: super::VolumeFate,
+    ) -> Result<DeployPlan, RpcError>;
+}
+
+impl DeployClientExt for Client {
     /// Calculate a Deploy Preview for a Deploy Intent without executing it.
     ///
     /// Gathers the observer-relative snapshot and reserved domain, calls
@@ -51,16 +118,8 @@ impl Client {
     /// # Errors
     ///
     /// Returns when snapshot gathering or planning fails.
-    pub async fn preview(&mut self, intent: DeployIntent) -> Result<DeployPlan, DeployError> {
+    async fn preview(&mut self, intent: DeployIntent) -> Result<DeployPlan, DeployError> {
         Ok(self.plan(intent).await?.0)
-    }
-
-    pub(crate) async fn plan(
-        &mut self,
-        intent: DeployIntent,
-    ) -> Result<(DeployPlan, CensusTail), DeployError> {
-        let machines = Box::pin(self.machines()).await?;
-        Box::pin(plan_gathered(self, machines, &intent)).await
     }
 
     /// Plan bringing back the Ingress Proxy, one confirmable plan per Server, with the
@@ -69,7 +128,7 @@ impl Client {
     /// # Errors
     ///
     /// Returns when snapshot gathering fails.
-    pub async fn plan_ingress_repairs(
+    async fn plan_ingress_repairs(
         &mut self,
         asked: &[MachineId],
     ) -> Result<super::IngressRepairs, DeployError> {
@@ -100,6 +159,125 @@ impl Client {
             repairs: planning::without_departed(repairs, reread.as_deref().filter(|_| same_entry)),
             system,
         })
+    }
+
+    /// Calculate a Namespace-removal preview. Confirming executes these operations.
+    ///
+    /// Reserved names reuse [`crate::namespace::refuse_reserved`]. Incomplete
+    /// snapshots reuse [`DeployIntent::prune_refusal`].
+    ///
+    /// # Errors
+    ///
+    /// Returns when the Namespace is reserved or snapshot gathering or planning fails.
+    async fn preview_namespace_removal(
+        &mut self,
+        namespace: &Namespace,
+        volumes: super::VolumeFate,
+    ) -> Result<DeployPlan, DeployError> {
+        crate::namespace::refuse_reserved(namespace)?;
+        let machines = self.machines().await?;
+        let snapshot = self.deploy_snapshot(machines).await?;
+        let plan = planning::prepare_namespace_removal(namespace, &snapshot, volumes)?;
+        Ok(plan)
+    }
+
+    /// Live Observation of Data Loss that destroying `namespace` would cause.
+    ///
+    /// [`super::VolumeFate::Preserve`] yields an empty list. Mutates nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] when the Namespace is reserved, snapshot
+    /// gathering fails, or destroying volumes is requested against a known
+    /// incomplete snapshot.
+    async fn data_loss_if_namespace_destroyed(
+        &mut self,
+        namespace: &Namespace,
+        volumes: super::VolumeFate,
+    ) -> Result<ObservedDataLoss, RpcError> {
+        let preview = self.preview_namespace_removal(namespace, volumes).await?;
+        require_namespace_present(&preview)?;
+        observed_destroy_loss(&preview, volumes)
+    }
+
+    /// Re-read Data Loss, refuse when uncovered, then plan and execute removal.
+    ///
+    /// Confirmation is checked with [`ObservedDataLoss::require`]. Confirmed
+    /// identities that disappeared are ignored. Executes the execute-time
+    /// plan; it does not replay an earlier preview.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] when the Namespace is reserved or not
+    /// visible, the snapshot is incomplete, or the confirmation does not cover
+    /// the fresh Data Loss. Execution failure is a [`DeployOutcome::Failed`].
+    async fn destroy_namespace(
+        &mut self,
+        namespace: &Namespace,
+        confirm_data_loss: &DataLossConfirmation,
+        volumes: super::VolumeFate,
+        cancellation: &CancellationToken,
+        progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
+    ) -> Result<DeployOutcome<ExecutionError>, RpcError> {
+        let preview = self
+            .prepare_namespace_destroy(namespace, confirm_data_loss, volumes)
+            .await?;
+        Ok(self.confirm(&preview, cancellation, progress).await)
+    }
+
+    /// Execute-time re-read and plan. Confirming runs these operations.
+    ///
+    /// # Errors
+    ///
+    /// Execute this admitted Deploy Plan. Does not re-plan.
+    ///
+    /// Progress events are sent on `progress` when provided. The first event is
+    /// every row `pending` before any Machine RPC. Execution failure is a
+    /// [`DeployOutcome::Failed`], not this error.
+    async fn confirm(
+        &self,
+        preview: &DeployPlan,
+        cancellation: &CancellationToken,
+        progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
+    ) -> DeployOutcome<ExecutionError> {
+        Approved::new(self.clone(), Approvals::default())
+            .confirm(
+                preview,
+                None,
+                cancellation,
+                progress,
+                None,
+                CensusTail::default(),
+            )
+            .await
+    }
+
+    /// Preview, auto-confirm, and return the Deploy Outcome.
+    ///
+    /// # Errors
+    ///
+    /// Returns when snapshot gathering or planning fails
+    /// before execution starts.
+    async fn run(
+        &mut self,
+        intent: DeployIntent,
+        cancellation: &CancellationToken,
+        progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
+    ) -> Result<DeployOutcome<ExecutionError>, DeployError> {
+        let (preview, census) = self.plan(intent).await?;
+        Ok(Approved::new(self.clone(), Approvals::default())
+            .confirm(&preview, None, cancellation, progress, None, census)
+            .await)
+    }
+}
+
+impl DeployClientInternalExt for Client {
+    async fn plan(
+        &mut self,
+        intent: DeployIntent,
+    ) -> Result<(DeployPlan, CensusTail), DeployError> {
+        let machines = Box::pin(self.machines()).await?;
+        Box::pin(plan_gathered(self, machines, &intent)).await
     }
 
     async fn stored_ingress_with_live_suspects(
@@ -159,78 +337,7 @@ impl Client {
         Ok(snapshot)
     }
 
-    /// Calculate a Namespace-removal preview. Confirming executes these operations.
-    ///
-    /// Reserved names reuse [`crate::namespace::refuse_reserved`]. Incomplete
-    /// snapshots reuse [`DeployIntent::prune_refusal`].
-    ///
-    /// # Errors
-    ///
-    /// Returns when the Namespace is reserved or snapshot gathering or planning fails.
-    pub async fn preview_namespace_removal(
-        &mut self,
-        namespace: &Namespace,
-        volumes: super::VolumeFate,
-    ) -> Result<DeployPlan, DeployError> {
-        crate::namespace::refuse_reserved(namespace)?;
-        let machines = self.machines().await?;
-        let snapshot = self.deploy_snapshot(machines).await?;
-        let plan = planning::prepare_namespace_removal(namespace, &snapshot, volumes)?;
-        Ok(plan)
-    }
-
-    /// Live Observation of Data Loss that destroying `namespace` would cause.
-    ///
-    /// [`super::VolumeFate::Preserve`] yields an empty list. Mutates nothing.
-    ///
-    /// # Errors
-    ///
-    /// Returns a generated [`RpcError`] when the Namespace is reserved, snapshot
-    /// gathering fails, or destroying volumes is requested against a known
-    /// incomplete snapshot.
-    pub async fn data_loss_if_namespace_destroyed(
-        &mut self,
-        namespace: &Namespace,
-        volumes: super::VolumeFate,
-    ) -> Result<ObservedDataLoss, RpcError> {
-        let preview = self.preview_namespace_removal(namespace, volumes).await?;
-        require_namespace_present(&preview)?;
-        observed_destroy_loss(&preview, volumes)
-    }
-
-    /// Re-read Data Loss, refuse when uncovered, then plan and execute removal.
-    ///
-    /// Confirmation is checked with [`ObservedDataLoss::require`]. Confirmed
-    /// identities that disappeared are ignored. Executes the execute-time
-    /// plan; it does not replay an earlier preview.
-    ///
-    /// # Errors
-    ///
-    /// Returns a generated [`RpcError`] when the Namespace is reserved or not
-    /// visible, the snapshot is incomplete, or the confirmation does not cover
-    /// the fresh Data Loss. Execution failure is a [`DeployOutcome::Failed`].
-    pub async fn destroy_namespace(
-        &mut self,
-        namespace: &Namespace,
-        confirm_data_loss: &DataLossConfirmation,
-        volumes: super::VolumeFate,
-        cancellation: &CancellationToken,
-        progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
-    ) -> Result<DeployOutcome<ExecutionError>, RpcError> {
-        let preview = self
-            .prepare_namespace_destroy(namespace, confirm_data_loss, volumes)
-            .await?;
-        Ok(self.confirm(&preview, cancellation, progress).await)
-    }
-
-    /// Execute-time re-read and plan. Confirming runs these operations.
-    ///
-    /// # Errors
-    ///
-    /// Returns a generated [`RpcError`] when the Namespace is reserved or not
-    /// visible, the snapshot is incomplete, planning fails, or the confirmation
-    /// does not cover the fresh Data Loss.
-    pub(crate) async fn prepare_namespace_destroy(
+    async fn prepare_namespace_destroy(
         &mut self,
         namespace: &Namespace,
         confirm_data_loss: &DataLossConfirmation,
@@ -254,47 +361,6 @@ impl Client {
         }
 
         Ok(preview)
-    }
-
-    /// Execute this admitted Deploy Plan. Does not re-plan.
-    ///
-    /// Progress events are sent on `progress` when provided. The first event is
-    /// every row `pending` before any Machine RPC. Execution failure is a
-    /// [`DeployOutcome::Failed`], not this error.
-    pub async fn confirm(
-        &self,
-        preview: &DeployPlan,
-        cancellation: &CancellationToken,
-        progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
-    ) -> DeployOutcome<ExecutionError> {
-        Approved::new(self.clone(), Approvals::default())
-            .confirm(
-                preview,
-                None,
-                cancellation,
-                progress,
-                None,
-                CensusTail::default(),
-            )
-            .await
-    }
-
-    /// Preview, auto-confirm, and return the Deploy Outcome.
-    ///
-    /// # Errors
-    ///
-    /// Returns when snapshot gathering or planning fails
-    /// before execution starts.
-    pub async fn run(
-        &mut self,
-        intent: DeployIntent,
-        cancellation: &CancellationToken,
-        progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
-    ) -> Result<DeployOutcome<ExecutionError>, DeployError> {
-        let (preview, census) = self.plan(intent).await?;
-        Ok(Approved::new(self.clone(), Approvals::default())
-            .confirm(&preview, None, cancellation, progress, None, census)
-            .await)
     }
 }
 

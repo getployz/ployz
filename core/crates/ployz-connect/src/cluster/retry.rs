@@ -15,7 +15,7 @@ use ployz_core::{
 use tokio::time::Instant;
 
 use super::{Call, Client, Deadline, Wait, call::Pacing};
-use crate::connect::{ConnectError, UNARY_RETRY_DELAYS, target_read_timeout};
+use crate::transport::{ConnectError, UNARY_RETRY_DELAYS, target_read_timeout};
 
 fn machine() -> MachineId {
     MachineId::parse("a".repeat(32)).unwrap()

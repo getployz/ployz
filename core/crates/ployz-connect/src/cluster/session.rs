@@ -22,11 +22,11 @@ use tonic::{
 
 use super::status_error;
 use crate::{
-    connect::{
+    context::{Connection, ConnectionSource},
+    transport::{
         CONNECT_CONFIRM_TIMEOUT, ConnectError, Connector, ExpectedCluster, TransportError,
         apply_timeout, target_request,
     },
-    context::{Connection, ConnectionSource},
 };
 
 /// What dials the entry: the connection, how it was chosen, and the connector that opens it.
@@ -39,7 +39,7 @@ struct Endpoint {
 }
 
 #[derive(Clone)]
-pub(crate) struct Session {
+pub struct Session {
     /// Shared by every clone, so a redial on any of them reaches the rest.
     channel: Arc<RwLock<Channel>>,
     endpoint: Arc<Endpoint>,
@@ -111,11 +111,11 @@ impl Entry {
 /// instead; a unary call or a stream open already under way returns what the daemon
 /// answered. A request the daemon received isn't undone.
 #[derive(Clone, Default)]
-pub(crate) struct Refusal(Arc<std::sync::OnceLock<MachineId>>);
+pub struct Refusal(Arc<std::sync::OnceLock<MachineId>>);
 
 impl Refusal {
     /// Fails once a redial found the entry in another Cluster.
-    pub(crate) fn check(&self) -> Result<(), ConnectError> {
+    pub fn check(&self) -> Result<(), ConnectError> {
         match self.0.get() {
             Some(&machine_id) => Err(ConnectError::ClusterMismatch { machine_id }),
             None => Ok(()),
@@ -172,7 +172,7 @@ impl Session {
     }
 
     /// Record that a dial confirmed the channel reaches `machine`, as a test's connection does.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn confirm_at(&mut self, machine: MachineId) {
         self.entry.confirm(Some(machine));
     }
@@ -196,7 +196,7 @@ impl Session {
     }
 
     /// Dial through `connector` from now on, as a test's daemon that moved does.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn use_connector(&mut self, connector: Arc<dyn Connector>) {
         self.endpoint = Arc::new(Endpoint {
             connector,
@@ -252,7 +252,7 @@ impl Session {
     }
 
     /// Open the stream on `path` over this Session's own channel, with the status
-    /// [`crate::connect::rpc_error`] gives a refusal. The channel stays ready, so the stream
+    /// [`crate::transport::rpc_error`] gives a refusal. The channel stays ready, so the stream
     /// opens with no wait after the check. `request` is one message for a server stream or
     /// the whole feed of a client stream; both go out as the same gRPC call.
     pub(super) async fn open(

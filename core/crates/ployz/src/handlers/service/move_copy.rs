@@ -1,3 +1,4 @@
+use crate::service_move::ServiceMoveClientExt as _;
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Command};
 use ployz_core::{

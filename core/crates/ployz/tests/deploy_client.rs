@@ -24,8 +24,9 @@ use support::*;
 use std::{num::NonZeroU64, process::Stdio, sync::atomic::Ordering, time::Duration};
 
 use ployz::deploy::{
-    DeployError, DeployEvent, DeployIntent, DeployOperation, DeployOutcome, DeployWarning,
-    ExecutionError, FailedOperation, OperationStatus, PlanError, PruneRefusal, VolumeFate,
+    DeployClientExt as _, DeployError, DeployEvent, DeployIntent, DeployOperation, DeployOutcome,
+    DeployWarning, ExecutionError, FailedOperation, OperationStatus, PlanError, PruneRefusal,
+    VolumeFate,
 };
 use ployz_core::{
     ContainerId, MachineId, MachineStorageObservation, Namespace, OperationPhase,

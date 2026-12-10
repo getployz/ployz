@@ -114,7 +114,7 @@ impl LoginError {
     pub(crate) fn unknown_organization(slug: &str) -> Self {
         Self::UnknownOrganization(crate::cli::shown::Label::parse(slug).map_or_else(
             || crate::cli::Shown::placeholder("ORGANIZATION"),
-            |slug| crate::cli::Shown::of(&slug),
+            |slug| crate::cli::shown::of(&slug),
         ))
     }
 }

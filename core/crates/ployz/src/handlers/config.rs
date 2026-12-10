@@ -101,15 +101,15 @@ fn shown_assignment(typed: &str) -> Option<Shown> {
         None => (typed, None),
     };
     let path = SettingPath::parse(path).ok()?;
-    let named = Shown::of(&path);
+    let named = crate::cli::shown::of(&path);
     let Some(value) = value else {
         return Some(named);
     };
     let value = References::parse(value)
-        .map(|references| Shown::of(&references))
+        .map(|references| crate::cli::shown::of(&references))
         .or_else(|| {
             path.plain_value(&Value::String(value.to_owned()))
-                .map(|plain| Shown::of(&plain))
+                .map(|plain| crate::cli::shown::of(&plain))
         })
         .unwrap_or_else(|| Shown::placeholder("VALUE"));
     Some(Shown::joined(named, "=", value))
@@ -130,7 +130,7 @@ fn shown_patch(typed: &str) -> Option<Shown> {
             Some((setting, plain.as_json().clone()))
         })
         .collect::<Option<serde_json::Map<_, _>>>()?;
-    Some(Shown::of(&crate::cli::shown::PlainPatch(plain)))
+    Some(crate::cli::shown::of(&crate::cli::shown::PlainPatch(plain)))
 }
 
 pub(super) fn unset_command(command: Command) -> Command {
