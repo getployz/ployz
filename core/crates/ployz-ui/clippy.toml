@@ -9,6 +9,8 @@ disallowed-methods = [
     { path = "console::Term::buffered_stderr", reason = "write through ployz_ui, whose stderr masks URL user info" },
     { path = "console::Term::stdout", reason = "write through ployz_ui, whose stdout masks URL user info" },
     { path = "console::Term::buffered_stdout", reason = "write through ployz_ui, whose stdout masks URL user info" },
+    { path = "clap_builder::error::Error::exit", reason = "print clap's render through ployz_ui::stderr, which masks URL user info" },
+    { path = "clap_builder::error::Error::print", reason = "print clap's render through ployz_ui::stderr, which masks URL user info" },
     { path = "ployz_ui::stream::relayed_stdout", reason = "passes bytes on unmasked: only what another program or a file wrote, byte for byte; name why" },
     { path = "ployz_ui::stream::relayed_stderr", reason = "passes bytes on unmasked: only what another program or a file wrote, byte for byte; name why" },
     { path = "ployz_ui::stream::child_stderr", reason = "a child writes on stderr unmasked: only a program whose own output that is; name why" },
@@ -16,5 +18,7 @@ disallowed-methods = [
     { path = "ployz_ui::out::Follow::past_dispatch", reason = "a writer comes from the command's declared kind; only the installer seam the cloud_init tests drive takes one here; name why" },
     { path = "ployz_ui::out::Run::call", reason = "calling a Run hands out its writer: only Verb::call does, for the kind the command declares; name why" },
     { path = "ployz_ui::stream::async_stdout", reason = "unmasked: only the MCP server's JSON-RPC stream; name why" },
+    { path = "clap::Command::print_help", reason = "print clap's render_help through ployz_ui so a closed stdout dies of SIGPIPE" },
+    { path = "clap::Command::print_long_help", reason = "print clap's render_long_help through ployz_ui so a closed stdout dies of SIGPIPE" },
     { path = "ployz_core::Hint::from_details", reason = "reads hints another process wrote, a retry among them; a hint this CLI gives is typed" },
 ]
