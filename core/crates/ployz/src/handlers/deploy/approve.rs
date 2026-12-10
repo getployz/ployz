@@ -34,7 +34,7 @@ use super::super::key::members::Member;
 use super::super::permissions::{Decision, Effect, deploy_decision};
 use super::super::store::{Backend, Store};
 use super::super::{Error, route};
-use super::silent::{self, ImageEdit};
+use super::silent::{self, ServiceEdit};
 use crate::cli::Rerun;
 use crate::cluster::Call;
 use crate::connect::Client;
@@ -106,7 +106,7 @@ pub(in crate::handlers) fn sign(
     matches: &ArgMatches,
     store: &Store,
     (environment, services): (&EnvironmentRef, &[ServiceName]),
-    edits: &[ImageEdit],
+    edits: &[ServiceEdit],
     at: &BTreeMap<ServiceName, CommitSha>,
 ) -> Result<Option<DeviceApproval>, Error> {
     let plan_query = PlanQuery {
@@ -461,6 +461,7 @@ pub(in crate::handlers) fn sign(
                 signer,
                 proposal: None,
                 parent: None,
+                from: None,
             })?;
             let births = target
                 .iter()

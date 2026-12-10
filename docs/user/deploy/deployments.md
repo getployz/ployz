@@ -362,51 +362,56 @@ with their passkey. Under a coding agent it names only the link, and with `--for
 
 ### Deploy from CI with a key
 
-A CI key ships a new image of a version a person approved, without a device. Make one from your
-approved device with `ployz key add --ci --env ENV`; see
+A CI key ships a new image, variables and start command of a version a person approved, without
+a device. Make one from your approved device with `ployz key add --ci --env ENV`; see
 [Add a CI or agent key](../servers/manage-servers.md#add-a-ci-or-agent-key). It prints
 `PLOYZ_KEY=...` once. Store that value as a secret in your CI, and deploy with `--image`. The key
 also acts in Ployz Cloud, so CI needs no other secret:
 
 ```yaml
 # GitHub Actions
-- run: ployz deploy web --image web=ghcr.io/acme/web:${{ github.sha }}
+- run: ployz deploy web --image web=ghcr.io/acme/web:${{ github.sha }} --var web.APP_VERSION=${{ github.sha }}
   env:
     PLOYZ_KEY: ${{ secrets.PLOYZ_KEY }}
 ```
 
-With `PLOYZ_KEY` set, `ployz deploy --image` signs with the key instead of a device. It signs a
-new version only of each service `--image` names: the last version a person approved of it, with
-only its image changed. It saves the image to the service's settings and prints the lines it
-signs. Anything else changed in a service you name, such as a variable or a volume, stops the
-deploy and names what changed. Every other service the deploy ships keeps the versions it already
-runs under, so when any other change waits to deploy, in any service, volume or config, the
-deploy stops before it signs:
+With `PLOYZ_KEY` set, `ployz deploy` signs with the key instead of a device. It signs a new
+version only of each service that these flags name, changing only what they say:
+
+- `--image SERVICE=IMAGE` runs a new image.
+- `--var SERVICE.NAME=VALUE` sets a variable, as plain text. Repeat it for more.
+- `--start-command SERVICE=COMMAND` sets the start command.
+
+Each starts from the last version a person approved of the service, saves what it changes to the
+service's settings and prints the lines it signs. Anything else changed in a service you name,
+such as another variable, a volume, a domain or a port, stops the deploy and names what changed.
+Every other service the deploy ships keeps the versions it already runs under, so when any other
+change waits to deploy, in any service, volume or config, the deploy stops before it signs:
 
 ```text
-error: api has a staged change at api.startCommand. CI and agent keys ship only the images --image names, so deploy it from a Device or discard it first. Nothing signed or deployed.
-next: ployz discard api.startCommand --project shop --env production
+error: api has a staged change at api.healthcheck. CI and agent keys ship only what --image, --var and --start-command name, so deploy it from a Device or discard it first. Nothing signed or deployed.
+next: ployz discard api.healthcheck --project shop --env production
 ```
 
 The deploy exits 1 and asks nobody to approve it, since an approval would ship that change too.
 Deploy the change from a device, or discard it with the command `next:` names. Discarding drops
 the change for everyone in the environment. `--forget-older` always needs a device.
 
-If you set an image with `ployz set web.image=...`, deploy it with `--image web=...` in the same
-command: a deploy that ships a saved image `--image` doesn't name stops before it signs. A service
-built from source, by an automatic deploy rule, or deployed before Ployz signed deploys has no
-approved version to start from. Switch it to an image and deploy it once on a device first.
+If you set an image, variable or start command with `ployz set`, deploy it with the matching flag
+in the same command: a deploy that ships a saved change no flag names stops before it signs. A
+service built from source, by an automatic deploy rule, or deployed before Ployz signed deploys has
+no approved version to start from. Switch it to an image and deploy it once on a device first.
 
 A deploy that stops while it signs or uploads, such as one that says `Nothing signed or
-deployed.`, sets back each image it saved over another image. It warns instead when it can't: for
-a service that had no image, since the new image replaced its source, or when setting it back
-fails. If someone else edits the environment just as the deploy stages its images, the deploy
-stops with nothing staged and asks you to run it again. `ployz diff` then shows what is
-staged. Once the deploy is sent to be queued, the image you named stays in the service's settings
-even if the deploy is refused or fails, and the next deploy ships it.
+deployed.`, sets back each setting it saved over another. It warns instead when it can't: for
+a service that had no image, since the new image replaced its source, for a secret it replaced, or
+when setting it back fails. If someone else edits the environment just as the deploy stages its
+changes, the deploy stops with nothing staged and asks you to run it again. `ployz diff` then shows
+what is staged. Once the deploy is sent to be queued, what you named stays in the service's
+settings even if the deploy is refused or fails, and the next deploy ships it.
 
-A server runs a CI key's version only when it builds on one a person approved, and only
-within the environments, services and volumes the key was given, so a leaked CI key can't start a
+A server runs a CI key's version only when it builds on one a person approved, changes nothing
+of it but the image, variables and start command, and stays within the environments, services and volumes the key was given, so a leaked CI key can't start a
 service no person approved. Every server needs the current version of Ployz for this, and
 `ployz deploy` names any older one so you can upgrade it. Removing the device that approved a
 version stops CI deploys built on it, and stops scaling and moving the services that run it, until

@@ -6975,6 +6975,7 @@ mod ensure_container {
                     signer: ployz_core::authority::SignerKey::Device(self.signer.public().into()),
                     proposal: None,
                     parent: None,
+                    from: None,
                 };
                 Signed::sign(&body, &self.signer).unwrap()
             }

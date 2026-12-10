@@ -62,6 +62,8 @@ pub(super) fn deploy_command(command: Command) -> Command {
                     "recreate",
                     "prune",
                     "image",
+                    "var",
+                    "start-command",
                     "forget-older",
                     "upload",
                 ])
@@ -108,9 +110,21 @@ pub(super) fn deploy_command(command: Command) -> Command {
                 .value_name("SERVICE=IMAGE")
                 .conflicts_with_all(["plan", "skip-deploy", "upload"])
                 .help(
-                    "Run SERVICE from IMAGE and save it to its settings. The only change a CI \
-                     key signs",
+                    "Run SERVICE from IMAGE and save it to its settings. A CI key signs this, \
+                     --var and --start-command",
                 ),
+        )
+        .arg(
+            crate::cli::repeated("var")
+                .value_name("SERVICE.NAME=VALUE")
+                .conflicts_with_all(["plan", "skip-deploy", "upload"])
+                .help("Set a variable of SERVICE and save it to its settings"),
+        )
+        .arg(
+            crate::cli::repeated("start-command")
+                .value_name("SERVICE=COMMAND")
+                .conflicts_with_all(["plan", "skip-deploy", "upload"])
+                .help("Set SERVICE's start command and save it to its settings"),
         )
         .arg(
             switch("forget-older", None)
@@ -135,6 +149,8 @@ pub(super) fn deploy_command(command: Command) -> Command {
                     "recreate",
                     "prune",
                     "image",
+                    "var",
+                    "start-command",
                     "forget-older",
                     "upload",
                 ])
@@ -496,7 +512,7 @@ pub(super) fn upload_and_ship(
         .transpose()?;
     let id = DeploymentId::parse(mint())?;
     let at = approve::at(matches, store, (&environment, &services))?;
-    let staged = images(matches, store, (&environment, &services))?;
+    let staged = stage_typed(matches, store, (&environment, &services))?;
     let edits = &staged.edits;
     let link = crate::cli::approves_by_link(matches);
     let (device, asked) = match &listing {
@@ -652,10 +668,8 @@ fn stream_started(out: &ui::Follow, deployment: &DeploymentSummary) {
     );
 }
 
-/// The `--image` edits a deploy staged, the edit that sets back each image it replaced,
-/// and the Services whose image it can't set back.
 struct Staged {
-    edits: Vec<silent::ImageEdit>,
+    edits: Vec<silent::ServiceEdit>,
     undo: Option<Edit>,
     kept: Vec<ServiceName>,
 }
@@ -676,7 +690,7 @@ impl Staged {
         }
         if !kept.is_empty() {
             ui::warn(format!(
-                "The new image of {} stays staged. ployz diff shows what is staged.",
+                "The new settings of {} stay staged. ployz diff shows what is staged.",
                 kept.join(", ")
             ));
         }
@@ -691,23 +705,15 @@ impl Staged {
                 .map(|edit| edit.service.as_str())
                 .collect();
             ui::warn(format!(
-                "The new image of {0} stays staged until the link is approved. Another \
-                 deploy of {0} before then ships it. ployz diff shows what is staged.",
+                "The new settings of {0} stay staged until the link is approved. Another \
+                 deploy of {0} before then ships them. ployz diff shows what is staged.",
                 services.join(", ")
             ));
         }
     }
 }
 
-/// Pin each `--image SERVICE=IMAGE`, then stage it as `ployz set SERVICE.image=IMAGE`
-/// does, so the plan the deploy signs runs it. An image that can't be pinned, or names a
-/// Service a deploy of only `services` doesn't name, stages nothing.
-///
-/// # Errors
-/// Returns a usage error for a malformed `--image`, the refusal of a Service the deploy
-/// doesn't name, why an image can't be pinned, and the Store's refusal of the edit or of
-/// reading its Services.
-fn images(
+fn stage_typed(
     matches: &ArgMatches,
     store: &Store,
     (environment, services): (&EnvironmentRef, &[ServiceName]),
@@ -720,9 +726,9 @@ fn images(
             kept: Vec::new(),
         });
     }
-    if let Some((service, _)) = typed
-        .iter()
-        .find(|(service, _)| !services.is_empty() && !services.contains(service))
+    if let Some(service) = typed
+        .keys()
+        .find(|service| !services.is_empty() && !services.contains(service))
     {
         return Err(silent::Refused::NotShipped(service.clone()).error(
             matches,
@@ -739,10 +745,19 @@ fn images(
         .map(|listing| (listing.service.name, listing.service.private_dns))
         .collect();
     let edits = silent::pinned(typed, &runtime)?;
-    let paths = edits
-        .iter()
-        .map(|edit| SettingPath::parse(&format!("{}.image", edit.service)))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut wanted = Vec::new();
+    for edit in &edits {
+        let at = |field: &str| SettingPath::parse(&format!("{}.{field}", edit.service));
+        if let Some(image) = &edit.image {
+            wanted.push((&edit.service, at("image")?, &image.image, true));
+        }
+        for (name, value) in &edit.variables {
+            wanted.push((&edit.service, at(&format!("env.{name}"))?, value, false));
+        }
+        if let Some(start) = &edit.start {
+            wanted.push((&edit.service, at("startCommand")?, start, false));
+        }
+    }
     let working = store.read(&EnvironmentQuery {
         environment: environment.clone(),
         path: None,
@@ -751,26 +766,27 @@ fn images(
     let mut changes = Vec::new();
     let mut undo = Vec::new();
     let mut kept = Vec::new();
-    for (edit, path) in edits.iter().zip(paths) {
-        let image = serde_json::Value::String(edit.image.clone());
+    for (service, path, value, image) in wanted {
+        let value = serde_json::Value::String(value.clone());
         let before = working
             .settings
             .iter()
-            .find(|row| row.path == path)
+            .find(|row| row.path.to_string().eq_ignore_ascii_case(&path.to_string()))
             .map(|row| row.value.clone())
             .unwrap_or_default();
-        // An image set on a Service that had none replaced its Git or upload source and
-        // build settings, which unsetting it doesn't bring back.
-        if before.is_null() {
-            kept.push(edit.service.clone());
-        } else if before != image {
-            undo.push(Change::Set {
+        match before {
+            serde_json::Value::Null if image => kept.push(service.clone()),
+            serde_json::Value::Null => undo.push(Change::Unset { path: path.clone() }),
+            serde_json::Value::String(_) if before == value => {}
+            serde_json::Value::String(_) => undo.push(Change::Set {
                 path: path.clone(),
                 value: before,
-            });
+            }),
+            _ => kept.push(service.clone()),
         }
-        changes.push(Change::Set { path, value: image });
+        changes.push(Change::Set { path, value });
     }
+    kept.dedup();
     let staging = Edit {
         environment: environment.clone(),
         expect: Some(working.environment.revision),

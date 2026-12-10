@@ -151,6 +151,9 @@ pub enum MismatchField {
     Parent,
     /// A version that edits a parent also asks to forget older ones.
     ForgetParent,
+    /// A CI or agent key's version changes more of its parent than the image, start
+    /// command and variables.
+    Edit,
     Signer,
     OneAdmittingMachine,
     JoiningMachine,
@@ -267,6 +270,7 @@ impl MismatchField {
             Self::KeptKey => "a kept key",
             Self::Parent => "a parent version",
             Self::ForgetParent => "a forget on an edit",
+            Self::Edit => "an edit of the image, start command and variables",
             Self::Signer => "the signer",
             Self::OneAdmittingMachine => "one admitting Machine",
             Self::JoiningMachine => "a joining Machine",
@@ -395,6 +399,9 @@ impl MismatchField {
             Self::KeptKey => "The key that approved this was rotated or removed; deploy again.",
             Self::Parent => {
                 "This deploy edits an earlier version a person approved, but that version didn't arrive with it or isn't one this server trusts. Deploy the service once on a Device, answering y."
+            }
+            Self::Edit => {
+                "A CI or agent key changes only a service's image, start command and variables. Deploy this change on a Device, answering y."
             }
             Self::ForgetParent => {
                 "A deploy that only changes the last version a person approved can't forget older versions. Run --forget-older on a Device, answering y."
@@ -534,6 +541,7 @@ impl MismatchField {
             | Self::KeptKey
             | Self::Parent
             | Self::ForgetParent
+            | Self::Edit
             | Self::OneAdmittingMachine
             | Self::JoiningMachine
             | Self::ApprovedDevices

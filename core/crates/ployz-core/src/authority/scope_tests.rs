@@ -140,8 +140,9 @@ fn version_for(
     spec: &RequestedServiceSpec,
     forget_older: bool,
 ) -> Signed<ServiceVersion> {
-    let parent = (by.public() == ci().public())
-        .then(|| PayloadDigest::of(&root(&spec.name), &namespace(namespace_name)).unwrap());
+    let edits = by.public() == ci().public();
+    let parent = edits
+        .then(|| PayloadDigest::of(&approved_parent(spec), &namespace(namespace_name)).unwrap());
     let body = ServiceVersion {
         cluster: cluster(),
         namespace: namespace(namespace_name),
@@ -152,19 +153,16 @@ fn version_for(
         proposal: None,
         forget_older,
         parent,
+        from: edits.then(|| crate::authority::Start::of(&approved_parent(spec))),
     };
     Signed::sign(&body, by).unwrap()
 }
 
-/// The spec of `name` a person last approved, which every CI version here edits. Its
-/// digest is never one a test creates.
-fn root(name: &ServiceName) -> RequestedServiceSpec {
-    serde_json::from_value(json!({
-        "name": name,
-        "mode": {"mode": "replicated", "replicas": 1},
-        "container": {"image": IMAGE, "pull_policy": "missing", "environment": {"ROOT": "1"}},
-    }))
-    .unwrap()
+fn approved_parent(spec: &RequestedServiceSpec) -> RequestedServiceSpec {
+    let mut root = spec.clone();
+    root.container.environment =
+        [("ROOT".to_owned(), crate::EnvValue::Text("1".to_owned()))].into();
+    root
 }
 
 /// Admit a creation of `service_name` in `namespace_name` under `versions`.
@@ -215,7 +213,7 @@ fn admit_kind(
         versions.push(version_for(
             &device(),
             namespace_name,
-            &root(&requested.name),
+            &approved_parent(requested),
             false,
         ));
     }

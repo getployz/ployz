@@ -57,6 +57,7 @@ fn body(by: &Signer, spec: &RequestedServiceSpec) -> ServiceVersion {
         signer: SignerKey::Device(DeviceKey::from(by.public())),
         proposal: None,
         parent: None,
+        from: None,
     }
 }
 
@@ -406,7 +407,6 @@ fn trusting_ci(person: &Signer, ci: &Signer) -> TrustedKeys {
     )
 }
 
-/// `by`'s edit of `parent`, signed at `at`.
 fn child(
     by: &Signer,
     spec: &RequestedServiceSpec,
@@ -415,6 +415,7 @@ fn child(
 ) -> ServiceVersion {
     ServiceVersion {
         parent: Some(parent.digest),
+        from: Some(Start::of(&requested("a"))),
         signed_at: Timestamp::from_millis(at).unwrap(),
         ..body(by, spec)
     }
@@ -586,6 +587,106 @@ fn a_ci_keys_forget_binds_nothing() {
     );
 
     assert!(admitted.is_ok(), "{admitted:?}");
+}
+
+fn edited(container: serde_json::Value) -> RequestedServiceSpec {
+    let mut spec = serde_json::to_value(requested("a")).unwrap();
+    for (field, value) in container.as_object().unwrap() {
+        spec["container"][field] = value.clone();
+    }
+    serde_json::from_value(spec).unwrap()
+}
+
+#[test]
+fn a_ci_key_changes_only_the_image_start_command_and_variables_of_its_parent() {
+    let (person, ci) = (signer(1), signer(2));
+    let trusted = trusting_ci(&person, &ci);
+    let root = body(&person, &requested("a"));
+    let edit = |spec: &RequestedServiceSpec| {
+        check(
+            &[
+                signed(&ci, &child(&ci, spec, &root, 300_000)),
+                signed(&person, &root),
+            ],
+            &trusted,
+            &resolved(spec),
+        )
+    };
+    let admitted = [
+        (
+            "image",
+            json!({"image": format!("nginx@sha256:{}", "2".repeat(64))}),
+        ),
+        ("command", json!({"command": ["serve", "--fast"]})),
+        ("entrypoint", json!({"entrypoint": ["/bin/sh", "-c"]})),
+        (
+            "variables",
+            json!({"environment": {"MODE": "b", "VERSION": "1.31.2"}}),
+        ),
+        ("no variables", json!({"environment": {}})),
+    ];
+    for (case, container) in admitted {
+        let result = edit(&edited(container));
+        assert!(result.is_ok(), "{case}: {result:?}");
+    }
+    let refused = [
+        ("labels", json!({"labels": {"team": "web"}})),
+        ("user", json!({"user": "root"})),
+        ("init", json!({"init": true})),
+        ("working directory", json!({"working_directory": "/srv"})),
+    ];
+    for (case, container) in refused {
+        assert_eq!(
+            edit(&edited(container)),
+            Err(AuthorityRefusal::Mismatch {
+                field: MismatchField::Edit
+            }),
+            "{case}"
+        );
+    }
+    let mut ports = serde_json::to_value(requested("a")).unwrap();
+    ports["ports"] = json!([{"mode": "ingress", "hostname": "web.example.com",
+        "load_balancer_port": 443, "container_port": 80, "http_protocol": "http"}]);
+    let mut hook = serde_json::to_value(requested("a")).unwrap();
+    hook["pre_deploy"] = json!({"command": ["migrate"]});
+    for (case, spec) in [("domain", ports), ("hook", hook)] {
+        assert_eq!(
+            edit(&serde_json::from_value(spec).unwrap()),
+            Err(AuthorityRefusal::Mismatch {
+                field: MismatchField::Edit
+            }),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn a_ci_keys_edit_that_hides_or_misstates_its_parents_start_is_refused() {
+    let (person, ci) = (signer(1), signer(2));
+    let root = body(&person, &requested("a"));
+    let spec = edited(json!({"command": ["serve"]}));
+    let unnamed = ServiceVersion {
+        from: None,
+        ..child(&ci, &spec, &root, 300_000)
+    };
+    let misstated = ServiceVersion {
+        from: Some(Start::of(&requested("z"))),
+        ..child(&ci, &spec, &root, 300_000)
+    };
+
+    for (case, edit) in [("unnamed", unnamed), ("misstated", misstated)] {
+        assert_eq!(
+            check(
+                &[signed(&ci, &edit), signed(&person, &root)],
+                &trusting_ci(&person, &ci),
+                &resolved(&spec),
+            ),
+            Err(AuthorityRefusal::Mismatch {
+                field: MismatchField::Edit
+            }),
+            "{case}"
+        );
+    }
 }
 
 const BUILT: &str = "sha256:00000000000000000000000000000000000000000000000000000000000000b1";
