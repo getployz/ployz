@@ -81,7 +81,8 @@
       },
       "template": {
         "id": "n8n",
-        "version": 3
+        "variant": "single",
+        "version": 6
       }
     },
     {
@@ -145,7 +146,8 @@
       }
     }
   ],
-  "version": 3,
+  "variant": "single",
+  "version": 6,
   "volumes": [
     {
       "key": "n8n-data",

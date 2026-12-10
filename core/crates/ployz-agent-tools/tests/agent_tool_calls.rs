@@ -149,10 +149,17 @@ fn answer(
         Ask::Catalog(CatalogQuery::Index) => {
             Ok(serde_json::to_value(ployz_store::testing::catalog::index()).unwrap())
         }
-        Ask::Catalog(CatalogQuery::Template { id }) => {
+        Ask::Catalog(CatalogQuery::Template { id, variant }) => {
             let index = ployz_store::testing::catalog::index();
             ployz_store::template_catalog::find(&index, &id)
-                .map(|_| serde_json::to_value(ployz_store::testing::catalog::spec(&id)).unwrap())
+                .and_then(|entry| entry.variant(variant.as_deref()))
+                .map(|_| {
+                    serde_json::to_value(ployz_store::testing::catalog::variant_spec(
+                        &id,
+                        variant.as_deref(),
+                    ))
+                    .unwrap()
+                })
         }
     }
 }
@@ -6137,6 +6144,32 @@ fn template_tools_list_show_and_install() {
         installed["services"].as_object().map(serde_json::Map::len),
         Some(2)
     );
+
+    let queue = drive_as(
+        &store,
+        (&who(), &trusted),
+        in_org(),
+        "template_install",
+        json!({ "template": "n8n", "variant": "queue", "name": "flows" }),
+        "tpl-install-queue",
+        &mut no_cloud,
+    )
+    .ok();
+    assert_eq!(queue["variant"], json!("queue"));
+    assert_eq!(queue["services"]["worker"], json!("flows-worker"));
+    assert_eq!(queue["services"]["redis"], json!("flows-redis"));
+
+    let unknown = drive_as(
+        &store,
+        (&who(), &trusted),
+        in_org(),
+        "template_install",
+        json!({ "template": "n8n", "variant": "cluster" }),
+        "tpl-install-unknown-variant",
+        &mut no_cloud,
+    )
+    .refused();
+    assert_eq!(unknown.code, RpcErrorCode::NotFound);
 
     // Custom hostnames are refused in template_install (pointing to domain_set afterwards).
     let custom_refused = drive_as(

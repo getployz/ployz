@@ -54,20 +54,25 @@ impl Catalog {
         template_catalog::parse_index(&bytes).map_err(|_| self.unreadable())
     }
 
-    /// The latest version of template `id`.
+    /// The latest version of template `id`, as `variant` or its default variant.
     ///
     /// # Errors
-    /// Returns `not_found` for an ID the catalog lacks, and `unavailable` when the catalog
-    /// can't be reached or the spec can't be read.
-    pub(crate) async fn spec(&self, id: &str) -> Result<TemplateSpec, RpcError> {
+    /// Returns `not_found` for an ID or variant the catalog lacks, and `unavailable` when the
+    /// catalog can't be reached or the spec can't be read.
+    pub(crate) async fn spec(
+        &self,
+        id: &str,
+        variant: Option<&str>,
+    ) -> Result<TemplateSpec, RpcError> {
         let index = self.index().await?;
         let entry = template_catalog::find(&index, id)?;
+        let variant = entry.variant(variant)?;
         let url = self
             .url
-            .join(&entry.spec_path())
+            .join(&entry.spec_path(variant))
             .map_err(|_| self.unreadable())?;
         let bytes = self.get(&url).await?;
-        template_catalog::parse_spec(entry, &bytes)
+        template_catalog::parse_spec(entry, variant, &bytes)
             .map_err(|err| RpcError::new(RpcErrorCode::Unavailable, err.message))
     }
 

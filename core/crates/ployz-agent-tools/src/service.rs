@@ -187,7 +187,7 @@ impl ServiceAdd {
             )
             .into());
         }
-        let spec = cx.catalog_spec(&template)?;
+        let spec = cx.catalog_spec(&template, None)?;
         let [service] = spec.services.as_slice() else {
             return Err(Refusal::invalid(
                 format!("{template} has more than one Service: install it with template_install"),

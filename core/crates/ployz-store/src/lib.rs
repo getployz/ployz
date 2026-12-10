@@ -162,7 +162,7 @@ pub use template::{
     TemplateService, TemplateSource, TemplateSpec, TemplateVolume, created, unsupported_features,
     validate_template_spec,
 };
-pub use template_catalog::{TemplateIndex, TemplateIndexEntry};
+pub use template_catalog::{TemplateIndex, TemplateIndexEntry, TemplateVariant};
 pub use trusted::{
     Approval, Asks, ObservationFailure, ObservationStage, RunningObservation, SealingRecipient,
     Signers, Trusted, VolumeObservation,

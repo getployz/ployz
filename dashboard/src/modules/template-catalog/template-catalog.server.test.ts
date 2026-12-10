@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as catalog from "./template-catalog.server";
 
 const readTemplateIndex = () => Effect.runPromise(catalog.readTemplateIndex());
-const readTemplateSpec = (id: string) => Effect.runPromise(catalog.readTemplateSpec(id));
+const readTemplateSpec = (id: string, variant?: string) => Effect.runPromise(catalog.readTemplateSpec(id, variant));
 const readCatalogTemplates = () => Effect.runPromise(catalog.readCatalogTemplates());
-const failure = (id: string) => Effect.runPromise(Effect.flip(catalog.readTemplateSpec(id)));
+const failure = (id: string, variant?: string) => Effect.runPromise(Effect.flip(catalog.readTemplateSpec(id, variant)));
 
 const URL_BASE = "https://templates.example.test/";
 
@@ -59,6 +59,37 @@ describe("template-catalog.server", () => {
     await expect(readTemplateSpec("postgres")).resolves.toMatchObject({ id: "postgres", successPath: "/" });
     serve({ "index.json": json({ templates: [entry("postgres")] }), "templates/postgres/2.json": json(spec("postgres", 1)) });
     await expect(readTemplateSpec("postgres")).rejects.toThrow("Can't reach the template catalog");
+  });
+
+  it("reads a variant from its own path and the default from the version's, hiding variants it can't install", async () => {
+    const variants = [
+      { id: "single", name: "Single", description: "One server" },
+      { id: "gated", name: "Gated", description: "Needs a feature", requires: ["auth-gate"] },
+      { id: "queue", name: "Queue", description: "With workers" },
+    ];
+    serve({
+      "index.json": json({ templates: [
+        { ...entry("n8n"), variants }, { ...entry("hidden"), variants: [{ ...variants[0], requires: ["auth-gate"] }, variants[2]] },
+      ] }),
+      "templates/n8n/2.json": json({ ...spec("n8n"), variant: "single" }),
+      "templates/n8n/2/queue.json": json({ ...spec("n8n"), variant: "queue" }),
+      "templates/n8n/2/gated.json": json({ ...spec("n8n"), variant: "single" }),
+    });
+    const index = await readTemplateIndex();
+    expect(index.map(({ id, variants }) => [id, variants?.map((variant) => variant.id)])).toEqual([["n8n", ["single", "queue"]]]);
+    await expect(readTemplateSpec("n8n")).resolves.toMatchObject({ variant: "single" });
+    await expect(readTemplateSpec("n8n", "queue")).resolves.toMatchObject({ variant: "queue" });
+    expect(catalog.catalogRefusal(await failure("n8n", "gated"))).toEqual({
+      code: "not_found", message: "The n8n template has no gated variant.", details: { valid_children: ["single", "queue"] },
+    });
+  });
+
+  it("refuses a variant spec that isn't the variant it asked for", async () => {
+    serve({
+      "index.json": json({ templates: [{ ...entry("n8n"), variants: [{ id: "single", name: "Single", description: "" }, { id: "queue", name: "Queue", description: "" }] }] }),
+      "templates/n8n/2/queue.json": json({ ...spec("n8n"), variant: "single" }),
+    });
+    await expect(readTemplateSpec("n8n", "queue")).rejects.toThrow("Can't reach the template catalog");
   });
 
   it("names the templates there are for an unknown ID", async () => {

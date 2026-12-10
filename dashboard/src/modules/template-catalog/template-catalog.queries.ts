@@ -15,9 +15,9 @@ export function useCatalogTemplates() {
   return data?.ok ? data.value : undefined;
 }
 
-/** Template `id`'s latest spec, fetched when a person picks it. */
-export const templateSpecOptions = (id: string) => queryOptions({
-  queryKey: ["template-catalog", id],
-  queryFn: () => readTemplateSpecServerFn({ data: { id } }),
+/** Template `id`'s latest spec, as `variant` or its default, fetched when a person picks it. */
+export const templateSpecOptions = (id: string, variant?: string) => queryOptions({
+  queryKey: ["template-catalog", id, variant ?? null],
+  queryFn: () => readTemplateSpecServerFn({ data: variant === undefined ? { id } : { id, variant } }),
   staleTime: 0,
 });

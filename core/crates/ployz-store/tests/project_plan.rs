@@ -51,6 +51,7 @@ fn spec(services: Vec<TemplateService>, volumes: Vec<TemplateVolume>) -> Templat
         requires: Vec::new(),
         id: None,
         version: None,
+        variant: None,
         app_version: None,
         name: "shop".to_owned(),
         description: String::new(),

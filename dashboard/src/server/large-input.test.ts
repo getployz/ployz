@@ -7,7 +7,7 @@ import { listStrayNamespacesServerFn } from "#/modules/machines/namespace-cleanu
 import { templatePlanQuery } from "#/modules/config-store/store-view.queries";
 import { readStoreViewServerFn } from "#/modules/config-store/store.functions";
 
-const n8n: TemplateSpec = JSON.parse(readFileSync(new URL("../../../templates/fixture/templates/n8n/3.json", import.meta.url), "utf8"));
+const n8n: TemplateSpec = JSON.parse(readFileSync(new URL("../../../templates/fixture/templates/n8n/6.json", import.meta.url), "utf8"));
 const services = Array.from({ length: 8 }, (_, index) => n8n.services.map((service) => ({ ...service, key: `${service.key}-${index}` }))).flat();
 const query = templatePlanQuery({
   environment: { project: "shop", environment: "production" },

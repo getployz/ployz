@@ -1226,6 +1226,11 @@
             ],
             "minLength": 1,
             "type": "string"
+          },
+          "variant": {
+            "description": "Variant, e.g. `queue`; omit for the default.",
+            "minLength": 1,
+            "type": "string"
           }
         },
         "required": [
@@ -1291,6 +1296,11 @@
             "examples": [
               "n8n"
             ],
+            "minLength": 1,
+            "type": "string"
+          },
+          "variant": {
+            "description": "Variant, e.g. `queue`; omit for the default.",
             "minLength": 1,
             "type": "string"
           }

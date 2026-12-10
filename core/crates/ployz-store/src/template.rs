@@ -16,7 +16,7 @@ use ployz_core::config::{
 };
 use ployz_core::{
     ConfigFileName, ConfigName, ProvisionedVolumeMaximumBytes, RpcError, ServiceName,
-    ServiceTemplateId,
+    ServiceTemplateId, TemplateVariantId,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
@@ -86,11 +86,14 @@ fn lenient_stamp<'de, D: Deserializer<'de>>(
     struct Stamp {
         id: ServiceTemplateId,
         version: NonZeroU32,
+        #[serde(default)]
+        variant: Option<TemplateVariantId>,
     }
     Ok(
         Option::<Stamp>::deserialize(deserializer)?.map(|stamp| ServiceTemplate {
             id: stamp.id,
             version: stamp.version,
+            variant: stamp.variant,
         }),
     )
 }
@@ -403,6 +406,11 @@ pub struct TemplateSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub version: Option<NonZeroU32>,
+    /// Which of the template's variants this spec is; none for a template without variants.
+    /// Its own Services' stamps name the same variant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "string")]
+    pub variant: Option<TemplateVariantId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub app_version: Option<String>,
@@ -1259,6 +1267,7 @@ fn validate(spec: &TemplateSpec, naming: Naming) -> Result<(), RpcError> {
             ));
         }
         validate_service_requires_and_source(spec, service, &input_defs)?;
+        validate_service_stamp(spec, service)?;
         if let Some(login) = service
             .public
             .as_ref()
@@ -2250,6 +2259,30 @@ fn propagate_secret_taint(
         }
     }
     tainted
+}
+
+/// A Service stamped with the spec's own template names the spec's variant, so the install
+/// records which variant it is.
+fn validate_service_stamp(spec: &TemplateSpec, service: &TemplateService) -> Result<(), RpcError> {
+    let Some(stamp) = &service.template else {
+        return Ok(());
+    };
+    if spec.id.as_deref() != Some(stamp.id.as_str()) || stamp.variant == spec.variant {
+        return Ok(());
+    }
+    let named = |variant: Option<&TemplateVariantId>| {
+        variant.map_or_else(|| "no variant".to_owned(), |v| format!("variant {v}"))
+    };
+    Err(error::invalid(
+        format!(
+            "Service {} is stamped with {} of {}, but the spec is {}",
+            service.key,
+            named(stamp.variant.as_ref()),
+            stamp.id,
+            named(spec.variant.as_ref()),
+        ),
+        json!({ "service": service.key }),
+    ))
 }
 
 fn validate_service_requires_and_source(

@@ -66,7 +66,11 @@ export type ServiceTemplate = { id: ServiceTemplateId,
 /**
  * Starts at 1; zero is rejected.
  */
-version: number, };
+version: number,
+/**
+ * Which of the template's variants was installed; none for a template without variants.
+ */
+variant?: TemplateVariantId, };
 
 export type ServiceTemplateId = string;
 
@@ -111,7 +115,11 @@ requires?: Array<TemplateFeature>, name: string, description: string, category: 
 /**
  * The icon's path, relative to `index.json`.
  */
-icon: string, };
+icon: string,
+/**
+ * The builds a person picks from, the default first. Empty for a template with one spec.
+ */
+variants?: Array<TemplateVariant>, };
 
 export type TemplateInput = { key: string, label: string, hint?: string, kind: TemplateInputKind, required: boolean, default?: JsonValue, min?: number, max?: number, options?: Array<string>, };
 
@@ -147,7 +155,24 @@ export type TemplateSpec = {
 /**
  * The features a reader must implement to install this template.
  */
-requires?: Array<TemplateFeature>, id?: string, version?: number, appVersion?: string, name: string, description: string, category: string, icon: string, inputs?: Array<TemplateInput>, services: Array<TemplateService>, volumes?: Array<TemplateVolume>, configs?: Array<TemplateConfig>, groups?: Array<TemplateGroup>, };
+requires?: Array<TemplateFeature>, id?: string, version?: number,
+/**
+ * Which of the template's variants this spec is; none for a template without variants.
+ * Its own Services' stamps name the same variant.
+ */
+variant?: string, appVersion?: string, name: string, description: string, category: string, icon: string, inputs?: Array<TemplateInput>, services: Array<TemplateService>, volumes?: Array<TemplateVolume>, configs?: Array<TemplateConfig>, groups?: Array<TemplateGroup>, };
+
+export type TemplateVariant = { id: string, name: string,
+/**
+ * One line on when to pick it.
+ */
+description: string,
+/**
+ * The variant spec's `requires`; the entry's own `requires` are the default's.
+ */
+requires?: Array<TemplateFeature>, };
+
+export type TemplateVariantId = string;
 
 export type TemplateVolume = { key: string, sizeGb?: number, sharedWrites?: boolean, mounts: Array<TemplateMount>, };
 

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { ArrowLeftIcon } from "lucide-react";
-import type { JsonValue, TemplateDomainChoice, TemplateInput, TemplateSpec } from "@ployz/sdk";
+import type { JsonValue, TemplateDomainChoice, TemplateInput, TemplateSpec, TemplateVariant } from "@ployz/sdk";
 import { Button } from "#/components/ui/button";
 import { FieldError } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
@@ -53,15 +53,20 @@ function initialTextValue(input: TemplateInput): string {
  */
 export function TemplateConfigureForm({
   template,
+  variants = [],
   disabled,
   blocked,
   onBack,
+  onVariantChange,
   onSubmit,
 }: {
   template: TemplateSpec;
+  /** The template's variants from the catalog, the default first; a picker shows when there are two or more. */
+  variants?: readonly TemplateVariant[];
   disabled: boolean;
   blocked: string | null;
   onBack: () => void;
+  onVariantChange?: (variant: string) => void;
   onSubmit: (values: TemplateConfigureSubmission) => void;
 }) {
   const inputs = template.inputs ?? [];
@@ -178,6 +183,14 @@ export function TemplateConfigureForm({
         </div>
 
         <div className="flex max-h-80 flex-col gap-4 overflow-y-auto pr-1">
+          {variants[0] !== undefined && variants.length > 1 ? (
+            <VariantField
+              variants={variants}
+              current={template.variant ?? variants[0].id}
+              disabled={disabled}
+              onChange={(next) => onVariantChange?.(next)}
+            />
+          ) : null}
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="template-name-prefix">Name prefix</Label>
             <Input
@@ -346,5 +359,45 @@ export function TemplateConfigureForm({
         </div>
       </form>
     </SourcePickerLayout>
+  );
+}
+
+function VariantField({
+  variants,
+  current,
+  disabled,
+  onChange,
+}: {
+  variants: readonly TemplateVariant[];
+  current: string;
+  disabled: boolean;
+  onChange: (variant: string) => void;
+}) {
+  const picked = variants.find((variant) => variant.id === current);
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor="template-variant">Variant</Label>
+      <Select
+        value={current}
+        disabled={disabled}
+        onValueChange={(next) => {
+          if (next !== null && next !== current) onChange(next);
+        }}
+      >
+        <SelectTrigger id="template-variant" aria-label="Variant">
+          <SelectValue>{picked?.name ?? current}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {variants.map((variant) => (
+              <SelectItem key={variant.id} value={variant.id}>
+                {variant.name}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      {picked ? <p className="text-xs text-muted-foreground">{picked.description}</p> : null}
+    </div>
   );
 }
