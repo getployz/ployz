@@ -1357,7 +1357,7 @@ fn refused(decision: &Decision) -> Result<(), Error> {
         Effect::Allow => Ok(()),
         Effect::Ask => Err(Error::detailed(
             RpcErrorCode::ConfirmationRequired,
-            format!("{} A person approves it by link.", decision.reason),
+            format!("{} A person deploys it from a link.", decision.reason),
             json!({ "decision": "ask" }),
         )),
         Effect::Deny => Err(Error::detailed(

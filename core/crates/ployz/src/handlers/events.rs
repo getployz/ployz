@@ -106,10 +106,13 @@ pub fn events(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
         .map(String::as_str)
         .collect::<Vec<_>>()
         .join(" · ");
-        let what = match &event.actor {
+        let mut what = match &event.actor {
             Some(actor) => format!("{} by {actor}", event.text),
             None => event.text.clone(),
         };
+        if let Some(staged) = &event.staged_by {
+            what = format!("{what} · staged by {staged}");
+        }
         table.row([at, kind.to_owned(), place, what]);
     }
     out.reply(&answer, || {

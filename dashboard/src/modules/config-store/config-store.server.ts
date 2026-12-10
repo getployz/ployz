@@ -99,7 +99,7 @@ export const requestChecks = Effect.fn("ConfigStore.requestChecks")(function* (o
 });
 
 /** Who a user's write is by, as the Store records it (a Deployment's `admitted_by`): their name, else email. */
-const principalFor = Effect.fn("ConfigStore.principalFor")(function* (userId: string | null) {
+export const principalFor = Effect.fn("ConfigStore.principalFor")(function* (userId: string | null) {
   if (userId === null) return null;
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ name: user.name, email: user.email }).from(user).where(eq(user.id, userId)).limit(1);
@@ -298,7 +298,7 @@ export const callStore = <C extends StoreCall>(
   organizationId: string,
   userId: string | null,
   asked: C,
-  gate: Pick<ConfigTrusted, "approval" | "asks" | "permissions" | "environment" | "from_cli"> & Partial<Pick<ConfigTrusted, "domains">> = { approval: "not_required" },
+  gate: Pick<ConfigTrusted, "approval" | "asks" | "permissions" | "environment" | "from_cli"> & Partial<Pick<ConfigTrusted, "domains" | "agent">> = { approval: "not_required" },
   shared?: GatherShared,
 ) => Effect.gen(function* () {
   const store = yield* cloudStore;

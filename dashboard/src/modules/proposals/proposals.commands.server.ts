@@ -10,9 +10,8 @@ import type { GithubAuthority } from "#/modules/github/github-authority.server";
 import type { Polar } from "#/modules/billing/polar-provider.server";
 import type { Ployz } from "#/modules/runtime/ployz.server";
 import type { Caller } from "#/modules/identity/actor";
-import { isDeploy, PROPOSAL_STATUSES, type ProposalStep, removedServer, stepLosses, stepTitle } from "#/modules/proposals/proposal";
-import { destroyedLine, droppedLine, prunes } from "#/modules/deploy-approval/review";
-import { LOSS_MARK } from "#/modules/volume-placement/volume-placement.review";
+import { PROPOSAL_STATUSES, type ProposalStep, removedServer, stepLosses, stepTitle } from "#/modules/proposals/proposal";
+import { destroyedLine } from "#/modules/deploy-approval/review";
 import { DeviceApproval } from "#/modules/proposals/proposal-decision";
 import { proposalStatement, statementOperation } from "#/modules/proposals/proposal-statement";
 import { askerNames, decideProposal, getProposal, pendingProposals, type ProposalDecision, type ProposalView } from "#/modules/proposals/proposals.server";
@@ -66,13 +65,6 @@ export const approvalLs = defineCommand({
 });
 
 const Step = Schema.Struct({ title: Schema.String, destroys: Schema.Array(Schema.String) });
-const Shipped = Schema.Struct({
-  project: Schema.NullOr(Schema.String),
-  environment: Schema.NullOr(Schema.String),
-  services: Schema.Array(Schema.String),
-  version: Schema.NullOr(Schema.String),
-  at: Schema.Record(Schema.String, Schema.String),
-});
 
 const Shown = Schema.Struct({
   id: Schema.String,
@@ -82,30 +74,16 @@ const Shown = Schema.Struct({
   asked_at: Schema.String,
   steps: Schema.Array(Step),
   reason: Schema.NullOr(Schema.String),
-  deploy: Schema.NullOr(Shipped),
   statement: Schema.String,
   removes: Schema.NullOr(Schema.Struct({ machine: Schema.String, operation: Schema.String })),
 });
 
 const said = (line: ReturnType<typeof destroyedLine>) => `${line.verb}${line.name === null ? "" : ` ${line.name}`}${line.after}`;
 
-const losses = (step: ProposalStep) => {
-  if (!isDeploy(step)) return stepLosses(step).map(said);
-  const review = step.deploy.review?.review;
-  if (review === undefined) return [];
-  const dropped = droppedLine(review);
-  const deleted = new Set(review.effects.flatMap((effect) => effect.kind === "deletes_volume" && effect.name !== undefined ? [effect.name] : []));
-  return [
-    ...review.effects.map((effect) => said(destroyedLine(effect))),
-    ...(step.deploy.command.accept_volume_loss ?? []).filter((name) => !deleted.has(name)).map((name) => `Loses data on volume ${name}. Not recoverable.`),
-    ...prunes(review) ? [`Also removes any other service running in this environment${dropped === null ? "" : `. ${dropped}`}`] : [],
-  ];
-};
+const losses = (step: ProposalStep) => stepLosses(step).map(said);
 
 const shown = (caller: Caller, proposal: ProposalView) => Effect.gen(function* () {
   const asker = yield* askedBy(caller, [proposal]);
-  const [first] = proposal.steps;
-  const command = first !== undefined && isDeploy(first) ? first.deploy.command : null;
   const statement = yield* Effect.promise(() => proposalStatement(proposal));
   const removes = removedServer(proposal.steps);
   return {
@@ -119,13 +97,6 @@ const shown = (caller: Caller, proposal: ProposalView) => Effect.gen(function* (
       destroys: losses(step),
     })),
     reason: proposal.reason,
-    deploy: command === null ? null : {
-      project: command.environment.project,
-      environment: command.environment.environment,
-      services: [...command.services ?? []],
-      version: command.version?.split(LOSS_MARK)[0] ?? null,
-      at: { ...command.at },
-    },
     statement,
     removes: removes === null ? null : { machine: removes, operation: yield* Effect.promise(() => statementOperation(statement)) },
   };
@@ -179,15 +150,15 @@ export const approvalApprove = defineCommand({
   positional: ["proposal"],
   input: Schema.Struct({
     proposal: ProposalId,
-    approval: Schema.String.check(Schema.isMaxLength(4_000_000)).annotate({ description: "The device's signature of the proposal, and the versions it signed, as JSON" }),
+    approval: Schema.String.check(Schema.isMaxLength(4_000_000)).annotate({ description: "The device's signature of the proposal, as JSON" }),
   }),
   output: Decided,
   render: "message",
   run: (caller, input) => Effect.gen(function* () {
     const approval = yield* Schema.decodeUnknownEffect(DeviceApproval)(input.approval).pipe(Effect.result);
     if (approval._tag === "Failure") return refused("invalid_argument", "That approval didn't read. Nothing was approved.");
-    const { device, versions, rule, selected, removal } = approval.success;
-    return yield* decided(caller, input.proposal, { approve: { device, ...versions && { versions }, ...rule && { rule }, ...selected && { selected }, ...removal && { removal } } }, () => "Approved. It's running.");
+    const { device, removal } = approval.success;
+    return yield* decided(caller, input.proposal, { approve: { device, ...removal && { removal } } }, () => "Approved. It's running.");
   }),
 });
 

@@ -1248,6 +1248,7 @@ fn failover_discard(
 ) -> Result<ployz_store::Batch, Error> {
     let discard = |path: String| -> Result<ployz_store::BatchCommand, Error> {
         Ok(ployz_store::BatchCommand::Discard(ployz_store::Discard {
+            paths: Vec::new(),
             environment: environment.clone(),
             target: None,
             path: Some(ployz_store::SettingPath::parse(&path)?),

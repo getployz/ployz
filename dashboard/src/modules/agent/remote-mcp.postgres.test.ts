@@ -41,6 +41,7 @@ const ENVIRONMENT = "00000000-0000-4000-8000-00000000a803";
 const SERVICE = "00000000-0000-4000-8000-00000000a804";
 const DEPLOYMENT = "00000000-0000-4000-8000-00000000a805";
 const SHOP = { project: "shop", environment: "production" };
+const PERSON_DEPLOY = "00000000-0000-4000-8000-0000000052d1";
 const MCP = `${origin}/mcp`;
 
 /** Form fields with the absent ones left out, as a client that omits a parameter sends them. */
@@ -511,7 +512,7 @@ it.live("a call refused before it runs is recorded once as a failed call under t
     expect(clients).toEqual(["test agent", "test agent", "test agent", "test agent"]);
   }).pipe(Effect.scoped), 60_000);
 
-it.live("a destroying Deploy waits on one approval link, and the person's approval deploys it once", () =>
+it.live("a destroying Deploy waits on one link, admits nothing, and a person's Deploy settles it for the agent", () =>
   Effect.gen(function* () {
     const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
@@ -521,10 +522,12 @@ it.live("a destroying Deploy waits on one approval link, and the person's approv
     expect(asked).toMatchObject({ isError: false, body: { ok: true, value: { status: "presented", url: expect.stringMatching(/^http:\/\/localhost:3000\/cloud\/shop\/approve\//) } } });
     const id = Schema.decodeUnknownSync(Schema.Struct({ value: Schema.Struct({ proposal_id: Schema.String }) }))(asked.body).value.proposal_id;
     expect(admitted(writes).filter((approval) => approval !== "required")).toEqual([]);
-    writes.mockClear();
+    expect(yield* askCount(shop)).toBe(1);
 
-    expect(yield* shop.provided(approveSigned(shop.ada, id))).toMatchObject({ ok: true, proposal: { status: "approved" } });
-    expect(admitted(writes)).toEqual([{ approved: expect.any(String) }]);
+    yield* Effect.promise(() => shop.store.write(ORGANIZATION, {
+      command: "admit", admit: "deploy", id: PERSON_DEPLOY, environment: SHOP, services: [], version: null, accept_volume_loss: [],
+    }, { ...acmeWeb(), approval: "not_required" }));
+    expect(yield* agent.call("approvals", { proposal: id })).toMatchObject({ isError: false, body: { ok: true, value: { id, status: "approved" } } });
   }).pipe(Effect.scoped), 30_000);
 
 /** A JSON key a person's approval would leave behind: the signed bundle, a grant, a signature or the browser's key. */
@@ -604,6 +607,12 @@ const proposalCount = (shop: Shop) => shop.provided(Effect.gen(function* () {
   return row?.count ?? 0;
 }));
 
+const askCount = (shop: Shop) => shop.provided(Effect.gen(function* () {
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.execute<{ count: number }>(sql`select count(*)::int as count from deploy_asks where organization_id = ${ORGANIZATION}`, "objects");
+  return row?.count ?? 0;
+}));
+
 it.live("a 2026-07-28 client that opens URLs is asked to open a held deploy's approval page, and neither the ask nor a decline carries a yes", () =>
   Effect.gen(function* () {
     const shop = yield* shopCloud();
@@ -612,7 +621,7 @@ it.live("a 2026-07-28 client that opens URLs is asked to open a held deploy's ap
 
     const answer = yield* agent.call("deploy", SHOP);
     const asked = askedOf(answer);
-    expect(asked.elicitation).toEqual({ mode: "url", url: expect.stringMatching(/^http:\/\/localhost:3000\/cloud\/shop\/approve\/[0-9a-f-]{36}$/), message: 'Approve "Deploy all services" in shop/production. Nothing runs until you do.' });
+    expect(asked.elicitation).toEqual({ mode: "url", url: expect.stringMatching(/^http:\/\/localhost:3000\/cloud\/shop\/approve\/[0-9a-f-]{36}$/), message: "Deploy staged changes in shop/production. Nothing deploys until you do." });
     expect(Object.keys(asked.sealed).sort()).toEqual(["input_digest", "proposal_id", "request_key", "tool"]);
     expect(asked.sealed).toMatchObject({ tool: "deploy", proposal_id: asked.elicitation.url.split("/").at(-1) });
     expect(JSON.stringify(answer)).not.toMatch(SECRET_KEY);
@@ -621,10 +630,10 @@ it.live("a 2026-07-28 client that opens URLs is asked to open a held deploy's ap
     const declined = yield* agent.call("deploy", SHOP, { action: "decline", requestState: asked.requestState });
     expect(linkedOf(declined)).toEqual({ proposal_id: asked.sealed["proposal_id"], status: "presented", url: asked.elicitation.url });
     expect(admitted(writes).filter((approval) => approval !== "required")).toEqual([]);
-    expect(yield* proposalCount(shop)).toBe(1);
+    expect(yield* askCount(shop)).toBe(1);
   }).pipe(Effect.scoped), 30_000);
 
-it.live("accepting the ask runs nothing: the retry asks again until the person approves, then answers the approval and deploys once", () =>
+it.live("accepting the ask runs nothing: the retry asks again until a person deploys, then answers that, and admits nothing itself", () =>
   Effect.gen(function* () {
     const shop = yield* shopCloud();
     const agent = yield* modernAgentWith(shop, yield* connect(shop, yield* registerAgent(shop)), true);
@@ -635,18 +644,19 @@ it.live("accepting the ask runs nothing: the retry asks again until the person a
     expect(again.sealed).toEqual(first.sealed);
     expect(again.elicitation.url).toBe(first.elicitation.url);
     expect(admitted(writes).filter((approval) => approval !== "required")).toEqual([]);
-    expect(yield* proposalCount(shop)).toBe(1);
+    expect(yield* askCount(shop)).toBe(1);
     writes.mockClear();
 
     const id = String(first.sealed["proposal_id"]);
-    expect(yield* shop.provided(approveSigned(shop.ada, id))).toMatchObject({ ok: true, proposal: { status: "approved" } });
-    expect(admitted(writes)).toEqual([{ approved: expect.any(String) }]);
+    yield* Effect.promise(() => shop.store.write(ORGANIZATION, {
+      command: "admit", admit: "deploy", id: PERSON_DEPLOY, environment: SHOP, services: [], version: null, accept_volume_loss: [],
+    }, { ...acmeWeb(), approval: "not_required" }));
     writes.mockClear();
 
     const approved = yield* agent.call("deploy", SHOP, { action: "accept", requestState: again.requestState });
     expect(linkedOf(approved)).toMatchObject({ proposal_id: id, status: "approved" });
     expect(admitted(writes).filter((approval) => approval !== "required")).toEqual([]);
-    expect(yield* proposalCount(shop)).toBe(1);
+    expect(yield* askCount(shop)).toBe(1);
   }).pipe(Effect.scoped), 30_000);
 
 it.live("a request state minted for another connection, or for other input, rides no Proposal: the call asks again for its own", () =>
@@ -664,7 +674,7 @@ it.live("a request state minted for another connection, or for other input, ride
     const borrowed = askedOf(yield* other.call("deploy", SHOP, { action: "accept", requestState: first.requestState }));
     expect(borrowed.sealed["proposal_id"]).not.toBe(first.sealed["proposal_id"]);
     expect(borrowed.sealed["request_key"]).not.toBe(first.sealed["request_key"]);
-    expect(yield* proposalCount(shop)).toBe(3);
+    expect(yield* askCount(shop)).toBe(3);
   }).pipe(Effect.scoped), 30_000);
 
 it.live("presenting a staged proposal asks to open its approval page, and the retry asks again without presenting it twice", () =>

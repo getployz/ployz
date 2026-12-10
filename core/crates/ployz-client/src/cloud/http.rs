@@ -72,6 +72,12 @@ pub fn client() -> Result<reqwest::Client, LoginError> {
         .and_then(|agent| reqwest::header::HeaderValue::from_str(agent).ok())
     {
         headers.insert(AGENT_HEADER, agent);
+        if ployz_ui::serving_mcp() {
+            headers.insert(
+                cloud_contract::SURFACE_HEADER,
+                reqwest::header::HeaderValue::from_static(cloud_contract::SURFACE_MCP),
+            );
+        }
     }
     builder(REQUEST_TIMEOUT)
         .default_headers(headers)

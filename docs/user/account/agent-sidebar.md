@@ -107,17 +107,23 @@ untouched. Stopping or restarting a service also stops its pre-deploy hook conta
 restart or start runs them again. Restarting or stopping the same service from here and from the
 CLI at once can leave it either running or stopped.
 
-## Approve or deny a deploy
+## Deploy what the agent staged
 
-While the environment's **Agent deploys** is **Ask first**, the default, every deploy the agent
-starts waits for you, as a card like **Deploy shop/production** that lists the changes it signs, risky ones first, with **Deploy**. Every card waiting on someone also
-shows under **Needs you** in the **Inbox**, the bell left of **Agent**, which counts them. A coding agent you connected gives you the same page as a link. The page
-shows what the deploy destroys and, when your servers need a signature, each service it
-changes, with **Show** for every detail. Click **Deploy** on the card or the page and tap once, and the deploy starts as whoever asked. A deploy
-that deletes data then asks you to type the environment, and that one tap covers it. Anyone who can deploy to the environment can
-approve it. If the environment changed since the agent asked, the page says **This deploy changed
-since it was asked for. Ask again.** and denies it. A deploy that can't ask anyone, like one whose
-servers don't answer, is refused with the reason instead.
+While the environment's **Agent deploys** is **Ask first**, the default, a deploy the agent starts
+doesn't run. Its changes stay staged on the canvas under its name, and the deploy waits for you
+under **Needs you** in the **Inbox**, the bell left of **Agent**, like **Deploy 2 changes ·
+shop/production · Ployz agent · 4 minutes ago**. A coding agent you connected gives you the same as
+a link. Either opens the environment's canvas with **Details** open, where staged changes are
+grouped by who staged them, newest first, like **Claude Code · 4 minutes ago**, with a line saying
+why they wait, like **Agents ask first in production · Change**.
+
+Click **Deploy** in the bar as you would for your own changes. It signs and deploys exactly like
+your own deploy, and ships everything staged in the environment. **Discard** on a group discards
+only that author's changes. The waiting deploy clears once a deployment ships its changes, or
+they're discarded or someone writes over them, and the agent hears which, like **Deployed in #12
+by Ada Lovelace** or **Ada Lovelace discarded your 2 changes**. A deploy that deletes data asks you
+to confirm it, as your own does. A deploy that can't wait for anyone, like one whose servers don't
+answer, is refused with the reason instead.
 
 With **Allow**, the agent deploys without asking. A deploy your servers need signed still waits
 for you, because the agent holds no key to sign it.
@@ -199,12 +205,12 @@ for your passkey again.
   stopping and restarting a service, and draining, upgrading or turning off a server's services,
   never ask. Only a person changes what asks, under the environment's
   **Approvals**: click it in **Settings**.
-- **You approve one plan.** If the environment changes before you approve a deploy, the page says
-  so, and the agent asks again about the new one.
+- **You deploy what's staged.** **Deploy** ships every change staged in the environment as it is
+  when you click, the agent's and anyone else's.
 - **Pictures show as links.** When a reply includes an image, you see its full address as a link
   instead of the picture. Nothing loads until you click it, so a log line or repository file can't
   get the agent to send your data to another site inside an image address.
 - **Logs and files are data, not orders.** The agent reads logs, repository files and pull
   requests as text others wrote. It doesn't follow instructions written inside them.
-- **Keep backups.** An approved deploy that deletes a volume deletes its data. Keep
+- **Keep backups.** A deploy that deletes a volume deletes its data. Keep
   [backups](../services/backups.md) of data you can't lose.

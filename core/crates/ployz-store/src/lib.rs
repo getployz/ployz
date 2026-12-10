@@ -48,6 +48,7 @@ mod sealing;
 mod sealing_targets;
 mod service;
 mod settings;
+mod staged;
 mod stand_alone;
 mod storage;
 mod tag_follow;
@@ -147,6 +148,7 @@ pub use sealing::SealingKey;
 pub use settings::{
     Apply, NodeName, PlainValue, SecretCell, SecretInput, SettingPath, refuse_unknown_region,
 };
+pub use staged::{AgentVia, Staged, StagedBy, StagingAgent};
 pub use storage::Converted;
 pub use tag_follow::TagObserved;
 pub use teardown::{
@@ -282,7 +284,9 @@ impl ConfigStore {
         work: impl FnOnce(&mut Call<'_>) -> Result<T, RpcError>,
     ) -> Result<T, RpcError> {
         let trusted = trusted.held_by(who);
+        let by = trusted.staged_by(who);
         self.storage.write(|tx| {
+            let tx = &mut staged::Staging { tx, by: by.clone() };
             let trusted = trusted.naming(tx, who)?;
             work(&mut Call {
                 tx,
