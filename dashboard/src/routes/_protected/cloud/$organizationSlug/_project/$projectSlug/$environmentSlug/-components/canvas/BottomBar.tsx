@@ -58,6 +58,8 @@ type BottomBarProps = {
   canSave: boolean;
   /** Deploys, with the user's Deploy message (blank for none). */
   onDeploy: (message: string, choice: DeployChoice) => void;
+  /** Warms the deploy plan on user intent (Deploy hover/focus or opening the review sheet). */
+  onWarmDeploy?: () => void;
   /** Save only: saves without deploying; resolves true once saved. */
   onSave: (message: string) => Promise<boolean>;
   onDiscardAll: () => void;
@@ -110,6 +112,7 @@ export function BottomBar({
   ranNothingSave = null,
   canSave,
   onDeploy,
+  onWarmDeploy,
   onSave,
   onDiscardAll,
   onDiscardNode,
@@ -213,6 +216,7 @@ export function BottomBar({
 
   function openReview() {
     workspaceRef.current = slot?.closest<HTMLElement>(".environment-canvas-scene") ?? null;
+    onWarmDeploy?.();
     setOpen(true);
   }
 
@@ -270,6 +274,7 @@ export function BottomBar({
         <AddServerDialog organizationSlug={params.organizationSlug} label="Add server" variant="intent" firstServer />
       ) : <Tooltip>
         <TooltipTrigger render={<Button variant="intent" disabled={savesOnly ? !saveable : !deployable || admitting} aria-keyshortcuts="Shift+Enter"
+          onMouseEnter={onWarmDeploy} onFocus={onWarmDeploy}
           onClick={(event) => { if (!savesOnly && !event.altKey) deploy(); else if (saveable) save(); }} />}>
           {admitting ? <Spinner data-icon="inline-start" /> : null}
           {busy.has("deploying") ? "Deploying…" : preparingDeploy ? "Preparing…" : busy.has("saving") ? "Saving…" : savesOnly ? "Save only" : active.length > 0 ? "Deploy next" : "Deploy"}

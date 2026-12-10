@@ -1,4 +1,4 @@
-import { useRef, useState, useTransition } from "react";
+import { Suspense, useEffect, useRef, useState, useTransition } from "react";
 import type { ChangeKind, HistoryAction, HistoryPreview, SavedRevision } from "@ployz/sdk";
 import { linkOptions, useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
 import { HistoryIcon, MoreVerticalIcon, Undo2Icon } from "lucide-react";
@@ -10,13 +10,14 @@ import { Button } from "#/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "#/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "#/components/ui/dropdown-menu";
 import { Empty, EmptyDescription } from "#/components/ui/empty";
+import { Skeleton } from "#/components/ui/skeleton";
 import { Spinner } from "#/components/ui/spinner";
 import { listNames, plural } from "#/lib/plural";
 import { cn } from "#/lib/utils";
 import { type ChangeGroup, changeGroups, homesOf } from "#/modules/config-store/store-deployments";
 import { useStoreBusy } from "#/modules/config-store/store-pending";
 import { StoreRefused } from "#/lib/refusal";
-import { diffQuery, historyPreviewQuery, historyQuery, requireView, storeViewOptions, useStoreView } from "#/modules/config-store/store-view.queries";
+import { diffQuery, historyPreviewQuery, historyQuery, requireView, storeViewOptions, useStoreViews } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { DashboardPage } from "#/components/dashboard-page";
 import { ENVIRONMENT_INDEX_ROUTE_TO, ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
@@ -95,15 +96,46 @@ function later(history: SavedRevision[], revision: number) {
  * scrolls to it. Undo and Roll back stage onto the canvas, so a change goes to Architecture to review it.
  */
 export function EnvironmentHistory({ revision: picked }: { revision?: number }) {
+  return (
+    <DashboardPage width="content" title="Deployments">
+      <Suspense fallback={<HistoryPending />}>
+        <EnvironmentHistoryBody picked={picked} />
+      </Suspense>
+    </DashboardPage>
+  );
+}
+
+function HistoryPending() {
+  return (
+    <div aria-hidden className="flex flex-col gap-3">
+      {Array.from({ length: 3 }, (_, index) => (
+        <div key={index} className="flex flex-col gap-2 rounded-lg border p-3">
+          <Skeleton className="h-5 w-56 max-w-full" />
+          <Skeleton className="h-4 w-36 max-w-full" />
+          <Skeleton className="mt-1 h-4 w-full max-w-md" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function EnvironmentHistoryBody({ picked }: { picked?: number }) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const { store } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
   const navigate = useNavigate();
-  const diff = requireView(useStoreView(params.organizationSlug, diffQuery(store)));
-  // Revisions count up, so the saves since the picked one bound how many to read.
-  const [limit, setLimit] = useState<number | null>(() =>
-    picked !== undefined && diff.saved !== null && diff.saved >= picked ? Math.max(diff.saved - picked + 1, HISTORY_PAGE) : null);
+  const [limit, setLimit] = useState<number | null>(null);
   const [loadingOlder, startOlder] = useTransition();
-  const history = requireView(useStoreView(params.organizationSlug, historyQuery(store, limit)));
+  const [diffResult, historyResult] = useStoreViews(params.organizationSlug, [diffQuery(store), historyQuery(store, limit)] as const);
+  const diff = requireView(diffResult);
+  const history = requireView(historyResult);
+  // If a deep-linked revision is older than the default page, expand the limit in a transition.
+  const deepLimit = picked !== undefined && limit === null && diff.saved !== null && diff.saved >= picked
+    && !history.revisions.some((row) => row.revision === picked)
+    ? Math.max(diff.saved - picked + 1, HISTORY_PAGE)
+    : null;
+  useEffect(() => {
+    if (deepLimit !== null) startOlder(() => setLimit(deepLimit));
+  }, [deepLimit]);
   const scope = useCollectionScope();
   const writer = useStoreWriter(params.organizationSlug);
   const request = useRef(0);
@@ -150,7 +182,7 @@ export function EnvironmentHistory({ revision: picked }: { revision?: number }) 
   const close = () => { request.current += 1; setReview({ kind: "closed" }); };
   const undoing = review.kind === "preview" && review.preview.action === "undo";
   return (
-    <DashboardPage width="content" title="Deployments">
+    <>
       <div className="flex flex-col gap-3">
         {restoring && !(review.kind === "preview" && review.preview.overwritten.length) ? (
           <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner />Restoring…</p>
@@ -286,6 +318,6 @@ export function EnvironmentHistory({ revision: picked }: { revision?: number }) 
           </DialogContent>
         </Dialog>
       ) : null}
-    </DashboardPage>
+    </>
   );
 }

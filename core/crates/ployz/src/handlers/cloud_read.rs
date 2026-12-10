@@ -525,7 +525,9 @@ pub(super) fn metrics(
             ui::note(note);
         }
     })?;
-    ui::unanswered(&answer.seen.unanswered).map(|()| CloudMetrics::Shown(done))
+    ui::unanswered(&answer.seen.unanswered)
+        .map(|()| CloudMetrics::Shown(done))
+        .map_err(Into::into)
 }
 
 /// One of several Services' history, as `--json` lists them.
@@ -613,7 +615,9 @@ fn services_metrics(
                 ui::note(note);
             }
         })?;
-        return ui::unanswered(unanswered).map(|()| CloudMetrics::Shown(done));
+        return ui::unanswered(unanswered)
+            .map(|()| CloudMetrics::Shown(done))
+            .map_err(Into::into);
     }
     let mut table = Table::new(["SERVICE", "METRIC", range.latest(), "AVG", "PEAK"], "");
     for (asked, answer) in &read {

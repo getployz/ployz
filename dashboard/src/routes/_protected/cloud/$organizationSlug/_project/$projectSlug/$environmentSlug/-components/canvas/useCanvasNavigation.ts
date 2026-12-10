@@ -173,6 +173,17 @@ function revealNodes(nodes: readonly CanvasResourceNode[], from: Viewport): View
     wrapper.clientHeight - (controls?.offsetHeight ?? 0), CANVAS_MIN_ZOOM);
 }
 
+export function viewportCenter(flow: Pick<ReturnType<typeof useReactFlow<CanvasResourceNode>>, "getViewport">): FlowPosition {
+  const viewport = flow.getViewport();
+  const wrapper = document.querySelector(".react-flow");
+  const w = wrapper?.clientWidth ?? 800;
+  const h = wrapper?.clientHeight ?? 600;
+  return {
+    x: (w / 2 - viewport.x) / viewport.zoom,
+    y: (h / 2 - viewport.y) / viewport.zoom,
+  };
+}
+
 /**
  * Keeps the canvas focus in view beside the inspector pane: the node that shows the selection (`focusNodeId`, at
  * `focusPositionKey`). It is brought into view when it opens, when the node moves, and when the pane resizes; closing
@@ -252,14 +263,7 @@ export function useCanvasNavigation(
   }, [flow, flowReady, nodesInitialized, focusNodeId, focusPositionKey, geometryVersion]);
 
   function getViewportCenter(): FlowPosition {
-    const viewport = flow.getViewport();
-    const wrapper = document.querySelector(".react-flow");
-    const w = wrapper?.clientWidth ?? 800;
-    const h = wrapper?.clientHeight ?? 600;
-    return {
-      x: (w / 2 - viewport.x) / viewport.zoom,
-      y: (h / 2 - viewport.y) / viewport.zoom,
-    };
+    return viewportCenter(flow);
   }
 
   return { getViewportCenter };

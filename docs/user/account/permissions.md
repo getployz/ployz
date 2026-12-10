@@ -9,8 +9,6 @@ One rule decides who says yes in Ployz:
 - **A CI key's deploys don't ask.** Making the key was the yes.
 - **An agent's deploys ask a person first**, and so does anything destructive an agent does.
   Your organization can switch either to **Allow**, and each environment can set its own.
-- **No key means ask.** A deploy your servers need signed, from someone with no key that covers
-  it, such as the Ployz agent, waits for a person's passkey on a link, whatever the settings say.
 - **Some things only a person does:** changing these settings, keys and device approvals,
   inviting members, billing, GitHub connections, emptying Trash and permanent deletes. An agent
   or a key that asks for one is refused.
@@ -21,7 +19,8 @@ One rule decides who says yes in Ployz:
   service, never ask.
 
 Your role and your token still decide what you can do at all. The settings below decide only
-who says yes.
+who says yes. What your agents and CI keys can deploy without you is under
+[Deploy with AI agents](deploy-with-ai-agents.md).
 
 ## Choose what asks first
 
@@ -29,7 +28,7 @@ Your organization has three settings, under **Organization → Permissions → A
 
 | Row | Ask first (default) | Allow |
 | --- | --- | --- |
-| **Agent deploys** | An agent's deploy waits for a person to approve it. | An agent deploys like you do. |
+| **Agent deploys** | An agent's deploy waits for a person to approve it. | An agent on your computer deploys like you do. An agent through [Remote MCP](deploy-with-ai-agents.md#switch-from-remote-mcp-to-local-mcp) still asks. |
 | **Destructive deploys** | Anything [destructive](#what-counts-as-destructive) an agent does waits for a person. | The agent confirms what it destroys, then it runs. |
 | **Server removals** | An agent removing or forgetting a server waits for a person. | The agent confirms which server goes, then it runs if its `ployz` is on an approved device, which signs the removal. Otherwise it still waits for a person. |
 
@@ -86,14 +85,14 @@ each command asks.
 ## Who counts as an agent
 
 - The [Ployz agent](agent-sidebar.md) in the dashboard.
-- An agent you [connected to Ployz Cloud](connect-an-agent.md), and `ployz mcp`.
+- An agent through [Remote MCP](connect-an-agent.md) or Local MCP (`ployz mcp`).
 - Anything signed in with [`ployz login --agent`](../cli/overview.md#log-an-agent-in), always.
 - Your own `ployz` login run by a coding agent, when Ployz recognizes it.
 
 Ployz recognizes a coding agent by the variables its harness sets, such as `CLAUDECODE`,
 `CODEX_THREAD_ID` or `CURSOR_AGENT`, or by `AI_AGENT=<name>`. This is best effort: a program
-running as you can hide them. To be sure an agent's deploys ask, give it `ployz mcp` or an agent
-login. If one of these variables leaks into your own shell, set `AI_AGENT=0` there.
+running as you can hide them. To be sure an agent's deploys ask, give it an agent login, alone
+or through `ployz mcp`. If one of these variables leaks into your own shell, set `AI_AGENT=0` there.
 
 A CI key counts as a CI key, whoever runs it.
 
@@ -153,10 +152,9 @@ Organization can do this."
 
 A CI key's token acts as the person who made it, narrowed to one job: it reads what they can
 read, and stages and deploys changes. When the key names one environment, it deploys only
-there. Its deploys don't ask anyone.
+there. What it ships on its own is in [Deploy with AI agents](deploy-with-ai-agents.md).
 
-It can't take anything off your servers: a deploy that removes a service, volume or domain, or
-`ployz env shutdown`, needs a person. So does a deploy that
+`ployz env shutdown` needs a person, and so does a deploy that
 [prunes](../deploy/deployments.md) a service running in the environment that the environment
 doesn't hold. Use `ployz deploy --no-prune` to keep it. Tokens made before CI keys keep the
 preset they were made with until they expire or you revoke them.

@@ -1881,7 +1881,7 @@ impl VolumeRuns {
         }
     }
 
-    /// `set_size_admitted` (`ployzd/src/volume_plugin/size.rs`), whole under the switch
+    /// `set_size_admitted` (`ployzd-volplugin/src/volume_plugin/size.rs`), whole under the switch
     /// lock. `ployz_decide::volume_size::size_plan` decides it, from the bound, the target
     /// and the bytes the copy references, which `shrink_floor` (read once, at the start of
     /// the request) holds above the target for a cramped copy. The Pool's room is the
@@ -2107,7 +2107,7 @@ impl VolumeRuns {
         }
     }
 
-    /// `copy_destroy` (`ployzd/src/volume_plugin/copy.rs`), under the plugin's mutation
+    /// `copy_destroy` (`ployzd-volplugin/src/volume_plugin/copy.rs`), under the plugin's mutation
     /// once no receive runs: it plans the daemon's Forget again on the slot it finds and
     /// destroys it only if the same Forget still deletes it. A daemon from before that
     /// check sends no expect, so its plugin destroys the slot as the daemon planned. The

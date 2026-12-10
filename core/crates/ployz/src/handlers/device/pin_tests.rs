@@ -7,6 +7,7 @@ use serde_json::json;
 use super::*;
 use crate::cloud::login::Secret;
 use crate::context::{Connection, ConnectionSource, SelectedConnections};
+use std::path::Path;
 
 const ORGANIZATION: &str = "org-1";
 

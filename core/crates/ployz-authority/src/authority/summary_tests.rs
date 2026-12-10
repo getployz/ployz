@@ -272,6 +272,7 @@ fn value<'a>(
             before,
             after,
             digest,
+            ..
         } => (before.as_deref(), after.as_str(), digest.as_deref()),
         shows @ (RowShows::Chips { .. }
         | RowShows::Configs { .. }
@@ -526,9 +527,16 @@ fn a_changed_port_shows_as_a_table_row_and_a_new_domain_warns() {
             (
                 "grafana.acme.com",
                 "443",
+                "3000",
+                "https",
+                Some(VariableChange::Removed)
+            ),
+            (
+                "grafana.acme.com",
+                "443",
                 "8080",
                 "https",
-                Some(VariableChange::Changed)
+                Some(VariableChange::Added)
             ),
             (
                 "shop.acme.com",
@@ -686,6 +694,143 @@ fn a_new_build_of_the_same_tag_reads_by_its_digests() {
     assert_eq!(
         value(&summary, "Image"),
         (Some("aaaaaaaaaaaa"), "bbbbbbbbbbbb", None)
+    );
+    let image = row(&summary, "Image");
+    assert_eq!(
+        image.subject.as_deref(),
+        Some("ghcr.io/railwayapp-templates/postgres-ssl:18")
+    );
+    assert!(
+        matches!(&image.shows, RowShows::Value { full: Some(full), .. }
+            if *full == format!("sha256:{}", "b".repeat(64))),
+        "{image:?}"
+    );
+}
+
+fn diff(was: &str, now: &str) -> Vec<(DiffSign, String, bool)> {
+    let summary = summary_against(
+        with_configs(&[("app.conf", now)]),
+        as_approved(with_configs(&[("app.conf", was)])),
+    );
+    let RowShows::Configs { files } = &row(&summary, "Configs").shows else {
+        panic!("{:?}", summary.rows);
+    };
+    (files[0].lines.iter())
+        .map(|line| (line.sign, line.text.clone(), line.unterminated))
+        .collect()
+}
+
+#[test]
+fn a_config_changing_only_its_line_endings_shows_the_lines_that_changed() {
+    let line = |sign, text: &str, unterminated| (sign, text.to_owned(), unterminated);
+    assert_eq!(
+        diff("a: 1\nb: 2\n", "a: 1\nb: 2"),
+        [
+            line(DiffSign::Kept, "a: 1", false),
+            line(DiffSign::Removed, "b: 2", false),
+            line(DiffSign::Added, "b: 2", true),
+        ]
+    );
+    assert_eq!(
+        diff("a: 1\n", "a: 1\r\n"),
+        [
+            line(DiffSign::Removed, "a: 1", false),
+            line(DiffSign::Added, r"a: 1\r", false),
+        ]
+    );
+    assert_eq!(
+        diff("a: 1\\r\n", "a: 1\r\n"),
+        [
+            line(DiffSign::Removed, r"a: 1\\r", false),
+            line(DiffSign::Added, r"a: 1\r", false),
+        ]
+    );
+}
+
+#[test]
+fn a_config_line_shows_its_control_and_bidi_characters_as_escapes() {
+    let lines = diff(
+        "allow: admin\n",
+        "allow: \u{202e}nimda\u{2066}\u{1b}[2K\u{9b}1A\tx\u{2028}y\n",
+    );
+    assert_eq!(
+        lines.last().map(|(_, text, _)| text.as_str()),
+        Some(r"allow: \u{202e}nimda\u{2066}\u{1b}[2K\u{9b}1A\tx\u{2028}y")
+    );
+    for (_, text, _) in &lines {
+        assert!(
+            !text.chars().any(|c| c.is_control()
+                || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}')),
+            "{text:?}"
+        );
+    }
+}
+
+fn sourced(repository: &str, git_ref: &str) -> ChangeSummary {
+    use crate::authority::{CommitSha, PolicyDigest, ReviewedSource, SignedSource};
+    let spec = approved(no_volume("18"));
+    let source = ReviewedSource {
+        repository: repository.to_owned(),
+        source: SignedSource {
+            repository_id: 7,
+            repository: repository.to_owned(),
+            git_ref: git_ref.to_owned(),
+            commit: CommitSha::parse("3f2a91c0d4e5f60718293a4b5c6d7e8f90a1b2c3").unwrap(),
+            policy: PolicyDigest::from_bytes([0; 32]),
+        },
+    };
+    let namespace = Namespace::parse("app").unwrap();
+    let before = BTreeMap::from([(spec.name.clone(), Before::New)]);
+    let mounts = Mounts {
+        against: Some(Against {
+            before: &before,
+            held: None,
+        }),
+        ..Mounts::unnamed(Timestamp::from_millis(0).unwrap())
+    };
+    let sources = BTreeMap::from([(spec.name.clone(), source)]);
+    let [change] = ApprovedChange::of(&[spec], &namespace, (&BTreeMap::new(), &sources), &mounts)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    change.summary
+}
+
+#[test]
+fn a_commit_reads_with_the_repository_and_ref_it_came_from() {
+    let main = sourced("acme/web", "main");
+    assert_eq!(
+        row(&main, "Commit").shows,
+        RowShows::Value {
+            before: None,
+            after: "acme/web on main at 3f2a91c0d4e5".to_owned(),
+            digest: None,
+            full: Some("3f2a91c0d4e5f60718293a4b5c6d7e8f90a1b2c3".to_owned()),
+        }
+    );
+    assert_ne!(
+        row(&main, "Commit"),
+        row(&sourced("evil/web", "main"), "Commit")
+    );
+    assert_ne!(
+        row(&main, "Commit"),
+        row(&sourced("acme/web", "release"), "Commit")
+    );
+}
+
+#[test]
+fn a_volume_change_on_a_privileged_service_leaves_host_access_alone() {
+    let privileged = |bytes: u64| {
+        let mut spec = postgres("18");
+        spec["container"]["privileged"] = json!(true);
+        spec["volumes"][0]["source"]["maximum_bytes"] = json!(bytes);
+        approved(spec)
+    };
+    let summary = summary_against(privileged(2048), as_approved(privileged(1024)));
+    assert!(
+        !labels(&summary).contains(&"Host access"),
+        "{:#?}",
+        summary.rows
     );
 }
 

@@ -13,7 +13,7 @@ use ployz_agent_tools::{
     Ask, CommandRun, HeldOn, INSTRUCTIONS, Place, Reread, State, Step, StoreAt, ToolResult, Write,
 };
 use ployz_core::{RpcError, RpcErrorCode};
-use ployz_store::{Actor, ConfigStore, OrganizationId};
+use ployz_store::{Actor, Admit, Command as StoreCommand, ConfigStore, OrganizationId};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskParams,
     CancelledNotification, CancelledNotificationParam, ContentBlock, ElicitRequest,
@@ -49,6 +49,7 @@ use crate::published::{self, Published, PublishedCommand, Setup};
 
 mod gated;
 mod proposal;
+mod sign;
 mod tasks;
 
 use gated::{Raced, past, raced, writes_unknown};
@@ -85,11 +86,10 @@ fn located(config: PathBuf) -> Locate {
     })
 }
 
-/// The first line on stderr. `ployz mcp` acts as the agent login and never opens the Device
-/// key beside the config, so an agent on a trusted computer can't borrow it for a call that
-/// needs a person.
-const CLOUD_CREDENTIAL: &str =
+const AGENT_LOGIN_BANNER: &str =
     "ployz mcp: tools run as this computer's agent login, never its Device key.";
+
+const OWN_LOGIN_BANNER: &str = "ployz mcp: tools run as you, counted as an agent. Deploys sign with this computer's Device key where Agent deploys allows, and ask you first where it doesn't.";
 
 pub(super) fn serve(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui::Done, Error> {
     let config = super::config_path(leaf_matches(root))?;
@@ -103,7 +103,10 @@ pub(super) fn serve(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui:
         _ => None,
     };
     if local.is_none() {
-        crate::ui::note(CLOUD_CREDENTIAL);
+        crate::ui::note(match crate::agent_login::acting() {
+            true => AGENT_LOGIN_BANNER,
+            false => OWN_LOGIN_BANNER,
+        });
     }
     // Only Cloud runs a published command, so a local Store lists none.
     let setup = local.is_none().then(|| publishing_setup(&config));
@@ -318,7 +321,9 @@ async fn catalog(query: &tools::CatalogQuery) -> Result<Value, RpcError> {
     let catalog = crate::template_catalog::Catalog::from_env()?;
     let answer = match query {
         tools::CatalogQuery::Index => serde_json::to_value(catalog.index().await?),
-        tools::CatalogQuery::Template { id } => serde_json::to_value(catalog.spec(id).await?),
+        tools::CatalogQuery::Template { id, variant } => {
+            serde_json::to_value(catalog.spec(id, variant.as_deref()).await?)
+        }
     };
     answer.map_err(|err| RpcError::new(RpcErrorCode::Internal, err.to_string()))
 }
@@ -474,7 +479,7 @@ impl Server {
     }
 
     async fn refreshed(&self, setup: &Setup) -> Option<Published> {
-        let credential = async { self.agent().await.ok() };
+        let credential = async { self.credential().await.ok() };
         setup.refresh(credential).await.ok()
     }
 
@@ -559,7 +564,7 @@ impl Server {
 
     async fn backend(&self) -> Result<Backend<'_>, String> {
         let Some(Local { store, who }) = &self.local else {
-            let credential = self.agent().await?;
+            let credential = self.credential().await?;
             let organization = self.organization(&credential).await?;
             let run_refusal = (self.setup.as_ref())
                 .and_then(|setup| setup.acts_with(&credential).err())
@@ -582,9 +587,8 @@ impl Server {
             .map_err(|text| McpError::internal_error(text, None))
     }
 
-    /// The agent login, read afresh for each call.
-    async fn agent(&self) -> Result<Credential, String> {
-        cloud::account::agent(&CredentialStore::beside(&self.account.config))
+    async fn credential(&self) -> Result<Credential, String> {
+        acting_as(&self.account.config)
             .await
             .map_err(|error| Error::from(error).to_string())
     }
@@ -627,6 +631,16 @@ impl Server {
                 rename.project, rename.name
             ));
         }
+    }
+}
+
+async fn acting_as(config: &std::path::Path) -> Result<Credential, LoginError> {
+    let store = CredentialStore::beside(config);
+    match cloud::account::agent(&store).await {
+        Err(LoginError::NoAgentLogin) if !crate::agent_login::acting() => {
+            cloud::account::from_env(&store).await
+        }
+        agent => agent,
     }
 }
 
@@ -678,11 +692,7 @@ fn identity() -> Implementation {
 fn reporting_as(config: PathBuf) -> agent_call::mcp::Resolve {
     Arc::new(move || {
         let config = config.clone();
-        Box::pin(async move {
-            cloud::account::agent(&CredentialStore::beside(&config))
-                .await
-                .ok()
-        })
+        Box::pin(async move { acting_as(&config).await.ok() })
     })
 }
 
@@ -854,6 +864,23 @@ impl Server {
                 .answer_retry(&waiting, declined, &cloud.credential, tool, &input)
                 .await);
         }
+        let accepted = match (&backend, &request.request_state) {
+            (Backend::Cloud(cloud), Some(state)) => self
+                .seal
+                .open_json_with::<sign::Asked>(
+                    state,
+                    &state_binding(&cloud.credential, tool, &input),
+                )
+                .ok(),
+            _ => None,
+        };
+        let accepted = match (accepted, answered(request.input_responses.as_ref(), SIGN)) {
+            (Some(_), Some(false)) => {
+                return Ok(refused(DECLINED.to_owned()).into());
+            }
+            (Some(asked), Some(true)) => Some(asked.form),
+            _ => None,
+        };
         let place = match (self.place)(backend.at()) {
             Ok(place) => place,
             Err(error) => return Ok(refused(error.to_string()).into()),
@@ -865,10 +892,17 @@ impl Server {
             tool,
             backend: &backend,
             until,
+            form: sign::Form::of(context, accepted),
         };
         let settled = self.settle(&call, step, state);
         let Settled { result, wrote } = match raced(context, until, settled).await? {
-            Raced::Ran(settled) => settled,
+            Raced::Ran(Ok(settled)) => settled,
+            Raced::Ran(Err(form)) => {
+                let Backend::Cloud(cloud) = &backend else {
+                    return Ok(refused(cloud_only().message).into());
+                };
+                return Ok(self.ask_to_sign(&cloud.credential, tool, &input, form));
+            }
             Raced::Overdue => return Ok(refused(overdue(tool, self.deadline)).into()),
         };
         if let ToolResult::Refused(refusal) = &result
@@ -975,6 +1009,34 @@ impl Server {
         InputRequiredResult::new(Some(asks.into()), Some(state)).into()
     }
 
+    fn ask_to_sign(
+        &self,
+        credential: &Credential,
+        tool: &str,
+        input: &Value,
+        form: String,
+    ) -> CallToolResponse {
+        let bound = state_binding(credential, tool, input);
+        let asked = sign::Asked {
+            form: sign::named(&form),
+        };
+        let sealed = self.seal.seal_json_with(
+            &asked,
+            &SealOptions::new().associated_data(&bound).ttl(STATE_TTL),
+        );
+        let Ok(state) = sealed else {
+            return refused("Couldn't ask you to sign this deploy. Nothing deployed.".to_owned())
+                .into();
+        };
+        let page = ElicitRequest::new(ElicitRequestParams::FormElicitationParams {
+            meta: None,
+            message: form,
+            requested_schema: sign::schema(),
+        });
+        let asks = [(SIGN.to_owned(), InputRequest::Elicitation(page))];
+        InputRequiredResult::new(Some(asks.into()), Some(state)).into()
+    }
+
     async fn answer_retry(
         &self,
         waiting: &Waiting,
@@ -994,6 +1056,10 @@ impl Server {
 }
 
 const APPROVE: &str = "approve";
+
+const SIGN: &str = "sign";
+
+const DECLINED: &str = "You declined this deploy. Nothing deployed.";
 
 const STATE_TTL: Duration = Duration::from_secs(10 * 60);
 
@@ -1051,10 +1117,14 @@ fn sealing_key() -> [u8; RequestStateCodec::MIN_KEY_LENGTH] {
 }
 
 fn declined(responses: Option<&InputResponses>) -> bool {
+    answered(responses, APPROVE) == Some(false)
+}
+
+fn answered(responses: Option<&InputResponses>, key: &str) -> Option<bool> {
     responses
-        .and_then(|responses| responses.get(APPROVE))
+        .and_then(|responses| responses.get(key))
         .and_then(|response| serde_json::from_value::<ElicitResult>(response.clone()).ok())
-        .is_some_and(|answer| answer.action != ElicitationAction::Accept)
+        .map(|answer| answer.action == ElicitationAction::Accept)
 }
 
 fn cancelled(id: RequestId) -> CancelledNotification {
@@ -1077,25 +1147,51 @@ struct Call<'a> {
     tool: &'a str,
     backend: &'a Backend<'a>,
     until: Option<Instant>,
+    form: sign::Form,
 }
 
 impl Server {
-    async fn settle(&self, call: &Call<'_>, mut step: Step, mut state: State) -> Settled {
+    async fn settle(
+        &self,
+        call: &Call<'_>,
+        mut step: Step,
+        mut state: State,
+    ) -> Result<Settled, String> {
         let mut wrote = None;
         loop {
             let answers = match step {
-                Step::Done { result } => return Settled { result, wrote },
+                Step::Done { result } => return Ok(Settled { result, wrote }),
                 Step::Read { asks } => call.backend.asks(&asks).await,
                 Step::Wait { ms, then } => {
                     tokio::time::sleep(Duration::from_millis(ms.into())).await;
                     call.backend.asks(&then).await
                 }
                 Step::Write { write } => {
+                    let (write, by) = match self.signed(call, &write).await {
+                        sign::Signed::Deploy { deploy, by } => (
+                            Write::Store(StoreCommand::Admit(Admit::Deploy(*deploy))),
+                            by,
+                        ),
+                        sign::Signed::Unsigned => (*write, sign::SentBy::Agent),
+                        sign::Signed::Refused(refusal) => {
+                            (step, state) = tools::resume(state, vec![Err(refusal)]);
+                            continue;
+                        }
+                        sign::Signed::Ask(form) => return Err(form),
+                    };
+                    let sent = async {
+                        match by {
+                            sign::SentBy::Person => {
+                                cloud::http::as_person(call.backend.write(&write)).await
+                            }
+                            sign::SentBy::Agent => call.backend.write(&write).await,
+                        }
+                    };
                     // Stopped once the write is sent, Cloud may still take it: the
                     // refusal says so, and its retry repeats the call's key.
                     let written = tokio::select! {
                         biased;
-                        written = call.backend.write(&write) => written,
+                        written = sent => written,
                         () = past(call.until) => {
                             Err(cut_off(call.tool, self.deadline))
                         }
@@ -1103,13 +1199,28 @@ impl Server {
                     if written.is_ok() {
                         self.move_links_after_project_rename(call, &write).await;
                     }
-                    wrote = Some(*write);
+                    wrote = Some(write);
                     (step, state) = tools::resume(state, vec![written]);
                     continue;
                 }
             };
             (step, state) = tools::resume(state, answers);
         }
+    }
+
+    async fn signed(&self, call: &Call<'_>, write: &Write) -> sign::Signed {
+        let (
+            Write::Store(StoreCommand::Admit(Admit::Deploy(deploy))),
+            Backend::Cloud(Cloud {
+                credential: Credential::Device(_),
+                ..
+            }),
+        ) = (write, call.backend)
+        else {
+            return sign::Signed::Unsigned;
+        };
+        let config = self.account.config.clone();
+        sign::deploy(config, deploy.clone(), call.form.clone(), call.until).await
     }
 }
 

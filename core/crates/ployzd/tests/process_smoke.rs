@@ -1,6 +1,6 @@
 #![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
 
-mod test_dir;
+use crate::test_dir;
 
 use std::{
     fs,

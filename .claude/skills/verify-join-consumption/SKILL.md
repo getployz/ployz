@@ -1,13 +1,13 @@
 ---
 name: verify-join-consumption
-description: Model-check the one answer each join approval gives on the entry Machine (approve_join, give_way_to_a_fresh_approval and release_join, enter_join, admit_join and draft_join, consume_join, Share with an approval, the confirmation and settle_join, the clock floor and pass_or_keep_refusal) against a crash, a clock turned back, and a Register and a Share for the same joiner, with the Stateright model in core/crates/ployz-verify/src/join_consumption.rs. Use when a change touches ConsumptionLog's join or draft verbs, observed_now or pass_or_keep_refusal in core/crates/ployzd/src/machine/local_machine/consumption.rs, join_approval.rs, publish_assignment or replay_join in register.rs, or share_sealing_key in sealing.rs.
+description: Model-check the one answer each join approval gives on the entry Machine (approve_join, give_way_to_a_fresh_approval and release_join, enter_join, admit_join and draft_join, consume_join, Share with an approval, the confirmation and settle_join, the clock floor and pass_or_keep_refusal) against a crash, a clock turned back, and a Register and a Share for the same joiner, with the Stateright model in core/crates/ployz-verify/src/join_consumption.rs. Use when a change touches ConsumptionLog's join or draft verbs, observed_now or pass_or_keep_refusal in core/crates/ployzd-core/src/machine/local_machine/consumption.rs, join_approval.rs, publish_assignment or replay_join in register.rs, or share_sealing_key in sealing.rs.
 ---
 
 # Verify join consumption
 
 The model in `core/crates/ployz-verify/src/join_consumption.rs` follows one joiner X and the entry Machine that admits it. The entry's `consumption.db` holds the clock floor, the stored answer and X's draft, and each step is one transaction that a crash keeps whole or loses whole. X waits for one key, so it refuses an answer under `OtherKey` and can be approved again with `WaitedKey`, whose window closes later. Window decisions call `ployz_core::authority::validity::verify`.
 
-Each action copies this code in `core/crates/ployzd/src/machine/local_machine/`:
+Each action copies this code in `core/crates/ployzd-core/src/machine/local_machine/`:
 
 - `Approve`: `approve_join` in join_approval.rs (`verify_join`, `require_replaceable`, then `ConsumptionLog::approve_join`).
 - `RegisterAdmit`: `publish_assignment` in register.rs up to the consume: `give_way_to_a_fresh_approval` and `release_join`, `enter_join` (a replay runs `redraft_refused_join`), then `admit_join`, which verifies the draft's approval or drafts the join.

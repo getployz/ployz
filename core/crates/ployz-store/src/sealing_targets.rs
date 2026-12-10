@@ -2,8 +2,10 @@
 //! Environment a value binds to, and the authored Service it lands in, by ID. The
 //! Store reads them; Cloud adds the Sealing Key.
 
+use std::collections::BTreeMap;
+
 use ployz_core::config::RowId;
-use ployz_core::config::ServiceSource;
+use ployz_core::config::{ClientSealedValue, ServiceSource};
 use ployz_core::{RpcError, ServiceName};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -13,8 +15,8 @@ use uuid::Uuid;
 use crate::branch::RowRef;
 use crate::scope::{self, EnvironmentRef, EnvironmentSummary};
 use crate::storage::Tx;
-use crate::variables::VariableKey;
-use crate::{Actor, branch, error};
+use crate::variables::{SealedGenerated, VariableKey};
+use crate::{Actor, Batch, BatchCommand, Edit, GeneratedSecret, branch, error};
 
 /// Where the secrets of one write land, asked before the CLI seals them.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -109,6 +111,91 @@ impl SealingService {
                 format!("{name}.env.{key}: {UNBOUND}"),
                 json!({ "variable": key }),
             )
+        })
+    }
+}
+
+impl Batch {
+    /// Calls `seal` on each of this Batch's Edits in order, with `services` as they stand
+    /// at that Edit: each Service an earlier command creates is bound to the ID minted for
+    /// it, beside the images those Services are created with.
+    pub fn seal_edits<E>(
+        &mut self,
+        mut services: Vec<SealingService>,
+        mut seal: impl FnMut(
+            &mut Edit,
+            &[SealingService],
+            &BTreeMap<ServiceName, String>,
+        ) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut created_images = BTreeMap::new();
+        for command in &mut self.commands {
+            match command {
+                BatchCommand::CreateService(create) => {
+                    let entry = SealingService {
+                        name: create.name.clone(),
+                        service: Uuid::parse_str(create.id.as_str()).ok(),
+                        image: None,
+                        variables: Vec::new(),
+                    };
+                    if let Some(existing) = services
+                        .iter_mut()
+                        .find(|target| target.name == create.name)
+                    {
+                        *existing = entry;
+                    } else {
+                        services.push(entry);
+                    }
+                    if let Some(image) = &create.image {
+                        created_images.insert(create.name.clone(), image.clone());
+                    } else {
+                        created_images.remove(&create.name);
+                    }
+                }
+                BatchCommand::Edit(edit) => seal(edit, &services, &created_images)?,
+                BatchCommand::CreateVolume(_)
+                | BatchCommand::StageMove(_)
+                | BatchCommand::RestoreVolume(_)
+                | BatchCommand::CreateConfig(_)
+                | BatchCommand::PutConfigFile(_)
+                | BatchCommand::RemoveConfigFile(_)
+                | BatchCommand::RenameConfig(_)
+                | BatchCommand::DeleteConfig(_)
+                | BatchCommand::AttachConfig(_)
+                | BatchCommand::DetachConfig(_)
+                | BatchCommand::AddDomain(_)
+                | BatchCommand::Discard(_)
+                | BatchCommand::RemoveService(_)
+                | BatchCommand::RemoveVolume(_)
+                | BatchCommand::RecordApplied(_) => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+impl GeneratedSecret<'_> {
+    /// This secret made, and sealed by `seal` for the ID of its Service among the
+    /// `services` of `environment`, under the variable's spelling there.
+    ///
+    /// # Errors
+    /// What `seal` returns, and, through `refuse`, an unknown or unbound Service or no
+    /// randomness to make the secret from.
+    pub fn seal_for<E>(
+        &self,
+        services: &[SealingService],
+        environment: &EnvironmentSummary,
+        refuse: impl Fn(RpcError) -> E,
+        seal: impl FnOnce(Uuid, &str, &str) -> Result<ClientSealedValue, E>,
+    ) -> Result<SealedGenerated, E> {
+        let service = SealingService::bind(services, environment, self.service(), self.key())
+            .map_err(&refuse)?;
+        let made = self.generate().map_err(&refuse)?;
+        let key = SealingService::spelling(services, self.service(), self.key());
+        let sealed = seal(service, key, &made.secret)?;
+        Ok(SealedGenerated {
+            sealed,
+            public: made.public,
         })
     }
 }

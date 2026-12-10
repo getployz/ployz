@@ -72,6 +72,7 @@ pub(super) fn open(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
     };
     super::login::open_browser(&opened.url);
     out.done(&opened, format_args!("Opening {}", opened.hostname))
+        .map_err(Into::into)
 }
 
 fn fragment(approval: &Signed<LoginApproval>, to: &str) -> Result<String, Error> {

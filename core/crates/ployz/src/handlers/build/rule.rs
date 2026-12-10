@@ -455,7 +455,7 @@ impl Cloud {
 }
 
 fn client() -> Result<reqwest::Client, Error> {
-    reqwest::Client::builder()
+    ployz_core::http_client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(120))
         .build()

@@ -265,6 +265,7 @@ pub(super) fn apply(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
         not_set_out(&view);
         followed.say();
     })
+    .map_err(Into::into)
 }
 
 fn carries_values(field: &str) -> bool {
@@ -458,7 +459,7 @@ fn evaluate(
                 })?)),
                 None => (used.as_str(), None),
             };
-            let spec = runtime.block_on(source.spec_at(id, version))?;
+            let spec = runtime.block_on(source.spec_at(id, None, version))?;
             let spec = serde_json::to_value(spec)
                 .map_err(|err| Error::coded(RpcErrorCode::Internal, err.to_string()))?;
             catalog.insert(used, spec);

@@ -328,9 +328,16 @@ impl Cx<'_> {
         self.catalog(CatalogQuery::Index)
     }
 
-    /// Template `id`'s latest spec in the online template catalog.
-    pub(crate) fn catalog_spec(&mut self, id: &str) -> Result<ployz_store::TemplateSpec, Stop> {
-        self.catalog(CatalogQuery::Template { id: id.to_owned() })
+    /// Template `id`'s latest spec in the online template catalog, as `variant` or its default.
+    pub(crate) fn catalog_spec(
+        &mut self,
+        id: &str,
+        variant: Option<&str>,
+    ) -> Result<ployz_store::TemplateSpec, Stop> {
+        self.catalog(CatalogQuery::Template {
+            id: id.to_owned(),
+            variant: variant.map(str::to_owned),
+        })
     }
 
     fn catalog<T: DeserializeOwned>(&mut self, query: CatalogQuery) -> Result<T, Stop> {

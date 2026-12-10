@@ -1,8 +1,10 @@
+import { Suspense } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { BookOpenIcon } from "lucide-react";
 import { prefetchRemote } from "#/collections/route-data";
 import { DashboardPage } from "#/components/dashboard-page";
 import { Button } from "#/components/ui/button";
+import { Skeleton } from "#/components/ui/skeleton";
 import { docsUrl } from "#/lib/docs";
 import { clusterScopeOf, useClusterScope } from "#/modules/cluster/cluster-scope";
 import { clusterIngressQueryOptions, publicAddressesQueryOptions } from "#/modules/ingress/doors.queries";
@@ -29,7 +31,22 @@ function RouteComponent() {
         <BookOpenIcon data-icon="inline-start" />How it works
       </Button>
     )}>
-      <PublicNetworking scope={scope} />
+      <Suspense fallback={<PublicNetworkingPending />}>
+        <PublicNetworking scope={scope} />
+      </Suspense>
     </DashboardPage>
+  );
+}
+
+function PublicNetworkingPending() {
+  return (
+    <div aria-hidden className="flex flex-col gap-6">
+      {[0, 1].map((section) => (
+        <div key={section} className="flex flex-col gap-3 rounded-xl border p-4">
+          <Skeleton className="h-5 w-44" />
+          <Skeleton className="h-10 w-full" />
+        </div>
+      ))}
+    </div>
   );
 }

@@ -133,6 +133,7 @@ pub(in crate::handlers) fn run(
             ));
         },
     )
+    .map_err(Into::into)
 }
 
 pub(in crate::handlers) fn list(
@@ -182,6 +183,7 @@ pub(in crate::handlers) fn list(
         &json!({ "volume": volume, "server": server, "snapshots": listed.snapshots }),
         &table,
     )
+    .map_err(Into::into)
 }
 
 pub(in crate::handlers) fn rollback(
@@ -333,7 +335,7 @@ pub(in crate::handlers) fn rollback(
             ));
             crate::ui::note("Deploy to start on the restored data.");
         },
-    )
+    ).map_err(Into::into)
 }
 
 async fn send_until_landed(

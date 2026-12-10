@@ -37,6 +37,13 @@ export const ReadServerMetricsInput = Schema.Struct({
 });
 export type ReadServerMetricsInput = typeof ReadServerMetricsInput.Type;
 
+export const ReadOrganizationServerMetersInput = Schema.Struct({
+  organizationSlug: Schema.NonEmptyString,
+  from: RangeEdge,
+  to: RangeEdge,
+});
+export type ReadOrganizationServerMetersInput = typeof ReadOrganizationServerMetersInput.Type;
+
 /** The range a read covers, in Unix milliseconds. */
 export type MetricWindow = { readonly from: number; readonly to: number };
 
@@ -99,3 +106,8 @@ export type MetricRead<History> =
   | { readonly type: "not_reporting"; readonly window: MetricWindow; readonly at: number }
   /** `silentSince` is the newest reading when nothing has arrived for a minute, so the history stops there. */
   | { readonly type: "history"; readonly window: MetricWindow; readonly at: number; readonly history: History; readonly silentSince?: number };
+
+/** Batched CPU and memory host histories for every reporting Server in an Organization, keyed by Machine ID. */
+export type OrganizationServerMetersRead =
+  | { readonly type: "not_configured"; readonly window: MetricWindow; readonly at: number }
+  | { readonly type: "servers"; readonly window: MetricWindow; readonly at: number; readonly servers: Readonly<Record<string, MetricRead<HostHistory>>> };

@@ -608,6 +608,7 @@ fn hand_off(
             crate::ui::stream(format_args!("{line}"));
         }
     })
+    .map_err(Into::into)
 }
 
 pub(crate) fn move_volume(
@@ -759,10 +760,12 @@ fn request(
     if !matches.get_flag("wait") {
         let started_run = Started { run: &run };
         let followed = Next::new(&started_run, Some(follow));
-        return out.reply(&followed, || {
-            crate::ui::stream(format_args!("Started the {started}: run {}.", run.id));
-            followed.say();
-        });
+        return out
+            .reply(&followed, || {
+                crate::ui::stream(format_args!("Started the {started}: run {}.", run.id));
+                followed.say();
+            })
+            .map_err(Into::into);
     }
     crate::ui::note(format_args!(
         "Started the {started}: run {}. Waiting for it to end.",
@@ -787,12 +790,14 @@ pub(super) fn ended(
     follow: String,
 ) -> Result<crate::ui::Done, Error> {
     if run.state == MaybeKnown::Known(VolumeRunState::Done) {
-        return out.reply(&Started { run }, || {
-            crate::ui::stream(format_args!("The {started} is done: run {}.", run.id));
-            if let Some(message) = &run.message {
-                crate::ui::stream(format_args!("{message}."));
-            }
-        });
+        return out
+            .reply(&Started { run }, || {
+                crate::ui::stream(format_args!("The {started} is done: run {}.", run.id));
+                if let Some(message) = &run.message {
+                    crate::ui::stream(format_args!("{message}."));
+                }
+            })
+            .map_err(Into::into);
     }
     let why = run.message.as_deref().unwrap_or("Cloud gave no reason");
     let code = match run.state {
@@ -868,7 +873,9 @@ pub(crate) fn runs(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
                 )),
             );
         }
-        return out.fields(&OneRun { run: run.clone() }, &record(&run));
+        return out
+            .fields(&OneRun { run: run.clone() }, &record(&run))
+            .map_err(Into::into);
     }
     let runs = runtime
         .block_on(list(credential, &found.volume_id, &found.environment.id))
@@ -887,7 +894,7 @@ pub(crate) fn runs(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
             Cell::from(run.message.clone().unwrap_or_default()),
         ]);
     }
-    out.list(&Runs { runs }, &table)
+    out.list(&Runs { runs }, &table).map_err(Into::into)
 }
 
 fn record(run: &VolumeRun) -> Fields {

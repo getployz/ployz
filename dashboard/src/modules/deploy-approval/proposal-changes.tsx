@@ -5,6 +5,6 @@ import { proposalChangesOptions } from "./proposal-changes.queries";
 
 export function ProposalChanges({ organizationSlug, id, command }: { organizationSlug: string; id: string; command: AdmitDeploy }) {
   const { data } = useQuery(proposalChangesOptions(useQueryClient(), organizationSlug, id, command));
-  if (data === undefined || data === null || data.draft === null) return null;
-  return <ChangeList draft={data.draft} names={data.names} />;
+  if (data === undefined || data === null) return null;
+  return <ChangeList draft={data.draft} names={data.names} picks={data.picks} />;
 }

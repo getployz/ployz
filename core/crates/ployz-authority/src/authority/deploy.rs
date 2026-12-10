@@ -416,7 +416,7 @@ pub(super) fn host_sensitive(spec: &RequestedServiceSpec) -> Vec<Shown> {
 pub(super) fn host_fields(spec: &RequestedServiceSpec) -> Value {
     let container = &spec.container;
     let volumes: Vec<&ServiceVolume> = (spec.volume_graph().volumes().iter())
-        .filter(|volume| !reach(spec, std::slice::from_ref(*volume)).is_empty())
+        .filter(|volume| volume_reach(volume).is_some())
         .collect();
     let ports: Vec<&PortPublication> = (spec.ports.iter())
         .filter(|port| matches!(port, PortPublication::Host { .. }))
@@ -492,30 +492,7 @@ fn reach(spec: &RequestedServiceSpec, volumes: &[ServiceVolume]) -> Vec<Shown> {
         }
         PortPublication::Ingress { .. } => None,
     }));
-    host.extend(volumes.iter().filter_map(|volume| {
-        match volume.source.kind() {
-            RawVolumeSource::Bind { machine_path, .. } => {
-                Some(Shown::words("binds ").and_text(machine_path.as_str()))
-            }
-            RawVolumeSource::External { name } => {
-                Some(Shown::words("uses volume ").and_text(name.as_str()))
-            }
-            RawVolumeSource::Ordinary { name, driver, .. } if !plain_local(driver) => Some(
-                Shown::words("volume ")
-                    .and_text(name.as_str())
-                    .and_words(" with driver ")
-                    .and_text(driver.name())
-                    .and_words(if driver.options().is_empty() {
-                        ""
-                    } else {
-                        " options"
-                    }),
-            ),
-            RawVolumeSource::Ordinary { .. }
-            | RawVolumeSource::Provisioned { .. }
-            | RawVolumeSource::Tmpfs { .. } => None,
-        }
-    }));
+    host.extend(volumes.iter().filter_map(volume_reach));
     match container.network {
         Some(ServiceNetwork::IngressHolder) => host.push(Shown::words("joins the ingress network")),
         Some(ServiceNetwork::Tunnel | ServiceNetwork::TunnelOrigin) => {
@@ -532,6 +509,31 @@ fn reach(spec: &RequestedServiceSpec, volumes: &[ServiceVolume]) -> Vec<Shown> {
         host.push(Shown::words("privileged hook"));
     }
     host
+}
+
+fn volume_reach(volume: &ServiceVolume) -> Option<Shown> {
+    match volume.source.kind() {
+        RawVolumeSource::Bind { machine_path, .. } => {
+            Some(Shown::words("binds ").and_text(machine_path.as_str()))
+        }
+        RawVolumeSource::External { name } => {
+            Some(Shown::words("uses volume ").and_text(name.as_str()))
+        }
+        RawVolumeSource::Ordinary { name, driver, .. } if !plain_local(driver) => Some(
+            Shown::words("volume ")
+                .and_text(name.as_str())
+                .and_words(" with driver ")
+                .and_text(driver.name())
+                .and_words(if driver.options().is_empty() {
+                    ""
+                } else {
+                    " options"
+                }),
+        ),
+        RawVolumeSource::Ordinary { .. }
+        | RawVolumeSource::Provisioned { .. }
+        | RawVolumeSource::Tmpfs { .. } => None,
+    }
 }
 
 /// Whether `driver` is Docker's `local` driver making a plain Volume, or a tmpfs with

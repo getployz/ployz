@@ -76,7 +76,7 @@ pub fn agent_resume(
 pub fn agent_cloud_call(
     #[napi(ts_arg_type = "unknown")] call: serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let call: ployz::sdk::agent::CloudCall = from_js(call).map_err(invalid_argument)?;
+    let call: ployz_client::sdk::agent::CloudCall = from_js(call).map_err(invalid_argument)?;
     to_json(&call)
 }
 
@@ -105,8 +105,8 @@ impl Client {
     ) -> Result<serde_json::Value> {
         let query: CloudQuery = from_js(query).map_err(invalid_argument)?;
         let readable = match readable {
-            None => ployz::sdk::agent::Readable::All,
-            Some(names) => ployz::sdk::agent::Readable::Only(
+            None => ployz_client::sdk::agent::Readable::All,
+            Some(names) => ployz_client::sdk::agent::Readable::Only(
                 names
                     .into_iter()
                     .map(|name| Namespace::parse(&name))
@@ -115,7 +115,7 @@ impl Client {
             ),
         };
         let sealed = sealed.map(|names| names.into_iter().collect::<BTreeSet<String>>());
-        ployz::sdk::agent::ask(&self.inner, query, &readable, sealed.as_ref())
+        ployz_client::sdk::agent::ask(&self.inner, query, &readable, sealed.as_ref())
             .await
             .map_err(rpc_to_napi)
     }
@@ -134,7 +134,7 @@ impl Client {
     ) -> Result<serde_json::Value> {
         let namespace = Namespace::parse(&namespace).map_err(invalid_argument)?;
         let service = ServiceName::parse(&service).map_err(invalid_argument)?;
-        let copies = ployz::sdk::agent::observe_service(&self.inner, &namespace, &service)
+        let copies = ployz_client::sdk::agent::observe_service(&self.inner, &namespace, &service)
             .await
             .map_err(rpc_to_napi)?;
         to_json(&copies)
@@ -150,7 +150,7 @@ impl Client {
     )]
     pub async fn observe_namespace(&self, namespace: String) -> Result<serde_json::Value> {
         let namespace = Namespace::parse(&namespace).map_err(invalid_argument)?;
-        let listed = ployz::sdk::agent::observe_namespace(&self.inner, &namespace)
+        let listed = ployz_client::sdk::agent::observe_namespace(&self.inner, &namespace)
             .await
             .map_err(rpc_to_napi)?;
         to_json(&listed)
@@ -163,7 +163,7 @@ impl Client {
     #[napi]
     pub async fn stop_container(&self, machine: String, container: String) -> Result<()> {
         let (machine, container) = ids(&machine, &container)?;
-        ployz::sdk::agent::stop_one(&self.inner, machine, container)
+        ployz_client::sdk::agent::stop_one(&self.inner, machine, container)
             .await
             .map_err(rpc_to_napi)
     }
@@ -178,7 +178,7 @@ impl Client {
     #[napi]
     pub async fn remove_container(&self, machine: String, container: String) -> Result<()> {
         let (machine, container) = ids(&machine, &container)?;
-        ployz::sdk::agent::remove_one(&self.inner, machine, container)
+        ployz_client::sdk::agent::remove_one(&self.inner, machine, container)
             .await
             .map_err(rpc_to_napi)
     }
@@ -193,7 +193,7 @@ impl Client {
     #[napi(ts_return_type = "Promise<'serving' | 'unconfirmed' | 'unhealthy'>")]
     pub async fn start_container(&self, machine: String, container: String) -> Result<String> {
         let (machine, container) = ids(&machine, &container)?;
-        ployz::sdk::agent::start_one(&self.inner, machine, container)
+        ployz_client::sdk::agent::start_one(&self.inner, machine, container)
             .await
             .map(|started| started.as_str().to_owned())
             .map_err(rpc_to_napi)

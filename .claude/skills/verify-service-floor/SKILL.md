@@ -1,6 +1,6 @@
 ---
 name: verify-service-floor
-description: Model-check a Service's floor on one Machine (a forget raising it, the first floor read and the recheck of a new Container's admission, an Operator's start of a kept Container, a key removal, a crash) with the Stateright model in core/crates/ployz-verify/src/service_floor.rs. Use when a change touches core/crates/ployz-decide/src/service_floor.rs, ConsumptionLog's floor, raise_floors or floor_key in core/crates/ployzd/src/machine/local_machine/consumption.rs, forget.rs, AdmittedBy, Standing::admits, approved_versions or full_access in admission.rs, rule_floor in rule_deploy.rs, the floor check in rule_grant.rs, or verify_forget in core/crates/ployz-authority/src/authority/version.rs.
+description: Model-check a Service's floor on one Machine (a forget raising it, the first floor read and the recheck of a new Container's admission, an Operator's start of a kept Container, a key removal, a crash) with the Stateright model in core/crates/ployz-verify/src/service_floor.rs. Use when a change touches core/crates/ployz-decide/src/service_floor.rs, ConsumptionLog's floor, raise_floors or floor_key in core/crates/ployzd-core/src/machine/local_machine/consumption.rs, forget.rs, AdmittedBy, Standing::admits, approved_versions or full_access in admission.rs, rule_floor in rule_deploy.rs, the floor check in rule_grant.rs, or verify_forget in core/crates/ployz-authority/src/authority/version.rs.
 ---
 
 # Verify the service floor

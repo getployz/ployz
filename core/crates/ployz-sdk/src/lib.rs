@@ -1,5 +1,5 @@
 //! Napi package `@ployz/sdk`. Public payloads are derived from the Rust wire types
-//! (`ployz::sdk::generated_files`, written by the `sdk-generated` bin).
+//! (`ployz_client::sdk::generated_files`, written by the `sdk-generated` bin).
 //!
 //! The handwritten façade wraps the native Cloud session, the Config Store, and the
 //! agent tools.
@@ -13,8 +13,8 @@ use boundary::{
 };
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
-use ployz::connect::diagnostics::{DialOutcome, DialRecord, DialTimings, should_emit};
-use ployz::sdk;
+use ployz_client::connect::diagnostics::{DialOutcome, DialRecord, DialTimings, should_emit};
+use ployz_client::sdk;
 use ployz_core::{
     DataLossConfirmation, ManagementClientLabel, Namespace, RemoveVolumesRequest, RpcError,
 };
@@ -22,14 +22,14 @@ use ployz_core::{
 /// One cancellable connection attempt.
 #[napi]
 pub struct PendingConnection {
-    connections: std::sync::Mutex<Option<Vec<ployz::context::Connection>>>,
+    connections: std::sync::Mutex<Option<Vec<ployz_client::context::Connection>>>,
     cancel: tokio_util::sync::CancellationToken,
     timed_out: std::sync::atomic::AtomicBool,
     timings: std::sync::Mutex<Option<serde_json::Value>>,
     sampled: bool,
     diagnose: bool,
     correlation: Option<String>,
-    expect: Option<ployz::connect::ClusterExpectation>,
+    expect: Option<ployz_client::connect::ClusterExpectation>,
 }
 
 /// The stack each of the SDK's tokio threads gets, as the CLI's runner thread does: a
@@ -72,14 +72,14 @@ pub fn start_connections(
     #[napi(ts_arg_type = "ExpectedCluster | null")] expect: Option<serde_json::Value>,
 ) -> Result<PendingConnection> {
     // Cloud's container log keeps stderr; its own logger never sees these (#3786).
-    ployz::sdk::stderr_log::install();
+    ployz_client::sdk::stderr_log::install();
     let connections = parse_connections(connections)?;
     let expect = parse_expect(expect)?;
     if connections.is_empty() {
         return Err(invalid_argument("connections must not be empty"));
     }
     let diagnose = matches!(connections.as_slice(), [connection]
-        if matches!(connection.transport(), ployz::context::Transport::Management(_)));
+        if matches!(connection.transport(), ployz_client::context::Transport::Management(_)));
     Ok(PendingConnection {
         connections: std::sync::Mutex::new(Some(connections)),
         cancel: tokio_util::sync::CancellationToken::new(),
@@ -145,7 +145,7 @@ impl PendingConnection {
             .map_err(|_| Error::from_reason("connection lock failed"))?
             .take()
             .ok_or_else(|| Error::from_reason("connection already awaited"))?;
-        let connector = std::sync::Arc::new(ployz::connect::SystemConnector::default());
+        let connector = std::sync::Arc::new(ployz_client::connect::SystemConnector::default());
         let timings = std::sync::Arc::new(std::sync::Mutex::new(DialTimings::default()));
         let started = std::time::Instant::now();
         let result = tokio::select! {
@@ -155,7 +155,7 @@ impl PendingConnection {
                 unanswered: true,
                 target_unreached: false,
             }),
-            result = ployz::connect::diagnostics::scope(std::sync::Arc::clone(&timings), sdk::connect_expecting(connections, connector, self.expect)) => result,
+            result = ployz_client::connect::diagnostics::scope(std::sync::Arc::clone(&timings), sdk::connect_expecting(connections, connector, self.expect)) => result,
         };
         let total_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let outcome = match &result {
@@ -778,7 +778,7 @@ impl Client {
         machine: String,
         #[napi(ts_arg_type = "DrainScope")] scope: serde_json::Value,
     ) -> Result<serde_json::Value> {
-        let scope: ployz::drain::DrainScope = from_js(scope).map_err(invalid_argument)?;
+        let scope: ployz_client::drain::DrainScope = from_js(scope).map_err(invalid_argument)?;
         let report = self
             .inner
             .drain_machine(&machine, &scope)
@@ -1308,7 +1308,7 @@ impl Client {
         &self,
         #[napi(ts_arg_type = "BackfillSealingKeyRequest")] request: serde_json::Value,
     ) -> Result<serde_json::Value> {
-        let request: ployz::sealing_backfill::BackfillSealingKeyRequest =
+        let request: ployz_client::sealing_backfill::BackfillSealingKeyRequest =
             from_js(request).map_err(invalid_argument)?;
         let report = self
             .inner
@@ -1698,11 +1698,11 @@ impl Default for RuntimeRows {
     }
 }
 
-fn volume_fate(destroy_volumes: bool) -> ployz::deploy::VolumeFate {
+fn volume_fate(destroy_volumes: bool) -> ployz_client::deploy::VolumeFate {
     if destroy_volumes {
-        ployz::deploy::VolumeFate::Destroy
+        ployz_client::deploy::VolumeFate::Destroy
     } else {
-        ployz::deploy::VolumeFate::Preserve
+        ployz_client::deploy::VolumeFate::Preserve
     }
 }
 
@@ -1756,7 +1756,7 @@ pub async fn pin_images(tags: Vec<String>) -> Result<serde_json::Value> {
     let mut lookups = tokio::task::JoinSet::new();
     for tag in tags {
         lookups.spawn(async move {
-            let pinned = ployz::pin_public(&tag).await;
+            let pinned = ployz_client::pin_public(&tag).await;
             (tag, pinned)
         });
     }
@@ -1764,10 +1764,9 @@ pub async fn pin_images(tags: Vec<String>) -> Result<serde_json::Value> {
     while let Some(joined) = lookups.join_next().await {
         let (tag, image) = joined.map_err(|error| Error::from_reason(error.to_string()))?;
         let image = image.map_err(|error| match error {
-            ployz::PinError::NotATag { .. } | ployz::PinError::NeedsCredentials { .. } => {
-                invalid_argument(error)
-            }
-            ployz::PinError::TimedOut { .. } | ployz::PinError::Unread { .. } => {
+            ployz_client::PinError::NotATag { .. }
+            | ployz_client::PinError::NeedsCredentials { .. } => invalid_argument(error),
+            ployz_client::PinError::TimedOut { .. } | ployz_client::PinError::Unread { .. } => {
                 rpc_to_napi(RpcError::unavailable(error.to_string()))
             }
         })?;

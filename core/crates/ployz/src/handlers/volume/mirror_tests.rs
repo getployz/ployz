@@ -12,7 +12,7 @@ use ployz_core::{
 use ployz_testkit::fake_fleet::{FakeFleet, FleetFile, Scenario};
 
 use super::super::restore::Seen;
-use super::{Kind, Places, add_on, hands_to, remove_signed, sort, state_at};
+use super::{Kind, Places, add_on, hands_to, pull_now, remove_signed, sort, state_at};
 use crate::connect::{SystemConnector, connect_selected_with};
 use crate::context::{Connection, ConnectionSource, SelectedConnections};
 use crate::failover::FailoverChoice;
@@ -272,7 +272,7 @@ fn the_pull_hint_parses_for_a_volume_named_like_a_mirror_subcommand() {
             &[],
         );
         places.demote_unoffered(&[]);
-        let hints = places.pull_now(&root, &volume);
+        let hints = pull_now(&places, &root, &volume);
         let [Hint::Next(line)] = hints.as_slice() else {
             panic!("{name}: one hint");
         };

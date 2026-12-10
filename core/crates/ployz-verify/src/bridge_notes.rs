@@ -1,24 +1,24 @@
 //! The ployz bridge's member notes across daemon starts: `bridge-stopped-members.json`, the
 //! members a start stopped so it could move them (`Stopped`,
-//! core/crates/ployzd/src/network/linux/bridge/stopped.rs), and `bridge-member-addresses.json`, the
-//! address each member held before a detach (`Pins`, core/crates/ployzd/src/network/linux/bridge/pins.rs).
+//! core/crates/ployzd-core/src/network/linux/bridge/stopped.rs), and `bridge-member-addresses.json`, the
+//! address each member held before a detach (`Pins`, core/crates/ployzd-core/src/network/linux/bridge/pins.rs).
 //!
 //! What hosts each step. One `ployzd` process runs on the Machine. Each daemon start runs
-//! `NetworkPlane::start` (called from `start_planes` in core/crates/ployzd/src/daemon.rs), whose `ensure_docker_network`
+//! `NetworkPlane::start` (called from `start_planes` in core/crates/ployzd-api/src/daemon.rs), whose `ensure_docker_network`
 //! loads both notes, readdresses the bridge when its IPv6 shape is wrong
 //! (`ployzd::network::linux::bridge::NetworkPlane::ensure_docker_network_shape`), pins its members and starts the members written down. The Machine
 //! API is built and served only after `NetworkPlane::start` returns
-//! (`MachineApi::builder` and the `machine_api` serve arm in `start_planes`, core/crates/ployzd/src/daemon.rs), so the operator's own steps on a
+//! (`MachineApi::builder` and the `machine_api` serve arm in `start_planes`, core/crates/ployzd-api/src/daemon.rs), so the operator's own steps on a
 //! Container (`ContainerStep::Start`, `Stop` and `Hold`,
-//! core/crates/ployzd/src/machine/local_machine/container.rs, `converge_now`) run only between daemon
+//! core/crates/ployzd-core/src/machine/local_machine/container.rs, `converge_now`) run only between daemon
 //! starts. Docker's restart policy acts at any step. A crash ends the process: the in-memory
 //! `Stopped`, `Pins` and member list go, and the files and Docker's state stay. Each Docker call
-//! is one atomic step, and so is each `atomic_write` (core/crates/ployzd/src/filesystem.rs, which
+//! is one atomic step, and so is each `atomic_write` (core/crates/ployzd-volplugin/src/filesystem.rs, which
 //! calls `replace_file` in core/crates/ployz-core/src/private_fs.rs).
 //!
 //! The first finding: a member Docker refused to start stays in `bridge-stopped-members.json`
 //! (`ployzd::network::linux::stopped::Stopped::start`). The operator stops it between daemon starts, and nothing touches the note
-//! (`Lifecycle::stop`, core/crates/ployzd/src/docker/lifecycle.rs). The next daemon
+//! (`Lifecycle::stop`, core/crates/ployzd-core/src/docker/lifecycle.rs). The next daemon
 //! start's `Stopped::start` starts it again. A failed rewrite of the
 //! note after a start that Docker accepted keeps the member written down the same way.
 //!
@@ -44,7 +44,7 @@ use stateright::{Model, Property};
 use crate::harness::{self, Variant, everywhere, took};
 
 /// The ployz bridge's name in Docker's messages (`DOCKER_NETWORK_NAME`,
-/// core/crates/ployzd/src/docker/mod.rs).
+/// core/crates/ployzd-core/src/docker/mod.rs).
 const NETWORK: &str = "ployz";
 
 /// Docker's refusal of a disconnect or connect of a member between restarts.
@@ -499,7 +499,7 @@ enum Started {
 }
 
 /// What the operator's step on a member is (`plan_container`,
-/// core/crates/ployzd/src/machine/local_machine/container.rs).
+/// core/crates/ployzd-core/src/machine/local_machine/container.rs).
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Operator {
     /// `ContainerStep::Start` of a Container at rest; `attached` is where Docker put a detached
@@ -1601,7 +1601,7 @@ impl BridgeNotes {
         let step = match pick {
             Pick::Stop if container.run == Run::Exited => {
                 // ContainerStep::Hold: `containers.stop` (`converge_now`'s Hold arm in container.rs), which reads
-                // Docker's 304 as success (`idempotent_lifecycle_result` in core/crates/ployzd/src/docker/lifecycle.rs).
+                // Docker's 304 as success (`idempotent_lifecycle_result` in core/crates/ployzd-core/src/docker/lifecycle.rs).
                 Operator::Hold
             }
             Pick::Stop => {
@@ -2975,9 +2975,9 @@ fn reads_as(model: &BridgeNotes, before: &State, action: Action, after: &State) 
         Branch::Updated {
             kept: false,
             write: Write::Unchanged,
-        } => "Stopped::start keeps nothing, and no stopped note stands to remove (`ployzd::network::linux::stopped::Stopped::start`); ensure_docker_network returns, and the Machine API serves (`MachineApi::builder` in `start_planes`, core/crates/ployzd/src/daemon.rs)".to_owned(),
+        } => "Stopped::start keeps nothing, and no stopped note stands to remove (`ployzd::network::linux::stopped::Stopped::start`); ensure_docker_network returns, and the Machine API serves (`MachineApi::builder` in `start_planes`, core/crates/ployzd-api/src/daemon.rs)".to_owned(),
         Branch::Updated { kept, write } => format!(
-            "Stopped::start {} the stopped note (`ployzd::network::linux::stopped::Stopped::start`): {}; ensure_docker_network returns, and the Machine API serves (`MachineApi::builder` in `start_planes`, core/crates/ployzd/src/daemon.rs)",
+            "Stopped::start {} the stopped note (`ployzd::network::linux::stopped::Stopped::start`): {}; ensure_docker_network returns, and the Machine API serves (`MachineApi::builder` in `start_planes`, core/crates/ployzd-api/src/daemon.rs)",
             if kept { "rewrites" } else { "removes" },
             write_words(write, if kept { "the rewrite" } else { "the removal" })
         ),
@@ -2991,11 +2991,11 @@ fn reads_as(model: &BridgeNotes, before: &State, action: Action, after: &State) 
         ),
         Branch::Operator { member, step } => match step {
             Operator::Start { attached } => format!(
-                "ContainerStep::Start starts {member:?} (`converge_now`'s Start arm in core/crates/ployzd/src/machine/local_machine/container.rs){}",
+                "ContainerStep::Start starts {member:?} (`converge_now`'s Start arm in core/crates/ployzd-core/src/machine/local_machine/container.rs){}",
                 attached.map_or_else(String::new, |address| format!(", and Docker attaches it on {address:?}"))
             ),
-            Operator::Stop => format!("ContainerStep::Stop stops {member:?}, which runs: stop_out_of_rotation calls containers.stop (`converge_now`'s Stop arm and `stop_checked` in core/crates/ployzd/src/machine/local_machine/container.rs)"),
-            Operator::Hold => format!("ContainerStep::Hold holds {member:?}, at rest: containers.stop, whose 304 reads as success (`converge_now`'s Hold arm in core/crates/ployzd/src/machine/local_machine/container.rs; `idempotent_lifecycle_result` in core/crates/ployzd/src/docker/lifecycle.rs)"),
+            Operator::Stop => format!("ContainerStep::Stop stops {member:?}, which runs: stop_out_of_rotation calls containers.stop (`converge_now`'s Stop arm and `stop_checked` in core/crates/ployzd-core/src/machine/local_machine/container.rs)"),
+            Operator::Hold => format!("ContainerStep::Hold holds {member:?}, at rest: containers.stop, whose 304 reads as success (`converge_now`'s Hold arm in core/crates/ployzd-core/src/machine/local_machine/container.rs; `idempotent_lifecycle_result` in core/crates/ployzd-core/src/docker/lifecycle.rs)"),
             Operator::Remove => format!("the operator removes {member:?}"),
         },
     };

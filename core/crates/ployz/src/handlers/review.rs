@@ -177,7 +177,7 @@ pub(super) fn diff(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
             ));
         }
         followed.say();
-    })
+    }).map_err(Into::into)
 }
 
 /// The Services a Config change restarts, under its rows.
@@ -268,7 +268,7 @@ pub(super) fn discard(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
                 ));
             }
             comes_back(&backs, saved, discarded.saved_ran_nothing);
-        });
+        }).map_err(Into::into);
     }
     let hint = next(matches, &["diff"]);
     out.reply(&Next::new(&result, Some(hint.clone())), || {
@@ -294,6 +294,7 @@ pub(super) fn discard(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
         comes_back(&backs, saved, discarded.saved_ran_nothing);
         crate::ui::hint(&Hint::Inspect(hint));
     })
+    .map_err(Into::into)
 }
 
 /// The new Service whose source row `path` names: a create's image, repository or
@@ -500,19 +501,21 @@ pub(super) fn history(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
                     .map_or_else(|| "-".to_owned(), crate::ui::escaped),
             ]);
         }
-        return out.reply(&view, || {
-            crate::ui::rows(&table);
-            if view.more {
-                let shown = u32::try_from(view.revisions.len()).unwrap_or(u32::MAX);
-                crate::ui::note(format_args!(
-                    "Older versions not shown. Show more: {}",
-                    store
-                        .again()
-                        .set("limit", &shown.saturating_mul(2).to_string())
-                        .line()
-                ));
-            }
-        });
+        return out
+            .reply(&view, || {
+                crate::ui::rows(&table);
+                if view.more {
+                    let shown = u32::try_from(view.revisions.len()).unwrap_or(u32::MAX);
+                    crate::ui::note(format_args!(
+                        "Older versions not shown. Show more: {}",
+                        store
+                            .again()
+                            .set("limit", &shown.saturating_mul(2).to_string())
+                            .line()
+                    ));
+                }
+            })
+            .map_err(Into::into);
     };
     let revision = ployz_store::Revision(
         *matches
@@ -531,32 +534,35 @@ pub(super) fn history(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
         change: change.clone(),
     })?;
     if matches.get_flag("preview") {
-        return out.reply(&preview, || {
-            let labels = ployz_store::NodeChange::labels(&preview.changes);
-            for change in &preview.changes {
-                crate::ui::stream(format_args!(
-                    "{} ({})",
-                    change.name,
-                    super::store::word(&change.lifecycle)
-                ));
-                for row in &change.settings {
+        return out
+            .reply(&preview, || {
+                let labels = ployz_store::NodeChange::labels(&preview.changes);
+                for change in &preview.changes {
                     crate::ui::stream(format_args!(
-                        "  {}: {} → {}",
-                        crate::ui::escaped(labels.get(&row.path).unwrap_or(&row.path)),
-                        super::store::shown(&row.before),
-                        super::store::shown(&row.after)
+                        "{} ({})",
+                        change.name,
+                        super::store::word(&change.lifecycle)
+                    ));
+                    for row in &change.settings {
+                        crate::ui::stream(format_args!(
+                            "  {}: {} → {}",
+                            crate::ui::escaped(labels.get(&row.path).unwrap_or(&row.path)),
+                            super::store::shown(&row.before),
+                            super::store::shown(&row.after)
+                        ));
+                    }
+                }
+                for path in
+                    ployz_store::NodeChange::shown_paths(&preview.changes, &preview.overwritten)
+                {
+                    crate::ui::stream(format_args!(
+                        "  overwrites draft {}",
+                        crate::ui::escaped(&path.to_string())
                     ));
                 }
-            }
-            for path in ployz_store::NodeChange::shown_paths(&preview.changes, &preview.overwritten)
-            {
-                crate::ui::stream(format_args!(
-                    "  overwrites draft {}",
-                    crate::ui::escaped(&path.to_string())
-                ));
-            }
-            crate::ui::stream(format_args!("Review version: {}", preview.version));
-        });
+                crate::ui::stream(format_args!("Review version: {}", preview.version));
+            })
+            .map_err(Into::into);
     }
     let staged = store
         .try_write(&ployz_store::StageHistory {
@@ -579,17 +585,19 @@ pub(super) fn history(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
             store.fail(with_refresh_hint(error, matches, "history"))
         })?;
     if !staged.changed {
-        return out.done(
-            &staged,
-            format_args!(
-                "{} Nothing staged.",
-                if action == ployz_store::HistoryAction::Restore {
-                    format!("Already matches #{revision}.")
-                } else {
-                    format!("Nothing to undo in #{revision}.")
-                }
-            ),
-        );
+        return out
+            .done(
+                &staged,
+                format_args!(
+                    "{} Nothing staged.",
+                    if action == ployz_store::HistoryAction::Restore {
+                        format!("Already matches #{revision}.")
+                    } else {
+                        format!("Nothing to undo in #{revision}.")
+                    }
+                ),
+            )
+            .map_err(Into::into);
     }
     out.reply(&staged, || {
         crate::ui::stream(format_args!(
@@ -607,4 +615,5 @@ pub(super) fn history(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
             ));
         }
     })
+    .map_err(Into::into)
 }

@@ -1,0 +1,171 @@
+{
+  "appVersion": "2",
+  "category": "automation",
+  "description": "Automate workflows across your apps, APIs and AI models, backed by PostgreSQL.",
+  "groups": [
+    {
+      "children": [],
+      "members": [
+        "n8n",
+        "postgres"
+      ],
+      "name": "n8n"
+    }
+  ],
+  "icon": "n8n",
+  "id": "n8n",
+  "inputs": [
+    {
+      "hint": "Optional IANA timezone for scheduled workflows (e.g. America/New_York).",
+      "key": "TIMEZONE",
+      "kind": "string",
+      "label": "Timezone",
+      "required": false
+    }
+  ],
+  "name": "n8n",
+  "services": [
+    {
+      "env": {
+        "DB_POSTGRESDB_DATABASE": {
+          "value": "${{ postgres.PGDATABASE }}"
+        },
+        "DB_POSTGRESDB_HOST": {
+          "value": "${{ postgres.PGHOST }}"
+        },
+        "DB_POSTGRESDB_PASSWORD": {
+          "value": "${{ postgres.POSTGRES_PASSWORD }}"
+        },
+        "DB_POSTGRESDB_PORT": {
+          "value": "${{ postgres.PGPORT }}"
+        },
+        "DB_POSTGRESDB_USER": {
+          "value": "${{ postgres.PGUSER }}"
+        },
+        "DB_TYPE": {
+          "value": "postgresdb"
+        },
+        "GENERIC_TIMEZONE": {
+          "value": "${{ inputs.TIMEZONE }}"
+        },
+        "N8N_ENCRYPTION_KEY": {
+          "value": "${{ secret(64, \"0-9a-f\") }}"
+        },
+        "N8N_HOST": {
+          "value": "${{ PLOYZ_PUBLIC_DOMAIN }}"
+        },
+        "N8N_PORT": {
+          "value": "5678"
+        },
+        "N8N_PROTOCOL": {
+          "value": "https"
+        },
+        "PORT": {
+          "value": "5678"
+        },
+        "WEBHOOK_URL": {
+          "value": "https://${{ PLOYZ_PUBLIC_DOMAIN }}/"
+        }
+      },
+      "healthcheck": {
+        "path": "/healthz",
+        "timeoutSeconds": 60
+      },
+      "key": "n8n",
+      "public": {
+        "port": 5678
+      },
+      "source": {
+        "image": "docker.io/n8nio/n8n:2",
+        "kind": "image"
+      },
+      "template": {
+        "id": "n8n",
+        "variant": "single",
+        "version": 6
+      }
+    },
+    {
+      "env": {
+        "DATABASE_URL": {
+          "exported": true,
+          "value": "postgresql://${{ PGUSER }}:${{ POSTGRES_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:5432/${{ PGDATABASE }}"
+        },
+        "PGDATA": {
+          "exported": true,
+          "value": "/var/lib/postgresql/data/pgdata"
+        },
+        "PGDATABASE": {
+          "exported": true,
+          "value": "${{ POSTGRES_DB }}"
+        },
+        "PGHOST": {
+          "exported": true,
+          "value": "${{ PLOYZ_PRIVATE_DOMAIN }}"
+        },
+        "PGPASSWORD": {
+          "exported": true,
+          "value": "${{ POSTGRES_PASSWORD }}"
+        },
+        "PGPORT": {
+          "exported": true,
+          "value": "5432"
+        },
+        "PGUSER": {
+          "exported": true,
+          "value": "${{ POSTGRES_USER }}"
+        },
+        "POSTGRES_DB": {
+          "exported": true,
+          "value": "n8n"
+        },
+        "POSTGRES_PASSWORD": {
+          "exported": true,
+          "value": "${{ secret(32, \"a-zA-Z\") }}"
+        },
+        "POSTGRES_USER": {
+          "exported": true,
+          "value": "postgres"
+        },
+        "SSL_CERT_DAYS": {
+          "exported": true,
+          "value": "820"
+        }
+      },
+      "healthcheck": {
+        "command": "pg_isready -h 127.0.0.1 -p 5432"
+      },
+      "key": "postgres",
+      "source": {
+        "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
+        "kind": "image"
+      },
+      "template": {
+        "id": "postgres",
+        "version": 2
+      }
+    }
+  ],
+  "variant": "single",
+  "version": 6,
+  "volumes": [
+    {
+      "key": "n8n-data",
+      "mounts": [
+        {
+          "path": "/home/node/.n8n",
+          "service": "n8n"
+        }
+      ]
+    },
+    {
+      "key": "postgres-data",
+      "mounts": [
+        {
+          "path": "/var/lib/postgresql/data",
+          "service": "postgres"
+        }
+      ]
+    }
+  ]
+}

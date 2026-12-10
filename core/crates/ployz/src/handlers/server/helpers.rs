@@ -49,7 +49,7 @@ pub(super) async fn reconnect_direct(
 ) -> Result<Client, Error> {
     crate::setup_retry::run(
         &mut (),
-        &crate::ui::WaitNotices,
+        &crate::setup_retry::WaitNotices,
         &format!("Reconnecting to {}", connection.shown()),
         crate::setup_retry::WAIT,
         ConnectError::is_setup_retryable,

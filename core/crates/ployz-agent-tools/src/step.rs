@@ -95,8 +95,13 @@ pub enum Ask {
 pub enum CatalogQuery {
     /// The templates there are: a `TemplateIndex`.
     Index,
-    /// Template `id`'s latest version: a `TemplateSpec`.
-    Template { id: String },
+    /// Template `id`'s latest version, as `variant` or its default variant: a `TemplateSpec`.
+    Template {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        variant: Option<String>,
+    },
 }
 
 /// The one write a call may make.

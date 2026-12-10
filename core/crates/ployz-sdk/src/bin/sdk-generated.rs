@@ -7,7 +7,7 @@ fn main() -> io::Result<()> {
         return Err(io::Error::other("usage: sdk-generated <dir>"));
     };
     fs::create_dir_all(&dir)?;
-    for (name, contents) in ployz::sdk::generated_files() {
+    for (name, contents) in ployz_client::sdk::generated_files() {
         fs::write(dir.join(name), contents)?;
     }
     Ok(())

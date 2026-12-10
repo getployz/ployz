@@ -14,9 +14,10 @@ export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_org/~
   validateSearch: Schema.toStandardSchemaV1(Schema.Struct({ from: Schema.optional(Schema.Literals(SECURITY_FROM)) })),
   loader: async ({ context, params }) => {
     const scope = { queryClient: context.queryClient, sessionId: context.session.session.id, userId: context.session.user.id };
+    const reads = prefetchRemote(scope, ...securityReads(scope));
     const { access } = await requireOrganization(context, params.organizationSlug);
     if (access === "member") streamRemote(context, passkeysQueryOptions(params.organizationSlug));
-    return prefetchRemote(scope, ...securityReads(scope));
+    return reads;
   },
   component: SecurityPage,
 });

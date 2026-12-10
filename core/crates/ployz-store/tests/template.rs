@@ -64,6 +64,7 @@ fn base_spec(services: Vec<TemplateService>) -> TemplateSpec {
         requires: Vec::new(),
         id: Some("custom".to_owned()),
         version: None,
+        variant: None,
         app_version: None,
         name: "Custom".to_owned(),
         description: "Test template".to_owned(),
@@ -121,6 +122,57 @@ fn every_catalog_template_plans_commits_and_lowers_cleanly() {
             "catalog template {id} has unexpected missing secrets"
         );
     }
+}
+
+#[test]
+fn the_catalog_check_installs_a_template_that_references_a_keypair_s_public_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = json!({
+        "id": "relay",
+        "version": 1,
+        "name": "Relay",
+        "description": "A relay and the app that trusts it.",
+        "category": "networking",
+        "appVersion": "1",
+        "icon": "icons/relay.svg",
+    });
+    let service = |key: &str, env: Value| {
+        json!({
+            "key": key,
+            "source": { "kind": "image", "image": "busybox:1" },
+            "env": env,
+            "template": { "id": "relay", "version": 1 },
+        })
+    };
+    let spec = json!({
+        "id": "relay",
+        "version": 1,
+        "name": "Relay",
+        "description": "A relay and the app that trusts it.",
+        "category": "networking",
+        "appVersion": "1",
+        "icon": "relay",
+        "services": [
+            service("relay", json!({
+                "RELAY_SECRET_KEY": { "value": r#"${{ keypair("ed25519", "RELAY_PUBLIC_KEY") }}"# },
+            })),
+            service("web", json!({
+                "TRUSTED_RELAY": { "value": "${{ relay.RELAY_PUBLIC_KEY }}" },
+            })),
+        ],
+    });
+    std::fs::write(
+        dir.path().join("index.json"),
+        json!({ "templates": [entry] }).to_string(),
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("templates/relay")).unwrap();
+    std::fs::write(dir.path().join("templates/relay/1.json"), spec.to_string()).unwrap();
+
+    assert_eq!(
+        catalog::check(dir.path()),
+        vec![("relay".to_owned(), Ok(Vec::new()))]
+    );
 }
 
 #[test]
@@ -686,6 +738,7 @@ fn sole_input_and_split_token_injection_escape_as_literals() {
         requires: Vec::new(),
         id: Some("split-test".to_owned()),
         version: None,
+        variant: None,
         app_version: None,
         name: "Split Test".to_owned(),
         description: "Tests split-token escaping".to_owned(),
@@ -828,6 +881,7 @@ fn validate_template_spec_rejects_reserved_inputs_service_and_ambiguous_group_me
         requires: Vec::new(),
         id: None,
         version: None,
+        variant: None,
         app_version: None,
         name: "Bad".to_owned(),
         description: "Reserved service key".to_owned(),
@@ -869,6 +923,7 @@ fn validate_template_spec_rejects_reserved_inputs_service_and_ambiguous_group_me
         requires: Vec::new(),
         id: None,
         version: None,
+        variant: None,
         app_version: None,
         name: "Ambiguous".to_owned(),
         description: "Ambiguous group member".to_owned(),
@@ -1048,6 +1103,7 @@ fn image_input_spec(image: &str, inputs: Vec<TemplateInput>) -> TemplateSpec {
         requires: Vec::new(),
         id: Some("postgres-test".to_owned()),
         version: std::num::NonZeroU32::new(1),
+        variant: None,
         app_version: None,
         name: "PostgreSQL".to_owned(),
         description: "Versioned Postgres".to_owned(),
@@ -1275,7 +1331,7 @@ fn a_catalog_reader_ignores_fields_it_doesnt_know_and_refuses_features_it_lacks(
     assert_eq!(ids, ["redis"]);
 
     let entry = template_catalog::find(&index, "redis").unwrap();
-    let mut spec = read(&entry.spec_path());
+    let mut spec = read(&entry.spec_path(None));
     let top = spec.as_object_mut().unwrap();
     top.insert("successPath".to_owned(), json!("/"));
     let service = top
@@ -1301,7 +1357,7 @@ fn a_catalog_reader_ignores_fields_it_doesnt_know_and_refuses_features_it_lacks(
         .and_then(Value::as_object_mut)
         .unwrap()
         .insert("member".to_owned(), json!("redis"));
-    let parsed = template_catalog::parse_spec(entry, &serde_json::to_vec(&spec).unwrap())
+    let parsed = template_catalog::parse_spec(entry, None, &serde_json::to_vec(&spec).unwrap())
         .expect("a spec with fields this release doesn't know still reads");
     let (store, who) = shop();
     let planned = store
@@ -1313,7 +1369,102 @@ fn a_catalog_reader_ignores_fields_it_doesnt_know_and_refuses_features_it_lacks(
         .unwrap()
         .insert("requires".to_owned(), json!(["auth-gate"]));
     let refused =
-        template_catalog::parse_spec(entry, &serde_json::to_vec(&spec).unwrap()).unwrap_err();
+        template_catalog::parse_spec(entry, None, &serde_json::to_vec(&spec).unwrap()).unwrap_err();
     assert_eq!(refused.code, RpcErrorCode::InvalidArgument);
     assert!(refused.message.contains("auth-gate"), "{}", refused.message);
+}
+
+/// A template with variants lists them in its index entry, the default first, and keeps the
+/// default's spec where a reader from before variants looks. A reader hides a variant needing a
+/// feature it lacks, and the whole template when the default does, and refuses a spec that isn't
+/// the variant it asked for or whose stamp names another one.
+#[test]
+fn a_catalog_reader_picks_a_variant_and_refuses_one_it_cant_install() {
+    let read = |path: &str| -> Value {
+        serde_json::from_slice(&std::fs::read(catalog::dir().join(path)).unwrap()).unwrap()
+    };
+    let set = |value: &mut Value, pointer: &str, to: Value| {
+        *value.pointer_mut(pointer).unwrap() = to;
+    };
+    let mut variants = read("index.json")
+        .get("templates")
+        .and_then(Value::as_array)
+        .and_then(|entries| {
+            entries
+                .iter()
+                .find(|entry| entry.get("id") == Some(&json!("redis")))
+        })
+        .cloned()
+        .unwrap();
+    variants.as_object_mut().unwrap().insert(
+        "variants".to_owned(),
+        json!([
+            { "id": "single", "name": "Single", "description": "One server" },
+            { "id": "gated", "name": "Gated", "description": "Needs a feature", "requires": ["auth-gate"] },
+            { "id": "replicated", "name": "Replicated", "description": "Two servers" },
+        ]),
+    );
+    let mut hidden = variants.clone();
+    set(&mut hidden, "/id", json!("hidden"));
+    hidden
+        .pointer_mut("/variants/0")
+        .and_then(Value::as_object_mut)
+        .unwrap()
+        .insert("requires".to_owned(), json!(["auth-gate"]));
+    let index = json!({ "templates": [variants, hidden] });
+    let index = template_catalog::parse_index(&serde_json::to_vec(&index).unwrap()).unwrap();
+    let [entry] = index.templates.as_slice() else {
+        panic!("only redis is listed: {index:?}");
+    };
+    let ids: Vec<&str> = entry.variants.iter().map(|v| v.id.as_str()).collect();
+    assert_eq!(ids, ["single", "replicated"]);
+
+    let single = entry.variant(None).unwrap();
+    assert_eq!(single.map(|v| v.id.as_str()), Some("single"));
+    let replicated = entry.variant(Some("replicated")).unwrap();
+    let version = entry.version;
+    assert_eq!(
+        entry.spec_path(single),
+        format!("templates/redis/{version}.json")
+    );
+    assert_eq!(
+        entry.spec_path(replicated),
+        format!("templates/redis/{version}/replicated.json")
+    );
+    let missing = entry.variant(Some("gated")).unwrap_err();
+    assert_eq!(missing.code, RpcErrorCode::NotFound);
+
+    let mut spec = read(&entry.spec_path(None));
+    spec.as_object_mut()
+        .unwrap()
+        .insert("variant".to_owned(), json!("replicated"));
+    spec.pointer_mut("/services/0/template")
+        .and_then(Value::as_object_mut)
+        .unwrap()
+        .insert("variant".to_owned(), json!("replicated"));
+    let parsed =
+        template_catalog::parse_spec(entry, replicated, &serde_json::to_vec(&spec).unwrap())
+            .expect("the replicated spec reads as the replicated variant");
+    assert_eq!(
+        parsed
+            .services
+            .first()
+            .and_then(|service| service.template.as_ref())
+            .and_then(|stamp| stamp.variant.as_ref())
+            .map(|variant| variant.as_str()),
+        Some("replicated")
+    );
+    let wrong = template_catalog::parse_spec(entry, single, &serde_json::to_vec(&spec).unwrap())
+        .unwrap_err();
+    assert!(
+        wrong.message.contains("single variant"),
+        "{}",
+        wrong.message
+    );
+
+    set(&mut spec, "/services/0/template/variant", json!("single"));
+    let stamped =
+        template_catalog::parse_spec(entry, replicated, &serde_json::to_vec(&spec).unwrap())
+            .unwrap_err();
+    assert!(stamped.message.contains("stamped"), "{}", stamped.message);
 }

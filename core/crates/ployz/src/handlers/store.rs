@@ -1,6 +1,7 @@
 //! The Config Store access every authoring command shares: which Store, which
 //! Organization, the `--project`/`--env` scope, and IDs for creates.
 
+use crate::cluster::ClientExt as _;
 mod args;
 mod hints;
 mod refusal;

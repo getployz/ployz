@@ -22,16 +22,8 @@ use ployz_store::{
 };
 use serde_json::{Value, json};
 
-#[expect(dead_code, reason = "Each test file uses only some of these.")]
-#[path = "support/ci_key.rs"]
-mod ci_key;
-#[expect(
-    dead_code,
-    unused_imports,
-    reason = "This file's Engine answers only the Server list."
-)]
-#[path = "connect/support.rs"]
-mod engine;
+use crate::connect::support as engine;
+use crate::support::ci_key;
 
 /// Where the CLI's Config Store is.
 enum Target {

@@ -123,9 +123,11 @@ pub(super) fn init(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
     if matches.get_flag("types") {
         let files = types(&here)?;
         let shown = Written { files };
-        return out.reply(&shown, || {
-            ui::stream(format_args!("Wrote {}.", shown.files.join(", ")));
-        });
+        return out
+            .reply(&shown, || {
+                ui::stream(format_args!("Wrote {}.", shown.files.join(", ")));
+            })
+            .map_err(Into::into);
     }
     let file = here.join(FILE);
     if file.exists() {
@@ -212,6 +214,7 @@ pub(super) fn init(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
         ui::stream(format_args!("Wrote {}.", shown.files.join(", ")));
         followed.say();
     })
+    .map_err(Into::into)
 }
 
 fn volume(listing: &VolumeListing) -> Volume {

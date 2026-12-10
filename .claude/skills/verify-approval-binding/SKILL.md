@@ -128,12 +128,12 @@ Reread these when a diff touches them:
 - `dashboard/src/modules/machines/server-drain.server.ts`: `stillCovered`, `executeDrainOnce`, `requestServerDrain`, `previewServerDrain`.
 - `dashboard/src/modules/machines/server-operations.server.ts`: `drainPlan`, `drainRefusal`, `unseenDrain`.
 - `dashboard/src/modules/machines/server-drain-volumes.server.ts`: `noteDrainStays`, which runs after the Engine's answer and moves nothing.
-- `core/crates/ployz/src/drain.rs`: `preflight`'s first listing, `services_off`'s second, and `chosen_on`, which refuses an unlisted Server and any user Global on it, chosen or not.
-- `core/crates/ployz-core/src/service.rs`: `observed_global_slot`, and `core/crates/ployzd/src/machine/local_machine/admission.rs`: the `Scope::Full` arm (how a user's Global reaches a Drain).
+- `core/crates/ployz-client/src/drain.rs`: `preflight`'s first listing, `services_off`'s second, and `chosen_on`, which refuses an unlisted Server and any user Global on it, chosen or not.
+- `core/crates/ployz-core/src/service.rs`: `observed_global_slot`, and `core/crates/ployzd-core/src/machine/local_machine/admission.rs`: the `Scope::Full` arm (how a user's Global reaches a Drain).
 - `dashboard/src/modules/service-act/service-act.server.ts`: `claimServiceAct` (the table row above).
-- `core/crates/ployzd/src/machine/local_machine/turns.rs`: `admit_installation`, `finish_mutation`, `finish_shared`, `finish_admitted`, `finish_installed`, `exclusive_turn`.
-- `core/crates/ployzd/src/machine/local_machine.rs`: `require_management_access`.
-- `core/crates/ployzd/src/machine/local_machine/container.rs`: every `exclusive_turn()` call inside `finish_installed` work.
-- `core/crates/ployzd/src/machine/local_machine/management_client.rs`: `set_device`.
+- `core/crates/ployzd-core/src/machine/local_machine/turns.rs`: `admit_installation`, `finish_mutation`, `finish_shared`, `finish_admitted`, `finish_installed`, `exclusive_turn`.
+- `core/crates/ployzd-core/src/machine/local_machine.rs`: `require_management_access`.
+- `core/crates/ployzd-core/src/machine/local_machine/container.rs`: every `exclusive_turn()` call inside `finish_installed` work.
+- `core/crates/ployzd-core/src/machine/local_machine/management_client.rs`: `set_device`.
 
 Sync commit: `db6e1366e4170507b4a9da336b1b92399a28a520`, the `main` each function above was reread against. Code in the list that changed after it has not been rechecked.

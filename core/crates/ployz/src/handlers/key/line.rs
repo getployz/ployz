@@ -24,14 +24,16 @@ pub(super) fn add(
     refuse_elsewhere(leaf, layout.data_dir(), &line)?;
     if crate::provisioning::process_is_root() && !first_key_line::enrolled(layout.data_dir())? {
         first_key_line::rearm(layout.data_dir(), &line)?;
-        return out.reply(
-            &Armed {
-                waiting: line.hint(),
-            },
-            || {
-                crate::ui::stream(first_key_line::will_trust(&line));
-            },
-        );
+        return out
+            .reply(
+                &Armed {
+                    waiting: line.hint(),
+                },
+                || {
+                    crate::ui::stream(first_key_line::will_trust(&line));
+                },
+            )
+            .map_err(Into::into);
     }
     runtime()?.block_on(add_here(&layout.socket(), line, out))
 }
@@ -149,7 +151,7 @@ async fn add_here(
                 added.still_without.join(", ")
             ));
         }
-    })
+    }).map_err(Into::into)
 }
 
 #[cfg(test)]

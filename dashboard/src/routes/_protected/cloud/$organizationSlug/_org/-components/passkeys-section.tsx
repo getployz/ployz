@@ -9,12 +9,10 @@ import { SettingsSection } from "#/components/settings/settings-section";
 import { Alert, AlertTitle } from "#/components/ui/alert";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
 import { Skeleton } from "#/components/ui/skeleton";
 import { Spinner } from "#/components/ui/spinner";
 import { AddPasskeyFailed } from "#/modules/passkeys/add-passkey-failed";
-import { AskToBeTrusted } from "#/modules/passkeys/ask-trust";
-import { CopyBlock } from "#/modules/machines/add-server/copy-block";
+import { PasskeyTrustSteps } from "#/modules/passkeys/ask-trust";
 import type { SecurityFrom } from "#/modules/passkeys/passkey-trouble";
 import { useAddPasskey } from "#/modules/passkeys/use-add-passkey";
 import { endSession } from "#/modules/passkeys/browser-session";
@@ -112,7 +110,7 @@ export function PasskeyList({ organizationSlug, view, onAdd, adding = false, thi
         >
           <UntrustedServers servers={passkey.servers.map(({ server, approval }) => ({ server, trust: trustOf(approval) }))} />
           {passkey.servers.some((server) => server.approval === null)
-            ? <PasskeyTrustSteps organizationSlug={organizationSlug} passkey={passkey} from={view.approveFrom} />
+            ? <PasskeyTrustSteps organizationSlug={organizationSlug} passkey={passkey} from={view.approveFrom} canAsk={view.canAsk} />
             : null}
         </SettingsListItem>
       ))}
@@ -240,32 +238,6 @@ function UntrustedServers({ servers }: { servers: readonly ServerAnswer[] }) {
       ))}
       {missing.length > shown.length ? <li><Badge variant="outline">{missing.length - shown.length} more</Badge></li> : null}
     </ul>
-  );
-}
-
-function PasskeyTrustSteps({ organizationSlug, passkey, from }: { organizationSlug: string; passkey: PasskeyRow; from: PasskeysView["approveFrom"] }) {
-  return (
-    <div className="flex flex-col gap-2 pt-2">
-      <p className="text-sm text-muted-foreground">
-        {from === null
-          ? "Approve it from a device your servers trust:"
-          : <>Approve it from device <span className="font-mono">{from.device}</span>, active <RelativeTime date={new Date(from.lastActiveAt)} />:</>}
-      </p>
-      <CopyBlock value={`ployz device approve ${passkey.checkCode}`} />
-      {from === null
-        ? (
-          <Collapsible className="flex flex-col gap-2">
-            <CollapsibleTrigger render={<Button variant="link" size="sm" className="self-start" />}>
-              No trusted device? Add it on each server instead
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-              <CopyBlock value={`sudo ployz key add ${passkey.installLine}`} />
-            </CollapsibleContent>
-          </Collapsible>
-        )
-        : null}
-      <AskToBeTrusted organizationSlug={organizationSlug} passkey={passkey} />
-    </div>
   );
 }
 
