@@ -72,8 +72,7 @@ fn show_values_arg() -> clap::Arg {
     switch("show-values", None).help("Show variable values instead of hiding them")
 }
 
-/// Variable values stay out of the terminal and CI logs unless asked for, as a PR comment is public.
-fn hidden(matches: &ArgMatches, changes: &[ProjectChange]) -> Vec<ProjectChange> {
+fn env_values_hidden(matches: &ArgMatches, changes: &[ProjectChange]) -> Vec<ProjectChange> {
     let mut changes = changes.to_vec();
     if matches.get_flag("show-values") {
         return changes;
@@ -173,7 +172,7 @@ pub(super) fn plan(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
             )
         })?;
     }
-    let changes = hidden(matches, &view.changes);
+    let changes = env_values_hidden(matches, &view.changes);
     let shown = planned(&view, &project, &changes);
     let next = (!view.is_empty()).then(|| apply_hint(matches));
     let followed = Next::new(&shown, next);
@@ -229,7 +228,7 @@ pub(super) fn apply(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
     for domain in &view.post_batch_domains {
         store.write(domain)?;
     }
-    let changes = hidden(matches, &view.changes);
+    let changes = env_values_hidden(matches, &view.changes);
     let shown = planned(&view, &project, &changes);
     let next = (!view.is_empty()).then(|| store::next(matches, &["deploy"]));
     let followed = Next::new(&shown, next);
@@ -252,8 +251,6 @@ pub(super) fn apply(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
     })
 }
 
-/// A removal goes ahead on `--yes --confirm-destructive`, or the person's yes at the
-/// terminal; `--yes` alone never removes.
 fn confirm_removal(root: &ArgMatches, lines: &[String], question: &str) -> Result<(), Error> {
     let matches = leaf_matches(root);
     let yes = crate::yes::said(matches);
