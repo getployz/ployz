@@ -195,7 +195,7 @@ pub(crate) struct DiscoveryService {
     proxies: Arc<Proxies>,
     pub(super) management_clients: Arc<Mutex<Vec<ployz_core::ManagementClientLabel>>>,
     pub(super) management_client_outcome:
-        Arc<Mutex<Option<Result<ployz_core::SetManagementClientResponse, RpcError>>>>,
+        Arc<Mutex<Option<Result<ployz_core::SetManagementClientResponse, Status>>>>,
     pub(super) management_client_requests: Arc<Mutex<Vec<ployz_core::SetManagementClientRequest>>>,
     /// Inspect fails, so who manages the Machine can't be read.
     pub(super) inspect_fails: bool,
@@ -775,7 +775,7 @@ impl FakeMachine for DiscoveryService {
         self.management_client_requests.lock().unwrap().push(body);
         match outcome {
             Ok(response) => reply(response),
-            Err(error) => reply(error),
+            Err(status) => Err(status),
         }
     }
 

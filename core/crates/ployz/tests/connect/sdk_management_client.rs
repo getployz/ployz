@@ -11,12 +11,12 @@ use ployz::{
     sdk,
 };
 use ployz_core::{
-    ManagementCapability, ManagementClientLabel, ManagementIdentity, RpcError, RpcErrorCode,
+    FORBIDDEN_CODE, ManagementCapability, ManagementClientLabel, ManagementIdentity, RpcErrorCode,
     SetManagementClientRequest, SetManagementClientResponse,
 };
 use serde_json::{Value, json};
 use tokio::{sync::Notify, time::timeout};
-use tonic::transport::Channel;
+use tonic::{Status, transport::Channel};
 
 use super::sdk::advertised_description;
 use super::support::DiscoveryService;
@@ -157,18 +157,24 @@ async fn set_management_client_returns_capability_and_preserves_refusals() {
         }]
     );
 
-    *outcome.lock().unwrap() = Some(Err(RpcError::forbidden("only Cloud manages slots")));
+    *outcome.lock().unwrap() = Some(Err(Status::permission_denied("only Cloud manages slots")));
     let refusal = session
         .set_management_client(ManagementClientLabel::parse("cloud").unwrap())
         .await
         .expect_err("daemon refusal must propagate");
     assert!(!refusal.unanswered, "{refusal:?}");
-    assert_eq!(refusal.error.code, RpcErrorCode::from("forbidden"));
+    assert_eq!(refusal.error.code, RpcErrorCode::from(FORBIDDEN_CODE));
     assert!(
-        refusal.error.message.contains("only Cloud manages slots"),
+        refusal
+            .error
+            .to_string()
+            .contains("only Cloud manages slots"),
         "{refusal:?}"
     );
-    assert_eq!(refusal.error.details, Value::Null);
+    assert!(
+        refusal.error.details.get("reply_lost").is_none(),
+        "{refusal:?}"
+    );
 
     session.close().await;
     let closed = session
@@ -239,17 +245,17 @@ async fn clear_management_client_succeeds_preserves_refusals_and_handles_session
         }]
     );
 
-    *outcome.lock().unwrap() = Some(Err(RpcError::forbidden("only Cloud manages slots")));
+    *outcome.lock().unwrap() = Some(Err(Status::permission_denied("only Cloud manages slots")));
     let refusal = session
         .clear_management_client(label.clone())
         .await
         .expect_err("daemon refusal must propagate");
-    assert_eq!(refusal.code, RpcErrorCode::from("forbidden"));
+    assert_eq!(refusal.code, RpcErrorCode::from(FORBIDDEN_CODE));
     assert!(
-        refusal.message.contains("only Cloud manages slots"),
+        refusal.to_string().contains("only Cloud manages slots"),
         "{refusal:?}"
     );
-    assert_eq!(refusal.details, Value::Null);
+    assert!(refusal.details.get("reply_lost").is_none(), "{refusal:?}");
 
     session.close().await;
     let closed = session
