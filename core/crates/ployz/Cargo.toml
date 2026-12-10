@@ -40,6 +40,7 @@ ployz-build.workspace = true
 ployz-core.workspace = true
 ployz-decide.workspace = true
 ployz-agent-tools.workspace = true
+ployz-project.workspace = true
 ployz-store.workspace = true
 regex = "1.13.1"
 opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }

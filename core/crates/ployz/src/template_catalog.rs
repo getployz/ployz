@@ -60,8 +60,24 @@ impl Catalog {
     /// Returns `not_found` for an ID the catalog lacks, and `unavailable` when the catalog
     /// can't be reached or the spec can't be read.
     pub(crate) async fn spec(&self, id: &str) -> Result<TemplateSpec, RpcError> {
+        self.spec_at(id, None).await
+    }
+
+    /// Version `version` of template `id`, else its latest.
+    ///
+    /// # Errors
+    /// As [`Self::spec`]; a version the catalog never had is `unavailable`.
+    pub(crate) async fn spec_at(
+        &self,
+        id: &str,
+        version: Option<std::num::NonZeroU32>,
+    ) -> Result<TemplateSpec, RpcError> {
         let index = self.index().await?;
-        let entry = template_catalog::find(&index, id)?;
+        let mut entry = template_catalog::find(&index, id)?.clone();
+        if let Some(version) = version {
+            entry.version = version;
+        }
+        let entry = &entry;
         let url = self
             .url
             .join(&entry.spec_path())

@@ -646,8 +646,8 @@ async fn tools_list_serves_the_catalog_with_its_hints_and_schemas() {
     let listed = client.reply().await;
     let tools = listed["result"]["tools"].as_array().unwrap();
     let catalog = tools::catalog(&[]);
-    // The catalog, plus `send_feedback`.
-    assert_eq!(tools.len(), catalog.len() + 1, "{listed}");
+    // The catalog, plus `send_feedback`, `ployz_ts_plan` and `ployz_ts_apply`.
+    assert_eq!(tools.len(), catalog.len() + 3, "{listed}");
     for def in &catalog {
         let tool = tools
             .iter()
@@ -2071,7 +2071,7 @@ mod published {
         );
         assert_eq!(
             tools.len(),
-            tools::catalog(&[]).len() + agent_facing.len() + 2
+            tools::catalog(&[]).len() + agent_facing.len() + 4
         );
         for entry in &entries {
             let Some(tool) = named(&tools, name(entry)) else {
@@ -2599,7 +2599,7 @@ mod published {
         let tools = listed(&mut client, 2).await;
         assert_eq!(
             tools.len(),
-            tools::catalog(&[]).len() + agent_facing().len() + 2
+            tools::catalog(&[]).len() + agent_facing().len() + 4
         );
     }
 
@@ -2610,7 +2610,7 @@ mod published {
         let mut client =
             Client::initialized(on_published(&fake, home.path()).await, json!({})).await;
         let tools = listed(&mut client, 2).await;
-        assert_eq!(tools.len(), tools::catalog(&[]).len() + 2);
+        assert_eq!(tools.len(), tools::catalog(&[]).len() + 4);
         assert!(!home.path().join("published").exists());
     }
 }

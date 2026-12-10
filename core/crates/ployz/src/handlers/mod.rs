@@ -42,6 +42,8 @@ mod permissions;
 mod preview;
 pub(crate) mod private_access;
 pub(crate) mod project;
+mod project_file;
+mod project_init;
 pub(crate) mod recovery;
 pub(crate) mod region;
 pub(crate) mod review;
