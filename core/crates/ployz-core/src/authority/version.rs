@@ -62,8 +62,8 @@ pub struct ServiceVersion {
     pub from: Option<Start>,
 }
 
-/// What a CI or agent key may change of the version a person approved: what runs, its
-/// variables, and how it is stopped.
+/// What a CI or agent key may change of the version a person approved: what runs and its
+/// variables.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct Start {
@@ -77,9 +77,6 @@ pub struct Start {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<BTreeMap<String, EnvValue>>")]
     pub environment: BTreeMap<String, EnvValue>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub stop_signal: Option<String>,
 }
 
 impl Start {
@@ -90,7 +87,6 @@ impl Start {
             command: spec.container.command.clone(),
             entrypoint: spec.container.entrypoint.clone(),
             environment: spec.container.environment.clone(),
-            stop_signal: spec.container.stop_signal.clone(),
         }
     }
 
@@ -99,7 +95,6 @@ impl Start {
         spec.container.command.clone_from(&self.command);
         spec.container.entrypoint.clone_from(&self.entrypoint);
         spec.container.environment.clone_from(&self.environment);
-        spec.container.stop_signal.clone_from(&self.stop_signal);
     }
 }
 
@@ -453,12 +448,6 @@ fn changes_only_its_start(
     let (Some(parent), Some(from)) = (body.parent, &body.from) else {
         return false;
     };
-    let container = &requested.spec.container;
-    if container.stop_signal != from.stop_signal
-        && container.stop_signal.as_deref() != container.default_stop_signal()
-    {
-        return false;
-    }
     let mut spec = requested.spec.clone();
     from.set_on(&mut spec);
     PayloadDigest::of(&spec, namespace).is_ok_and(|digest| digest == parent)

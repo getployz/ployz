@@ -624,10 +624,6 @@ fn a_ci_key_changes_only_the_image_start_command_and_variables_of_its_parent() {
         ("command", json!({"command": ["serve", "--fast"]})),
         ("entrypoint", json!({"entrypoint": ["/bin/sh", "-c"]})),
         (
-            "command and its stop signal",
-            json!({"command": ["serve"], "stop_signal": "SIGTERM"}),
-        ),
-        (
             "variables",
             json!({"environment": {"MODE": "b", "VERSION": "1.31.2"}}),
         ),

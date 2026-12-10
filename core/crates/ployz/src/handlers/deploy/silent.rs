@@ -644,13 +644,6 @@ pub(super) fn children(
                     return Err(differs("container.command"));
                 }
                 (child.container.entrypoint, child.container.command) = runs;
-                let signal = planned.container.stop_signal.as_deref();
-                if signal != approved.container.stop_signal.as_deref()
-                    && signal != child.container.default_stop_signal()
-                {
-                    return Err(differs("container.stop_signal"));
-                }
-                child.container.stop_signal = signal.map(str::to_owned);
             }
             let mut runs = planned.clone();
             runs.container.image.clone_from(&child.container.image);

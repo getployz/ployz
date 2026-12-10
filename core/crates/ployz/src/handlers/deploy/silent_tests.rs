@@ -418,7 +418,7 @@ fn an_image_variable_and_start_command_edit_is_signed_and_a_server_admits_it() {
     let planned = with(
         &spec("nginx:2", "a"),
         json!({"environment": {"MODE": "a", "VERSION": "1.31.2"},
-               "command": ["serve", "--port", "80"], "stop_signal": "SIGTERM"}),
+               "command": ["serve", "--port", "80"]}),
     );
 
     let [posted] = sign(
@@ -467,7 +467,7 @@ fn a_variable_edit_keeps_the_digest_its_parent_ran_and_a_tag_needs_its_image() {
 fn a_plan_that_runs_another_value_or_command_than_typed_signs_nothing() {
     let approved = spec(P1, "a");
     let typed_plan = json!({"environment": {"MODE": "a", "VERSION": "1.31.2"},
-                            "command": ["serve", "--port", "80"], "stop_signal": "SIGTERM"});
+                            "command": ["serve", "--port", "80"]});
     let planted = [
         (
             "container.environment.VERSION",
