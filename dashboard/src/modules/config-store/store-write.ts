@@ -75,6 +75,7 @@ const SPANS = {
   approve_rule: false,
   deploy_preview: false,
   close_preview: false,
+  record_applied: false,
   batch: false,
 } satisfies Record<ConfigCommand["command"], boolean>;
 
@@ -94,6 +95,7 @@ function writtenRevision(written: ConfigWritten): number | null {
     case "restored":
     case "failed_over":
     case "started_anyway":
+    case "applied":
       return written.environment.revision;
     case "project":
     case "project_renamed":

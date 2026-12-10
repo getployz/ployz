@@ -4,6 +4,7 @@
 //! for its typed answer. Runners, GitHub builds and automation have methods of
 //! their own. Storage is its only I/O.
 
+mod applied;
 mod auto_rule;
 mod automation;
 mod branch;
@@ -28,6 +29,7 @@ mod permission;
 mod policy;
 mod pr_environment;
 mod project;
+mod project_plan;
 mod pull_request;
 mod query;
 mod region;
@@ -63,6 +65,7 @@ use std::collections::BTreeSet;
 
 use ployz_core::RpcError;
 
+pub use applied::{Applied, AppliedRecorded, Owned, RecordApplied};
 pub use auto_rule::{
     ApproveRule, ONLY_A_PERSON_SIGNS_RULES, RULE_APPROVE_GONE, RuleChange, RuleLine, RulePrior,
     RuleQuery, RuleState, RuleView, SavedRule, revoked_reason,
@@ -109,6 +112,9 @@ pub use image_freshness::{ImageFreshness, ImageObservation};
 pub use permission::Permission;
 /// A Compare row's id, as Sync names it.
 pub use ployz_core::config::RowId;
+pub use project_plan::{
+    ProjectChange, ProjectChangeKind, ProjectField, ProjectNode, ProjectPlanQuery, ProjectPlanView,
+};
 pub use pull_request::{
     ClosePreview, DeployPullRequestPreview, NotDeployed, OpenPreviewsQuery, OpenPreviewsView,
     PrPlansQuery, PrPlansView, PreviewLink, PreviewOutcome, PreviewPlan, PreviewRow,

@@ -166,6 +166,9 @@ in_environment!(
     Edit,
     Discard,
     Publish,
+    crate::RecordApplied,
+    RemoveService,
+    RemoveVolume,
 );
 
 /// Register every command. A row reads:
@@ -525,6 +528,11 @@ commands! {
         needs ChangesStage
         agent [environment_create]
         => crate::branch::sync(tx, who, c, trusted);
+    /// Record a project file's spec as what the Environment last applied.
+    RecordApplied(crate::RecordApplied) -> Applied(crate::AppliedRecorded)
+        needs ChangesStage
+        agent none "Only a project file apply records what it applied."
+        => crate::applied::record(tx, who, c, trusted);
     /// Set the Organization's Build Order, at once.
     SetBuildOrder(crate::SetBuildOrder) -> BuildOrder(crate::BuildOrderView)
         needs OrgSettings
@@ -686,6 +694,9 @@ batch_commands! {
     Edit(Edit);
     /// See [`Command::Discard`].
     Discard(Discard);
+    RemoveService(RemoveService);
+    RemoveVolume(RemoveVolume);
+    RecordApplied(crate::RecordApplied);
 }
 
 impl BatchCommand {
@@ -784,6 +795,7 @@ written! {
     Deployment(crate::DeploymentSummary),
     /// A public domain was given to a Service, or it already had it.
     DomainAdded(crate::DomainAdded),
+    Applied(crate::AppliedRecorded),
     /// A public domain was changed or removed.
     Domain(crate::DomainStaged),
     /// What a system event made the Store do.
@@ -888,6 +900,7 @@ touched! {
     crate::RuleView => |it| [Touched::Config(&it.environment.id)];
     crate::DomainStaged => |it| [Touched::Config(&it.environment.id)];
     crate::DomainAdded => |it| [Touched::Config(&it.written.environment.id)];
+    crate::AppliedRecorded => |it| [Touched::Config(&it.environment.id)];
     crate::Synced => |it| [Touched::Config(&it.into.id)];
     crate::EnvironmentAsksView => |it| [Touched::Asks(&it.environment)];
 }

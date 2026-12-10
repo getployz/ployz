@@ -534,94 +534,101 @@ impl TemplatePlanView {
         &mut self,
         secrets: &BTreeMap<String, String>,
     ) -> Result<(), RpcError> {
-        let mut by_service: BTreeMap<ServiceName, Vec<(&TemplateSecretSlot, &str)>> =
-            BTreeMap::new();
-        for slot in &self.secret_slots {
-            let TemplateSecretKind::UserInput { input_key } = &slot.kind else {
-                continue;
-            };
-            let Some(plaintext) = secrets.get(input_key) else {
-                return Err(error::invalid(
-                    format!("Missing secret value for input {input_key}"),
-                    json!({ "input": input_key }),
-                ));
-            };
-            by_service
-                .entry(slot.service_name.clone())
-                .or_default()
-                .push((slot, plaintext.as_str()));
+        seal_user_secrets(&mut self.batch, &self.secret_slots, secrets)
+    }
+}
+
+pub(crate) fn seal_user_secrets(
+    batch: &mut Batch,
+    slots: &[TemplateSecretSlot],
+    secrets: &BTreeMap<String, String>,
+) -> Result<(), RpcError> {
+    let mut by_service: BTreeMap<ServiceName, Vec<(&TemplateSecretSlot, &str)>> = BTreeMap::new();
+    for slot in slots {
+        let TemplateSecretKind::UserInput { input_key } = &slot.kind else {
+            continue;
+        };
+        let Some(plaintext) = secrets.get(input_key) else {
+            return Err(error::invalid(
+                format!("Missing secret value for input {input_key}"),
+                json!({ "input": input_key }),
+            ));
+        };
+        by_service
+            .entry(slot.service_name.clone())
+            .or_default()
+            .push((slot, plaintext.as_str()));
+    }
+    if by_service.is_empty() {
+        return Ok(());
+    }
+    let edit = batch.commands.iter_mut().find_map(|command| {
+        if let BatchCommand::Edit(edit) = command {
+            Some(edit)
+        } else {
+            None
         }
-        if by_service.is_empty() {
-            return Ok(());
+    });
+    let edit = match edit {
+        Some(edit) => edit,
+        None => {
+            batch.commands.push(BatchCommand::Edit(Edit {
+                environment: batch.environment.clone(),
+                expect: None,
+                changes: Vec::new(),
+            }));
+            let Some(BatchCommand::Edit(edit)) = batch.commands.last_mut() else {
+                unreachable!("Edit was just pushed");
+            };
+            edit
         }
-        let edit = self.batch.commands.iter_mut().find_map(|command| {
-            if let BatchCommand::Edit(edit) = command {
-                Some(edit)
-            } else {
-                None
-            }
+    };
+    for (service_name, entries) in by_service {
+        let path = SettingPath::parse(service_name.as_str())?;
+        let patch = edit.changes.iter_mut().find_map(|change| match change {
+            Change::Patch {
+                path: existing,
+                value: Value::Object(map),
+            } if *existing == path => Some(map),
+            Change::Set { .. }
+            | Change::Unset { .. }
+            | Change::Patch { .. }
+            | Change::Rename { .. } => None,
         });
-        let edit = match edit {
-            Some(edit) => edit,
+        let map = match patch {
+            Some(map) => map,
             None => {
-                self.batch.commands.push(BatchCommand::Edit(Edit {
-                    environment: self.batch.environment.clone(),
-                    expect: None,
-                    changes: Vec::new(),
-                }));
-                let Some(BatchCommand::Edit(edit)) = self.batch.commands.last_mut() else {
-                    unreachable!("Edit was just pushed");
+                edit.changes.push(Change::Patch {
+                    path,
+                    value: Value::Object(Map::new()),
+                });
+                let Some(Change::Patch {
+                    value: Value::Object(map),
+                    ..
+                }) = edit.changes.last_mut()
+                else {
+                    unreachable!("Patch object was just pushed");
                 };
-                edit
+                map
             }
         };
-        for (service_name, entries) in by_service {
-            let path = SettingPath::parse(service_name.as_str())?;
-            let patch = edit.changes.iter_mut().find_map(|change| match change {
-                Change::Patch {
-                    path: existing,
-                    value: Value::Object(map),
-                } if *existing == path => Some(map),
-                Change::Set { .. }
-                | Change::Unset { .. }
-                | Change::Patch { .. }
-                | Change::Rename { .. } => None,
-            });
-            let map = match patch {
-                Some(map) => map,
-                None => {
-                    edit.changes.push(Change::Patch {
-                        path,
-                        value: Value::Object(Map::new()),
-                    });
-                    let Some(Change::Patch {
-                        value: Value::Object(map),
-                        ..
-                    }) = edit.changes.last_mut()
-                    else {
-                        unreachable!("Patch object was just pushed");
-                    };
-                    map
-                }
+        let env = map
+            .entry("env".to_owned())
+            .or_insert_with(|| Value::Object(Map::new()));
+        let Some(env_map) = env.as_object_mut() else {
+            return Err(error::internal("Service patch env is not an object"));
+        };
+        for (slot, plaintext) in entries {
+            let value = SecretInput::Seal(plaintext.to_owned()).to_value();
+            let entry = if slot.exported {
+                json!({ "value": value, "exported": true })
+            } else {
+                value
             };
-            let env = map
-                .entry("env".to_owned())
-                .or_insert_with(|| Value::Object(Map::new()));
-            let Some(env_map) = env.as_object_mut() else {
-                return Err(error::internal("Service patch env is not an object"));
-            };
-            for (slot, plaintext) in entries {
-                let value = SecretInput::Seal(plaintext.to_owned()).to_value();
-                let entry = if slot.exported {
-                    json!({ "value": value, "exported": true })
-                } else {
-                    value
-                };
-                env_map.insert(slot.env_key.clone(), entry);
-            }
+            env_map.insert(slot.env_key.clone(), entry);
         }
-        Ok(())
     }
+    Ok(())
 }
 
 pub(crate) fn plan_query(
@@ -652,7 +659,22 @@ pub(crate) fn plan(
     environment: &Environment,
     query: &TemplatePlanQuery,
 ) -> Result<TemplatePlanView, RpcError> {
-    validate_template_spec(spec)?;
+    plan_named(spec, environment, query, Naming::Prefixed)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Naming {
+    Prefixed,
+    InPlace,
+}
+
+pub(crate) fn plan_named(
+    spec: &TemplateSpec,
+    environment: &Environment,
+    query: &TemplatePlanQuery,
+    naming: Naming,
+) -> Result<TemplatePlanView, RpcError> {
+    validate(spec, naming)?;
     let input_defs: BTreeMap<&str, &TemplateInput> = spec
         .inputs
         .iter()
@@ -663,8 +685,10 @@ pub(crate) fn plan(
     let service_keys: BTreeSet<&str> = spec.services.iter().map(|s| s.key.as_str()).collect();
     validate_domains(spec, &service_keys, &query.domains)?;
 
-    let (service_names, volume_names, config_names) =
-        assign_names(spec, environment, query.name.as_deref())?;
+    let (service_names, volume_names, config_names) = match naming {
+        Naming::Prefixed => assign_names(spec, environment, query.name.as_deref())?,
+        Naming::InPlace => declared_names(spec)?,
+    };
     let allowed_live_services: BTreeSet<&str> =
         service_names.values().map(ServiceName::as_str).collect();
     let live_to_key: BTreeMap<&str, &str> = service_names
@@ -680,19 +704,30 @@ pub(crate) fn plan(
         resolved_inputs: &resolved_inputs,
     };
 
+    let lineage_id = |existing: Option<&str>| match (naming, existing) {
+        (Naming::InPlace, Some(id)) => id.to_owned(),
+        _ => Uuid::new_v4().to_string(),
+    };
+    let working = &environment.working;
     let mut service_ids: BTreeMap<String, ServiceLineageId> = BTreeMap::new();
     for service in &spec.services {
-        let id = ServiceLineageId::parse(Uuid::new_v4().to_string())?;
+        let existing = working.services.iter().find(|s| s.slug == service.key);
+        let id = ServiceLineageId::parse(lineage_id(existing.map(|s| s.lineage_id.as_str())))?;
         service_ids.insert(service.key.clone(), id);
     }
     let mut volume_ids: BTreeMap<String, VolumeId> = BTreeMap::new();
     for volume in &spec.volumes {
-        let id = VolumeId::parse(Uuid::new_v4().to_string())?;
+        let existing = working.volumes.iter().find(|v| v.name == volume.key);
+        let id = VolumeId::parse(lineage_id(existing.map(|v| v.resource_lineage_id.as_str())))?;
         volume_ids.insert(volume.key.clone(), id);
     }
     let mut config_ids: BTreeMap<String, ConfigId> = BTreeMap::new();
     for config in &spec.configs {
-        let id = ConfigId::parse(Uuid::new_v4().to_string())?;
+        let existing = working
+            .configs
+            .iter()
+            .find(|c| c.name.as_str() == config.key);
+        let id = ConfigId::parse(lineage_id(existing.map(|c| c.resource_lineage_id.as_str())))?;
         config_ids.insert(config.key.clone(), id);
     }
 
@@ -1147,6 +1182,10 @@ pub(crate) fn plan(
 /// Returns `invalid_argument` if the template requires a feature this release doesn't have,
 /// or its inputs, service/volume/config keys, mounts, or groups are invalid.
 pub fn validate_template_spec(spec: &TemplateSpec) -> Result<(), RpcError> {
+    validate(spec, Naming::Prefixed)
+}
+
+fn validate(spec: &TemplateSpec, naming: Naming) -> Result<(), RpcError> {
     let unsupported = unsupported_features(&spec.requires);
     if !unsupported.is_empty() {
         return Err(error::invalid(
@@ -1157,7 +1196,7 @@ pub fn validate_template_spec(spec: &TemplateSpec) -> Result<(), RpcError> {
             json!({ "unsupported": unsupported }),
         ));
     }
-    if spec.services.is_empty() {
+    if naming == Naming::Prefixed && spec.services.is_empty() {
         return Err(error::invalid(
             "A template must declare at least one service",
             json!({}),
@@ -1567,6 +1606,33 @@ type AssignedNames = (
     BTreeMap<String, VolumeName>,
     BTreeMap<String, ConfigName>,
 );
+
+fn declared_names(spec: &TemplateSpec) -> Result<AssignedNames, RpcError> {
+    let services = spec
+        .services
+        .iter()
+        .map(|s| {
+            let name = ServiceName::parse(s.key.clone())
+                .map_err(|err| error::invalid(err.to_string(), json!({ "service": s.key })))?;
+            Ok((s.key.clone(), name))
+        })
+        .collect::<Result<_, RpcError>>()?;
+    let volumes = spec
+        .volumes
+        .iter()
+        .map(|v| Ok((v.key.clone(), VolumeName::parse(v.key.clone())?)))
+        .collect::<Result<_, RpcError>>()?;
+    let configs = spec
+        .configs
+        .iter()
+        .map(|c| {
+            let name = ConfigName::parse(c.key.clone())
+                .map_err(|err| error::invalid(err.to_string(), json!({ "config": c.key })))?;
+            Ok((c.key.clone(), name))
+        })
+        .collect::<Result<_, RpcError>>()?;
+    Ok((services, volumes, configs))
+}
 
 fn assign_names(
     spec: &TemplateSpec,

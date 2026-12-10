@@ -200,7 +200,10 @@ impl Store<'_> {
                 | BatchCommand::AttachConfig(_)
                 | BatchCommand::DetachConfig(_)
                 | BatchCommand::AddDomain(_)
-                | BatchCommand::Discard(_) => {}
+                | BatchCommand::Discard(_)
+                | BatchCommand::RemoveService(_)
+                | BatchCommand::RemoveVolume(_)
+                | BatchCommand::RecordApplied(_) => {}
             }
         }
         Ok(batch)
