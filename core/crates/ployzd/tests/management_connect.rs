@@ -1708,7 +1708,7 @@ async fn build_grant_contract() {
     )
     .await
     .unwrap();
-    let http = reqwest::Client::new();
+    let http = ployz_core::http_client();
     assert!(
         http.get(format!("http://{}/v2/", stranger.address()))
             .send()
@@ -1810,7 +1810,7 @@ async fn holder_contract() {
     let MintedKey::Holder { machine: dial } = minted.key else {
         panic!("a holder mint returns the Machine to dial, never a secret");
     };
-    let http = reqwest::Client::new();
+    let http = ployz_core::http_client();
     let blob = format!("/v2/ployz-build/web/blobs/sha256:{}", "a".repeat(64));
     let status = async |secret: [u8; 32], method: reqwest::Method, path: &str| {
         let registry = open_grant_registry(&BuildGrant::new(dial, secret), &machine.relay)
@@ -1852,7 +1852,7 @@ async fn a_build_grant_records_an_image_the_machine_already_holds() {
 
 async fn already_held_contract() {
     let machine = GrantMachine::start().await;
-    let http = reqwest::Client::new();
+    let http = ployz_core::http_client();
     let head = async |reference: String| {
         let (id, grant) = machine.mint();
         let registry = open_grant_registry(&grant, &machine.relay).await.unwrap();

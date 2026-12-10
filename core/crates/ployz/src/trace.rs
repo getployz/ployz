@@ -69,6 +69,7 @@ where
         None => {
             // The blocking client panics when built on an async runtime's thread.
             let built = std::thread::spawn(|| {
+                ployz_core::ensure_tls_provider();
                 opentelemetry_otlp::SpanExporter::builder()
                     .with_http()
                     .with_protocol(Protocol::HttpBinary)

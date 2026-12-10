@@ -192,6 +192,7 @@ impl InstallArgs {
 }
 
 fn main() -> ExitCode {
+    ployz_core::ensure_tls_provider();
     let args = Args::parse();
     if args.command.is_none() {
         StartupRefusal::beside(&args.socket).clear();

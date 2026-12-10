@@ -64,7 +64,7 @@ async fn api() -> GithubApi {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    GithubApi::with(reqwest::Client::new(), base)
+    GithubApi::with(ployz_core::http_client(), base)
 }
 
 async fn reachable(commit: &str) -> Result<(), SourceError> {

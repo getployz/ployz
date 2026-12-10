@@ -951,7 +951,7 @@ struct ReqwestAcmeClient {
 impl ReqwestAcmeClient {
     fn new() -> Result<Self, Error> {
         Ok(Self {
-            client: Client::builder()
+            client: ployz_core::http_client_builder()
                 .redirect(Policy::none())
                 .no_proxy()
                 .timeout(Duration::from_secs(30))

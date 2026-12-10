@@ -1,0 +1,4 @@
+disallowed-methods = [
+    { path = "reqwest::Client::new", reason = "use ployz_core::http_client() so the ring TLS provider is installed" },
+    { path = "reqwest::Client::builder", reason = "use ployz_core::http_client_builder() so the ring TLS provider is installed" },
+]

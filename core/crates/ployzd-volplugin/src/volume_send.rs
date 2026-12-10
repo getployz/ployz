@@ -777,7 +777,7 @@ esac
 
     /// `get` from the loopback source address `from`.
     async fn get_from(from: IpAddr, base: &str, path: &str) -> (StatusCode, String) {
-        let client = reqwest::Client::builder()
+        let client = ployz_core::http_client_builder()
             .local_address(from)
             .build()
             .unwrap();
@@ -1020,7 +1020,7 @@ esac
     async fn sends_an_origin_only_to_a_pull_that_claims_it() {
         let dir = TestDir::new("ployzd-volume-send");
         let (base, shutdown) = start(&dir, POOLS).await;
-        let client = reqwest::Client::new();
+        let client = ployz_core::http_client();
         let path = format!("{base}/volume-send/born?target=w-1-2");
         let claimed = client
             .get(&path)

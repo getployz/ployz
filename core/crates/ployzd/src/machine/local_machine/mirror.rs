@@ -480,7 +480,7 @@ impl LocalMachine {
             Err(error) => return Answer::Silent(inline(&error)),
         };
         let asked = async {
-            reqwest::Client::builder()
+            ployz_core::http_client_builder()
                 .connect_timeout(ASK_CONNECT)
                 .timeout(ASK_TIMEOUT)
                 .build()?

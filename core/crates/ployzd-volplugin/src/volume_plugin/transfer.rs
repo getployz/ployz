@@ -700,7 +700,7 @@ impl VolumeStorage {
         // Messages name the stream as `shown`, and reqwest's errors lose their URL, so a
         // resume token never leaves this Machine's request.
         let shown = format!("{address}{}", stream.shown());
-        let client = reqwest::Client::builder()
+        let client = ployz_core::http_client_builder()
             .connect_timeout(self.receive_stall)
             .read_timeout(self.receive_stall)
             .build()

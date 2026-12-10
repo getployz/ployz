@@ -84,7 +84,7 @@ async fn a_salts_fetch_is_signed_over_the_exact_bytes_cloud_receives() {
         .unwrap();
     let before = unix_seconds();
     pusher(&url)
-        .analytics_salts(&reqwest::Client::new())
+        .analytics_salts(&ployz_core::http_client())
         .await
         .unwrap();
 

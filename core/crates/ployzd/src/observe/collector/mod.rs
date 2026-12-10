@@ -107,7 +107,7 @@ impl Collector {
             machine_root,
             token_seconds,
             salts_retry_at: AtomicI64::new(0),
-            http: reqwest::Client::builder()
+            http: ployz_core::http_client_builder()
                 .timeout(SALTS_TIMEOUT)
                 .build()
                 .unwrap_or_default(),
@@ -355,7 +355,7 @@ fn remove_dir(path: &Path) -> io::Result<()> {
 
 async fn wait_healthy() -> Result<(), Error> {
     let url = format!("http://{}/", config::HEALTH_ADDRESS);
-    let client = reqwest::Client::new();
+    let client = ployz_core::http_client();
     tokio::time::timeout(HEALTH_TIMEOUT, async {
         loop {
             if client

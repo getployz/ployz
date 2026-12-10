@@ -1759,7 +1759,7 @@ mod tests {
             let (_stream, _) = listener.accept().await.unwrap();
             std::future::pending::<()>().await;
         });
-        let http = reqwest::Client::builder()
+        let http = ployz_core::http_client_builder()
             .connect_timeout(Duration::from_secs(1))
             .read_timeout(Duration::from_millis(100))
             .build()

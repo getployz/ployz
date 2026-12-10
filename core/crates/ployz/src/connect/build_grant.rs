@@ -77,7 +77,7 @@ impl GrantRegistry {
     }
 
     async fn fetch_sealed(&self) -> io::Result<Vec<u8>> {
-        let response = reqwest::Client::builder()
+        let response = ployz_core::http_client_builder()
             .no_proxy()
             .build()
             .map_err(io::Error::other)?

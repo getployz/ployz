@@ -38,7 +38,7 @@ impl Catalog {
                     .to_owned(),
             ))
         })?;
-        let client = reqwest::Client::builder()
+        let client = ployz_core::http_client_builder()
             .timeout(TIMEOUT)
             .build()
             .map_err(|err| RpcError::new(RpcErrorCode::Internal, err.to_string()))?;

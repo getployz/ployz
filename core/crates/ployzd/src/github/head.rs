@@ -78,7 +78,7 @@ impl GithubApi {
     /// # Errors
     /// Returns [`HeadError::Unavailable`] when the HTTPS client cannot be built.
     pub fn github() -> Result<Self, HeadError> {
-        let client = reqwest::Client::builder()
+        let client = ployz_core::http_client_builder()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
             .timeout(TIMEOUT)
@@ -93,7 +93,7 @@ impl GithubApi {
 
     #[cfg(feature = "verify-faults")]
     pub fn lab(base: Url) -> Result<Self, HeadError> {
-        let client = reqwest::Client::builder()
+        let client = ployz_core::http_client_builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(TIMEOUT)
             .build()

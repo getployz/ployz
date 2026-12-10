@@ -263,7 +263,7 @@ async fn jwks_host(bodies: Vec<Vec<u8>>) -> (Url, Arc<AtomicUsize>) {
 }
 
 fn keys_at(url: Url, refetch_floor: Duration) -> IssuerKeys {
-    IssuerKeys::with(reqwest::Client::new(), url, refetch_floor)
+    IssuerKeys::with(ployz_core::http_client(), url, refetch_floor)
 }
 
 #[tokio::test]

@@ -53,6 +53,7 @@ where
         .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
     // The blocking client panics when built on an async runtime's thread.
     let built = std::thread::spawn(move || {
+        ployz_core::ensure_tls_provider();
         let builder = opentelemetry_otlp::SpanExporter::builder()
             .with_http()
             .with_protocol(Protocol::HttpBinary)

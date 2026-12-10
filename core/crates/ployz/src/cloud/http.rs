@@ -47,7 +47,7 @@ impl Effect {
 /// A Cloud client with this CLI's User-Agent and connect timeout, for a request that
 /// takes at most `request_timeout`.
 pub(crate) fn builder(request_timeout: Duration) -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
+    ployz_core::http_client_builder()
         .user_agent(concat!("ployz-cli/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(request_timeout)
