@@ -211,7 +211,6 @@ impl SummaryRow {
         }
         self
     }
-
 }
 
 pub(super) enum Compared {

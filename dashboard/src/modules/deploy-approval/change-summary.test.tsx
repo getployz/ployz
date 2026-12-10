@@ -24,6 +24,17 @@ it("shows a service's risky changes before it is opened, and the rest under Show
   expect(screen.queryByText(/[{[]"/)).toBeNull();
 });
 
+it("shows a config's line-ending and bidi changes as visible marks, and offers the whole digest to copy", () => {
+  render(<ChangeList draft={SENTRY} names={new Map()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Show web" }));
+  fireEvent.click(screen.getByRole("button", { name: /View diff/ }));
+
+  expect(screen.getByText(/deny all;\\u\{202e\}/)).toBeTruthy();
+  expect(screen.getByText(/allow 10\.0\.0\.0\/8;\\r/)).toBeTruthy();
+  expect(screen.getByRole("img", { name: "No newline at end of file" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Copy digest" }).getAttribute("title")).toBe(`sha256:65645c7bb6a0${"2".repeat(52)}`);
+});
+
 it("names the service a sealed value comes from, never its ID", () => {
   render(<ChangeList draft={SEALED_ELSEWHERE} names={new Map([[POSTGRES, "postgres"]])} />);
   fireEvent.click(screen.getByRole("button", { name: "Show web" }));

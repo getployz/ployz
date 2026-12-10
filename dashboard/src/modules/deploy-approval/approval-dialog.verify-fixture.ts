@@ -960,6 +960,20 @@ export const SENTRY: VersionsDraft = {
             "kind": "ports",
             "ports": [
               {
+                "container": "3000",
+                "hostname": "acme.com",
+                "mark": "removed",
+                "protocol": "https",
+                "public": "443"
+              },
+              {
+                "container": "8080",
+                "hostname": "acme.com",
+                "mark": "added",
+                "protocol": "https",
+                "public": "443"
+              },
+              {
                 "container": "8080",
                 "hostname": "web.ada.ployz.test",
                 "mark": "added",
