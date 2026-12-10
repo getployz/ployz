@@ -3,12 +3,15 @@
 
 use std::path::{Path, PathBuf};
 
+use ployz_core::{SealedIdentity, SealingPublicKey, seal_value};
+use uuid::Uuid;
+
 use super::backend;
 use crate::{
-    Actor, ClusterDomain, ClusterDomainStatus, CreateProject, DiffQuery, DomainEvidence,
-    EnvironmentId, EnvironmentRef, Hostname, MissingTemplateSecret, OrganizationId, ProjectId,
-    ProjectName, SealingRecipient, TemplateIndex, TemplateIndexEntry, TemplatePlanQuery,
-    TemplateSpec, Trusted, template_catalog,
+    Actor, Batch, ClusterDomain, ClusterDomainStatus, ConfigStore, CreateProject, DiffQuery,
+    DomainEvidence, EnvironmentId, EnvironmentRef, Hostname, MissingTemplateSecret, OrganizationId,
+    ProjectId, ProjectName, SealingRecipient, SealingTargetsQuery, SealingTargetsView,
+    TemplateIndex, TemplateIndexEntry, TemplatePlanQuery, TemplateSpec, Trusted, template_catalog,
 };
 
 /// The fixture's directory, which holds `index.json`.
@@ -39,10 +42,10 @@ pub fn specs() -> Vec<TemplateSpec> {
         .collect()
 }
 
-/// Install every template `dir`'s `index.json` lists the way `ployz template install` and the
-/// dashboard do: read its index entry and spec, plan it into a fresh Project, commit the Batch
-/// and look for broken references. Each template's ID with ployz's refusal, or the secrets
-/// the person installing it must set.
+/// Install every template `dir`'s `index.json` lists the way `ployz template install` and
+/// the dashboard do: read its index entry and spec, plan it into a fresh Project, make and
+/// seal its generated secrets, commit the Batch and look for broken references. Each
+/// template's ID with ployz's refusal, or the secrets the person installing it must set.
 pub fn check(dir: &Path) -> Vec<(String, Result<Vec<MissingTemplateSecret>, String>)> {
     #[derive(serde::Deserialize)]
     struct Raw {
@@ -101,13 +104,14 @@ fn install(dir: &Path, entry: serde_json::Value) -> Result<Vec<MissingTemplateSe
             ..DomainEvidence::default()
         },
         sealing: Some(SealingRecipient {
-            public_key: ployz_core::SealingPublicKey::from_bytes([3; 32]),
+            public_key: RECIPIENT,
         }),
         ..Trusted::default()
     };
-    let planned = store
+    let mut planned = store
         .read(&who, &TemplatePlanQuery::of(spec))
         .map_err(|err| err.message)?;
+    seal_generated(&store, &who, &mut planned.batch)?;
     store
         .write_trusted(&who, &planned.batch, &trusted)
         .map_err(|err| err.message)?;
@@ -125,6 +129,52 @@ fn install(dir: &Path, entry: serde_json::Value) -> Result<Vec<MissingTemplateSe
     } else {
         Err(format!("it has broken references: {:?}", diff.broken))
     }
+}
+
+const RECIPIENT: SealingPublicKey = SealingPublicKey::from_bytes([3; 32]);
+
+fn seal_generated(store: &ConfigStore, who: &Actor, batch: &mut Batch) -> Result<(), String> {
+    let targets = store
+        .read(
+            who,
+            &SealingTargetsQuery::Edit {
+                environment: batch.environment.clone(),
+            },
+        )
+        .map_err(|err| err.message)?;
+    let SealingTargetsView::Edit {
+        organization,
+        environment,
+        services,
+    } = targets
+    else {
+        return Err("the Store answered an Edit's sealing targets with a Sync's".to_owned());
+    };
+    let environment_id = Uuid::parse_str(environment.id.as_str())
+        .map_err(|_| "the Environment has no ID a sealed value binds to".to_owned())?;
+    batch.seal_edits(services, |edit, services, _| {
+        edit.map_generated_secrets(
+            |err| err.message,
+            |secret| {
+                secret
+                    .seal_for(
+                        services,
+                        &environment,
+                        |err| err.message,
+                        |service, key, plaintext| {
+                            let identity = SealedIdentity {
+                                organization: organization.clone(),
+                                environment: environment_id,
+                                service,
+                            };
+                            seal_value(&RECIPIENT, &identity, key, plaintext)
+                                .map_err(|err| format!("{key}: {err}"))
+                        },
+                    )
+                    .map(Some)
+            },
+        )
+    })
 }
 
 /// The URL of the fixture's `index.json`, served over HTTP on this machine for as long as the
