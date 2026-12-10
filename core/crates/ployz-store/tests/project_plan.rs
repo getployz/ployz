@@ -3,12 +3,13 @@ use std::collections::BTreeMap;
 use ployz_core::{ConfigFileName, ConfigName, Keypair, RpcErrorCode, ServiceName};
 use ployz_store::testing::{backend, catalog};
 use ployz_store::{
-    Actor, BatchCommand, Change, ClusterDomain, ClusterDomainStatus, ConfigStore, CreateProject,
-    CreateService, CreateVolume, DomainEvidence, Edit, EnvironmentId, EnvironmentQuery,
-    EnvironmentRef, Hostname, OrganizationId, ProjectChangeKind, ProjectId, ProjectName,
-    ProjectNode, ProjectPlanQuery, ProjectPlanView, PutConfigFile, RenameVolume, SealingRecipient,
-    ServiceLineageId, SettingPath, TemplateConfig, TemplateEnvEntry, TemplateMount,
-    TemplateService, TemplateSource, TemplateSpec, TemplateVolume, Trusted, VolumeName,
+    Actor, AppliedQuery, BatchCommand, Change, ClusterDomain, ClusterDomainStatus, ConfigStore,
+    CreateProject, CreateService, CreateVolume, DomainEvidence, Edit, EnvironmentId,
+    EnvironmentQuery, EnvironmentRef, ForgetApplied, Hostname, OrganizationId, ProjectChangeKind,
+    ProjectId, ProjectName, ProjectNode, ProjectPlanQuery, ProjectPlanView, PutConfigFile,
+    RenameVolume, SealingRecipient, ServiceLineageId, SettingPath, TemplateConfig,
+    TemplateEnvEntry, TemplateMount, TemplateService, TemplateSource, TemplateSpec, TemplateVolume,
+    Trusted, VolumeName,
 };
 use serde_json::json;
 
@@ -110,6 +111,7 @@ fn plan(store: &ConfigStore, who: &Actor, spec: &TemplateSpec) -> ProjectPlanVie
                 environment: EnvironmentRef::default(),
                 spec: Box::new(spec.clone()),
                 source: "ployz.ts".to_owned(),
+                commit: Some("3f2a91c".to_owned()),
                 secret_inputs_provided: Default::default(),
             },
         )
@@ -460,4 +462,42 @@ fn what_the_file_stops_declaring_goes_and_the_rest_converges() {
     let empty = spec(Vec::new(), Vec::new());
     let planned = apply(&store, &who, &trusted, &empty);
     assert_eq!(removed(&planned), [(ProjectNode::Service, "web")]);
+}
+
+#[test]
+fn the_applied_view_shows_what_the_file_sets_until_it_is_forgotten() {
+    let (store, who, trusted) = shop();
+    let file = spec(
+        vec![service("web", &[("FOO", "1")]), service("worker", &[])],
+        Vec::new(),
+    );
+    apply(&store, &who, &trusted, &file);
+    set(&store, &who, "web.env.FOO", json!("2"));
+
+    let view = store.read(&who, &AppliedQuery::default()).unwrap();
+    let applied = view.applied.expect("an applied record");
+    assert_eq!(applied.commit.as_deref(), Some("3f2a91c"));
+    assert_eq!(
+        view.sets.get("web").and_then(|web| web.get("env")),
+        Some(&json!({ "FOO": "1" }))
+    );
+
+    store
+        .write(
+            &who,
+            &ForgetApplied {
+                environment: EnvironmentRef::default(),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        store.read(&who, &AppliedQuery::default()).unwrap().applied,
+        None
+    );
+    let planned = plan(
+        &store,
+        &who,
+        &spec(vec![service("web", &[("FOO", "1")])], Vec::new()),
+    );
+    assert_eq!(removed(&planned), [], "{:#?}", planned.changes);
 }

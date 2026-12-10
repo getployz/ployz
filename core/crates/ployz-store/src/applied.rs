@@ -6,7 +6,7 @@ use serde_json::json;
 use ts_rs::TS;
 
 use crate::error;
-use crate::id::EnvironmentId;
+use crate::id::{EnvironmentId, Principal};
 use crate::scope::{self, EnvironmentRef};
 use crate::storage::{Tx, json_text};
 use crate::{Actor, EnvironmentSummary, TemplateSpec, Trusted};
@@ -18,6 +18,10 @@ pub struct RecordApplied {
     pub environment: EnvironmentRef,
     pub spec: Box<TemplateSpec>,
     pub source: String,
+    /// The commit the file was read at, if it was in a repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub commit: Option<String>,
     pub serial: Option<u64>,
 }
 
@@ -27,6 +31,12 @@ pub struct Applied {
     pub source: String,
     /// Seconds since the Unix epoch.
     pub at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub by: Option<Principal>,
     pub serial: u64,
     pub owned: Owned,
 }
@@ -95,6 +105,8 @@ pub(crate) fn record(
         spec: (*c.spec).clone(),
         source: c.source.clone(),
         at: crate::storage::now(),
+        commit: c.commit.clone(),
+        by: who.principal.clone(),
         serial: serial.map_or(1, |serial| serial.saturating_add(1)),
         owned,
     };
@@ -111,6 +123,36 @@ pub(crate) fn record(
     Ok(AppliedRecorded {
         environment: environment.summary,
         source: c.source.clone(),
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ForgetApplied {
+    #[serde(default)]
+    pub environment: EnvironmentRef,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct AppliedForgotten {
+    pub environment: EnvironmentSummary,
+}
+
+pub(crate) fn forget(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    c: &ForgetApplied,
+) -> Result<AppliedForgotten, RpcError> {
+    let environment = scope::lock(tx, who, &c.environment)?;
+    crate::storage::ranked::take(crate::storage::ranked::Lock::environment(
+        &environment.summary.id,
+    ));
+    tx.execute(
+        "UPDATE config_environment SET applied = NULL WHERE id = ?1",
+        &[environment.summary.id.as_str().into()],
+    )?;
+    Ok(AppliedForgotten {
+        environment: environment.summary,
     })
 }
 

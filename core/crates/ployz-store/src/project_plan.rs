@@ -11,6 +11,7 @@ use ts_rs::TS;
 
 use crate::applied::{self, Applied, Owned};
 use crate::error;
+use crate::id::Principal;
 use crate::scope::{self, Environment, EnvironmentRef, EnvironmentSummary};
 use crate::settings::{ServiceSetting, SettingPath};
 use crate::storage::Tx;
@@ -30,6 +31,10 @@ pub struct ProjectPlanQuery {
     pub spec: Box<TemplateSpec>,
     /// Where the spec came from, such as `ployz.ts`, recorded with it on apply.
     pub source: String,
+    /// The commit the file was read at, recorded with it on apply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub commit: Option<String>,
     /// Secret input keys the caller holds and seals into `secretSlots` before
     /// writing `batch`.
     #[serde(default)]
@@ -654,6 +659,7 @@ fn plan(
         environment: env_ref.clone(),
         spec: query.spec.clone(),
         source: query.source.clone(),
+        commit: query.commit.clone(),
         serial: last.map(|applied| applied.serial),
     }));
 
@@ -1078,4 +1084,79 @@ fn removals(
         }
     }
     Ok(removed)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppliedQuery {
+    #[serde(default)]
+    pub environment: EnvironmentRef,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AppliedView {
+    pub environment: EnvironmentSummary,
+    pub applied: Option<AppliedSummary>,
+    /// What the last apply set on each Service it still owns, shaped as `get`'s values.
+    pub sets: BTreeMap<String, Map<String, Value>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AppliedSummary {
+    pub source: String,
+    pub commit: Option<String>,
+    pub by: Option<Principal>,
+    /// Seconds since the Unix epoch.
+    pub at: i64,
+}
+
+pub(crate) fn applied_query(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    query: &AppliedQuery,
+) -> Result<AppliedView, RpcError> {
+    let environment = scope::environment(tx, who, &query.environment)?;
+    let Some(applied) = applied::load(tx, &environment.summary.id)? else {
+        return Ok(AppliedView {
+            environment: environment.summary,
+            applied: None,
+            sets: BTreeMap::new(),
+        });
+    };
+    let planned = template::plan_named(
+        &applied.spec,
+        &environment,
+        &template_query(&query.environment, &applied.spec, BTreeSet::new()),
+        Naming::InPlace,
+    )?;
+    let working = &environment.working;
+    let sets = Desired::of(&planned.batch)
+        .patches
+        .into_iter()
+        .filter(|(name, _)| {
+            service(working, name).is_some_and(|existing| owns_service(Some(&applied), existing))
+        })
+        .map(|(name, mut patch)| {
+            if let Some(Value::Object(env)) = patch.get_mut("env") {
+                for value in env.values_mut() {
+                    if is_secret(value) {
+                        *value = json!({ "secret": true });
+                    }
+                }
+            }
+            (name, patch)
+        })
+        .collect();
+    Ok(AppliedView {
+        environment: environment.summary,
+        applied: Some(AppliedSummary {
+            source: applied.source,
+            commit: applied.commit,
+            by: applied.by,
+            at: applied.at,
+        }),
+        sets,
+    })
 }

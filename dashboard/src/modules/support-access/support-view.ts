@@ -183,6 +183,7 @@ function viewRedactions(shows: SupportShows): ViewRedactions {
       batch: { ...view.batch, commands: [] },
       changes: view.changes.map((change) => ({ ...change, fields: change.fields.map((field) => ({ ...field, from: null, to: null })) })),
     }),
+    applied: (view) => ({ ...view, sets: {} }),
   };
 }
 
@@ -232,6 +233,7 @@ export function writtenForSupport(written: ConfigWritten, shows: SupportShows): 
     case "removal_cancelled":
     case "pr_plans":
     case "applied":
+    case "applied_forgotten":
       return written;
   }
 }
