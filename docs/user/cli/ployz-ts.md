@@ -111,7 +111,9 @@ jobs:
 
 List every file `ployz.ts` imports under `paths`. The merge applies the plan the pull request's
 last commit showed, removals included. If `ployz.ts` or staging changed since, the job fails and
-stages nothing: re-run the pull request's check, then the job. Previews don't read `ployz.ts`; they
+stages nothing: re-run the pull request's check, then the job. A push that didn't come from a
+pull request stages nothing either; run `ployz apply` for it. Pull requests from forks get no
+plan, because GitHub doesn't give them your `PLOYZ_KEY`. Previews don't read `ployz.ts`; they
 copy staging as they always do.
 
 ## What the file owns

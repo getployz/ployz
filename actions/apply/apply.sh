@@ -4,7 +4,8 @@ set -euo pipefail
 merged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
     --jq '[.[] | select(.merged_at != null)][0] | select(. != null) | "\(.number) \(.head.sha)"')
 if [[ -z "$merged" ]]; then
-    exec ployz apply --project "$PLOYZ_PROJECT" --env "$PLOYZ_ENV" --file "$PLOYZ_FILE"
+    echo "::error::$GITHUB_SHA came from no merged pull request, so no reviewed plan exists. Nothing staged; run ployz apply yourself."
+    exit 1
 fi
 read -r number head <<<"$merged"
 
@@ -19,4 +20,4 @@ fi
 
 dir="$RUNNER_TEMP/ployz-merged"
 gh run download "$run" -R "$GITHUB_REPOSITORY" -n ployz-plan -D "$dir"
-ployz apply --file "$PLOYZ_FILE" --plan "$dir/ployz-plan.json" --yes
+ployz apply --project "$PLOYZ_PROJECT" --env "$PLOYZ_ENV" --file "$PLOYZ_FILE" --plan "$dir/ployz-plan.json" --yes
