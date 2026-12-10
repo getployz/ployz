@@ -150,6 +150,12 @@ impl SystemConnector {
         self.ssh_timeout = timeout;
         self
     }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn ssh_args_for_test(&self, destination: &crate::context::SshDestination) -> Vec<String> {
+        ssh_args(destination, None, None, SshMaster::Share, self.ssh_timeout)
+    }
 }
 
 impl SystemConnector {

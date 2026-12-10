@@ -1,6 +1,9 @@
 use std::time::Duration;
 
-use crate::connect::ConnectError;
+use crate::{
+    connect::{ConnectError, SystemConnector},
+    context::SshDestination,
+};
 
 #[test]
 fn missing_ssh_client_formats_cleanly_as_failure() {
@@ -13,7 +16,7 @@ fn missing_ssh_client_formats_cleanly_as_failure() {
 }
 
 #[test]
-fn ssh_timeout_flag_is_global_and_parses_seconds() {
+fn ssh_timeout_flag_is_global_and_reaches_transport_arguments() {
     for (args, seconds) in [
         (vec!["ployz", "ps"], 20),
         (vec!["ployz", "--ssh-timeout", "17", "ps"], 17),
@@ -25,6 +28,9 @@ fn ssh_timeout_flag_is_global_and_parses_seconds() {
         loop {
             let timeout = crate::cli::ssh_timeout(matches);
             assert_eq!(timeout, Duration::from_secs(seconds));
+            let connector = SystemConnector::default().with_ssh_timeout(timeout);
+            let args = connector.ssh_args_for_test(&SshDestination::parse("user@host").unwrap());
+            assert!(args.contains(&format!("ConnectTimeout={seconds}")));
             let Some((_, child)) = matches.subcommand() else {
                 break;
             };

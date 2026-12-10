@@ -18,6 +18,7 @@ disallowed-methods = [
     { path = "ployz_ui::out::Run::call", reason = "calling a Run hands out its writer: only Verb::call does, for the kind the command declares; name why" },
     { path = "ployz_ui::stream::async_stdout", reason = "unmasked: only the MCP server's JSON-RPC stream; name why" },
     { path = "ployz_core::Hint::from_details", reason = "reads hints another process wrote, a retry among them; a hint this CLI gives is typed" },
+    { path = "ployz_core::RetryCommand::rendered", reason = "build a retry from the command line clap parsed: crate::cli::Rerun, which keeps the flags given and withholds secrets" },
     { path = "ployz_connect::shown::Shown::verbatim", allow-invalid = true, reason = "a Shown never comes from text: output repeats a value only once it parsed into a Public type, else its placeholder" },
     { path = "reqwest::get", reason = "use ployz_core::http_client().get(...) so the ring TLS provider is installed" },
     { path = "reqwest::Client::new", reason = "use ployz_core::http_client() so the ring TLS provider is installed" },
