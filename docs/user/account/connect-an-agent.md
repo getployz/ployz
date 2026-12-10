@@ -3,27 +3,22 @@ title: Connect an agent to Ployz Cloud
 description: Give Claude, Codex or another MCP app the Ployz tools with a link, no CLI or token to install.
 ---
 
-An agent app that speaks MCP can use the Ployz tools straight from Ployz Cloud. You add one link,
+A chat app that speaks MCP, such as claude.ai or ChatGPT, can use the Ployz tools straight from Ployz Cloud. You add one link,
 sign in once in your browser, and pick the organization the agent works in. Nothing to install on
 your computer, and no token to copy.
 
 On a [Self-hosted Cloud](../self-hosting.md), use your own https address instead of
 `https://ployz.dev`, such as `https://cloud.example.com/mcp`.
 
-To give an agent the tools without a browser sign-in, use
-[`ployz mcp`](../cli/overview.md#give-the-agent-ployz-tools) instead. It acts as you, or as this
-computer's agent login when there is one, and can deploy on its own; see
-[Who can deploy](who-can-deploy.md).
+A coding agent on your computer, such as Claude Code or Codex, should use
+[`ployz mcp`](../cli/overview.md#give-the-agent-ployz-tools) instead. It can deploy on its own,
+while an agent connected by link always waits for you; see
+[Who can deploy](who-can-deploy.md#an-agent-connected-by-link).
 
 ## Connect
 
-1. Add `https://ployz.dev/mcp` to your agent as a remote MCP server. In Claude Code:
-
-   ```sh
-   claude mcp add --transport http ployz https://ployz.dev/mcp
-   ```
-
-   In other apps, look for **Add custom connector** or **Remote MCP server** and paste the link.
+1. Add `https://ployz.dev/mcp` to your app as a remote MCP server. Look for **Add custom
+   connector** or **Remote MCP server** and paste the link.
 2. The app opens Ployz in your browser. Sign in if you aren't already.
 3. Check that you recognize **Returns to**, where your approval goes, and **From**, the domain that
    serves the app's connection details, when the page shows it. An app can pick any name.
