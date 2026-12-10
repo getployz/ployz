@@ -1218,6 +1218,47 @@ async fn an_ended_session_removes_no_server_and_its_end_resends_harmlessly() {
     );
 }
 
+#[tokio::test]
+async fn a_removal_a_member_admitted_live_still_removes_after_its_session_ends() {
+    use ployz_core::authority::{OwnSession, RemovalApproval, RemovalTerms};
+    let fixture = fixture().await;
+    let (replicated, _server) = crate::corrosion::fake_cluster::store().await;
+    let machine = fixture.machine.clone().with_cluster(Some((
+        replicated,
+        crate::corrosion::AdminClient::new("/no/admin"),
+    )));
+    let operator = machine.at_operator_scope();
+    let now = Timestamp::now();
+    let grant = session(&fixture, now);
+    let removal = |machine: &str| {
+        let approval = RemovalApproval::drafted(&RemovalTerms {
+            cluster: fixture.cluster,
+            machine: ployz_core::MachineId::parse(machine.repeat(32)).unwrap(),
+            operation: ployz_core::OperationId::random(),
+            issued_at: now,
+            signer: SignerKey::Session(OwnSession::Session),
+        });
+        ployz_core::ForgetRequest {
+            machine_id: ployz_core::MachineId::parse(machine.repeat(32)).unwrap(),
+            approval: Some(Signed::in_session(&approval, &browser(), grant.clone()).unwrap()),
+        }
+    };
+    let (seen, unseen) = (removal("5"), removal("6"));
+    let first = operator.forget(seen.clone()).await;
+    assert!(!matches!(first, Err(Error::RemovalRefused(_))), "{first:?}");
+
+    end(&operator, &grant).await;
+    let again = operator.forget(seen).await;
+    assert!(
+        !matches!(again, Err(Error::RemovalRefused(_))),
+        "a Member saw it while the session was live: {again:?}"
+    );
+    assert!(matches!(
+        operator.forget(unseen).await,
+        Err(Error::RemovalRefused(AuthorityRefusal::SessionEnded))
+    ));
+}
+
 fn session_version(
     fixture: &Fixture,
     spec: &Value,
@@ -1359,6 +1400,27 @@ async fn a_deploy_signed_again_after_a_session_lapsed_admits_beside_the_lapsed_v
             Err(Error::DeployRefused(AuthorityRefusal::Expired))
         ),
         "a lapsed version no Member admitted stays refused alone"
+    );
+    let seen = session_version(&fixture, &spec, session(&fixture, now.plus(2)), now.plus(2));
+    let late = session_version(&fixture, &spec, session(&fixture, now.plus(3)), now.plus(3));
+    let witness = |version: &Signed<ServiceVersion>| {
+        ployz_core::authority::SessionWitness::of(version).unwrap()
+    };
+    operator
+        .keep_witnesses(&[witness(&seen)], now.plus(4))
+        .await;
+    operator.keep_witnesses(&[witness(&late)], later).await;
+    let placed = admit(vec![seen]).await;
+    assert!(
+        placed.is_ok(),
+        "a Member saw it signed while the session was live: {placed:?}"
+    );
+    assert!(
+        matches!(
+            admit(vec![late]).await,
+            Err(Error::DeployRefused(AuthorityRefusal::Expired))
+        ),
+        "seen only after its session lapsed"
     );
     let early = now.plus(16 * 60 * 1000 - 1);
     let retry = session_version(&fixture, &spec, session(&fixture, early), early);

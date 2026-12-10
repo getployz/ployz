@@ -176,12 +176,15 @@ impl CopyStep {
         Ok((body, bundle))
     }
 
-    /// The restore `terms` names as step 0 of a bundle a passkey answers.
+    /// The restore `terms` names as step 0 of a bundle `signer` answers.
     ///
     /// # Errors
     /// Returns a body that has no canonical form.
-    pub fn passkey_step(terms: &CopyTerms) -> Result<CopyDraft, super::canonical::CanonicalError> {
-        let (body, bundle) = Self::drafted(terms, SignerKey::Passkey(super::OwnPrompt::Passkey))?;
+    pub fn step(
+        terms: &CopyTerms,
+        signer: SignerKey,
+    ) -> Result<CopyDraft, super::canonical::CanonicalError> {
+        let (body, bundle) = Self::drafted(terms, signer)?;
         Ok(CopyDraft {
             step: super::canonical::to_canonical(&body)?,
             bundle: super::canonical::to_canonical(&bundle)?,

@@ -22,12 +22,19 @@ export const Removal = Schema.declare<Signed>((value): value is Signed => isRemo
 const isCopy = Schema.is(Schema.Struct({
   body: Schema.String.check(Schema.isMaxLength(4096)),
   signatures: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(1)),
-  proposal: Schema.Struct({ body: Schema.String.check(Schema.isMaxLength(4096)), signatures: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(1)), assertions: Schema.Array(Assertion).check(Schema.isMaxLength(1)) }),
+  proposal: Schema.Struct({ body: Schema.String.check(Schema.isMaxLength(4096)), signatures: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(1)), assertions: Schema.optional(Schema.Array(Assertion).check(Schema.isMaxLength(1))) }),
 }));
+const isSessionSigned = Schema.is(Schema.Struct({
+  body: Schema.String.check(Schema.isMaxLength(4096)),
+  signatures: Schema.Array(Schema.Struct({ key: Schema.String, signature: Schema.String })).check(Schema.isMaxLength(1)),
+  session: Schema.Struct({ body: Schema.String.check(Schema.isMaxLength(4096)), signatures: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(0)), assertions: Schema.Array(Assertion).check(Schema.isMaxLength(1)) }),
+}));
+const SessionSigned = Schema.declare<Signed>((value): value is Signed => isSessionSigned(value));
+
 export const RollbackCopy = Schema.declare<Signed>((value): value is Signed => isCopy(value));
 
 export const Decision = Schema.Union([
-  Schema.Struct({ approve: Schema.Struct({ passkey: Schema.optional(Assertion), seen: Schema.optional(Schema.String), versions: Versions, rule: Schema.optional(Saved), selected: Picks, removal: Schema.optional(Removal), copy: Schema.optional(RollbackCopy) }) }),
+  Schema.Struct({ approve: Schema.Struct({ passkey: Schema.optional(Assertion), session: Schema.optional(SessionSigned), seen: Schema.optional(Schema.String), versions: Versions, rule: Schema.optional(Saved), selected: Picks, removal: Schema.optional(Removal), copy: Schema.optional(RollbackCopy) }) }),
   Reject,
 ]);
 

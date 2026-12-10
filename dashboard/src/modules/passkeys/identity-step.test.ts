@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { hostIdentityStep, identityAsk, identityStep } from "./identity-step";
-import { signWithPasskey } from "./passkey-statement";
+import { passkeyPrompt, statementChallenge } from "./passkey-statement";
 
 let unhost = () => {};
 afterEach(() => unhost());
@@ -50,10 +50,10 @@ it("opens a direct prompt from the press itself, with no card in front of it", a
   vi.stubGlobal("navigator", { credentials: { get } });
   vi.stubGlobal("location", { hostname: "localhost" });
   try {
-    const signed = await signWithPasskey("{}", "workflow", undefined, "skipped");
+    const assertion = await passkeyPrompt(await statementChallenge("{}", "workflow"));
     expect(get).toHaveBeenCalledTimes(1);
     expect(identityAsk.current()).toBeNull();
-    expect(signed.assertions).toHaveLength(1);
+    expect(assertion).toBeDefined();
   } finally {
     vi.unstubAllGlobals();
   }

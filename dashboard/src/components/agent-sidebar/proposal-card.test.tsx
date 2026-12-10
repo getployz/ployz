@@ -6,14 +6,15 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as functions from "#/modules/proposals/proposals.functions";
 import * as statement from "#/modules/proposals/proposal-statement";
 import * as removals from "#/modules/machines/removal-approval";
+import { approved } from "#/modules/passkeys/browser-session.test-fixture";
 import { ProposalCard } from "./proposal-card";
 import type { ProposalView } from "#/modules/proposals/proposals.queries";
 
 const decide = vi.spyOn(functions, "decideProposalServerFn");
 const passkey = { credential_id: "c", authenticator_data: "a", client_data_json: "d", signature: "s" };
-const sign = vi.spyOn(statement, "signProposal").mockResolvedValue({ passkey });
+const sign = vi.spyOn(statement, "signProposal").mockResolvedValue(approved({ passkey }));
 const removal = { body: "removal", signatures: [], assertions: [passkey] };
-const signRemoval = vi.spyOn(removals, "signRemovalInOrganization").mockResolvedValue(removal);
+const signRemoval = vi.spyOn(removals, "signRemovalInOrganization").mockResolvedValue(approved(removal));
 afterEach(() => { cleanup(); decide.mockReset(); sign.mockClear(); signRemoval.mockClear(); });
 
 const stop = { verb: "stop" as const, service: "web", only: null, namespace: "shop-prod-a1b2", runtime: "web" };

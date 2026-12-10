@@ -49,7 +49,7 @@ How serious a report is depends on which of these lines it crosses.
 ## In scope
 
 - Someone who isn't signed in reads or changes data, or runs code.
-- **Ployz Cloud, or a Cloud-only credential (session, agent token), on its own and at any moment, gets secrets or Volume data out, adds a Server, a Device or a key your Servers accept signatures from, or gets a Server to run a workload without a trusted signature for it.** This is the one we most want to hear about. A dashboard session in the 15 minutes after someone used their passkey counts as that person's signature for deploys and Server removals; outside those 15 minutes, or for anything else, Cloud alone doing any of this is in scope.
+- **Ployz Cloud, or a Cloud-only credential (session, agent token), on its own and at any moment, gets secrets or Volume data out, adds a Server, a Device or a key your Servers accept signatures from, or gets a Server to run a workload without a trusted signature for it.** This is the one we most want to hear about. A dashboard session in the 15 minutes after someone used their passkey counts as that person's signature for what the dashboard signs, except changes to who and what your Servers trust (Servers, devices, keys, Private Access, backups and the Sealing Key's recovery), which take the passkey itself. What a session signed stands after those 15 minutes only if a Server saw it signed within them. Cloud alone doing any of this otherwise, or stretching or widening a session, is in scope.
 - A CI key changes anything beyond the image of a signed version, or removes something.
 - A member gets past a Protected environment's approval, or past a permission rule.
 - A user of one Organization reads or changes another Organization's resources.

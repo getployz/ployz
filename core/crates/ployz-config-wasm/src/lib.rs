@@ -265,6 +265,10 @@ pub fn login_approval_body(input: &str) -> Result<String, JsError> {
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
+fn signer_key(signer: &str) -> Result<SignerKey, JsError> {
+    serde_json::from_str(signer).map_err(|error| JsError::new(&error.to_string()))
+}
+
 /// The grant a passkey answers to start a session for a browser's key, in canonical form, by
 /// the ployz-core code the Servers run.
 ///
@@ -293,48 +297,49 @@ pub fn end_session_body(grant: &str) -> Result<String, JsError> {
     .map_err(|error| JsError::new(&error.to_string()))
 }
 
-/// The removal of one Mirror as step 0 of a bundle a passkey answers, as
-/// [`MirrorStopStep::passkey_step`] builds it: the step body and the bundle, each canonical.
+/// The removal of one Mirror as step 0 of a bundle a passkey or session answers, as
+/// [`MirrorStopStep::step`] builds it: the step body and the bundle, each canonical.
 ///
 /// # Errors
 /// Rejects malformed terms.
 #[wasm_bindgen]
-pub fn mirror_stop_step(input: &str) -> Result<String, JsError> {
+pub fn mirror_stop_step(input: &str, signer: &str) -> Result<String, JsError> {
     let terms: MirrorStopTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    let draft =
-        MirrorStopStep::passkey_step(&terms).map_err(|error| JsError::new(&error.to_string()))?;
+    let draft = MirrorStopStep::step(&terms, signer_key(signer)?)
+        .map_err(|error| JsError::new(&error.to_string()))?;
     serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
 }
 
 #[wasm_bindgen]
-pub fn confirmation_step(input: &str) -> Result<String, JsError> {
+pub fn confirmation_step(input: &str, signer: &str) -> Result<String, JsError> {
     let terms: ConfirmationTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    let draft =
-        ConfirmationStep::passkey_step(&terms).map_err(|error| JsError::new(&error.to_string()))?;
+    let draft = ConfirmationStep::step(&terms, signer_key(signer)?)
+        .map_err(|error| JsError::new(&error.to_string()))?;
     serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
 }
 
 #[wasm_bindgen]
-pub fn retire_step(input: &str) -> Result<String, JsError> {
+pub fn retire_step(input: &str, signer: &str) -> Result<String, JsError> {
     let terms: RetireTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    let draft =
-        RetireStep::passkey_step(&terms).map_err(|error| JsError::new(&error.to_string()))?;
+    let draft = RetireStep::step(&terms, signer_key(signer)?)
+        .map_err(|error| JsError::new(&error.to_string()))?;
     serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
 }
 
-/// A restore of one point into a new Volume as step 0 of a bundle a passkey answers, as
-/// [`CopyStep::passkey_step`] builds it: the step body and the bundle, each canonical.
+/// A restore of one point into a new Volume as step 0 of a bundle a passkey or session answers, as
+/// [`CopyStep::step`] builds it: the step body and the bundle, each canonical.
 ///
 /// # Errors
 /// Rejects malformed terms.
 #[wasm_bindgen]
-pub fn copy_step(input: &str) -> Result<String, JsError> {
+pub fn copy_step(input: &str, signer: &str) -> Result<String, JsError> {
     let terms: CopyTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    let draft = CopyStep::passkey_step(&terms).map_err(|error| JsError::new(&error.to_string()))?;
+    let draft = CopyStep::step(&terms, signer_key(signer)?)
+        .map_err(|error| JsError::new(&error.to_string()))?;
     serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
 }
 
@@ -371,7 +376,7 @@ struct JoinInput {
     expires_at: Timestamp,
 }
 
-/// The waiting `join` as step 0 of a bundle a passkey answers, as
+/// The waiting `join` as step 0 of a bundle a passkey or session answers, as
 /// [`JoinApproval::passkey_step`] builds it: the step body and the bundle, each canonical.
 ///
 /// # Errors

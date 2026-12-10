@@ -255,12 +255,12 @@ impl LocalMachine {
                 if !record.has_cluster_identity() {
                     return Err(Error::NotParticipating);
                 }
-                let trusted = record.trusted_keys();
                 let read = Timestamp::now();
-                let now = switch.approvals.observed_now(move || read).await?;
+                let clock = switch.approval_clock(&request.step).await?;
+                let now = clock.now;
                 let facts = CopyFacts {
-                    trusted: &trusted,
-                    cluster: switch.cluster_key(record.phase()),
+                    trusted: &clock.trusted,
+                    cluster: clock.cluster,
                     machine: record.id(),
                     now,
                 };
@@ -275,6 +275,7 @@ impl LocalMachine {
                 // Opened once the step is admitted, so a refused one opens no preview.
                 switch.open_preview_arrival(&request.seed.into).await?;
                 switch.approvals.take_copy(&verified).await?;
+                switch.keep_unseen(&clock).await;
                 let step = &verified.step;
                 if step.backup.is_some() && from == CopySource::Point {
                     return Ok(Admitted::Backup(Box::new(request), verified.digest));
@@ -423,15 +424,15 @@ impl LocalMachine {
         let approval = approval.ok_or(Error::TrashRefused(AuthorityRefusal::Unsigned {
             purpose: Purpose::Workflow,
         }))?;
-        let record = self.record();
-        let trusted = record.trusted_keys();
+        let clock = self.approval_clock(approval).await?;
         let facts = TrashFacts {
-            trusted: &trusted,
-            cluster: self.cluster_key(record.phase()),
-            machine: record.id(),
-            now: self.approvals.observed_now(Timestamp::now).await?,
+            trusted: &clock.trusted,
+            cluster: clock.cluster,
+            machine: self.record().id(),
+            now: clock.now,
         };
         let approver = trash::verify(approval, ask, &facts).map_err(Error::TrashRefused)?;
+        self.keep_unseen(&clock).await;
         tracing::info!(%approver, "Trash change approved");
         Ok(())
     }

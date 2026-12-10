@@ -1,4 +1,4 @@
-import type { PasskeyAssertion, PostedVersion, SavedRule } from "@ployz/sdk";
+import type { PasskeyAssertion, PostedVersion, SavedRule, Signed } from "@ployz/sdk";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DestroyedItem, DestroysList } from "#/components/agent-sidebar/decision-parts";
@@ -8,11 +8,13 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Skeleton } from "#/components/ui/skeleton";
 import { Spinner } from "#/components/ui/spinner";
 import { ProblemAlert, SecurityHint } from "#/modules/passkeys/passkey-problem";
-import { askPasskey } from "#/modules/passkeys/passkey-statement";
+import type { Approval } from "#/modules/passkeys/browser-session";
+import { askPasskey, problemOf } from "#/modules/passkeys/passkey-statement";
+import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { fillDeployServerFn } from "#/modules/proposals/proposals.functions";
 import { DEPLOY_MOVED, isDeploy } from "#/modules/proposals/proposal";
-import { proposalStatement, signProposal, statementOperation } from "#/modules/proposals/proposal-statement";
+import { decideApproved, proposalStatement, signProposal, statementOperation } from "#/modules/proposals/proposal-statement";
 import { destroyedLine, droppedLine, prunes, type StoreReview } from "#/modules/deploy-approval/review";
 import { useMinute } from "#/hooks/use-minute";
 import { lossMoment } from "#/utils/relative-time";
@@ -26,7 +28,7 @@ import { fillPending } from "./fill-pending";
 import { RuleSummaryList, ruleApproves, ruleSource } from "./rule-summary";
 import { ownerLookup, withdrawnFrom } from "./source-step";
 
-type Approval = { passkey?: PasskeyAssertion; versions?: PostedVersion[]; rule?: SavedRule; selected?: SignedPick[] };
+type Approved = Approval<{ passkey?: PasskeyAssertion; session?: Signed; versions?: PostedVersion[]; rule?: SavedRule; selected?: SignedPick[] }>;
 
 type Page =
   | { readonly kind: "reading" }
@@ -51,7 +53,8 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
   const [problem, setProblem] = useState<Problem | null>(null);
   const [busy, setBusy] = useState<"passkey" | "sending" | "denying" | null>(null);
   const [round, setRound] = useState(0);
-  const [kept, setKept] = useState<{ readonly prepared: Prepared; readonly approval: Approval } | null>(null);
+  const [kept, setKept] = useState<{ readonly prepared: Prepared; readonly approval: Approved } | null>(null);
+  const owner = useSessionOwner(organizationSlug);
   const step = proposal?.steps[0];
   const waiting = proposal?.status === "presented" && step !== undefined && isDeploy(step);
   const command = waiting ? step.deploy.command : null;
@@ -128,7 +131,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
     let approval = answered;
     if (approval === null) {
       setBusy("passkey");
-      const answer = await askPasskey<Approval>(() => prepared.kind === "ask" ? signVersions(prepared.ask) : signProposal(proposal));
+      const answer = await askPasskey<Approved>(() => prepared.kind === "ask" ? signVersions(prepared.ask, owner) : signProposal(queryClient, organizationSlug, owner, proposal));
       if (!answer.ok) {
         setBusy(null);
         return setProblem(answer.problem);
@@ -137,7 +140,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
     }
     setBusy("sending");
     try {
-      const decided = await decideProposal(organizationSlug, id, { approve: approval });
+      const decided = await decideApproved(approval, (approve) => decideProposal(organizationSlug, id, { approve }));
       if (decided.ok) {
         warnHeld(prepared.kind === "admit" ? prepared.held : prepared.ask.held);
         return await landProposal(queryClient, organizationSlug, id, decided.decided);
@@ -149,6 +152,8 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
       setProblem(decided);
       setPage({ kind: "reading" });
       setRound((current) => current + 1);
+    } catch (error) {
+      setProblem(problemOf(error, () => "Couldn't approve this deploy. Try again."));
     } finally {
       setBusy(null);
     }

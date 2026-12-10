@@ -11,7 +11,10 @@
 
 use std::num::NonZeroU8;
 
-use ployz_core::authority::{AutoDeployRule, ChargedAuthority, CommitApproval, RuleId, Signed};
+use ployz_core::authority::{
+    AuthorityRefusal, AutoDeployRule, ChargedAuthority, CommitApproval, RuleId, SessionClock,
+    Signed, Statement, Timestamp,
+};
 use ployz_core::{MachineId, Namespace, PreviewNamespace, RpcError};
 
 use super::*;
@@ -144,19 +147,43 @@ pub(super) fn signed(rule: &Signed<AutoDeployRule>, trusted: &Trusted) -> Result
             "Ployz Cloud couldn't read which keys your Servers trust: try again",
         ));
     };
-    let keys = signers.keys();
+    let keys = signers.keys().with_session_clock(SessionClock::unwitnessed(
+        cluster.public_key,
+        Timestamp::now(),
+    ));
     let opened = ployz_core::authority::version::Budget::default()
         .charge(rule, &keys)
         .and_then(|charged| {
             ployz_core::authority::rule::verify_signature(charged, Some(cluster.public_key))
         });
-    if opened.is_err() {
-        return Err(error::invalid(
-            "Your Servers wouldn't accept this preview rule's signature: sign it again",
-            json!({}),
-        ));
+    if let Err(refusal) = opened {
+        return Err(session_over(rule, &refusal).unwrap_or_else(|| {
+            error::invalid(
+                "Your Servers wouldn't accept this preview rule's signature: sign it again",
+                json!({}),
+            )
+        }));
     }
     Ok(())
+}
+
+fn session_over<T: Statement>(
+    statement: &Signed<T>,
+    refusal: &AuthorityRefusal,
+) -> Option<RpcError> {
+    (statement.carries_session()
+        && matches!(
+            refusal,
+            AuthorityRefusal::Expired
+                | AuthorityRefusal::SessionEnded
+                | AuthorityRefusal::SessionNotStarted
+        ))
+    .then(|| {
+        error::invalid(
+            format!("The session that approved this is over ({refusal}): sign it again"),
+            json!({}),
+        )
+    })
 }
 
 pub(super) const PRODUCTION: &str = "Previews never start from the Project's default Environment";
@@ -288,7 +315,10 @@ fn approved(
             "Ployz Cloud couldn't read which keys your Servers trust: try again",
         ));
     };
-    let keys = signers.keys();
+    let keys = signers.keys().with_session_clock(SessionClock::unwitnessed(
+        cluster.public_key,
+        Timestamp::now(),
+    ));
     let commit = ployz_core::authority::CommitSha::parse(head.as_str())
         .map_err(|_| error::corrupt("pull request head"))?;
     let checked = ployz_core::authority::version::Budget::default()
@@ -303,6 +333,7 @@ fn approved(
         });
     match (checked, approval.open()) {
         (Ok(()), Ok(approved)) => Ok(approved.namespace),
+        (Err(refusal), _) => Err(session_over(approval, &refusal).unwrap_or_else(stale_approval)),
         _ => Err(stale_approval()),
     }
 }

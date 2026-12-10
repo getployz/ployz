@@ -10,7 +10,7 @@ import { Button } from "#/components/ui/button";
 import { buttonVariants } from "#/components/ui/button-variants";
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "#/components/ui/item";
 import { Spinner } from "#/components/ui/spinner";
-import { callbackTarget, loginSession, postLogin, signLogin } from "#/modules/login-gate/login-approval";
+import { approveLogin, callbackTarget, loginSession, postLogin } from "#/modules/login-gate/login-approval";
 import { loginDomainQueryOptions } from "#/modules/login-gate/login-gate.queries";
 import type { LoginDomain } from "#/modules/login-gate/login-gate.server";
 import { passkeyDeclined } from "#/modules/passkeys/passkey-statement";
@@ -68,10 +68,11 @@ function SignIn({ hostname, to, domain }: { hostname: string; to: string; domain
   const user = session?.user;
   const place = user === undefined ? null : { user: user.id, organization: domain.organization.slug, cluster: domain.cluster };
 
-  const sign = async (held: Awaited<ReturnType<typeof loginSession>>) => {
+  const sign = async () => {
+    if (place === null) return;
     setStage({ kind: "signing" });
     try {
-      postLogin(hostname, await signLogin(domain.cluster, hostname, held), to);
+      await (await approveLogin(place, hostname)).send(async (approval) => postLogin(hostname, approval, to));
     } catch (error) {
       setStage({ kind: "failed", message: passkeyDeclined(error).message });
     }
@@ -80,7 +81,7 @@ function SignIn({ hostname, to, domain }: { hostname: string; to: string; domain
   useEffect(() => {
     if (started.current || place === null) return;
     started.current = true;
-    void loginSession(place).then((held) => held === null ? setStage({ kind: "ready" }) : sign(held));
+    void loginSession(place).then((held) => held === null ? setStage({ kind: "ready" }) : sign());
   });
 
   const busy = stage.kind === "checking" || stage.kind === "signing";
@@ -105,7 +106,7 @@ function SignIn({ hostname, to, domain }: { hostname: string; to: string; domain
           </ItemContent>
         </Item>
       ) : null}
-      <Button className="w-full" disabled={busy} onClick={() => void sign(null)}>
+      <Button className="w-full" disabled={busy} onClick={() => void sign()}>
         {busy ? <Spinner data-icon="inline-start" /> : null}
         Authenticate
       </Button>

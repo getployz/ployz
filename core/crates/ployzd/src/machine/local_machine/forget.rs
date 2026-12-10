@@ -4,7 +4,7 @@
 
 use ployz_core::{
     ForgetOutcome, ForgetVersionsRequest, VersionsForgotten,
-    authority::{AuthorityRefusal, Purpose, Timestamp, version},
+    authority::{AuthorityRefusal, Purpose, Signed, Timestamp, version},
 };
 use ployz_decide::service_floor::Raise;
 
@@ -28,7 +28,17 @@ impl LocalMachine {
             return Err(Error::NotParticipating);
         }
         let cluster = self.cluster_key(record.phase());
-        let opened = version::verify_forget(&request.versions, &record.trusted_keys(), cluster);
+        let trusted = match cluster {
+            Some(cluster) if request.versions.iter().any(Signed::carries_session) => {
+                let clock = self
+                    .approvals
+                    .floor_and_read_session_clock(cluster, Timestamp::now)
+                    .await?;
+                record.trusted_keys().with_session_clock(clock)
+            }
+            _ => record.trusted_keys(),
+        };
+        let opened = version::verify_forget(&request.versions, &trusted, cluster);
         let forgets: Vec<_> = opened
             .iter()
             .filter_map(|forget| forget.clone().ok())

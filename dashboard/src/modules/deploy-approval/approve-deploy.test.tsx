@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
+import { approved } from "#/modules/passkeys/browser-session.test-fixture";
 import * as statement from "#/modules/proposals/proposal-statement";
 import * as functions from "#/modules/proposals/proposals.functions";
 import { proposalOptions, type ProposalView } from "#/modules/proposals/proposals.queries";
@@ -10,7 +11,7 @@ import * as tap from "./deploy-tap.functions";
 
 const decide = vi.spyOn(functions, "decideProposalServerFn");
 const passkey = { credential_id: "c", authenticator_data: "a", client_data_json: "d", signature: "s" };
-const sign = vi.spyOn(statement, "signProposal").mockResolvedValue({ passkey });
+const sign = vi.spyOn(statement, "signProposal").mockResolvedValue(approved({ passkey }));
 const plan = vi.spyOn(tap, "prepareDeployTapServerFn");
 afterEach(() => { cleanup(); decide.mockReset(); sign.mockClear(); plan.mockReset(); });
 

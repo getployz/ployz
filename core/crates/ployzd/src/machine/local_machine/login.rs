@@ -3,7 +3,7 @@ use ployz_core::{
     authority::{LoginAccepted, LoginApproval, LoginFacts, Signed, Timestamp, TrustedKeys, login},
 };
 
-use super::{LocalMachine, departure::ApprovalClock};
+use super::{LocalMachine, session_end::ApprovalClock};
 use crate::ingress::login::{Authority, CookieMac, Refused};
 
 impl Authority for LocalMachine {
@@ -29,6 +29,7 @@ impl Authority for LocalMachine {
             cluster,
             trusted,
             now,
+            ..
         } = self
             .approval_clock(approval)
             .await

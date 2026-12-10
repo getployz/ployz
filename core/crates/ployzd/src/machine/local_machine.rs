@@ -261,6 +261,8 @@ pub enum Error {
     RemovalRefused(ployz_core::authority::AuthorityRefusal),
     #[error("This Server ends a session only at its own key's word: {0}")]
     SessionRefused(ployz_core::authority::AuthorityRefusal),
+    #[error("This Server keeps only what a live session signed: {0}")]
+    WitnessRefused(ployz_core::authority::AuthorityRefusal),
     /// Device enforcement refused an Operator's stop or forget of a Mirror without a
     /// person's approval of removing that Mirror.
     #[error("This Server removes a mirror only with your approval: {0}")]

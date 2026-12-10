@@ -23,7 +23,7 @@ use ployz_core::{
     ContainerKind, ContainerObservation, DockerVolume, DockerVolumeId, DockerVolumeName,
     IngressDoors, IngressHost, IssuanceClock, KeptNames, Machine, MachineId, QualifiedService,
     RecoverySeed, SIGNED_SERVICE_KEY_PREFIX, SealingPublicKey,
-    authority::{BucketApproval, GrantDigest, RecordDigest, Timestamp},
+    authority::{BucketApproval, GrantDigest, RecordDigest, SessionWitness, Timestamp},
     signed_service_key,
 };
 use serde_json::json;
@@ -797,6 +797,37 @@ impl ReplicatedStore {
             .query(Statement::new(
                 "SELECT value AS at FROM cluster WHERE key = ?",
                 [json!(session_admission_key(grant, version))],
+            ))
+            .await?;
+        Ok(query
+            .rows(["at"])?
+            .first()
+            .and_then(|[at]| at.as_u64())
+            .and_then(|at| Timestamp::from_millis(at).ok()))
+    }
+
+    pub(crate) async fn keep_session_witness(
+        &self,
+        witness: &SessionWitness,
+        at: Timestamp,
+    ) -> Result<(), Error> {
+        self.api
+            .execute([Statement::new(
+                "INSERT INTO cluster (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
+                [json!(session_witness_key(witness)), json!(at.as_millis())],
+            )])
+            .await
+    }
+
+    pub(crate) async fn session_witnessed_at(
+        &self,
+        witness: &SessionWitness,
+    ) -> Result<Option<Timestamp>, Error> {
+        let query = self
+            .api
+            .query(Statement::new(
+                "SELECT value AS at FROM cluster WHERE key = ?",
+                [json!(session_witness_key(witness))],
             ))
             .await?;
         Ok(query
@@ -1772,6 +1803,10 @@ impl LocalVolumeSnapshot {
 
 fn session_admission_key(grant: &GrantDigest, version: &str) -> String {
     format!("session-version/{grant}/{version}")
+}
+
+fn session_witness_key(witness: &SessionWitness) -> String {
+    format!("session-signed/{}/{}", witness.grant, witness.signed)
 }
 
 /// The row that keeps `service` signed: inserted once, never changed or deleted.
