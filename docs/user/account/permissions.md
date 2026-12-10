@@ -152,7 +152,7 @@ Organization can do this."
 
 A CI key's token acts as the person who made it, narrowed to one job: it reads what they can
 read, and stages and deploys changes. When the key names one environment, it deploys only
-there. What it ships on its own is under [Who can deploy](who-can-deploy.md#who-signs-what).
+there. What it ships on its own is under [Who can deploy](who-can-deploy.md).
 
 `ployz env shutdown` needs a person, and so does a deploy that
 [prunes](../deploy/deployments.md) a service running in the environment that the environment
