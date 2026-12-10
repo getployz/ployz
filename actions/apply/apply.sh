@@ -17,7 +17,7 @@ runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sh
 dir="$RUNNER_TEMP/ployz-merged"
 for run in $runs; do
     if gh run download "$run" -R "$GITHUB_REPOSITORY" -n "ployz-plan-$number" -D "$dir" 2>/dev/null; then
-        exec ployz apply --project "$PLOYZ_PROJECT" --env "$PLOYZ_ENV" --file "$PLOYZ_FILE" --plan "$dir/ployz-plan.json" --yes
+        exec ployz apply --project "$PLOYZ_PROJECT" --env "$PLOYZ_ENV" --file "$PLOYZ_FILE" --plan "$dir/ployz-plan.json" --yes --confirm-destructive
     fi
 done
 echo "::error::Pull request #$number has no plan from its last commit. Re-run its check, then this job."
