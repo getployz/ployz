@@ -99,16 +99,25 @@ export type MountedConfig = { config: ConfigListing; dir: string; mountChanged: 
  * where `diff` stages that Service's mount of it; `unmounted`, the Configs no Service here mounts, which are nodes.
  */
 export function configTrays(services: readonly Pick<ServiceListing, "id" | "name">[], configs: readonly ConfigListing[], diff: DiffView) {
-  const names = new Set(services.map((service) => service.name));
-  return {
-    trays: new Map(services.map((service) => {
-      const changes = serviceChanges(diff, service.id);
-      return [service.id, configs.flatMap((config): MountedConfig[] => config.mounts
-        .filter((mount) => mount.service === service.name)
-        .map((mount) => ({ config, dir: mount.dir, mountChanged: changes.has(configMountSetting(config.id)) })))];
-    })),
-    unmounted: configs.filter((config) => !config.mounts.some((mount) => names.has(mount.service))),
-  };
+  const serviceByName = new Map(services.map((service) => [service.name, service]));
+  const trays = new Map<string, MountedConfig[]>(services.map((service) => [service.id, []]));
+  const unmounted: ConfigListing[] = [];
+  for (const config of configs) {
+    let mounted = false;
+    const setting = configMountSetting(config.id);
+    for (const mount of config.mounts) {
+      const service = serviceByName.get(mount.service);
+      if (!service) continue;
+      mounted = true;
+      trays.get(service.id)?.push({
+        config,
+        dir: mount.dir,
+        mountChanged: serviceChanges(diff, service.id).has(setting),
+      });
+    }
+    if (!mounted) unmounted.push(config);
+  }
+  return { trays, unmounted };
 }
 
 /** Detached rows belong to the exact Config, even when a replacement shares its name. */

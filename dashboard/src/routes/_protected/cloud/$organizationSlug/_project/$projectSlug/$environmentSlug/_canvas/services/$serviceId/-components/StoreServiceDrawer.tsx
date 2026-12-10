@@ -4,7 +4,7 @@ import { Suspense, useState, type ComponentProps, type ReactNode } from "react";
 import { useLoaderData, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { EllipsisIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
-import type { Change, EnvironmentRef, JsonValue, SealedLogin, ServiceListing, ServiceSettingChange, SettingRow, TemplateIndexEntry } from "@ployz/sdk";
+import type { Change, EnvironmentRef, EnvironmentView, JsonValue, SealedLogin, ServiceListing, ServiceSettingChange, SettingRow, TemplateIndexEntry, VolumeListing } from "@ployz/sdk";
 import { sealLogin } from "@ployz/sdk/authority";
 import { replicaRows } from "#/modules/config-store/replica-rows";
 import { effectiveVolumes } from "#/modules/config-store/store-volumes";
@@ -135,7 +135,9 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
   const { organizationSlug } = params;
   const views = useStoreViews(organizationSlug,
     [servicesQuery(store), environmentSettingsQuery(store), diffQuery(store), volumesQuery(store), namespaceQuery(store)] as const);
-  const domainsView = useCachedStoreView(organizationSlug, domainsQuery(store));
+  const { tab, from = DEFAULT_RANGE.from, to = DEFAULT_RANGE.to } = useSearch({ from: SERVICE_ROUTE_FROM });
+  const activeTab = tab ?? "settings";
+  const domainsView = useCachedStoreView(organizationSlug, activeTab === "variables" ? domainsQuery(store) : null);
   const services = requireView(views[0]).services;
   const settings = requireView(views[1]);
   const diff = requireView(views[2]);
@@ -143,13 +145,11 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
   const namespace = views[4].ok ? views[4].value.namespace : null;
   const domains = domainsView?.ok ? domainsView.value.domains : [];
   const writer = useStoreWriter(organizationSlug);
-  const { tab, from = DEFAULT_RANGE.from, to = DEFAULT_RANGE.to } = useSearch({ from: SERVICE_ROUTE_FROM });
   const range = { from, to };
   const prefetchUptime = usePrefetchServiceUptime({ organizationSlug, environmentId }, params.serviceId);
   const uptimeEnabled = useUptimeEnabled(organizationSlug);
   const navigate = useNavigate({ from: ENVIRONMENT_SERVICE_ROUTE_TO });
   const service = services.find((candidate) => candidate.id === params.serviceId);
-  const { machines, volumeCopies } = useRuntimeLens(organizationSlug);
   const catalog = useCatalogTemplates();
   const act = useServiceAct({ organizationSlug, environmentId, service: service?.name ?? "" });
   const move = useServiceMove({ organizationSlug, environmentId, service: service?.name ?? "" });
@@ -174,6 +174,117 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
     set: (name, value) => edit(value === null ? { op: "unset", path: path(name) } : { op: "set", path: path(name), value }),
     catalog,
   };
+  const serviceIdentity = activeTab === "logs" ? deployedServiceIdentity(state, namespace) : null;
+  const managedVolume = activeTab === "monitoring"
+    ? volumes.find((volume) => volume.storage.kind === "provisioned" && volume.mounts.some((mount) => mount.service === service.name)) ?? null
+    : null;
+  const vcpuLimit = activeTab === "monitoring" ? deployedVcpuLimit(rows, state.changes) : null;
+  const rename = state.changes.get("name");
+  const healthcheck = {
+    value: state.rows.get("healthcheck")?.value, change: state.changes.get("healthcheck"),
+    set: (value: JsonValue | null) => state.set("healthcheck", value),
+  };
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <CanvasInspectorHeader params={params}
+        actions={<ServiceActions state={state} namespace={namespace} act={act} move={move} environmentId={environmentId} />}>
+        <div className="min-w-0"><CanvasInspectorNameEditor
+          value={shownName}
+          schema={nameSchema(service, services)}
+          editTitle="Edit service name"
+          editDescription="Other services keep reaching it at its old address."
+          placeholder="Service name"
+          {...changedProps(rename)}
+          onRename={(name) => writer.commit({ command: "rename_service", environment: store, service: service.name, name })}
+        /></div>
+      </CanvasInspectorHeader>
+      <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">
+        <ServiceActAlert act={act} />
+        <ServiceMoveAlert move={move} />
+        <Tabs value={activeTab}
+          onValueChange={(value) => {
+            if (Schema.is(servicePageSchema)(value)) void navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true });
+          }}
+          className="flex min-h-0 flex-1 flex-col overflow-visible sm:overflow-clip">
+          <TabsList variant="line" className="-mx-4 max-w-none shrink-0 overflow-x-auto sm:mx-0 sm:max-w-full">
+            {SERVICE_PAGES.map((page) => (
+              <TabsTrigger key={page.id} value={page.id}
+                onPointerEnter={page.id === "monitoring" ? () => prefetchUptime(range) : undefined}>{page.label}</TabsTrigger>
+            ))}
+          </TabsList>
+          <TabsContent value="deployments" className="mt-4 min-h-0 flex-1 overflow-y-auto">
+            <nav aria-label="Deployments" className="mx-auto w-full max-w-2xl">
+              <ItemGroup className="gap-1">
+                <Suspense fallback={<Skeleton className="h-16 w-full" />}>
+                  <StoreDeploymentRows service={service} origin={originFrom(params, { kind: "service", id: service.id })} />
+                </Suspense>
+              </ItemGroup>
+            </nav>
+          </TabsContent>
+          <TabsContent value="logs" className="mt-4 flex min-h-0 flex-1 flex-col">
+            {serviceIdentity === null ? <Skeleton className="h-16 w-full" />
+              : <ContainerLogs selection={{ organizationSlug, projectSlug: params.projectSlug, environmentSlug: params.environmentSlug, serviceId: service.id, serviceIdentity }} />}
+          </TabsContent>
+          <TabsContent value="monitoring" className="mt-3 min-h-0 flex-1 overflow-clip">
+            <div className="h-full overflow-y-auto pr-1 pb-8">
+              <div className="mx-auto w-full max-w-2xl">
+                {activeTab === "monitoring" ? (
+                  <ServiceMonitoring state={state} namespace={namespace} organizationSlug={organizationSlug} checksUptime={uptimeEnabled} service={service} range={range}
+                    vcpuLimit={vcpuLimit} volume={managedVolume}
+                    onRange={(next) => {
+                      const fallback = next.from === DEFAULT_RANGE.from && next.to === DEFAULT_RANGE.to;
+                      void navigate({ search: (prev) => ({ ...prev, from: fallback ? undefined : next.from, to: fallback ? undefined : next.to }), replace: true });
+                    }}
+                    healthcheck={healthcheck} />
+                ) : null}
+              </div>
+            </div>
+          </TabsContent>
+          <TabsContent value="settings" className="mt-3 min-h-0 flex-1 overflow-clip">
+            {activeTab === "settings" ? (
+              <StoreServiceSettingsTab
+                params={params}
+                state={state}
+                services={services}
+                settings={settings}
+                volumes={volumes}
+                catalog={catalog}
+                healthcheck={healthcheck}
+              />
+            ) : null}
+          </TabsContent>
+          <TabsContent value="variables" className="mt-4 overflow-y-auto">
+            {activeTab === "variables" ? (
+              <StoreServiceVariablesTab organizationSlug={organizationSlug} environment={store} service={service} services={services} settings={settings} changes={state.changes} broken={diff.broken ?? []} domains={domains} />
+            ) : null}
+          </TabsContent>
+        </Tabs>
+      </div>
+    </div>
+  );
+}
+
+function StoreServiceSettingsTab({
+  params,
+  state,
+  services,
+  settings,
+  volumes,
+  catalog,
+  healthcheck,
+}: {
+  params: { organizationSlug: string; projectSlug: string; environmentSlug: string; serviceId: string };
+  state: StoreService;
+  services: readonly ServiceListing[];
+  settings: EnvironmentView;
+  volumes: readonly VolumeListing[];
+  catalog: readonly TemplateIndexEntry[] | undefined;
+  healthcheck: { value: JsonValue | undefined; change: ServiceSettingChange | undefined; set: (value: JsonValue | null) => Write };
+}) {
+  const { organizationSlug } = params;
+  const { service } = state;
+  const { machines, volumeCopies } = useRuntimeLens(organizationSlug);
   const database = isDatabaseTemplate(service.template, catalog);
   const replicasOf = (name: string) => replicaCount(serviceSettingRows(settings, name).get("replicas"));
   const home = settings.region ?? DEFAULT_REGION;
@@ -182,20 +293,25 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
   const cap = replicaCap(service.name, volumes);
   const capped = cap && replicasOf(service.name) <= 1 ? cap : null;
   const hasVolume = volumes.some((volume) => volume.mounts.some((mount) => mount.service === service.name));
-  const managedVolume = volumes.find((volume) => volume.storage.kind === "provisioned" && volume.mounts.some((mount) => mount.service === service.name)) ?? null;
-  const serviceIdentity = deployedServiceIdentity(state, namespace);
-  const vcpuLimit = deployedVcpuLimit(rows, state.changes);
-  const rename = state.changes.get("name");
+  const hasSharedVolume = hasVolume && volumes.some((volume) =>
+    volume.mounts.length > 1 && volume.mounts.some((mount) => mount.service === service.name));
   const restartPolicy = state.rows.get("restartPolicy");
   const buildMethod = settingText(state.rows.get("buildMethod")?.value ?? state.rows.get("buildMethod")?.default);
   const field = (name: ServiceSettingName) => <StoreSettingField key={name} state={state} name={name} />;
-  const healthcheck = {
-    value: state.rows.get("healthcheck")?.value, change: state.changes.get("healthcheck"),
-    set: (value: JsonValue | null) => state.set("healthcheck", value),
-  };
+  const consumers = services
+    .filter((other) => settingText(serviceSettingRows(settings, other.name).get("imageFrom")?.value) === service.name)
+    .map(({ name }) => name);
+  const sharing = hasSharedVolume
+    ? sharedRegion(service.name, {
+      home,
+      volumes,
+      copies: volumeCopies,
+      servers: machines,
+      services: services.map(({ name }) => ({ name, replicas: replicasValue(serviceSettingRows(settings, name).get("replicas")) })),
+    })
+    : null;
   const bodies = {
-    source: <StoreSourceSection state={state} services={services}
-      consumers={services.filter((other) => settingText(serviceSettingRows(settings, other.name).get("imageFrom")?.value) === service.name).map(({ name }) => name)} />,
+    source: <StoreSourceSection state={state} services={services} consumers={consumers} />,
     networking: (
       <StoreNetworkingSection state={state} privateFirst={database}
         validatePrivateDns={(raw) => raw === "" ? null : settingError(serviceSetting("privateDns"), raw)
@@ -204,8 +320,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
     storage: database && !hasVolume ? <SettingsRow label="Volume" commit="none"><RowWarning>No volume. Data is lost on redeploy.</RowWarning></SettingsRow> : null,
     scale: <>
       <StoreReplicas state={state} home={home} oneRegion={hasVolume}
-        sharing={sharedRegion(service.name, { home, volumes, copies: volumeCopies, servers: machines,
-          services: services.map(({ name }) => ({ name, replicas: replicasValue(serviceSettingRows(settings, name).get("replicas")) })) })}
+        sharing={sharing}
         capped={capped ? <CappedHint params={params} volume={capped} /> : undefined} />
       <StorePlacement value={state.rows.get("placement")?.value} deployed={state.changes.get("placement")?.before ?? state.rows.get("placement")?.value}
         onChange={(next) => state.set("placement", next)} />
@@ -236,75 +351,16 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
   } satisfies Record<ServiceSettingsSectionId, ReactNode>;
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <CanvasInspectorHeader params={params}
-        actions={<ServiceActions state={state} namespace={namespace} act={act} move={move} environmentId={environmentId} />}>
-        <div className="min-w-0"><CanvasInspectorNameEditor
-          value={shownName}
-          schema={nameSchema(service, services)}
-          editTitle="Edit service name"
-          editDescription="Other services keep reaching it at its old address."
-          placeholder="Service name"
-          {...changedProps(rename)}
-          onRename={(name) => writer.commit({ command: "rename_service", environment: store, service: service.name, name })}
-        /></div>
-      </CanvasInspectorHeader>
-      <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">
-        <ServiceActAlert act={act} />
-        <ServiceMoveAlert move={move} />
-        <Tabs value={tab ?? "settings"}
-          onValueChange={(value) => {
-            if (Schema.is(servicePageSchema)(value)) void navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true });
-          }}
-          className="flex min-h-0 flex-1 flex-col overflow-visible sm:overflow-clip">
-          <TabsList variant="line" className="-mx-4 max-w-none shrink-0 overflow-x-auto sm:mx-0 sm:max-w-full">
-            {SERVICE_PAGES.map((page) => (
-              <TabsTrigger key={page.id} value={page.id}
-                onPointerEnter={page.id === "monitoring" ? () => prefetchUptime(range) : undefined}>{page.label}</TabsTrigger>
-            ))}
-          </TabsList>
-          <TabsContent value="deployments" className="mt-4 min-h-0 flex-1 overflow-y-auto">
-            <nav aria-label="Deployments" className="mx-auto w-full max-w-2xl">
-              <ItemGroup className="gap-1">
-                <Suspense fallback={<Skeleton className="h-16 w-full" />}>
-                  <StoreDeploymentRows service={service} origin={originFrom(params, { kind: "service", id: service.id })} />
-                </Suspense>
-              </ItemGroup>
-            </nav>
-          </TabsContent>
-          <TabsContent value="logs" className="mt-4 flex min-h-0 flex-1 flex-col">
-            {serviceIdentity === null ? <Skeleton className="h-16 w-full" />
-              : <ContainerLogs selection={{ organizationSlug, projectSlug: params.projectSlug, environmentSlug: params.environmentSlug, serviceId: service.id, serviceIdentity }} />}
-          </TabsContent>
-          <TabsContent value="monitoring" className="mt-3 min-h-0 flex-1 overflow-clip">
-            <div className="h-full overflow-y-auto pr-1 pb-8">
-              <div className="mx-auto w-full max-w-2xl">
-                <ServiceMonitoring state={state} namespace={namespace} organizationSlug={organizationSlug} checksUptime={uptimeEnabled} service={service} range={range}
-                  vcpuLimit={vcpuLimit} volume={managedVolume}
-                  onRange={(next) => {
-                    const fallback = next.from === DEFAULT_RANGE.from && next.to === DEFAULT_RANGE.to;
-                    void navigate({ search: (prev) => ({ ...prev, from: fallback ? undefined : next.from, to: fallback ? undefined : next.to }), replace: true });
-                  }}
-                  healthcheck={healthcheck} />
-              </div>
-            </div>
-          </TabsContent>
-          <TabsContent value="settings" className="mt-3 min-h-0 flex-1 overflow-clip">
-            <div className="h-full overflow-y-auto pr-1 pb-8">
-              <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
-                {SERVICE_SETTINGS_SECTIONS.flatMap((section) => {
-                  const body = bodies[section.id];
-                  return body ? [(
-                    <SettingsSection key={section.id} id={section.id} title={section.label}>
-                      {body}
-                    </SettingsSection>
-                  )] : [];
-                })}
-              </div>
-            </div>
-          </TabsContent>
-          <StoreServiceVariablesTab organizationSlug={organizationSlug} environment={store} service={service} services={services} settings={settings} changes={state.changes} broken={diff.broken ?? []} domains={domains} />
-        </Tabs>
+    <div className="h-full overflow-y-auto pr-1 pb-8">
+      <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
+        {SERVICE_SETTINGS_SECTIONS.flatMap((section) => {
+          const body = bodies[section.id];
+          return body ? [(
+            <SettingsSection key={section.id} id={section.id} title={section.label}>
+              {body}
+            </SettingsSection>
+          )] : [];
+        })}
       </div>
     </div>
   );

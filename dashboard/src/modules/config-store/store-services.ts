@@ -76,42 +76,67 @@ export function createServiceCommand(id: string, environment: EnvironmentRef, na
     : { command: "create_service", id, environment, name, image: source.type === "image" ? source.image : null };
 }
 
+const EMPTY_SETTING_ROWS = new Map<string, SettingRow>();
+
 /** One Service's Setting rows from an Environment view, by Setting name. */
-export function serviceSettingRows(view: EnvironmentView, service: string) {
+export function serviceSettingRows(view: EnvironmentView, service: string): Map<string, SettingRow> {
   if (service.includes(".")) {
     const prefix = `${service}.`;
     return new Map(view.settings.flatMap((row) => row.path.startsWith(prefix) ? [[row.path.slice(prefix.length), row] as const] : []));
   }
-  return new Map(settingRowsByService(view).get(service));
+  return settingRowsByService(view).get(service) ?? EMPTY_SETTING_ROWS;
 }
 
-const rowsByService = new WeakMap<EnvironmentView, Map<string, [string, SettingRow][]>>();
+const rowsByService = new WeakMap<EnvironmentView, Map<string, Map<string, SettingRow>>>();
 
-function settingRowsByService(view: EnvironmentView) {
+export function settingRowsByService(view: EnvironmentView): Map<string, Map<string, SettingRow>> {
   const known = rowsByService.get(view);
   if (known) return known;
-  const index = new Map<string, [string, SettingRow][]>();
+  const index = new Map<string, Map<string, SettingRow>>();
   for (const row of view.settings) {
     const dot = row.path.indexOf(".");
     if (dot < 0) continue;
     const service = row.path.slice(0, dot);
-    const rows = index.get(service) ?? [];
-    rows.push([row.path.slice(dot + 1), row]);
-    index.set(service, rows);
+    let rows = index.get(service);
+    if (!rows) {
+      rows = new Map();
+      index.set(service, rows);
+    }
+    rows.set(row.path.slice(dot + 1), row);
   }
   rowsByService.set(view, index);
   return index;
 }
 
-const serviceNode = (diff: DiffView, id: string) => diff.changes.find((change) => change.type === "service" && change.id === id);
+type ServiceDiffNode = DiffView["changes"][number];
+
+const serviceNodesByDiff = new WeakMap<DiffView, Map<string, ServiceDiffNode>>();
+const serviceChangesByDiff = new WeakMap<DiffView, Map<string, Map<string, ServiceSettingChange>>>();
+const EMPTY_SERVICE_CHANGES = new Map<string, ServiceSettingChange>();
+
+function serviceNode(diff: DiffView, id: string): ServiceDiffNode | undefined {
+  let index = serviceNodesByDiff.get(diff);
+  if (!index) {
+    index = new Map();
+    for (const change of diff.changes) {
+      if (change.type === "service" && !index.has(change.id)) index.set(change.id, change);
+    }
+    serviceNodesByDiff.set(diff, index);
+  }
+  return index.get(id);
+}
 
 /** How many changes the next Deploy makes to one Service: its rows, as Details lists them, a source change being one. */
 export const serviceChangeCount = (diff: DiffView, id: string) => serviceNode(diff, id)?.settings.length ?? 0;
 
 /** What the next Deploy changes in one Service, by Setting name (`name` for a rename). */
 export function serviceChanges(diff: DiffView, id: string): Map<string, ServiceSettingChange> {
+  let byService = serviceChangesByDiff.get(diff);
+  const cached = byService?.get(id);
+  if (cached !== undefined) return cached;
   const node = serviceNode(diff, id);
-  const changes = new Map(node?.settings.map((row) => [row.path.slice(row.path.indexOf(".") + 1), row]) ?? []);
+  if (!node) return EMPTY_SERVICE_CHANGES;
+  const changes = new Map(node.settings.map((row) => [row.path.slice(row.path.indexOf(".") + 1), row]));
   // The source is one change; each field it holds reads as changed where it differs.
   const source = changes.get("source");
   if (source) {
@@ -124,6 +149,11 @@ export function serviceChanges(diff: DiffView, id: string): Map<string, ServiceS
       if (JSON.stringify(before) !== JSON.stringify(after)) changes.set(name, { ...source, before, after });
     }
   }
+  if (!byService) {
+    byService = new Map();
+    serviceChangesByDiff.set(diff, byService);
+  }
+  byService.set(id, changes);
   return changes;
 }
 
@@ -158,7 +188,7 @@ const decodeManaged = Schema.decodeUnknownOption(Schema.Array(Schema.Struct({
  * Whether the next Deploy changes a domain: a generated one whose prefix or port its Service's `managedHostnames`
  * didn't have, a custom one with the route row whose value before or after has its hostname.
  */
-export function domainChanged(changes: Map<string, ServiceSettingChange>, domain: DomainRow) {
+export function domainChanged(changes: ReadonlyMap<string, ServiceSettingChange>, domain: DomainRow) {
   if (domain.kind === "generated") {
     const change = changes.get("managedHostnames");
     if (change === undefined) return false;

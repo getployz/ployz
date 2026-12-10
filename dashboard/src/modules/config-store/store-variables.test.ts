@@ -7,6 +7,7 @@ import {
   receivingService,
   receivingValues,
   serviceVariables,
+  storeReferenceTargets,
   storeVariableWriter,
 } from "./store-variables";
 import { variableReferrers } from "#/modules/variables/variable-template";
@@ -106,6 +107,43 @@ it("finds the variables that reference a variable, in either form, and nothing t
   expect(variableReferrers(referenced)("web", "LOG_LEVEL")).toEqual(["web.UPSTREAM", "worker.BACKEND"]);
   expect(variableReferrers(referenced)("api", "LOG_LEVEL")).toEqual(["worker.BACKEND", "api.SELF"]);
   expect(variableReferrers(referenced)("web", "API_KEY")).toEqual([]);
+});
+
+it("builds reference targets for self and other services consistently across service switches", () => {
+  const services = [
+    asTestDouble<ServiceListing>()({ id: "web-id", name: "web", private_dns: "web" }),
+    asTestDouble<ServiceListing>()({ id: "api-id", name: "api", private_dns: "api" }),
+  ];
+  const envView: EnvironmentView = {
+    ...view,
+    settings: [
+      ...view.settings,
+      { path: "api.env.PORT", value: "3000", default: null, apply: "staged" },
+      { path: "api.env.PORT.exported", value: true, default: false, apply: "staged" },
+      { path: "api.env.PRIVATE_ONLY", value: "x", default: null, apply: "staged" },
+    ],
+  };
+  const domains = [
+    { service: "web", kind: "generated" as const, hostname: "web.ployz.app" },
+    { service: "web", kind: "custom" as const, hostname: "shop.example.com" },
+  ];
+  const forWeb = storeReferenceTargets(envView, services, "web-id", domains);
+  expect(forWeb.filter((target) => target.kind === "self").map((target) => [target.key, target.isSecret])).toEqual([
+    ["API_KEY", true],
+    ["LOG_LEVEL", false],
+  ]);
+  expect(forWeb.filter((target) => target.kind === "service").map((target) => [target.ownerSlug, target.key])).toEqual([
+    ["api", "PORT"],
+  ]);
+  expect(forWeb.some((target) => target.ownerSlug === null && target.key === "PLOYZ_PUBLIC_DOMAIN")).toBe(true);
+
+  const forApi = storeReferenceTargets(envView, services, "api-id", domains);
+  expect(forApi.filter((target) => target.kind === "self").map((target) => target.key)).toEqual(["PORT", "PRIVATE_ONLY"]);
+  expect(forApi.filter((target) => target.kind === "service").map((target) => [target.ownerSlug, target.key])).toEqual([
+    ["web", "LOG_LEVEL"],
+  ]);
+  expect(forApi.some((target) => target.ownerSlug === "web" && target.key === "PLOYZ_PUBLIC_DOMAIN")).toBe(true);
+  expect(forApi.some((target) => target.ownerSlug === null && target.key === "PLOYZ_PUBLIC_DOMAIN")).toBe(false);
 });
 
 it("sends update_references only when asked", async () => {

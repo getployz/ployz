@@ -1,6 +1,6 @@
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { StoreVolumeMounts } from "./StoreMounts";
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Schema } from "effect";
 import { useLoaderData, useNavigate, useSearch } from "@tanstack/react-router";
@@ -14,7 +14,7 @@ import { diffQuery, environmentSettingsQuery, requireView, servicesQuery, useSto
 import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
 import { DEFAULT_VOLUME_GB, effectiveVolumes, gigabytes, volumeStorage, volumeStorageText } from "#/modules/config-store/store-volumes";
 import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
-import { mountSplit } from "#/modules/config-store/deploy-waits";
+import { mountSplitter } from "#/modules/config-store/deploy-waits";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import { InfoHint } from "#/components/info-hint";
 import { Switch } from "#/components/ui/switch";
@@ -106,11 +106,24 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   const navigate = useNavigate({ from: ENVIRONMENT_RESOURCE_ROUTE_TO });
   const writer = useStoreWriter(organizationSlug);
   const data = useVolumeCopies(organizationSlug, environment, volume);
+  const page = copy !== null || !Schema.is(volumePageSchema)(tab) ? "mirrors" : tab;
   // Staged counts count: a shared volume warns before the Deploy that would share it.
   const replicasOf = (service: string) => { const row = serviceSettingRows(settings, service).get("replicas"); return row?.value ?? row?.default ?? 1; };
   const { machines, volumeCopies, offline } = useRuntimeLens(organizationSlug);
-  const split = (service: string) => mountSplit(service, volume, { home: settings.region ?? DEFAULT_REGION, copies: volumeCopies, servers: machines,
-    services: services.map(({ name }) => ({ name, replicas: replicasOf(name) })) });
+  const split = useMemo(
+    () => page !== "settings"
+      ? () => null
+      : mountSplitter(volume, {
+        home: settings.region ?? DEFAULT_REGION,
+        copies: volumeCopies,
+        servers: machines,
+        services: services.map(({ name }) => {
+          const row = serviceSettingRows(settings, name).get("replicas");
+          return { name, replicas: row?.value ?? row?.default ?? 1 };
+        }),
+      }),
+    [page, volume, settings, volumeCopies, machines, services],
+  );
   const state: StoreVolume = { organizationSlug, environment, volume };
   const removing = volume.change === "delete";
   const shownName = useStorePendingName(organizationSlug, environment, "volume", volume.name);
@@ -141,7 +154,6 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
     .map((machine): VolumeServer => ({ id: Schema.decodeUnknownSync(rustMachineIdSchema)(machine.id), name: machine.name, offline: offline.has(machine.id) }));
   const moveServers = storageServers.filter((server) => machines.some((machine) => machine.id === server.id && machine.acceptsServices));
   const mover = volume.mounts.length === 1 && !volume.shared_writes ? volume.mounts[0]?.service ?? null : null;
-  const page = copy !== null || !Schema.is(volumePageSchema)(tab) ? "mirrors" : tab;
 
   async function move(choice: MoveChoice) {
     await writer.commit(stageMoveCommand({ environment, service: choice.service, volume, volumes, to: choice.to.id,

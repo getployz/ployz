@@ -1,4 +1,5 @@
 import { useMatch } from "@tanstack/react-router";
+import { Schema } from "effect";
 
 const ENVIRONMENT_SERVICE_ROUTE_ID =
   "/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId";
@@ -12,6 +13,26 @@ export type CanvasInspectorSelection = {
   selectedNodeId: string | null;
   isInspectorOpen: boolean;
 };
+
+const isServiceMatch = Schema.is(Schema.Struct({
+  routeId: Schema.Literal(ENVIRONMENT_SERVICE_ROUTE_ID),
+  params: Schema.Struct({ serviceId: Schema.String }),
+}));
+const isResourceMatch = Schema.is(Schema.Struct({
+  routeId: Schema.Literal(ENVIRONMENT_RESOURCE_ROUTE_ID),
+  params: Schema.Struct({ resourceId: Schema.String }),
+}));
+
+/** Reads the selected canvas node id from a snapshot of router matches without subscribing to navigation updates. */
+export function selectedNodeIdFromMatches(matches: readonly unknown[]): string | null {
+  let serviceId: string | null = null;
+  let resourceId: string | null = null;
+  for (const match of matches) {
+    if (isServiceMatch(match)) serviceId = match.params.serviceId;
+    else if (isResourceMatch(match)) resourceId = match.params.resourceId;
+  }
+  return serviceId ?? resourceId;
+}
 
 /**
  * Single source of truth for which canvas node's inspector is currently open.
