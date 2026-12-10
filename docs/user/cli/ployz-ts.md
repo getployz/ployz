@@ -80,11 +80,17 @@ that removes something is refused there, so you run `ployz apply` to confirm it.
 
 ## What the file owns
 
-- A Service, Volume or Config you add in the dashboard is never removed by an apply.
-- Dropping something from `ployz.ts` removes it on the next apply.
-- You can still edit any field in the dashboard. The next plan names that edit with `!`, so you
-  see that the apply would undo it. A field the file sets shows `ployz.ts sets …` when you hover
-  it after an edit.
+The whole Environment. What `ployz.ts` leaves out, an apply removes:
+
+- A Service, Volume or Config that isn't in the file, even one made in the dashboard.
+- A variable on one of its Services that the file doesn't name. Use `secret.elsewhere()` for one
+  you set by hand.
+- A setting the file doesn't set goes back to its default. The image or repository, its registry
+  login, the private address and automatic deploys stay as they are.
+
+You can still edit anything in the dashboard. The next plan names that edit with `!`, so you
+see that the apply would undo it. `ployz init` writes the Environment as it is now, so a file you
+start from plans no changes.
 - The Environment's settings show the commit last applied, who applied it and when.
 
 ## Secrets

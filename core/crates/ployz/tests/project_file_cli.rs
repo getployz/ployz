@@ -120,6 +120,12 @@ fn a_saved_plan_stages_nothing_once_an_import_or_the_environment_moves() {
 
     assert_eq!(project.ployz(&["plan", "--out", plan]).0, Some(0));
     let (code, json) = project.ployz(&["apply", "--plan", plan]);
+    assert_eq!(
+        (code, refused(&json)),
+        (Some(4), "confirmation_required"),
+        "{json}"
+    );
+    let (code, json) = project.ployz(&["apply", "--plan", plan, "--yes"]);
     assert_eq!(code, Some(0), "{json}");
     assert!(project.changes().is_empty());
 }
