@@ -2,6 +2,7 @@ import { createContext, createElement, use, useCallback, useLayoutEffect, useMem
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { useHydrated } from "@tanstack/react-router";
 import { offlineServers, unconfirmedServers } from "#/modules/machines/server-status";
+import { getCachedRuntimeSnapshot } from "#/modules/runtime/runtime-snapshot.queries";
 import {
   getRuntimeRows,
   incompleteIdsOf,
@@ -42,7 +43,9 @@ type RuntimeKindStore = {
 
 const ALL_KINDS: readonly RuntimeRowBucketKind[] = ["status", "machine", "container", "volume", "certificate"];
 const NOOP_SUBSCRIBE = () => () => {};
-const GET_EMPTY = () => EMPTY_ROWS;
+
+const sameRowList = (a: readonly RuntimeCollectionRow[], b: readonly RuntimeCollectionRow[]) =>
+  a.length === b.length && a.every((row, index) => row === b[index]);
 
 const kindStores = new WeakMap<RuntimeCollection, RuntimeKindStore>();
 
@@ -71,8 +74,9 @@ function getKindStore(collection: RuntimeCollection): RuntimeKindStore {
     }
     for (const [kind, list] of next) {
       const prev = buckets.get(kind) ?? EMPTY_ROWS;
-      if (list.length === 0 && prev.length === 0) continue;
-      buckets.set(kind, list.length === 0 ? EMPTY_ROWS : list);
+      const resolved = list.length === 0 ? EMPTY_ROWS : list;
+      if (sameRowList(prev, resolved)) continue;
+      buckets.set(kind, resolved);
       for (const listener of listeners.get(kind) ?? []) listener();
     }
   };
@@ -120,11 +124,19 @@ function getKindStore(collection: RuntimeCollection): RuntimeKindStore {
   return store;
 }
 
+function seedRuntimeRowsIfCached(organizationSlug: string, scope: ReturnType<typeof useCollectionScope>) {
+  const rows = getRuntimeRows(organizationSlug, scope);
+  const cached = getCachedRuntimeSnapshot(scope.queryClient, organizationSlug);
+  const seeded = cached !== undefined && cached !== null;
+  if (seeded) rows.seed(cached);
+  return { rows, seeded };
+}
+
 /** The Organization's rows of one kind, read directly from the runtime collection without SSR live-query stream hydration. */
 function useRowsOf(organizationSlug: string, kind: RuntimeRowBucketKind, enabled = true): RuntimeCollectionRow[] {
-  const { collection } = getRuntimeRows(organizationSlug, useCollectionScope());
+  const { rows, seeded } = seedRuntimeRowsIfCached(organizationSlug, useCollectionScope());
   const hydrated = useHydrated();
-  const store = getKindStore(collection);
+  const store = getKindStore(rows.collection);
   const subscribe = useCallback(
     (listener: () => void) => (enabled ? store.subscribe(kind, listener) : NOOP_SUBSCRIBE()),
     [enabled, store, kind],
@@ -133,12 +145,17 @@ function useRowsOf(organizationSlug: string, kind: RuntimeRowBucketKind, enabled
     () => (enabled ? store.getSnapshot(kind) : EMPTY_ROWS),
     [enabled, store, kind],
   );
-  const data = useSyncExternalStore(subscribe, getSnapshot, GET_EMPTY);
-  return enabled && hydrated ? data : EMPTY_ROWS;
+  const getServerSnapshot = useCallback(
+    () => (enabled && seeded ? store.getSnapshot(kind) : EMPTY_ROWS),
+    [enabled, seeded, store, kind],
+  );
+  const data = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  return enabled && (hydrated || seeded) ? data : EMPTY_ROWS;
 }
 
 function useComputeRuntimeShared(organizationSlug: string, enabled: boolean) {
-  const { collection } = getRuntimeRows(organizationSlug, useCollectionScope());
+  const { rows } = seedRuntimeRowsIfCached(organizationSlug, useCollectionScope());
+  const { collection } = rows;
   const hydrated = useHydrated();
   const statusRows = useRowsOf(organizationSlug, "status", enabled);
   const machineCollectionRows = useRowsOf(organizationSlug, "machine", enabled);

@@ -241,6 +241,13 @@ export const runtimeEventSchemas = {
 export type RuntimeEventName = keyof typeof runtimeEventSchemas;
 export type RuntimeEvent = { [N in RuntimeEventName]: { readonly name: N; readonly data: typeof runtimeEventSchemas[N]["Type"] } }[RuntimeEventName];
 
+/** An initial hub snapshot handed from SSR so runtime pages render without a connecting flash. */
+export type RuntimeSnapshot = {
+  readonly status: RuntimeHubStatus;
+  readonly rows: readonly RuntimeRow[];
+  readonly at: string | null;
+};
+
 /** Whether a status says Cloud has no Cluster rows to show, so the rows it held must go. */
 export const clearsRows = (status: RuntimeHubStatus) =>
   status.status === "no_connection" || status.status === "unreachable" || status.status === "needs_upgrade";
@@ -379,6 +386,16 @@ function createRuntimeRows(organizationSlug: string, scope: CollectionScope) {
   return {
     collection,
     receive,
+    /** Seed from an SSR snapshot only while still in the initial connecting state, so live SSE events are never overwritten. */
+    seed: (initial: RuntimeSnapshot) => {
+      const sync = controls;
+      if (sync === null || ready || statusRow().status.status !== "connecting") return;
+      if (clearsRows(initial.status)) {
+        replaceAll(sync, [{ kind: "status", key: "status", status: initial.status, at: null }]);
+        return;
+      }
+      replaceAll(sync, [...initial.rows, { kind: "status", key: "status", status: initial.status, at: initial.at }]);
+    },
     /** The stream dropped: the rows stay as they were, marked as the last Cloud had, until its next snapshot. */
     lost: () => {
       const sync = controls;

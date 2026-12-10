@@ -6,7 +6,8 @@ import type { ReactNode } from "react";
 import { getDbClient } from "#/collections/scope";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
+import type { RuntimeMachineRecord, RuntimeSnapshot } from "#/modules/runtime/runtime.collection";
+import { runtimeSnapshotQueryOptions } from "#/modules/runtime/runtime-snapshot.queries";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import { containerRow, containerRowOf, machineRowOf } from "#/test/runtime-rows-seed";
 import {
@@ -78,8 +79,9 @@ function LensProbe({ organizationSlug }: { organizationSlug: string }) {
   return <output data-testid="lens" data-reason={runtime.unreachableReason ?? ""}>{runtime.status}:{runtime.machines.length}</output>;
 }
 
-async function renderRuntime(children: ReactNode) {
+async function renderRuntime(children: ReactNode, seed?: (client: QueryClient) => void) {
   const client = new QueryClient();
+  seed?.(client);
   clients.push(client);
   const root = createRootRoute();
   const protectedRoute = createRoute({
@@ -283,5 +285,23 @@ describe("RuntimeProvider", () => {
     await waitFor(() => {
       expect(screen.getByTestId("runtime").getAttribute("data-containers")).toBe("1");
     });
+  });
+
+  it("renders seeded SSR runtime snapshot immediately before any SSE event arrives", async () => {
+    await renderRuntime(
+      <RuntimeProvider organizationSlug="runtime-ssr-seeded">
+        <LensProbe organizationSlug="runtime-ssr-seeded" />
+      </RuntimeProvider>,
+      (client) => {
+        const snapshot: RuntimeSnapshot = {
+          status: { status: "live" },
+          rows: [machineRowOf(machine), containerRowOf(containerRow("container-a", "machine-a", "production/api"))],
+          at: "2026-11-30T00:00:00.000Z",
+        };
+        client.setQueryData(runtimeSnapshotQueryOptions("runtime-ssr-seeded").queryKey, snapshot);
+      },
+    );
+    // Synchronously observed on first render without emitting any SSE event.
+    expect(screen.getByTestId("lens").textContent).toBe("observed:1");
   });
 });
