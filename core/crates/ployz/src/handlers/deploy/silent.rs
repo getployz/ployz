@@ -865,28 +865,16 @@ impl Refused {
                 ),
                 json!({ "service": service, "image": planned }),
             ),
-            Self::Differs { service, field } => {
-                let flag = match field.strip_prefix("container.environment.") {
-                    Some(name) => Some(again.add("var", &format!("{service}.{name}=VALUE"))),
-                    None if field == "container.command" => {
-                        Some(again.add("start-command", &format!("{service}=COMMAND")))
-                    }
-                    None => None,
-                };
-                let error = Error::detailed(
-                    code,
-                    format!(
-                        "{service} changes more than what --image, --var and --start-command \
-                         typed, at {field}. Name it with them too, or deploy it on a Device. \
-                         Nothing signed or deployed."
-                    ),
-                    json!({ "service": service, "field": field }),
-                )
-                .hint(on_device(&service));
-                match flag {
-                    Some(flag) => error.hint(flag),
-                    None => error,
-                }
+            Self::Differs { service, field } => Error::detailed(
+                code,
+                format!(
+                    "{service} changes more than what --image, --var and --start-command \
+                     typed, at {field}. Name it with them too, or deploy it on a Device. \
+                     Nothing signed or deployed."
+                ),
+                json!({ "service": service, "field": field }),
+            )
+            .hint(on_device(&service)),
             }
         }
     }
