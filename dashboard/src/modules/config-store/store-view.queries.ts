@@ -1,5 +1,5 @@
 /** @data-source remote: one bounded Config Store view per query (an Environment's Settings, its diff or plan, a Deployments page, one Deployment), prefetched by loaders; the change stream refetches the views each Store table family backs; a domains view polls every 30s while a domain is setting up or needs DNS (certificates and DNS change without a Store write); an in-flight Deployment polls every 5s in case the stream missed its progress; the sources view polls every 60s, since a push no Deploy follows changes no Store table; this tab's pending edits show over it until they commit */
-import { infiniteQueryOptions, queryOptions, replaceEqualDeep, useQueries, useSuspenseInfiniteQuery, useSuspenseQueries, type Query, type QueryClient } from "@tanstack/react-query";
+import { hashKey, infiniteQueryOptions, queryOptions, replaceEqualDeep, useQueries, useSuspenseInfiniteQuery, useSuspenseQueries, type Query, type QueryClient } from "@tanstack/react-query";
 import type {
   BuildLogQuery, CanvasQuery, ConfigCommand, ConfigItemQuery, ConfigQuery, ConfigsQuery, ConfigView, HistoryAction, DeploymentQuery, DeploymentsQuery,
   DiffQuery, DomainsQuery, EnvironmentQuery, EnvironmentRef, EnvironmentsQuery, NamespaceQuery,
@@ -9,8 +9,8 @@ import { Schema } from "effect";
 import type { CollectionScope } from "#/collections/scope";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { storeViewRefreshedBy, type StoreViewName } from "./store.change-sources";
-import { readStoreViewServerFn } from "./store.functions";
-import { MAX_SHOWN_VIEWS, StoreQuery, type StoreResult, type StoreViewOf, type ViewAnswer, viewOf } from "./store.contract";
+import { readStoreViewServerFn, readStoreViewsBatchServerFn } from "./store.functions";
+import { MAX_BATCH_READ_VIEWS, MAX_SHOWN_VIEWS, StoreQuery, type StoreResult, type StoreViewOf, type ViewAnswer, viewOf } from "./store.contract";
 import { usePendingMarks, showPending } from "./store-pending";
 import { environmentKey } from "./environment-ref";
 import { attachCompactDefaults } from "./store-services";
@@ -68,6 +68,52 @@ async function readView<Q extends ConfigQuery>(organizationSlug: string, query: 
   const view = viewOf<Q["query"]>(result.value, query);
   if (view === undefined) throw new Error(`The Store answered a ${query.query} query with a ${result.value.view} view.`);
   return { ok: true, value: view };
+}
+
+/**
+ * Prefetches bounded Store views, batching 2+ uncached/stale views into one server round trip.
+ * Never throws: page boundaries own errors when they read each view.
+ */
+export async function seedStoreViews(organizationSlug: string, scope: CollectionScope, queries: readonly ConfigQuery[]) {
+  const seen = new Set<string>();
+  const uncached: Array<{ query: ConfigQuery; options: ReturnType<typeof storeViewOptions> }> = [];
+  for (const query of queries) {
+    const options = storeViewOptions(organizationSlug, scope, query);
+    const hash = hashKey(options.queryKey);
+    if (seen.has(hash)) continue;
+    seen.add(hash);
+    const cached = scope.queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true });
+    const readyOrFetching = cached !== undefined && (
+      cached.state.fetchStatus === "fetching"
+      || (cached.state.data !== undefined && !cached.isStale())
+    );
+    if (!readyOrFetching) uncached.push({ query, options });
+  }
+  if (uncached.length === 0) return;
+  const single = uncached[0];
+  if (uncached.length === 1 && single) {
+    await scope.queryClient.prefetchQuery(single.options);
+    return;
+  }
+  try {
+    for (let offset = 0; offset < uncached.length; offset += MAX_BATCH_READ_VIEWS) {
+      const slice = uncached.slice(offset, offset + MAX_BATCH_READ_VIEWS);
+      const results = await readStoreViewsBatchServerFn({
+        data: { organizationSlug, queries: slice.map((entry) => entry.query) },
+      });
+      for (let index = 0; index < slice.length; index += 1) {
+        const entry = slice[index];
+        const result = results[index];
+        if (!entry || !result) continue;
+        // Skip `unavailable` refusals so the view retries normally when read.
+        if (!result.ok && result.refusal.code === "unavailable") continue;
+        if (result.ok && viewOf(result.value, entry.query) === undefined) continue;
+        scope.queryClient.setQueryData(entry.options.queryKey, (old) => keepNewer(old, result));
+      }
+    }
+  } catch {
+    // Match `prefetchRemote` semantics: never throw from prefetch; page boundaries own errors.
+  }
 }
 
 const isStoreQuery = Schema.is(StoreQuery);

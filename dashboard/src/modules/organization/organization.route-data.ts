@@ -1,11 +1,33 @@
 import { notFound, redirect } from "@tanstack/react-router";
-import type { RouteDataContext } from "#/collections/route-data";
+import { prefetchOrgStore, type RouteDataContext } from "#/collections/route-data";
 import { organizationStateQueryOptions } from "./organization-state.queries";
 
 export async function requireOrganization(context: RouteDataContext, organizationSlug: string) {
   const { activeOrganization, formerOrganization, hasPasskey } = await context.queryClient.ensureQueryData(organizationStateQueryOptions(organizationSlug));
   if (activeOrganization?.slug !== organizationSlug) throw notFound(formerOrganization === null ? undefined : { data: { formerOrganization } });
   return { ...activeOrganization, hasPasskey };
+}
+
+/**
+ * Starts Org Store readiness in parallel with the Organization gate, then enforces passkey/setup
+ * redirects before awaiting the Org Store (suppressing background errors if a redirect is thrown).
+ */
+export async function requireOrganizationWithOrgStore(
+  context: RouteDataContext,
+  organizationSlug: string,
+  pathname: string,
+) {
+  const orgStoreReady = prefetchOrgStore(context, organizationSlug);
+  try {
+    const organization = await requireOrganization(context, organizationSlug);
+    requirePasskey(organization);
+    requireSetup(organization, pathname);
+    await orgStoreReady;
+    return organization;
+  } catch (error) {
+    void orgStoreReady.catch(() => {});
+    throw error;
+  }
 }
 
 /**

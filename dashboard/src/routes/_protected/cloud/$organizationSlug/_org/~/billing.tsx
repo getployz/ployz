@@ -27,8 +27,9 @@ export const Route = createFileRoute(
   staticData: { section: "billing" },
   validateSearch: Schema.toStandardSchemaV1(Schema.Struct({ checkout_id: Schema.optional(Schema.String) })),
   loader: async ({ params, context }) => {
+    const billing = prefetchRemote(context, billingStateQueryOptions(params.organizationSlug));
     await requireBilling(context, params.organizationSlug);
-    await prefetchRemote(context, billingStateQueryOptions(params.organizationSlug));
+    return billing;
   },
   pendingComponent: BillingPending,
   errorComponent: BillingError,

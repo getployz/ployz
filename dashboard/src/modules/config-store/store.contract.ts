@@ -29,6 +29,9 @@ export type ViewAnswer = { query: ConfigQuery; result: StoreResult<ConfigView> }
 /** The most views one write asks the Store to answer; the tab refetches the rest. */
 export const MAX_SHOWN_VIEWS = 16;
 
+/** The most views one batched read asks the Store to answer in a single request. */
+export const MAX_BATCH_READ_VIEWS = 32;
+
 /**
  * The Environment a command names, the one its write queue is of; a Batch names one for all. A removal names its
  * Environment within the Project it removes from, and moves no views of one; so does closing a preview.
@@ -101,6 +104,10 @@ export const ShownQuery = Schema.declare<ConfigQuery>((value): value is ConfigQu
   isQuery(value) && (value.query === "sync" ? isSyncShown(value) : isEnvironmentShown(value)));
 
 export const storeReadInput = Schema.Struct({ organizationSlug: Schema.String, query: StoreQuery });
+export const storeReadBatchInput = Schema.Struct({
+  organizationSlug: Schema.String,
+  queries: Schema.Array(StoreQuery).check(Schema.isMaxLength(MAX_BATCH_READ_VIEWS)),
+});
 export const storeWriteInput = Schema.Struct({ organizationSlug: Schema.String, command: StoreCommand, shows: Schema.Array(ShownQuery) });
 export const environmentOf = (ref: typeof EnvironmentRef.Type | undefined) =>
   ({ project: ref?.project ?? null, environment: ref?.environment ?? null });

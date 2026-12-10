@@ -3,7 +3,7 @@ import { notFound } from "@tanstack/react-router";
 import type { EnvironmentRef } from "@ployz/sdk";
 import { prefetchRemote, prefetchRemotePages, scopeOf, streamRemote, type RouteDataContext } from "#/collections/route-data";
 import type { AwaitableQuery, ClusterQuery } from "./cluster-queries";
-import { canvasQuery, configQuery, environmentsQuery, projectsQuery, requireView, storeDeploymentsOptions, storeViewOptions } from "./store-view.queries";
+import { canvasQuery, configQuery, environmentsQuery, projectsQuery, requireView, seedStoreViews, storeDeploymentsOptions, storeViewOptions } from "./store-view.queries";
 
 /** The Organization's Projects in the Config Store. */
 export async function requireStoreProjects(context: RouteDataContext, organizationSlug: string) {
@@ -23,12 +23,17 @@ export async function requireStoreEnvironment(context: RouteDataContext,
 /** `prefetchStoreViews` and the page's other Remote Reads, all started together. */
 export async function prefetchRemoteWithStoreViews(context: RouteDataContext, organizationSlug: string, queries: AwaitableQuery[],
   ...reads: Array<Pick<FetchQueryOptions, "queryKey">>) {
-  await prefetchRemote(context, ...queries.map((query) => storeViewOptions(organizationSlug, scopeOf(context), query)), ...reads);
+  const ready = Promise.all([
+    seedStoreViews(organizationSlug, scopeOf(context), queries),
+    ...reads.map((options) => context.queryClient.prefetchQuery(options)),
+  ]);
+  if (environmentManager.isServer()) await ready;
 }
 
-/** `prefetchRemote` for Config Store views, started together. */
+/** `prefetchRemote` for Config Store views, started together (batched when 2+ views are uncached). */
 export async function prefetchStoreViews(context: RouteDataContext, organizationSlug: string, ...queries: AwaitableQuery[]) {
-  await prefetchRemote(context, ...queries.map((query) => storeViewOptions(organizationSlug, scopeOf(context), query)));
+  const ready = seedStoreViews(organizationSlug, scopeOf(context), queries);
+  if (environmentManager.isServer()) await ready;
 }
 
 /** `streamRemote` for Config Store views that wait on the Cluster: the only way a loader starts one. */

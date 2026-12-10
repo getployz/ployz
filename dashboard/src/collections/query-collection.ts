@@ -1,4 +1,4 @@
-/** @data-source org-store: table default: the Organization change stream pushes which tables changed and each reads rows changed since its cursor; no timer; refetch on focus and reconnect; land this user's writes via utils.writeUpsert */
+/** @data-source org-store: table default: the Organization change stream pushes which tables changed and each reads rows changed since its cursor; no timer; refetch on reconnect; land this user's writes via utils.writeUpsert */
 import { queryCollectionOptions, type QueryCollectionConfig, type QueryCollectionUtils } from "@tanstack/query-db-collection";
 import { BasicIndex, collectionOptions, type Collection, type CollectionStatus } from "@tanstack/react-db";
 import { environmentManager, hashKey, type QueryClient } from "@tanstack/react-query";
@@ -125,7 +125,7 @@ export type ChangeSnapshot<T> = { rows: T[]; cursor?: string };
 /**
  * TanStack DB's incremental pattern for Query collections: read `since` the cached cursor,
  * merge into the cached rows, and return the complete list. A full read replaces them.
- * No timer: the Organization change stream refetches it, as do focus and reconnect.
+ * No timer or focus refetch: the Organization change stream pushes changes in real time and reconnect reconciles.
  */
 export function createChangeCollection<T extends object>(input: ApiCollectionInput<T> & {
   read: (context: { signal: AbortSignal; since: string | undefined }) => Promise<CollectionRead<T>>;
@@ -142,6 +142,8 @@ export function createChangeCollection<T extends object>(input: ApiCollectionInp
   };
   const options = queryCollectionOptions({
     ...baseOptions(input),
+    staleTime: input.staleTime ?? Infinity,
+    refetchOnWindowFocus: false,
     queryFn,
     select: (snapshot: ChangeSnapshot<T>) => snapshot.rows,
   });
