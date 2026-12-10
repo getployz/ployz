@@ -228,7 +228,7 @@ fn placeholder_refusal(tree: &Command, root: &ArgMatches) -> Option<Error> {
             };
             if raw.any(|typed| holds(&typed.to_string_lossy())) {
                 let named = arg.get_long().map_or_else(
-                    || crate::cli::Shown::declared(arg).to_string(),
+                    || crate::cli::shown::declared(arg).to_string(),
                     |long| format!("--{long}"),
                 );
                 return Some(Error::detailed(

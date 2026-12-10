@@ -14,6 +14,7 @@
 //! Callers: `ployz server drain` (streams a line per step through `progress`) and
 //! [`crate::sdk::Session::drain_machine`] (Cloud stores the final report).
 
+use crate::cluster::ClientExt as _;
 use ployz_core::error_chain;
 use std::collections::VecDeque;
 use std::pin::pin;
@@ -406,7 +407,18 @@ impl From<DrainError> for RpcError {
     }
 }
 
-impl Client {
+pub(crate) trait DrainClientExt {
+    async fn drain(
+        &mut self,
+        target: &MachineTarget,
+        scope: &DrainScope,
+        approvals: Approvals,
+        cancellation: &CancellationToken,
+        progress: &mut (dyn FnMut(DrainStep<'_>) + Send),
+    ) -> Result<DrainReport, DrainError>;
+}
+
+impl DrainClientExt for Client {
     /// Drain `target` within `scope`, handing each Server `approvals` with each copy it
     /// moves there.
     ///
@@ -419,7 +431,7 @@ impl Client {
     /// Only before anything moved: `target` is not a visible Server, the services role
     /// can't be turned off or isn't observed off by the entry within 30 s, the Server's
     /// Services can't be observed, or `cancellation` fired first.
-    pub(crate) async fn drain(
+    async fn drain(
         &mut self,
         target: &MachineTarget,
         scope: &DrainScope,

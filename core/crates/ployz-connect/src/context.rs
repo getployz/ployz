@@ -16,10 +16,8 @@ use ployz_core::{
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use thiserror::Error;
 
-use crate::cli::ExistingPath;
-use crate::cli::Shown;
-use crate::cli::shown::Label;
 use crate::coded::Coded;
+use crate::shown::{ExistingPath, Label, Shown};
 
 /// Where the Ployz config lives when `PLOYZ_CONFIG` names nowhere: under
 /// `$XDG_CONFIG_HOME` when that is an absolute path, else `~/.config`.
@@ -406,7 +404,8 @@ impl ConnectionSource {
     /// Whether a connection from this source over `transport` is the person's own Full
     /// access: SSH or the local socket on a connection Cloud didn't hand over. Cloud's
     /// Server Access can name an SSH endpoint of its own, so nothing from it is.
-    pub(crate) fn own_full_access(&self, transport: &Transport) -> bool {
+    #[must_use]
+    pub fn own_full_access(&self, transport: &Transport) -> bool {
         !matches!(self, Self::Cloud) && transport.says_who_answers()
     }
 }
@@ -494,7 +493,8 @@ impl Transport {
     /// SSH or the local socket: the transports that reach a Server's daemon as the person
     /// themself, which Cloud doesn't carry. Plain TCP authenticates no one, and a
     /// Management connection may be an Operator slot.
-    pub(crate) fn says_who_answers(&self) -> bool {
+    #[must_use]
+    pub fn says_who_answers(&self) -> bool {
         matches!(self, Self::Ssh { .. } | Self::Unix(_))
     }
 }
@@ -529,7 +529,8 @@ impl Connection {
     /// As a message names it: an SSH destination as `ssh://USER@HOST`, without its user,
     /// which may be a session token; a Management connection by its Machine ID; a TCP
     /// address whole; a Unix socket by its path when that path exists here.
-    pub(crate) fn shown(&self) -> Shown {
+    #[must_use]
+    pub fn shown(&self) -> Shown {
         match &self.transport {
             Transport::Ssh { destination, .. } => redacted(&match destination.port() {
                 Some(port) => format!("ssh://{}:{port}", destination.copy_target()),
@@ -622,7 +623,7 @@ impl Connection {
     }
 
     #[must_use]
-    pub(crate) fn with_device(mut self, secret: [u8; 32]) -> Self {
+    pub fn with_device(mut self, secret: [u8; 32]) -> Self {
         if let Transport::Management(capability) = &self.transport {
             self.transport =
                 Transport::Management(ManagementCapability::new(*capability.machine(), secret));
@@ -699,7 +700,8 @@ impl fmt::Display for Connection {
 /// A context's name as a message names it: whole when it is one lowercase DNS label, the
 /// shape `ployz link` names contexts by, else `<CONTEXT>`. Names aren't checked when a
 /// context is saved, and a name typed for one that doesn't exist may be anything.
-pub(crate) fn shown_context(name: &str) -> Shown {
+#[must_use]
+pub fn shown_context(name: &str) -> Shown {
     Label::parse(name).map_or_else(|| Shown::placeholder("CONTEXT"), |label| Shown::of(&label))
 }
 
@@ -707,7 +709,8 @@ pub(crate) fn shown_context(name: &str) -> Shown {
 /// part of it shows, a TCP address or an existing Unix socket. None for an SSH destination,
 /// whose user may be a session token, so the retry names `CONNECT` instead of reaching
 /// another user.
-pub(crate) fn shown(typed: &str) -> Option<Shown> {
+#[must_use]
+pub fn shown(typed: &str) -> Option<Shown> {
     match typed.parse::<Connection>().ok()?.transport {
         Transport::Tcp(address) => Some(Shown::joined(
             Shown::word("tcp"),
@@ -723,7 +726,8 @@ pub(crate) fn shown(typed: &str) -> Option<Shown> {
 /// A connection as typed, as an error names it: what parses of it as a URL, with its user
 /// info, path, query, fragment and any scheme Ployz doesn't know marked in their place. A
 /// Management Capability, or text that is no URL, as a placeholder.
-pub(crate) fn redacted(typed: &str) -> Shown {
+#[must_use]
+pub fn redacted(typed: &str) -> Shown {
     if typed.starts_with("management:") || is_management_capability(typed) {
         return Shown::placeholder("CAPABILITY");
     }
@@ -739,7 +743,8 @@ pub(crate) fn redacted(typed: &str) -> Shown {
 
 // Management Capabilities are `ployz1:`-prefixed secrets, not SSH destinations.
 // Recognize even malformed pastes here so parse errors never echo their secret.
-pub(crate) fn is_management_capability(value: &str) -> bool {
+#[must_use]
+pub fn is_management_capability(value: &str) -> bool {
     value.trim().starts_with("ployz1:")
 }
 
@@ -878,7 +883,7 @@ impl SshDestination {
     }
 
     #[must_use]
-    pub(crate) fn user(&self) -> &str {
+    pub fn user(&self) -> &str {
         self.target
             .split_once('@')
             .map_or(self.target.as_str(), |(user, _)| user)
@@ -886,7 +891,7 @@ impl SshDestination {
 
     /// The host, without the user.
     #[must_use]
-    pub(crate) fn host(&self) -> &str {
+    pub fn host(&self) -> &str {
         self.target
             .split_once('@')
             .map_or(self.target.as_str(), |(_, host)| host)
@@ -894,7 +899,7 @@ impl SshDestination {
 
     /// Return the SCP target, with IPv6 hosts bracketed to distinguish its path separator.
     #[must_use]
-    pub(crate) fn copy_target(&self) -> &str {
+    pub fn copy_target(&self) -> &str {
         &self.copy_target
     }
 
@@ -1065,3 +1070,5 @@ impl Coded for ContextError {
 
 #[cfg(test)]
 mod tests;
+
+impl crate::shown::Public for SshDestination {}

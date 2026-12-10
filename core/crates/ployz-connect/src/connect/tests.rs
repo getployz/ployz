@@ -1,4 +1,9 @@
+use std::sync::Arc;
+
 use crate::cluster::Call;
+use crate::connect::{
+    connect_selected_expecting, connect_selected_in_order, connect_selected_with, test_support,
+};
 use ployz_core::error_chain;
 use std::{fs, os::unix::fs::symlink, process::Command as StdCommand, time::Duration};
 
@@ -22,7 +27,7 @@ fn setup_retry_classifies_ssh_and_preserves_aggregate_cause() {
         ),
     ] {
         let ssh_error = ConnectError::SshProbe {
-            target: crate::cli::Shown::placeholder("host"),
+            target: crate::shown::Shown::placeholder("host"),
             status: std::process::ExitStatus::from_raw(255 << 8),
             failure: SshFailure::of(detail),
         };
@@ -319,12 +324,12 @@ fn only_a_status_the_router_sent_says_the_target_was_never_reached() {
     let reset = || io::Error::new(io::ErrorKind::ConnectionReset, "stream reset");
     let mut marked_then_reset = ployz_core::target_unreached_status(&reset());
     marked_then_reset.set_source(std::sync::Arc::new(reset()));
-    let lost = crate::sdk::CallError::from(ConnectError::from(marked_then_reset));
+    let lost = crate::connect::CallError::from(ConnectError::from(marked_then_reset));
     assert!(lost.unanswered, "{lost}");
     assert!(!lost.target_unreached, "{lost}");
 
     let undialed =
-        crate::sdk::CallError::from(ConnectError::from(ployz_core::target_unreached_status(
+        crate::connect::CallError::from(ConnectError::from(ployz_core::target_unreached_status(
             &io::Error::new(io::ErrorKind::ConnectionRefused, "tcp connect error"),
         )));
     assert!(!undialed.unanswered, "{undialed}");
@@ -563,12 +568,11 @@ async fn missing_ssh_client_survives_connection_selection() {
         Ok(_) => panic!("missing ssh program must fail"),
     };
     assert!(matches!(error, ConnectError::SshClientMissing), "{error:?}");
-    let failure = crate::failure::Failure::from(error);
     assert_eq!(
-        failure.to_string(),
+        error.to_string(),
         "local ssh client not found; install an ssh client"
     );
-    assert!(!failure.to_string().contains("os error"), "{failure}");
+    assert!(!error.to_string().contains("os error"), "{error}");
 }
 
 #[tokio::test]
@@ -757,43 +761,6 @@ async fn stalled_ssh_probe_obeys_configured_timeout() {
         matches!(result, Err(ConnectError::Io(ref error)) if error.kind() == io::ErrorKind::TimedOut),
         "{result:?}"
     );
-}
-
-#[test]
-fn ssh_timeout_flag_is_global_and_reaches_transport_arguments() {
-    for (args, seconds) in [
-        (vec!["ployz", "ps"], 20),
-        (vec!["ployz", "--ssh-timeout", "17", "ps"], 17),
-        (vec!["ployz", "ps", "--ssh-timeout", "17"], 17),
-        (vec!["ployz", "server", "ls", "--ssh-timeout", "17"], 17),
-    ] {
-        let root = crate::cli::command().try_get_matches_from(args).unwrap();
-        let mut matches = &root;
-        loop {
-            let timeout = crate::cli::ssh_timeout(matches);
-            assert_eq!(timeout, Duration::from_secs(seconds));
-            let connector = SystemConnector::default().with_ssh_timeout(timeout);
-            let args = ssh_args(
-                &SshDestination::parse("user@host").unwrap(),
-                None,
-                None,
-                SshMaster::Share,
-                connector.ssh_timeout,
-            );
-            assert!(args.contains(&format!("ConnectTimeout={seconds}")));
-            let Some((_, child)) = matches.subcommand() else {
-                break;
-            };
-            matches = child;
-        }
-    }
-    for value in ["0", "-1", "abc", "1.5", "4294967296"] {
-        assert!(
-            crate::cli::command()
-                .try_get_matches_from(["ployz", "ls", "--ssh-timeout", value])
-                .is_err()
-        );
-    }
 }
 
 #[tokio::test]
@@ -1257,7 +1224,7 @@ fn a_call_that_lost_its_answer_outlasts_a_retry_that_never_reached_the_target() 
     let refused_key = {
         use std::os::unix::process::ExitStatusExt;
         ConnectError::SshProbe {
-            target: crate::cli::Shown::placeholder("host"),
+            target: crate::shown::Shown::placeholder("host"),
             status: std::process::ExitStatus::from_raw(255 << 8),
             failure: SshFailure::Auth,
         }
@@ -2444,7 +2411,7 @@ fn every_other_connect_error_keeps_its_facts() {
     use ployz_core::Retry::{AfterRestart, Never, Now};
     use std::os::unix::process::ExitStatusExt as _;
     let ssh = |failure| ConnectError::SshProbe {
-        target: crate::cli::Shown::placeholder("host"),
+        target: crate::shown::Shown::placeholder("host"),
         status: std::process::ExitStatus::from_raw(255 << 8),
         failure,
     };
@@ -2479,7 +2446,7 @@ fn every_other_connect_error_keeps_its_facts() {
         (all_failed(true), Now, true, false),
         (ConnectError::SshClientMissing, Never, false, true),
         (
-            ConnectError::ProxyUnsupported(crate::cli::Shown::placeholder("x")),
+            ConnectError::ProxyUnsupported(crate::shown::Shown::placeholder("x")),
             Never,
             false,
             true,

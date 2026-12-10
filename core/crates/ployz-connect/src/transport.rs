@@ -13,23 +13,20 @@ use ployz_core::{
 
 use std::{
     borrow::Cow,
-    collections::BTreeMap,
     fmt,
     future::Future,
     io,
     path::{Path, PathBuf},
     pin::Pin,
     process::Stdio,
-    sync::Arc,
     task::{Context as TaskContext, Poll},
     time::Duration,
 };
 
-use futures_util::{StreamExt, stream::FuturesUnordered};
 use hyper_util::rt::TokioIo;
 use ployz_core::{
-    CodecError, FramingError, MachineId, MachineLayout, MachineTarget, Retry, RoutingMetadataError,
-    RpcError, RpcErrorCode, apply_one_target,
+    CodecError, FramingError, MachineId, MachineTarget, Retry, RoutingMetadataError, RpcError,
+    RpcErrorCode, apply_one_target,
 };
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -38,7 +35,6 @@ use tokio::{
     net::{TcpStream, UnixStream},
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command},
     sync::oneshot,
-    time::{Instant, Sleep},
 };
 use tonic::transport::{Channel, Endpoint};
 
@@ -48,29 +44,26 @@ use crate::context::{
     SelectedConnections, Transport, expand_home, select_connections,
 };
 
-pub use crate::cluster::{
-    Budgeted, Call, Carried, Client, Deadline, MachineImagesObservation, Once, Pacing, Repeat,
-    Replay, Wait, Waiting,
-};
-
-pub(crate) const UNARY_RETRY_DELAYS: [Duration; 3] = [
+pub const UNARY_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_millis(500),
     Duration::from_millis(1500),
     Duration::from_secs(4),
 ];
 
-pub(crate) const TARGET_RPC_TIMEOUT: Duration = Duration::from_secs(10);
-pub(crate) const PROGRESS_IDLE_WINDOW: Duration = Duration::from_secs(10);
+pub const TARGET_RPC_TIMEOUT: Duration = Duration::from_secs(10);
+pub const PROGRESS_IDLE_WINDOW: Duration = Duration::from_secs(10);
 
 /// How long a targeted read waits before the target counts as silent.
-pub(crate) fn target_read_timeout() -> Duration {
+#[must_use]
+pub fn target_read_timeout() -> Duration {
     crate::env::seconds(crate::env::TARGET_READ_TIMEOUT_SECONDS).unwrap_or(TARGET_RPC_TIMEOUT)
 }
 
 /// [`target_read_timeout`] for a read that only shows what runs, such as `ps`: a Server
 /// that just died holds the answer this long, not 10 s. Deploys, drains and removals act
 /// on what they read, so they keep the longer wait.
-pub(crate) fn observe_read_timeout() -> Duration {
+#[must_use]
+pub fn observe_read_timeout() -> Duration {
     crate::env::seconds(crate::env::TARGET_READ_TIMEOUT_SECONDS).unwrap_or(OBSERVE_READ_TIMEOUT)
 }
 
@@ -89,13 +82,13 @@ const KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(60);
 ///
 /// A socket-activated daemon accepts connects before it serves; this bound is
 /// what keeps a starting daemon from hanging the CLI.
-pub(crate) const CONNECT_CONFIRM_TIMEOUT: Duration = Duration::from_secs(5);
+pub const CONNECT_CONFIRM_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How long a Management dial or tunnel open through the relay may take.
 const MANAGEMENT_DIAL_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The SSH setup budget when the caller sets none, and `--ssh-timeout`'s default.
-pub(crate) const DEFAULT_SSH_TIMEOUT: Duration = Duration::from_secs(20);
+pub const DEFAULT_SSH_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub trait ProxyStream: AsyncRead + AsyncWrite + Send + Unpin {}
 
@@ -156,6 +149,12 @@ impl SystemConnector {
     pub fn with_ssh_timeout(mut self, timeout: Duration) -> Self {
         self.ssh_timeout = timeout;
         self
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn ssh_args_for_test(&self, destination: &crate::context::SshDestination) -> Vec<String> {
+        ssh_args(destination, None, None, SshMaster::Share, self.ssh_timeout)
     }
 }
 
@@ -275,12 +274,13 @@ const SESSION_CLOSED_REASON: &str = "session_closed";
 
 /// The call failed on a channel whose one stream had closed: resending it on
 /// that channel can never reach a daemon.
-pub(crate) fn on_closed_session(error: &RpcError) -> bool {
+pub fn on_closed_session(error: &RpcError) -> bool {
     error.details.get("reason").and_then(Value::as_str) == Some(SESSION_CLOSED_REASON)
 }
 
-#[cfg(test)]
-pub(crate) fn closed_session_error() -> RpcError {
+#[cfg(any(test, feature = "test-support"))]
+#[must_use]
+pub fn closed_session_error() -> RpcError {
     TransportError {
         origin: Origin::SessionClosed,
         ..TransportError::from(tonic::Status::unavailable("transport error"))
@@ -471,7 +471,8 @@ fn ssh_args(
     args
 }
 
-pub(crate) fn ssh_base_args(
+#[must_use]
+pub fn ssh_base_args(
     destination: &crate::context::SshDestination,
     key_file: Option<&Path>,
     control_path: Option<&Path>,
@@ -499,7 +500,7 @@ pub(crate) fn ssh_base_args(
 
 /// How an SSH dial uses the master at its control path.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum SshMaster {
+pub enum SshMaster {
     /// Reuse a running master, or start one that serves later commands for 10 minutes.
     Share,
     /// Reuse a running master but start none. A master forks away from the dial, so
@@ -508,7 +509,8 @@ pub(crate) enum SshMaster {
 }
 
 /// OpenSSH multiplexing options shared by provisioning and management connections.
-pub(crate) fn ssh_control_args(control_path: Option<&Path>, master: SshMaster) -> Vec<String> {
+#[must_use]
+pub fn ssh_control_args(control_path: Option<&Path>, master: SshMaster) -> Vec<String> {
     let Some(path) = control_path else {
         return Vec::new();
     };
@@ -532,7 +534,7 @@ pub(crate) fn ssh_control_args(control_path: Option<&Path>, master: SshMaster) -
 }
 
 /// Select the existing runtime or SSH directory for shared control sockets.
-pub(crate) fn control_path() -> Option<PathBuf> {
+pub fn control_path() -> Option<PathBuf> {
     if let Some(directory) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
         && directory.is_dir()
     {
@@ -772,7 +774,7 @@ impl AsyncWrite for ChildIo {
 
 /// Name the capability and target on a bare `Unsupported` for a catalogued route.
 #[must_use]
-pub(crate) fn name_refusal(mut error: RpcError, path: &str, target: &MachineTarget) -> RpcError {
+pub fn name_refusal(mut error: RpcError, path: &str, target: &MachineTarget) -> RpcError {
     if error.code == RpcErrorCode::Unsupported
         && error.details.is_null()
         && let Some(details) = refusal_details(path, target)
@@ -787,7 +789,8 @@ fn refusal_details(path: &str, target: &MachineTarget) -> Option<Value> {
         .map(|capability| json!({ "capability": capability, "target": target.as_str() }))
 }
 
-pub(crate) fn rpc_error(error: ConnectError) -> RpcError {
+#[must_use]
+pub fn rpc_error(error: ConnectError) -> RpcError {
     match error {
         ConnectError::AllFailed {
             attempts: 1,
@@ -848,7 +851,7 @@ const UNREADABLE_ANSWER: &str = "unreadable";
 
 /// A daemon answered in a form this ployz can't decode, as a newer release's
 /// answer can be: updating ployz here fixes it, not the network.
-pub(crate) fn unreadable_answer(error: &RpcError) -> bool {
+pub fn unreadable_answer(error: &RpcError) -> bool {
     error.details.get("answer").and_then(Value::as_str) == Some(UNREADABLE_ANSWER)
 }
 
@@ -858,7 +861,7 @@ impl From<ConnectError> for RpcError {
     }
 }
 
-pub(crate) async fn apply_timeout<T>(
+pub async fn apply_timeout<T>(
     timeout: Option<Duration>,
     future: impl Future<Output = Result<T, ConnectError>>,
 ) -> Result<T, ConnectError> {
@@ -874,7 +877,7 @@ pub(crate) async fn apply_timeout<T>(
     }
 }
 
-pub(crate) fn target_request<T>(payload: T, target: Option<&MachineTarget>) -> tonic::Request<T> {
+pub fn target_request<T>(payload: T, target: Option<&MachineTarget>) -> tonic::Request<T> {
     let mut request = tonic::Request::new(payload);
     if let Some(target) = target {
         apply_one_target(request.metadata_mut(), target);
@@ -887,7 +890,8 @@ pub(crate) fn target_request<T>(payload: T, target: Option<&MachineTarget>) -> t
 /// [`MANAGEMENT_DIAL_TIMEOUT`] through Cloud and the SSH timeout over SSH. A daemon that answers confirms
 /// well inside 1 s, but a cold SSH dial may take seconds while healthy, and racing
 /// it costs a second login.
-pub(crate) fn entry_stagger(transport: &Transport) -> Duration {
+#[must_use]
+pub fn entry_stagger(transport: &Transport) -> Duration {
     match transport {
         Transport::Ssh { .. } => Duration::from_secs(5),
         Transport::Management(_) | Transport::Tcp(_) | Transport::Unix(_) => Duration::from_secs(1),
@@ -905,7 +909,7 @@ pub struct ClusterExpectation {
 impl ClusterExpectation {
     /// Whether Machine `machine_id`, holding `sealing`, is in this Cluster. `predates` is
     /// the release of an entry whose daemon reported no key because it predates the key.
-    pub(crate) fn check(
+    pub fn check(
         &self,
         machine_id: MachineId,
         sealing: Option<ployz_core::Sealing>,
@@ -935,7 +939,8 @@ const SEALING_SINCE: &str = "0.3.3";
 
 /// The release of an entry whose daemon predates the Sealing Key, read from the Machine
 /// record it reported; None when it is newer or doesn't say.
-pub(crate) fn predates_sealing(
+#[must_use]
+pub fn predates_sealing(
     details: &ployz_core::MachineDetails,
 ) -> Option<ployz_core::MachineVersion> {
     let version =
@@ -957,191 +962,15 @@ pub struct ClusterCheck {
 /// The Cluster a client's dial expected, kept so every redial checks it again, with what
 /// the first dial confirmed.
 #[derive(Clone, Debug)]
-pub(crate) struct ExpectedCluster {
-    pub(crate) expect: ClusterExpectation,
-    pub(crate) check: ClusterCheck,
-}
-
-/// [`connect_selected_with`], keeping only an entry in `expect`'s Cluster.
-///
-/// # Errors
-///
-/// As [`connect_selected_with`]; a candidate in another Cluster fails as
-/// [`ConnectError::ClusterMismatch`] and the race moves on.
-pub async fn connect_selected_expecting(
-    selected: SelectedConnections,
-    connector: Arc<dyn Connector>,
-    expect: ClusterExpectation,
-) -> Result<Client, ConnectError> {
-    connect_selected(selected, connector, true, Some(&expect)).await
-}
-
-/// Walk every connection and keep the first whose daemon answers. Each connection
-/// starts when the one before it fails or stays silent for its [`entry_stagger`].
-///
-/// A tunnel or lazy channel is not enough. Confirmation is one-shot so a down
-/// daemon cannot stall the walk or consume unary retries.
-///
-/// # Errors
-///
-/// Returns [`ConnectError::SshClientMissing`] when the local ssh client cannot
-/// be spawned, only SSH connections remain and no earlier daemon answered. Returns
-/// [`ConnectError::AllFailed`] after every connection is tried.
-pub async fn connect_selected_with(
-    selected: SelectedConnections,
-    connector: Arc<dyn Connector>,
-) -> Result<Client, ConnectError> {
-    connect_selected(selected, connector, true, None).await
-}
-
-/// [`connect_selected_with`] without the race: each connection starts only once the one
-/// before it fails, for a caller that acts on the entry itself and so must reach the
-/// first one that answers, however slowly.
-///
-/// # Errors
-///
-/// As [`connect_selected_with`].
-pub(crate) async fn connect_selected_in_order(
-    selected: SelectedConnections,
-    connector: Arc<dyn Connector>,
-) -> Result<Client, ConnectError> {
-    connect_selected(selected, connector, false, None).await
-}
-
-async fn connect_selected(
-    selected: SelectedConnections,
-    connector: Arc<dyn Connector>,
-    race: bool,
-    expect: Option<&ClusterExpectation>,
-) -> Result<Client, ConnectError> {
-    let mut failures = BTreeMap::new();
-    {
-        let (source, connector) = (&selected.source, &connector);
-        let mut queued = selected.connections.iter().enumerate();
-        let mut dialing = FuturesUnordered::new();
-        let stagger = tokio::time::sleep(Duration::ZERO);
-        tokio::pin!(stagger);
-        // Dials the next connection, if any, and says whether more are queued.
-        let mut dial_next = |dialing: &mut FuturesUnordered<_>, stagger: Pin<&mut Sleep>| {
-            if let Some((index, connection)) = queued.next() {
-                let beside = !dialing.is_empty();
-                stagger.reset(Instant::now() + entry_stagger(connection.transport()));
-                dialing.push(async move {
-                    let outcome = connect_one(connection, source, connector, beside, expect).await;
-                    (index, connection, outcome)
-                });
-            }
-            queued.len() > 0
-        };
-        let mut more = dial_next(&mut dialing, stagger.as_mut());
-        while !dialing.is_empty() {
-            tokio::select! {
-                Some((index, connection, outcome)) = dialing.next() => {
-                    let error = match outcome {
-                        Ok(mut client) => {
-                            if let Some(check) = client.cluster_check_mut() {
-                                check.foreign = failures
-                                    .values()
-                                    .filter_map(|(_, error)| {
-                                        if let ConnectError::ClusterMismatch { machine_id } = error {
-                                            Some(*machine_id)
-                                        } else {
-                                            None
-                                        }
-                                    })
-                                    .collect();
-                            }
-                            return Ok(client);
-                        }
-                        Err(error) => error,
-                    };
-                    failures.insert(index, (connection, error));
-                    more = dial_next(&mut dialing, stagger.as_mut());
-                }
-                () = &mut stagger, if race && more => {
-                    more = dial_next(&mut dialing, stagger.as_mut());
-                }
-            }
-        }
-    }
-    let mut last_error: Option<ConnectError> = None;
-    let mut server = None;
-    let mut relayed = false;
-    let mut retry = Retry::Never;
-    let mut reached = false;
-    for (index, (connection, error)) in failures {
-        if matches!(error, ConnectError::SshClientMissing)
-            && !reached
-            && selected
-                .connections
-                .iter()
-                .skip(index + 1)
-                .all(|next| matches!(next.transport(), Transport::Ssh { .. }))
-        {
-            return Err(error);
-        }
-        if error.retry() != Retry::Never {
-            retry = Retry::AfterRestart;
-        }
-        reached |= !error.unreached();
-        // A Server that needs an upgrade is the one failure the user can act on, so it
-        // outlasts the failures after it (#3763).
-        if error.needs_upgrade() || !last_error.as_ref().is_some_and(ConnectError::needs_upgrade) {
-            last_error = Some(error);
-            server = connection.server();
-            relayed = matches!(connection.transport(), Transport::Management(_));
-        }
-    }
-    Err(ConnectError::AllFailed {
-        selection: selected.source,
-        attempts: selected.connections.len(),
-        server,
-        relayed,
-        retry,
-        reached,
-        last: last_error.map(Box::new),
-    })
-}
-
-/// Dial and confirm one entry, `beside` another dial still in flight or alone.
-pub(crate) async fn connect_one(
-    connection: &Connection,
-    source: &ConnectionSource,
-    connector: &Arc<dyn Connector>,
-    beside: bool,
-    expect: Option<&ClusterExpectation>,
-) -> Result<Client, ConnectError> {
-    let channel = if beside {
-        connector.connect_beside(connection)
-    } else {
-        connector.connect(connection)
-    }
-    .await?;
-    let mut client = Client::new(
-        channel,
-        connection.clone(),
-        source.clone(),
-        connector.clone(),
-    );
-    let mut stage = diagnostics::StageGuard::begin(diagnostics::Stage::EntryDescribeContract);
-    let confirmed = client.confirm_entry().await;
-    stage.finish(&confirmed);
-    let sealing = confirmed.map_err(|error| naming_local_refusal(connection, error))?;
-    client.confirmed_sealing(sealing);
-    if let Some(expect) = expect {
-        let check = client.check_cluster(expect, sealing).await?;
-        client.expect_cluster(ExpectedCluster {
-            expect: *expect,
-            check,
-        });
-    }
-    Ok(client)
+pub struct ExpectedCluster {
+    pub expect: ClusterExpectation,
+    pub check: ClusterCheck,
 }
 
 /// A refusing start can stop a local socket while the first call is still being
 /// written. h2 then fails the call with its own broken pipe, dropping the words
 /// [`LocalDaemon`] attached, so read the refusal here as well (#3715).
-fn naming_local_refusal(connection: &Connection, error: ConnectError) -> ConnectError {
+pub fn naming_local_refusal(connection: &Connection, error: ConnectError) -> ConnectError {
     let Transport::Unix(path) = connection.transport() else {
         return error;
     };
@@ -1210,43 +1039,6 @@ pub fn resolve_connections(
         .map_err(ConnectError::Context)
 }
 
-/// Select a management connection under [`DEFAULT_SSH_TIMEOUT`].
-///
-/// # Errors
-///
-/// Returns configuration or connection errors when no selected entry is reachable.
-pub async fn connect(
-    config_path: &Path,
-    direct: Option<&str>,
-    context_override: Option<&str>,
-) -> Result<Client, ConnectError> {
-    connect_with_ssh_timeout(config_path, direct, context_override, DEFAULT_SSH_TIMEOUT).await
-}
-
-/// Select a management connection with the supplied SSH setup budget.
-///
-/// # Errors
-///
-/// Returns configuration or connection errors when no selected entry is reachable.
-pub(crate) async fn connect_with_ssh_timeout(
-    config_path: &Path,
-    direct: Option<&str>,
-    context_override: Option<&str>,
-    ssh_timeout: Duration,
-) -> Result<Client, ConnectError> {
-    let selected = resolve_connections(
-        config_path,
-        direct,
-        context_override,
-        &MachineLayout::production().socket(),
-    )?;
-    connect_selected_with(
-        selected,
-        Arc::new(SystemConnector::default().with_ssh_timeout(ssh_timeout)),
-    )
-    .await
-}
-
 #[derive(Debug, Error)]
 pub enum ConnectError {
     #[error("entry Machine identity mismatch: expected {expected}, received {actual}")]
@@ -1308,7 +1100,7 @@ pub enum ConnectError {
     SshClientMissing,
     #[error("connection attempt failed: SSH probe to {target} exited with {status}: {failure}")]
     SshProbe {
-        target: crate::cli::Shown,
+        target: crate::shown::Shown,
         status: std::process::ExitStatus,
         failure: SshFailure,
     },
@@ -1317,7 +1109,7 @@ pub enum ConnectError {
     #[error("The connection task failed.")]
     Join(#[from] tokio::task::JoinError),
     #[error("proxy dialing is unsupported over {0}")]
-    ProxyUnsupported(crate::cli::Shown),
+    ProxyUnsupported(crate::shown::Shown),
     #[error("proxy dialing does not support network {0}")]
     UnsupportedNetwork(String),
     #[error(transparent)]
@@ -1421,7 +1213,8 @@ fn isnt_answering(relayed: bool) -> &'static str {
 }
 
 /// `server`, by name or Machine ID, gave no answer to a connection this process made.
-pub(crate) fn not_answering(server: &str, relayed: bool) -> String {
+#[must_use]
+pub fn not_answering(server: &str, relayed: bool) -> String {
     format!("Server {server} {}", isnt_answering(relayed))
 }
 
@@ -1480,15 +1273,15 @@ impl From<tonic::Status> for ConnectError {
 /// What a [`ConnectError`] says about a call: whether to repeat it, and what is known of
 /// the target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Facts {
-    pub(crate) retry: Retry,
-    pub(crate) unreachable: bool,
-    pub(crate) unreached: bool,
-    pub(crate) routed_by_entry: bool,
-    pub(crate) target_unanswered: bool,
-    pub(crate) target_replied: bool,
-    pub(crate) unreplied: bool,
-    pub(crate) target_unreached: bool,
+pub struct Facts {
+    pub retry: Retry,
+    pub unreachable: bool,
+    pub unreached: bool,
+    pub routed_by_entry: bool,
+    pub target_unanswered: bool,
+    pub target_replied: bool,
+    pub unreplied: bool,
+    pub target_unreached: bool,
 }
 
 impl ConnectError {
@@ -1501,7 +1294,8 @@ impl ConnectError {
     }
 
     /// Every answer a [`ConnectError`] gives about the call, in one table.
-    pub(crate) fn facts(&self) -> Facts {
+    #[must_use]
+    pub fn facts(&self) -> Facts {
         let none = Facts {
             retry: Retry::Never,
             unreachable: false,
@@ -1589,13 +1383,15 @@ impl ConnectError {
         }
     }
 
-    pub(crate) fn retry(&self) -> Retry {
+    #[must_use]
+    pub fn retry(&self) -> Retry {
         self.facts().retry
     }
 
     /// Repeatable reads retry until the daemon answers; an answer is final.
     /// They must not spend a minute retrying missing credentials or keys.
-    pub(crate) fn is_setup_retryable(&self) -> bool {
+    #[must_use]
+    pub fn is_setup_retryable(&self) -> bool {
         self.retry() != Retry::Never
     }
 
@@ -1603,7 +1399,8 @@ impl ConnectError {
     /// startup refusal ends the wait, since only an operator's safe recovery clears
     /// it (#3703). Not part of [`Self::retry`], because an upgrade's compensation
     /// restores the previous release and clears a refusal on its own.
-    pub(crate) fn is_start_retryable(&self) -> bool {
+    #[must_use]
+    pub fn is_start_retryable(&self) -> bool {
         self.is_setup_retryable() && !self.startup_refused()
     }
 
@@ -1618,38 +1415,45 @@ impl ConnectError {
     }
 
     /// The daemon answered but is too old for this dial; only its upgrade lets it be used.
-    pub(crate) fn needs_upgrade(&self) -> bool {
+    #[must_use]
+    pub fn needs_upgrade(&self) -> bool {
         matches!(self, Self::OlderMachine | Self::PredatesSealing { .. })
     }
 
-    pub(crate) fn is_unreachable(&self) -> bool {
+    #[must_use]
+    pub fn is_unreachable(&self) -> bool {
         self.facts().unreachable
     }
 
     /// No daemon answered: selection, dialing or the transport failed first. A daemon's
     /// own refusal, identity or protocol is an answer, and so is anything unclassified.
-    pub(crate) fn unreached(&self) -> bool {
+    #[must_use]
+    pub fn unreached(&self) -> bool {
         self.facts().unreached
     }
 
     /// The entry's router made this status for a target that didn't answer, and it came back
     /// over a working channel: the entry itself answered.
-    pub(crate) fn routed_by_entry(&self) -> bool {
+    #[must_use]
+    pub fn routed_by_entry(&self) -> bool {
         self.facts().routed_by_entry
     }
 
     /// The read's whole budget ran out without a reply, or the entry's router could not
     /// get one from the target. A status a daemon sent, or a failure reaching the entry,
     /// says nothing about whether the target lives.
-    pub(crate) fn target_unanswered(&self) -> bool {
+    #[must_use]
+    pub fn target_unanswered(&self) -> bool {
         self.facts().target_unanswered
     }
 
-    pub(crate) fn timed_out(&self) -> bool {
+    #[must_use]
+    pub fn timed_out(&self) -> bool {
         matches!(self, Self::Rpc(error) if error.budget_expired)
     }
 
-    pub(crate) fn stalled(&self) -> Option<ployz_core::Stalled> {
+    #[must_use]
+    pub fn stalled(&self) -> Option<ployz_core::Stalled> {
         if let Self::Rpc(error) = self {
             error.stalled
         } else {
@@ -1659,19 +1463,21 @@ impl ConnectError {
 
     /// A daemon sent this status itself, so the target was not silent. A call on
     /// a closed session never left this client, so nothing replied to it.
-    pub(crate) fn target_replied(&self) -> bool {
+    #[must_use]
+    pub fn target_replied(&self) -> bool {
         self.facts().target_replied
     }
 
     /// The call went out and no status came back: the client's connection dropped, its
     /// deadline elapsed, or the entry's router heard nothing from the target. Whether the
     /// target acted on it is unknown.
-    pub(crate) fn unreplied(&self) -> bool {
+    #[must_use]
+    pub fn unreplied(&self) -> bool {
         self.facts().unreplied
     }
 
     /// The entry's router said its path to the target drops large packets.
-    pub(crate) fn large_packets_dropped(&self) -> bool {
+    pub fn large_packets_dropped(&self) -> bool {
         matches!(self, Self::Rpc(error)
             if error.details.get("reason").and_then(Value::as_str)
                 == Some(ployz_core::LARGE_PACKETS_DROPPED_REASON))
@@ -1679,17 +1485,15 @@ impl ConnectError {
 
     /// The entry's router could not dial the target, so the target never got the call.
     /// An entry Machine too old to say so leaves this false.
-    pub(crate) fn target_unreached(&self) -> bool {
+    #[must_use]
+    pub fn target_unreached(&self) -> bool {
         self.facts().target_unreached
     }
 }
 
 /// A target that replied on an earlier attempt was not silent: its reply stands in for a
 /// later silence. The caller stores only failures where `target_replied` holds.
-pub(crate) fn keep_target_reply(
-    reply: &mut Option<ConnectError>,
-    error: ConnectError,
-) -> ConnectError {
+pub fn keep_target_reply(reply: &mut Option<ConnectError>, error: ConnectError) -> ConnectError {
     match reply.take() {
         Some(earlier) if error.target_unanswered() => earlier,
         kept => {
@@ -1705,7 +1509,8 @@ pub(crate) fn keep_target_reply(
 /// fixes, such as a refused SSH key, is what the user has to act on. Its twin in
 /// `wait_out_restart` agrees on every attempt but a refused redial, which it reports still
 /// saying the earlier send may have been done.
-pub(crate) fn keep_lost_call(lost: Option<ConnectError>, error: ConnectError) -> ConnectError {
+#[must_use]
+pub fn keep_lost_call(lost: Option<ConnectError>, error: ConnectError) -> ConnectError {
     match lost {
         Some(lost)
             if error.unreached()
@@ -1778,7 +1583,8 @@ impl Coded for TransportError {
 impl TransportError {
     /// The target's daemon sent this status itself, with its own message and the details
     /// ployzd attaches. A status tonic or a proxy made up carries no details.
-    pub(crate) fn answered(&self) -> bool {
+    #[must_use]
+    pub fn answered(&self) -> bool {
         !(self.unanswered
             || self.origin != Origin::Remote
             || self.budget_expired
@@ -1790,7 +1596,8 @@ impl TransportError {
     /// The call's path to its target went away: the client's connection or stream broke, the
     /// call was cancelled, its session closed, or the entry marked the target silent or unreached.
     /// A status tonic or the daemon made, such as a decode failure, is not one.
-    pub(crate) fn connection_lost(&self) -> bool {
+    #[must_use]
+    pub fn connection_lost(&self) -> bool {
         self.unanswered || self.origin == Origin::SessionClosed || self.routed.is_some()
     }
 
@@ -1818,7 +1625,8 @@ impl TransportError {
     }
 
     /// `error`, which ended the client before the stream opened, as [`rpc_error`] gives it.
-    pub(crate) fn client_ended(error: ConnectError) -> Self {
+    #[must_use]
+    pub fn client_ended(error: ConnectError) -> Self {
         let status = tonic::Status::unauthenticated(error.to_string());
         Self {
             details: rpc_error(error).details,
@@ -1826,14 +1634,16 @@ impl TransportError {
         }
     }
 
-    pub(crate) fn budget_expired(message: &str) -> Self {
+    #[must_use]
+    pub fn budget_expired(message: &str) -> Self {
         Self {
             budget_expired: true,
             ..Self::from(tonic::Status::deadline_exceeded(message))
         }
     }
 
-    pub(crate) fn stalled(step: Option<ployz_core::ServerStep>) -> Self {
+    #[must_use]
+    pub fn stalled(step: Option<ployz_core::ServerStep>) -> Self {
         let stalled = ployz_core::Stalled(step);
         Self {
             stalled: Some(stalled),
@@ -1842,14 +1652,14 @@ impl TransportError {
     }
 
     #[must_use]
-    pub(crate) fn after_a_reply(self) -> Self {
+    pub fn after_a_reply(self) -> Self {
         Self {
             answered_earlier: true,
             ..self
         }
     }
 
-    pub(crate) fn cut_off(status: tonic::Status) -> Self {
+    pub fn cut_off(status: tonic::Status) -> Self {
         let mut error = Self::from(status);
         if !error.answered() {
             error.unanswered = true;
@@ -1860,7 +1670,7 @@ impl TransportError {
         error
     }
 
-    pub(crate) fn from_stream_status(status: tonic::Status) -> Self {
+    pub fn from_stream_status(status: tonic::Status) -> Self {
         let mut error = Self::from(status);
         if error.unanswered {
             error.code = tonic::Code::Unavailable;
@@ -1868,7 +1678,8 @@ impl TransportError {
         error
     }
 
-    pub(crate) fn name_refusal(mut self, path: &str, target: &MachineTarget) -> Self {
+    #[must_use]
+    pub fn name_refusal(mut self, path: &str, target: &MachineTarget) -> Self {
         if self.code == tonic::Code::Unimplemented
             && self.details.is_null()
             && let Some(details) = refusal_details(path, target)
@@ -1894,7 +1705,8 @@ impl TransportError {
         self
     }
 
-    pub(crate) fn addressed_as(mut self, target: &str) -> Self {
+    #[must_use]
+    pub fn addressed_as(mut self, target: &str) -> Self {
         if let Some(details) = self
             .details
             .as_object_mut()
@@ -2001,7 +1813,7 @@ impl From<tonic::Status> for TransportError {
 }
 
 fn transient_io(error: &io::Error) -> bool {
-    crate::setup_retry::temporary_dns(error)
+    crate::dns::temporary_dns(error)
         || matches!(
             error.kind(),
             io::ErrorKind::ConnectionRefused
@@ -2081,7 +1893,8 @@ impl fmt::Display for SshFailure {
 
 /// Whether a Machine refused `capability` because Device enforcement is on, as it
 /// refuses an Operator's `Build` and `MintBuildGrant`.
-pub(crate) fn refused_by_enforcement(error: &RpcError, capability: &str) -> bool {
+#[must_use]
+pub fn refused_by_enforcement(error: &RpcError, capability: &str) -> bool {
     error
         .enforcement()
         .is_some_and(|gate| gate.capability == capability)
@@ -2111,6 +1924,3 @@ fn rpc_error_code(code: tonic::Code) -> RpcErrorCode {
 #[cfg(test)]
 #[path = "connect/tests.rs"]
 mod tests;
-
-#[cfg(test)]
-pub(crate) mod test_support;

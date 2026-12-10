@@ -154,13 +154,13 @@ pub(crate) fn every_login_error(status: u16) -> Vec<(&'static str, LoginError)> 
         ("TokenBound", LoginError::TokenBound),
         (
             "UnknownOrganization",
-            LoginError::UnknownOrganization(crate::cli::Shown::of(
+            LoginError::UnknownOrganization(crate::cli::shown::of(
                 &crate::cli::shown::Label::parse("acme").unwrap(),
             )),
         ),
         (
             "UnknownCredential",
-            LoginError::UnknownCredential(crate::cli::Shown::of(
+            LoginError::UnknownCredential(crate::cli::shown::of(
                 &crate::cli::shown::Minted::parse("t1").unwrap(),
             )),
         ),

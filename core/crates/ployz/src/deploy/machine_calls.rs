@@ -1093,7 +1093,48 @@ impl DeployOperations for Approved {
     }
 }
 
-impl Client {
+trait MachineCallsExt {
+    async fn ensure_settled(
+        &self,
+        machine_id: &MachineId,
+        want: ContainerWant,
+        approvals: Option<&Approvals>,
+    ) -> Result<(ContainerNow, Option<HealthVerdict>), RpcError>;
+
+    async fn ensure_created(
+        &self,
+        machine_id: &MachineId,
+        want: ContainerWant,
+        approvals: Option<&Approvals>,
+    ) -> Result<EnsuredContainer, RpcError>;
+
+    async fn ensure_approved<R>(
+        &self,
+        machine_id: &MachineId,
+        want: ContainerWant,
+        approvals: Option<&Approvals>,
+    ) -> Result<EnsuredContainer, RpcError>
+    where
+        R: ployz_core::Rpc<
+                Request = ployz_core::EnsureContainerRequest,
+                Response = EnsuredContainer,
+            >;
+
+    async fn prepare_new(
+        &self,
+        machine_id: &MachineId,
+        new: &mut ployz_core::NewContainer,
+    ) -> Result<(), RpcError>;
+
+    async fn retained_global_key(
+        &self,
+        machine_id: &MachineId,
+        slot: &SlotKey,
+        spec: &ResolvedServiceSpec,
+    ) -> Result<Option<CreationKey>, RpcError>;
+}
+
+impl MachineCallsExt for Client {
     /// [`CopyLifecycle::ensure_container`], carrying what `approvals` hand the Server.
     async fn ensure_settled(
         &self,

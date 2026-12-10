@@ -12,7 +12,7 @@ use crate::context::{Connection, Transport};
 /// What a command that needs Full scope holds: a connection to each Server it may dial, and
 /// whether it reaches only the entry that way.
 #[derive(Clone, Default)]
-pub(crate) struct FullRoutes {
+pub struct FullRoutes {
     connections: Arc<Vec<Connection>>,
     /// Whether only the entry Machine is reachable with Full scope, however many
     /// connections name others.
@@ -34,7 +34,8 @@ enum Origin {
 
 impl FullRoutes {
     /// Routes the person chose: `--connect`, a saved context, or the local socket.
-    pub(crate) fn chosen(connections: Vec<Connection>, single: bool) -> Self {
+    #[must_use]
+    pub fn chosen(connections: Vec<Connection>, single: bool) -> Self {
         Self {
             connections: Arc::new(connections),
             single,
@@ -43,7 +44,8 @@ impl FullRoutes {
     }
 
     /// Routes Cloud's Server Access handed over.
-    pub(crate) fn from_cloud(connections: Vec<Connection>, single: bool) -> Self {
+    #[must_use]
+    pub fn from_cloud(connections: Vec<Connection>, single: bool) -> Self {
         Self {
             connections: Arc::new(connections),
             single,
@@ -52,23 +54,27 @@ impl FullRoutes {
     }
 
     /// These routes, every one of them dialable on its own.
-    pub(crate) fn spread(&self) -> Self {
+    #[must_use]
+    pub fn spread(&self) -> Self {
         Self {
             single: false,
             ..self.clone()
         }
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
         self.connections.is_empty()
     }
 
     /// The connections a Full call may dial.
-    pub(crate) fn connections(&self) -> &[Connection] {
+    #[must_use]
+    pub fn connections(&self) -> &[Connection] {
         &self.connections
     }
 
-    pub(crate) fn single(&self) -> bool {
+    #[must_use]
+    pub fn single(&self) -> bool {
         self.single
     }
 
@@ -83,7 +89,8 @@ impl FullRoutes {
 
     /// The Machines reached with Full scope: the entry and each Machine a connection names.
     /// None at all when no connection is held.
-    pub(crate) fn machines(&self, entry: Option<MachineId>) -> BTreeSet<MachineId> {
+    #[must_use]
+    pub fn machines(&self, entry: Option<MachineId>) -> BTreeSet<MachineId> {
         if self.connections.is_empty() {
             return BTreeSet::new();
         }
@@ -100,7 +107,7 @@ impl FullRoutes {
     /// Whether `machine` answers for itself: reached on a route the person chose, over a
     /// transport `own` holds as their own Full access, so what it reports is its own word
     /// and not Cloud's.
-    pub(crate) fn answers_for_itself(
+    pub fn answers_for_itself(
         &self,
         machine: &MachineId,
         entry: Option<&MachineId>,
@@ -112,7 +119,7 @@ impl FullRoutes {
 
     /// Whether `machine` is reached over a transport `full` accepts. The entry is reached
     /// over `entry_connection`; any other Machine over its own connection.
-    pub(crate) fn reach(
+    pub fn reach(
         &self,
         machine: &MachineId,
         entry: Option<&MachineId>,

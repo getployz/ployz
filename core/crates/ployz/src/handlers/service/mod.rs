@@ -1,3 +1,4 @@
+use crate::cluster::ClientExt as _;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use clap::{Arg, ArgAction, ArgMatches, Command};

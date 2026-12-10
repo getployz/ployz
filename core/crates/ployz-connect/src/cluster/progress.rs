@@ -4,16 +4,13 @@ use ployz_core::{OpaquePayload, ProgressFrame, RpcResponse, ServerWork};
 use tokio::sync::watch;
 use tonic::Streaming;
 
-use crate::connect::{ConnectError, PROGRESS_IDLE_WINDOW, TransportError};
+use crate::transport::{ConnectError, PROGRESS_IDLE_WINDOW, TransportError};
 
 tokio::task_local! {
     static HEARD: watch::Sender<Option<ServerWork>>;
 }
 
-pub(crate) async fn reporting<F: Future>(
-    heard: watch::Sender<Option<ServerWork>>,
-    call: F,
-) -> F::Output {
+pub async fn reporting<F: Future>(heard: watch::Sender<Option<ServerWork>>, call: F) -> F::Output {
     HEARD.scope(heard, call).await
 }
 

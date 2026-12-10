@@ -323,9 +323,13 @@ fn no_failure_message_flattens_a_cause() {
         "{source:",
         "{cause}",
     ];
-    let src = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut found = Vec::new();
-    let mut dirs = vec![src.to_path_buf()];
+    let mut dirs = vec![
+        manifest.join("src"),
+        manifest.join("../ployz-connect/src"),
+        manifest.join("../ployz-ui/src"),
+    ];
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -1903,8 +1907,12 @@ fn no_error_message_repeats_raw_text_from_the_command_line() {
         }
     }
 
-    let mut dirs =
-        vec![std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).to_owned()];
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut dirs = vec![
+        manifest.join("src"),
+        manifest.join("../ployz-connect/src"),
+        manifest.join("../ployz-ui/src"),
+    ];
     let mut messages = Messages { found: Vec::new() };
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(dir).unwrap() {

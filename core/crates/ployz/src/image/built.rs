@@ -7,7 +7,7 @@
 
 use crate::cluster::Call;
 use ployz_build::{BuiltImage, checkout::platform_compatible};
-use ployz_core::{ImageSummary, ListImagesRequest, MachineObservation};
+use ployz_core::{ListImagesRequest, MachineObservation};
 
 use super::*;
 
@@ -243,51 +243,13 @@ pub(crate) fn available_variant<'store>(
         .find(|platform| platform_compatible(platform, architecture))
 }
 
-/// Whether the store holds `image` content for exactly `platform`.
-pub(crate) fn holds_platform(store: &MachineImages, image: &str, platform: &str) -> bool {
-    stored(store, image).is_some_and(|summary| {
-        summary
-            .platforms
-            .iter()
-            .any(|stored| same_platform(stored, platform))
-    })
-}
-
-/// Whether the store's `image` is exactly the image `image_id`.
-pub(super) fn holds_as(store: &MachineImages, image: &str, image_id: &str) -> bool {
-    stored(store, image).is_some_and(|summary| summary.id == image_id)
-}
-
-/// Whether the store holds any image under the tag `image`.
-pub(super) fn holds_tag(store: &MachineImages, image: &str) -> bool {
-    stored(store, image).is_some()
-}
-
-fn stored<'store>(store: &'store MachineImages, image: &str) -> Option<&'store ImageSummary> {
-    if !store.containerd_store {
-        return None;
-    }
-    let digest = ployz_core::ImageRef::new(image).content_text();
-    store.images.iter().find(|summary| match digest {
-        Some(digest) => summary.id == digest,
-        None => summary
-            .repo_tags
-            .iter()
-            .any(|tag| ployz_core::same_image_name(tag, image)),
-    })
-}
-
-/// Docker lists ARM64 with or without its only variant.
-fn same_platform(left: &str, right: &str) -> bool {
-    left == right
-        || matches!(
-            (left, right),
-            ("linux/arm64", "linux/arm64/v8") | ("linux/arm64/v8", "linux/arm64")
-        )
-}
+pub(crate) use ployz_connect::image_store::holds_platform;
+pub(super) use ployz_connect::image_store::{holds_as, holds_tag, stored};
 
 #[cfg(test)]
 mod tests {
+    use ployz_core::ImageSummary;
+
     use super::*;
 
     fn store(id: &str, tags: &[&str], platforms: &[&str]) -> MachineImages {

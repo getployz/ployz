@@ -8,10 +8,10 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::{Call, Client, Deadline};
-use crate::connect::TARGET_RPC_TIMEOUT;
+use crate::transport::TARGET_RPC_TIMEOUT;
 
 #[derive(Debug)]
-pub(crate) enum HealthWaitError<E> {
+pub enum HealthWaitError<E> {
     Inspect(E),
     Health(HealthFailure),
 }
@@ -50,7 +50,7 @@ async fn wait_until_ready<E, F: Future<Output = Result<ContainerDetails, E>>>(
 
 impl Client {
     /// Wait for Container `container_id` on `machine_id`, started just now, to be ready.
-    pub(crate) async fn wait_until_ready(
+    pub async fn wait_until_ready(
         &self,
         machine_id: &MachineId,
         container_id: &ContainerId,
@@ -67,7 +67,7 @@ impl Client {
                     .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
             )
             .await
-            .map_err(crate::connect::rpc_error)
+            .map_err(crate::transport::rpc_error)
         })
         .await
     }
@@ -84,7 +84,79 @@ mod tests {
     };
 
     use super::*;
-    use crate::global_fixtures::{machine, running_on};
+    use crate::connect::test_support::test_machine as machine;
+
+    fn running_on(machine: &ployz_core::Machine, hex: char) -> ployz_core::ContainerObservation {
+        let requested = ployz_core::RequestedServiceSpec {
+            name: ployz_core::ServiceName::parse("api").unwrap(),
+            mode: ployz_core::ServiceMode::Global,
+            container: ployz_core::ServiceContainerSpec {
+                shared_writes: Default::default(),
+                image: "ghcr.io/getployz/api:1".into(),
+                command: Vec::new(),
+                entrypoint: Vec::new(),
+                environment: Default::default(),
+                sealed_identity: None,
+                labels: Default::default(),
+                hostname: None,
+                extra_hosts: Vec::new(),
+                cap_add: Vec::new(),
+                cap_drop: Vec::new(),
+                healthcheck: None,
+                pull_policy: ployz_core::PullPolicy::Missing,
+                init: None,
+                user: None,
+                working_directory: None,
+                tty: false,
+                open_stdin: false,
+                privileged: false,
+                pid_mode: None,
+                resources: ployz_core::ContainerResources::default(),
+                stop_timeout_secs: None,
+                stop_signal: None,
+                sysctls: Default::default(),
+                network: None,
+                restart: ployz_core::RestartPolicy::default(),
+            },
+            placement: ployz_core::Placement::default(),
+            regions: Default::default(),
+            rows: Default::default(),
+            preferences: None,
+            ports: Vec::new(),
+            mount_graph: Default::default(),
+            pre_deploy: None,
+            update: ployz_core::UpdateConfig::default(),
+        };
+        ployz_core::ContainerObservation::try_from(ployz_core::ContainerObservationParts {
+            rotation: None,
+            r#gen: None,
+            container_id: ployz_core::ContainerId::parse(hex.to_string().repeat(64)).unwrap(),
+            display_name: format!("slot-{hex}"),
+            created_at_unix_nanos: 0,
+            machine_id: machine.id,
+            namespace: ployz_core::Namespace::parse("app").unwrap(),
+            kind: ployz_core::ContainerKind::ServiceContainer,
+            runtime: ContainerRuntimeObservation::Running {
+                health: HealthObservation::Healthy,
+            },
+            effective_healthcheck: None,
+            resolved_spec: requested
+                .to_resolved(
+                    ployz_core::ServiceId::parse("a".repeat(32)).unwrap(),
+                    ployz_core::ResolvedUpdateConfig::default(),
+                )
+                .expect("volume graph is scoped"),
+            address: None,
+            labels: Default::default(),
+            stopped: false,
+            run: None,
+            log_driver: None,
+            admission: None,
+            replaced_by: None,
+            handed_off: None,
+        })
+        .unwrap()
+    }
 
     fn details(
         health: HealthObservation,

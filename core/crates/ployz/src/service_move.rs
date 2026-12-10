@@ -1,3 +1,4 @@
+use crate::cluster::ClientExt as _;
 use std::fmt;
 
 use ployz_core::{
@@ -492,8 +493,31 @@ impl Planned {
     }
 }
 
-impl Client {
-    pub(crate) async fn check_move(
+pub(crate) trait ServiceMoveClientExt {
+    async fn check_move(
+        &mut self,
+        service: &ServiceSelector,
+        to: &MachineTarget,
+        from: Option<&MachineTarget>,
+    ) -> MoveRefusal;
+
+    async fn move_choices(
+        &mut self,
+        service: &ServiceSelector,
+    ) -> Result<Vec<MoveSource>, MoveRefusal>;
+
+    async fn move_copy(
+        &mut self,
+        service: &ServiceSelector,
+        to: &MachineTarget,
+        from: Option<&MachineTarget>,
+        approvals: Approvals,
+        cancellation: &CancellationToken,
+    ) -> Result<ServiceMoveReport, MoveRefusal>;
+}
+
+impl ServiceMoveClientExt for Client {
+    async fn check_move(
         &mut self,
         service: &ServiceSelector,
         to: &MachineTarget,
@@ -515,7 +539,7 @@ impl Client {
         }
     }
 
-    pub(crate) async fn move_choices(
+    async fn move_choices(
         &mut self,
         service: &ServiceSelector,
     ) -> Result<Vec<MoveSource>, MoveRefusal> {
@@ -555,7 +579,7 @@ impl Client {
         Ok(sources)
     }
 
-    pub(crate) async fn move_copy(
+    async fn move_copy(
         &mut self,
         service: &ServiceSelector,
         to: &MachineTarget,

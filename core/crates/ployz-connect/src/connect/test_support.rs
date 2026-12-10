@@ -35,11 +35,12 @@ impl Connector for Connected {
 }
 
 /// A connector whose every dial opens `channel`.
-pub(crate) fn connector(channel: Channel) -> Arc<dyn Connector> {
+#[must_use]
+pub fn connector(channel: Channel) -> Arc<dyn Connector> {
     Arc::new(Connected(channel))
 }
 
-pub(crate) async fn rpc_client<F, Fut>(
+pub async fn rpc_client<F, Fut>(
     rpc: F,
 ) -> (
     Client,
@@ -53,7 +54,7 @@ where
 }
 
 /// [`rpc_client`] whose entry is reached by `connection`, as a client that dialled it.
-pub(crate) async fn rpc_client_over<F, Fut>(
+pub async fn rpc_client_over<F, Fut>(
     connection: Connection,
     rpc: F,
 ) -> (
@@ -77,7 +78,7 @@ where
 /// A channel to [`rpc_client`]'s daemon that takes one call at a time and connects only
 /// once `connect` is notified. A call sent first holds its one place, so the next call
 /// waits to be ready until then.
-pub(crate) fn waiting_channel<F, Fut>(rpc: F, connect: Arc<tokio::sync::Notify>) -> Channel
+pub fn waiting_channel<F, Fut>(rpc: F, connect: Arc<tokio::sync::Notify>) -> Channel
 where
     F: Fn(Request<OpaquePayload>) -> Fut + Clone + Send + Sync + 'static,
     Fut: Future<Output = Result<Response<OpaquePayload>, Status>> + Send + 'static,
@@ -123,7 +124,7 @@ where
     })
 }
 
-pub(crate) async fn rpc_stream_client<F, Fut, S>(
+pub async fn rpc_stream_client<F, Fut, S>(
     rpc: F,
 ) -> (
     Client,
@@ -148,7 +149,7 @@ where
     connected_client(service, false).await
 }
 
-pub(crate) async fn rpc_bidi_client<F, Fut, S>(
+pub async fn rpc_bidi_client<F, Fut, S>(
     rpc: F,
 ) -> (
     Client,
@@ -174,11 +175,11 @@ where
 }
 
 /// The log routes, served as streams.
-pub(crate) const LOG_ROUTES: &[&str] = &[ployz_core::op::TailLogs::PATH];
+pub const LOG_ROUTES: &[&str] = &[ployz_core::op::TailLogs::PATH];
 
 /// One fake Machine answering the calls on `streams` with `stream`, and every
 /// other call with `unary`. Aborting the returned task drops its connection.
-pub(crate) async fn rpc_routes<U, UFut, F, Fut, S>(
+pub async fn rpc_routes<U, UFut, F, Fut, S>(
     unary: U,
     streams: &'static [&'static str],
     stream: F,
@@ -212,7 +213,7 @@ where
 }
 
 /// A channel to an in-memory daemon that answers only its own confirmation.
-pub(crate) async fn confirming_channel() -> Channel {
+pub async fn confirming_channel() -> Channel {
     use ployz_core::{RpcRequestBody, RpcResponse};
     let rpc = tower::service_fn(|request: Request<OpaquePayload>| async move {
         let RpcRequestBody::DescribeContract(_) =
@@ -244,7 +245,7 @@ pub(crate) async fn confirming_channel() -> Channel {
 
 /// How a scripted daemon tells a dial its Sealing.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Answers {
+pub enum Answers {
     /// Only through Inspect, as a daemon older than the confirmation's Sealing.
     Inspect,
     /// It confirms but never answers Inspect.
@@ -255,7 +256,7 @@ pub(crate) enum Answers {
 
 /// A channel to Machine `id` that confirms, holding `sealing`, and tells it as `answers` says;
 /// its Machine record names `daemon_version` when given.
-pub(crate) async fn sealed_channel(
+pub async fn sealed_channel(
     id: ployz_core::MachineId,
     sealing: Option<ployz_core::Sealing>,
     daemon_version: Option<&'static str>,
@@ -295,7 +296,7 @@ pub(crate) async fn sealed_channel(
                         daemon_version: version.into(),
                         ..Default::default()
                     },
-                    ..crate::global_fixtures::machine('a', "machine-1")
+                    ..test_machine('a', "machine-1")
                 }),
                 public_key: ployz_core::WireGuardPublicKey([0; 32]),
                 advertised_endpoints: Vec::new(),
@@ -432,7 +433,7 @@ where
 /// One daemon generation on a real Unix socket. Its runtime stands in for the
 /// process: shutting it down drops every connection without an answer.
 /// Connection confirmation is answered here; `rpc` serves every other request.
-pub(crate) fn unix_daemon<F, Fut>(path: &std::path::Path, rpc: F) -> tokio::runtime::Runtime
+pub fn unix_daemon<F, Fut>(path: &std::path::Path, rpc: F) -> tokio::runtime::Runtime
 where
     F: Fn(ployz_core::RpcRequestBody) -> Fut + Clone + Send + Sync + 'static,
     Fut: Future<Output = Result<ployz_core::RpcResponse, Status>> + Send + 'static,
@@ -449,7 +450,7 @@ where
 }
 
 /// [`unix_daemon`] answering confirmation with `contract`.
-pub(crate) fn unix_daemon_describing<F, Fut>(
+pub fn unix_daemon_describing<F, Fut>(
     path: &std::path::Path,
     contract: ployz_core::ContractDescription,
     rpc: F,
@@ -501,7 +502,7 @@ where
 }
 
 /// A client confirmed against the daemon at `path`.
-pub(crate) async fn unix_client(path: &std::path::Path) -> Client {
+pub async fn unix_client(path: &std::path::Path) -> Client {
     let selected = crate::context::SelectedConnections {
         source: ConnectionSource::Direct,
         connections: vec![Connection::unix(path).unwrap()],
@@ -509,4 +510,25 @@ pub(crate) async fn unix_client(path: &std::path::Path) -> Client {
     super::connect_selected_with(selected, Arc::new(super::SystemConnector::default()))
         .await
         .unwrap()
+}
+
+#[must_use]
+pub fn test_machine(hex: char, name: &str) -> ployz_core::Machine {
+    ployz_core::Machine {
+        labels: Default::default(),
+        accepts_builds: true,
+        accepts_services: true,
+        accepts_ingress: true,
+        id: ployz_core::MachineId::parse(hex.to_string().repeat(32)).unwrap(),
+        name: ployz_core::MachineName::parse(name).unwrap(),
+        subnet: format!("10.210.{}.0/24", hex.to_digit(16).unwrap())
+            .parse()
+            .unwrap(),
+        public_key: ployz_core::WireGuardPublicKey([hex as u8; 32]),
+        public_ip: None,
+        advertised_endpoints: Vec::new(),
+        runtime: Default::default(),
+        join_approval: None,
+        build_concurrency: None,
+    }
 }

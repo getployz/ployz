@@ -21,7 +21,7 @@ pub struct LocalImage {
 /// out when `build` returns.
 fn on_stderr<T>(build: impl FnOnce(&(dyn Fn(&[u8]) + Sync)) -> T) -> T {
     use std::io::Write as _;
-    let stderr = std::sync::Mutex::new(crate::ui::stderr_bytes());
+    let stderr = std::sync::Mutex::new(ployz_ui::stderr_bytes());
     build(&|text| {
         if let Ok(mut stderr) = stderr.lock() {
             let _ = stderr.write_all(text);
@@ -49,7 +49,7 @@ pub fn execute_local(
                 clippy::disallowed_methods,
                 reason = "the runner hides a secret only when its mask line names it exactly"
             )]
-            let stderr = crate::ui::relayed_stderr();
+            let stderr = ployz_ui::relayed_stderr();
             scrub
                 .mask_github(&mut stderr.lock())
                 .map_err(|error| BuildError::Request(error.to_string()))?;

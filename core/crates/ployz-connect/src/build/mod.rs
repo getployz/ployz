@@ -12,9 +12,7 @@ mod local;
 pub use local::{LocalImage, execute_local, export_local_cache};
 mod remote;
 mod reuse;
-pub(crate) use reuse::{
-    Cancelled, image_stores, place, place_listing, reuse_images, runs_everywhere,
-};
+pub use reuse::{Cancelled, image_stores, place, place_listing, reuse_images, runs_everywhere};
 
 /// Remote failure evidence cannot contain a successful build outcome.
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
@@ -150,7 +148,7 @@ pub struct BuiltService {
     pub source: Option<ployz_core::authority::SourceBuilt>,
     pub rule_built: Option<ployz_build::remote::RuleBuilt>,
     /// Keeps the Build Machine's temporary image retention alive.
-    pub(crate) _retention: Option<Arc<Mutex<tonic::Streaming<ployz_core::OpaquePayload>>>>,
+    pub _retention: Option<Arc<Mutex<tonic::Streaming<ployz_core::OpaquePayload>>>>,
 }
 
 impl PartialEq for BuiltService {
@@ -166,10 +164,7 @@ impl PartialEq for BuiltService {
 }
 
 #[must_use]
-pub(crate) fn with_runners(
-    runners: &ImageRunners,
-    mut images: Vec<BuiltService>,
-) -> Vec<BuiltService> {
+pub fn with_runners(runners: &ImageRunners, mut images: Vec<BuiltService>) -> Vec<BuiltService> {
     let taken: Vec<BuiltService> = runners
         .iter()
         .filter_map(|(name, from)| {
@@ -303,7 +298,7 @@ pub async fn execute_remote_images(
 
 /// # Errors
 /// Rejects a completed image whose reference cannot name its content.
-pub(crate) fn bind(intent: &mut DeployIntent, builds: &[BuiltService]) -> Result<(), Error> {
+pub fn bind(intent: &mut DeployIntent, builds: &[BuiltService]) -> Result<(), Error> {
     for service in &mut intent.target {
         if let Some(build) = builds.iter().find(|build| build.name == service.name) {
             service.container.image =

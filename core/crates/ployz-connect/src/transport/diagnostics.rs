@@ -143,7 +143,7 @@ impl DialRecord {
 #[derive(Clone, Copy, Debug, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(rename = "DialStage")]
-pub(super) enum Stage {
+pub(crate) enum Stage {
     EndpointBind,
     IrohConnect,
     Proof,
@@ -152,7 +152,7 @@ pub(super) enum Stage {
     EntryDescribeContract,
 }
 
-pub(super) struct StageGuard {
+pub(crate) struct StageGuard {
     stage: Stage,
     started: Instant,
     finished: bool,
@@ -160,7 +160,7 @@ pub(super) struct StageGuard {
 }
 
 impl StageGuard {
-    pub(super) fn begin(stage: Stage) -> Self {
+    pub(crate) fn begin(stage: Stage) -> Self {
         Self {
             stage,
             started: Instant::now(),
@@ -169,7 +169,7 @@ impl StageGuard {
         }
     }
 
-    pub(super) fn finish<T, E>(&mut self, result: &Result<T, E>) {
+    pub(crate) fn finish<T, E>(&mut self, result: &Result<T, E>) {
         self.record(result.is_err());
         self.finished = true;
     }

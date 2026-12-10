@@ -159,7 +159,7 @@ jobs:
       - name: Check the core crates' modules depend on each other in one direction
         run: |
           cargo test --locked --manifest-path scripts/module-cycles/Cargo.toml
-          cargo run --locked --manifest-path scripts/module-cycles/Cargo.toml -- crates/ployz-model crates/ployz-authority crates/ployz-core crates/ployz-ui
+          cargo run --locked --manifest-path scripts/module-cycles/Cargo.toml -- crates/ployz-model crates/ployz-authority crates/ployz-core crates/ployz-ui crates/ployz-connect
       - name: Check the daemon stays outside the CLI graph
         run: |
           if cargo tree --package ployz --target all --edges normal --prefix none --locked | grep -Eq '^ployzd(-(volplugin|core|api))? '; then

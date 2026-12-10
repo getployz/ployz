@@ -14,7 +14,11 @@ use ployz_core::{
 };
 use tonic::{Request, Response, Status, Streaming, transport::Channel};
 
+use ployz_core::{MachineTarget, Rpc, op};
+
 use super::*;
+use crate::connect::{BoxProxyStream, Connector};
+use crate::context::{Connection, ConnectionSource};
 
 /// What one daemon received: its name, the command (`stream` for any stream), and the target
 /// header it carried.
@@ -96,7 +100,7 @@ async fn daemon(id: char, log: &Log) -> Channel {
         },
     )
     .await;
-    client.session.channel()
+    client.test_channel()
 }
 
 /// Dials the daemon whose Machine the connection names, and counts each dial.

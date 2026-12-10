@@ -192,7 +192,7 @@ pub(crate) async fn remove_token(
         Err(LoginError::Status { status: 404, .. }) => Err(LoginError::UnknownCredential(
             crate::cli::shown::Minted::parse(id).map_or_else(
                 || crate::cli::Shown::placeholder("CREDENTIAL"),
-                |id| crate::cli::Shown::of(&id),
+                |id| crate::cli::shown::of(&id),
             ),
         )),
         Err(error) => Err(error),

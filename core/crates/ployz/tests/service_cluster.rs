@@ -1,3 +1,4 @@
+use ployz::cluster::ClientExt as _;
 use ployz::connect::Call;
 use std::{process, time::Duration};
 

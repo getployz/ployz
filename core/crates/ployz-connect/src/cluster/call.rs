@@ -13,10 +13,10 @@ use tokio::time::Instant;
 
 use super::Client;
 use crate::{
-    connect::{
+    setup_retry::{self, Expected},
+    transport::{
         ConnectError, TransportError, UNARY_RETRY_DELAYS, keep_lost_call, keep_target_reply,
     },
-    setup_retry::{self, Expected},
 };
 
 /// What a call site lets the engine send again.
@@ -34,11 +34,11 @@ pub enum Replay {
 #[derive(Clone, Copy, Debug)]
 pub struct Wait<'a> {
     /// How long the call keeps trying.
-    pub(crate) wait: Duration,
+    pub wait: Duration,
     /// The Server to name in the connectivity notice, when the call knows it.
-    pub(crate) server: Option<&'a str>,
+    pub server: Option<&'a str>,
     /// An outage the caller expects, announced in place of the connectivity notice.
-    pub(crate) expected: Option<Expected>,
+    pub expected: Option<Expected>,
 }
 
 impl Wait<'_> {
@@ -92,7 +92,7 @@ impl Call {
     pub fn target_read(target: &MachineTarget) -> Budgeted<'_> {
         Self::read()
             .to(target)
-            .budget(crate::connect::target_read_timeout())
+            .budget(crate::transport::target_read_timeout())
     }
 
     /// A mutation whose request carries its key, sent again after a failure a resend can fix.
@@ -354,7 +354,7 @@ impl Client {
 
     /// One unary RPC from an already-shaped request body, sent once. The path is the one the
     /// body's Op names.
-    pub(crate) async fn call_raw(
+    pub async fn call_raw(
         &self,
         request: &ployz_core::RpcRequest,
         path: &'static str,
@@ -575,7 +575,8 @@ impl Words {
 
 /// A setup call's error as the wait loop reported it, for a caller that tells a wait that
 /// ran out from an error no retry fixes.
-pub(crate) fn setup_outcome(error: ConnectError) -> setup_retry::Error<ConnectError> {
+#[must_use]
+pub fn setup_outcome(error: ConnectError) -> setup_retry::Error<ConnectError> {
     let ConnectError::Exhausted(exhausted) = error else {
         return setup_retry::Error::Permanent(error);
     };

@@ -2,6 +2,7 @@
 //! holder, the Caddy in its network and the Tunnel Connector to the wiring that daemon
 //! pins, through SetIngressDoors. Nothing here builds a spec or names an image.
 
+use crate::deploy::DeployClientExt as _;
 use ployz_core::error_chain;
 use std::collections::{BTreeMap, BTreeSet};
 

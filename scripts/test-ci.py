@@ -112,7 +112,7 @@ class CiTest(unittest.TestCase):
     def test_sdk_and_config_wasm_crates_follow_their_path_dependencies(self):
         self.assertEqual(
             ci["sdk_and_config_wasm_crates"](),
-            {"ployz-sdk", "ployz-config-wasm", "ployz", "ployz-core", "ployz-model", "ployz-authority", "ployz-decide", "ployz-store", "ployz-agent-tools", "ployz-build", "ployz-ui"},
+            {"ployz-sdk", "ployz-config-wasm", "ployz", "ployz-core", "ployz-model", "ployz-authority", "ployz-decide", "ployz-store", "ployz-agent-tools", "ployz-build", "ployz-ui", "ployz-connect"},
         )
 
     def test_agent_tool_changes_run_the_tool_tests(self):

@@ -33,7 +33,8 @@ mod planning;
 mod progress;
 mod schedule;
 
-pub use pipeline::DeployError;
+pub(crate) use pipeline::DeployClientInternalExt;
+pub use pipeline::{DeployClientExt, DeployError};
 pub use planning::{
     DeployPlan, IngressRepairs, SlotAction, SlotRepair, VolumeFate, data_loss_from_plan,
     plan_deploy, plan_ingress_repairs, plan_namespace_removal, preview_deploy, without_departed,
@@ -483,7 +484,7 @@ pub(crate) fn dead_links(
 
 /// How long a command that already failed waits for the entry's listing that explains
 /// why, before it reports the failure without it.
-pub(crate) const DIAGNOSIS_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+pub(crate) use ployz_connect::cluster::DIAGNOSIS_WAIT;
 
 /// What a firewall must let through so two Servers handshake.
 pub(crate) fn open_wireguard() -> String {

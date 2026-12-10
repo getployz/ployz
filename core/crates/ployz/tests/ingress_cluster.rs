@@ -1,4 +1,5 @@
 use ployz::connect::Call;
+use ployz::deploy::DeployClientExt as _;
 use std::{
     process::{self, Command},
     time::Duration,

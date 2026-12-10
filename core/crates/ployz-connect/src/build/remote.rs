@@ -23,7 +23,7 @@ impl Client {
     /// Check all command targets before selecting this Machine or sending source.
     /// # Errors
     /// Returns target-local refusals, transport failures, or cancellation.
-    pub(crate) async fn check_build_capabilities(
+    pub async fn check_build_capabilities(
         &self,
         machine_id: MachineId,
         targets: &[ployz_build::Target],
@@ -155,7 +155,7 @@ impl From<RemoteBuildFailure> for Refused {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum CapabilityCheckError {
+pub enum CapabilityCheckError {
     #[error("{0}")]
     RefusedByEnforcement(String),
     #[error("{message}")]
@@ -175,7 +175,7 @@ impl CapabilityCheckError {
         }
     }
 
-    pub(crate) const fn blocker(&self) -> Option<BuildBlocker> {
+    pub const fn blocker(&self) -> Option<BuildBlocker> {
         match self {
             Self::Blocked { blocker, .. } => Some(*blocker),
             Self::RefusedByEnforcement(_) | Self::Failed(_) => None,
@@ -184,7 +184,7 @@ impl CapabilityCheckError {
 
     /// Whether the Machine refused by Device enforcement. A daemon from before refusals
     /// named their capability sent the sentence as a failure message, and reads by it.
-    pub(crate) fn refused_by_enforcement(&self) -> bool {
+    pub fn refused_by_enforcement(&self) -> bool {
         matches!(self, Self::RefusedByEnforcement(_))
             || self.to_string() == ployz_core::BUILD_REFUSED_BY_ENFORCEMENT
     }

@@ -1,4 +1,9 @@
 use crate::cluster::{Call, Deadline, Repeat};
+use crate::cluster::{ClientExt as _, ClientInternalExt as _};
+use crate::cluster_teardown::TeardownClientExt as _;
+use crate::deploy::{DeployClientExt as _, DeployClientInternalExt as _};
+use crate::drain::DrainClientExt as _;
+use crate::service_move::ServiceMoveClientExt as _;
 use ployz_core::error_chain;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -336,54 +341,7 @@ pub struct RunningDeploy {
     started: crate::deploy::StartedReplicas,
 }
 
-/// A failure, and whether no Machine sent it: the dial failed, or the call went out and
-/// no status came back. A Machine's own refusal is `unanswered: false`, and so is a call
-/// the entry Machine says it could not dial its target for, since no Machine got it.
-#[derive(Debug)]
-pub struct CallError {
-    pub error: RpcError,
-    pub unanswered: bool,
-    /// The entry Machine says it could not dial the call's target.
-    pub target_unreached: bool,
-}
-
-impl std::fmt::Display for CallError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.error.fmt(f)
-    }
-}
-
-impl std::error::Error for CallError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.error.source()
-    }
-}
-
-impl From<ConnectError> for CallError {
-    fn from(error: ConnectError) -> Self {
-        Self {
-            unanswered: (error.unreached() || error.unreplied()) && !error.target_unreached(),
-            target_unreached: error.target_unreached(),
-            error: error.into(),
-        }
-    }
-}
-
-impl From<RpcError> for CallError {
-    fn from(error: RpcError) -> Self {
-        Self {
-            error,
-            unanswered: false,
-            target_unreached: false,
-        }
-    }
-}
-
-impl From<CallError> for RpcError {
-    fn from(failure: CallError) -> Self {
-        failure.error
-    }
-}
+pub use ployz_connect::connect::CallError;
 
 /// Select the first confirmed connection before any operation is dispatched.
 ///
@@ -2174,18 +2132,6 @@ async fn visible_machine_id(
 /// `machine` as the Machine Target it names, or the `invalid_argument` that says why not.
 fn resolve_target(machine: &str) -> Result<MachineTarget, RpcError> {
     MachineTarget::parse(machine).map_err(|error| RpcError::invalid_argument(error.to_string()))
-}
-
-impl From<crate::cluster::RoleWaitError> for RpcError {
-    fn from(error: crate::cluster::RoleWaitError) -> Self {
-        use crate::cluster::RoleWaitError;
-        match error {
-            RoleWaitError::Connect(error) => Self::from(error),
-            error @ (RoleWaitError::NotObserved(_)
-            | RoleWaitError::ChangeNotObserved
-            | RoleWaitError::Cancelled) => RpcError::unavailable(error.to_string()),
-        }
-    }
 }
 
 /// Capture checkouts off the async runtime.
