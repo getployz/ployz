@@ -85,8 +85,7 @@ that removes something is refused there, so you run `ployz apply` to confirm it.
 - You can still edit any field in the dashboard. The next plan names that edit with `!`, so you
   see that the apply would undo it. A field the file sets shows `ployz.ts sets …` when you hover
   it after an edit.
-- Settings → Environments shows when an Environment was last applied. **Stop using ployz.ts**
-  there keeps everything as it is and stops the next apply from removing anything.
+- The Environment's settings show the commit last applied, who applied it and when.
 
 ## Secrets
 
