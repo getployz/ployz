@@ -162,7 +162,7 @@ jobs:
           cargo run --locked --manifest-path scripts/module-cycles/Cargo.toml -- crates/ployz-model crates/ployz-authority crates/ployz-core crates/ployz-ui
       - name: Check the daemon stays outside the CLI graph
         run: |
-          if cargo tree --package ployz --target all --edges normal --prefix none --locked | grep -Eq '^ployzd(-volplugin)? '; then
+          if cargo tree --package ployz --target all --edges normal --prefix none --locked | grep -Eq '^ployzd(-(volplugin|core|api))? '; then
             echo 'ployz must not depend on the Linux-only ployzd crates'
             exit 1
           fi
@@ -228,10 +228,10 @@ jobs:
         include:
           # Every crate the other groups leave out, so a new crate's tests run here.
           - group: cli
-            packages: --workspace --exclude ployzd --exclude ployzd-volplugin --exclude ployz-store --exclude ployz-agent-tools --exclude ployz-verify
+            packages: --workspace --exclude ployzd --exclude ployzd-api --exclude ployzd-core --exclude ployzd-volplugin --exclude ployz-store --exclude ployz-agent-tools --exclude ployz-verify
             node: true
           - group: daemon
-            packages: -p ployzd -p ployzd-volplugin
+            packages: -p ployzd -p ployzd-api -p ployzd-core -p ployzd-volplugin
           # The Store suites, and the agent tools' that drive a Store, on SQLite, then on Postgres.
           - group: store
             packages: -p ployz-store -p ployz-agent-tools
