@@ -40,7 +40,6 @@ use ployz_core::{
     TrashRestore, TrashRestored, UnreadableTrash, WriterEpoch,
 };
 use ring::rand::{SecureRandom as _, SystemRandom};
-use serde::{Deserialize, Serialize};
 
 use super::{
     Dataset, PluginError, Result, VolumeName, VolumeStorage,
@@ -53,6 +52,7 @@ use super::{
 use crate::{
     dataset_layout::{DatasetLayout, Place, SlotAt},
     machine_pool::{MachinePool, Read},
+    volume_copy::TrashSwept,
 };
 
 const HOUR_SECONDS: i64 = 3600;
@@ -196,15 +196,6 @@ impl fmt::Display for TrashHeld {
             "{held} is in this Server's Trash{when}. Run `sudo ployz volume trash empty` on this Server to free it."
         )
     }
-}
-
-/// What one sweep did.
-#[derive(Debug, Default, Deserialize, Serialize)]
-pub(crate) struct TrashSwept {
-    pub(crate) hours: u64,
-    pub(crate) advanced: bool,
-    pub(crate) destroyed: Vec<TrashId>,
-    pub(crate) failed: Vec<TrashFailure>,
 }
 
 impl VolumeStorage {

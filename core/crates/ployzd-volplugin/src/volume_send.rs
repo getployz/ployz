@@ -40,7 +40,6 @@ pub mod protocol;
 use crate::{
     dataset_layout::DatasetLayout,
     host_command::{self, Exit, Ran},
-    machine::LocalMachineError as Error,
     machine_pool,
     storage::Plugin,
     volume_copy::{
@@ -100,29 +99,14 @@ impl Drop for SendProgressGuard {
 
 /// Who this Machine sends a Volume's streams to.
 pub trait Recipients: Clone + Send + Sync + 'static {
+    type Error: std::fmt::Display + Send;
+
     /// Whether the mesh address `peer` may read this Machine's Volumes. An error is a
     /// record this Machine could not read.
-    fn accepts(&self, peer: IpAddr) -> impl Future<Output = Result<bool, Error>> + Send;
+    fn accepts(&self, peer: IpAddr) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 
     /// Whether a Server of this Cluster made `stamp`.
     fn made_stamp(&self, stamp: &ployz_core::baton::StampedBaton) -> bool;
-}
-
-impl Recipients for crate::machine::LocalMachine {
-    async fn accepts(&self, peer: IpAddr) -> Result<bool, Error> {
-        let IpAddr::V6(address) = peer.to_canonical() else {
-            return Ok(false);
-        };
-        Ok(self
-            .machine_at(&ManagementAddress(address))
-            .await?
-            .is_some())
-    }
-
-    fn made_stamp(&self, stamp: &ployz_core::baton::StampedBaton) -> bool {
-        self.held_sealing_key(self.record().phase())
-            .is_some_and(|key| key.made_stamp(stamp))
-    }
 }
 
 #[derive(Clone)]
@@ -666,7 +650,9 @@ mod tests {
     struct ToAll;
 
     impl Recipients for ToAll {
-        async fn accepts(&self, _: IpAddr) -> Result<bool, Error> {
+        type Error = &'static str;
+
+        async fn accepts(&self, _: IpAddr) -> Result<bool, Self::Error> {
             Ok(true)
         }
 
@@ -677,10 +663,12 @@ mod tests {
 
     /// Answers each ask from a fixed table.
     #[derive(Clone)]
-    struct Asked(fn(IpAddr) -> Result<bool, Error>);
+    struct Asked(fn(IpAddr) -> Result<bool, &'static str>);
 
     impl Recipients for Asked {
-        async fn accepts(&self, peer: IpAddr) -> Result<bool, Error> {
+        type Error = &'static str;
+
+        async fn accepts(&self, peer: IpAddr) -> Result<bool, Self::Error> {
             (self.0)(peer)
         }
 
@@ -801,7 +789,7 @@ esac
     const STRANGER: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 2));
 
     /// One peer is a Server of the Cluster, the other is not.
-    fn member(peer: IpAddr) -> Result<bool, Error> {
+    fn member(peer: IpAddr) -> Result<bool, &'static str> {
         Ok(peer == MEMBER)
     }
 
@@ -852,7 +840,7 @@ esac
     #[tokio::test]
     async fn refuses_every_stream_while_its_records_are_unread() {
         let dir = TestDir::new("ployzd-volume-send");
-        let unread = Asked(|_| Err(Error::ClusterStoreUnavailable));
+        let unread = Asked(|_| Err("Cluster store is not available"));
         let (base, shutdown) = start_for(&dir, POOLS, unread).await;
         for path in ["/volume-send/data?target=w-1-2", "/volume-bound/data"] {
             let (status, body) = get(&base, path).await;

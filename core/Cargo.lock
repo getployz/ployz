@@ -4454,6 +4454,7 @@ dependencies = [
  "ployz-core",
  "ployz-decide",
  "ployz-testkit",
+ "ployzd-volplugin",
  "prost 0.13.5",
  "rand_core 0.9.5",
  "rcgen",
@@ -4488,6 +4489,36 @@ dependencies = [
  "uuid",
  "x509-parser",
  "zeroize",
+]
+
+[[package]]
+name = "ployzd-volplugin"
+version = "0.4.2"
+dependencies = [
+ "axum",
+ "bollard",
+ "chrono",
+ "fs2",
+ "futures-util",
+ "http",
+ "hyper",
+ "hyper-util",
+ "listenfd",
+ "nix 0.29.0",
+ "ployz-core",
+ "ployz-decide",
+ "reqwest",
+ "ring",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-util",
+ "tower-service",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

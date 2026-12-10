@@ -349,8 +349,8 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
         return Ok(ExitCode::SUCCESS);
     }
     if matches!(args.command, Some(Command::VolumePlugin)) {
-        let socket = ployzd::volume_plugin::listener(Path::new(ployzd::VOLUME_PLUGIN_SOCKET))?;
-        ployzd::volume_plugin::run(socket.listener, &args.data_dir, &run_dir).await?;
+        let socket = ployzd_volplugin::listener(Path::new(ployzd::VOLUME_PLUGIN_SOCKET))?;
+        ployzd_volplugin::run(socket.listener, &args.data_dir, &run_dir).await?;
         drop(socket.claim);
         return Ok(ExitCode::SUCCESS);
     }

@@ -104,13 +104,13 @@ impl MutationGate {
         }
     }
 
-    pub(crate) fn mark_active(&self, attempt_id: &str) -> Result<(), Error> {
+    pub fn mark_active(&self, attempt_id: &str) -> Result<(), Error> {
         fs::create_dir_all(&self.data_dir)?;
         crate::filesystem::atomic_write(&self.active_path(), attempt_id.as_bytes(), 0o600)?;
         Ok(())
     }
 
-    pub(crate) fn clear_active(&self, attempt_id: &str) -> Result<(), Error> {
+    pub fn clear_active(&self, attempt_id: &str) -> Result<(), Error> {
         let path = self.active_path();
         match fs::read_to_string(&path) {
             Ok(active) if active == attempt_id => fs::remove_file(path)?,

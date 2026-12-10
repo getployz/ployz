@@ -1,85 +1,6 @@
 //! Access to the local volume plugin's storage admission boundary.
 
-use std::path::PathBuf;
-
-use ployz_core::{RpcError, StorageCapacityError};
-use serde::{Serialize, de::DeserializeOwned};
-
-/// The socket-activated volume plugin, reached over its Docker plugin socket.
-#[derive(Clone, Debug)]
-pub(crate) struct Plugin {
-    socket: PathBuf,
-}
-
-impl Default for Plugin {
-    fn default() -> Self {
-        Self::at(crate::VOLUME_PLUGIN_SOCKET.into())
-    }
-}
-
-impl Plugin {
-    pub(crate) fn at(socket: PathBuf) -> Self {
-        Self { socket }
-    }
-
-    /// Ask the plugin for a bounded storage operation.
-    pub(crate) async fn call<T: DeserializeOwned>(
-        &self,
-        route: &str,
-        request: &impl Serialize,
-    ) -> Result<T, RpcError> {
-        async {
-            reqwest::Client::builder()
-                .unix_socket(self.socket.clone())
-                .timeout(ployz_core::VOLUME_PLUGIN_CALL_TIMEOUT)
-                .build()?
-                .post(format!("http://localhost/{route}"))
-                .json(request)
-                .send()
-                .await?
-                .error_for_status()?
-                .json::<Result<T, RpcError>>()
-                .await
-        }
-        .await
-        .map_err(|error: reqwest::Error| {
-            StorageCapacityError::StorageCapacityUnknown {
-                message: ployz_core::error_chain::inline(&error),
-            }
-            .into_rpc_error()
-        })?
-    }
-
-    pub(crate) async fn stream<T: DeserializeOwned>(
-        &self,
-        route: &str,
-        (header, request): (&str, &impl Serialize),
-        body: reqwest::Body,
-    ) -> Result<T, RpcError> {
-        let request = serde_json::to_string(request)
-            .map_err(|error| RpcError::internal(format!("the request doesn't encode: {error}")))?;
-        async {
-            reqwest::Client::builder()
-                .unix_socket(self.socket.clone())
-                .build()?
-                .post(format!("http://localhost/{route}"))
-                .header(header, request)
-                .body(body)
-                .send()
-                .await?
-                .error_for_status()?
-                .json::<Result<T, RpcError>>()
-                .await
-        }
-        .await
-        .map_err(|error: reqwest::Error| {
-            RpcError::internal(format!(
-                "the volume plugin's {route} broke: {}",
-                ployz_core::error_chain::inline(&error)
-            ))
-        })?
-    }
-}
+pub(crate) use ployzd_volplugin::storage::Plugin;
 
 /// How often the daemon asks the plugin to sweep the Trash. The plugin counts at most one
 /// hour per hour of wall time, so a tick that comes early counts nothing.
@@ -100,7 +21,7 @@ pub(crate) async fn sweep_trash_hourly(
             _ = ticks.tick() => {}
         }
         match plugin
-            .call::<crate::volume_plugin::TrashSwept>(crate::volume_copy::TRASH_SWEEP_ROUTE, &())
+            .call::<crate::volume_copy::TrashSwept>(crate::volume_copy::TRASH_SWEEP_ROUTE, &())
             .await
         {
             Ok(swept) => {

@@ -12,10 +12,8 @@ use ployz_core::{
     WriterEpoch,
 };
 
-#[cfg(all(feature = "verify-faults", test))]
-pub(crate) use enabled::PATH_ENV;
 #[cfg(feature = "verify-faults")]
-pub(crate) use enabled::{apply, check, kill_inside, leak_memory, slow};
+pub use enabled::{PATH_ENV, apply, check, kill_inside, leak_memory, slow};
 
 /// Where a fault fires: a verb by the name a fault file gives it, or one `SetVolumeCopy`
 /// transition, named `SetVolumeCopy.<transition>`.
@@ -101,16 +99,16 @@ impl<'a> Identity<'a> {
 /// What a slow-disk or slow-Docker Server is slow at: every Config Store write's commit,
 /// as a disk slow to fsync makes it, or every Docker Engine call.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Slow {
+pub enum Slow {
     Fsync,
     Docker,
 }
 
 #[cfg(not(feature = "verify-faults"))]
-pub(crate) async fn slow(_slow: Slow) {}
+pub async fn slow(_slow: Slow) {}
 
 #[cfg(not(feature = "verify-faults"))]
-pub(crate) async fn apply(_point: Point, _identity: Option<Identity<'_>>) {}
+pub async fn apply(_point: Point, _identity: Option<Identity<'_>>) {}
 
 #[cfg(not(feature = "verify-faults"))]
 pub fn kill_inside(_point: Point, _identity: Option<Identity<'_>>) {}
@@ -119,7 +117,7 @@ pub fn kill_inside(_point: Point, _identity: Option<Identity<'_>>) {}
 pub fn leak_memory() {}
 
 #[cfg(not(feature = "verify-faults"))]
-pub(crate) fn check() -> std::io::Result<()> {
+pub fn check() -> std::io::Result<()> {
     Ok(())
 }
 
@@ -289,11 +287,11 @@ mod enabled {
     }
 
     /// Refuses to start a daemon whose fault is misspelled, so a run cannot pass without it.
-    pub(crate) fn check() -> io::Result<()> {
+    pub fn check() -> io::Result<()> {
         read(&path()).map(|_| ())
     }
 
-    pub(crate) async fn apply(point: Point, identity: Option<Identity<'_>>) {
+    pub async fn apply(point: Point, identity: Option<Identity<'_>>) {
         apply_at(&path(), point, identity).await;
     }
 
@@ -343,7 +341,7 @@ mod enabled {
     /// Holds a Config Store commit or a Docker call while `slow-fsync:<ms>` or
     /// `slow-docker:<ms>` names it, as a slow disk or a busy Docker Engine would. A bench arms
     /// the file on its chosen share of Servers.
-    pub(crate) async fn slow(slow: Slow) {
+    pub async fn slow(slow: Slow) {
         slow_at(&path(), slow).await;
     }
 
@@ -515,7 +513,7 @@ mod enabled {
                 ),
             ] {
                 std::fs::write(&path, armed).unwrap();
-                let (capture, _logging) = crate::diag::test_support::capture();
+                let (capture, _logging) = crate::test_diag::capture();
                 let applied = apply_at(
                     &path,
                     Point::Copy(ployz_core::CopyTransition::MirrorToMirror),
@@ -637,7 +635,7 @@ mod enabled {
                     r#" WARN fault: killing daemon inside the effect verb="Create""#,
                 ),
             ] {
-                let (capture, _logging) = crate::diag::test_support::capture();
+                let (capture, _logging) = crate::test_diag::capture();
                 let identity = want.map(|want| Identity {
                     volume: &volume,
                     want,

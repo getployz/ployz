@@ -1,0 +1,41 @@
+[package]
+name = "ployzd-volplugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+bollard = { version = "0.21.0", features = ["json_data_content"] }
+chrono = { version = "0.4.41", default-features = false, features = ["clock"] }
+fs2 = "0.4.3"
+futures-util = { version = "0.3.34", features = ["sink"] }
+http = "1.4.0"
+hyper = { version = "1.11.0", features = ["http1", "server"] }
+hyper-util = { version = "0.1.20", features = ["tokio", "service"] }
+listenfd = "1.0.2"
+nix = { version = "0.29.0", default-features = false, features = ["dir", "fs", "feature"] }
+ployz-core.workspace = true
+ployz-decide.workspace = true
+reqwest = { version = "0.13.4", default-features = false, features = ["http2", "json", "rustls", "stream"] }
+ring = "0.17.14"
+rustix = { version = "1.1.4", features = ["event", "fs", "net", "param", "process", "time"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+thiserror = "2.0.20"
+tokio = { version = "1.53.1", features = ["io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { version = "0.7.19", features = ["codec", "io"] }
+tower-service = "0.3.3"
+tracing = "0.1.44"
+
+[features]
+verify-faults = []
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.53.1", features = ["test-util"] }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[lints]
+workspace = true
