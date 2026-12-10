@@ -51,7 +51,7 @@ export function commandEnvironments(command: ConfigCommand): StoreEnvironmentRef
 }
 
 /** A dashboard write's answer: what it wrote and, once committed, the views the tab asked for. */
-export type StoreWriteResult = { ok: true; value: ConfigWritten; answers?: ViewAnswer[] } | { ok: false; refusal: StoreRefusal };
+export type StoreWriteResult = { ok: true; value: ConfigWritten; answers?: ViewAnswer[]; changeCursor?: number } | { ok: false; refusal: StoreRefusal };
 
 /** One Store operation: a read answers a query with a view; a write applies a command. */
 export type StoreCall = { operation: "read"; query: ConfigQuery } | { operation: "write"; command: ConfigCommand };

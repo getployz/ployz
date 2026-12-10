@@ -19,6 +19,8 @@ import * as changes from "../../../../-components/canvas/useStoreChangeActions";
 import * as copies from "./StoreVolumeCopies";
 import { StoreVolumeDrawer } from "./StoreVolumeDrawer";
 import { volumeSearchSchema } from "./volume-pages";
+import * as backupsFns from "#/modules/backups/backups.functions";
+import * as volumesFns from "#/modules/volumes/volumes.functions";
 import * as runs from "#/modules/volume-run/volume-run.functions";
 import * as members from "#/modules/organization/members.queries";
 import type { CopyHolder } from "#/modules/volume-placement/resize-check";
@@ -31,12 +33,12 @@ const env = { id: "env", ...environment, name: "production", revision: 1 };
 beforeEach(() => { vi.spyOn(members, "useMemberGate").mockReturnValue({ allowed: true, reason: undefined }); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-type CopiesData = ReturnType<typeof copies.useVolumeCopies>;
+type HoldersData = ReturnType<typeof copies.useVolumeStorageHolders>;
 
-async function openDrawer(url: string, volume: Partial<VolumeListing>, copy: MachineId | null = null, { realMounts = false, data = {}, opens = true }: { realMounts?: boolean; data?: Partial<CopiesData>; opens?: boolean } = {}) {
+async function openDrawer(url: string, volume: Partial<VolumeListing>, copy: MachineId | null = null, { realMounts = false, data = {}, opens = true }: { realMounts?: boolean; data?: Partial<HoldersData>; opens?: boolean } = {}) {
   vi.stubGlobal("scrollTo", () => {});
   vi.spyOn(changes, "useStoreChangeActions").mockReturnValue(asTestDouble<ReturnType<typeof changes.useStoreChangeActions>>()({ dialog: null }));
-  vi.spyOn(copies, "useVolumeCopies").mockReturnValue(asTestDouble<CopiesData>()({ copies: null, holders: null, running: null, ...data }));
+  vi.spyOn(copies, "useVolumeStorageHolders").mockReturnValue({ holders: null, running: null, ...data });
   if (!realMounts) vi.spyOn(mounts, "StoreVolumeMounts").mockImplementation(() => <></>);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const scope = { queryClient, sessionId: "s", userId: "u" };
@@ -217,4 +219,22 @@ it("keeps a deployed Docker volume fixed", async () => {
   await openDrawer(SETTINGS, { deployed: true, storage_locked: true, storage: { kind: "docker" } });
   screen.getByText("Fixed after the first deploy.");
   expect(screen.queryByRole("textbox", { name: "Storage limit" })).toBeNull();
+});
+
+it("does not fire holders, snapshots, or backups RPCs on the Mirrors tab", async () => {
+  const readSnapshots = vi.spyOn(volumesFns, "readSnapshotsServerFn").mockResolvedValue({ kind: "read", snapshots: [] });
+  const readBackups = vi.spyOn(backupsFns, "readVolumeBackupsServerFn").mockResolvedValue({ state: "no_bucket" });
+  const readPlaces = vi.spyOn(volumesFns, "readEnvironmentPlacesServerFn").mockResolvedValue({
+    kind: "read",
+    namespace: "shop-prod",
+    places: { vol: asTestDouble<import("@ployz/sdk").Places>()({
+      machine: "1".repeat(32) as MachineId, server: "fsn-1", in_use: null, mirrors: [], warning: null, usage: null,
+      handed_to: null, silent: [], not_in_use: [],
+    }) },
+  });
+  await openDrawer("/cloud/acme/shop/production/resources/vol", deployed());
+  await waitFor(() => expect(readPlaces).toHaveBeenCalledTimes(1));
+  expect(copies.useVolumeStorageHolders).not.toHaveBeenCalled();
+  expect(readSnapshots).not.toHaveBeenCalled();
+  expect(readBackups).not.toHaveBeenCalled();
 });

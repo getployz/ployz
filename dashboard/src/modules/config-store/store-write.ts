@@ -177,7 +177,7 @@ const getStoreWriter = cachedByCollectionScope((organizationSlug, scope) => {
     const shows = shownQueries(queryClient, organizationSlug, keys);
     const result = await writeStoreServerFn({ data: { organizationSlug, command, shows } });
     if (!result.ok) throw new StoreRefused(result.refusal);
-    await putAnswers(queryClient, organizationSlug, keys, result.answers ?? []);
+    await putAnswers(queryClient, organizationSlug, keys, result.answers ?? [], result.changeCursor);
     if (command.command === "rename_project") dropHiddenRefusals(queryClient, organizationSlug);
     return result.value;
   }

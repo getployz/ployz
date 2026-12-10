@@ -48,12 +48,22 @@ export async function prefetchStoreEnvironment(context: RouteDataContext, organi
   ]);
 }
 
-/** The files of the Config `resourceId` names, if it names one: the one read a Config's drawer adds to its Environment's. */
-export async function prefetchStoreConfig(context: RouteDataContext, organizationSlug: string, environment: EnvironmentRef, resourceId: string) {
+/**
+ * A resource drawer's reads: if `resourceId` names a Config, prefetch only its files; otherwise prefetch the Volume
+ * drawer's reads (`volumeReads`), so Config drawers never fetch Volume or member reads.
+ */
+export async function prefetchStoreResource(
+  context: RouteDataContext,
+  organizationSlug: string,
+  environment: EnvironmentRef,
+  resourceId: string,
+  ...volumeReads: Array<Pick<FetchQueryOptions, "queryKey">>
+) {
   const scope = scopeOf(context);
   const ready = context.queryClient.ensureQueryData(storeViewOptions(organizationSlug, scope, configsQuery(environment))).then((result) => {
     const config = result.ok ? result.value.configs.find((candidate) => candidate.id === resourceId) : undefined;
-    return config && context.queryClient.prefetchQuery(storeViewOptions(organizationSlug, scope, configQuery(environment, `@${config.id}`)));
+    if (config) return context.queryClient.prefetchQuery(storeViewOptions(organizationSlug, scope, configQuery(environment, `@${config.id}`)));
+    return prefetchRemote(context, ...volumeReads);
   // The drawer fetches the same reads itself when this prefetch fails.
   }).catch(() => {});
   if (environmentManager.isServer()) await ready;

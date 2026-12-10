@@ -28,6 +28,7 @@ import { answerForSupport } from "#/modules/support-access/support-view";
 import { sendInngestEvent } from "#/modules/inngest/client";
 import { variablesResealRequested } from "#/modules/sealing/sealing.events";
 import { type ConfigDeploymentAdmittedEventData, type DeploymentTrigger, configDeploymentAdmitted, configSweepRequested, createConfigDeploymentStartedEvent, createConfigPrCheckRequestedEvent } from "#/modules/config-store/config-store.events";
+import { currentChangeCursor } from "#/collections/change-log/change-log.server";
 import { Database } from "#/server/database.server";
 import { countOrganizationMachines } from "#/modules/runtime/connections.server";
 import { runsPloyz03 } from "#/modules/runtime/daemon-compat";
@@ -380,6 +381,15 @@ export const writeStoreAsMember = (actor: Actor, organizationSlug: string, comma
   const access = yield* requireAccess(actor, organizationSlug, writePermission(command), "store");
   const result = yield* callStoreWith(access, actor, { operation: "write", command });
   if (!result.ok) return result satisfies StoreWriteResult;
+  // Taken after the write commits and before the rereads start: every transaction strictly below this
+  // horizon is already visible to the rereads below, so its later SSE echo can be skipped.
+  const changeCursor = yield* currentChangeCursor().pipe(
+    Effect.map((horizon) => {
+      const covered = Number(horizon) - 1;
+      return Number.isSafeInteger(covered) && covered >= 0 ? covered : undefined;
+    }),
+    Effect.catch(() => Effect.succeed(undefined)),
+  );
   const keys = new Set(commandEnvironments(command).map(environmentKey));
   const asked = shows.filter((query) => queryEnvironments(query).some((ref) => keys.has(environmentKey(ref)))).slice(0, MAX_SHOWN_VIEWS);
   // The write committed, so a reread that fails (a database read its evidence needs) only drops that view's answer.
@@ -391,7 +401,9 @@ export const writeStoreAsMember = (actor: Actor, organizationSlug: string, comma
       )),
     ),
   { concurrency: SHOWN_VIEW_READS });
-  return { ...result, answers: answers.flat() } satisfies StoreWriteResult;
+  const written: StoreWriteResult = { ...result, answers: answers.flat() };
+  if (changeCursor !== undefined) written.changeCursor = changeCursor;
+  return written;
 }).pipe(Effect.map((answer): StoreWriteResult => answer), Effect.withSpan("ConfigStore.writeAsMember"));
 
 export const writePermission = (command: ConfigCommand): Permission => {

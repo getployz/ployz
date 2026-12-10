@@ -24,7 +24,7 @@ import { serviceSettingRows } from "#/modules/config-store/store-services";
 import { SHARED_VOLUME_WHY } from "#/modules/volume-placement/volume-placement";
 import { SettingsEmpty } from "#/components/settings/settings-list";
 import { SettingsDanger, SettingsRow, SettingsSection } from "#/components/settings/settings-section";
-import { useVolumeCopies, type VolumeCopiesData } from "./StoreVolumeCopies";
+import { useVolumeStorageHolders } from "./StoreVolumeCopies";
 import { Badge } from "#/components/ui/badge";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { cn } from "#/lib/utils";
@@ -105,7 +105,6 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   const { tab } = useSearch({ from: RESOURCE_ROUTE_FROM });
   const navigate = useNavigate({ from: ENVIRONMENT_RESOURCE_ROUTE_TO });
   const writer = useStoreWriter(organizationSlug);
-  const data = useVolumeCopies(organizationSlug, environment, volume);
   const page = copy !== null || !Schema.is(volumePageSchema)(tab) ? "mirrors" : tab;
   // Staged counts count: a shared volume warns before the Deploy that would share it.
   const replicasOf = (service: string) => { const row = serviceSettingRows(settings, service).get("replicas"); return row?.value ?? row?.default ?? 1; };
@@ -147,9 +146,9 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   const owner = useSessionOwner(organizationSlug);
   const operateGate = useMemberGate(organizationSlug, "servers:operate", refusalFor("servers:operate"));
   const removeMirrorGate = useMemberGate(organizationSlug, "volumes:delete-copy", refusalFor("volumes:delete-copy"));
-  const backups = useQuery({ ...volumeBackupsQuery(organizationSlug, environment, volume.id), enabled: managed });
+  const backups = useQuery({ ...volumeBackupsQuery(organizationSlug, environment, volume.id), enabled: managed && page === "backups" });
   const backedUp = backups.data?.state === "ready" && backups.data.backups.length > 0;
-  const snapshots = useQuery({ ...snapshotsQuery(organizationSlug, environment, volume.id, home ?? ""), enabled: managed && home !== null });
+  const snapshots = useQuery({ ...snapshotsQuery(organizationSlug, environment, volume.id, home ?? ""), enabled: managed && page === "snapshots" && home !== null });
   const storageServers = machines.filter((machine) => machine.storage === "ready" || machine.storage === "pool")
     .map((machine): VolumeServer => ({ id: Schema.decodeUnknownSync(rustMachineIdSchema)(machine.id), name: machine.name, offline: offline.has(machine.id) }));
   const moveServers = storageServers.filter((server) => machines.some((machine) => machine.id === server.id && machine.acceptsServices));
@@ -250,7 +249,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
               <SettingsSection id="space" title="Space">
                 {where?.usage ? <SettingsRow label="Used" hint={`Snapshots ${size(where.usage.snapshot_bytes)}`} commit="none"
                   control={<span className={cn("text-sm", where.warning ? "text-warning" : "text-muted-foreground")}>{where.warning ?? usedText(where)}</span>} /> : null}
-                <StoreVolumeStorage key={`${volume.id}:${JSON.stringify(volume.storage)}`} state={state} removing={removing} copies={data} />
+                <StoreVolumeStorage key={`${volume.id}:${JSON.stringify(volume.storage)}`} state={state} removing={removing} />
               </SettingsSection>
               {removing ? <SettingsSection id="mounts" title="Mounts">
                   <SettingsEmpty title="Removed on next deploy." />
@@ -289,7 +288,18 @@ function VolumeSubtitle({ where, sharedWrites, backedUp }: { where: Places | nul
   </p>;
 }
 
-function StoreVolumeStorage({ state, removing, copies }: { state: StoreVolume; removing: boolean; copies: Pick<VolumeCopiesData, "holders" | "running"> }) {
+function GrowableVolumeStorage({ state, recorded }: { state: StoreVolume; recorded: number }) {
+  const { holders, running } = useVolumeStorageHolders(state.organizationSlug, state.environment, state.volume.id);
+  return (
+    <>
+      <StoreVolumeSize organizationSlug={state.organizationSlug} environment={state.environment} volume={state.volume}
+        recorded={recorded} holders={holders} running={running} />
+      <StoreSharedWrites state={state} />
+    </>
+  );
+}
+
+function StoreVolumeStorage({ state, removing }: { state: StoreVolume; removing: boolean }) {
   const writer = useStoreWriter(state.organizationSlug);
   const { storage, storage_locked, recorded_storage, deployed } = state.volume;
   const [managed, holdManaged, storageCommit] = useCommitHold(storage.kind === "provisioned");
@@ -303,15 +313,7 @@ function StoreVolumeStorage({ state, removing, copies }: { state: StoreVolume; r
   };
 
   const growable = storage_locked && deployed && !removing && storage.kind === "provisioned" && recorded_storage !== undefined;
-  if (growable) {
-    return (
-      <>
-        <StoreVolumeSize organizationSlug={state.organizationSlug} environment={state.environment} volume={state.volume}
-          recorded={recorded_storage} holders={copies.holders} running={copies.running} />
-        <StoreSharedWrites state={state} />
-      </>
-    );
-  }
+  if (growable) return <GrowableVolumeStorage state={state} recorded={recorded_storage} />;
   if (storage_locked || removing) {
     return (
       <>

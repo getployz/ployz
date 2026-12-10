@@ -1,7 +1,6 @@
 import { createFileRoute, useLoaderData } from "@tanstack/react-router";
 import { Schema } from "effect";
-import { prefetchRemote } from "#/collections/route-data";
-import { prefetchStoreConfig } from "#/modules/config-store/store.route-data";
+import { prefetchStoreResource } from "#/modules/config-store/store.route-data";
 import { configsQuery, requireView, useStoreViews } from "#/modules/config-store/store-view.queries";
 import { organizationMembersQueryOptions } from "#/modules/organization/members.queries";
 import { parseMirrorResourceId } from "#/modules/volume-placement/volume-placement";
@@ -19,11 +18,14 @@ export const Route = createFileRoute(
   "/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId",
 )({
   validateSearch: Schema.toStandardSchemaV1(volumeSearchSchema),
-  loader: ({ params, context }) => Promise.all([
-    prefetchStoreConfig(context, params.organizationSlug,
-      { project: params.projectSlug, environment: params.environmentSlug }, params.resourceId),
-    prefetchRemote(context, volumePlacementsQueryOptions(params.organizationSlug), organizationMembersQueryOptions(params.organizationSlug)),
-  ]),
+  loader: ({ params, context }) => prefetchStoreResource(
+    context,
+    params.organizationSlug,
+    { project: params.projectSlug, environment: params.environmentSlug },
+    params.resourceId,
+    volumePlacementsQueryOptions(params.organizationSlug),
+    organizationMembersQueryOptions(params.organizationSlug),
+  ),
   pendingComponent: CanvasInspectorPending,
   errorComponent: () => <CanvasInspectorError noun="Resource" />,
   component: RouteComponent,

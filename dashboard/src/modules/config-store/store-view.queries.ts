@@ -1,5 +1,5 @@
 /** @data-source remote: one bounded Config Store view per query (an Environment's Settings, its diff or plan, a Deployments page, one Deployment), prefetched by loaders; the change stream refetches the views each Store table family backs; a domains view polls every 30s while a domain is setting up or needs DNS (certificates and DNS change without a Store write); an in-flight Deployment polls every 5s in case the stream missed its progress; the sources view polls every 60s, since a push no Deploy follows changes no Store table; this tab's pending edits show over it until they commit */
-import { infiniteQueryOptions, queryOptions, useQueries, useSuspenseInfiniteQuery, useSuspenseQueries, type Query, type QueryClient } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions, replaceEqualDeep, useQueries, useSuspenseInfiniteQuery, useSuspenseQueries, type Query, type QueryClient } from "@tanstack/react-query";
 import type {
   BuildLogQuery, ConfigItemQuery, ConfigQuery, ConfigsQuery, ConfigView, HistoryAction, DeploymentQuery, DeploymentsQuery,
   DiffQuery, DomainsQuery, EnvironmentQuery, EnvironmentRef, EnvironmentsQuery, NamespaceQuery,
@@ -79,17 +79,25 @@ export function queryOf(query: Query): ConfigQuery | null {
 /** Views with one more read queued behind the read in flight. */
 const rereads = new WeakSet<Query>();
 
+/** Highest change-log cursor already covered by a write's answers for each query. */
+const answeredCursor = new WeakMap<Query, number>();
+
 /**
  * The change stream named Store table families: refetch every view of the Organization they back. A read in flight
  * finishes, and one more read follows it, since it may predate the change. Restarting it instead never finishes
  * while changes come faster than it reads, and the Store still does each abandoned read.
  */
-export function refetchStoreViews(organizationSlug: string, scope: CollectionScope, names: readonly StoreViewName[]) {
+export function refetchStoreViews(organizationSlug: string, scope: CollectionScope, names: readonly StoreViewName[], cursor?: number) {
   const filters = {
     queryKey: storeViewPrefix(organizationSlug),
     predicate: (query: Query) => {
       const config = queryOf(query);
-      return config !== null && storeViewRefreshedBy[config.query].some((name) => names.includes(name));
+      if (config === null || !storeViewRefreshedBy[config.query].some((name) => names.includes(name))) return false;
+      if (cursor !== undefined) {
+        const covered = answeredCursor.get(query);
+        if (covered !== undefined && covered >= cursor) return false;
+      }
+      return true;
     },
   };
   for (const query of scope.queryClient.getQueryCache().findAll({ ...filters, fetchStatus: "fetching" })) {
@@ -153,13 +161,23 @@ const carriesPages = Schema.is(Schema.Struct({ pages: Schema.Array(Schema.Unknow
  * cancelled first, so it can't land over them. Views of the write's Environments it didn't answer, or answered with a
  * refusal, are reread.
  */
-export async function putAnswers(queryClient: QueryClient, organizationSlug: string, keys: ReadonlySet<string> | null, answers: readonly ViewAnswer[]) {
+export async function putAnswers(
+  queryClient: QueryClient,
+  organizationSlug: string,
+  keys: ReadonlySet<string> | null,
+  answers: readonly ViewAnswer[],
+  changeCursor?: number,
+) {
   const answered = new Set<Query>();
   for (const query of viewsOf(queryClient, organizationSlug, keys)) {
     const config = queryOf(query);
     const answer = answers.find((candidate) => JSON.stringify(candidate.query) === JSON.stringify(config));
     if (answer === undefined || !answer.result.ok) continue;
     answered.add(query);
+    if (changeCursor !== undefined) {
+      const prev = answeredCursor.get(query);
+      if (prev === undefined || changeCursor > prev) answeredCursor.set(query, changeCursor);
+    }
     await queryClient.cancelQueries({ queryKey: query.queryKey, exact: true });
     queryClient.setQueryData(query.queryKey, answer.result);
   }
@@ -179,9 +197,9 @@ export function invalidateViews(queryClient: QueryClient, organizationSlug: stri
  * progress, which no revision counts.
  */
 function keepNewer<T>(old: T | undefined, next: T): T {
-  if (!carriesRevision(old) || !carriesRevision(next) || old.value.environment.id !== next.value.environment.id) return next;
+  if (!carriesRevision(old) || !carriesRevision(next) || old.value.environment.id !== next.value.environment.id) return replaceEqualDeep(old, next);
   const working = next.value.environment.revision - old.value.environment.revision;
-  return working < 0 || (working === 0 && (next.value.saved ?? 0) < (old.value.saved ?? 0)) ? old : next;
+  return working < 0 || (working === 0 && (next.value.saved ?? 0) < (old.value.saved ?? 0)) ? old : replaceEqualDeep(old, next);
 }
 
 const carriesRevision = Schema.is(Schema.Struct({

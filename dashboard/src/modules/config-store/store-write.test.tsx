@@ -485,6 +485,33 @@ it("refetches only the views a changed Store table family backs", () => {
   expect([invalidated(settings), invalidated(diff), invalidated(deployments)]).toEqual([false, true, true]);
 });
 
+it("preserves unchanged object references across Store view updates via structural sharing", () => {
+  const test = setup(view(2, 1));
+  const key = storeViewOptions("acme", test.scope, environmentSettingsQuery(ref)).queryKey;
+  const before = test.scope.queryClient.getQueryData<{ ok: true; value: EnvironmentView }>(key);
+  const unchangedRow = before?.value.settings[1];
+  // Revision advances and web.replicas changes, while web.startCommand is unchanged.
+  test.scope.queryClient.setQueryData<unknown>(key, { ok: true, value: { view: "environment", ...view(3, 4) } });
+  const after = test.scope.queryClient.getQueryData<{ ok: true; value: EnvironmentView }>(key);
+  expect(after?.value.settings[0]?.value).toBe(4);
+  expect(after?.value.settings[1]).toBe(unchangedRow);
+});
+
+it("skips SSE refetch when the write's answer already covered that change cursor", async () => {
+  const test = setup(view(2, 1));
+  const key = storeViewOptions("acme", test.scope, environmentSettingsQuery(ref)).queryKey;
+  test.write.mockResolvedValueOnce({
+    ...edited(3),
+    changeCursor: 100,
+    answers: [{ query: environmentSettingsQuery(ref), result: { ok: true, value: { view: "environment", ...view(3, 3) } } }],
+  } as never);
+  await test.edit({ environment: ref, changes: replicas(3) });
+  refetchStoreViews("acme", test.scope, ["store_environment"], 100);
+  expect(test.scope.queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+  refetchStoreViews("acme", test.scope, ["store_environment"], 101);
+  expect(test.scope.queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+});
+
 it("words a command's conflict as the Store does: a taken domain isn't a stale revision", async () => {
   const test = setup(view(2, 1));
   const error = vi.spyOn(toast, "error").mockImplementation(() => "toast");

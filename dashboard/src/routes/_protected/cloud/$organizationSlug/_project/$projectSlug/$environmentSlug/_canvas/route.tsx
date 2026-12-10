@@ -4,7 +4,7 @@ import { RouteErrorAlert } from "#/components/route-error-alert";
 import { streamRemote } from "#/collections/route-data";
 import { prefetchStoreEnvironment, requireStoreEnvironment, streamStoreViews } from "#/modules/config-store/store.route-data";
 import { streamRemoteUptime } from "#/modules/uptime/uptime.route-data";
-import { configsQuery, diffQuery, domainsQuery, environmentSettingsQuery, namespaceQuery, servicesQuery, volumesQuery } from "#/modules/config-store/store-view.queries";
+import { configsQuery, diffQuery, domainsQuery, environmentSettingsQuery, namespaceQuery, ruleQuery, servicesQuery, volumesQuery } from "#/modules/config-store/store-view.queries";
 import { githubWebQueryOptions } from "#/modules/github/github.queries";
 import { sealingQueryOptions } from "#/modules/sealing/sealing.queries";
 import { environmentUptimeQueryOptions } from "#/modules/uptime/uptime.queries";
@@ -27,7 +27,7 @@ export const Route = createFileRoute(
     streamRemoteUptime(context, params.organizationSlug, environmentUptimeQueryOptions({ organizationSlug: params.organizationSlug, environmentId: environment.id }));
     // GitHub's origin links a Git Service's repository and a merged pull request.
     await prefetchStoreEnvironment(context, params.organizationSlug, store,
-      [environmentSettingsQuery(store), servicesQuery(store), diffQuery(store), volumesQuery(store), configsQuery(store), namespaceQuery(store)],
+      [environmentSettingsQuery(store), servicesQuery(store), diffQuery(store), volumesQuery(store), configsQuery(store), namespaceQuery(store), ruleQuery(store)],
       githubWebQueryOptions());
   },
   errorComponent: CanvasError,
