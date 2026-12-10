@@ -120,26 +120,58 @@ fn a_saved_plan_stages_nothing_once_an_import_or_the_environment_moves() {
 
     assert_eq!(project.ployz(&["plan", "--out", plan]).0, Some(0));
     let (code, json) = project.ployz(&["apply", "--plan", plan]);
+    assert_eq!(
+        (code, refused(&json)),
+        (Some(4), "confirmation_required"),
+        "{json}"
+    );
+    let (code, json) = project.ployz(&["apply", "--plan", plan, "--yes", "--confirm-destructive"]);
     assert_eq!(code, Some(0), "{json}");
     assert!(project.changes().is_empty());
 }
 
 #[test]
-fn dropping_a_service_with_data_needs_a_yes() {
+fn dropping_a_service_with_data_needs_more_than_a_yes() {
     let project = Project::new(SHOP);
     assert_eq!(project.ployz(&["apply"]).0, Some(0));
     project.write(
         "ployz.ts",
         "import { project, service } from \"ployz\";\nimport { image } from \"./lib/image.ts\";\nexport default project(\"shop\", { services: [service(\"web\", { image })] });\n",
     );
-    let (code, json) = project.ployz(&["apply"]);
-    assert_eq!(
-        (code, refused(&json)),
-        (Some(4), "confirmation_required"),
-        "{json}"
-    );
+    for args in [
+        &["apply"][..],
+        &["apply", "--yes"],
+        &["apply", "--confirm-destructive"],
+    ] {
+        let (code, json) = project.ployz(args);
+        assert_eq!(
+            (code, refused(&json)),
+            (Some(4), "confirmation_required"),
+            "{args:?}: {json}"
+        );
+        assert!(
+            json["error"]["details"]["retry"]
+                .as_str()
+                .is_some_and(
+                    |retry| retry.contains(" --yes") && retry.contains(" --confirm-destructive")
+                ),
+            "{json}"
+        );
+    }
     assert_eq!(project.changes().len(), 2);
-    let (code, json) = project.ployz(&["apply", "--yes"]);
+    let (code, json) = project.ployz(&["apply", "--yes", "--confirm-destructive"]);
+    assert_eq!(code, Some(0), "{json}");
+    assert!(project.changes().is_empty());
+}
+
+#[test]
+fn a_detailed_plan_exits_2_until_the_environment_matches() {
+    let project = Project::new(SHOP);
+    let (code, json) = project.ployz(&["plan", "--detailed-exit-code"]);
+    assert_eq!(code, Some(2), "{json}");
+    assert_eq!(project.changes().len(), 3);
+    assert_eq!(project.ployz(&["apply"]).0, Some(0));
+    let (code, json) = project.ployz(&["plan", "--detailed-exit-code"]);
     assert_eq!(code, Some(0), "{json}");
     assert!(project.changes().is_empty());
 }
@@ -156,6 +188,32 @@ fn a_key_written_into_the_file_is_refused() {
         "{json}"
     );
     assert!(!json.to_string().contains("51H8xYz"), "{json}");
+}
+
+#[test]
+fn a_plan_hides_variable_values_unless_asked() {
+    let project = Project::new(SHOP);
+    assert_eq!(project.ployz(&["apply"]).0, Some(0));
+    let (code, json) = project.ployz(&["set", "web.env.DATABASE_URL=postgres://dashboard-only"]);
+    assert_eq!(code, Some(0), "{json}");
+    project.write(
+        "ployz.ts",
+        &SHOP.replace(
+            "service(\"web\", { image })",
+            "service(\"web\", { image, env: { DATABASE_URL: \"postgres://from-file\" } })",
+        ),
+    );
+    let (code, json) = project.ployz(&["plan"]);
+    assert_eq!(code, Some(0), "{json}");
+    let text = json.to_string();
+    assert!(
+        !text.contains("dashboard-only") && !text.contains("from-file"),
+        "{json}"
+    );
+    assert!(text.contains("env.DATABASE_URL"), "{json}");
+    let (code, json) = project.ployz(&["plan", "--show-values"]);
+    assert_eq!(code, Some(0), "{json}");
+    assert!(json.to_string().contains("dashboard-only"), "{json}");
 }
 
 #[test]
@@ -178,35 +236,4 @@ fn init_writes_the_environment_as_a_file_that_plans_no_changes() {
     assert!(project.changes().is_empty());
     let (code, json) = project.ployz(&["init"]);
     assert_eq!((code, refused(&json)), (Some(1), "conflict"), "{json}");
-}
-
-#[test]
-fn a_plan_an_agent_runs_through_mcp_never_acts_as_the_person() {
-    let home = tempfile::tempdir().unwrap();
-    std::fs::write(
-        home.path().join("ployz.ts"),
-        "import { project, service } from \"ployz\";\nexport default project(\"shop\", { services: [service(\"web\", { image: \"nginx:1.27-alpine\" })] });\n",
-    )
-    .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_ployz"))
-        .current_dir(home.path())
-        .env("HOME", home.path())
-        .env_remove("XDG_CONFIG_HOME")
-        .env("PLOYZ_CONFIG", home.path().join("config.yaml"))
-        .env_remove("PLOYZ_STORE")
-        .env_remove("PLOYZ_LOGIN")
-        .env("PLOYZ_KEY", " ")
-        .env("PLOYZ_MCP_CALL", "1")
-        .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
-        .stdin(Stdio::null())
-        .args(["--why=test", "--json", "plan", "--project", "shop"])
-        .output()
-        .unwrap();
-    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert!(
-        json["error"]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("no agent login")),
-        "{json}"
-    );
 }

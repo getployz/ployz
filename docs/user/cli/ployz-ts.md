@@ -62,8 +62,12 @@ ployz.ts → shop / staging
 4 changes.
 ```
 
-`ployz apply` stages them. It asks before removing a Volume or a Service with its data; pass
-`--yes` in a script. Both take `--env` and `--project`, and `--json` for the rows.
+`ployz apply` stages them. It asks before removing anything. In a script, pass
+`--yes --confirm-destructive`; `--yes` alone doesn't remove. Both take `--env` and `--project`,
+and `--json` for the rows.
+
+`ployz plan --detailed-exit-code` exits 2 when there are changes and 0 when there are none, so a
+script can tell whether the Environment matches the file.
 
 To review a plan and apply exactly that plan later, save it:
 
@@ -74,9 +78,6 @@ ployz apply --plan plan.json
 
 If `ployz.ts`, a file it imports, or the Environment changed since the plan was saved, the
 apply stages nothing and asks you to plan again.
-
-An agent using `ployz mcp` has the same two as `ployz_ts_plan` and `ployz_ts_apply`. An apply
-that removes something is refused there, so you run `ployz apply` to confirm it.
 
 ## Plan on pull requests, apply on merge
 
@@ -118,11 +119,17 @@ copy staging as they always do.
 
 ## What the file owns
 
-- A Service, Volume or Config you add in the dashboard is never removed by an apply.
-- Dropping something from `ployz.ts` removes it on the next apply.
-- You can still edit any field in the dashboard. The next plan names that edit with `!`, so you
-  see that the apply would undo it. A field the file sets shows `ployz.ts sets …` when you hover
-  it after an edit.
+The whole Environment. What `ployz.ts` leaves out, an apply removes:
+
+- A Service, Volume or Config that isn't in the file, even one made in the dashboard.
+- A variable on one of its Services that the file doesn't name. Use `secret.elsewhere()` for one
+  you set by hand.
+- A setting the file doesn't set goes back to its default. The image or repository, its registry
+  login, the private address and automatic deploys stay as they are.
+
+You can still edit anything in the dashboard. The next plan names that edit with `!`, so you
+see that the apply would undo it. `ployz init` writes the Environment as it is now, so a file you
+start from plans no changes.
 - The Environment's settings show the commit last applied, who applied it and when.
 
 ## Secrets

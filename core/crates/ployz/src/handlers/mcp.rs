@@ -48,7 +48,6 @@ use crate::failure::Failure;
 use crate::published::{self, Published, PublishedCommand, Setup};
 
 mod gated;
-mod project_file;
 mod proposal;
 mod tasks;
 
@@ -491,7 +490,6 @@ impl Server {
             .map(tool)
             .collect();
         tools.push(agent_call::mcp::feedback_tool());
-        tools.extend(project_file::tools());
         if self.local.is_none() {
             tools.push(proposal::tool());
         }
@@ -500,7 +498,6 @@ impl Server {
 
     fn knows(&self, tool: &str) -> bool {
         tools::facts(tool).is_some()
-            || [project_file::PLAN, project_file::APPLY].contains(&tool)
             || (tool == proposal::APPROVALS && self.local.is_none())
             || self.commands().iter().any(|command| command.name == tool)
     }
@@ -796,17 +793,8 @@ impl ServerHandler for Server {
                 return result;
             }
         };
-        let result = if [project_file::PLAN, project_file::APPLY].contains(&tool.as_str()) {
-            let input = arguments.unwrap_or_default();
-            Ok(
-                project_file::run(&tool, &input, &intent, &self.account.config)
-                    .await
-                    .into(),
-            )
-        } else {
-            request.arguments = arguments;
-            self.call(request, &context).await
-        };
+        request.arguments = arguments;
+        let result = self.call(request, &context).await;
         self.report
             .called(started, &tool, Some(intent), known, &result, client);
         result

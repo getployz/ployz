@@ -20,6 +20,9 @@ const USAGE_EXIT: u8 = 2;
 /// It stopped for a yes nobody gave: a question nobody was there to answer, or a link nobody approved yet.
 pub(crate) const APPROVAL_EXIT: u8 = 4;
 
+/// `plan --detailed-exit-code` found changes to make.
+pub(crate) const CHANGES_EXIT: u8 = 2;
+
 /// The caller's access refused it.
 pub(crate) const DENIED_EXIT: u8 = 5;
 
