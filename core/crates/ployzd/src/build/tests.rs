@@ -2144,18 +2144,19 @@ async fn the_queue_timeout_covers_a_recovery_wait() {
     })
     .await;
     abandon_slot_zero(&fixture.root);
-    let sent = tokio::time::Instant::now();
     let (_sender, mut response) = fixture.request(Output::Load).await;
     assert!(matches!(
         event(&mut response).await,
         Event::Progress(Progress::Stage(Stage::Queued))
     ));
     let outcome = terminal(&mut response).await;
-    let waited = sent.elapsed();
+    assert!(
+        !fixture.root.join("stop-ended").exists(),
+        "the queue timeout waited for the recovery to end"
+    );
     assert!(
         matches!(&outcome, Outcome::Failed { stage: Stage::Queued, message, .. } if message.contains("queue timeout expired")),
         "{outcome:?}"
     );
-    assert!(waited < Duration::from_secs(2), "{waited:?}");
     fs::remove_file(fixture.root.join("hold-stop")).unwrap();
 }
