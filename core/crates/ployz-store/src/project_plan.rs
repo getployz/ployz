@@ -1098,8 +1098,6 @@ pub struct AppliedQuery {
 pub struct AppliedView {
     pub environment: EnvironmentSummary,
     pub applied: Option<AppliedSummary>,
-    /// What the last apply set on each Service it still owns, shaped as `get`'s values.
-    pub sets: BTreeMap<String, Map<String, Value>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1122,33 +1120,8 @@ pub(crate) fn applied_query(
         return Ok(AppliedView {
             environment: environment.summary,
             applied: None,
-            sets: BTreeMap::new(),
         });
     };
-    let planned = template::plan_named(
-        &applied.spec,
-        &environment,
-        &template_query(&query.environment, &applied.spec, BTreeSet::new()),
-        Naming::InPlace,
-    )?;
-    let working = &environment.working;
-    let sets = Desired::of(&planned.batch)
-        .patches
-        .into_iter()
-        .filter(|(name, _)| {
-            service(working, name).is_some_and(|existing| owns_service(Some(&applied), existing))
-        })
-        .map(|(name, mut patch)| {
-            if let Some(Value::Object(env)) = patch.get_mut("env") {
-                for value in env.values_mut() {
-                    if is_secret(value) {
-                        *value = json!({ "secret": true });
-                    }
-                }
-            }
-            (name, patch)
-        })
-        .collect();
     Ok(AppliedView {
         environment: environment.summary,
         applied: Some(AppliedSummary {
@@ -1157,6 +1130,5 @@ pub(crate) fn applied_query(
             by: applied.by,
             at: applied.at,
         }),
-        sets,
     })
 }

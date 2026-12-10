@@ -465,7 +465,7 @@ fn what_the_file_stops_declaring_goes_and_the_rest_converges() {
 }
 
 #[test]
-fn the_applied_view_shows_what_the_file_sets() {
+fn the_applied_view_names_the_last_apply() {
     let (store, who, trusted) = shop();
     let file = spec(
         vec![service("web", &[("FOO", "1")]), service("worker", &[])],
@@ -477,8 +477,4 @@ fn the_applied_view_shows_what_the_file_sets() {
     let view = store.read(&who, &AppliedQuery::default()).unwrap();
     let applied = view.applied.expect("an applied record");
     assert_eq!(applied.commit.as_deref(), Some("3f2a91c"));
-    assert_eq!(
-        view.sets.get("web").and_then(|web| web.get("env")),
-        Some(&json!({ "FOO": "1" }))
-    );
 }
