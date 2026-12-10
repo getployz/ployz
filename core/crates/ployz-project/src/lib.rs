@@ -20,18 +20,13 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 const DSL: &str = include_str!("../dsl/ployz.ts");
-const DSL_TYPES: &str = include_str!("../../../../templates/template-spec.d.ts");
 const DSL_NAME: &str = "ployz";
 const CPU: Duration = Duration::from_secs(2);
 const HEAP: usize = 64 * 1024 * 1024;
 const STACK: usize = 1024 * 1024;
 
-/// The DSL as editors read it, each file by its name: `ployz init` writes them to
-/// `.ployz/` and points `"ployz"` at them.
-#[must_use]
-pub const fn editor_files() -> [(&'static str, &'static str); 2] {
-    [("ployz.ts", DSL), ("template-spec.d.ts", DSL_TYPES)]
-}
+/// The DSL's source, for editors: it imports its types from `./template-spec.d.ts`.
+pub const DSL_SOURCE: &str = DSL;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EvalError {

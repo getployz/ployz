@@ -140,7 +140,11 @@ fn types(here: &Path) -> Result<Vec<String>, Error> {
     let dir = here.join(TYPES);
     std::fs::create_dir_all(&dir)?;
     let mut files = Vec::new();
-    for (name, text) in ployz_project::editor_files() {
+    let declarations = crate::sdk::template_spec_declarations();
+    for (name, text) in [
+        ("ployz.ts", ployz_project::DSL_SOURCE),
+        ("template-spec.d.ts", declarations.as_str()),
+    ] {
         write(&dir.join(name), text)?;
         files.push(format!("{TYPES}/{name}"));
     }
