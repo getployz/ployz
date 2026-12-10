@@ -10,9 +10,8 @@ export function appliedMessage(applied: AppliedSummary | null, lastDeployedAt: n
   return applied.commit ? `ployz.ts @ ${shortCommit(applied.commit)}` : "ployz.ts";
 }
 
-export function fileSetsLine(sets: JsonValue | undefined, current: JsonValue | undefined, shown: (value: JsonValue) => string = settingText) {
-  if (sets === undefined || shown(sets) === shown(current ?? null)) return undefined;
-  return `ployz.ts sets ${shown(sets) || "none"}`;
+export function fileMark(sets: JsonValue | undefined, current: JsonValue | undefined, shown: (value: JsonValue) => string = settingText) {
+  if (sets === undefined) return undefined;
+  if (shown(sets) === shown(current ?? null)) return "Set in ployz.ts";
+  return `ployz.ts sets ${shown(sets) || "none"}. Your next apply sets it back.`;
 }
-
-export const hoverTitle = (...lines: readonly (string | undefined)[]) => lines.filter(Boolean).join("\n") || undefined;

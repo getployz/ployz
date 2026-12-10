@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appliedMessage, fileSetsLine } from "./store-applied";
+import { appliedMessage, fileMark } from "./store-applied";
 
 const applied = { source: "ployz.ts", commit: "3f2a91c0d4e5", by: "nick", at: 200 };
 
@@ -16,10 +16,10 @@ describe("the Deploy message an apply prefills", () => {
   });
 });
 
-describe("the hover line for a field ployz.ts sets", () => {
-  it("shows only once the field differs from the file", () => {
-    expect(fileSetsLine(3, 3)).toBeUndefined();
-    expect(fileSetsLine(3, 2)).toBe("ployz.ts sets 3");
-    expect(fileSetsLine(undefined, 2)).toBeUndefined();
+describe("the mark on a field ployz.ts sets", () => {
+  it("says the file sets it, and what the next apply puts back once it differs", () => {
+    expect(fileMark(3, 3)).toBe("Set in ployz.ts");
+    expect(fileMark(3, 2)).toBe("ployz.ts sets 3. Your next apply sets it back.");
+    expect(fileMark(undefined, 2)).toBeUndefined();
   });
 });

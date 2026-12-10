@@ -2,12 +2,9 @@ import { refusalFor } from "#/modules/organization/permissions";
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useNavigate } from "@tanstack/react-router";
-import { MoreHorizontalIcon } from "lucide-react";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { ConfirmableInput } from "#/components/store-write/confirmable-input";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
-import { Button } from "#/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "#/components/ui/dropdown-menu";
 import { RelativeTime } from "#/components/relative-time";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { appliedQuery, environmentsQuery, useCachedStoreView, useStoreView } from "#/modules/config-store/store-view.queries";
@@ -29,7 +26,6 @@ type Place = { organizationSlug: string; projectSlug: string; environmentSlug: s
 
 export function StoreEnvironmentSettings({ organizationSlug, projectSlug, environmentSlug, onDeleted }: Place & { onDeleted?: () => void }) {
   const navigate = useNavigate();
-  const writer = useStoreWriter(organizationSlug);
   const listing = useStoreView(organizationSlug, environmentsQuery(projectSlug));
   const ref = { project: projectSlug, environment: environmentSlug };
   const appliedView = useCachedStoreView(organizationSlug, appliedQuery(ref));
@@ -54,17 +50,7 @@ export function StoreEnvironmentSettings({ organizationSlug, projectSlug, enviro
         ) : null}
         {applied !== null ? (
           <SettingsRow label="ployz.ts" commit="none"
-            hint={<><span className="font-mono">{appliedFrom(applied)}</span>{applied.by ? ` · ${applied.by}` : null} · <RelativeTime date={new Date(applied.at * 1000)} /></>}
-            menu={<DropdownMenu>
-              <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="ployz.ts actions" />}>
-                <MoreHorizontalIcon />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-auto">
-                <DropdownMenuItem onClick={() => void writer.commit({ command: "forget_applied", environment: ref }).catch(() => undefined)}>
-                  Stop using ployz.ts
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>} />
+            hint={<><span className="font-mono">{appliedFrom(applied)}</span>{applied.by ? ` · ${applied.by}` : null} · <RelativeTime date={new Date(applied.at * 1000)} /></>} />
         ) : null}
       </SettingsSection>
     ) : null}

@@ -96,7 +96,7 @@ export function SettingsControl({ commit, children }: { commit: SettingsCommit; 
 }
 
 /** A setting: label and hint left, its one control right. */
-export function SettingsRow({ id, label, hint, tone, commit, control, menu, children }: {
+export function SettingsRow({ id, label, hint, tone, commit, control, children }: {
   /** A deep link target, like `#healthcheck`. */
   id?: string;
   label: ReactNode;
@@ -104,8 +104,6 @@ export function SettingsRow({ id, label, hint, tone, commit, control, menu, chil
   tone?: SettingsTone;
   commit: SettingsCommit;
   control?: ReactNode;
-  /** A row menu: it stays beside the text at every width. */
-  menu?: ReactNode;
   /** Under the hint: a warning or a note about this row. */
   children?: ReactNode;
 }) {
@@ -113,7 +111,6 @@ export function SettingsRow({ id, label, hint, tone, commit, control, menu, chil
     <Item id={id} data-archetype="row" {...toneRow(tone, id ? `${CARD_CHILD} scroll-mt-4` : CARD_CHILD)}>
       <SettingsText label={label} hint={hint} tone={tone}>{children}</SettingsText>
       {control ? <SettingsControl commit={commit}>{control}</SettingsControl> : null}
-      {menu ? <ItemActions data-commit={commit} className="justify-end">{menu}</ItemActions> : null}
     </Item>
   );
 }
