@@ -23,6 +23,11 @@ export const Route = createFileRoute(
       streamRemoteUptime(context, params.organizationSlug, serviceUptimeQueryOptions(scope, params.serviceId, { from: deps.from ?? DEFAULT_RANGE.from, to: deps.to ?? DEFAULT_RANGE.to }));
     }
   },
+  remountDeps: ({ params }) => ({
+    organizationSlug: params.organizationSlug,
+    projectSlug: params.projectSlug,
+    environmentSlug: params.environmentSlug,
+  }),
   pendingComponent: CanvasInspectorPending,
   errorComponent: () => <CanvasInspectorError noun="Service" />,
   component: RouteComponent,

@@ -1,16 +1,17 @@
-import { Fragment, lazy, memo, Suspense, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, lazy, memo, Suspense, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useUnchangedNodes } from "./stable-nodes";
 import {
   Background,
   BackgroundVariant,
   MarkerType,
+  type EdgeMouseHandler,
   type OnNodeDrag,
   ReactFlow,
   useReactFlow,
   useStore,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useHydrated, useLoaderData, useParams } from "@tanstack/react-router";
+import { useHydrated, useLoaderData, useParams, useRouter } from "@tanstack/react-router";
 import { useMediaQuery } from "#/hooks/use-media-query";
 import { PlusIcon } from "lucide-react";
 import {
@@ -37,8 +38,8 @@ import {
 import { canvasNodeTypes } from "./canvas-node-types";
 import { CanvasNodeList } from "./CanvasServiceList";
 import { useCanvasPositionMutation, useKeepPlacements, type PositionWrite } from "./useCanvasPositionMutation";
-import { fitViewport, useCanvasNavigation } from "./useCanvasNavigation";
-import { useCanvasInspectorSelection } from "../useCanvasInspectorSelection";
+import { fitViewport, useCanvasNavigation, viewportCenter } from "./useCanvasNavigation";
+import { selectedNodeIdFromMatches, useCanvasInspectorSelection, useHasCanvasInspectorSelection } from "../useCanvasInspectorSelection";
 import { useBlankServiceCreator, useOpenCreatedService } from "../../../../-components/service-create/useServiceCreator";
 import { buildStoreNodes, canvasNodeOf, nodeSizes, SERVICE_EDGE_COLOR, SERVICE_EDGE_SHOWN_COLOR, storeNodeForSelection } from "./nodes";
 import {
@@ -55,7 +56,7 @@ import {
   type GroupRemovalLeafNode,
 } from "./group-layout";
 import { ServiceEdge } from "./ServiceEdge";
-import { LitVolumeProvider } from "./VolumeTray";
+import { CanvasNodeStoreContext, CanvasNodeStoreProvider } from "./canvas-node-store";
 import { useVolumeCreator } from "./useVolumeCreator";
 import { useConfigCreator } from "./useConfigCreator";
 import { useCanvasCreator } from "./useCanvasCreator";
@@ -92,6 +93,7 @@ const DEFAULT_EDGE_OPTIONS = { markerEnd: arrowIn(SERVICE_EDGE_COLOR) };
 const SHOWN_ARROW = arrowIn(SERVICE_EDGE_SHOWN_COLOR);
 
 const canvasEdgeTypes = { service: ServiceEdge };
+const PRO_OPTIONS = { hideAttribution: true };
 const WIDE_CANVAS = "(min-width: 861px)";
 const KEEP_NODE_POINTER_EVENTS = () => {};
 
@@ -105,19 +107,7 @@ type ActiveDragSession = {
   descendantPositions: { resourceType: CanvasPositionResourceType; resourceId: string; x: number; y: number }[];
 };
 
-type DragVisualState = {
-  frozenBounds: Map<string, CanvasRect>;
-  overrides: Map<string, FlowPosition>;
-};
-
-export const CanvasFlow = memo(function CanvasFlow({
-  organizationId,
-  environmentId,
-  canvasPositions,
-  canvasGroups,
-  placements,
-  store,
-}: {
+type CanvasFlowProps = {
   organizationId: string;
   environmentId: string;
   canvasPositions: CanvasPosition[];
@@ -125,16 +115,39 @@ export const CanvasFlow = memo(function CanvasFlow({
   /** The nodes drawn without a stored place, where they are drawn; the canvas keeps those places. */
   placements: readonly CanvasPlacement[];
   store: StoreCanvas;
-}) {
+};
+
+export const CanvasFlow = memo(function CanvasFlow(props: CanvasFlowProps) {
+  const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
+  const environment = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM }).store;
+  return (
+    <CanvasNodeStoreProvider
+      organizationSlug={params.organizationSlug}
+      environmentId={props.environmentId}
+      environment={environment}
+    >
+      <CanvasFlowContent {...props} />
+    </CanvasNodeStoreProvider>
+  );
+});
+
+const CanvasFlowContent = memo(function CanvasFlowContent({
+  organizationId,
+  environmentId,
+  canvasPositions,
+  canvasGroups,
+  placements,
+  store,
+}: CanvasFlowProps) {
   const [flowReady, setFlowReady] = useState(false);
   // A Service link says why it exists while hovered, and stays saying it once clicked, until the pane is.
   const [hoveredEdge, setHoveredEdge] = useState<string | null>(null);
   const [pickedEdge, setPickedEdge] = useState<string | null>(null);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
-  const [dropTargetGroupId, setDropTargetGroupId] = useState<string | null>(null);
-  const [dragVisual, setDragVisual] = useState<DragVisualState | null>(null);
   const dragSessionRef = useRef<ActiveDragSession | null>(null);
+  const nodeStore = use(CanvasNodeStoreContext);
+  const router = useRouter();
 
   const validGroupIds = useMemo(() => new Set(canvasGroups.map((group) => group.id)), [canvasGroups]);
   const effectiveActiveGroupId = activeGroupId !== null && validGroupIds.has(activeGroupId) ? activeGroupId : null;
@@ -153,21 +166,30 @@ export const CanvasFlow = memo(function CanvasFlow({
     () => buildStoreNodes(store, canvasPositions, environmentId, {
       groups: canvasGroups,
       activeGroupId: effectiveActiveGroupId,
-      dropTargetGroupId,
       editingGroupId,
-      frozenBounds: dragVisual?.frozenBounds ?? null,
-      dragOverrides: dragVisual?.overrides ?? null,
     }),
-    [store, canvasPositions, environmentId, canvasGroups, effectiveActiveGroupId, dropTargetGroupId, editingGroupId, dragVisual],
+    [store, canvasPositions, environmentId, canvasGroups, effectiveActiveGroupId, editingGroupId],
   ));
+
+  const [initialNodes] = useState(() => canvasNodes);
+  const syncedNodesRef = useRef<CanvasResourceNode[]>(initialNodes);
+  useLayoutEffect(() => {
+    if (syncedNodesRef.current === canvasNodes) return;
+    if (dragSessionRef.current !== null) return;
+    syncedNodesRef.current = canvasNodes;
+    flow.setNodes(canvasNodes);
+  }, [canvasNodes, flow]);
 
   const scopedEdges = useMemo(
     () => buildScopedServiceEdges(store.services, canvasGroups, canvasPositions, effectiveActiveGroupId),
     [store.services, canvasGroups, canvasPositions, effectiveActiveGroupId],
   );
 
-  const edges = scopedEdges.map((edge) => edge.type === "service" && (edge.id === hoveredEdge || edge.id === pickedEdge)
-    ? { ...edge, markerEnd: SHOWN_ARROW, data: { ...edge.data, shown: true } } : edge);
+  const edges = useMemo(() => {
+    if (hoveredEdge === null && pickedEdge === null) return scopedEdges;
+    return scopedEdges.map((edge) => edge.type === "service" && (edge.id === hoveredEdge || edge.id === pickedEdge)
+      ? { ...edge, markerEnd: SHOWN_ARROW, data: { ...edge.data, shown: true } } : edge);
+  }, [scopedEdges, hoveredEdge, pickedEdge]);
 
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
 
@@ -416,19 +438,7 @@ export const CanvasFlow = memo(function CanvasFlow({
     removeGroup: (groupId) => latestGroupActions.current.removeGroup(groupId),
   }), [canvasGroups, groupIdOf, editingGroupId, effectiveActiveGroupId]);
 
-  const { selectedNodeId } = useCanvasInspectorSelection();
-
-  // If the selected resource (from Finder or URL) is hidden inside a collapsed group or outside the active scope,
-  // drill straight into its direct group so it renders on the canvas and navigation can pan to it.
-  useEffect(() => {
-    if (selectedNodeId === null) return;
-    if (canvasNodeOf(canvasNodes, selectedNodeId) !== null) return;
-    const target = storeNodeForSelection(store, selectedNodeId);
-    if (!target) return;
-    const targetGroupId = groupIdByKey.get(canvasPositionKey(target)) ?? null;
-    if (isNodeVisibleInScope(canvasGroups, targetGroupId, effectiveActiveGroupId)) return;
-    setActiveGroupId(targetGroupId);
-  }, [selectedNodeId, canvasNodes, store, groupIdByKey, canvasGroups, effectiveActiveGroupId]);
+  const hasSelection = useHasCanvasInspectorSelection();
 
   // Fit viewport whenever the user drills into or out of a group scope.
   const previousScopeRef = useRef<string | null>(effectiveActiveGroupId);
@@ -436,189 +446,207 @@ export const CanvasFlow = memo(function CanvasFlow({
     if (!flowReady) return;
     if (previousScopeRef.current === effectiveActiveGroupId) return;
     previousScopeRef.current = effectiveActiveGroupId;
-    if (selectedNodeId !== null) return;
+    if (selectedNodeIdFromMatches(router.state.matches) !== null) return;
     if (!flowWidth || !flowHeight || canvasNodes.length === 0) return;
     void flow.setViewport(fitViewport(canvasNodes, flowWidth, flowHeight), {
       duration: prefersReducedMotion() ? 0 : 300,
     });
-  }, [effectiveActiveGroupId, selectedNodeId, flowReady, flowWidth, flowHeight, canvasNodes, flow]);
+  }, [effectiveActiveGroupId, router, flowReady, flowWidth, flowHeight, canvasNodes, flow]);
 
-  const onNodeDragStart: OnNodeDrag<CanvasResourceNode> = (_event, node) => {
-    if (node.type === "pending") return;
-    const frozenBounds = new Map(currentBounds);
-    const startWorldPos = resolveWorldPosition(node, frozenBounds);
-    const descendantPositions: ActiveDragSession["descendantPositions"] = [];
+  const dragHandlersRef = useRef({
+    onNodeDragStart: (_event: React.MouseEvent, _node: CanvasResourceNode) => {},
+    onNodeDrag: (_event: React.MouseEvent, _node: CanvasResourceNode) => {},
+    onNodeDragStop: (_event: React.MouseEvent, _node: CanvasResourceNode) => {},
+  });
+  useLayoutEffect(() => {
+    dragHandlersRef.current = {
+      onNodeDragStart: (_event, node) => {
+        if (node.type === "pending") return;
+        const frozenBounds = new Map(currentBounds);
+        const startWorldPos = resolveWorldPosition(node, frozenBounds);
+        const descendantPositions: ActiveDragSession["descendantPositions"] = [];
 
-    if (node.type === "canvasGroup") {
-      for (const member of descendantMembers(canvasGroups, canvasPositions, node.id)) {
-        const pos = worldPositionMap.get(canvasPositionKey(member));
-        if (pos) {
-          descendantPositions.push({
-            resourceType: member.resourceType,
-            resourceId: member.resourceId,
-            x: pos.x,
-            y: pos.y,
-          });
-        }
-      }
-      for (const childId of descendantGroupIds(canvasGroups, node.id)) {
-        const saved = worldPositionMap.get(canvasPositionKey({ resourceType: "group", resourceId: childId }));
-        const rect = frozenBounds.get(childId);
-        const pos = saved ?? (rect ? { x: rect.x, y: rect.y } : null);
-        if (pos) {
-          descendantPositions.push({ resourceType: "group", resourceId: childId, x: pos.x, y: pos.y });
-        }
-      }
-    }
-
-    dragSessionRef.current = {
-      nodeId: node.id,
-      resourceType: node.data.resourceType,
-      startWorldPos,
-      frozenBounds,
-      descendantPositions,
-    };
-    setDragVisual({
-      frozenBounds,
-      overrides: new Map([[node.id, startWorldPos]]),
-    });
-  };
-
-  const onNodeDrag: OnNodeDrag<CanvasResourceNode> = (_event, node) => {
-    if (node.type === "pending") return;
-    const session = dragSessionRef.current;
-    const worldPos = resolveWorldPosition(node, session?.frozenBounds ?? currentBounds);
-
-    if (session) {
-      setDragVisual({
-        frozenBounds: session.frozenBounds,
-        overrides: new Map([[node.id, worldPos]]),
-      });
-
-      const width = node.measured?.width ?? node.width ?? SERVICE_NODE_WIDTH;
-      const height = node.measured?.height ?? node.height ?? SERVICE_NODE_HEIGHT;
-      const center = { x: worldPos.x + width / 2, y: worldPos.y + height / 2 };
-      const excludeGroupId = node.type === "canvasGroup" ? node.id : undefined;
-      const hit = findDropTargetGroup(canvasGroups, session.frozenBounds, center, effectiveActiveGroupId, excludeGroupId);
-      setDropTargetGroupId(hit?.id ?? null);
-    }
-  };
-
-  const onNodeDragStop: OnNodeDrag<CanvasResourceNode> = (_event, node) => {
-    if (node.type === "pending") return;
-    const session = dragSessionRef.current;
-    const hitBounds = session?.frozenBounds ?? currentBounds;
-    const worldPos = resolveWorldPosition(node, hitBounds);
-    dragSessionRef.current = null;
-    setDragVisual(null);
-    setDropTargetGroupId(null);
-
-    const width = node.measured?.width ?? node.width ?? SERVICE_NODE_WIDTH;
-    const height = node.measured?.height ?? node.height ?? SERVICE_NODE_HEIGHT;
-    const center = { x: worldPos.x + width / 2, y: worldPos.y + height / 2 };
-
-    if (node.type === "canvasGroup") {
-      const startPos = session?.startWorldPos ?? node.data.bounds;
-      const dx = Math.round(worldPos.x - startPos.x);
-      const dy = Math.round(worldPos.y - startPos.y);
-
-      const hit = findDropTargetGroup(canvasGroups, hitBounds, center, effectiveActiveGroupId, node.id);
-      const nextParentId = hit?.id ?? effectiveActiveGroupId;
-      const oldParentId = node.data.group.parentGroupId;
-      const parents = new Map(canvasGroups.map((group) => [group.id, group.parentGroupId]));
-      const willReparent = nextParentId !== oldParentId && !wouldCreateCanvasGroupCycle(parents, node.id, nextParentId);
-
-      const updates: PositionWrite[] = [];
-      if (dx !== 0 || dy !== 0) {
-        updates.push(
-          {
-            environmentId,
-            resourceType: "group",
-            resourceId: node.id,
-            x: Math.round(worldPos.x),
-            y: Math.round(worldPos.y),
-          },
-          ...(session?.descendantPositions ?? []).map((desc) => ({
-            environmentId,
-            resourceType: desc.resourceType,
-            resourceId: desc.resourceId,
-            x: Math.round(desc.x + dx),
-            y: Math.round(desc.y + dy),
-          })),
-        );
-      }
-
-      if (willReparent && oldParentId !== null) {
-        const hasOtherChildGroup = canvasGroups.some((group) => group.parentGroupId === oldParentId && group.id !== node.id);
-        const hasOtherMember = [...groupIdByKey.values()].some((gid) => gid === oldParentId);
-        if (!hasOtherChildGroup && !hasOtherMember) {
-          const oldRect = hitBounds.get(oldParentId);
-          if (oldRect) {
-            updates.push({
-              environmentId,
-              resourceType: "group",
-              resourceId: oldParentId,
-              x: oldRect.x,
-              y: oldRect.y,
-            });
+        if (node.type === "canvasGroup") {
+          for (const member of descendantMembers(canvasGroups, canvasPositions, node.id)) {
+            const pos = worldPositionMap.get(canvasPositionKey(member));
+            if (pos) {
+              descendantPositions.push({
+                resourceType: member.resourceType,
+                resourceId: member.resourceId,
+                x: pos.x,
+                y: pos.y,
+              });
+            }
+          }
+          for (const childId of descendantGroupIds(canvasGroups, node.id)) {
+            const saved = worldPositionMap.get(canvasPositionKey({ resourceType: "group", resourceId: childId }));
+            const rect = frozenBounds.get(childId);
+            const pos = saved ?? (rect ? { x: rect.x, y: rect.y } : null);
+            if (pos) {
+              descendantPositions.push({ resourceType: "group", resourceId: childId, x: pos.x, y: pos.y });
+            }
           }
         }
-      }
 
-      if (willReparent || updates.length > 0) {
-        groupMutation.updateGroup({
-          groupId: node.id,
-          parentGroupId: willReparent ? nextParentId : undefined,
-          positions: updates.map(({ resourceType, resourceId, x, y }) => ({ resourceType, resourceId, x, y })),
-        });
-      }
-      return;
-    }
+        dragSessionRef.current = {
+          nodeId: node.id,
+          resourceType: node.data.resourceType,
+          startWorldPos,
+          frozenBounds,
+          descendantPositions,
+        };
+      },
+      onNodeDrag: (_event, node) => {
+        if (node.type === "pending") return;
+        const session = dragSessionRef.current;
+        if (!session) return;
+        const worldPos = resolveWorldPosition(node, session.frozenBounds);
+        const width = node.measured?.width ?? node.width ?? SERVICE_NODE_WIDTH;
+        const height = node.measured?.height ?? node.height ?? SERVICE_NODE_HEIGHT;
+        const center = { x: worldPos.x + width / 2, y: worldPos.y + height / 2 };
+        const excludeGroupId = node.type === "canvasGroup" ? node.id : undefined;
+        const hit = findDropTargetGroup(canvasGroups, session.frozenBounds, center, effectiveActiveGroupId, excludeGroupId);
+        nodeStore?.setDropTargetGroup(hit?.id ?? null);
+      },
+      onNodeDragStop: (_event, node) => {
+        if (node.type === "pending") return;
+        const session = dragSessionRef.current;
+        const hitBounds = session?.frozenBounds ?? currentBounds;
+        const worldPos = resolveWorldPosition(node, hitBounds);
+        dragSessionRef.current = null;
+        nodeStore?.setDropTargetGroup(null);
 
-    const hit = findDropTargetGroup(canvasGroups, hitBounds, center, effectiveActiveGroupId);
-    const nextGroupId = hit?.id ?? effectiveActiveGroupId;
-    const member: CanvasGroupMemberRef = { resourceType: node.data.resourceType, resourceId: node.data.resourceId };
-    const currentGroupId = groupIdOf(member);
+        const width = node.measured?.width ?? node.width ?? SERVICE_NODE_WIDTH;
+        const height = node.measured?.height ?? node.height ?? SERVICE_NODE_HEIGHT;
+        const center = { x: worldPos.x + width / 2, y: worldPos.y + height / 2 };
 
-    if (nextGroupId !== currentGroupId) {
-      pinGroupPositionIfEmptied(currentGroupId, canvasPositionKey(member), hitBounds);
-      groupMutation.assignNodesToGroup({
-        groupId: nextGroupId,
-        nodes: [{
-          resourceType: member.resourceType,
-          resourceId: member.resourceId,
-          x: Math.round(worldPos.x),
-          y: Math.round(worldPos.y),
-        }],
-      });
-      return;
-    }
+        if (node.type === "canvasGroup") {
+          const startPos = session?.startWorldPos ?? node.data.bounds;
+          const dx = Math.round(worldPos.x - startPos.x);
+          const dy = Math.round(worldPos.y - startPos.y);
 
-    const nextX = Math.round(worldPos.x);
-    const nextY = Math.round(worldPos.y);
-    const startPos = session?.startWorldPos;
-    if (!startPos || nextX !== Math.round(startPos.x) || nextY !== Math.round(startPos.y)) {
-      savePositionsBatch([{
-        environmentId,
-        resourceType: member.resourceType,
-        resourceId: member.resourceId,
-        x: nextX,
-        y: nextY,
-      }]);
-    }
-  };
+          const hit = findDropTargetGroup(canvasGroups, hitBounds, center, effectiveActiveGroupId, node.id);
+          const nextParentId = hit?.id ?? effectiveActiveGroupId;
+          const oldParentId = node.data.group.parentGroupId;
+          const parents = new Map(canvasGroups.map((group) => [group.id, group.parentGroupId]));
+          const willReparent = nextParentId !== oldParentId && !wouldCreateCanvasGroupCycle(parents, node.id, nextParentId);
+
+          const updates: PositionWrite[] = [];
+          if (dx !== 0 || dy !== 0) {
+            updates.push(
+              {
+                environmentId,
+                resourceType: "group",
+                resourceId: node.id,
+                x: Math.round(worldPos.x),
+                y: Math.round(worldPos.y),
+              },
+              ...(session?.descendantPositions ?? []).map((desc) => ({
+                environmentId,
+                resourceType: desc.resourceType,
+                resourceId: desc.resourceId,
+                x: Math.round(desc.x + dx),
+                y: Math.round(desc.y + dy),
+              })),
+            );
+          }
+
+          if (willReparent && oldParentId !== null) {
+            const hasOtherChildGroup = canvasGroups.some((group) => group.parentGroupId === oldParentId && group.id !== node.id);
+            const hasOtherMember = [...groupIdByKey.values()].some((gid) => gid === oldParentId);
+            if (!hasOtherChildGroup && !hasOtherMember) {
+              const oldRect = hitBounds.get(oldParentId);
+              if (oldRect) {
+                updates.push({
+                  environmentId,
+                  resourceType: "group",
+                  resourceId: oldParentId,
+                  x: oldRect.x,
+                  y: oldRect.y,
+                });
+              }
+            }
+          }
+
+          if (willReparent || updates.length > 0) {
+            groupMutation.updateGroup({
+              groupId: node.id,
+              parentGroupId: willReparent ? nextParentId : undefined,
+              positions: updates.map(({ resourceType, resourceId, x, y }) => ({ resourceType, resourceId, x, y })),
+            });
+          } else {
+            syncedNodesRef.current = canvasNodes;
+            flow.setNodes(canvasNodes);
+          }
+          return;
+        }
+
+        const hit = findDropTargetGroup(canvasGroups, hitBounds, center, effectiveActiveGroupId);
+        const nextGroupId = hit?.id ?? effectiveActiveGroupId;
+        const member: CanvasGroupMemberRef = { resourceType: node.data.resourceType, resourceId: node.data.resourceId };
+        const currentGroupId = groupIdOf(member);
+
+        if (nextGroupId !== currentGroupId) {
+          pinGroupPositionIfEmptied(currentGroupId, canvasPositionKey(member), hitBounds);
+          groupMutation.assignNodesToGroup({
+            groupId: nextGroupId,
+            nodes: [{
+              resourceType: member.resourceType,
+              resourceId: member.resourceId,
+              x: Math.round(worldPos.x),
+              y: Math.round(worldPos.y),
+            }],
+          });
+          return;
+        }
+
+        const nextX = Math.round(worldPos.x);
+        const nextY = Math.round(worldPos.y);
+        const startPos = session?.startWorldPos;
+        if (!startPos || nextX !== Math.round(startPos.x) || nextY !== Math.round(startPos.y)) {
+          savePositionsBatch([{
+            environmentId,
+            resourceType: member.resourceType,
+            resourceId: member.resourceId,
+            x: nextX,
+            y: nextY,
+          }]);
+        } else {
+          syncedNodesRef.current = canvasNodes;
+          flow.setNodes(canvasNodes);
+        }
+      },
+    };
+  });
+
+  const onNodeDragStart: OnNodeDrag<CanvasResourceNode> = useCallback((event, node) => {
+    dragHandlersRef.current.onNodeDragStart(event, node);
+  }, []);
+  const onNodeDrag: OnNodeDrag<CanvasResourceNode> = useCallback((event, node) => {
+    dragHandlersRef.current.onNodeDrag(event, node);
+  }, []);
+  const onNodeDragStop: OnNodeDrag<CanvasResourceNode> = useCallback((event, node) => {
+    dragHandlersRef.current.onNodeDragStop(event, node);
+  }, []);
+  const handleFlowInit = useCallback(() => setFlowReady(true), []);
+  const handleEdgeMouseEnter: EdgeMouseHandler = useCallback((_, edge) => setHoveredEdge(edge.id), []);
+  const handleEdgeMouseLeave = useCallback(() => setHoveredEdge(null), []);
+  const handleEdgeClick: EdgeMouseHandler = useCallback((_, edge) => {
+    setPickedEdge((current) => edge.type === "service" && edge.id !== current ? edge.id : null);
+  }, []);
+  const handlePaneClick = useCallback(() => {
+    setPickedEdge(null);
+    setEditingGroupId(null);
+  }, []);
 
   const renaming = useEnvironmentRenaming();
-  const findableNodes = [...store.services.map(({ service }) => ({ id: service.id, name: service.name, type: "service" as const })),
+  const findableNodes = useMemo(() => [
+    ...store.services.map(({ service }) => ({ id: service.id, name: service.name, type: "service" as const })),
     ...store.volumes.map((volume) => ({ id: volume.id, name: volume.name, type: "volume" as const })),
-    ...store.configs.map((config) => ({ id: config.id, name: config.name, type: "config" as const }))];
-  // A Volume in a tray shows on its Service's node, so that is the node the canvas brings into view.
-  const focusNodeId = selectedNodeId === null ? null : canvasNodeOf(canvasNodes, selectedNodeId) ?? selectedNodeId;
-  const focusNode = canvasNodes.find((node) => node.id === focusNodeId);
-  const focusPositionKey = focusNode ? `${focusNode.position.x}:${focusNode.position.y}` : null;
-  const { getViewportCenter } = useCanvasNavigation(focusNodeId, focusPositionKey, flowReady);
+    ...store.configs.map((config) => ({ id: config.id, name: config.name, type: "config" as const })),
+  ], [store.services, store.volumes, store.configs]);
+  const getViewportCenter = useCallback(() => viewportCenter(flow), [flow]);
   useKeyboardFocusModality();
-  useRefitOnWidthChange(flowReady && !focusNode);
   const creator = useCanvasCreator(getViewportCenter);
   const [serviceCreatorOpened, setServiceCreatorOpened] = useState(false);
   if (creator.open === "service" && !serviceCreatorOpened) setServiceCreatorOpened(true);
@@ -637,8 +665,16 @@ export const CanvasFlow = memo(function CanvasFlow({
 
   return (
     <CanvasGroupsContext.Provider value={groupsContextValue}>
-    <LitVolumeProvider>
-      <div className="canvas-graph aria-busy:opacity-60" inert={selectedNodeId !== null || renaming} aria-busy={renaming}>
+      <CanvasSelectionController
+        canvasNodes={canvasNodes}
+        store={store}
+        groupIdByKey={groupIdByKey}
+        canvasGroups={canvasGroups}
+        effectiveActiveGroupId={effectiveActiveGroupId}
+        setActiveGroupId={setActiveGroupId}
+        flowReady={flowReady}
+      />
+      <div className="canvas-graph aria-busy:opacity-60" inert={hasSelection || renaming} aria-busy={renaming}>
       <div className="hidden h-full min-[861px]:block">
         <CanvasContextMenu
           nodes={store}
@@ -649,38 +685,36 @@ export const CanvasFlow = memo(function CanvasFlow({
         >
           <ReactFlow
             key={`${params.projectSlug}/${params.environmentSlug}`}
-            nodes={canvasNodes}
+            defaultNodes={initialNodes}
             edges={edges}
             defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
             edgeTypes={canvasEdgeTypes}
             nodeTypes={canvasNodeTypes}
+            onlyRenderVisibleElements
             elementsSelectable={false}
             nodesFocusable={false}
             zIndexMode="manual"
-            proOptions={{ hideAttribution: true }}
+            proOptions={PRO_OPTIONS}
             snapToGrid
             snapGrid={SNAP_GRID}
             minZoom={CANVAS_MIN_ZOOM}
             maxZoom={CANVAS_MAX_ZOOM}
-            onInit={() => setFlowReady(true)}
+            onInit={handleFlowInit}
             onNodeClick={KEEP_NODE_POINTER_EVENTS}
             onNodeDragStart={onNodeDragStart}
             onNodeDrag={onNodeDrag}
             onNodeDragStop={onNodeDragStop}
             onPaneContextMenu={creator.onPaneContextMenu}
-            onEdgeMouseEnter={(_, edge) => setHoveredEdge(edge.id)}
-            onEdgeMouseLeave={() => setHoveredEdge(null)}
-            onEdgeClick={(_, edge) => setPickedEdge(edge.type === "service" && edge.id !== pickedEdge ? edge.id : null)}
-            onPaneClick={() => {
-              setPickedEdge(null);
-              setEditingGroupId(null);
-            }}
+            onEdgeMouseEnter={handleEdgeMouseEnter}
+            onEdgeMouseLeave={handleEdgeMouseLeave}
+            onEdgeClick={handleEdgeClick}
+            onPaneClick={handlePaneClick}
           >
             <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
           </ReactFlow>
         </CanvasContextMenu>
       </div>
-      {listShown && <CanvasNodeList store={store} selectedNodeId={selectedNodeId} />}
+      {listShown && <CanvasNodeList store={store} />}
       {breadcrumbChain.length > 0 && (
         <div
           className="absolute top-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-border bg-background/95 px-3 py-1.5 shadow-sm backdrop-blur-xs"
@@ -769,10 +803,50 @@ export const CanvasFlow = memo(function CanvasFlow({
       />
       <ConfigCreatorDialog open={creator.open === "config"} onOpenChange={(open) => creator.setOpen("config", open)}
         onCreate={(name) => createConfig(name, creator.position)} />
-    </LitVolumeProvider>
     </CanvasGroupsContext.Provider>
   );
 });
+
+/**
+ * Isolates inspector-selection subscriptions (group drill-in, panning focus node into view, width refit)
+ * so switching between Service A -> Service B never re-renders `CanvasFlow` or `<ReactFlow>`.
+ */
+function CanvasSelectionController({
+  canvasNodes,
+  store,
+  groupIdByKey,
+  canvasGroups,
+  effectiveActiveGroupId,
+  setActiveGroupId,
+  flowReady,
+}: {
+  canvasNodes: readonly CanvasResourceNode[];
+  store: StoreCanvas;
+  groupIdByKey: ReadonlyMap<string, string | null>;
+  canvasGroups: readonly CanvasGroup[];
+  effectiveActiveGroupId: string | null;
+  setActiveGroupId: (id: string | null) => void;
+  flowReady: boolean;
+}) {
+  const { selectedNodeId } = useCanvasInspectorSelection();
+
+  useEffect(() => {
+    if (selectedNodeId === null) return;
+    if (canvasNodeOf(canvasNodes, selectedNodeId) !== null) return;
+    const target = storeNodeForSelection(store, selectedNodeId);
+    if (!target) return;
+    const targetGroupId = groupIdByKey.get(canvasPositionKey(target)) ?? null;
+    if (isNodeVisibleInScope(canvasGroups, targetGroupId, effectiveActiveGroupId)) return;
+    setActiveGroupId(targetGroupId);
+  }, [selectedNodeId, canvasNodes, store, groupIdByKey, canvasGroups, effectiveActiveGroupId, setActiveGroupId]);
+
+  const focusNodeId = selectedNodeId === null ? null : canvasNodeOf(canvasNodes, selectedNodeId) ?? selectedNodeId;
+  const focusNode = canvasNodes.find((node) => node.id === focusNodeId);
+  const focusPositionKey = focusNode ? `${focusNode.position.x}:${focusNode.position.y}` : null;
+  useCanvasNavigation(focusNodeId, focusPositionKey, flowReady);
+  useRefitOnWidthChange(flowReady && !focusNode);
+  return null;
+}
 
 function useSameMapWhileEqual<K, V>(next: ReadonlyMap<K, V>): ReadonlyMap<K, V> {
   const last = useRef(next);
@@ -853,7 +927,7 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const shipping = useRef(false);
   const plain = stagedCount > 0 || undeployedSave !== null || pausedServices.length > 0 || moved.length === 0
     || (deployments?.in_flight ?? []).length > 0;
-  useDeployPlanAhead(params.organizationSlug, ref, diff.version, plain && (stagedCount > 0 || undeployedSave !== null || pausedServices.length > 0 || moved.length > 0));
+  const warmDeployPlan = useDeployPlanAhead(params.organizationSlug, ref, diff.version, plain && (stagedCount > 0 || undeployedSave !== null || pausedServices.length > 0 || moved.length > 0));
   const deploy: typeof actions.deploy = (message, choice) => {
     if (plain) return actions.deploy(message, choice);
     if (shipping.current) return;
@@ -881,6 +955,7 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         notSet={store.services.reduce((count, service) => count + service.notSet.length, 0)}
         canSave={hasSomethingToSave}
         onDeploy={deploy}
+        onWarmDeploy={warmDeployPlan}
         onSave={actions.save}
         // The Store goes first, at the version the user sees: a staged restore's own discard writes the Store too.
         onDiscardAll={() => placements.discardAll(() =>

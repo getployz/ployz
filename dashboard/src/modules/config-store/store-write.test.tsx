@@ -512,6 +512,83 @@ it("skips SSE refetch when the write's answer already covered that change cursor
   expect(test.scope.queryClient.getQueryState(key)?.isInvalidated).toBe(true);
 });
 
+it("buffers an SSE echo arriving while a write is in flight, skips own-write refetches, and flushes newer remote cursors", async () => {
+  const test = setup(view(2, 1));
+  const read = vi.mocked(functions.readStoreViewServerFn);
+  read.mockClear();
+  const key = storeViewOptions("acme", test.scope, environmentSettingsQuery(ref)).queryKey;
+  const inFlight = deferred<StoreResult<ConfigWritten>>();
+  test.write.mockImplementationOnce(() => inFlight.promise);
+
+  const pending = test.edit({ environment: ref, changes: replicas(3) });
+  await waitFor(() => expect(test.write).toHaveBeenCalledTimes(1));
+
+  // SSE echo for our own write arrives BEFORE writeStoreServerFn resolves.
+  refetchStoreViews("acme", test.scope, ["store_environment"], 200);
+  expect(read).not.toHaveBeenCalled();
+  expect(test.scope.queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+
+  inFlight.resolve({
+    ...edited(3),
+    changeCursor: 200,
+    answers: [{ query: environmentSettingsQuery(ref), result: { ok: true, value: { view: "environment", ...view(3, 3) } } }],
+  } as never);
+  await pending;
+  expect(read).not.toHaveBeenCalled();
+  expect(test.scope.queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+
+  // Now a concurrent remote write at cursor 202 arrives while our next write (cursor 201) is in flight.
+  const second = deferred<StoreResult<ConfigWritten>>();
+  test.write.mockImplementationOnce(() => second.promise);
+  const pending2 = test.edit({ environment: ref, changes: replicas(4) });
+  await waitFor(() => expect(test.write).toHaveBeenCalledTimes(2));
+
+  refetchStoreViews("acme", test.scope, ["store_environment"], 201);
+  refetchStoreViews("acme", test.scope, ["store_environment"], 202);
+  expect(read).not.toHaveBeenCalled();
+
+  second.resolve({
+    ...edited(4),
+    changeCursor: 201,
+    answers: [{ query: environmentSettingsQuery(ref), result: { ok: true, value: { view: "environment", ...view(4, 4) } } }],
+  } as never);
+  await pending2;
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+});
+
+it("excludes unaffected external-I/O views from shows on plain scalar edits, but includes them when their fields change", async () => {
+  const test = setup(view(2, 1));
+  const read = vi.mocked(functions.readStoreViewServerFn);
+  read.mockClear();
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={test.scope.queryClient}>{children}</QueryClientProvider>;
+  const sourcesKey = storeViewOptions("acme", test.scope, { query: "sources", environment: ref }).queryKey;
+  const domainsKey = storeViewOptions("acme", test.scope, { query: "domains", environment: ref, service: null }).queryKey;
+  test.scope.queryClient.setQueryData<unknown>(sourcesKey, { ok: true, value: { view: "sources", sources: [], images: [] } });
+  test.scope.queryClient.setQueryData<unknown>(domainsKey, { ok: true, value: { view: "domains", domains: [] } });
+  renderHook(() => useStoreView("acme", { query: "sources", environment: ref }), { wrapper });
+  renderHook(() => useStoreView("acme", { query: "domains", environment: ref, service: null }), { wrapper });
+
+  test.write.mockResolvedValueOnce({
+    ...edited(3),
+    changeCursor: 300,
+    answers: [{ query: environmentSettingsQuery(ref), result: { ok: true, value: { view: "environment", ...view(3, 3) } } }],
+  } as never);
+  await test.edit({ environment: ref, changes: replicas(3) });
+  expect(test.write.mock.calls[0]?.[0]?.data.shows.map((q) => q.query)).toEqual(["environment"]);
+  expect(read).not.toHaveBeenCalled();
+
+  test.write.mockResolvedValueOnce({
+    ...edited(4),
+    changeCursor: 301,
+    answers: [
+      { query: environmentSettingsQuery(ref), result: { ok: true, value: { view: "environment", ...view(4, 3) } } },
+      { query: { query: "sources", environment: ref }, result: { ok: true, value: { view: "sources", sources: [], images: [] } } },
+    ],
+  } as never);
+  await test.edit({ environment: ref, changes: [{ op: "set", path: "web.image", value: "nginx:latest" }] });
+  expect(test.write.mock.calls[1]?.[0]?.data.shows.map((q) => q.query).sort()).toEqual(["environment", "sources"]);
+});
+
 it("words a command's conflict as the Store does: a taken domain isn't a stale revision", async () => {
   const test = setup(view(2, 1));
   const error = vi.spyOn(toast, "error").mockImplementation(() => "toast");

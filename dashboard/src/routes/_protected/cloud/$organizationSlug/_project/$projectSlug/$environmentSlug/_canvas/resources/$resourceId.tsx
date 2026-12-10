@@ -26,6 +26,11 @@ export const Route = createFileRoute(
     volumePlacementsQueryOptions(params.organizationSlug),
     organizationMembersQueryOptions(params.organizationSlug),
   ),
+  remountDeps: ({ params }) => ({
+    organizationSlug: params.organizationSlug,
+    projectSlug: params.projectSlug,
+    environmentSlug: params.environmentSlug,
+  }),
   pendingComponent: CanvasInspectorPending,
   errorComponent: () => <CanvasInspectorError noun="Resource" />,
   component: RouteComponent,

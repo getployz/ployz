@@ -188,8 +188,9 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
   return (
     <div className="flex h-full min-h-0 flex-col">
       <CanvasInspectorHeader params={params}
-        actions={<ServiceActions state={state} namespace={namespace} act={act} move={move} environmentId={environmentId} />}>
+        actions={<ServiceActions key={service.id} state={state} namespace={namespace} act={act} move={move} environmentId={environmentId} />}>
         <div className="min-w-0"><CanvasInspectorNameEditor
+          key={service.id}
           value={shownName}
           schema={nameSchema(service, services)}
           editTitle="Edit service name"
@@ -224,13 +225,13 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
           </TabsContent>
           <TabsContent value="logs" className="mt-4 flex min-h-0 flex-1 flex-col">
             {serviceIdentity === null ? <Skeleton className="h-16 w-full" />
-              : <ContainerLogs selection={{ organizationSlug, projectSlug: params.projectSlug, environmentSlug: params.environmentSlug, serviceId: service.id, serviceIdentity }} />}
+              : <ContainerLogs key={service.id} selection={{ organizationSlug, projectSlug: params.projectSlug, environmentSlug: params.environmentSlug, serviceId: service.id, serviceIdentity }} />}
           </TabsContent>
           <TabsContent value="monitoring" className="mt-3 min-h-0 flex-1 overflow-clip">
             <div className="h-full overflow-y-auto pr-1 pb-8">
               <div className="mx-auto w-full max-w-2xl">
                 {activeTab === "monitoring" ? (
-                  <ServiceMonitoring state={state} namespace={namespace} organizationSlug={organizationSlug} checksUptime={uptimeEnabled} service={service} range={range}
+                  <ServiceMonitoring key={service.id} state={state} namespace={namespace} organizationSlug={organizationSlug} checksUptime={uptimeEnabled} service={service} range={range}
                     vcpuLimit={vcpuLimit} volume={managedVolume}
                     onRange={(next) => {
                       const fallback = next.from === DEFAULT_RANGE.from && next.to === DEFAULT_RANGE.to;
@@ -256,7 +257,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
           </TabsContent>
           <TabsContent value="variables" className="mt-4 overflow-y-auto">
             {activeTab === "variables" ? (
-              <StoreServiceVariablesTab organizationSlug={organizationSlug} environment={store} service={service} services={services} settings={settings} changes={state.changes} broken={diff.broken ?? []} domains={domains} />
+              <StoreServiceVariablesTab key={service.id} organizationSlug={organizationSlug} environment={store} service={service} services={services} settings={settings} changes={state.changes} broken={diff.broken ?? []} domains={domains} />
             ) : null}
           </TabsContent>
         </Tabs>
@@ -297,7 +298,7 @@ function StoreServiceSettingsTab({
     volume.mounts.length > 1 && volume.mounts.some((mount) => mount.service === service.name));
   const restartPolicy = state.rows.get("restartPolicy");
   const buildMethod = settingText(state.rows.get("buildMethod")?.value ?? state.rows.get("buildMethod")?.default);
-  const field = (name: ServiceSettingName) => <StoreSettingField key={name} state={state} name={name} />;
+  const field = (name: ServiceSettingName) => <StoreSettingField key={`${service.id}:${name}`} state={state} name={name} />;
   const consumers = services
     .filter((other) => settingText(serviceSettingRows(settings, other.name).get("imageFrom")?.value) === service.name)
     .map(({ name }) => name);
@@ -311,9 +312,9 @@ function StoreServiceSettingsTab({
     })
     : null;
   const bodies = {
-    source: <StoreSourceSection state={state} services={services} consumers={consumers} />,
+    source: <StoreSourceSection key={service.id} state={state} services={services} consumers={consumers} />,
     networking: (
-      <StoreNetworkingSection state={state} privateFirst={database}
+      <StoreNetworkingSection key={service.id} state={state} privateFirst={database}
         validatePrivateDns={(raw) => raw === "" ? null : settingError(serviceSetting("privateDns"), raw)
           ?? (taken(service, services, raw) ? `A service here is already reached as ${raw}.` : null)} />
     ),
@@ -322,32 +323,32 @@ function StoreServiceSettingsTab({
       <StoreReplicas state={state} home={home} oneRegion={hasVolume}
         sharing={sharing}
         capped={capped ? <CappedHint params={params} volume={capped} /> : undefined} />
-      <StorePlacement value={state.rows.get("placement")?.value} deployed={state.changes.get("placement")?.before ?? state.rows.get("placement")?.value}
+      <StorePlacement key={service.id} value={state.rows.get("placement")?.value} deployed={state.changes.get("placement")?.before ?? state.rows.get("placement")?.value}
         onChange={(next) => state.set("placement", next)} />
-      <StoreResourceLimits state={state} />
+      <StoreResourceLimits key={service.id} state={state} />
     </>,
     build: state.source === "git" ? <>
       {field("buildMethod")}
-      {buildMethod === "dockerfile" ? <StoreDockerfile state={state} /> : field("buildCommand")}
-      <StorePreferredBuilderField organizationSlug={organizationSlug} value={policyText(state.rows.get("preferredBuilder")?.value)}
+      {buildMethod === "dockerfile" ? <StoreDockerfile key={service.id} state={state} /> : field("buildCommand")}
+      <StorePreferredBuilderField key={service.id} organizationSlug={organizationSlug} value={policyText(state.rows.get("preferredBuilder")?.value)}
         onSet={(builder) => state.set("preferredBuilder", builder)} />
     </> : null,
     deploy: <>
-      <StoreStartCommand state={state} railpack={state.source === "git" && buildMethod !== "dockerfile"} />
-      <StorePreDeploy state={state} />
-      <HealthcheckSettings {...healthcheck} />
-      <StoreStartAfter state={state} services={services} />
+      <StoreStartCommand key={service.id} state={state} railpack={state.source === "git" && buildMethod !== "dockerfile"} />
+      <StorePreDeploy key={service.id} state={state} />
+      <HealthcheckSettings key={service.id} {...healthcheck} />
+      <StoreStartAfter key={service.id} state={state} services={services} />
       <SettingsGroup label="Restarts" commit="none">
-        <StoreSettingField state={state} name="restartPolicy" groupLabel="Policy" />
-        {(restartPolicy?.value ?? restartPolicy?.default) === "on-failure" ? <StoreSettingField state={state} name="maxRetries" groupLabel="Max retries" /> : null}
+        <StoreSettingField key={`${service.id}:restartPolicy`} state={state} name="restartPolicy" groupLabel="Policy" />
+        {(restartPolicy?.value ?? restartPolicy?.default) === "on-failure" ? <StoreSettingField key={`${service.id}:maxRetries`} state={state} name="maxRetries" groupLabel="Max retries" /> : null}
       </SettingsGroup>
       {field("updateOrder")}
       <SettingsGroup label="Stopping" commit="none">
-        <StoreSettingField state={state} name="stopSignal" groupLabel="Signal" />
-        <StoreSettingField state={state} name="stopGracePeriod" groupLabel="Grace period" />
+        <StoreSettingField key={`${service.id}:stopSignal`} state={state} name="stopSignal" groupLabel="Signal" />
+        <StoreSettingField key={`${service.id}:stopGracePeriod`} state={state} name="stopGracePeriod" groupLabel="Grace period" />
       </SettingsGroup>
     </>,
-    danger: <StoreDangerSection state={state} />,
+    danger: <StoreDangerSection key={service.id} state={state} />,
   } satisfies Record<ServiceSettingsSectionId, ReactNode>;
 
   return (

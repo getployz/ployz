@@ -189,10 +189,10 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
     <div className="flex h-full min-h-0 flex-col">
       <CanvasInspectorHeader params={params}
         actions={managed && home !== null && where !== null
-          ? <VolumeMove service={mover} home={home} homeName={where.server ?? home} servers={moveServers} mirrors={where.mirrors} onMove={move} />
+          ? <VolumeMove key={volume.id} service={mover} home={home} homeName={where.server ?? home} servers={moveServers} mirrors={where.mirrors} onMove={move} />
           : null}>
         {removing ? <p className="truncate font-semibold">{volume.name}</p> : (
-          <div className="min-w-0"><CanvasInspectorNameEditor value={shownName} schema={nameSchema} editTitle="Edit volume name"
+          <div className="min-w-0"><CanvasInspectorNameEditor key={volume.id} value={shownName} schema={nameSchema} editTitle="Edit volume name"
             editDescription="Rename this volume. Its data and mounts stay." placeholder="Volume name"
             {...changedProps(renamed)}
             onRename={(name) => writer.commit({ command: "rename_volume", environment, volume: volume.name, name })} /></div>
@@ -212,11 +212,11 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
           </TabsList>
           <TabsContent value="mirrors" className="mt-3 min-h-0 flex-1 overflow-clip">
             <TabBody>
-              <VolumeRestore organizationSlug={organizationSlug} environment={environment} volume={volume} volumes={volumes} gate={operateGate} />
-              {managed && where !== null ? <VolumeRecovery organizationSlug={organizationSlug} environment={environment} volumeId={volume.id} places={where}
+              <VolumeRestore key={volume.id} organizationSlug={organizationSlug} environment={environment} volume={volume} volumes={volumes} gate={operateGate} />
+              {managed && where !== null ? <VolumeRecovery key={volume.id} organizationSlug={organizationSlug} environment={environment} volumeId={volume.id} places={where}
                 servers={storageServers} stage={stageFailover} unstage={undoRestore} gate={operateGate} volumeName={volume.name} service={recoveryService(volume, volumes)} deploy={deployAfter}
                 place={`${diff.environment.project}/${diff.environment.name}`} /> : null}
-              {managed ? <VolumeMirrors organizationSlug={organizationSlug} volumeName={volume.name} places={places} servers={storageServers}
+              {managed ? <VolumeMirrors key={volume.id} organizationSlug={organizationSlug} volumeName={volume.name} places={places} servers={storageServers}
                 addMirror={{ run: (to) => actions.addMirror.mutateAsync(to).then(() => undefined), pending: actions.addMirror.isPending }}
                 removeGate={removeMirrorGate}
                 removeMirror={{
@@ -228,7 +228,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
           </TabsContent>
           <TabsContent value="snapshots" className="mt-3 min-h-0 flex-1 overflow-clip">
             <TabBody>
-              {managed ? <VolumeSnapshots organizationSlug={organizationSlug} volumeName={volume.name} restore={restore} restoreGate={operateGate} service={volume.mounts.length === 1 ? volume.mounts[0]?.service ?? null : null}
+              {managed ? <VolumeSnapshots key={volume.id} organizationSlug={organizationSlug} volumeName={volume.name} restore={restore} restoreGate={operateGate} service={volume.mounts.length === 1 ? volume.mounts[0]?.service ?? null : null}
                 sharedWrites={volume.shared_writes} snapshots={home === null ? (places.status === "loading" ? undefined : null) : snapshots.data}
                 take={home === null ? null : {
                   run: () => actions.takeSnapshot.mutateAsync({ server: home, request: crypto.randomUUID().replaceAll("-", "") }).then(() => undefined),
@@ -239,7 +239,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
           </TabsContent>
           <TabsContent value="backups" className="mt-3 min-h-0 flex-1 overflow-clip">
             <TabBody>
-              {managed ? <VolumeBackups organizationSlug={organizationSlug} environment={environment} volumeId={volume.id} volumeName={volume.name}
+              {managed ? <VolumeBackups key={volume.id} organizationSlug={organizationSlug} environment={environment} volumeId={volume.id} volumeName={volume.name}
                 replaces={!volume.shared_writes} servers={storageServers} taken={new Set(volumes.map((other) => other.name))} restoreGate={operateGate} />
                 : <Unmanaged removing={removing} deployed={volume.deployed} />}
             </TabBody>
@@ -255,7 +255,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
                   <SettingsEmpty title="Removed on next deploy." />
                 </SettingsSection> : <StoreVolumeMounts key={volume.id} resourceId={volume.id} organizationSlug={organizationSlug} environment={environment}
                   services={services} volumes={volumes} diff={diff} replicas={replicasOf} split={split} />}
-              <StoreVolumeDanger state={state} params={params} version={diff.version} environmentId={diff.environment.id} volumes={volumes} />
+              <StoreVolumeDanger key={volume.id} state={state} params={params} version={diff.version} environmentId={diff.environment.id} volumes={volumes} />
             </TabBody>
           </TabsContent>
         </Tabs>

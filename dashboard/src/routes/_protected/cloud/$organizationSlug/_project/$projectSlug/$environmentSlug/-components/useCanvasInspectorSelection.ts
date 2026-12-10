@@ -61,3 +61,36 @@ export function useCanvasInspectorSelection(): CanvasInspectorSelection {
     isInspectorOpen: selectedNodeId != null,
   };
 }
+
+/**
+ * Boolean selector for a single canvas node or tray: only the node losing selection and the node gaining it
+ * re-render when the open inspector switches, never the rest of the canvas.
+ */
+export function useIsCanvasNodeSelected(nodeId: string): boolean {
+  const isService = useMatch({
+    from: ENVIRONMENT_SERVICE_ROUTE_ID,
+    shouldThrow: false,
+    select: (match) => match.params.serviceId === nodeId,
+  }) ?? false;
+  const isResource = useMatch({
+    from: ENVIRONMENT_RESOURCE_ROUTE_ID,
+    shouldThrow: false,
+    select: (match) => match.params.resourceId === nodeId,
+  }) ?? false;
+  return isService || isResource;
+}
+
+/** Boolean selector for whether any inspector drawer is open: stays stable when switching between nodes. */
+export function useHasCanvasInspectorSelection(): boolean {
+  const hasService = useMatch({
+    from: ENVIRONMENT_SERVICE_ROUTE_ID,
+    shouldThrow: false,
+    select: (match) => match.params.serviceId != null,
+  }) ?? false;
+  const hasResource = useMatch({
+    from: ENVIRONMENT_RESOURCE_ROUTE_ID,
+    shouldThrow: false,
+    select: (match) => match.params.resourceId != null,
+  }) ?? false;
+  return hasService || hasResource;
+}

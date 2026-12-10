@@ -1,4 +1,4 @@
-import { createContext, use, useMemo, useState, type ReactNode } from "react";
+import { createContext, memo, use, useMemo, useState, type ReactNode } from "react";
 import { Link, useLoaderData, useParams } from "@tanstack/react-router";
 import { FolderIcon, HardDriveIcon, LinkIcon } from "lucide-react";
 import { listNames } from "#/lib/plural";
@@ -9,14 +9,22 @@ import { STAGED_CLASSES, StagedBadge } from "./node-status-view";
 import { usePendingNode } from "./usePendingNode";
 import type { MountedVolume } from "./types";
 import { usePlacementStaged } from "#/modules/volume-placement/volume-placement.hooks";
-import { useVolumePlaces } from "#/modules/volumes/volumes.queries";
+import { useVolumePlaces, type VolumePlaces } from "#/modules/volumes/volumes.queries";
 import type { Places } from "@ployz/sdk";
 import { DOT_CLASSES, placeLook, unprotected } from "#/modules/volumes/places";
 import { Spinner } from "#/components/ui/spinner";
 import type { MountedConfig } from "#/modules/config-store/store-configs";
 import { SHARED_VOLUME_WHY } from "#/modules/volume-placement/volume-placement";
+import { useIsCanvasNodeSelected } from "../useCanvasInspectorSelection";
+import {
+  CanvasNodeStoreContext,
+  useCanvasNodePending,
+  useCanvasNodeVolumePlaces,
+  useIsLitVolume,
+  type CanvasNodeStore,
+} from "./canvas-node-store";
 
-/** The Volume whose trays are lit: hovering a shared Volume's tray lights it under every Service that mounts it. */
+/** Fallback context when `VolumeTray` renders outside `CanvasNodeStoreProvider` (standalone tests / mobile list). */
 const LitVolume = createContext<[string | null, (id: string | null) => void]>([null, () => {}]);
 
 export function LitVolumeProvider({ children }: { children: ReactNode }) {
@@ -25,15 +33,63 @@ export function LitVolumeProvider({ children }: { children: ReactNode }) {
   return <LitVolume value={value}>{children}</LitVolume>;
 }
 
-export function VolumeTray({ tray: { volume, sharedWith, mountChanged, writers }, selected }: { tray: MountedVolume; selected: boolean }) {
+export const VolumeTray = memo(function VolumeTray({ tray, selected }: { tray: MountedVolume; selected: boolean }) {
+  const nodeStore = use(CanvasNodeStoreContext);
+  return nodeStore !== null
+    ? <VolumeTrayFromStore tray={tray} selected={selected} nodeStore={nodeStore} />
+    : <VolumeTrayStandalone tray={tray} selected={selected} />;
+});
+
+function VolumeTrayFromStore({ tray, selected, nodeStore }: { tray: MountedVolume; selected: boolean; nodeStore: CanvasNodeStore }) {
+  const { name, leaving } = useCanvasNodePending(nodeStore, "volume", tray.volume.name);
+  const places = useCanvasNodeVolumePlaces(nodeStore, tray.volume.id);
+  const lit = useIsLitVolume(tray.volume.id);
+  return (
+    <VolumeTrayView
+      tray={tray}
+      selected={selected}
+      name={name}
+      leaving={leaving}
+      places={places}
+      lit={lit}
+      setLit={nodeStore.setLitVolume}
+    />
+  );
+}
+
+function VolumeTrayStandalone({ tray, selected }: { tray: MountedVolume; selected: boolean }) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const [litVolumeId, setLitVolumeId] = use(LitVolume);
   const environment = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM }).store;
+  const places = useVolumePlaces(params.organizationSlug, environment, tray.volume.id);
+  const { name, leaving } = usePendingNode("volume", tray.volume.name);
+  return (
+    <VolumeTrayView
+      tray={tray}
+      selected={selected}
+      name={name}
+      leaving={leaving}
+      places={places}
+      lit={litVolumeId === tray.volume.id}
+      setLit={setLitVolumeId}
+    />
+  );
+}
+
+function VolumeTrayView({ tray: { volume, sharedWith, mountChanged, writers }, selected, name, leaving, places, lit, setLit }: {
+  tray: MountedVolume;
+  selected: boolean;
+  name: string;
+  leaving: boolean;
+  places: VolumePlaces;
+  lit: boolean;
+  setLit: (id: string | null) => void;
+}) {
+  const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
+  const environment = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM }).store;
   const placed = usePlacementStaged(params.organizationSlug, environment, volume);
-  const places = useVolumePlaces(params.organizationSlug, environment, volume.id);
   const change = volume.change ?? (mountChanged || placed ? "update" : null);
   const surface = stagedSurface(change);
-  const { name, leaving } = usePendingNode("volume", volume.name);
   const alsoMounted = sharedWith.length > 0 ? `Also mounted by ${listNames(sharedWith)}` : undefined;
   // Several writers on one directory must be said: it's how data gets corrupted.
   const shared = writers > 1;
@@ -41,7 +97,7 @@ export function VolumeTray({ tray: { volume, sharedWith, mountChanged, writers }
     "relative -mt-3 mx-1.5 flex h-13 items-end gap-2 rounded-b-xl border border-t-0 bg-muted px-4 pb-2.5 text-xs text-muted-foreground",
     surface && STAGED_CLASSES[surface].surface,
     leaving && "opacity-40",
-    alsoMounted && litVolumeId === volume.id && "border-foreground text-foreground",
+    alsoMounted && lit && "border-foreground text-foreground",
     selected && "ring-2 ring-foreground",
   );
   const content = <>
@@ -53,7 +109,7 @@ export function VolumeTray({ tray: { volume, sharedWith, mountChanged, writers }
       : places.status === "read" && places.places !== null ? <PlaceDots places={places.places} />
       : alsoMounted ? <LinkIcon className="size-3.5 shrink-0" aria-label={alsoMounted} /> : null}
   </>;
-  const hover = { onMouseEnter: () => setLitVolumeId(volume.id), onMouseLeave: () => setLitVolumeId(null) };
+  const hover = { onMouseEnter: () => setLit(volume.id), onMouseLeave: () => setLit(null) };
 
   return (
     <Link to={ENVIRONMENT_RESOURCE_ROUTE_TO} params={{ ...params, resourceId: volume.id }}
@@ -78,11 +134,32 @@ function PlaceDots({ places }: { places: Places }) {
   </span>;
 }
 
-export function ConfigTray({ tray: { config, dir, mountChanged }, selected }: { tray: MountedConfig; selected: boolean }) {
+export const ConfigTray = memo(function ConfigTray({ tray, selected }: { tray: MountedConfig; selected: boolean }) {
+  const nodeStore = use(CanvasNodeStoreContext);
+  return nodeStore !== null
+    ? <ConfigTrayFromStore tray={tray} selected={selected} nodeStore={nodeStore} />
+    : <ConfigTrayStandalone tray={tray} selected={selected} />;
+});
+
+function ConfigTrayFromStore({ tray, selected, nodeStore }: { tray: MountedConfig; selected: boolean; nodeStore: CanvasNodeStore }) {
+  const { name, leaving } = useCanvasNodePending(nodeStore, "config", tray.config.name);
+  return <ConfigTrayView tray={tray} selected={selected} name={name} leaving={leaving} />;
+}
+
+function ConfigTrayStandalone({ tray, selected }: { tray: MountedConfig; selected: boolean }) {
+  const { name, leaving } = usePendingNode("config", tray.config.name);
+  return <ConfigTrayView tray={tray} selected={selected} name={name} leaving={leaving} />;
+}
+
+function ConfigTrayView({ tray: { config, dir, mountChanged }, selected, name, leaving }: {
+  tray: MountedConfig;
+  selected: boolean;
+  name: string;
+  leaving: boolean;
+}) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const change = config.change ?? (mountChanged ? "update" : null);
   const surface = stagedSurface(change);
-  const { name, leaving } = usePendingNode("config", config.name);
   return (
     <Link to={ENVIRONMENT_RESOURCE_ROUTE_TO} params={{ ...params, resourceId: config.id }}
       search={(prev) => ({ ...prev, tab: selected ? prev.tab : undefined })}
@@ -100,6 +177,24 @@ export function ConfigTray({ tray: { config, dir, mountChanged }, selected }: { 
     </Link>
   );
 }
+
+const SelectableVolumeTray = memo(function SelectableVolumeTray({ tray }: { tray: MountedVolume }) {
+  const selected = useIsCanvasNodeSelected(tray.volume.id);
+  return <VolumeTray tray={tray} selected={selected} />;
+});
+
+const SelectableConfigTray = memo(function SelectableConfigTray({ tray }: { tray: MountedConfig }) {
+  const selected = useIsCanvasNodeSelected(tray.config.id);
+  return <ConfigTray tray={tray} selected={selected} />;
+});
+
+/** Canvas trays that subscribe per-tray to selection so selecting a Volume never wakes its Service card. */
+export const CanvasServiceTrays = memo(function CanvasServiceTrays({ trays, configTrays }: { trays: MountedVolume[]; configTrays: MountedConfig[] }) {
+  return <>
+    {configTrays.map((tray) => <SelectableConfigTray key={tray.config.id} tray={tray} />)}
+    {trays.map((tray) => <SelectableVolumeTray key={tray.volume.id} tray={tray} />)}
+  </>;
+});
 
 export function ServiceTrays({ trays, configTrays, selectedNodeId }:
   { trays: MountedVolume[]; configTrays: MountedConfig[]; selectedNodeId: string | null }) {

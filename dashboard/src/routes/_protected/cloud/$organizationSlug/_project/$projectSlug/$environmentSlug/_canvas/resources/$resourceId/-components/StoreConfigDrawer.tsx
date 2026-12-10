@@ -80,7 +80,7 @@ export function StoreConfigDrawer({ params, config }: { params: ConfigRouteParam
     <div className="flex h-full min-h-0 flex-col">
       <CanvasInspectorHeader params={params}>
         {removing ? <p className="truncate font-semibold">{config.name}</p> : (
-          <div className="min-w-0"><CanvasInspectorNameEditor value={shownName} schema={nameSchema} editTitle="Edit config name"
+          <div className="min-w-0"><CanvasInspectorNameEditor key={config.id} value={shownName} schema={nameSchema} editTitle="Edit config name"
             editDescription="Rename this config. Its files and mounts stay." placeholder="Config name"
             {...changedProps(renamed)}
             onRename={(name) => writer.commit({ command: "rename_config", environment: store, config: config.name, name })} /></div>

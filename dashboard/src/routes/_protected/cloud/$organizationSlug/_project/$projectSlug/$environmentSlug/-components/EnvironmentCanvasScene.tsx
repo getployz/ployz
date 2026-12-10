@@ -19,7 +19,7 @@ import { parseLiveQueryRow } from "#/lib/tanstack-db";
 import { canvasGroupSchema, type CanvasGroup } from "#/modules/canvas/canvas-groups";
 import { canvasPositionSchema, type CanvasPlacement, type CanvasPosition } from "#/modules/canvas/canvas-positions";
 import { CanvasInspectorOverlay } from "./CanvasInspectorOverlay";
-import { selectedNodeIdFromMatches, useCanvasInspectorSelection } from "./useCanvasInspectorSelection";
+import { selectedNodeIdFromMatches } from "./useCanvasInspectorSelection";
 import { LOADING_NODE, canvasNodeTypes } from "./canvas/canvas-node-types";
 import { useStorePendingNodes } from "#/modules/config-store/store-pending";
 import { BottomBarSlot, OpenReview } from "./canvas/BottomBar";
@@ -216,30 +216,27 @@ export function EnvironmentCanvasScene() {
     from: ENVIRONMENT_ROUTE_FROM,
   });
   const canvasKey = `${organizationSlug}/${projectSlug}/${environmentSlug}`;
-  const { selectedNodeId, selectedServiceId } = useCanvasInspectorSelection();
   const [bottomBarSlot, setBottomBarSlot] = useState<HTMLElement | null>(null);
   const openReview = useRef<(() => void) | null>(null);
 
+  const canvas = useMemo(() => (
+    <>
+      <Suspense fallback={<PendingCanvas />}>
+        <CanvasWithData key={canvasKey} />
+      </Suspense>
+      <div ref={setBottomBarSlot} className="contents" />
+    </>
+  ), [canvasKey]);
+
   return (
+    <RuntimeLensProvider organizationSlug={organizationSlug}>
     <OpenReview.Provider value={openReview}>
     <BottomBarSlot.Provider value={bottomBarSlot}>
-    <CanvasInspectorOverlay
-      selection={selectedNodeId ? {
-        key: `${canvasKey}/${selectedServiceId ? "service" : "resource"}/${selectedNodeId}`,
-        nodeId: selectedNodeId,
-      } : null}
-      canvas={<>
-        <Suspense fallback={<PendingCanvas />}>
-          <RuntimeLensProvider organizationSlug={organizationSlug}>
-            <CanvasWithData key={canvasKey} />
-          </RuntimeLensProvider>
-        </Suspense>
-        <div ref={setBottomBarSlot} className="contents" />
-      </>}
-    >
+    <CanvasInspectorOverlay canvas={canvas}>
       <StoreRenameLock className="h-full"><Outlet /></StoreRenameLock>
     </CanvasInspectorOverlay>
     </BottomBarSlot.Provider>
     </OpenReview.Provider>
+    </RuntimeLensProvider>
   );
 }
