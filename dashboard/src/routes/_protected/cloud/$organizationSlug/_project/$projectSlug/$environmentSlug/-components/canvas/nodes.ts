@@ -52,18 +52,35 @@ const handles = (width: number, height: number) => [
  */
 export function volumeTrays(services: readonly Pick<ServiceListing, "id" | "name">[], volumes: readonly VolumeListing[], diff: DiffView,
   replicasOf: (service: string) => number = () => 1) {
-  const names = new Set(services.map((service) => service.name));
-  const mounted = volumes.map((volume) => ({ volume, by: [...new Set(volume.mounts.map((mount) => mount.service))].filter((name) => names.has(name)) }));
-  return {
-    trays: new Map(services.map((service) => {
-      // A mount is the Service's Setting, `mounts.VOLUME`.
-      const changes = serviceChanges(diff, service.id);
-      return [service.id, mounted.flatMap(({ volume, by }): MountedVolume[] => by.includes(service.name)
-        ? [{ volume, sharedWith: by.filter((name) => name !== service.name), mountChanged: changes.has(mountSetting(volume.name)),
-          writers: volumeWriters(volume, replicasOf).total }] : [])];
-    })),
-    unmounted: mounted.flatMap(({ volume, by }) => by.length === 0 ? [volume] : []),
-  };
+  const serviceByName = new Map(services.map((service) => [service.name, service]));
+  const trays = new Map<string, MountedVolume[]>(services.map((service) => [service.id, []]));
+  const unmounted: VolumeListing[] = [];
+  for (const volume of volumes) {
+    const by: string[] = [];
+    const seen = new Set<string>();
+    for (const mount of volume.mounts) {
+      if (seen.has(mount.service) || !serviceByName.has(mount.service)) continue;
+      seen.add(mount.service);
+      by.push(mount.service);
+    }
+    if (by.length === 0) {
+      unmounted.push(volume);
+      continue;
+    }
+    const writers = volumeWriters(volume, replicasOf).total;
+    const setting = mountSetting(volume.name);
+    for (const serviceName of by) {
+      const service = serviceByName.get(serviceName);
+      if (!service) continue;
+      trays.get(service.id)?.push({
+        volume,
+        sharedWith: by.length === 1 ? [] : by.filter((name) => name !== serviceName),
+        mountChanged: serviceChanges(diff, service.id).has(setting),
+        writers,
+      });
+    }
+  }
+  return { trays, unmounted };
 }
 
 export type CanvasStore = Pick<StoreCanvas, "services" | "unmountedVolumes" | "unmountedConfigs"> & Partial<Pick<StoreCanvas, "arriving">>;
@@ -261,51 +278,71 @@ export function buildStoreNodes(
     return { parentId: undefined, position: world };
   };
 
+  const directChildrenByGroup = new Map<string, CanvasGroupChildPreview[]>();
+  const directCountsByGroup = new Map<string, { services: number; resources: number; staged: number }>();
+  if (visibleGroups.length > 0) {
+    const addChild = (gid: string, child: CanvasGroupChildPreview) => {
+      let list = directChildrenByGroup.get(gid);
+      if (!list) {
+        list = [];
+        directChildrenByGroup.set(gid, list);
+      }
+      list.push(child);
+    };
+    const countsFor = (gid: string) => {
+      let counts = directCountsByGroup.get(gid);
+      if (!counts) {
+        counts = { services: 0, resources: 0, staged: 0 };
+        directCountsByGroup.set(gid, counts);
+      }
+      return counts;
+    };
+    for (const item of store.services) {
+      const assigned = groupOf("service", item.service.id);
+      if (assigned === null) continue;
+      addChild(assigned, { kind: "service", id: item.service.id, name: item.service.name, source: item.service.source });
+      const counts = countsFor(assigned);
+      counts.services += 1;
+      if (item.changeCount > 0 || item.service.change !== null) counts.staged += 1;
+    }
+    for (const volume of store.unmountedVolumes) {
+      const assigned = groupOf("volume", volume.id);
+      if (assigned === null) continue;
+      addChild(assigned, { kind: "volume", id: volume.id, name: volume.name });
+      const counts = countsFor(assigned);
+      counts.resources += 1;
+      if (volume.change !== null) counts.staged += 1;
+    }
+    for (const config of store.unmountedConfigs) {
+      const assigned = groupOf("config", config.id);
+      if (assigned === null) continue;
+      addChild(assigned, { kind: "config", id: config.id, name: config.name });
+      const counts = countsFor(assigned);
+      counts.resources += 1;
+      if (config.change !== null) counts.staged += 1;
+    }
+    for (const candidate of groups) {
+      if (candidate.parentGroupId === null) continue;
+      addChild(candidate.parentGroupId, { kind: "group", id: candidate.id, name: candidate.name, color: resolveCanvasGroupColor(candidate.color) });
+    }
+  }
+
   const groupNodes: CanvasGroupFlowNode[] = visibleGroups.flatMap((group) => {
     const rect = bounds.get(group.id);
     if (!rect) return [];
     const depth = groupDepth(groups, group.id);
     const { parentId, position } = relativeTo({ x: rect.x, y: rect.y }, group.parentGroupId);
-    const subtreeIds = new Set<string>([group.id, ...descendantGroupIds(groups, group.id)]);
-
-    const directChildren: CanvasGroupChildPreview[] = [
-      ...store.services
-        .filter(({ service }) => groupOf("service", service.id) === group.id)
-        .map(({ service }) => ({ kind: "service" as const, id: service.id, name: service.name, source: service.source })),
-      ...store.unmountedVolumes
-        .filter((volume) => groupOf("volume", volume.id) === group.id)
-        .map((volume) => ({ kind: "volume" as const, id: volume.id, name: volume.name })),
-      ...store.unmountedConfigs
-        .filter((config) => groupOf("config", config.id) === group.id)
-        .map((config) => ({ kind: "config" as const, id: config.id, name: config.name })),
-      ...groups
-        .filter((candidate) => candidate.parentGroupId === group.id)
-        .map((candidate) => ({ kind: "group" as const, id: candidate.id, name: candidate.name, color: resolveCanvasGroupColor(candidate.color) })),
-    ];
+    const directChildren = directChildrenByGroup.get(group.id) ?? [];
 
     let serviceCount = 0;
     let resourceCount = 0;
     let stagedCount = 0;
-    for (const item of store.services) {
-      const assigned = groupOf("service", item.service.id);
-      if (assigned !== null && subtreeIds.has(assigned)) {
-        serviceCount += 1;
-        if (item.changeCount > 0 || item.service.change !== null) stagedCount += 1;
-      }
-    }
-    for (const volume of store.unmountedVolumes) {
-      const assigned = groupOf("volume", volume.id);
-      if (assigned !== null && subtreeIds.has(assigned)) {
-        resourceCount += 1;
-        if (volume.change !== null) stagedCount += 1;
-      }
-    }
-    for (const config of store.unmountedConfigs) {
-      const assigned = groupOf("config", config.id);
-      if (assigned !== null && subtreeIds.has(assigned)) {
-        resourceCount += 1;
-        if (config.change !== null) stagedCount += 1;
-      }
+    for (const subtreeId of [group.id, ...descendantGroupIds(groups, group.id)]) {
+      const counts = directCountsByGroup.get(subtreeId);
+      if (!counts) continue;
+      serviceCount += counts.services;
+      resourceCount += counts.resources;
+      stagedCount += counts.staged;
     }
 
     const groupNode: CanvasGroupFlowNode = {

@@ -6,6 +6,7 @@ import { ListRowSkeletons, ShowMore } from "./show-more";
 import { Empty, EmptyDescription } from "#/components/ui/empty";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "#/components/ui/item";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
+import { Skeleton } from "#/components/ui/skeleton";
 import { admission, deploymentLabel, deploymentLight, deploymentStatusLabel, deploysLabel, shippedService, uploadLabel } from "#/modules/config-store/store-deployments";
 import { RelativeTime } from "#/components/relative-time";
 import { requireView, servicesQuery, useStoreDeployments, useStoreView } from "#/modules/config-store/store-view.queries";
@@ -15,37 +16,48 @@ import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 
 /** The Config Store's Deployments of the Environment, the CLI's and this dashboard's alike. */
 export function DeploymentsList({ service }: { service: string | null }) {
-  const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
-  const { store } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
-  const services = requireView(useStoreView(params.organizationSlug, servicesQuery(store))).services;
   return (
-    <ListFrame service={service} services={services}>
-      <StoreDeploymentRows service={services.find((candidate) => candidate.id === service) ?? null} />
-    </ListFrame>
+    <DashboardPage width="content" title="Deployments">
+      <Suspense fallback={<DeploymentsListPending />}>
+        <DeploymentsListBody service={service} />
+      </Suspense>
+    </DashboardPage>
   );
 }
 
-function ListFrame({ service, services, children }: { service: string | null; services: { id: string; name: string }[]; children: ReactNode }) {
+function DeploymentsListPending() {
+  return (
+    <div className="flex flex-col gap-3">
+      <Skeleton className="h-8 w-32" />
+      <ListRowSkeletons />
+    </div>
+  );
+}
+
+function DeploymentsListBody({ service }: { service: string | null }) {
+  const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
+  const { store } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
+  const services = requireView(useStoreView(params.organizationSlug, servicesQuery(store))).services;
   const navigate = useNavigate();
   const items = [{ value: null, label: "All services" }, ...services.map((node) => ({ value: node.id, label: node.name }))];
 
   return (
-    <DashboardPage width="content" title="Deployments">
-      <div className="flex flex-col gap-3">
-        <Select items={items} value={service}
-          onValueChange={(next) => void navigate({ to: ".", search: { service: next ?? undefined }, replace: true })}>
-          <SelectTrigger size="sm" aria-label="Service"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            {items.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
-          </SelectContent>
-        </Select>
-        <nav aria-label="Deployments">
-          <ItemGroup className="gap-1">
-            <Suspense fallback={<ListRowSkeletons />}>{children}</Suspense>
-          </ItemGroup>
-        </nav>
-      </div>
-    </DashboardPage>
+    <div className="flex flex-col gap-3">
+      <Select items={items} value={service}
+        onValueChange={(next) => void navigate({ to: ".", search: { service: next ?? undefined }, replace: true })}>
+        <SelectTrigger size="sm" aria-label="Service"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          {items.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
+        </SelectContent>
+      </Select>
+      <nav aria-label="Deployments">
+        <ItemGroup className="gap-1">
+          <Suspense fallback={<ListRowSkeletons />}>
+            <StoreDeploymentRows service={services.find((candidate) => candidate.id === service) ?? null} />
+          </Suspense>
+        </ItemGroup>
+      </nav>
+    </div>
   );
 }
 

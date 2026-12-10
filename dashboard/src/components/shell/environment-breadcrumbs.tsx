@@ -1,5 +1,5 @@
 import { Fragment, lazy, Suspense, useState, type ReactNode } from "react";
-import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { ChevronsUpDownIcon, GitPullRequestIcon, LayersIcon, LayoutGridIcon, ListIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
 import type { PreviewRow } from "@ployz/sdk";
 import {
@@ -100,13 +100,15 @@ function useStoreEnvironments(scope: EnvironmentScope) {
 }
 
 function ProjectCrumb({ scope }: { scope: EnvironmentScope }) {
-  const { result, failed, refetch } = useCachedStoreRead(scope.organizationSlug, projectsQuery());
+  const [open, setOpen] = useState(false);
+  const { result, failed, refetch } = useCachedStoreRead(scope.organizationSlug, open ? projectsQuery() : null);
   const projects = result?.ok ? result.value.projects : [];
   const retry = result?.ok !== true && (failed || result !== undefined) ? refetch : undefined;
   const navigate = useNavigate();
+  const router = useRouter();
   const section = useDashboardSection();
-  const [open, setOpen] = useState(false);
   const go = (destination: DashboardDestination) => { setOpen(false); void navigate(destination); };
+  const preload = (destination: DashboardDestination) => { void router.preloadRoute(destination).catch(() => {}); };
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <CrumbTrigger label="Project" name={scope.projectSlug} />
@@ -116,18 +118,26 @@ function ProjectCrumb({ scope }: { scope: EnvironmentScope }) {
           <Command tabIndex={0} label="Projects" defaultValue={scope.projectSlug}>
             <CommandList className="max-h-[min(20rem,45dvh)]">
               <CommandGroup heading="Projects">
-                {projects.map((candidate) => (
-                  <CommandItem key={candidate.id} value={candidate.name} data-checked={candidate.name === scope.projectSlug}
-                    aria-label={`${candidate.name}, opens ${candidate.default_environment}`}
-                    onSelect={() => go(getDashboardDestination({ ...scope, projectSlug: candidate.name, environmentSlug: candidate.default_environment }, section))}>
-                    <span className="flex-1 truncate">{candidate.name}</span>
-                    <span className="truncate text-muted-foreground">{candidate.default_environment}</span>
-                  </CommandItem>
-                ))}
+                {projects.map((candidate) => {
+                  const destination = getDashboardDestination({ ...scope, projectSlug: candidate.name, environmentSlug: candidate.default_environment }, section);
+                  return (
+                    <CommandItem key={candidate.id} value={candidate.name} data-checked={candidate.name === scope.projectSlug}
+                      aria-label={`${candidate.name}, opens ${candidate.default_environment}`}
+                      onPointerEnter={() => preload(destination)}
+                      onFocus={() => preload(destination)}
+                      onSelect={() => go(destination)}>
+                      <span className="flex-1 truncate">{candidate.name}</span>
+                      <span className="truncate text-muted-foreground">{candidate.default_environment}</span>
+                    </CommandItem>
+                  );
+                })}
               </CommandGroup>
               <CommandSeparator />
               <CommandGroup>
-                <CommandItem value="all-projects" onSelect={() => go(getDashboardDestination({ kind: "all", organizationSlug: scope.organizationSlug }, "projects"))}>
+                <CommandItem value="all-projects"
+                  onPointerEnter={() => preload(getDashboardDestination({ kind: "all", organizationSlug: scope.organizationSlug }, "projects"))}
+                  onFocus={() => preload(getDashboardDestination({ kind: "all", organizationSlug: scope.organizationSlug }, "projects"))}
+                  onSelect={() => go(getDashboardDestination({ kind: "all", organizationSlug: scope.organizationSlug }, "projects"))}>
                   <LayoutGridIcon />All projects
                 </CommandItem>
               </CommandGroup>
@@ -173,32 +183,49 @@ function SwitcherCommand({ scope, projects, onPick, onCreate }: {
   const projectList = useCachedStoreRead(scope.organizationSlug, projects ? projectsQuery() : null).result;
   const pullRequests = usePullRequests(scope);
   const navigate = useNavigate();
+  const router = useRouter();
   const section = useDashboardSection();
   const go = (to: () => Promise<void>) => { onPick(); void to(); };
   const params = { organizationSlug: scope.organizationSlug, projectSlug: scope.projectSlug, environmentSlug: scope.environmentSlug };
+  const preload = (
+    destination:
+      | DashboardDestination
+      | { to: typeof PREVIEW_ROUTE_TO; params: typeof params & { repositoryId: string; number: string } }
+      | { to: typeof PREVIEWS_INDEX_ROUTE_TO; params: typeof params },
+  ) => {
+    void router.preloadRoute(destination).catch(() => {});
+  };
   return (
     <SwitcherLoading isPending={isPending} retry={retry}>
       <Command tabIndex={0} label="Environments" defaultValue={scope.environmentSlug}>
         <CommandList className="max-h-[min(24rem,60dvh)]">
           {projects && projectList?.ok ? <>
             <CommandGroup heading="Projects">
-              {projectList.value.projects.map((candidate) => (
-                <CommandItem key={candidate.id} value={`project:${candidate.name}`} data-checked={candidate.name === scope.projectSlug}
-                  aria-label={`${candidate.name}, opens ${candidate.default_environment}`}
-                  onSelect={() => go(() => navigate(getDashboardDestination({ ...scope, projectSlug: candidate.name, environmentSlug: candidate.default_environment }, section)))}>
-                  <LayoutGridIcon /><span className="flex-1 truncate">{candidate.name}</span>
-                </CommandItem>
-              ))}
+              {projectList.value.projects.map((candidate) => {
+                const destination = getDashboardDestination({ ...scope, projectSlug: candidate.name, environmentSlug: candidate.default_environment }, section);
+                return (
+                  <CommandItem key={candidate.id} value={`project:${candidate.name}`} data-checked={candidate.name === scope.projectSlug}
+                    aria-label={`${candidate.name}, opens ${candidate.default_environment}`}
+                    onPointerEnter={() => preload(destination)}
+                    onFocus={() => preload(destination)}
+                    onSelect={() => go(() => navigate(destination))}>
+                    <LayoutGridIcon /><span className="flex-1 truncate">{candidate.name}</span>
+                  </CommandItem>
+                );
+              })}
             </CommandGroup>
             <CommandSeparator />
           </> : null}
           <CommandGroup heading="Environments">
             {environments.map((environment) => {
               const notes = storeEnvironmentNotes(environment);
+              const destination = getDashboardDestination({ ...scope, environmentSlug: environment.name }, section);
               return (
                 <CommandItem key={environment.id} value={environment.name} data-checked={environment.name === scope.environmentSlug}
                   aria-label={[environment.name, ...notes].join(", ")}
-                  onSelect={() => go(() => navigate(getDashboardDestination({ ...scope, environmentSlug: environment.name }, section)))}>
+                  onPointerEnter={() => preload(destination)}
+                  onFocus={() => preload(destination)}
+                  onSelect={() => go(() => navigate(destination))}>
                   <LayersIcon /><span className="flex-1 truncate">{environment.name}</span>
                   {notes.length > 0 && <span className="shrink-0 text-muted-foreground">{notes.join(", ")}</span>}
                 </CommandItem>
@@ -213,9 +240,12 @@ function SwitcherCommand({ scope, projects, onPick, onCreate }: {
             <CommandGroup heading="Pull requests">
               {pullRequests.rows.map((row) => {
                 const state = PREVIEW_STATE[row.preview.state];
+                const destination = { to: PREVIEW_ROUTE_TO, params: { ...params, repositoryId: pullRequests.repositoryId ?? "", number: String(row.number) } } as const;
                 return (
                   <CommandItem key={row.number} value={`pull-request:${row.number}`} aria-label={`#${row.number} ${row.title}, ${state.text}`}
-                    onSelect={() => go(() => navigate({ to: PREVIEW_ROUTE_TO, params: { ...params, repositoryId: pullRequests.repositoryId ?? "", number: String(row.number) } }))}>
+                    onPointerEnter={() => preload(destination)}
+                    onFocus={() => preload(destination)}
+                    onSelect={() => go(() => navigate(destination))}>
                     <GitPullRequestIcon />
                     <span className="flex-1 truncate"><span className="text-muted-foreground">#{row.number}</span> {row.title}</span>
                     <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
@@ -224,7 +254,10 @@ function SwitcherCommand({ scope, projects, onPick, onCreate }: {
                   </CommandItem>
                 );
               })}
-              <CommandItem value="all-pull-requests" onSelect={() => go(() => navigate({ to: PREVIEWS_INDEX_ROUTE_TO, params }))}>
+              <CommandItem value="all-pull-requests"
+                onPointerEnter={() => preload({ to: PREVIEWS_INDEX_ROUTE_TO, params })}
+                onFocus={() => preload({ to: PREVIEWS_INDEX_ROUTE_TO, params })}
+                onSelect={() => go(() => navigate({ to: PREVIEWS_INDEX_ROUTE_TO, params }))}>
                 <ListIcon />All pull requests
               </CommandItem>
             </CommandGroup>
@@ -232,7 +265,10 @@ function SwitcherCommand({ scope, projects, onPick, onCreate }: {
           {projects ? <>
             <CommandSeparator />
             <CommandGroup>
-              <CommandItem value="all-projects" onSelect={() => go(() => navigate(getDashboardDestination({ kind: "all", organizationSlug: scope.organizationSlug }, "projects")))}>
+              <CommandItem value="all-projects"
+                onPointerEnter={() => preload(getDashboardDestination({ kind: "all", organizationSlug: scope.organizationSlug }, "projects"))}
+                onFocus={() => preload(getDashboardDestination({ kind: "all", organizationSlug: scope.organizationSlug }, "projects"))}
+                onSelect={() => go(() => navigate(getDashboardDestination({ kind: "all", organizationSlug: scope.organizationSlug }, "projects")))}>
                 <LayoutGridIcon />All projects
               </CommandItem>
             </CommandGroup>

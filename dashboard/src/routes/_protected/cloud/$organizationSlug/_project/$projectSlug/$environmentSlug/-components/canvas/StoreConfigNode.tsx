@@ -1,3 +1,4 @@
+import { memo, use } from "react";
 import { Handle, Position } from "@xyflow/react";
 import { Link, useParams } from "@tanstack/react-router";
 import { FolderIcon } from "lucide-react";
@@ -8,13 +9,32 @@ import { cn } from "#/lib/utils";
 import { ENVIRONMENT_RESOURCE_ROUTE_TO, ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import { chipWord, NO_MOUNTS_CONFIGURED, nodeLabel, stagedChip, stagedSurface } from "./node-status";
 import { DeployChip, STAGED_CLASSES, StatusLine } from "./node-status-view";
-import { useCanvasInspectorSelection } from "../useCanvasInspectorSelection";
+import { useIsCanvasNodeSelected } from "../useCanvasInspectorSelection";
 import { usePendingNode } from "./usePendingNode";
+import { CanvasNodeStoreContext, useCanvasNodePending, type CanvasNodeStore } from "./canvas-node-store";
 
-export function StoreConfigCard({ config, selected, className }: { config: ConfigListing; selected: boolean; className: string }) {
+type StoreConfigCardProps = { config: ConfigListing; selected: boolean; className: string };
+
+export function StoreConfigCard(props: StoreConfigCardProps) {
+  const nodeStore = use(CanvasNodeStoreContext);
+  return nodeStore !== null
+    ? <StoreConfigCardFromStore {...props} nodeStore={nodeStore} />
+    : <StoreConfigCardStandalone {...props} />;
+}
+
+function StoreConfigCardFromStore({ nodeStore, ...props }: StoreConfigCardProps & { nodeStore: CanvasNodeStore }) {
+  const { name, leaving } = useCanvasNodePending(nodeStore, "config", props.config.name);
+  return <StoreConfigCardView {...props} name={name} leaving={leaving} />;
+}
+
+function StoreConfigCardStandalone(props: StoreConfigCardProps) {
+  const { name, leaving } = usePendingNode("config", props.config.name);
+  return <StoreConfigCardView {...props} name={name} leaving={leaving} />;
+}
+
+function StoreConfigCardView({ config, selected, className, name, leaving }: StoreConfigCardProps & { name: string; leaving: boolean }) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const surface = stagedSurface(config.change);
-  const { name, leaving } = usePendingNode("config", config.name);
   const chip = config.change === null ? null : stagedChip(config.change, 0);
   return (
     <Link
@@ -42,13 +62,13 @@ export function StoreConfigCard({ config, selected, className }: { config: Confi
   );
 }
 
-export function StoreConfigNode({ data }: { data: { config: ConfigListing } }) {
-  const { selectedNodeId } = useCanvasInspectorSelection();
+export const StoreConfigNode = memo(function StoreConfigNode({ data }: { data: { config: ConfigListing } }) {
+  const selected = useIsCanvasNodeSelected(data.config.id);
   return (
     <>
       <Handle type="target" position={Position.Bottom} isConnectable={false} className="opacity-0" />
       <Handle type="source" position={Position.Top} isConnectable={false} className="opacity-0" />
-      <StoreConfigCard config={data.config} selected={selectedNodeId === data.config.id} className="block h-36 w-72" />
+      <StoreConfigCard config={data.config} selected={selected} className="block h-36 w-72" />
     </>
   );
-}
+});

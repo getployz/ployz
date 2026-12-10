@@ -17,7 +17,6 @@ import {
   EmptyTitle,
 } from "#/components/ui/empty";
 import { Separator } from "#/components/ui/separator";
-import { TabsContent } from "#/components/ui/tabs";
 import type { SealedControls, VariableAddInput } from "./variables/variable-types";
 import { VariablesPanel } from "./variables/variables-panel";
 import type { PlainVariableRecord, VariableRecord, VariableWriter } from "#/modules/variables/variables";
@@ -49,14 +48,17 @@ export function StoreServiceVariablesTab({ organizationSlug, environment, servic
   const writer = storeVariableWriter(store, environment, service.name, variables,
     { prepare: sealing.prepare, target: { environment: settings.environment.id, service: service.id } });
   const referrers = useMemo(() => variableReferrers(settings), [settings]);
+  const valueTargets = useMemo(() => storeReferenceTargets(settings, services, service.id, domains), [settings, services, service.id, domains]);
+  const serviceNames = useMemo(() => services.map((listed) => listed.name), [services]);
+  const managedExports = useMemo(() => storeManagedExports(service, settings.environment, domains), [service, settings.environment, domains]);
 
   return (
     <ServiceVariablesView
       variables={variables}
       writer={writer}
-      managed={<ManagedVariables managed={storeManagedExports(service, settings.environment, domains)} />}
-      valueTargets={storeReferenceTargets(settings, services, service.id, domains)}
-      serviceNames={services.map((listed) => listed.name)}
+      managed={<ManagedVariables managed={managedExports} />}
+      valueTargets={valueTargets}
+      serviceNames={serviceNames}
       sealing={{
         state: sealing.state,
         addServer: <Link to="/cloud/$organizationSlug/~/servers" params={{ organizationSlug }} className={LINK}>Add server</Link>,
@@ -91,7 +93,7 @@ function ServiceVariablesView({
 }) {
   const [rawEditorOpen, setRawEditorOpen] = useState(false);
   return (
-    <TabsContent value="variables" className="mt-4 overflow-y-auto"><div className="mx-auto w-full max-w-2xl">
+    <div className="mx-auto w-full max-w-2xl">
       <VariablesPanel
         variables={variables}
         collection={writer}
@@ -142,7 +144,7 @@ function ServiceVariablesView({
         valueTargets={valueTargets}
         sealing={sealing.state}
       />
-    </div></TabsContent>
+    </div>
   );
 }
 

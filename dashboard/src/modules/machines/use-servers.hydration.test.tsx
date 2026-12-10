@@ -6,12 +6,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterContextProvider } from "@tanstack/react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { getDbClient } from "#/collections/scope";
-import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
-import { showRuntime } from "#/test/runtime-rows-seed";
+import type { RuntimeMachineRecord, RuntimeSnapshot } from "#/modules/runtime/runtime.collection";
+import { runtimeSnapshotQueryOptions } from "#/modules/runtime/runtime-snapshot.queries";
+import { machineRowOf, showRuntime } from "#/test/runtime-rows-seed";
 import { useServerList } from "./use-servers";
 
-const queryClient = new QueryClient();
-const scope = { queryClient, sessionId: "session", userId: "user" };
+const clients: QueryClient[] = [];
 
 const machine: RuntimeMachineRecord = {
   id: "m1", name: "fra-1", subnet: null, joinedAt: null, publicIp: null, acceptsIngress: true, endpoints: [],
@@ -20,7 +20,7 @@ const machine: RuntimeMachineRecord = {
   heard: "answered", unanswered: false, observedContainerCount: 0, observedAt: "2026-07-01T00:00:00.000Z",
 };
 
-async function serverPage() {
+async function serverPage(queryClient: QueryClient, scope: { queryClient: QueryClient; sessionId: string; userId: string }) {
   const root = createRootRoute();
   const protectedRoute = createRoute({
     getParentRoute: () => root,
@@ -49,18 +49,52 @@ function ServerList() {
 
 afterEach(async () => {
   document.body.innerHTML = "";
-  await getDbClient(queryClient).cleanup();
-  queryClient.clear();
+  for (const client of clients.splice(0)) {
+    await getDbClient(client).cleanup();
+    client.clear();
+  }
 });
 
 it("hydrates the server's loading state when the runtime rows land before hydration", async () => {
-  const page = await serverPage();
+  const queryClient = new QueryClient();
+  clients.push(queryClient);
+  const scope = { queryClient, sessionId: "session", userId: "user" };
+  const page = await serverPage(queryClient, scope);
   const container = document.createElement("div");
   container.innerHTML = renderToString(page);
   document.body.append(container);
   expect(container.textContent).toBe("Server loading");
 
   showRuntime("acme", scope, { machines: [machine] });
+  const errors = vi.fn();
+  let root: ReturnType<typeof hydrateRoot> | undefined;
+  try {
+    await act(async () => {
+      root = hydrateRoot(container, page, { onRecoverableError: errors });
+    });
+    expect(errors).not.toHaveBeenCalled();
+    expect(container.textContent).toBe("fra-1");
+  } finally {
+    await act(async () => root?.unmount());
+  }
+});
+
+it("renders and hydrates seeded servers directly on SSR with zero loading flash", async () => {
+  const queryClient = new QueryClient();
+  clients.push(queryClient);
+  const scope = { queryClient, sessionId: "session", userId: "user" };
+  const snapshot: RuntimeSnapshot = {
+    status: { status: "live" },
+    rows: [machineRowOf(machine)],
+    at: "2026-07-01T00:00:00.000Z",
+  };
+  queryClient.setQueryData(runtimeSnapshotQueryOptions("acme").queryKey, snapshot);
+  const page = await serverPage(queryClient, scope);
+  const container = document.createElement("div");
+  container.innerHTML = renderToString(page);
+  document.body.append(container);
+  expect(container.textContent).toBe("fra-1");
+
   const errors = vi.fn();
   let root: ReturnType<typeof hydrateRoot> | undefined;
   try {

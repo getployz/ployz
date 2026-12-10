@@ -5,14 +5,17 @@ import { StoreConfigCard } from "./StoreConfigNode";
 import { ServiceTrays } from "./VolumeTray";
 import type { StoreCanvas } from "./types";
 import { PendingCard } from "./canvas-node-types";
+import { useCanvasInspectorSelection } from "../useCanvasInspectorSelection";
 
 export function CanvasNodeList({
   store,
-  selectedNodeId,
+  selectedNodeId: explicitSelectedNodeId,
 }: {
   store: Pick<StoreCanvas, "services" | "unmountedVolumes" | "unmountedConfigs"> & Partial<Pick<StoreCanvas, "arriving">>;
-  selectedNodeId: string | null;
+  selectedNodeId?: string | null;
 }) {
+  const { selectedNodeId: routeSelectedNodeId } = useCanvasInspectorSelection();
+  const selectedNodeId = explicitSelectedNodeId !== undefined ? explicitSelectedNodeId : routeSelectedNodeId;
   const { services, unmountedVolumes, unmountedConfigs } = store;
   return (
     <NodeContextMenu nodes={store} className="canvas-node-list absolute inset-0 overflow-y-auto px-4 pb-4 pt-16 min-[861px]:hidden">

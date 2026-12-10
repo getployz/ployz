@@ -126,6 +126,12 @@ function viewRedactions(shows: SupportShows): ViewRedactions {
   const redact = redactions(shows);
   const same = <T>(view: T): T => view;
   return {
+    canvas: (view) => ({
+      ...view,
+      settings: redact.environment(view.settings),
+      diff: redact.diff(view.diff),
+      rule: { ...view.rule, target: [] },
+    }),
     environment: redact.environment,
     diff: redact.diff,
     history: (view) => ({ ...view, revisions: view.revisions.map(redact.changes) }),

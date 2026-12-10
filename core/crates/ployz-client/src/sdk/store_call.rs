@@ -11,7 +11,7 @@ use tokio::sync::Semaphore;
 use tracing::Instrument as _;
 
 /// Store calls running at once; more wait their turn.
-const CONCURRENCY: usize = 8;
+const CONCURRENCY: usize = 32;
 /// How long a call may wait for its turn.
 const QUEUE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a caller waits for a call. The database's own statement and lock

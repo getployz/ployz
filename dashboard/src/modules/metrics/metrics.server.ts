@@ -9,8 +9,8 @@ import { AppConfig } from "#/server/config.server";
 import { resolveRange } from "#/lib/time-range";
 import { hostHistory, markerOf, serviceHistory, type CrashEvent, type DiskRow, type MetricRow } from "./metrics-history";
 import { silentSince, stepFor } from "./metrics-series";
-import { readCrashEvents, readEachServiceCrashEvents, readHostReadings, readServiceReadings, type StoreRange } from "./metrics-store.server";
-import type { EnvironmentCrashes, HostHistory, MetricRead, MetricWindow, ReadEnvironmentCrashesInput, ReadRuntimeServiceMetricsInput, ReadServerMetricsInput, ReadServiceMetricsInput, ServiceHistory } from "./metrics";
+import { readCrashEvents, readEachServiceCrashEvents, readHostReadings, readOrganizationHostMeterReadings, readServiceReadings, type StoreRange } from "./metrics-store.server";
+import type { EnvironmentCrashes, HostHistory, MetricRead, MetricWindow, OrganizationServerMetersRead, ReadEnvironmentCrashesInput, ReadOrganizationServerMetersInput, ReadRuntimeServiceMetricsInput, ReadServerMetricsInput, ReadServiceMetricsInput, ServiceHistory } from "./metrics";
 
 /** Runs `reading` against this Cloud's ClickHouse, or answers that metrics aren't enabled. */
 const readStore = Effect.fn("Metrics.readStore")(function* <History, E, R>(
@@ -106,4 +106,42 @@ export const readServerMetrics = Effect.fn("Metrics.readServer")(function* (acto
     const { rows, disk, latest } = yield* readHostReadings(organization.id, range, input.machineId, at);
     return asRead(range, rows, disk, latest);
   }));
+});
+
+/** CPU and memory readings for every reporting Server in the Organization, in one batched read. */
+export const readOrganizationServerMeters = Effect.fn("Metrics.readOrganizationServerMeters")(function* (
+  actor: Actor, input: ReadOrganizationServerMetersInput,
+) {
+  const { organization } = yield* requireAccess(actor, input.organizationSlug, "metrics:read");
+  const at = yield* Clock.currentTimeMillis;
+  const window = resolveRange(input, at);
+  const range: StoreRange = { window, stepMs: stepFor(window) };
+  const asMachineRead = (rows: readonly MetricRow[], latest: number | null): MetricRead<HostHistory> => {
+    const silent = latest === null ? undefined : silentSince(latest, window, at);
+    if (rows.length === 0 && (latest === null || silent !== undefined)) return { type: "not_reporting", window, at };
+    return { type: "history", window, at, history: hostHistory(rows, [], { ...range, at }), ...(silent !== undefined && { silentSince: silent }) };
+  };
+  if (import.meta.env.DEV && (yield* AppConfig).verify.metrics) {
+    const { FOURS, NORMAL, verifyServerData } = yield* Effect.promise(() => import("./metrics.verify-fixture"));
+    const servers: Record<string, MetricRead<HostHistory>> = {};
+    for (const machineId of [NORMAL, FOURS]) {
+      const { rows, reporting } = verifyServerData(machineId, range);
+      servers[machineId] = asMachineRead(rows, reporting ? at : null);
+    }
+    return { type: "servers", window, at, servers } satisfies OrganizationServerMetersRead;
+  }
+  if (!(yield* observeConfigured)) return { type: "not_configured", window, at } satisfies OrganizationServerMetersRead;
+  const { rows, latestByMachine } = yield* readOrganizationHostMeterReadings(organization.id, range, at);
+  const rowsByMachine = new Map<string, MetricRow[]>();
+  for (const row of rows) {
+    const list = rowsByMachine.get(row.machine);
+    if (list) list.push(row);
+    else rowsByMachine.set(row.machine, [row]);
+  }
+  const machineIds = new Set([...rowsByMachine.keys(), ...latestByMachine.keys()]);
+  const servers: Record<string, MetricRead<HostHistory>> = {};
+  for (const machineId of machineIds) {
+    servers[machineId] = asMachineRead(rowsByMachine.get(machineId) ?? [], latestByMachine.get(machineId) ?? null);
+  }
+  return { type: "servers", window, at, servers } satisfies OrganizationServerMetersRead;
 });

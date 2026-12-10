@@ -18,7 +18,10 @@ const changeEvents = (organizationId: string, start: string) =>
     const changes = yield* readOrganizationChanges({ organizationId, since }).pipe(Effect.catchCause(noChanges));
     // Ending the stream on a failed read or a removed Organization makes EventSource reconnect, and its `open` refetch catches up.
     if (changes === null) return [[], Option.none()] as const;
-    const events = changes.collections.length > 0 ? [sseEvent({ event: "changes", data: { collections: changes.collections } })] : [];
+    const data = changes.batchCursor === undefined
+      ? { collections: changes.collections }
+      : { collections: changes.collections, cursor: changes.batchCursor };
+    const events = changes.collections.length > 0 ? [sseEvent({ event: "changes", data })] : [];
     return [events, Option.some({ since: changes.cursor, first: false })] as const;
   }));
 

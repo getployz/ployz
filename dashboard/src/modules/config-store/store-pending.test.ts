@@ -1,4 +1,7 @@
 import { expect, it } from "vitest";
+import type { ConfigView, SettingDefault } from "@ployz/sdk";
+import { asTestDouble } from "#/lib/test-double";
+import { serviceSettingRows } from "./store-services";
 import { busyIn, marksOf, showPending } from "./store-pending";
 
 const environment = { project: "shop", environment: "production" };
@@ -89,4 +92,40 @@ it("reports a Deploy as pending while an older Discard in the Environment still 
   ];
   expect(busyIn(marks, environment)).toEqual(new Set(["discarding", "deploying"]));
   expect(busyIn(marks, { project: "shop", environment: "staging" })).toEqual(new Set());
+});
+
+it("overlays pending edits on CanvasView while preserving sibling sub-views and compact defaults", () => {
+  const env = { id: "env", project: "shop", name: "production", revision: 3 };
+  const defaults: SettingDefault[] = [
+    { setting: "replicas", default: 1, apply: "staged" },
+    { setting: "privateDns", default: null, apply: "staged", default_is_service_name: true },
+  ];
+  const canvas = asTestDouble<Extract<ConfigView, { view: "canvas" }>>()({
+    view: "canvas",
+    environment: env,
+    saved: 1,
+    settings: { environment: env, settings: [{ path: "web.image", value: "nginx:1", default: null, apply: "staged" }] },
+    services: { environment: env, services: [{ id: "web-id", name: "web", private_dns: "web", source: "image", change: null }] },
+    diff: { environment: env, version: "1", saved: 1, holds_staged: true, total_count: 0, changes: [] },
+    volumes: { environment: env, volumes: [], ever_born: [] },
+    configs: { environment: env, configs: [] },
+    namespace: { environment: env, namespace: "shop-prod", services: {} },
+    rule: { environment: env, namespace: "shop-prod", rules: [], sources: [], images: [], target: [], changed: [], held: [], volumes: {} },
+    service_defaults: defaults,
+  });
+
+  const setMarks = marksOf({ command: "edit", environment, expect: 3, changes: [{ op: "set", path: "web.replicas", value: 4 }] });
+  const overlaid = showPending(canvas, setMarks);
+  expect(overlaid.services).toBe(canvas.services);
+  expect(overlaid.diff).toBe(canvas.diff);
+  expect(overlaid.volumes).toBe(canvas.volumes);
+  expect(serviceSettingRows(overlaid.settings, "web").get("replicas")).toEqual({ path: "web.replicas", value: 4, default: 1, apply: "staged" });
+  expect(serviceSettingRows(overlaid.settings, "web").get("privateDns")?.value).toBe("web");
+
+  const unsetMarks = marksOf({ command: "edit", environment, expect: 3, changes: [
+    { op: "set", path: "web.replicas", value: 4 },
+    { op: "unset", path: "web.replicas" },
+  ] });
+  const reverted = showPending(canvas, unsetMarks);
+  expect(serviceSettingRows(reverted.settings, "web").get("replicas")).toEqual({ path: "web.replicas", value: 1, default: 1, apply: "staged" });
 });

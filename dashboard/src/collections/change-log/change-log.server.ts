@@ -20,8 +20,8 @@ export class OrganizationChangeLogFailure extends Data.TaggedError("Organization
  * the source tables that logged changes, so the change stream can still name their collections.
  */
 export type ChangeWindow =
-  | { kind: "full"; cursor: string; sourceTables: ChangeSource[] }
-  | { kind: "delta"; cursor: string; sourceTables: ChangeSource[]; changed: string[]; deleted: string[] };
+  | { kind: "full"; cursor: string; maxXid?: string; sourceTables: ChangeSource[] }
+  | { kind: "delta"; cursor: string; maxXid?: string; sourceTables: ChangeSource[]; changed: string[]; deleted: string[] };
 
 /**
  * The cursor is the xid horizon, not the seq: seq order is insert order, so a transaction
@@ -43,6 +43,7 @@ export const readChangeWindow = Effect.fn("OrganizationChangeLog.readWindow")(fu
   // Source tables are ChangeSource: only the triggers attached to changeSources' tables write the log.
   const [window] = yield* database.drizzle.execute<{
     cursor: string;
+    maxXid: string | null;
     expired: boolean;
     sourceTables: ChangeSource[];
     fullRead: boolean;
@@ -57,6 +58,7 @@ export const readChangeWindow = Effect.fn("OrganizationChangeLog.readWindow")(fu
         input.sourceTables ? inArray(change.sourceTable, [...input.sourceTables]) : undefined,
       )})
     select (select xid::text from horizon) as "cursor",
+      (select max(xid)::text from logged) as "maxXid",
       coalesce(${since}::xid8 < (select min(${change.xid}) from ${change}), false) as "expired",
       array(select distinct source_table from logged) as "sourceTables",
       coalesce((select bool_or(all_rows) from logged), false) as "fullRead",
@@ -64,9 +66,10 @@ export const readChangeWindow = Effect.fn("OrganizationChangeLog.readWindow")(fu
       array(select distinct unnest(deleted_ids) from logged) as "deleted"
   `, "objects").pipe(Effect.mapError((cause) => new OrganizationChangeLogFailure({ cause })));
   if (!window) return yield* new OrganizationChangeLogFailure({ cause: "The change window query returned no row." });
-  const { cursor, sourceTables, changed, deleted } = window;
-  if (input.since === undefined || window.fullRead || window.expired) return { kind: "full", cursor, sourceTables } satisfies ChangeWindow;
-  return { kind: "delta", cursor, sourceTables, changed, deleted } satisfies ChangeWindow;
+  const { cursor, maxXid, sourceTables, changed, deleted } = window;
+  const latest = maxXid === null ? {} : { maxXid };
+  if (input.since === undefined || window.fullRead || window.expired) return { kind: "full", cursor, ...latest, sourceTables } satisfies ChangeWindow;
+  return { kind: "delta", cursor, ...latest, sourceTables, changed, deleted } satisfies ChangeWindow;
 });
 
 /** A cursor at the current horizon, so reading from it sees only changes that commit afterwards. */
