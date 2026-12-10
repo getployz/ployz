@@ -26,6 +26,7 @@ export function nodeDestination(
           serviceId: node.id,
         },
         search: { tab: page },
+        resetScroll: false,
       })
     : linkOptions({
         to: ENVIRONMENT_RESOURCE_ROUTE_TO,
@@ -36,5 +37,6 @@ export function nodeDestination(
           resourceId: node.id,
         },
         search: {},
+        resetScroll: false,
       });
 }

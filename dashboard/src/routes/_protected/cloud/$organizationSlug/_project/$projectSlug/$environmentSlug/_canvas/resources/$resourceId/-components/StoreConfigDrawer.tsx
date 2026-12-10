@@ -368,7 +368,7 @@ function ConfigDanger({ state, params, version }: { state: StoreConfig; params: 
 
   function remove() {
     writer.commit({ command: "delete_config", environment: state.environment, config: config.name });
-    void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev });
+    void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev, resetScroll: false });
   }
 
   return (

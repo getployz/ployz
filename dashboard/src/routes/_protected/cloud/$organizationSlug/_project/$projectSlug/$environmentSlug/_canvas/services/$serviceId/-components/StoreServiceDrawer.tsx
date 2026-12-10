@@ -204,7 +204,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
         <ServiceMoveAlert move={move} />
         <Tabs value={activeTab}
           onValueChange={(value) => {
-            if (Schema.is(servicePageSchema)(value)) void navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true });
+            if (Schema.is(servicePageSchema)(value)) void navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true, resetScroll: false });
           }}
           className="flex min-h-0 flex-1 flex-col overflow-visible sm:overflow-clip">
           <TabsList variant="line" className="-mx-4 max-w-none shrink-0 overflow-x-auto sm:mx-0 sm:max-w-full">
@@ -234,7 +234,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
                     vcpuLimit={vcpuLimit} volume={managedVolume}
                     onRange={(next) => {
                       const fallback = next.from === DEFAULT_RANGE.from && next.to === DEFAULT_RANGE.to;
-                      void navigate({ search: (prev) => ({ ...prev, from: fallback ? undefined : next.from, to: fallback ? undefined : next.to }), replace: true });
+                      void navigate({ search: (prev) => ({ ...prev, from: fallback ? undefined : next.from, to: fallback ? undefined : next.to }), replace: true, resetScroll: false });
                     }}
                     healthcheck={healthcheck} />
                 ) : null}

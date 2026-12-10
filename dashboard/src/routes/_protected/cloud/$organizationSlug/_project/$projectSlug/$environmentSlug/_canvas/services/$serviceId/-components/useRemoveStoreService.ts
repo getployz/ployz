@@ -16,7 +16,7 @@ function useCloseService() {
   const navigate = useNavigate();
   return {
     params,
-    close: () => void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, replace: true, search: (prev) => prev }),
+    close: () => void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, replace: true, search: (prev) => prev, resetScroll: false }),
   };
 }
 

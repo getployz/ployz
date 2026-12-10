@@ -149,14 +149,15 @@ function CanvasFlowShell({
 
   return (
     <ReactFlowProvider
-      initialNodes={initial.nodes}
-      initialEdges={initial.edges}
+      defaultNodes={initial.nodes}
+      defaultEdges={initial.edges}
       initialWidth={1200}
       initialHeight={800}
       fitView={initial.fitView}
       initialFitViewOptions={CANVAS_FIT_VIEW}
       initialMinZoom={CANVAS_MIN_ZOOM}
       initialMaxZoom={1.25}
+      zIndexMode="manual"
     >
       <CanvasFlow
         organizationId={organizationId}
@@ -165,6 +166,8 @@ function CanvasFlowShell({
         canvasGroups={canvasGroups}
         placements={placements}
         store={store}
+        initialNodes={initial.nodes}
+        initialEdges={initial.edges}
       />
     </ReactFlowProvider>
   );

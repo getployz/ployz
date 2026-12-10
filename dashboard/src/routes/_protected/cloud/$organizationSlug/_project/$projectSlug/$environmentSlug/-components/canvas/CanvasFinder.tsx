@@ -44,7 +44,7 @@ export function CanvasFinder({ nodes }: { nodes: NavigationNode[] }) {
         Find
         <Kbd>/</Kbd>
       </Button>
-      <CommandDialog open={open} onOpenChange={setOpen} title="Find a resource"
+      <CommandDialog open={open} onOpenChange={setOpen} modal="trap-focus" title="Find a resource"
         description="Open a service, volume or config" className="max-w-md">
         {open ? (
           <Command label="Resources">

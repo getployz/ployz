@@ -9,6 +9,7 @@ import {
   ReactFlow,
   useReactFlow,
   useStore,
+  useStoreApi,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useHydrated, useLoaderData, useParams, useRouter } from "@tanstack/react-router";
@@ -139,6 +140,8 @@ type CanvasFlowProps = {
   /** The nodes drawn without a stored place, where they are drawn; the canvas keeps those places. */
   placements: readonly CanvasPlacement[];
   store: StoreCanvas;
+  initialNodes?: CanvasResourceNode[];
+  initialEdges?: ReturnType<typeof buildScopedServiceEdges>;
 };
 
 export const CanvasFlow = memo(function CanvasFlow(props: CanvasFlowProps) {
@@ -146,7 +149,7 @@ export const CanvasFlow = memo(function CanvasFlow(props: CanvasFlowProps) {
   const environment = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM }).store;
   return (
     <CanvasNodeStoreProvider
-      organizationSlug={params.organizationSlug}
+      params={params}
       environmentId={props.environmentId}
       environment={environment}
     >
@@ -162,6 +165,8 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
   canvasGroups,
   placements,
   store,
+  initialNodes,
+  initialEdges,
 }: CanvasFlowProps) {
   const [flowReady, setFlowReady] = useState(false);
   // A Service link says why it exists while hovered, and stays saying it once clicked, until the pane is.
@@ -188,32 +193,77 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
   const listShown = hydrated && mobile;
 
   const flow = useReactFlow<CanvasResourceNode>();
+  const storeApi = useStoreApi<CanvasResourceNode>();
   const flowWidth = useStore((state) => state.width);
   const flowHeight = useStore((state) => state.height);
 
+  const initialMountRef = useRef({
+    store,
+    canvasPositions,
+    environmentId,
+    canvasGroups,
+    nodes: initialNodes,
+    edges: initialEdges,
+  });
+
   const canvasNodes = useUnchangedNodes(useMemo(
-    () => graphShown
-      ? buildStoreNodes(store, canvasPositions, environmentId, {
+    () => {
+      if (!graphShown) return EMPTY_NODES;
+      const init = initialMountRef.current;
+      if (
+        init.nodes !== undefined &&
+        effectiveActiveGroupId === null &&
+        editingGroupId === null &&
+        store === init.store &&
+        canvasPositions === init.canvasPositions &&
+        environmentId === init.environmentId &&
+        canvasGroups === init.canvasGroups
+      ) {
+        return init.nodes;
+      }
+      return buildStoreNodes(store, canvasPositions, environmentId, {
         groups: canvasGroups,
         activeGroupId: effectiveActiveGroupId,
         editingGroupId,
-      })
-      : EMPTY_NODES,
+      });
+    },
     [graphShown, store, canvasPositions, environmentId, canvasGroups, effectiveActiveGroupId, editingGroupId],
   ));
 
   const syncedNodesRef = useRef<CanvasResourceNode[]>(canvasNodes);
   useLayoutEffect(() => {
-    if (!graphShown) return;
-    if (syncedNodesRef.current === canvasNodes) return;
+    if (!graphShown) {
+      syncedNodesRef.current = EMPTY_NODES;
+      return;
+    }
     if (dragSessionRef.current !== null) return;
+    const state = storeApi.getState();
+    // Skip redundant setNodes on initial mount when ReactFlowProvider already initialized the same nodes,
+    // while still repopulating after a <ReactFlow> unmount/remount reset (mobile <-> desktop or StrictMode).
+    if (syncedNodesRef.current === canvasNodes && state.hasDefaultNodes && state.nodes.length === canvasNodes.length) {
+      return;
+    }
     syncedNodesRef.current = canvasNodes;
+    if (!state.hasDefaultNodes) storeApi.setState({ hasDefaultNodes: true });
     flow.setNodes(canvasNodes);
-  }, [graphShown, canvasNodes, flow]);
+  }, [graphShown, canvasNodes, flow, storeApi]);
 
   const scopedEdges = useMemo(
-    () => graphShown ? buildScopedServiceEdges(store.services, canvasGroups, canvasPositions, effectiveActiveGroupId) : EMPTY_EDGES,
-    [graphShown, store.services, canvasGroups, canvasPositions, effectiveActiveGroupId],
+    () => {
+      if (!graphShown) return EMPTY_EDGES;
+      const init = initialMountRef.current;
+      if (
+        init.edges !== undefined &&
+        effectiveActiveGroupId === null &&
+        store === init.store &&
+        canvasPositions === init.canvasPositions &&
+        canvasGroups === init.canvasGroups
+      ) {
+        return init.edges;
+      }
+      return buildScopedServiceEdges(store.services, canvasGroups, canvasPositions, effectiveActiveGroupId);
+    },
+    [graphShown, store, canvasGroups, canvasPositions, effectiveActiveGroupId],
   );
 
   const edges = useMemo(() => {
@@ -221,6 +271,21 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
     return scopedEdges.map((edge) => edge.type === "service" && (edge.id === hoveredEdge || edge.id === pickedEdge)
       ? { ...edge, markerEnd: SHOWN_ARROW, data: { ...edge.data, shown: true } } : edge);
   }, [scopedEdges, hoveredEdge, pickedEdge]);
+
+  const syncedEdgesRef = useRef(edges);
+  useLayoutEffect(() => {
+    if (!graphShown) {
+      syncedEdgesRef.current = EMPTY_EDGES;
+      return;
+    }
+    const state = storeApi.getState();
+    if (syncedEdgesRef.current === edges && state.hasDefaultEdges && state.edges.length === edges.length) {
+      return;
+    }
+    syncedEdgesRef.current = edges;
+    if (!state.hasDefaultEdges) storeApi.setState({ hasDefaultEdges: true });
+    flow.setEdges(edges);
+  }, [graphShown, edges, flow, storeApi]);
 
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
 
@@ -714,8 +779,6 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
           >
             <ReactFlow
               key={`${params.projectSlug}/${params.environmentSlug}`}
-              defaultNodes={canvasNodes}
-              edges={edges}
               defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
               edgeTypes={canvasEdgeTypes}
               nodeTypes={canvasNodeTypes}

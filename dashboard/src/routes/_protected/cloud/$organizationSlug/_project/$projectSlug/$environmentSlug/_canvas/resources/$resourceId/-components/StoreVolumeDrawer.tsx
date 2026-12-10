@@ -158,7 +158,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   async function move(choice: MoveChoice) {
     await writer.commit(stageMoveCommand({ environment, service: choice.service, volume, volumes, to: choice.to.id,
       maxDowntimeSecs: choice.maxDowntimeSecs, keepMirror: choice.keepMirror }));
-    void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev });
+    void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev, resetScroll: false });
   }
 
   async function restore(snapshot: ListedSnapshot, keepAsNew: boolean) {
@@ -174,7 +174,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
       throw error;
     });
     restoreRun.mutate({ volumeId: staged.volume.id, terms, step: approved.approval, expiresAt: approved.expiresAt });
-    void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev });
+    void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev, resetScroll: false });
   }
 
   const undoRestore = (staged: RestoreStaged) => writer.commit(undoRestoreCommand(environment, staged, volume.name)).then(() => undefined, () => undefined);
@@ -204,8 +204,8 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
         <Tabs value={page}
           onValueChange={(value) => {
             if (!Schema.is(volumePageSchema)(value)) return;
-            if (copy !== null) void navigate({ params: { ...params, resourceId: volume.id }, search: (prev) => ({ ...prev, tab: value }) });
-            else void navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true });
+            if (copy !== null) void navigate({ params: { ...params, resourceId: volume.id }, search: (prev) => ({ ...prev, tab: value }), resetScroll: false });
+            else void navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true, resetScroll: false });
           }}
           className="flex min-h-0 flex-1 flex-col overflow-visible sm:overflow-clip">
           <TabsList variant="line" className="-mx-4 max-w-none shrink-0 overflow-x-auto sm:mx-0 sm:max-w-full">
@@ -360,7 +360,7 @@ function StoreVolumeDanger({ state, params, version, environmentId, volumes }: {
   function remove() {
     // Staged: the canvas marks it Removing, and a Deploy that deletes its data asks first.
     writer.commit({ command: "remove_volume", environment: state.environment, volume: volume.name });
-    void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev });
+    void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev, resetScroll: false });
   }
 
   return (

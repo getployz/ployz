@@ -23,7 +23,9 @@ export function CanvasNodeList({
         {services.map((service) => (
           <div key={service.service.id}>
             <StoreServiceCard {...service} selected={service.service.id === selectedNodeId} compact className="block" />
-            <ServiceTrays trays={service.trays} configTrays={service.configTrays} selectedNodeId={selectedNodeId} />
+            {service.trays.length > 0 || service.configTrays.length > 0 ? (
+              <ServiceTrays trays={service.trays} configTrays={service.configTrays} selectedNodeId={selectedNodeId} />
+            ) : null}
           </div>
         ))}
         {unmountedVolumes.map((volume) => (
