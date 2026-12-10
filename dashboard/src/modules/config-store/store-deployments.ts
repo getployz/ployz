@@ -238,11 +238,11 @@ export function shownValue(value: JsonValue): string {
   });
 }
 
-const invisible = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const invisible = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 function shownText(text: string): string {
-  if (!invisible.test(text) && text.trim() === text) return text;
-  return JSON.stringify(text).replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => `\\u{${c.codePointAt(0)?.toString(16)}}`);
+  if (text.search(invisible) === -1 && text.trim() === text) return text;
+  return JSON.stringify(text).replace(invisible, (c) => `\\u{${c.codePointAt(0)?.toString(16)}}`);
 }
 
 /** The Deployment as a Cancel the Store hasn't answered shows it: Cancelling, while it still runs or waits. */

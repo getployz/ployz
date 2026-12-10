@@ -115,6 +115,7 @@ it("quotes a value whose difference would otherwise be invisible", () => {
   expect(shownValue("line\r")).toBe("\"line\\r\"");
   expect(shownValue("hel\u200blo")).toBe("\"hel\\u{200b}lo\"");
   expect(shownValue("a\u2028b")).toBe("\"a\\u{2028}b\"");
+  expect(shownValue("a\u0085b")).toBe("\"a\\u{85}b\"");
 });
 
 it("words a secret as Sealed, or as needing a value until it has one", () => {
