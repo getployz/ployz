@@ -59,7 +59,7 @@ ployz.ts → shop / staging
   + worker       New Service
   ~ web          replicas 1 → 2
   ! web.memory   changed in the dashboard since 3f2a91c (2); applying sets 1
-  - cron         Removed from ployz.ts
+  - cron         Not in ployz.ts
   · STRIPE_KEY   not set: ployz set web.env.STRIPE_KEY --secret
 4 changes.
 ```

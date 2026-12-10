@@ -608,10 +608,10 @@ fn rows_out(
             ProjectChangeKind::Remove => lines.push((
                 '-',
                 change.name.clone(),
-                if change.destructive {
-                    format!("Removed from {}, with its data", project.source)
+                if change.node == ProjectNode::Volume {
+                    format!("Not in {}, deleted with its data", project.source)
                 } else {
-                    format!("Removed from {}", project.source)
+                    format!("Not in {}", project.source)
                 },
             )),
             ProjectChangeKind::Change => {
@@ -623,7 +623,11 @@ fn rows_out(
                         lines.push((
                             '!',
                             format!("{}.{}", change.name, field.field),
-                            format!("changed in the dashboard since {since} ({from}); applying sets {to}"),
+                            if field.to.is_none() {
+                                format!("changed in the dashboard since {since} ({from}); applying removes it")
+                            } else {
+                                format!("changed in the dashboard since {since} ({from}); applying sets {to}")
+                            },
                         ));
                     } else if field.from.is_none() {
                         plain.push(format!("{} {to}", field.field));
