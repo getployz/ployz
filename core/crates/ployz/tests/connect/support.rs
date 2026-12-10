@@ -194,6 +194,9 @@ pub(crate) struct DiscoveryService {
     copies: Arc<Mutex<BTreeMap<ContainerId, ployz_core::ContainerObservation>>>,
     proxies: Arc<Proxies>,
     pub(super) management_clients: Arc<Mutex<Vec<ployz_core::ManagementClientLabel>>>,
+    pub(super) management_client_outcome:
+        Arc<Mutex<Option<Result<ployz_core::SetManagementClientResponse, RpcError>>>>,
+    pub(super) management_client_requests: Arc<Mutex<Vec<ployz_core::SetManagementClientRequest>>>,
     /// Inspect fails, so who manages the Machine can't be read.
     pub(super) inspect_fails: bool,
     /// How many Forgets fail as unavailable, before any of them deletes a row.
@@ -286,6 +289,8 @@ impl DiscoveryService {
             copies: Arc::default(),
             proxies: Arc::default(),
             management_clients: Arc::default(),
+            management_client_outcome: Arc::default(),
+            management_client_requests: Arc::default(),
             inspect_fails: false,
             forget_failures: Arc::new(AtomicUsize::new(0)),
             register_error: Arc::new(Mutex::new(None)),
@@ -753,10 +758,25 @@ impl FakeMachine for DiscoveryService {
             received.notify_one();
             std::future::pending::<()>().await;
         }
-        let _ = request;
-        Err(Status::unimplemented(
-            "set_management_client is not used by this fixture",
-        ))
+        let outcome = self.management_client_outcome.lock().unwrap().clone();
+        let Some(outcome) = outcome else {
+            let _ = request;
+            return Err(Status::unimplemented(
+                "set_management_client is not used by this fixture",
+            ));
+        };
+        let request = request
+            .into_inner()
+            .decode_request()
+            .map_err(|error| Status::invalid_argument(error.to_string()))?;
+        let RpcRequestBody::SetManagementClient(body) = request.body else {
+            return Err(Status::invalid_argument("expected SetManagementClient"));
+        };
+        self.management_client_requests.lock().unwrap().push(body);
+        match outcome {
+            Ok(response) => reply(response),
+            Err(error) => reply(error),
+        }
     }
 
     async fn mint_build_grant(
