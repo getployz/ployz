@@ -5,7 +5,7 @@
 //! `PLOYZ_STORE_TEST_POSTGRES` to time it on Postgres, as Cloud runs.
 //!
 //! ```text
-//! cargo nextest run -p ployz-store -E 'binary(record_perf)' --run-ignored all --no-capture
+//! cargo nextest run -p ployz-store -E 'binary(integration) & test(/^record_perf::/)' --run-ignored all --no-capture
 //! ```
 
 use std::time::{Duration, Instant};

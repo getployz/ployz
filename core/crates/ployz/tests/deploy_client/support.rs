@@ -33,7 +33,7 @@ use tokio::net::TcpListener;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{Request, Response, Status, Streaming, transport::Server};
 
-use crate::support::{inspect_telemetry as inspect_telemetry_fixture, memory};
+use super::{inspect_telemetry_fixture, memory};
 pub(super) use memory::connected_in_memory;
 
 #[path = "../support/build.rs"]

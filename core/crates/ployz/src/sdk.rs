@@ -2276,6 +2276,14 @@ pub(crate) fn preparation_error(
 
 /// The mock Machine RPC the SDK's flow tests share with `tests/deploy_client`.
 #[cfg(test)]
+#[path = "../tests/support/inspect_telemetry.rs"]
+mod inspect_telemetry_fixture;
+
+#[cfg(test)]
+#[path = "../tests/support/memory.rs"]
+mod memory;
+
+#[cfg(test)]
 #[path = "../tests/deploy_client/support.rs"]
 #[expect(
     dead_code,
