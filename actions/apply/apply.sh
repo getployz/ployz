@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Applies the plan saved on the merged pull request's last commit, as its comment showed it. ployz refuses it
-# if ployz.ts or the Environment changed since. A push with no pull request applies the file as it is, and
-# anything it removes waits for someone to run ployz apply.
 set -euo pipefail
 
 merged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
