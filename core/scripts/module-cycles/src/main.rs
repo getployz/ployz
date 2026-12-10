@@ -111,10 +111,7 @@ impl Crate {
                 continue;
             }
             if let (Some(top), Some(name)) = (top, defined_name(item)) {
-                self.defines
-                    .entry(top.to_owned())
-                    .or_default()
-                    .insert(name);
+                self.defines.entry(top.to_owned()).or_default().insert(name);
             }
             if scope.is_empty() {
                 self.read_root_item(item);
@@ -171,7 +168,7 @@ impl Crate {
             syn::Item::Mod(module) => {
                 self.tops.insert(module.ident.to_string());
             }
-            syn::Item::Use(used) if !matches!(used.vis, syn::Visibility::Inherited) => {
+            syn::Item::Use(used) => {
                 self.read_root_use(&used.tree, None);
             }
             _ => {}
@@ -233,7 +230,9 @@ impl Crate {
             } else {
                 names.get(&found.name)
             };
-            if let Some(target) = target.filter(|target| **target != found.from) {
+            if let Some(target) =
+                target.filter(|target| **target != found.from && self.tops.contains(*target))
+            {
                 edges
                     .entry((found.from.clone(), target.clone()))
                     .or_default()
@@ -444,15 +443,30 @@ fn defined_name(item: &syn::Item) -> Option<String> {
 
 fn is_test(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|attr| {
-        let syn::Meta::List(list) = &attr.meta else {
-            return false;
-        };
-        if !list.path.is_ident("cfg") {
-            return false;
-        }
-        let idents = idents(list.tokens.clone());
-        idents.iter().any(|ident| ident == "test") && !idents.iter().any(|ident| ident == "not")
+        attr.path().is_ident("cfg")
+            && attr
+                .parse_args::<syn::Meta>()
+                .is_ok_and(|cfg| requires_test(&cfg))
     })
+}
+
+fn requires_test(cfg: &syn::Meta) -> bool {
+    match cfg {
+        syn::Meta::Path(path) => path.is_ident("test"),
+        syn::Meta::List(list) if list.path.is_ident("all") || list.path.is_ident("any") => {
+            let Ok(parts) = list.parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+            ) else {
+                return false;
+            };
+            if list.path.is_ident("all") {
+                parts.iter().any(requires_test)
+            } else {
+                !parts.is_empty() && parts.iter().all(requires_test)
+            }
+        }
+        _ => false,
+    }
 }
 
 fn is_doc(tokens: &TokenStream) -> bool {
@@ -462,17 +476,6 @@ fn is_doc(tokens: &TokenStream) -> bool {
         (Some(TokenTree::Ident(ident)), Some(TokenTree::Punct(punct)))
             if ident == "doc" && punct.as_char() == '='
     )
-}
-
-fn idents(tokens: TokenStream) -> Vec<String> {
-    tokens
-        .into_iter()
-        .flat_map(|token| match token {
-            TokenTree::Ident(ident) => vec![ident.to_string()],
-            TokenTree::Group(group) => idents(group.stream()),
-            _ => Vec::new(),
-        })
-        .collect()
 }
 
 fn path_attr(attrs: &[syn::Attribute]) -> Option<String> {
@@ -558,7 +561,11 @@ mod tests {
         let dir = env::temp_dir().join(format!(
             "module-cycles-{}-{}",
             std::process::id(),
-            files.iter().map(|(_, text)| text.len()).sum::<usize>()
+            files.iter().map(|(_, text)| text).fold(0u64, |hash, text| {
+                text.bytes().fold(hash, |hash, byte| {
+                    hash.wrapping_mul(31).wrapping_add(byte.into())
+                })
+            })
         ));
         let _ = fs::remove_dir_all(&dir);
         for (path, text) in files {
@@ -570,22 +577,42 @@ mod tests {
     }
 
     #[test]
-    fn a_loop_through_a_root_glob_and_super_is_found() {
-        let dir = crate_with(&[
-            ("lib.rs", "mod a;\nmod b;\npub use a::*;\npub use b::*;\n"),
-            ("a.rs", "pub struct A(pub crate::B);\n"),
-            ("b.rs", "mod inner;\npub struct B;\n"),
-            ("b/inner.rs", "fn f(_: super::super::A) {}\n"),
-        ]);
-        let report = check_crate(&dir).unwrap();
-        assert!(report.contains("modules in a loop: a, b"), "{report}");
+    fn a_loop_is_found() {
+        let crates: [&[(&str, &str)]; 3] = [
+            &[
+                ("lib.rs", "mod a;\nmod b;\npub use a::*;\npub use b::*;\n"),
+                ("a.rs", "pub struct A(pub crate::B);\n"),
+                ("b.rs", "mod inner;\npub struct B;\n"),
+                ("b/inner.rs", "fn f(_: super::super::A) {}\n"),
+            ],
+            &[
+                ("lib.rs", "mod a;\nmod b;\nuse b::B;\n"),
+                ("a.rs", "pub struct A(crate::B);\n"),
+                ("b.rs", "pub struct B;\nfn f(_: crate::a::A) {}\n"),
+            ],
+            &[
+                ("lib.rs", "mod a;\nmod b;\n"),
+                (
+                    "a.rs",
+                    "pub struct A;\n#[cfg(any(test, feature = \"x\"))]\nfn f(_: crate::b::B) {}\n",
+                ),
+                ("b.rs", "pub struct B;\nfn f(_: crate::a::A) {}\n"),
+            ],
+        ];
+        for files in crates {
+            let report = check_crate(&crate_with(files)).unwrap();
+            assert!(report.contains("modules in a loop: a, b"), "{report}");
+        }
     }
 
     #[test]
     fn test_code_and_one_way_edges_are_no_loop() {
         let dir = crate_with(&[
             ("lib.rs", "pub mod a;\npub mod b;\n"),
-            ("a.rs", "pub struct A;\n#[cfg(test)]\nmod tests { use crate::b::B; }\n"),
+            (
+                "a.rs",
+                "pub struct A;\n#[cfg(test)]\nmod tests { use crate::b::B; }\n",
+            ),
             (
                 "b.rs",
                 "#[derive(Debug)]\n#[serde(with = \"crate::a::A\")]\npub struct B(crate::a::A);\n",
