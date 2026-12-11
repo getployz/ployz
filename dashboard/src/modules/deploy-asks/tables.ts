@@ -23,6 +23,7 @@ export const deployAsks = pgTable(
     reason: text("reason").notNull().$type<DeployAskReason>(),
     keys: jsonb("keys").notNull().$type<AskedKey[]>(),
     upload: jsonb("upload").$type<UploadedSource | null>(),
+    services: jsonb("services").notNull().default([]).$type<string[]>(),
     message: text("message"),
     afterNumber: integer("after_number"),
     settled: text("settled").$type<DeployAskSettled>(),

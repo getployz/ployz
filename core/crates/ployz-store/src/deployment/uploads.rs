@@ -187,6 +187,8 @@ fn lineage<'a>(
         .find_map(|(at, deployment)| own(deployment, service).map(|digest| (at, digest)))
 }
 
+pub(crate) type SentUpload<'a> = (UploadedSource, &'a [ServiceName]);
+
 /// What a Deployment admitted with `upload` builds its target Services without a
 /// source from: the upload it carries, and each such Service's digest by lineage.
 /// A new upload is every one's, or only the named ones', each other one keeping
@@ -197,7 +199,7 @@ pub(crate) fn admitted(
     environment: &EnvironmentId,
     intent: &SavedEnvironmentIntent,
     frozen: &Frozen,
-    upload: Option<(UploadedSource, &[ServiceName])>,
+    upload: Option<SentUpload<'_>>,
 ) -> Result<(Option<UploadedSource>, Option<ServiceUploads>), RpcError> {
     let sourceless: Vec<&SavedServiceIntent> = intent
         .services

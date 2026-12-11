@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "fd101129-33f6-4b72-894e-d3f40a2a112c",
+  "prevIds": [
+    "de34b949-9dda-4dd6-9099-3b2455e47559"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "deploy_asks",
+        "services"
+      ],
+      "writes": [
+        "s|col|public.deploy_asks.services",
+        "n|col|public.deploy_asks.services",
+        "e|col|public.deploy_asks.services"
+      ],
+      "reads": [
+        "n|tbl|public.deploy_asks",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deploy_asks",
+        "name": "services",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'[]'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

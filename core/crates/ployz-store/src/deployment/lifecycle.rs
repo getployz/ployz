@@ -40,7 +40,7 @@ pub(crate) fn admit(
     (admission, services, upload, message): (
         Admission<'_>,
         &[ServiceName],
-        Option<(UploadedSource, &[ServiceName])>,
+        Option<super::uploads::SentUpload<'_>>,
         Option<String>,
     ),
     at: &scope::Environment,

@@ -5177,6 +5177,81 @@ fn each_service_builds_from_its_own_upload_and_cloud_keeps_it() {
     assert_eq!(kept(&[1, 2, 6, 31, 99]), [true, false, true, true]);
 }
 
+#[test]
+fn a_carried_upload_reaches_only_the_services_its_deploy_named() {
+    let (store, who) = shop();
+    let create = |n: u8, name: &str| {
+        store
+            .write(
+                &who,
+                &CreateService {
+                    id: ServiceLineageId::parse(format!("00000000-0000-4000-8000-00000000000{n}"))
+                        .unwrap(),
+                    environment: EnvironmentRef::default(),
+                    name: ServiceName::parse(name).unwrap(),
+                    image: None,
+                    template: None,
+                },
+            )
+            .unwrap();
+    };
+    create(6, "front");
+    create(7, "back");
+    let deploy = |n: u8, upload: char, named: &[&str]| {
+        store.write_trusted(
+            &who,
+            &Admit::Deploy(Deploy {
+                id: id(n),
+                environment: EnvironmentRef::default(),
+                services: Vec::new(),
+                version: None,
+                upload: Some(Box::new(digested(upload))),
+                upload_services: named
+                    .iter()
+                    .map(|name| ServiceName::parse(*name).unwrap())
+                    .collect(),
+                accept_volume_loss: Vec::new(),
+                message: None,
+                prune: false,
+                no_prune: false,
+                versions: Vec::new(),
+                copies: Vec::new(),
+                recreate: Vec::new(),
+                rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
+            }),
+            &Trusted::default(),
+        )
+    };
+    let a = runner("cli-a");
+    let own = |name: &str, c: char| (ServiceName::parse(name).unwrap(), Some(digested(c).digest));
+    let run = |n: u8| {
+        let uploads = store.claim(&id(n), &a).unwrap().uploads;
+        store
+            .record(&id(n), &a, RunEvidence::NotExecuted("stopped".into()))
+            .unwrap();
+        uploads
+    };
+    deploy(1, 'a', &[]).unwrap();
+    run(1);
+    deploy(2, 'b', &["back"]).unwrap();
+    assert_eq!(
+        run(2),
+        std::collections::BTreeMap::from([own("back", 'b'), own("front", 'a')])
+    );
+    let refused = deploy(3, 'c', &["nope"]).unwrap_err();
+    assert!(refused.message.contains("nope"), "{}", refused.message);
+    create(8, "worker");
+    let refused = deploy(4, 'c', &["back"]).unwrap_err();
+    assert!(refused.message.contains("worker"), "{}", refused.message);
+    deploy(5, 'c', &["back", "worker"]).unwrap();
+    assert_eq!(
+        run(5),
+        std::collections::BTreeMap::from([own("back", 'c'), own("front", 'a'), own("worker", 'c')])
+    );
+}
+
 /// The Store with an uploaded `app` Service.
 fn uploaded_app() -> (ConfigStore, Actor) {
     let (store, who) = shop();

@@ -18,7 +18,7 @@ import { type Confirm, useDeployTap } from "#/modules/deploy-approval/deploy-she
 import { type Ask, namesReview } from "#/modules/deploy-approval/deploy-tap";
 import { useSaveTap } from "#/modules/deploy-approval/save-sheet";
 type Action = "deploy" | "publish";
-type WaitingUpload = { id: string; upload: UploadedSource; message: string | null };
+type WaitingUpload = { id: string; upload: UploadedSource; services: string[]; message: string | null };
 const NO_PLACEMENT_LOSS: PlacementLoss = { items: [], losesWrites: false, accept: [], version: (version) => version };
 /** A Deploy's own words: what it ships (optional; the Store trims it). */
 type Message = string | null;
@@ -155,7 +155,10 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
   function deployCommand(id: string, { accept, version }: { accept: readonly string[]; version: string }, message: Message, choice: DeployChoice, carried: WaitingUpload | null) {
     const command = admitDeploy(environment, id, { version, acceptVolumeLoss: accept, message: message?.trim() || carried?.message || null });
     if (choice.noPrune) command.no_prune = true;
-    if (carried !== null && carried.id === id) command.upload = carried.upload;
+    if (carried !== null && carried.id === id) {
+      command.upload = carried.upload;
+      if (carried.services.length > 0) command.upload_services = carried.services;
+    }
     return command;
   }
 
