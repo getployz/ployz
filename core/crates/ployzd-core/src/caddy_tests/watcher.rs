@@ -800,16 +800,13 @@ async fn a_down_machine_leaves_caddy(row_changes: bool) {
     if row_changes {
         state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     }
-    let caddy = tokio::time::timeout(DOWN_CHECK * 2, async {
-        loop {
-            match std::fs::read_to_string(&caddyfile) {
-                Ok(caddy) if !caddy.contains("10.210.2.2:80") => return caddy,
-                _ => tokio::time::sleep(Duration::from_millis(20)).await,
-            }
-        }
-    })
-    .await
-    .expect("the Down Machine stayed in the Caddyfile");
+    let caddy = caddyfile_where(
+        &caddyfile,
+        "the Down Machine stayed in the Caddyfile",
+        DOWN_CHECK * 2,
+        |caddy| !caddy.contains("10.210.2.2:80"),
+    )
+    .await;
     assert!(caddy.contains("10.210.1.2:80"), "{caddy}");
 
     shutdown.cancel();
@@ -3202,6 +3199,7 @@ async fn wait_for_caddyfile_without(path: &Path, gone: &str) -> String {
     caddyfile_where(
         path,
         &format!("Caddyfile still contained {gone}"),
+        Duration::from_secs(5),
         |caddyfile| !caddyfile.contains(gone),
     )
     .await
@@ -3211,13 +3209,19 @@ async fn wait_for_caddyfile(path: &Path, expected: &str) -> String {
     caddyfile_where(
         path,
         &format!("Caddyfile never contained {expected}"),
+        Duration::from_secs(5),
         |caddyfile| caddyfile.contains(expected),
     )
     .await
 }
 
-async fn caddyfile_where(path: &Path, what: &str, done: impl Fn(&str) -> bool) -> String {
-    tokio::time::timeout(Duration::from_secs(5), async {
+async fn caddyfile_where(
+    path: &Path,
+    what: &str,
+    within: Duration,
+    done: impl Fn(&str) -> bool,
+) -> String {
+    tokio::time::timeout(within, async {
         loop {
             if let Ok(caddyfile) = std::fs::read_to_string(path)
                 && done(&caddyfile)
