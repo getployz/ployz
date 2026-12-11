@@ -505,7 +505,7 @@ mod tests {
     fn peer(cluster: &ApprovingCluster, octet: u8, signer: Option<&Signer>) -> Machine {
         let mut machine = Machine {
             id: MachineId::random(),
-            name: MachineName::parse(&format!("peer-{octet}")).unwrap(),
+            name: MachineName::parse(format!("peer-{octet}")).unwrap(),
             subnet: format!("10.210.{octet}.0/24").parse().unwrap(),
             public_key: WireGuardPublicKey([octet; 32]),
             ..cluster.admitting.clone()

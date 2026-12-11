@@ -57,35 +57,21 @@ impl LocalMachine {
     ) -> PeersSay<MachineIds> {
         let me = self.record().id();
         let deadline = Instant::now() + PEER_ASK;
-        let viewed = self
-            .machines
-            .as_ref()
-            .and_then(crate::corrosion::MachineView::current);
-        let addresses = |machines: &[ployz_core::Machine]| -> Vec<_> {
-            machines
-                .iter()
-                .map(|machine| (machine.id, machine.management_address()))
-                .collect()
+        let Ok(replicated) = self.replicated() else {
+            return PeersSay::NoAnswer;
         };
-        let peers = match viewed {
-            Some(viewed) => addresses(&viewed.observations),
-            None => {
-                let Ok(replicated) = self.replicated() else {
-                    return PeersSay::NoAnswer;
-                };
-                let Ok(Ok(machines)) =
-                    tokio::time::timeout_at(deadline, replicated.machines()).await
-                else {
-                    return PeersSay::NoAnswer;
-                };
-                addresses(&machines.observations)
-            }
+        let Ok(Ok(machines)) = tokio::time::timeout_at(deadline, replicated.machines()).await
+        else {
+            return PeersSay::NoAnswer;
         };
-        let asks = peers
+        let asks = machines
+            .observations
             .into_iter()
-            .filter(|(id, _)| *id != me)
-            .map(|(id, address)| async move {
-                (id, crate::mesh_peer::baton_status(address, PEER_ASK).await)
+            .filter(|machine| machine.id != me)
+            .map(|machine| async move {
+                let status =
+                    crate::mesh_peer::baton_status(machine.management_address(), PEER_ASK).await;
+                (machine.id, status)
             });
         first_skip(asks, birth, (me, own), deadline).await
     }
