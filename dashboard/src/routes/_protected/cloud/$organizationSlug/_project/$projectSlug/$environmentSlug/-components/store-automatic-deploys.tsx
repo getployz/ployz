@@ -1,6 +1,5 @@
 import { useState } from "react";
 import type { AutoDeployRule, EnvironmentRef, RuleView, Signed } from "@ployz/sdk";
-import { TriangleAlertIcon } from "lucide-react";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { SettingsEmpty } from "#/components/settings/settings-list";
 import { Button } from "#/components/ui/button";
@@ -48,10 +47,8 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
         return (
           <SettingsRow
             key={rule.rule}
-            label={held.length > 0
-              ? <span className="flex items-center gap-2"><TriangleAlertIcon className="size-4 shrink-0 text-warning" /><span>{deploys(rule)} on hold</span></span>
-              : <span className={rule.ended ? "text-muted-foreground" : undefined}>{deploys(rule)}{rule.ended ? " · Revoked" : null}</span>}
-            hint={held.length > 0 ? `${listed(held)} changed. Your next deploy resumes it.`
+            label={<span className={rule.ended ? "text-muted-foreground" : undefined}>{deploys(rule)}{rule.ended ? " · Revoked" : null}</span>}
+            hint={held.length > 0 ? `New ${"branch" in source ? "pushes" : "images"} wait for your next deploy.`
               : rule.ended ? "Your next deploy starts it again."
               : `Deploys ${listed(rule.services.map((service) => service.name))}.`}
             commit="none"

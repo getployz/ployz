@@ -49,8 +49,8 @@ pub(super) fn ls_command(command: Command) -> Command {
         .about("List the Environment's automatic deploy rules")
         .long_about(
             "List each automatic deploy rule: the branch or image repository it deploys from, \
-             its services, and whether it is on, on hold until you deploy a changed service \
-             again, or revoked.",
+             its services, and whether it is on, waits for your next deploy after a service it \
+             covers changed, or revoked.",
         )
 }
 
@@ -66,7 +66,7 @@ pub(super) fn ls(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
     for rule in &rules {
         let tone = match rule.state {
             RuleState::On => Tone::Good,
-            RuleState::OnHold => Tone::Change,
+            RuleState::WaitsForDeploy => Tone::Change,
             RuleState::Revoked => Tone::Muted,
         };
         table.row([

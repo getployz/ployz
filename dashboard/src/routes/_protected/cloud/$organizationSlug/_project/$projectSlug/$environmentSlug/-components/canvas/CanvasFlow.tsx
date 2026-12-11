@@ -1012,7 +1012,10 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
     services: store.services.map(({ service, replicas }) => ({ name: service.name, replicas })),
     home: store.region, volumes: store.volumes, copies: volumeCopies, servers: machines,
   });
-  const sources = useSourceStates(params.organizationSlug, ref);
+  const canvas = useCachedStoreView(params.organizationSlug, canvasQuery(ref));
+  const waiting = canvas?.ok ? [...canvas.value.rule.sources, ...canvas.value.rule.images ?? []].filter((source) => source.paused).map((source) => source.service) : [];
+  const sources = new Map([...useSourceStates(params.organizationSlug, ref)]
+    .map(([id, state]): [string, typeof state] => [id, waiting.includes(state.service) ? { ...state, auto_deploy: false } : state]));
   const images = useImageStates(params.organizationSlug, ref);
   const draftCount = diff.draft_count ?? (diff.holds_staged ? 0 : diff.total_count);
   const hasSomethingToSave = draftCount > 0;
@@ -1023,11 +1026,9 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
     organizationSlug: params.organizationSlug, environmentId: diff.environment.id,
     groups: withCommitRows(staged, deploysAnyway ? sources : notPushedSoon, images), staged: diff.staged_by ?? [], asks, discard: (paths) => actions.discardPaths(paths).then(() => undefined),
   });
-  const canvas = useCachedStoreView(params.organizationSlug, canvasQuery(ref));
   const appliedView = useCachedStoreView(params.organizationSlug, appliedQuery(ref));
   const lastDeployedAt = deployments === undefined ? undefined
     : Math.max(-Infinity, ...[deployments.latest, ...deployments.in_flight].flatMap((deployment) => deployment ? [deployment.admitted_at] : []));
-  const pausedServices = canvas?.ok ? [...canvas.value.rule.sources, ...canvas.value.rule.images ?? []].filter((source) => source.paused).map((source) => source.service) : [];
   const discardNode = (group: ChangeGroup) => group.owner === "placement" ? placements.discard(group.nodeId) : actions.discard(group.discardPath, group.discardTarget);
   const writer = useStoreWriter(params.organizationSlug);
   const stagedCount = placements.groups.reduce((count, group) => count + group.changeCount, draftCount);
@@ -1036,9 +1037,9 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const busy = useStoreBusy(params.organizationSlug, ref);
   const discarding = useStoreDiscarding(params.organizationSlug, ref);
   const shipping = useRef(false);
-  const plain = stagedCount > 0 || undeployedSave !== null || pausedServices.length > 0 || moved.length === 0
+  const plain = stagedCount > 0 || undeployedSave !== null || waiting.length > 0 || moved.length === 0
     || (deployments?.in_flight ?? []).length > 0;
-  const warmDeployPlan = useDeployPlanAhead(params.organizationSlug, ref, diff.version, plain && (stagedCount > 0 || undeployedSave !== null || pausedServices.length > 0 || moved.length > 0));
+  const warmDeployPlan = useDeployPlanAhead(params.organizationSlug, ref, diff.version, plain && (stagedCount > 0 || undeployedSave !== null || moved.length > 0));
   const deploy: typeof actions.deploy = (message, choice) => {
     if (plain) return actions.deploy(message, choice);
     if (shipping.current) return;
@@ -1059,7 +1060,6 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         totalChanges={changes(groups)}
         stagedChanges={stagedCount}
         moves={changes(groups) - changes(staged)}
-        pausedServices={pausedServices}
         waits={waits}
         undeployedSave={undeployedSave}
         ranNothingSave={diff.saved_ran_nothing ? diff.saved : null}

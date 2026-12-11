@@ -120,13 +120,13 @@ pub struct RuleLine {
     pub issued_at: Timestamp,
 }
 
-/// Whether a rule deploys: on, held while a Service it covers changed since it was
-/// signed, or revoked.
+/// Whether a rule deploys: on, waiting for the next deploy because a Service it covers
+/// changed since it was signed, or revoked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RuleState {
     On,
-    OnHold,
+    WaitsForDeploy,
     Revoked,
 }
 
@@ -135,7 +135,7 @@ impl RuleState {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::On => "on",
-            Self::OnHold => "on hold",
+            Self::WaitsForDeploy => "waits for deploy",
             Self::Revoked => "revoked",
         }
     }
@@ -175,7 +175,7 @@ impl RuleView {
                 },
                 state: match kept.ended {
                     true => RuleState::Revoked,
-                    false if self.held.contains(&kept.source) => RuleState::OnHold,
+                    false if self.held.contains(&kept.source) => RuleState::WaitsForDeploy,
                     false => RuleState::On,
                 },
                 services: kept
@@ -973,11 +973,11 @@ pub fn revoked_reason(rule: &AutoDeployRule) -> String {
     )
 }
 
-/// Why a push waits for the rule's next approval.
+/// Why a push waits for the next deploy, which signs the rule again.
 pub(crate) fn reapprove(changed: &[ServiceName]) -> String {
     let names: Vec<&str> = changed.iter().map(ServiceName::as_str).collect();
     format!(
-        "{} changed since the automatic deploy rule was signed. Your next deploy signs a new rule.",
+        "{} changed. Pushes wait for your next deploy.",
         names.join(", ")
     )
 }

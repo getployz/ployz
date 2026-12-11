@@ -140,9 +140,9 @@ that command ran, deploying the same image again is refused: push a new image, o
 approved device.
 
 A server needs to reach the registry whenever it creates a container under the rule, including when
-it takes over containers from a server that left. Changing a setting the rule covers pauses new
-images, and Auto-deploy says **Paused. Your next deploy resumes it.** until a deploy signs the rule
-again.
+it takes over containers from a server that left. After a change to a setting the rule covers,
+new images wait for your next deploy, which signs the rule again. Each waiting image shows on the
+canvas as a change, and Auto-deploy says **New images wait for your next deploy.**
 
 An environment keeps one rule for each repository and branch, so images from `ghcr.io/acme/web`
 and pushes to `main` can each deploy under their own rule. A service stands under one rule at a
