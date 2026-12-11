@@ -60,6 +60,8 @@ export type {
   StepKind,
   TrashAction,
   TrashApproval,
+  TrashIntoApproval,
+  TrashIntoTerms,
   TrashTerms,
   MirrorStopDraft,
   MirrorStopStep,
@@ -111,6 +113,7 @@ import type {
   Signed,
   SourceNeed,
   Timestamp,
+  TrashIntoTerms,
   TrashTerms,
   MirrorStopDraft,
   MirrorStopTerms,
@@ -151,6 +154,12 @@ export function privateAccessApprovalBody(terms: PrivateAccessTerms): string;
  * empties, sorted and each once, by the ployz-core code the Servers run. Throws an Error for malformed terms.
  */
 export function trashApprovalBody(terms: TrashTerms): string;
+
+/**
+ * The approval a passkey answers for `terms`, in canonical form: one Server's Trash entry made the data of the new
+ * Volume `into`, born as `birth`, by the ployz-core code the Servers run. Throws an Error for malformed terms.
+ */
+export function trashIntoApprovalBody(terms: TrashIntoTerms): string;
 
 /** `declaration` in the canonical form its holder signs and a Server checks. Throws an Error for a malformed one. */
 export function recoveryDeclarationBody(declaration: RecoveryDeclaration): string;

@@ -84,6 +84,8 @@ export function marksOf(command: ConfigCommand | BatchCommand): Mark[] {
     case "restore_volume":
     case "restore_backup":
     case "record_restore":
+    case "restore_trash":
+    case "record_trash_restore":
     case "record_failover":
     case "record_start_anyway":
     case "start":
@@ -140,6 +142,8 @@ const KEEPS_REVIEW = {
   restore_volume: false,
   restore_backup: false,
   record_restore: false,
+  restore_trash: false,
+  record_trash_restore: false,
   record_failover: false,
   record_start_anyway: false,
   set_volume_storage: false,

@@ -3,10 +3,11 @@
 //! checks itself. `ployz volume trash` reaches the Server's own socket instead.
 
 use ployz_core::{
-    Claim, EmptyTrashRequest, ListTrashRequest, MachineId, MachineTarget, Replace,
+    Claim, EmptyTrashRequest, ListTrashRequest, MachineId, MachineTarget,
+    ProvisionedVolumeMaximumBytes, RESTORE_TRASH_INTO_CAPABILITY, Replace, RestoreTrashIntoRequest,
     RestoreTrashRequest, RpcError, RpcErrorCode, TRASH_APPROVAL_CAPABILITY, TrashEmptied, TrashId,
-    TrashList, TrashRestore, TrashRestored,
-    authority::{Signed, TrashAction, TrashApproval},
+    TrashList, TrashRestore, TrashRestored, TrashRestoredInto,
+    authority::{Signed, TrashAction, TrashApproval, TrashIntoApproval},
     op,
 };
 use serde::{Deserialize, Serialize};
@@ -103,6 +104,63 @@ impl Session {
                 }
             }
             Ok(outcome)
+        })
+        .await
+    }
+
+    /// Restore the one entry `approval` names on `machine` into the new Volume it names,
+    /// bounded by `bound`. The Server keeps the new Volume hidden until a Deploy creates
+    /// it there. A Server whose Ployz predates it is refused as `unsupported` before it is
+    /// asked.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] when the session is closed, `machine` is not a
+    /// visible Machine Target or isn't the Server `approval` names, its Ployz predates
+    /// restoring into a new Volume, `approval` doesn't open, or the Server refuses it or
+    /// doesn't answer.
+    pub async fn restore_trash_into(
+        &self,
+        machine: &str,
+        bound: ProvisionedVolumeMaximumBytes,
+        approval: Signed<TrashIntoApproval>,
+    ) -> Result<TrashRestoredInto, RpcError> {
+        let target = resolve_target(machine)?;
+        let body = ployz_core::authority::trash::open_into(&approval)
+            .map_err(|refusal| RpcError::invalid_argument(refusal.to_string()))?;
+        let request = RestoreTrashIntoRequest {
+            id: body.id,
+            into: body.into,
+            birth: body.birth,
+            bound,
+            approval: Some(approval),
+        };
+        let mut client = self.client()?;
+        self.until_closed(async {
+            let machines = client.machines().await?;
+            let observed = crate::cluster::visible_machine(&target, &machines)?;
+            if observed.machine.id != body.machine {
+                return Err(RpcError::invalid_argument(format!(
+                    "This approval restores a Trash entry on another Server than {}.",
+                    observed.machine.name
+                )));
+            }
+            if observed
+                .machine
+                .runtime
+                .claim(RESTORE_TRASH_INTO_CAPABILITY)
+                == Claim::Lacks
+            {
+                return Err(RpcError::unsupported(format!(
+                    "{} runs an older Ployz that can't restore its Trash into a new volume. \
+                     Upgrade it to restore here.",
+                    observed.machine.name
+                )));
+            }
+            client
+                .call_shared::<op::RestoreTrashInto>(request, once(&target))
+                .await
+                .map_err(crate::connect::rpc_error)
         })
         .await
     }
