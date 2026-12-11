@@ -216,17 +216,19 @@ where
     let mut swept = PreviewsSwept::default();
     let mut held = Vec::new();
     let mut closing = Vec::new();
-    let asked = machines.iter().filter(|machine| {
-        machine.invites_rpc()
-            && machine
+    let mut listing = Vec::new();
+    for machine in machines {
+        if !machine.invites_rpc()
+            || !machine
                 .machine
                 .runtime
                 .claim(LIST_PREVIEWS_CAPABILITY)
                 .may_ask()
-    });
-    let mut listings = futures_util::stream::iter(asked.map(|machine| {
+        {
+            continue;
+        }
         let id = machine.machine.id;
-        async move {
+        listing.push(async move {
             let listed = client
                 .0
                 .call_shared::<op::ListPreviews>(
@@ -237,9 +239,9 @@ where
                 )
                 .await;
             (id, listed)
-        }
-    }))
-    .buffered(LIST_PREVIEWS_CONCURRENCY);
+        });
+    }
+    let mut listings = futures_util::stream::iter(listing).buffered(LIST_PREVIEWS_CONCURRENCY);
     while let Some((id, listed)) = listings.next().await {
         let Ok(listed) = listed else {
             swept.unanswered.push(id);
