@@ -10,8 +10,6 @@ use std::future::Future;
 use futures_util::StreamExt;
 use ployz_core::{Machine, MachineId, MachineObservation, PartialResult};
 
-/// Maximum concurrent RPCs in flight per fan-out, so a 100–250 Server cluster
-/// does not flood a single HTTP/2 Entry connection with hundreds of streams at once.
 const MAX_IN_FLIGHT: usize = 64;
 
 /// What a fan-out needs to know of a target before it calls it.
