@@ -535,6 +535,9 @@ it.live("an agent's Deploy leaves its changes staged under its name, waits as on
     expect(yield* provided(pendingProposals(ORGANIZATION))).toEqual([]);
     expect(yield* provided(askedStanding(agent, id))).toMatchObject({ status: "presented" });
     expect(yield* provided(linkDeploy(agent, admitDeploy(production, id)))).toMatchObject({ linked: { proposal_id: id, status: "presented" } });
+    const uploaded = { ...admitDeploy(production, crypto.randomUUID()), upload: { digest: "sha256:aa", base: null } };
+    expect(yield* provided(linkDeploy(agent, uploaded))).toMatchObject({ refused: { code: "unsupported", message: expect.stringContaining("can't deploy uploaded code") } });
+    expect(yield* provided(waitingAsks(ORGANIZATION))).toMatchObject([{ id }]);
 
     yield* write(deployAll(ASKED));
     expect(yield* provided(askedStanding(agent, id))).toMatchObject({ status: "approved", deployment_id: ASKED });

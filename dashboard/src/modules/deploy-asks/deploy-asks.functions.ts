@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { Effect, Schema } from "effect";
 import { principalFor } from "#/modules/config-store/config-store.server";
-import { askView, dismissAsks, waitingAsks, waitingUpload } from "#/modules/deploy-asks/deploy-asks.server";
+import { askView, dismissAsks, waitingAsks } from "#/modules/deploy-asks/deploy-asks.server";
 import { requireAccess } from "#/modules/organization/access.server";
 import { authenticated, runActor, strictValidator } from "#/server/tanstack";
 
@@ -21,8 +21,7 @@ export const environmentAsksServerFn = createServerFn({ method: "GET" })
   .handler(({ context, data }) => runActor(context, Effect.gen(function* () {
     const access = yield* requireAccess(context.actor, data.organizationSlug, "org:read", { environment: data.environmentId });
     const asks = yield* waitingAsks(access.organization.id, data.environmentId);
-    const upload = yield* waitingUpload(access.organization.id, data.environmentId);
-    return { asks, upload };
+    return { asks };
   })));
 
 export const dismissAsksServerFn = createServerFn({ method: "POST" })

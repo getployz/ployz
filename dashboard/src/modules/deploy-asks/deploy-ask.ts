@@ -3,7 +3,7 @@ import type { AgentVia, DeploymentSummary, Staged, StagedBy } from "@ployz/sdk";
 export const DEPLOY_ASK_REASONS = ["remote", "ask_first", "destructive", "signature"] as const;
 export type DeployAskReason = (typeof DEPLOY_ASK_REASONS)[number];
 
-export const DEPLOY_ASK_SETTLED = ["deployed", "discarded", "replaced"] as const;
+export const DEPLOY_ASK_SETTLED = ["deployed", "discarded"] as const;
 export type DeployAskSettled = (typeof DEPLOY_ASK_SETTLED)[number];
 
 export type AskedKey = { readonly key: string; readonly at: number };
@@ -23,7 +23,7 @@ export const stagedAs = (by: StagedBy, asker: Asker) =>
 export const stagerName = (by: StagedBy) => by.agent?.client ?? by.name;
 
 export const standing = (
-  ask: { readonly id: string; readonly keys: readonly AskedKey[]; readonly asker: Asker; readonly after: number | null; readonly upload: boolean },
+  ask: { readonly id: string; readonly keys: readonly AskedKey[]; readonly asker: Asker; readonly after: number | null },
   staged: readonly Staged[],
   deployments: readonly DeploymentSummary[],
   changes: number,
@@ -35,7 +35,7 @@ export const standing = (
   const since = deployments
     .filter((deployment) => deployment.number != null && (ask.after === null || deployment.number > ask.after))
     .sort((left, right) => (left.number ?? 0) - (right.number ?? 0));
-  if (ask.keys.length === 0 && !ask.upload) {
+  if (ask.keys.length === 0) {
     const first = since[0];
     if (first !== undefined) return shippedBy(first);
     return changes === 0 ? { status: "discarded", by: null, at: null } : { status: "waiting", count: 0 };
@@ -71,10 +71,10 @@ const reasonText = (reason: DeployAskReason, environment: string) => {
   }
 };
 
-export const askedText = ({ count, others, place, environment, reason, url, upload }: {
-  count: number; others: number; place: string; environment: string; reason: DeployAskReason; url: string; upload: boolean;
+export const askedText = ({ count, others, place, environment, reason, url }: {
+  count: number; others: number; place: string; environment: string; reason: DeployAskReason; url: string;
 }) => [
-  count > 0 ? `Staged ${plural(count, "change")} in ${place}.` : upload ? `Uploaded your source for ${place}.` : `Asked to deploy ${place}.`,
+  count > 0 ? `Staged ${plural(count, "change")} in ${place}.` : `Asked to deploy ${place}.`,
   ...others > 0 ? [`${plural(others, "other staged change")} in ${place} ${others === 1 ? "ships" : "ship"} with ${count > 0 ? "them" : "it"}.`] : [],
   `Not deployed: ${reasonText(reason, environment)}. A person deploys ${count > 0 ? "them" : "it"} from ${url}.`,
   ...count > 0 ? ["They stay staged under your name."] : [],

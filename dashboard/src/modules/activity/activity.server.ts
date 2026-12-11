@@ -14,7 +14,7 @@ import { Database } from "#/server/database.server";
 
 export const ACTIVITY_LIMIT = 200;
 
-const OWN_CHANGES = sql`(jsonb_array_length(a.keys) > 0 or a.upload is not null)`;
+const OWN_CHANGES = sql`jsonb_array_length(a.keys) > 0`;
 
 /** Where a page of Activity starts and what it keeps; `namespaces` null reads every Namespace. */
 export type ActivityFilter = {

@@ -51,7 +51,7 @@ const stand = Effect.fn("DeployAsks.stand")(function* (row: DeployAskRow) {
     Effect.catch(() => Effect.succeed(null)),
   );
   if (view === null || deployments === null) return { row, place, standing: { status: "waiting", count: row.keys.length } satisfies Standing, view };
-  const now = standing({ id: row.id, keys: row.keys, asker: askerOf(row), after: row.afterNumber, upload: row.upload !== null }, view.staged_by ?? [], deployments.deployments, view.total_count);
+  const now = standing({ id: row.id, keys: row.keys, asker: askerOf(row), after: row.afterNumber}, view.staged_by ?? [], deployments.deployments, view.total_count);
   return { row, place, standing: now.status === "waiting" ? now : yield* settle(row, now), view };
 });
 
@@ -91,6 +91,9 @@ const linkOf = Effect.fn("DeployAsks.link")(function* (caller: Caller, id: strin
 export const askDeploy = Effect.fn("DeployAsks.ask")(function* (
   caller: Caller, command: AdmitDeploy, place: { readonly id: string; readonly project: string; readonly name: string }, reason: DeployAskReason,
 ) {
+  if (command.upload != null) {
+    return answer({ refused: refusal("unsupported", "Not deployed: Ployz Cloud can't deploy uploaded code. Push it to Git and turn on automatic deploys, or deploy an image from a computer you've approved.") });
+  }
   const [picked] = Object.keys(command.at ?? {});
   if (picked !== undefined) {
     return answer({ refused: refusal("conflict", `Not deployed: a person picks a commit to deploy. Ask them to open ${picked}'s Source menu in ${place.project}/${place.name} and choose Deploy a version.`) });
@@ -105,37 +108,30 @@ export const askDeploy = Effect.fn("DeployAsks.ask")(function* (
     Effect.catch(() => Effect.succeed(null)),
   );
   const keys = (view?.staged_by ?? []).flatMap((row) => row.path !== undefined && stagedAs(row.by, asker) ? [{ key: row.key, at: row.at }] : []);
-  if (view !== null && view.total_count === 0 && command.upload == null) {
+  if (view !== null && view.total_count === 0) {
     return answer({ refused: refusal("conflict", `Nothing is staged in ${place.project}/${place.name}, so nothing waits for a person. Nothing deployed.`) });
   }
-  const database = yield* Database;
-  const inserted = yield* database.transaction(Effect.gen(function* () {
-    const { drizzle } = yield* Database;
-    const [row] = yield* drizzle.insert(deployAsks).values({
-      id: command.id,
-      organizationId: caller.organization.id,
-      environmentId: place.id,
-      askedByUserId: caller.userId,
-      credentialKind: caller.credential.kind,
-      credentialId: caller.credential.id,
-      client: asker.client,
-      via: asker.via,
-      reason,
-      keys,
-      upload: command.upload ?? null,
-      message: command.message ?? null,
-      afterNumber: newest,
-    }).onConflictDoNothing().returning({ id: deployAsks.id });
-    if (row !== undefined && command.upload != null) yield* replaceWaitingUploads(caller.organization.id, place.id, command.id);
-    return row !== undefined;
-  }));
-  if (!inserted) return yield* askedAgain(caller, command);
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.insert(deployAsks).values({
+    id: command.id,
+    organizationId: caller.organization.id,
+    environmentId: place.id,
+    askedByUserId: caller.userId,
+    credentialKind: caller.credential.kind,
+    credentialId: caller.credential.id,
+    client: asker.client,
+    via: asker.via,
+    reason,
+    keys,
+    afterNumber: newest,
+  }).onConflictDoNothing().returning({ id: deployAsks.id });
+  if (row === undefined) return yield* askedAgain(caller, command);
   const own = view === null ? { own: keys.length, others: 0 } : counts(view, asker);
   const url = yield* linkOf(caller, command.id);
   return answer({
     linked: {
       proposal_id: command.id, status: "presented", url,
-      message: askedText({ count: own.own, others: own.others, place: `${place.project}/${place.name}`, environment: place.name, reason, url, upload: command.upload != null }),
+      message: askedText({ count: own.own, others: own.others, place: `${place.project}/${place.name}`, environment: place.name, reason, url }),
     },
   });
 });
@@ -155,7 +151,7 @@ export const askedAgain = Effect.fn("DeployAsks.again")(function* (caller: Calle
   return answer({
     linked: {
       proposal_id: row.id, status: "presented", url,
-      message: askedText({ count: own.own, others: own.others, place, environment: stood.place?.environment ?? "", reason: row.reason, url, upload: row.upload !== null }),
+      message: askedText({ count: own.own, others: own.others, place, environment: stood.place?.environment ?? "", reason: row.reason, url }),
     },
   });
 });
@@ -169,7 +165,7 @@ export const askStanding = Effect.fn("DeployAsks.standing")(function* (caller: C
   switch (stood.standing.status) {
     case "waiting": return { status: "presented" as const, reason: null };
     case "deployed": return { status: "approved" as const, reason: settledText(stood.standing, { count, place }), deployment_id: stood.standing.deployment.id };
-    case "discarded": return { status: "denied" as const, reason: row.settled === "replaced" ? "A newer deploy with its own upload replaced it." : settledText(stood.standing, { count, place }) };
+    case "discarded": return { status: "denied" as const, reason: settledText(stood.standing, { count, place }) };
   }
 });
 
@@ -182,16 +178,7 @@ export type WaitingAsk = {
   readonly reason: DeployAskReason;
   readonly askedAt: string;
   readonly count: number;
-  readonly upload: boolean;
 };
-
-const replaceWaitingUploads = Effect.fn("DeployAsks.replaceUploads")(function* (organizationId: string, environmentId: string, keepId: string) {
-  const { drizzle } = yield* Database;
-  yield* drizzle.update(deployAsks).set({ settled: "replaced", settledAt: sql`now()` }).where(and(
-    eq(deployAsks.organizationId, organizationId), eq(deployAsks.environmentId, environmentId), isNull(deployAsks.settled),
-    sql`${deployAsks.upload} is not null`, sql`${deployAsks.id} <> ${keepId}`,
-  ));
-});
 
 export const waitingAsks = Effect.fn("DeployAsks.waiting")(function* (organizationId: string, environmentId?: string) {
   const { drizzle } = yield* Database;
@@ -204,21 +191,13 @@ export const waitingAsks = Effect.fn("DeployAsks.waiting")(function* (organizati
     if (stood.standing.status !== "waiting" || stood.place === null) continue;
     waiting.push({
       id: row.id, environmentId: row.environmentId, project: stood.place.project, environment: stood.place.environment,
-      asker: askerOf(row), reason: row.reason, askedAt: row.createdAt.toISOString(), count: stood.standing.count, upload: row.upload !== null,
+      asker: askerOf(row), reason: row.reason, askedAt: row.createdAt.toISOString(), count: stood.standing.count,
     });
   }
   return waiting;
 });
 
 export const settleAsks = (organizationId: string) => waitingAsks(organizationId).pipe(Effect.asVoid);
-
-export const waitingUpload = Effect.fn("DeployAsks.waitingUpload")(function* (organizationId: string, environmentId: string) {
-  const { drizzle } = yield* Database;
-  const [row] = yield* drizzle.select({ id: deployAsks.id, upload: deployAsks.upload, message: deployAsks.message }).from(deployAsks)
-    .where(and(eq(deployAsks.organizationId, organizationId), eq(deployAsks.environmentId, environmentId), isNull(deployAsks.settled), sql`${deployAsks.upload} is not null`))
-    .orderBy(desc(deployAsks.createdAt)).limit(1);
-  return row === undefined || row.upload === null ? null : { id: row.id, upload: row.upload, message: row.message };
-});
 
 export const dismissAsks = Effect.fn("DeployAsks.dismiss")(function* (organizationId: string, environmentId: string, ids: readonly string[], by: string) {
   if (ids.length === 0) return;
@@ -228,14 +207,7 @@ export const dismissAsks = Effect.fn("DeployAsks.dismiss")(function* (organizati
   ));
 });
 
-export const heldAskUploads = Effect.fn("DeployAsks.heldUploads")(function* (organizationId: string) {
-  const { drizzle } = yield* Database;
-  const rows = yield* drizzle.select({ id: deployAsks.id }).from(deployAsks)
-    .where(and(eq(deployAsks.organizationId, organizationId), isNull(deployAsks.settled), sql`${deployAsks.upload} is not null`));
-  return new Set(rows.map((row) => row.id));
-});
-
-const askTitle = (count: number, upload: boolean) => count > 0 ? `Deploy ${count} change${count === 1 ? "" : "s"}` : upload ? "Deploy an upload" : "Deploy staged changes";
+const askTitle = (count: number) => count > 0 ? `Deploy ${count} change${count === 1 ? "" : "s"}` : "Deploy staged changes";
 
 export const askView = Effect.fn("DeployAsks.view")(function* (organizationId: string, id: string) {
   const row = yield* readAsk(organizationId, id);
@@ -246,7 +218,7 @@ export const askView = Effect.fn("DeployAsks.view")(function* (organizationId: s
   const reason = stood.standing.status === "waiting" ? null : settledText(stood.standing, { count: row.keys.length, place: place ?? "this Environment" });
   return {
     id: row.id, status, reason, place,
-    title: askTitle(stood.standing.status === "waiting" ? stood.standing.count : row.keys.length, row.upload !== null),
+    title: askTitle(stood.standing.status === "waiting" ? stood.standing.count : row.keys.length),
     deployment: stood.standing.status === "deployed" ? stood.standing.deployment.number : null,
     deployment_id: stood.standing.status === "deployed" ? stood.standing.deployment.id : null,
   };
@@ -265,7 +237,7 @@ export const waitingAskList = Effect.fn("DeployAsks.waitingList")(function* (cal
   return (yield* waitingAsks(caller.organization.id)).map((ask) => ({
     id: ask.id,
     at: `${ask.project}/${ask.environment}`,
-    steps: [askTitle(ask.count, ask.upload)],
+    steps: [askTitle(ask.count)],
     yours: ask.asker.user === caller.userId,
     asked_at: ask.askedAt,
   }));

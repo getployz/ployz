@@ -12,11 +12,10 @@ export const waitingDeploys = (asks: readonly WaitingAskView[]): WaitingDeploy[]
   const byPlace = new Map<string, WaitingDeploy>();
   for (const ask of asks) {
     const key = `${ask.project}/${ask.environment}`;
-    const count = ask.count + (ask.upload && ask.count === 0 ? 1 : 0);
     const seen = byPlace.get(key);
     byPlace.set(key, seen === undefined
-      ? { project: ask.project, environment: ask.environment, count, client: ask.asker.client, askedAt: ask.askedAt }
-      : { ...seen, count: seen.count + count });
+      ? { project: ask.project, environment: ask.environment, count: ask.count, client: ask.asker.client, askedAt: ask.askedAt }
+      : { ...seen, count: seen.count + ask.count });
   }
   return [...byPlace.values()];
 };

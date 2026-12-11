@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
-import type { AgentVia, UploadedSource } from "@ployz/sdk";
+import type { AgentVia } from "@ployz/sdk";
 import { createdAt, sqlStringLiterals } from "#/db/tables";
 import type { CredentialKind } from "#/modules/identity/actor";
 import { user } from "#/modules/identity/tables";
@@ -22,8 +22,6 @@ export const deployAsks = pgTable(
     via: text("via").notNull().$type<AgentVia>(),
     reason: text("reason").notNull().$type<DeployAskReason>(),
     keys: jsonb("keys").notNull().$type<AskedKey[]>(),
-    upload: jsonb("upload").$type<UploadedSource | null>(),
-    message: text("message"),
     afterNumber: integer("after_number"),
     settled: text("settled").$type<DeployAskSettled>(),
     settledAt: timestamp("settled_at", { mode: "date", withTimezone: true }),
