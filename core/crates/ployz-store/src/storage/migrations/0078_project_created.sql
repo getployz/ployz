@@ -1,4 +1,3 @@
--- When each Project was created. Projects from before this take their first Save or Deployment.
 ALTER TABLE config_project ADD COLUMN created_at BIGINT;
 UPDATE config_project SET created_at = (
     SELECT MIN(s.saved_at) FROM config_saved s

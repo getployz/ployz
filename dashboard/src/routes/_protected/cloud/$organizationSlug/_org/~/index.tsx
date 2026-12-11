@@ -134,7 +134,6 @@ function RouteComponent() {
   );
 }
 
-/** The order in `?sort=`, else the one this browser last picked, else recent activity first. */
 function useProjectSort() {
   const { sort } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
