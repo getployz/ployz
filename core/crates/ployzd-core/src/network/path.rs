@@ -161,8 +161,6 @@ impl PathBook {
         }
     }
 
-    /// Record a round trip to a peer whose path is in place; none for a peer the plane
-    /// dropped or never placed.
     fn sample(&self, machine_id: &MachineId, rtt: Duration) {
         if let Some(peer) = self.paths().get_mut(machine_id)
             && peer.path.is_some()
@@ -476,9 +474,8 @@ pub(super) async fn probe_paths(
     }
 }
 
-/// One raw ICMPv6 socket on the mesh interface that a round's echoes share. Each
-/// reply goes to the echo waiting on its sequence. A socket lasts one round, so a
-/// WireGuard device made again since is the one probed.
+/// One raw ICMPv6 socket on the mesh interface shared across a round's echoes.
+/// Reopened each round so a recreated WireGuard device is probed.
 struct Prober {
     socket: AsyncFd<Socket>,
     identifier: u16,
@@ -503,7 +500,6 @@ impl Prober {
         })
     }
 
-    /// Run `probes` while this socket's replies reach them.
     async fn while_receiving<T>(&self, probes: impl Future<Output = T>) -> T {
         tokio::pin!(probes);
         tokio::select! {
@@ -575,8 +571,6 @@ impl Prober {
         None
     }
 
-    /// Send one echo of `size` bytes and wait up to [`REPLY_WAIT`] for its reply,
-    /// returning the round trip.
     async fn echo(&self, address: Ipv6Addr, size: u32) -> io::Result<Option<Duration>> {
         let sequence = self.sequence.fetch_add(1, Ordering::Relaxed);
         let (replied, reply) = oneshot::channel();
@@ -630,7 +624,6 @@ fn echo_request(identifier: u16, sequence: u16, size: u32) -> Vec<u8> {
     packet
 }
 
-/// The sequence of an echo reply to one of `identifier`'s requests.
 fn reply_sequence(packet: &[u8], identifier: u16) -> Option<u16> {
     let [kind, _code, _checksum @ .., i0, i1, s0, s1] = packet.get(..8)? else {
         return None;

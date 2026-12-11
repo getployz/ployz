@@ -39,8 +39,7 @@ pub const WIREGUARD_INTERFACE_NAME: &str = "ployz-wg";
 pub const WIREGUARD_KEEPALIVE_SECONDS: u16 = 25;
 pub const ENDPOINT_CONNECTION_TIMEOUT: Duration = Duration::from_secs(15);
 pub const PEER_DOWN_INTERVAL: Duration = Duration::from_secs(180 + 5 + 90);
-/// The longest a down peer keeps one endpoint before the next is tried. Each try
-/// without a handshake doubles the wait from [`ENDPOINT_CONNECTION_TIMEOUT`].
+/// Longest a down peer holds one endpoint before trying the next.
 const ROTATION_CAP: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
@@ -811,8 +810,6 @@ mod tests {
         );
     }
 
-    /// A peer that stays down is dialed again less and less often, so a lone endpoint
-    /// isn't written to WireGuard every few seconds forever.
     #[test]
     fn a_peer_that_stays_down_is_redialed_less_and_less_often() {
         let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);

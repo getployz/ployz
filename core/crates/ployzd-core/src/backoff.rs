@@ -31,7 +31,6 @@ impl Doubling {
         delay
     }
 
-    /// [`Self::take`], with [`jitter`].
     pub(crate) fn take_jittered(&mut self) -> Duration {
         jitter(self.take())
     }

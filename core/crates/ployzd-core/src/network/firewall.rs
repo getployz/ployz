@@ -277,7 +277,6 @@ impl Listing {
         start.map_or("", |start| &self.text[start..])
     }
 
-    /// Each `-A` line of `chain` in `table`, in order.
     fn rules(&self, table: &str, chain: &str) -> Vec<&str> {
         let appended = format!("-A {chain}");
         self.table(table)
@@ -297,8 +296,7 @@ impl Listing {
     }
 }
 
-/// The chains this firewall owns, as listed: their declarations without counters and
-/// their rules.
+/// Owned chain declarations (without live counters) and rules, to detect external edits.
 fn owned(ipv4: &Listing, ipv6: &Listing) -> String {
     let owns = |name: &str| {
         [
@@ -751,7 +749,6 @@ pub(super) fn docker_ipv6_firewall() -> Result<(), Ipv6Off> {
     }
 }
 
-/// [`docker_ipv6_firewall`], from a pass's own reads.
 fn ipv6_firewall(dockerd: &Result<Dockerd, Ipv6Off>, ipv6: &Listing) -> Result<(), Ipv6Off> {
     dockerd.as_ref().map_err(Clone::clone)?.filters_ipv6()?;
     if ipv6.has_chain("filter", "DOCKER-USER") {

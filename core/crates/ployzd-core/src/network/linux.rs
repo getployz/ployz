@@ -29,9 +29,7 @@ use crate::{
 
 const NETWORK_MTU: u32 = 1420;
 const ROUTE_AUDIT_INTERVAL: Duration = Duration::from_secs(5 * 60);
-/// How often the device is read for handshakes and roaming.
 const POLL_EVERY: Duration = Duration::from_secs(5);
-/// The longest an unsettled mesh waits before it reads the store and the device again.
 const PENDING_RETRY_CAP: Duration = Duration::from_secs(60);
 
 pub struct NetworkPlane {
