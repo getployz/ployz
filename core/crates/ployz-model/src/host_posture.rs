@@ -27,12 +27,15 @@ pub struct HostPosture {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub automatic_updates: Option<bool>,
-    /// Whether `sshd_config` lets anyone outside a `Match` block log in with a password.
+    /// Whether `sshd_config` lets a login outside a `Match` block use a password, directly
+    /// or through PAM's keyboard-interactive prompt. `None` when it sets
+    /// `AuthenticationMethods`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub ssh_password_auth: Option<bool>,
     /// Sockets in the host's network namespace listening on every address or on a
-    /// public one. A firewall in front of the host can still block them.
+    /// public one. UDP ports in the kernel's client port range are left out, since a UDP
+    /// client's socket looks the same. A firewall in front of the host can still block them.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub public_listeners: Option<BTreeSet<Listener>>,

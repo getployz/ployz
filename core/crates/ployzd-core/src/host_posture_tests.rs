@@ -72,9 +72,9 @@ fn ubuntu_with_unattended_upgrades() -> Host {
         "APT::Periodic::Update-Package-Lists \"1\";\nAPT::Periodic::Unattended-Upgrade \"1\";\n",
     )
     .file("usr/bin/unattended-upgrade", "")
-    .link(
+    .file(
         "etc/systemd/system/timers.target.wants/apt-daily-upgrade.timer",
-        "/usr/lib/systemd/system/apt-daily-upgrade.timer",
+        "",
     );
     host
 }
@@ -123,6 +123,25 @@ fn apt_upgrades_need_the_setting_the_program_and_the_timer() {
     );
 
     let host = ubuntu_with_unattended_upgrades();
+    host.file(
+        "etc/apt/apt.conf.d/99off",
+        "APT::Periodic::Unattended-Upgrade 0;\n",
+    );
+    assert_eq!(
+        host.posture().automatic_updates,
+        Some(false),
+        "an unquoted value counts"
+    );
+
+    let host = ubuntu_with_unattended_upgrades();
+    host.file("etc/apt/apt.conf.d/99clear", "#clear APT::Periodic;\n");
+    assert_eq!(
+        host.posture().automatic_updates,
+        None,
+        "a #clear this read doesn't follow"
+    );
+
+    let host = ubuntu_with_unattended_upgrades();
     host.file("etc/apt/apt.conf", "APT { Periodic { Enable \"0\"; }; };\n");
     assert_eq!(
         host.posture().automatic_updates,
@@ -135,7 +154,7 @@ fn apt_upgrades_need_the_setting_the_program_and_the_timer() {
 fn apt_reads_scoped_settings_and_skips_comments() {
     let mut settings = BTreeMap::new();
     apt_settings(
-        "# a comment\n/* APT::Periodic::Unattended-Upgrade \"0\"; */\nAPT {\n  Periodic {\n    Unattended-Upgrade \"7\"; // weekly\n  };\n};\nUnattended-Upgrade::Origins-Pattern { \"origin=Debian\"; };\n",
+        "# a comment\n/* APT::Periodic::Unattended-Upgrade \"0\"; */\nDpkg::Note \"a \\\"{\\\" b\";\nAPT {\n  Periodic {\n    Unattended-Upgrade \"7\"; // weekly\n  };\n};\nUnattended-Upgrade::Origins-Pattern { \"origin=Debian\"; };\n",
         &mut settings,
     );
     assert_eq!(
@@ -237,6 +256,38 @@ fn sshd_takes_its_first_global_password_setting() {
         None,
         "a value sshd may read differently"
     );
+
+    host.file(
+        "etc/ssh/sshd_config",
+        "Include \"/etc/ssh/sshd_config.d/*.conf\"\n",
+    );
+    assert_eq!(host.posture().ssh_password_auth, None, "a quoted path");
+}
+
+#[test]
+fn sshd_counts_a_password_typed_into_pam() {
+    let host = Host::new();
+    host.file(
+        "etc/ssh/sshd_config",
+        "PasswordAuthentication no\nUsePAM yes\n",
+    );
+    assert_eq!(
+        host.posture().ssh_password_auth,
+        Some(true),
+        "keyboard-interactive defaults to yes"
+    );
+
+    host.file(
+        "etc/ssh/sshd_config",
+        "PasswordAuthentication no\nChallengeResponseAuthentication no\nUsePAM yes\n",
+    );
+    assert_eq!(host.posture().ssh_password_auth, Some(false));
+
+    host.file(
+        "etc/ssh/sshd_config",
+        "AuthenticationMethods publickey,password\n",
+    );
+    assert_eq!(host.posture().ssh_password_auth, None);
 }
 
 #[test]
@@ -259,7 +310,9 @@ const TCP6: &str = "  sl  local_address                         remote_address  
    0: 00000000000000000000000000000000:0050 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 6 1 0 100 0 0 10 0\n\
    1: 0000CCFD000000000000000001000000:0BB8 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 7 1 0 100 0 0 10 0\n";
 const UDP: &str = "   sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops\n\
-  0: 00000000:CA6C 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 8 2 0 0\n\
+  0: 00000000:01F4 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 8 2 0 0\n\
+  3: 00000000:CA6C 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 11 2 0 0\n\
+  4: 00000000:0000 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 12 2 0 0\n\
   1: 3500007F:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 9 2 0 0\n\
   2: 00000000:A1B2 08080808:0035 01 00000000:00000000 00:00000000 00000000     0        0 10 2 0 0\n";
 
@@ -276,9 +329,9 @@ fn public_listeners_are_wildcard_or_public_binds() {
             listener(Protocol::Tcp, 22),
             listener(Protocol::Tcp, 80),
             listener(Protocol::Tcp, 443),
-            listener(Protocol::Udp, 51820),
+            listener(Protocol::Udp, 500),
         ])),
-        "loopback, private, mesh, connected and established sockets are left out"
+        "loopback, private, mesh, connected, unbound and client-range UDP sockets are left out"
     );
 }
 

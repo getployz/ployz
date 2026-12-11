@@ -59,8 +59,10 @@ Click a server. Its page shows its status and public IP address, then:
 
 - **Host**: what the server reads of its OS every five minutes: **Swap**, whether a **Reboot** is
   needed to finish an update, whether **Automatic OS updates** are on, whether **SSH password
-  login** is allowed, and the **Open ports** listening on every address or a public one. A firewall
-  in front of the server can still block those ports. Ployz only reads these and never changes them.
+  login** is allowed (with a password or through PAM's password prompt), and the **Open ports**
+  listening on every address or a public one. UDP ports in the range the OS hands to outgoing
+  connections aren’t listed, since a program’s outgoing UDP socket looks the same. A firewall in front of
+  the server can still block the listed ports. Ployz only reads these and never changes them.
   A fact the server couldn't read has no row, and a server on an older Ployz version has no Host
   section. A server that runs builds with under 4 GB of memory and no swap warns that builds can run
   it out of memory. Your agent's **server_show** reports the same facts under `host`.

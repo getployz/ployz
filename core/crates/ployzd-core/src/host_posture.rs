@@ -100,7 +100,7 @@ fn automatic_updates(root: &Path) -> Option<bool> {
 fn apt_upgrades(root: &Path) -> Option<bool> {
     let mut settings = BTreeMap::new();
     for file in apt_config_files(root)? {
-        apt_settings(&fs::read_to_string(file).ok()?, &mut settings);
+        apt_settings(&fs::read_to_string(file).ok()?, &mut settings)?;
     }
     let on = |key: &str| {
         settings
@@ -149,13 +149,16 @@ fn apt_config_files(root: &Path) -> Option<Vec<PathBuf>> {
     Some(files)
 }
 
-/// Adds each `key "value";` in `text`, apt's configuration syntax, to `settings` under
-/// its full lowercase key, so a later file overrides an earlier one. Scopes such as
-/// `APT { Periodic { ... }; };` prefix the keys inside them.
-fn apt_settings(text: &str, settings: &mut BTreeMap<String, String>) {
+/// Adds each `key "value";` or `key value;` in `text`, apt's configuration syntax, to
+/// `settings` under its full lowercase key, so a later file overrides an earlier one.
+/// Scopes such as `APT { Periodic { ... }; };` prefix the keys inside them. `None` when
+/// the text has a `#clear` or `#include`, which this read doesn't follow.
+fn apt_settings(text: &str, settings: &mut BTreeMap<String, String>) -> Option<()> {
+    let tokens = apt_tokens(text)?;
     let mut scopes: Vec<String> = Vec::new();
-    let mut tokens = apt_tokens(text).into_iter().peekable();
-    while let Some(token) = tokens.next() {
+    let mut at = 0;
+    while let Some(token) = tokens.get(at) {
+        at += 1;
         match token {
             AptToken::Close => {
                 scopes.pop();
@@ -166,16 +169,27 @@ fn apt_settings(text: &str, settings: &mut BTreeMap<String, String>) {
                     Some(scope) => format!("{scope}::{word}"),
                     None => word,
                 };
-                let value = tokens.next_if(|token| matches!(token, AptToken::Value(_)));
-                if tokens.next_if_eq(&AptToken::Open).is_some() {
+                let value = match (tokens.get(at), tokens.get(at + 1)) {
+                    (Some(AptToken::Value(value)), _) => Some(value),
+                    (Some(AptToken::Word(value)), Some(AptToken::End | AptToken::Close) | None) => {
+                        Some(value)
+                    }
+                    _ => None,
+                };
+                if value.is_some() {
+                    at += 1;
+                }
+                if tokens.get(at) == Some(&AptToken::Open) {
+                    at += 1;
                     scopes.push(key);
-                } else if let Some(AptToken::Value(value)) = value {
-                    settings.insert(key, value);
+                } else if let Some(value) = value {
+                    settings.insert(key, value.clone());
                 }
             }
             AptToken::Open | AptToken::Value(_) | AptToken::End => {}
         }
     }
+    Some(())
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -187,7 +201,7 @@ enum AptToken {
     End,
 }
 
-fn apt_tokens(text: &str) -> Vec<AptToken> {
+fn apt_tokens(text: &str) -> Option<Vec<AptToken>> {
     let mut tokens = Vec::new();
     let mut chars = text.chars().peekable();
     let mut line_start = true;
@@ -198,7 +212,13 @@ fn apt_tokens(text: &str) -> Vec<AptToken> {
                 continue;
             }
             char if char.is_whitespace() => continue,
-            '#' if line_start => skip_line(&mut chars),
+            '#' if line_start => {
+                let line: String =
+                    std::iter::from_fn(|| chars.next_if(|char| *char != '\n')).collect();
+                if line.starts_with("clear") || line.starts_with("include") {
+                    return None;
+                }
+            }
             '/' if chars.peek() == Some(&'/') => skip_line(&mut chars),
             '/' if chars.peek() == Some(&'*') => {
                 chars.next();
@@ -213,9 +233,17 @@ fn apt_tokens(text: &str) -> Vec<AptToken> {
             '{' => tokens.push(AptToken::Open),
             '}' => tokens.push(AptToken::Close),
             ';' => tokens.push(AptToken::End),
-            '"' => tokens.push(AptToken::Value(
-                chars.by_ref().take_while(|char| *char != '"').collect(),
-            )),
+            '"' => {
+                let mut value = String::new();
+                while let Some(char) = chars.next() {
+                    match char {
+                        '"' => break,
+                        '\\' => value.extend(chars.next()),
+                        char => value.push(char),
+                    }
+                }
+                tokens.push(AptToken::Value(value));
+            }
             char => {
                 let mut word = String::from(char);
                 while let Some(&next) = chars.peek() {
@@ -230,7 +258,7 @@ fn apt_tokens(text: &str) -> Vec<AptToken> {
         }
         line_start = false;
     }
-    tokens
+    Some(tokens)
 }
 
 fn skip_line(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
@@ -296,9 +324,18 @@ fn ini_value<'text>(text: &'text str, section: &str, key: &str) -> Option<&'text
 
 /// Whether systemd starts `timer` with `timers.target`: a wants link and no mask.
 fn timer_enabled(root: &Path, timer: &str) -> Option<bool> {
-    let mask = root.join("etc/systemd/system").join(timer);
-    if fs::read_link(&mask).is_ok_and(|target| target == Path::new("/dev/null")) {
-        return Some(false);
+    for dir in ["etc/systemd/system", "run/systemd/system"] {
+        match fs::read_link(root.join(dir).join(timer)) {
+            Ok(target) if target == Path::new("/dev/null") => return Some(false),
+            Ok(_) => {}
+            // Not there, or a unit file rather than a link.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::InvalidInput
+                ) => {}
+            Err(_) => return None,
+        }
     }
     let mut wanted = false;
     for dir in [
@@ -311,24 +348,42 @@ fn timer_enabled(root: &Path, timer: &str) -> Option<bool> {
     Some(wanted)
 }
 
-/// sshd takes the first value it reads for a keyword. A `Match` block's settings apply
-/// only to some logins, so this reads the value outside them, and with none, sshd's
-/// default: yes.
+/// Whether a login outside a `Match` block can use a password: directly, or through
+/// PAM's keyboard-interactive prompt. sshd takes the first value it reads for a keyword,
+/// and a `Match` block's settings apply only to some logins, so this reads the values
+/// outside them, with sshd's defaults for the rest. `AuthenticationMethods` can require
+/// a key on top of a password, so a config that sets it claims nothing.
 fn ssh_password_auth(root: &Path) -> Option<bool> {
-    match sshd_password_auth(root, &root.join("etc/ssh/sshd_config"), 0) {
-        Ok(Some(set)) => Some(set),
-        Ok(None) => Some(true),
-        Err(Unknown) => None,
+    let mut settings = BTreeMap::new();
+    sshd_settings(root, &root.join("etc/ssh/sshd_config"), 0, &mut settings).ok()?;
+    if settings
+        .get("authenticationmethods")
+        .is_some_and(|methods| !methods.eq_ignore_ascii_case("any"))
+    {
+        return None;
     }
+    let yes = |keyword: &str, default: bool| match settings.get(keyword) {
+        None => Some(default),
+        Some(value) if value.eq_ignore_ascii_case("yes") => Some(true),
+        Some(value) if value.eq_ignore_ascii_case("no") => Some(false),
+        Some(_) => None,
+    };
+    let password = yes("passwordauthentication", true)?;
+    let prompt = yes("kbdinteractiveauthentication", true)? && yes("usepam", false)?;
+    Some(password || prompt)
 }
 
-/// A config this read can't settle: unreadable, too deeply included, or a value sshd
-/// may read differently.
+/// A config this read can't settle: unreadable, too deeply included, or quoted.
 struct Unknown;
 
 const SSHD_INCLUDE_DEPTH: u8 = 16;
 
-fn sshd_password_auth(root: &Path, file: &Path, depth: u8) -> Result<Option<bool>, Unknown> {
+fn sshd_settings(
+    root: &Path,
+    file: &Path,
+    depth: u8,
+    settings: &mut BTreeMap<String, String>,
+) -> Result<(), Unknown> {
     if depth > SSHD_INCLUDE_DEPTH {
         return Err(Unknown);
     }
@@ -341,31 +396,36 @@ fn sshd_password_auth(root: &Path, file: &Path, depth: u8) -> Result<Option<bool
         let (keyword, args) = line
             .split_once(|char: char| char.is_whitespace() || char == '=')
             .unwrap_or((line, ""));
-        let args = args.trim_start_matches(|char: char| char.is_whitespace() || char == '=');
-        match keyword.to_ascii_lowercase().as_str() {
+        let args = args
+            .trim_start_matches(|char: char| char.is_whitespace() || char == '=')
+            .trim();
+        let keyword = match keyword.to_ascii_lowercase().as_str() {
+            // sshd's older name for the same setting.
+            "challengeresponseauthentication" => "kbdinteractiveauthentication".to_owned(),
+            keyword => keyword.to_owned(),
+        };
+        match keyword.as_str() {
             // `Match all` ends a block; a Match in an included file ends with that file.
-            "match" => in_match = !args.trim().eq_ignore_ascii_case("all"),
+            "match" => in_match = !args.eq_ignore_ascii_case("all"),
             _ if in_match => {}
+            _ if args.contains('"') => return Err(Unknown),
             "include" => {
                 for pattern in args.split_whitespace() {
                     for included in sshd_include(root, pattern)? {
-                        if let Some(set) = sshd_password_auth(root, &included, depth + 1)? {
-                            return Ok(Some(set));
-                        }
+                        sshd_settings(root, &included, depth + 1, settings)?;
                     }
                 }
             }
-            "passwordauthentication" => {
-                return match args.trim().to_ascii_lowercase().as_str() {
-                    "yes" => Ok(Some(true)),
-                    "no" => Ok(Some(false)),
-                    _ => Err(Unknown),
-                };
+            "passwordauthentication"
+            | "kbdinteractiveauthentication"
+            | "usepam"
+            | "authenticationmethods" => {
+                settings.entry(keyword).or_insert_with(|| args.to_owned());
             }
             _ => {}
         }
     }
-    Ok(None)
+    Ok(())
 }
 
 /// The files an `Include` names, sorted as sshd's glob sorts them. A relative pattern is
@@ -428,6 +488,8 @@ fn glob_matches(pattern: &str, name: &str) -> bool {
 }
 
 const TCP_LISTEN: &str = "0A";
+/// Linux's default `ip_local_port_range`.
+const EPHEMERAL_PORTS: (u16, u16) = (32768, 60999);
 /// The state the kernel prints for a UDP socket bound and not connected.
 const UDP_UNCONNECTED: &str = "07";
 
@@ -439,6 +501,15 @@ fn public_listeners(root: &Path) -> Option<BTreeSet<Listener>> {
         Err(error) if optional && error.kind() == io::ErrorKind::NotFound => Some(String::new()),
         Err(_) => None,
     };
+    // An unconnected UDP client socket looks like a listener, so UDP ports in the range
+    // the kernel hands clients are left out.
+    let (first, last) = fs::read_to_string(root.join("proc/sys/net/ipv4/ip_local_port_range"))
+        .ok()
+        .and_then(|range| {
+            let mut ports = range.split_whitespace().map(str::parse::<u16>);
+            Some((ports.next()?.ok()?, ports.next()?.ok()?))
+        })
+        .unwrap_or(EPHEMERAL_PORTS);
     let tables = [
         (Protocol::Tcp, table("tcp", false)?),
         (Protocol::Tcp, table("tcp6", true)?),
@@ -453,9 +524,12 @@ fn public_listeners(root: &Path) -> Option<BTreeSet<Listener>> {
                     .filter(|socket| match protocol {
                         Protocol::Tcp => socket.state == TCP_LISTEN,
                         Protocol::Udp | Protocol::Unrecognized => {
-                            socket.state == UDP_UNCONNECTED && socket.remote_port == 0
+                            socket.state == UDP_UNCONNECTED
+                                && socket.remote_port == 0
+                                && !(first..=last).contains(&socket.port)
                         }
                     })
+                    .filter(|socket| socket.port != 0)
                     .filter(|socket| proc_net::address(socket.local).is_some_and(is_public))
                     .map(|socket| Listener {
                         protocol: *protocol,
