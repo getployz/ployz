@@ -5248,6 +5248,28 @@ fn a_carried_upload_reaches_only_the_services_its_deploy_named() {
         run(5),
         std::collections::BTreeMap::from([own("back", 'c'), own("front", 'a'), own("worker", 'c')])
     );
+    deploy(6, 'd', &[]).unwrap();
+    store.claim(&id(6), &a).unwrap();
+    store
+        .record(&id(6), &a, RunEvidence::Prepared(preview(&["front"])))
+        .unwrap();
+    store.record(&id(6), &a, succeeded(&["front"])).unwrap();
+    deploy(7, 'e', &["front"]).unwrap();
+    run(7);
+    deploy(8, 'f', &["back"]).unwrap();
+    assert_eq!(
+        run(8).get(&ServiceName::parse("front").unwrap()),
+        Some(&Some(digested('d').digest))
+    );
+    let kept = store
+        .read(
+            &who,
+            &ployz_store::UploadsQuery {
+                deployments: vec![id(7), id(8)],
+            },
+        )
+        .unwrap();
+    assert!(kept.uploads[0].kept);
 }
 
 /// The Store with an uploaded `app` Service.

@@ -1,1 +1,0 @@
-ALTER TABLE "deploy_asks" ADD COLUMN "services" jsonb DEFAULT '[]' NOT NULL;

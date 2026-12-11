@@ -216,9 +216,9 @@ export const settleAsks = (organizationId: string) => waitingAsks(organizationId
 export const waitingUpload = Effect.fn("DeployAsks.waitingUpload")(function* (organizationId: string, environmentId: string) {
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ id: deployAsks.id, upload: deployAsks.upload, services: deployAsks.services, message: deployAsks.message }).from(deployAsks)
-    .where(and(eq(deployAsks.organizationId, organizationId), eq(deployAsks.environmentId, environmentId), isNull(deployAsks.settled), sql`${deployAsks.upload} is not null`))
+    .where(and(eq(deployAsks.organizationId, organizationId), eq(deployAsks.environmentId, environmentId), isNull(deployAsks.settled), sql`${deployAsks.upload} is not null`, sql`${deployAsks.services} is not null`))
     .orderBy(desc(deployAsks.createdAt)).limit(1);
-  return row === undefined || row.upload === null ? null : { id: row.id, upload: row.upload, services: row.services, message: row.message };
+  return row === undefined || row.upload === null || row.services === null ? null : { id: row.id, upload: row.upload, services: row.services, message: row.message };
 });
 
 export const dismissAsks = Effect.fn("DeployAsks.dismiss")(function* (organizationId: string, environmentId: string, ids: readonly string[], by: string) {

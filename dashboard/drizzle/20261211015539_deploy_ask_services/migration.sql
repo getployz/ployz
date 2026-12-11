@@ -1,0 +1,1 @@
+ALTER TABLE "deploy_asks" ADD COLUMN "services" jsonb;

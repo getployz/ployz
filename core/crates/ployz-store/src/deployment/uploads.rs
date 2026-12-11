@@ -152,7 +152,7 @@ fn applied(deployment: &Stored, service: &str) -> bool {
 }
 
 /// Whether `deployment` moved `service` onto the upload it builds it from: it sent
-/// that upload, or applied `service`. A retry leaves a Service it didn't apply on
+/// that upload for `service`, or applied `service`. A retry leaves a Service it didn't apply on
 /// its latest, and one that never ran leaves every one. One admitted before uploads
 /// were kept per Service may be a retry, so only applying moves it.
 fn moved(deployment: &Stored, service: &str) -> bool {
@@ -160,6 +160,9 @@ fn moved(deployment: &Stored, service: &str) -> bool {
         .service_uploads
         .as_ref()
         .is_some_and(|uploads| uploads.choice == UploadChoice::Sent)
+        && own(deployment, service).is_some_and(|digest| {
+            (deployment.summary.upload.as_ref()).is_some_and(|sent| &sent.digest == digest)
+        })
         || applied(deployment, service)
 }
 

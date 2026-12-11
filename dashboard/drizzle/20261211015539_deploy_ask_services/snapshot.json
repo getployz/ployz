@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "10",
   "dialect": "postgres",
-  "id": "fd101129-33f6-4b72-894e-d3f40a2a112c",
+  "id": "00bfe556-3c42-4a65-8122-a8f091a5fcfc",
   "prevIds": [
     "de34b949-9dda-4dd6-9099-3b2455e47559"
   ],
@@ -35,9 +35,9 @@
         "name": "services",
         "type": "jsonb",
         "typeSchema": null,
-        "notNull": true,
+        "notNull": false,
         "dimensions": 0,
-        "default": "'[]'",
+        "default": null,
         "generated": null,
         "identity": null,
         "entityType": "columns"
