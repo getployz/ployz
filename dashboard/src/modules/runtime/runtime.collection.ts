@@ -82,7 +82,6 @@ export const runtimeSealingSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("awaits_recovery"), public_key: Schema.String }),
 ]);
 
-/** A Machine row as the entry reports it. `membership` is an open Runtime value; `serverStatus` reads it. */
 /** What a Server reads of its host's OS setup; each null fact went unread. Ployz never changes them. */
 export const hostPostureSchema = Schema.Struct({
   memoryTotalBytes: Schema.NullOr(Schema.Number),
@@ -96,6 +95,7 @@ export const hostPostureSchema = Schema.Struct({
 
 export type HostPosture = typeof hostPostureSchema.Type;
 
+/** A Machine row as the entry reports it. `membership` is an open Runtime value; `serverStatus` reads it. */
 export const runtimeMachineRowSchema = Schema.Struct({
   id: Schema.String,
   name: Schema.String,

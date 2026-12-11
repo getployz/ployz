@@ -254,7 +254,6 @@ impl Tool for ServerShow {
 
 const USAGE_MINUTES: u32 = 5;
 
-/// What the Server reports of its host, read-only. A fact it didn't report is left out.
 fn host(server: &ServerReport) -> Value {
     let mut host = serde_json::to_value(server.host_posture.clone().unwrap_or_default())
         .unwrap_or_else(|_| json!({}));

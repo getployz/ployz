@@ -50,7 +50,6 @@ describe("rowOpsForBrowser", () => {
     expect(degraded(undefined)).toBeNull();
   });
 
-  // A fact the daemon didn't read stays null, never false or zero, and an older daemon's row has no posture at all.
   it("sends a Server's host posture with unread facts as null", () => {
     const posture = (host_posture: MachineRuntime["host_posture"]) => {
       const machine = machineFixture("m1", "edge-1");

@@ -45,7 +45,6 @@ pub fn watch(shutdown: CancellationToken) -> watch::Receiver<Option<HostPosture>
     receiver
 }
 
-/// The posture of the host whose `/` is `root`.
 fn observe_under(root: &Path) -> HostPosture {
     let meminfo = fs::read_to_string(root.join("proc/meminfo")).ok();
     let swap = |key| meminfo.as_deref().and_then(|text| meminfo_bytes(text, key));

@@ -56,7 +56,6 @@ const wedged = (row: MachineRow): MachineRow => ({
   },
 });
 
-/** A small build box with no swap, a pending reboot and a few public ports. */
 const posture = (row: MachineRow): MachineRow => ({
   ...row,
   machine: {

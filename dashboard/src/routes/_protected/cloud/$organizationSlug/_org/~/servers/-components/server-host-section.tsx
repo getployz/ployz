@@ -5,7 +5,6 @@ import { size } from "#/modules/volumes/places";
 /** Under this much memory a build with no swap to fall back on can run the Server out of memory. */
 const LOW_MEMORY_BYTES = 4_000_000_000;
 
-/** What the Server reads of its host's OS setup. Only facts it read get a row. */
 export function ServerHostSection({ posture, acceptsBuilds }: { posture: HostPosture | null; acceptsBuilds: boolean }) {
   if (posture === null) return null;
   const { memoryTotalBytes, swapTotalBytes, swapFreeBytes, rebootRequired, automaticUpdates, sshPasswordAuth, publicListeners } = posture;
