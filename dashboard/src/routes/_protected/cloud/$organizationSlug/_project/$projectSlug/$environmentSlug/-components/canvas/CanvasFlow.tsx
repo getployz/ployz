@@ -1057,7 +1057,7 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
     }).finally(() => { shipping.current = false; });
   };
   if (onboarding) {
-    const deployable = changes(groups) > 0 || undeployedSave !== null || pausedServices.length > 0;
+    const deployable = changes(groups) > 0 || undeployedSave !== null;
     return (
       <>
         <OnboardingReady
