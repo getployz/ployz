@@ -523,7 +523,15 @@ pub(super) fn upload_and_ship(
     let link = crate::cli::approves_by_link(matches);
     let (device, asked) = match &listing {
         Some(_) => (None, None),
-        None => match approve::sign(matches, store, (&environment, &services), edits, &at) {
+        None => match approve::signed(
+            matches,
+            store,
+            (&environment, &services),
+            (edits, &at),
+            approve::Consent::Terminal {
+                names_removals: true,
+            },
+        ) {
             // Unsigned, so Cloud makes a link a person approves and this waits on it.
             Err(error) if link && wants_a_person(matches, &error) => (None, None),
             Err(error) if ui::unasked().is_some() && wants_a_person(matches, &error) => {
@@ -538,6 +546,13 @@ pub(super) fn upload_and_ship(
             signed => (signed.map_err(|error| staged.unstage(store, error))?, None),
         },
     };
+    if listing.is_none()
+        && services.is_empty()
+        && let Err(error) =
+            approve::removals_need_yes(matches, store, &environment, ui::unattended())
+    {
+        return Err(staged.unstage(store, error));
+    }
     // Under `--forget-older` every version this Device signed is marked to forget.
     let forgets: Vec<_> = if approve::flag(matches, "forget-older") {
         let forgets: Vec<_> = device
