@@ -1,6 +1,7 @@
 import type { VolumeListing } from "@ployz/sdk";
 import { expect, it } from "vitest";
 import { type BackedUpVolume, eligibleVolumes, withUnprotected } from "./backups";
+import { labelVolumesForNamespace } from "./backups.server";
 
 const environment = { project: "shop", environment: "production" };
 
@@ -31,4 +32,18 @@ it("lists every Volume a Server backs up, with no backups until its first one ru
     backedUp,
     { origin: "origin-pg-clean", name: "pg-clean", environment, volume: { environment, id: "2", name: "pg-clean" }, backups: [] },
   ]);
+});
+
+it("keeps volume names for trashed namespaces without marking them live or eligible", () => {
+  const volumes = [volume("1", "pg-data")];
+  const everBorn = [{ id: "2", name: "old-db", origin: "origin-old-db" }];
+  const labeled = labelVolumesForNamespace(
+    { namespace: "shop-production", project: "shop", environment: "production", trashed: true },
+    volumes,
+    everBorn,
+    new Set(),
+  );
+  expect(labeled.eligible).toEqual([]);
+  expect(labeled.named.get("origin-pg-data")).toEqual({ name: "pg-data", environment: null, live: null });
+  expect(labeled.named.get("origin-old-db")).toEqual({ name: "old-db", environment: null, live: null });
 });

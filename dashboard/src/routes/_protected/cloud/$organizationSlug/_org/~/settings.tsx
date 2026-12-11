@@ -2,7 +2,7 @@ import { Suspense, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { Effect, Option, Schema } from "effect";
-import { prefetchRemote } from "#/collections/route-data";
+import { prefetchRemote, streamRemote } from "#/collections/route-data";
 import { prefetchRemoteWithStoreViews } from "#/modules/config-store/store.route-data";
 import { DashboardPage } from "#/components/dashboard-page";
 import { Skeleton } from "#/components/ui/skeleton";
@@ -24,6 +24,7 @@ import { EnrollmentSection } from "#/routes/_protected/cloud/$organizationSlug/_
 import { StoreOrganizationDanger } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/store-organization-danger";
 import { BackupsSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/backups-settings";
 import { TrashSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/trash-settings";
+import { organizationTrash } from "#/modules/trash/trash.queries";
 
 const settingsSectionSchema = Schema.Literals(ORGANIZATION_SETTINGS_SECTIONS.map(({ id }) => id));
 
@@ -68,9 +69,15 @@ const SECTION_PAGES = {
     ),
   },
   backups: { prefetch: () => Promise.resolve(), component: ({ organizationSlug }) => <BackupsSettings organizationSlug={organizationSlug} /> },
-  trash: { prefetch: () => Promise.resolve(), component: ({ organizationSlug }) => <TrashSettings organizationSlug={organizationSlug} /> },
+  trash: {
+    prefetch: (context, organizationSlug) => {
+      streamRemote(context, organizationTrash(organizationSlug));
+      return Promise.resolve();
+    },
+    component: ({ organizationSlug }) => <TrashSettings organizationSlug={organizationSlug} />,
+  },
 } satisfies Record<OrganizationSettingsSection, {
-  prefetch: (context: Parameters<typeof prefetchRemote>[0], organizationSlug: string, offer: string | undefined) => Promise<void>;
+  prefetch: (context: Parameters<typeof streamRemote>[0], organizationSlug: string, offer: string | undefined) => Promise<void>;
   component: (props: SectionProps) => ReactNode;
 }>;
 

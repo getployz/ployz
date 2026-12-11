@@ -1,24 +1,52 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { TrashList } from "@ployz/sdk";
+import { Schema } from "effect";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { rustMachineIdSchema } from "#/lib/schema";
 import * as members from "#/modules/organization/members.queries";
 import { approved } from "#/modules/passkeys/browser-session.test-fixture";
 import * as approval from "#/modules/trash/trash-approval";
+import type { EnrichedTrashEntry } from "#/modules/trash/trash-owner";
 import * as functions from "#/modules/trash/trash.functions";
 import { ServerTrashSection } from "./server-trash-section";
 
-const server = { id: "1".repeat(32), name: "web-1" };
+const server = { id: Schema.decodeUnknownSync(rustMachineIdSchema)("1".repeat(32)), name: "web-1" };
 const signed = approved("signed");
 const first = "a".repeat(26);
 const second = "b".repeat(26);
-const listed: TrashList = {
-  entries: [
-    { id: first, place: "root", name: "shop-production_vol-pg", trashed_at: 1_795_000_000, expires_at: 1_795_604_800, used_bytes: 2_400_000_000 },
-    { id: second, place: "slot", name: "shop-production_vol-uploads", trashed_at: 1_795_000_000, expires_at: 1_795_604_800, used_bytes: 51_000_000 },
-  ],
+const third = "d".repeat(26);
+const fourth = "e".repeat(26);
+
+const entries: readonly EnrichedTrashEntry[] = [
+  {
+    entry: { id: first, place: "root", name: "shop-production_vol-pg", trashed_at: 1_795_000_000, expires_at: 1_795_604_800, used_bytes: 2_400_000_000 },
+    server: { id: server.id, name: server.name, canRestoreInto: true },
+    owner: { kind: "live_environment", project: "shop", environment: "production", volumeName: "pg-data", volumeExists: false },
+  },
+  {
+    entry: { id: second, place: "root", name: "blog-production_vol-uploads", trashed_at: 1_795_000_000, expires_at: 1_795_604_800, used_bytes: 51_000_000 },
+    server: { id: server.id, name: server.name, canRestoreInto: true },
+    owner: { kind: "trashed_scope", project: "blog", environment: null, targetEnvironment: "production", volumeName: "uploads", volumeExists: true },
+  },
+  {
+    entry: { id: fourth, place: "slot", name: "blog-production_vol-mirror", trashed_at: 1_795_000_000, expires_at: 1_795_604_800, used_bytes: 32_000_000 },
+    server: { id: server.id, name: server.name, canRestoreInto: true },
+    owner: { kind: "trashed_scope", project: "blog", environment: null, targetEnvironment: "production", volumeName: "blog-mirror", volumeExists: true },
+  },
+  {
+    entry: { id: third, place: "root", name: "gone-prod_vol-legacy", trashed_at: 1_795_000_000, expires_at: 1_795_604_800, used_bytes: 120_000_000 },
+    server: { id: server.id, name: server.name, canRestoreInto: false },
+    owner: { kind: "deleted_project", namespace: "gone-prod" },
+  },
+];
+
+const listed = {
+  kind: "listed" as const,
+  entries,
   unreadable: [{ id: "c".repeat(26), used_bytes: 1_000, reason: "its marks are missing" }],
+  canRestoreInto: true,
 };
 
 beforeEach(() => {
@@ -32,58 +60,61 @@ afterEach(() => {
 
 function renderTrash(trash: Awaited<ReturnType<typeof functions.listServerTrashServerFn>>) {
   vi.spyOn(functions, "listServerTrashServerFn").mockResolvedValue(trash);
+  const root = createRootRoute({
+    component: () => <ServerTrashSection organizationSlug="ada" server={server} />,
+  });
+  const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <ServerTrashSection organizationSlug="ada" server={server} />
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   );
 }
 
-it("lists each entry with what it is, its size and when it was deleted, and an entry Ployz can't read", async () => {
-  renderTrash({ kind: "listed", trash: listed });
-  expect(await screen.findByText("shop-production_vol-pg")).toBeTruthy();
-  const pg = screen.getByText("shop-production_vol-pg").closest("[role=listitem]");
-  expect(pg?.textContent).toMatch(/Volume · 2\.4 GB · Deleted .+ · Kept until .+/);
-  expect(screen.getByText("shop-production_vol-uploads").closest("[role=listitem]")?.textContent).toContain("Mirror or old copy · 51 MB");
+it("routes trashed-scope entries to Organization Trash, shows Restore… for live/deleted entries, and removes bulk Restore", async () => {
+  renderTrash(listed);
+  expect(await screen.findByText("pg-data")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
+
+  const pgRow = screen.getByText("pg-data").closest("[role=listitem]");
+  if (!(pgRow instanceof HTMLElement)) throw new Error("Expected pg-data listitem");
+  expect(pgRow.textContent).toContain("shop / production · 2.4 GB");
+  expect(within(pgRow).getByRole("button", { name: "Restore…" }).hasAttribute("disabled")).toBe(false);
+  expect(screen.getByText("pg-data").className).not.toContain("font-mono");
+
+  const uploadsRow = screen.getByText("uploads").closest("[role=listitem]");
+  if (!(uploadsRow instanceof HTMLElement)) throw new Error("Expected uploads listitem");
+  expect(uploadsRow.textContent).toContain("Project blog is in Trash · 51 MB");
+  expect(within(uploadsRow).getByText("Open Trash")).toBeTruthy();
+  expect(within(uploadsRow).queryByRole("button", { name: "Restore…" })).toBeNull();
+
+  const mirrorRow = screen.getByText("blog-mirror").closest("[role=listitem]");
+  if (!(mirrorRow instanceof HTMLElement)) throw new Error("Expected blog-mirror listitem");
+  expect(mirrorRow.textContent).toContain("Project blog is in Trash · Mirror or old copy · 32 MB");
+  expect(within(mirrorRow).getByRole("button", { name: "Restore…" }).hasAttribute("disabled")).toBe(false);
+
+  const legacyRow = screen.getByText("gone-prod_vol-legacy").closest("[role=listitem]");
+  if (!(legacyRow instanceof HTMLElement)) throw new Error("Expected legacy listitem");
+  expect(screen.getByText("gone-prod_vol-legacy").className).toContain("font-mono");
+  expect(legacyRow.textContent).toContain("Project deleted for good");
+  const legacyRestore = within(legacyRow).getByRole("button", { name: "Restore…" });
+  expect(legacyRestore.hasAttribute("disabled")).toBe(true);
+  expect(legacyRestore.getAttribute("title")).toContain("Upgrade web-1");
+
   expect(screen.getByText(/^Unreadable · /)).toBeTruthy();
   expect(screen.queryByRole("checkbox", { name: new RegExp("c".repeat(26)) })).toBeNull();
-});
-
-it("restores only the picked entries, with a passkey approval of exactly those on this server", async () => {
-  const approve = vi.spyOn(approval, "approvedTrash").mockResolvedValue(signed);
-  const restoreFn = vi.spyOn(functions, "restoreServerTrashServerFn").mockResolvedValue({ restored: [], failed: [] });
-  renderTrash({ kind: "listed", trash: listed });
-  const restore = await screen.findByRole("button", { name: "Restore" });
-  expect(restore.hasAttribute("disabled")).toBe(true);
-
-  fireEvent.click(screen.getByRole("checkbox", { name: /shop-production_vol-uploads/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Restore" }));
-
-  await waitFor(() => expect(restoreFn).toHaveBeenCalled());
-  expect(approve).toHaveBeenCalledWith(expect.anything(), "ada", null, server.id, "restore", [second]);
-  expect(restoreFn).toHaveBeenCalledWith({ data: { organizationSlug: "ada", machineId: server.id, approval: "signed" } });
-});
-
-it("sends nothing when the passkey doesn't answer, and says so", async () => {
-  vi.spyOn(approval, "approvedTrash").mockRejectedValue(new approval.TrashNotApproved("Your passkey didn't answer. Try again."));
-  const restoreFn = vi.spyOn(functions, "restoreServerTrashServerFn");
-  renderTrash({ kind: "listed", trash: listed });
-  fireEvent.click(await screen.findByRole("checkbox", { name: /shop-production_vol-pg/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Restore" }));
-  expect((await screen.findByRole("alert")).textContent).toBe("Your passkey didn't answer. Try again.");
-  expect(restoreFn).not.toHaveBeenCalled();
 });
 
 it("deletes the picked entries only once the server's name is typed, approving exactly those", async () => {
   const approve = vi.spyOn(approval, "approvedTrash").mockResolvedValue(signed);
   const emptyFn = vi.spyOn(functions, "emptyServerTrashServerFn").mockResolvedValue({ emptied: [first], missing: [], failed: [], restoring: [] });
-  renderTrash({ kind: "listed", trash: listed });
-  fireEvent.click(await screen.findByRole("checkbox", { name: /shop-production_vol-pg/ }));
+  renderTrash(listed);
+  fireEvent.click(await screen.findByRole("checkbox", { name: /pg-data/ }));
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
-  const dialog = await screen.findByRole("alertdialog", { name: "Delete shop-production_vol-pg?" });
+  const dialog = await screen.findByRole("alertdialog", { name: "Delete pg-data?" });
   expect(dialog.textContent).toContain("shop-production_vol-pg");
-  expect(dialog.textContent).not.toContain("shop-production_vol-uploads");
+  expect(dialog.textContent).not.toContain("blog-production_vol-uploads");
   const confirm = within(dialog).getByRole("button", { name: "Delete" });
   expect(confirm.hasAttribute("disabled")).toBe(true);
   fireEvent.change(within(dialog).getByRole("textbox", { name: "Type web-1 to confirm" }), { target: { value: "web-1" } });
@@ -98,5 +129,5 @@ it("deletes the picked entries only once the server's name is typed, approving e
 it("says why a server's trash couldn't be read", async () => {
   renderTrash({ kind: "unread", message: "web-1 runs an older Ployz that shows its Trash only on the Server. Upgrade it to see its Trash here." });
   expect(await screen.findByText(/Upgrade it to see its Trash here/)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
 });

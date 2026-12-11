@@ -59,7 +59,10 @@ import type {
   Timestamp,
   TrashEmptied,
   TrashList,
+  TrashRestoredInto,
   TrashRestores,
+  RemoveVolumesRequest,
+  VolumeRemoval,
   VolumeSwitchReply,
   VolumeSwitchRequest,
   WatchOptions,
@@ -183,8 +186,12 @@ export interface PloyzSession {
   readonly listTrash: (machine: MachineTarget) => Effect.Effect<TrashList, PloyzSdkError>;
   /** Restore each entry a person's passkey approved on `machine`; each refused entry is one of the result's failures. */
   readonly restoreTrash: (machine: MachineTarget, approval: Signed) => Effect.Effect<TrashRestores, PloyzSdkError>;
+  /** Restore one Trash entry on `machine` into a new Volume approved by a person's passkey. */
+  readonly restoreTrashInto: (machine: MachineTarget, bound: number, approval: Signed) => Effect.Effect<TrashRestoredInto, PloyzSdkError>;
   /** Empty exactly the entries a person's passkey approved on `machine`. */
   readonly emptyTrash: (machine: MachineTarget, approval: Signed) => Effect.Effect<TrashEmptied, PloyzSdkError>;
+  /** Remove Docker Volumes on target Machines (moves plugin-managed roots into Trash when not in use). */
+  readonly removeVolumes: (request: RemoveVolumesRequest) => Effect.Effect<VolumeRemoval[], PloyzSdkError>;
   /** Bring every Machine of the Cluster to hold its Sealing Key, generating one only on `generator`. */
   readonly backfillSealingKey: (request: BackfillSealingKeyRequest) => Effect.Effect<BackfillSealingKeyReport, PloyzSdkError>;
   readonly wrapRecoveryCopy: (
@@ -490,7 +497,9 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     setBackupBucket: (machine, request) => sdkPromise("set backup bucket", () => client.setBackupBucket(machine, request)),
     listTrash: (machine) => sdkPromise("list trash", () => client.listTrash(machine)),
     restoreTrash: (machine, approval) => sdkPromise("restore trash", () => client.restoreTrash(machine, approval)),
+    restoreTrashInto: (machine, bound, approval) => sdkPromise("restore trash into", () => client.restoreTrashInto(machine, bound, approval)),
     emptyTrash: (machine, approval) => sdkPromise("empty trash", () => client.emptyTrash(machine, approval)),
+    removeVolumes: (request) => sdkPromise("remove volumes", () => client.removeVolumes(request)),
     volumeSwitch: (machine, request) =>
       sdkPromise("volume switch", () => client.volumeSwitch(machine, request)),
     inspectContainer: (machine, container) =>

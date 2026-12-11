@@ -11,6 +11,7 @@ import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import { volumeProblem } from "#/modules/volumes/approval";
 import { restoreSource } from "#/modules/volumes/places";
 import { BackupRestorePending } from "#/modules/backups/backup-restore-pending";
+import { TrashRestorePending } from "#/modules/trash/trash-restore-pending";
 import { approvedRestore } from "#/modules/volumes/restore";
 import { placesQuery, snapshotsQuery, useRestoreProgress, useRestoreRun } from "#/modules/volumes/volumes.queries";
 
@@ -40,6 +41,10 @@ export function VolumeRestore({ organizationSlug, environment, volume, volumes, 
   const from = restoreSource(restore);
   if (restore.backup !== undefined) {
     return <BackupRestorePending organizationSlug={organizationSlug} environment={environment} volumeId={volume.id} restore={restore} from={from}
+      namespace={namespace} gate={gate} />;
+  }
+  if (restore.trash !== undefined) {
+    return <TrashRestorePending organizationSlug={organizationSlug} environment={environment} volume={volume} restore={restore}
       namespace={namespace} gate={gate} />;
   }
   if (progress.running) {
