@@ -105,10 +105,9 @@ fn route_status(error: &TargetResolutionError, visible: &[Machine]) -> Status {
     ployz_core::caused_status(tonic::Code::InvalidArgument, error)
 }
 
-/// How long a cached channel to a target may sit unused before the next lookup drops it.
-/// An idle connection sends no keepalive pings, so a peer that vanished silently is found
-/// only by a call; this keeps a call off a connection idle longer than the 5s ping plus
-/// 10s timeout that an active call takes to notice the same.
+/// How long a cached channel may sit unused before the next lookup drops it. An idle
+/// connection sends no pings, so this is the 15s within which a ping would have found a
+/// vanished peer.
 const BACKEND_IDLE: Duration = Duration::from_secs(15);
 
 struct Backend {
@@ -376,7 +375,6 @@ impl MachineProxy {
         Ok(channel)
     }
 
-    /// Sends calls for `address` over `channel` until it sits idle past [`BACKEND_IDLE`].
     #[cfg(test)]
     fn insert_backend(&self, address: ManagementAddress, channel: Channel) {
         self.remote_backends.lock().unwrap().insert(
