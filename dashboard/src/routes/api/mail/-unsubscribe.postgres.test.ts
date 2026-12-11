@@ -98,6 +98,7 @@ describe("notification settings", () => {
         "server-offline": "email",
         "domain-attention": "email",
         "volume-space": "email",
+        "server-disk-space": "email",
       },
       inApp: {
         uptime: true,
@@ -107,6 +108,7 @@ describe("notification settings", () => {
         "server-offline": true,
         "domain-attention": true,
         "volume-space": true,
+        "server-disk-space": true,
       },
     });
     const on = await run(getNotificationSettings({ userId: bob }), { ...MAIL, OBSERVE_COLLECTOR_URL: "http://observe-collector:4318" });
@@ -126,6 +128,7 @@ describe("notification settings", () => {
       "server-offline": "email",
       "domain-attention": "email",
       "volume-space": "email",
+      "server-disk-space": "email",
     });
     expect(await rowsOf(bob, "upgrade-failed")).toEqual([{ channel: "email" }]);
   });

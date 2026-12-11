@@ -34,7 +34,7 @@ export const NOTIFICATION_TYPES = {
     description: "When a server goes offline or stops answering.",
     unsubscribe: "Turn off offline server emails",
     emails: "offline server emails",
-    supportsEmail: false,
+    supportsEmail: true,
   },
   "domain-attention": {
     label: "Domains needing attention",
@@ -48,7 +48,14 @@ export const NOTIFICATION_TYPES = {
     description: "When a volume crosses 90% disk usage.",
     unsubscribe: "Turn off volume space emails",
     emails: "volume space emails",
-    supportsEmail: false,
+    supportsEmail: true,
+  },
+  "server-disk-space": {
+    label: "Server disk space",
+    description: "When a server's disk crosses 90% usage.",
+    unsubscribe: "Turn off server disk space emails",
+    emails: "server disk space emails",
+    supportsEmail: true,
   },
 } as const;
 

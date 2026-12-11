@@ -54,6 +54,7 @@ const settings: NotificationSettings = {
     "server-offline": "email",
     "domain-attention": "email",
     "volume-space": "email",
+    "server-disk-space": "email",
   },
   inApp: {
     uptime: true,
@@ -63,6 +64,7 @@ const settings: NotificationSettings = {
     "server-offline": true,
     "domain-attention": true,
     "volume-space": true,
+    "server-disk-space": true,
   },
 };
 

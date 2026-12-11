@@ -16,6 +16,7 @@ const settings = (mailOn: boolean, shippingOn = true): NotificationSettings => (
     "server-offline": "email",
     "domain-attention": "email",
     "volume-space": "email",
+    "server-disk-space": "email",
   },
   inApp: {
     uptime: true,
@@ -25,6 +26,7 @@ const settings = (mailOn: boolean, shippingOn = true): NotificationSettings => (
     "server-offline": true,
     "domain-attention": true,
     "volume-space": true,
+    "server-disk-space": true,
   },
 });
 
@@ -57,8 +59,11 @@ describe("NotificationsSection", () => {
     fireEvent.click(toggle("Uptime incidents: Email"));
     expect(onChannelChange).toHaveBeenLastCalledWith({ type: "uptime", channel: "email" });
 
-    expect(toggle("Offline servers: In-app")).toBeTruthy();
-    expect(screen.queryByRole("switch", { name: "Offline servers: Email" })).toBeNull();
+    fireEvent.click(toggle("Server disk space: Email"));
+    expect(onChannelChange).toHaveBeenLastCalledWith({ type: "server-disk-space", channel: "none" });
+
+    expect(toggle("Domains needing attention: In-app")).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Domains needing attention: Email" })).toBeNull();
   });
 
   it("disables only Email, and says why, when this Cloud has no Mailer", () => {
@@ -73,13 +78,15 @@ describe("NotificationsSection", () => {
     expect(screen.getByRole("link", { name: "Set up email" }).getAttribute("href")).toMatch(/^https?:\/\//);
   });
 
-  it("keeps the crash row, still changeable, and says to set up log shipping when this Cloud keeps no logs", () => {
+  it("keeps the crash and disk rows, still changeable, and says to set up log shipping when this Cloud keeps no logs", () => {
     show(settings(true, false));
 
     expect(disabled("Crashed services: Email")).toBe(false);
     expect(disabled("Crashed services: In-app")).toBe(false);
     expect(screen.getByText(/Crash notifications need Cloud log shipping/u)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Set up log shipping" }).getAttribute("href")).toMatch(/^https?:\/\//);
+    expect(screen.getByText(/Disk space notifications need Cloud log shipping/u)).toBeTruthy();
+    expect(disabled("Server disk space: Email")).toBe(false);
+    for (const link of screen.getAllByRole("link", { name: "Set up log shipping" })) expect(link.getAttribute("href")).toMatch(/^https?:\/\//);
     expect(screen.queryByText("When a service exits with an error or runs out of memory.")).toBeNull();
     expect(screen.getByText("When a check goes down, and when it recovers.")).toBeTruthy();
   });

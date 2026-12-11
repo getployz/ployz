@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "0564c5ddce12",
+  "revision": "92ad91ef40df",
   "permissions": [
     "org:read",
     "org:settings",
@@ -1376,6 +1376,30 @@
               "none"
             ],
             "description": "Crashed Services: email or none. Leave it out to keep it as it is"
+          },
+          "offline": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ],
+            "description": "Offline Servers: email or none. Leave it out to keep it as it is"
+          },
+          "volumes": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ],
+            "description": "Volumes past 90% full: email or none. Leave it out to keep it as it is"
+          },
+          "disks": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ],
+            "description": "Server disks past 90% full: email or none. Leave it out to keep it as it is"
           }
         },
         "additionalProperties": false,
@@ -1411,13 +1435,37 @@
               "email",
               "none"
             ]
+          },
+          "offline": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ]
+          },
+          "volumes": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ]
+          },
+          "disks": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ]
           }
         },
         "required": [
           "uptime",
           "deploys",
           "upgrades",
-          "crashes"
+          "crashes",
+          "offline",
+          "volumes",
+          "disks"
         ],
         "additionalProperties": false
       },
