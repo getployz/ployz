@@ -12,7 +12,7 @@ import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import { PasskeyDeclined, passkeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { refusalProblem } from "#/modules/passkeys/passkey-trouble";
 import { useSealing } from "#/modules/sealing/use-sealing";
-import { freshPlanAheadOrNull, readDeployPlan } from "./deploy-plan.queries";
+import { deployPlansOf, freshPlanAheadOrNull, readDeployPlan } from "./deploy-plan.queries";
 import { fillPending } from "./fill-pending";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import type { DeployPlan } from "./deploy-tap.server";
@@ -52,6 +52,7 @@ export function useDeployTap(organizationSlug: string) {
     const planned = readAhead ?? await read(command);
     const filled = await fillPending(command, planned, sealing.sealer, async (changes) => {
       const written = await writer.edit({ environment: command.environment, changes });
+      void scope.queryClient.invalidateQueries({ queryKey: deployPlansOf(organizationSlug) });
       return written.written === "edited" ? written.environment.revision : null;
     });
     const prepared = filled === null ? await prepareDeploy(command, async () => planned, ownerOf) : await prepareDeploy(filled, read, ownerOf);
