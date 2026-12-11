@@ -134,9 +134,10 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
     } else if (saving || reviewMoving(queryClient, organizationSlug, environment, mark)) {
       return { status: "staging" };
     }
-    const id = action === "deploy" && waitingUpload !== null ? waitingUpload.id : crypto.randomUUID();
+    const carried = effectiveVersion === version ? waitingUpload : null;
+    const id = action === "deploy" && carried !== null ? carried.id : crypto.randomUUID();
     const command: ConfigCommand = action === "deploy"
-      ? deployCommand(id, { accept, version: effectiveVersion }, message, choice)
+      ? deployCommand(id, { accept, version: effectiveVersion }, message, choice, carried)
       : { command: "publish", environment, version: effectiveVersion, accept_volume_loss: [...accept], message: message?.trim() || null };
     try {
       if (command.command === "admit" && command.admit === "deploy") await tap.admit(command, ["confirmation_required"], asks);
@@ -150,10 +151,10 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
     }
   }
 
-  function deployCommand(id: string, { accept, version }: { accept: readonly string[]; version: string }, message: Message, choice: DeployChoice) {
-    const command = admitDeploy(environment, id, { version, acceptVolumeLoss: accept, message: message?.trim() || waitingUpload?.message || null });
+  function deployCommand(id: string, { accept, version }: { accept: readonly string[]; version: string }, message: Message, choice: DeployChoice, carried: WaitingUpload | null) {
+    const command = admitDeploy(environment, id, { version, acceptVolumeLoss: accept, message: message?.trim() || carried?.message || null });
     if (choice.noPrune) command.no_prune = true;
-    if (waitingUpload !== null && waitingUpload.id === id) command.upload = waitingUpload.upload;
+    if (carried !== null && carried.id === id) command.upload = carried.upload;
     return command;
   }
 
@@ -186,7 +187,7 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
     };
     if (placementLoss.items.length > 0) {
       const check = { items: placementLoss.items, evidence: { accept: placementLoss.accept, version: placementLoss.version(version) }, losesWrites: placementLoss.losesWrites };
-      void tap.approve(deployCommand(waitingUpload?.id ?? crypto.randomUUID(), { accept: [], version }, message, choice), asks)
+      void tap.approve(deployCommand(waitingUpload?.id ?? crypto.randomUUID(), { accept: [], version }, message, choice, waitingUpload), asks)
         .then((signed) => { if (signed) setLoss({ action: "deploy", check, message, choice }); })
         .finally(done);
       return;
