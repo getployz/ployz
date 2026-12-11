@@ -8,6 +8,9 @@ import { notificationOpened } from "#/modules/notifications/notifications.events
 import { sweepExpiredNotifications } from "#/modules/notifications/notifications.server";
 import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.server";
 
+/** Domain attention asks each Cluster with routes for its certificates, so it runs on every third sweep: every 15 minutes. */
+const sweepsDomains = (now: Date) => now.getUTCMinutes() % 15 < 5;
+
 export const createSweepExpiredNotifications = (inngest: PloyzInngest, runEffect: EffectRunner = runInngestEffect) =>
   inngest.createFunction(
     { id: "sweep-expired-notifications", retries: 1, triggers: [{ cron: "*/5 * * * *" }], concurrency: [{ limit: 1 }] },
@@ -15,7 +18,9 @@ export const createSweepExpiredNotifications = (inngest: PloyzInngest, runEffect
       const now = new Date();
       const resolved = await step.run("sweep", () => runEffect(sweepExpiredNotifications(now)));
       const offline = await step.run("sweep-silent-servers", () => runEffect(sweepSilentServers(now)));
-      const domains = await step.run("sweep-service-domains", () => runEffect(sweepServiceDomainNotifications(now)));
+      const domains = sweepsDomains(now)
+        ? await step.run("sweep-service-domains", () => runEffect(sweepServiceDomainNotifications(now)))
+        : null;
       return { resolved, offline, domains };
     },
   );
