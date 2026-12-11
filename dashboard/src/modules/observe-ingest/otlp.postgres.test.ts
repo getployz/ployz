@@ -7,6 +7,7 @@ import { Inngest } from "inngest";
 import { afterEach, expect, vi } from "vitest";
 import { machineEnrollmentToken, organizationMachine } from "#/modules/machines/tables";
 import { user } from "#/modules/identity/tables";
+import { forgetMachineSigners } from "#/modules/observe-ingest/machine-signers.server";
 import { crashEvent } from "#/modules/observe-ingest/tables";
 import { operationOutbox } from "#/modules/inngest/outbox.tables";
 import { organization } from "#/modules/organization/tables";
@@ -86,6 +87,7 @@ const setup = Effect.fn(function* (env: Readonly<Record<string, string>> = { OBS
   const removeMachine = Effect.gen(function* () {
     const { drizzle } = yield* Database;
     yield* drizzle.delete(organizationMachine).where(eq(organizationMachine.machineId, MACHINE));
+    yield* forgetMachineSigners({ organizationId: ORGANIZATION, machineId: MACHINE });
   }).pipe(Effect.provide(services), Effect.orDie);
   const claimToken = (claim: { readonly joined: boolean; readonly expiresInMs: number }) => Effect.gen(function* () {
     const { drizzle } = yield* Database;
@@ -172,6 +174,13 @@ it.live("a Machine the Organization removed, and one held by two Organizations, 
   yield* removeMachine;
   expect((yield* post(mint())).status).toBe(401);
   expect(collector).not.toHaveBeenCalled();
+}), 60_000);
+
+it.live("a Machine Cloud just accepted is refused as soon as its removal commits", () => Effect.gen(function* () {
+  const { post, removeMachine } = yield* setup();
+  expect((yield* post(mint())).status).toBe(200);
+  yield* removeMachine;
+  expect((yield* post(mint())).status).toBe(401);
 }), 60_000);
 
 it.live("a Machine still enrolling under a live token it claimed gets 503 until it is published; once the token is spent or expired, 401", () => Effect.gen(function* () {

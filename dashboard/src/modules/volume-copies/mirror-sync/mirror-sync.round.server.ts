@@ -1,11 +1,11 @@
 import "@tanstack/react-start/server-only";
-import type { CopyObservation } from "@ployz/sdk";
+import type { CopyObservation, OwnedNamespace } from "@ployz/sdk";
 import { Effect, Option } from "effect";
 import { owners as allOwners, ownerOf } from "#/modules/config-store/store-lookup.server";
 import { type MirrorSyncAnswer, syncMirrors } from "#/modules/volume-copies/mirror-sync/mirror-sync.server";
 import { clusterRead, type ConnectedRuntimeClient, OrganizationRuntime, RUNTIME_ROWS_TIMEOUT_MS, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { placementRefusalIn } from "#/modules/volume-placement/volume-placement.gates.server";
-import { ownedVolumes } from "#/modules/volume-placement/volume-placement.deploy.server";
+import { type EnvironmentVolume, ownedVolumes } from "#/modules/volume-placement/volume-placement.deploy.server";
 
 const NO_COPIES: CopyObservation["copies"] = [];
 
@@ -52,11 +52,24 @@ const syncs = (held: CopyObservation["copies"]) =>
 export const refreshMirrors = Effect.fn("MirrorSync.refreshMirrors")(function* (
   organizationId: string, onlyEnvironmentId: string | null, observe: SessionCopies = sessionCopies,
 ) {
-  // A Deploy whose Environment holds no Volume has no mirror to refresh, so it doesn't wait for the Cluster's copies.
-  if (onlyEnvironmentId !== null) {
-    const owned = yield* ownerOf(organizationId, onlyEnvironmentId);
-    if (owned === null) return [];
-    const volumes = yield* ownedVolumes(organizationId, owned).pipe(Effect.option);
+  const volumesOf = (owned: OwnedNamespace) => ownedVolumes(organizationId, owned).pipe(
+    // In the organization-wide pass, an Environment the Store can't read keeps its mirrors as they are; it stops no
+    // other Environment's refresh. A Deploy's own Environment still fails its Deploy.
+    Effect.catchTag("StoreRefused", (refused) => onlyEnvironmentId !== null ? Effect.fail(refused) : Effect.logWarning(
+      "Mirror refresh skipped an Environment the Store can't read.",
+      { organizationId, project: owned.project, environment: owned.environment, reason: refused.message },
+    ).pipe(Effect.as([]))),
+  );
+  let held: ReadonlyArray<EnvironmentVolume> | null = null;
+  let deployed: OwnedNamespace | null = null;
+  // An organization or a Deploy's Environment that holds no Volume has no mirror to refresh, so the Cluster is never asked.
+  if (onlyEnvironmentId === null) {
+    held = (yield* Effect.forEach(yield* allOwners(organizationId), volumesOf)).flat();
+    if (held.length === 0) return [];
+  } else {
+    deployed = yield* ownerOf(organizationId, onlyEnvironmentId);
+    if (deployed === null) return [];
+    const volumes = yield* ownedVolumes(organizationId, deployed).pipe(Effect.option);
     if (Option.isSome(volumes) && volumes.value.length === 0) return [];
   }
   const { copies, refusal } = yield* lookAtCluster(organizationId, observe);
@@ -65,23 +78,10 @@ export const refreshMirrors = Effect.fn("MirrorSync.refreshMirrors")(function* (
     yield* Effect.logInfo("Mirror refresh skipped.", { organizationId, reason: refusal.message });
     return [];
   }
-  const owners = onlyEnvironmentId === null ? yield* allOwners(organizationId) : [yield* ownerOf(organizationId, onlyEnvironmentId)];
-  const synced: MirrorSyncAnswer[] = [];
-  for (const owned of owners) {
-    if (owned === null) continue;
-    // In the organization-wide pass, an Environment the Store can't read keeps its mirrors as they are; it stops no
-    // other Environment's refresh. A Deploy's own Environment still fails its Deploy.
-    const volumes = yield* ownedVolumes(organizationId, owned).pipe(
-      Effect.catchTag("StoreRefused", (refused) => onlyEnvironmentId !== null ? Effect.fail(refused) : Effect.logWarning(
-        "Mirror refresh skipped an Environment the Store can't read.",
-        { organizationId, project: owned.project, environment: owned.environment, reason: refused.message },
-      ).pipe(Effect.as([]))),
-    );
-    const answers = yield* Effect.forEach(volumes.filter((volume) => syncs(copies.filter((copy) => copy.name === volume.dockerVolume))), (volume) =>
-      syncMirrors(organizationId, volume).pipe(
-        Effect.catch((error) => Effect.logWarning(`could not sync ${volume.name}`, { organizationId, volumeId: volume.volumeId, error }).pipe(Effect.as(null))),
-      ), { concurrency: "unbounded" });
-    synced.push(...answers.filter((answer) => answer !== null));
-  }
-  return synced;
+  held ??= deployed === null ? [] : yield* volumesOf(deployed);
+  const answers = yield* Effect.forEach(held.filter((volume) => syncs(copies.filter((copy) => copy.name === volume.dockerVolume))), (volume) =>
+    syncMirrors(organizationId, volume).pipe(
+      Effect.catch((error) => Effect.logWarning(`could not sync ${volume.name}`, { organizationId, volumeId: volume.volumeId, error }).pipe(Effect.as(null))),
+    ), { concurrency: "unbounded" });
+  return answers.filter((answer): answer is MirrorSyncAnswer => answer !== null);
 });

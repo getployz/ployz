@@ -35,9 +35,24 @@ export const authenticateMachineToken = Effect.fn("ObserveIngest.otlpToken")(fun
 });
 
 const SEEN_GRANULARITY_SECONDS = 30;
+const SEEN_THROTTLE_MS = 60_000;
+
+const seenByDatabase = new WeakMap<object, Map<string, number>>();
 
 export const recordMachineSeen = Effect.fn("ObserveIngest.machineSeen")(function* (sender: OtlpSender) {
-  yield* seen(sender).pipe(Effect.catchCause((cause) => Effect.logWarning("Cannot record a Machine's last report.", { cause })));
+  const { drizzle } = yield* Database;
+  let written = seenByDatabase.get(drizzle);
+  if (written === undefined) {
+    written = new Map();
+    seenByDatabase.set(drizzle, written);
+  }
+  const key = `${sender.organizationId}:${sender.machineId}`;
+  const now = yield* Clock.currentTimeMillis;
+  if (now - (written.get(key) ?? -Infinity) < SEEN_THROTTLE_MS) return;
+  yield* seen(sender).pipe(
+    Effect.tap(() => Effect.sync(() => written.set(key, now))),
+    Effect.catchCause((cause) => Effect.logWarning("Cannot record a Machine's last report.", { cause })),
+  );
 });
 
 const seen = Effect.fn("ObserveIngest.seen")(function* (sender: OtlpSender) {

@@ -15,6 +15,7 @@ import {
 import { clusterRead, OrganizationRuntime, SESSION_CLOSE_CLUSTER_MS, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { managementClientCleared, Ployz } from "#/modules/runtime/ployz.server";
 import { organizationPairing } from "#/modules/runtime/tables";
+import { forgetMachineSigners } from "#/modules/observe-ingest/machine-signers.server";
 import { Database } from "#/server/database.server";
 import { Conflict } from "#/server/public-error";
 import { RemovalEndpoints, type RemovalEndpoint } from "#/modules/runtime/removal-endpoints";
@@ -133,6 +134,7 @@ export const disableOrganizationPairing = Effect.fn("PairingRemoval.disable")(
           .where(eq(organizationPairing.organizationId, organizationId));
         // This also retires the old generation's preferred-entry flag.
         yield* drizzle.delete(organizationMachine).where(eq(organizationMachine.organizationId, organizationId));
+        yield* forgetMachineSigners({ organizationId });
         // Every device's capability goes at once; clearing each Server's `cli-*` holders below confirms it.
         yield* drizzle.delete(serverAccess).where(eq(serverAccess.organizationId, organizationId));
         attempt = { ...pairing, removalStartedAt, removalEndpoints };
@@ -242,6 +244,7 @@ export const forgetCluster = Effect.fn("PairingRemoval.forgetCluster")(function*
     const written = yield* storeSystem(organizationId, { event: "cluster_forgotten" });
     const { drizzle } = yield* Database;
     yield* drizzle.delete(organizationMachine).where(eq(organizationMachine.organizationId, organizationId));
+    yield* forgetMachineSigners({ organizationId });
     yield* drizzle.delete(clusterSealingKey).where(eq(clusterSealingKey.organizationId, organizationId));
     yield* drizzle.delete(clusterSealingKeyGenerator).where(eq(clusterSealingKeyGenerator.organizationId, organizationId));
     yield* deleteEnrollmentTokens(organizationId);
