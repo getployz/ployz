@@ -809,13 +809,13 @@ fn root_reads_parse_zfs_get_rows_as_get_reads_each_mark() {
     ))
     .unwrap();
 
-    let data = &reads["tank/ployz/data"];
+    let data = reads.get("tank/ployz/data").unwrap();
     assert!(!data.hidden());
     assert_eq!(
         data.incarnation("tank/ployz/data").unwrap().to_string(),
         "zfs:7:0"
     );
-    let new = &reads["tank/ployz/new"];
+    let new = reads.get("tank/ployz/new").unwrap();
     assert!(new.hidden());
     assert_eq!(
         new.incarnation("tank/ployz/new").unwrap().to_string(),

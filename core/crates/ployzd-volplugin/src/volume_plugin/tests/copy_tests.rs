@@ -4877,12 +4877,12 @@ async fn inspect_answers_a_cut_listing_as_an_error_not_no_copy() {
 async fn mirror_holds_answers_each_mirrors_held_snapshots_across_roots() {
     let test = test_dir();
     let (socket, server) = start(&test, USABLE_POOL, &["root", "volume", "sibling"]);
-    set_snapshots(&test, ROOT, &[("w-3", 3), ("w-2", 2), ("b-1", 1)]);
-    set_snapshots(&test, "tank/ployz/sibling", &[("w-1", 9)]);
+    set_snapshots(&test, ROOT, &[("w-1-3", 3), ("w-1-2", 2), ("b-1", 1)]);
+    set_snapshots(&test, "tank/ployz/sibling", &[("w-1-1", 9)]);
     fs::write(
         test.0.join("props").join(ROOT).join("holds"),
         format!(
-            "{ROOT}@w-3\tployz-mirror:a\n{ROOT}@w-2\tployz-mirror:a\n{ROOT}@w-2\tployz-mirror:b\n{ROOT}@b-1\tployz-backup\n"
+            "{ROOT}@w-1-3\tployz-mirror:a\n{ROOT}@w-1-2\tployz-mirror:a\n{ROOT}@w-1-2\tployz-mirror:b\n{ROOT}@b-1\tployz-backup\n"
         ),
     )
     .unwrap();
@@ -4913,9 +4913,9 @@ async fn mirror_holds_answers_each_mirrors_held_snapshots_across_roots() {
             (
                 "data".into(),
                 "ployz-mirror:a".into(),
-                vec!["w-3".into(), "w-2".into()]
+                vec!["w-1-3".into(), "w-1-2".into()]
             ),
-            ("data".into(), "ployz-mirror:b".into(), vec!["w-2".into()]),
+            ("data".into(), "ployz-mirror:b".into(), vec!["w-1-2".into()]),
         ]
     );
     server.abort();
