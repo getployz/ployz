@@ -18,8 +18,7 @@ export const NO_SERVER = "Add a server to set sealed values.";
  * Whether the Organization's Sealed controls show as ready (`state`, cached, for display only; undefined while it
  * loads), and `prepare`, which turns Sealed values into what the Store takes: one fresh read per call, then each value
  * sealed to the key that read returned. It rejects with `SealError` and never falls back to plaintext. `sealer` is that
- * read alone, for a write that must find where its values go; `sealerOnceServer` answers null instead while the
- * Organization has no Server, for values the Store keeps Pending until Deploy.
+ * read alone, for a write that must find where its values go.
  */
 export function useSealing(organizationSlug: string) {
   const queryClient = useQueryClient();

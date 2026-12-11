@@ -204,7 +204,7 @@ fn sign_asking(
         }
         silent::servers_ready(matches)?;
         let plan = store
-            .making_pending(|| store.try_read(&plan_query))
+            .retry_after_making_pending(|| store.try_read(&plan_query))
             .map_err(|error| store.fail(error))?;
         return silent::sign(matches, store, (environment, plan), edits, &key)
             .map(|approval| Outcome::Done(Box::new(Some(approval))));
@@ -227,7 +227,7 @@ fn sign_asking(
     let (probe, plan) = std::thread::scope(|scope| {
         let probe = scope.spawn(|| probe(matches));
         let plan = store
-            .making_pending(|| store.try_read(&plan_query))
+            .retry_after_making_pending(|| store.try_read(&plan_query))
             .map_err(|error| store.fail(error));
         (probe.join().unwrap_or(Probe::Unknown), plan)
     });

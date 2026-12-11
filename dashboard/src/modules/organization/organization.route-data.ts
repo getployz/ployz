@@ -33,7 +33,7 @@ export async function requireOrganizationWithOrgStore(
 
 /**
  * A passkey comes before any Organization: a member without one lands on the passkey page from every page of every
- * Organization, carrying the template a Deploy link asked for. Support staff look in without one.
+ * Organization. Support staff look in without one.
  */
 export function requirePasskey(organization: { readonly access: "member" | "support"; readonly hasPasskey: boolean }, template?: string) {
   if (organization.access === "member" && !organization.hasPasskey) throw redirect({ to: "/cloud/passkey", search: { template }, replace: true });

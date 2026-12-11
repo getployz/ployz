@@ -58,8 +58,7 @@ export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_org/~
 
 /**
  * An Organization's first run, one decision per step: how visitors reach your apps, then a server, GitHub and a first
- * app, each of which can wait. Every page of the Organization opens here until it finishes. Arriving from a template's
- * Deploy link, it is that template's: GitHub waits unless opened, and Finish goes on to the template.
+ * app, each of which can wait. Every page of the Organization opens here until it finishes.
  */
 function SetupPage() {
   const { template } = Route.useSearch();

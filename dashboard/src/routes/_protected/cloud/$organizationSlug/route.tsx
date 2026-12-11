@@ -13,7 +13,6 @@ import { setPostHogOrganization } from "#/modules/analytics/posthog";
 /**
  * `chat` names the open agent thread; it rides along every Organization page so the sidebar stays put.
  * `inbox=needs-you` opens the Inbox, the page an agent's approval link sends a person to.
- * `template` is the catalog template a Deploy link asked for; the passkey and Setup gates keep it.
  */
 const OrganizationSearch = Schema.Struct({
   chat: Schema.optional(Schema.String),

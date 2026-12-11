@@ -165,10 +165,6 @@ function RootPanel({ mode, organizationSlug, onSelectItem, isPending }: RootPane
 
 type SealingBlock = { message: string } | null;
 
-/**
- * Why a template can't be added yet: its secrets are sealed to the Cluster's key. With no Server yet they wait as Pending
- * until Deploy, but a Server that lost the key must get it back first.
- */
 function useSealingBlock(organizationSlug: string): SealingBlock {
   const { data, isError } = useQuery({
     ...sealingQueryOptions(organizationSlug),
