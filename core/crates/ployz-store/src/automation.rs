@@ -437,7 +437,7 @@ pub(crate) fn record(
         }
         Ok(Some(Deploy::NoServers)) => crate::trusted::NO_SERVERS.to_owned(),
         Ok(Some(Deploy::NeedsApproval)) => crate::pull_request::NEEDS_APPROVAL.to_owned(),
-        Ok(Some(Deploy::Reapprove(changed))) => crate::auto_rule::reapprove(&changed),
+        Ok(Some(Deploy::Waits(changed))) => crate::auto_rule::waits_for_deploy_reason(&changed),
         Ok(Some(Deploy::Revoked { reason })) => reason,
         Ok(Some(Deploy::Idle) | None) => return Ok(None),
         Err(error) if crate::error::skippable(&error) => error.message,
@@ -464,7 +464,7 @@ pub(crate) enum Deploy {
     NeedsApproval,
     /// It would deploy settings the Environment's automatic deploy rule doesn't
     /// approve: these Services.
-    Reapprove(Vec<ServiceName>),
+    Waits(Vec<ServiceName>),
     Revoked {
         reason: String,
     },
@@ -643,7 +643,7 @@ fn admit(
         let ships = crate::auto_rule::with_image_runners(&sources, ships);
         let changed = crate::auto_rule::changed(rule, &namespace, &target, &sources, &ships);
         if !changed.is_empty() {
-            return Ok(Some(Deploy::Reapprove(changed)));
+            return Ok(Some(Deploy::Waits(changed)));
         }
     }
     if wait && !passed(tx, who, push.repository_id, &push.head)? {

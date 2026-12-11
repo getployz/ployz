@@ -10,6 +10,11 @@ const FOLLOWS = {
   image: "Deploy each new image of this tag.",
 } as const;
 
+const WAITS = {
+  git: "New pushes wait for your next deploy.",
+  image: "New images wait for your next deploy.",
+} as const;
+
 export function StoreAutoDeploy({ state }: { state: StoreService }) {
   const row = state.rows.get("autoDeploy");
   const paused = usePaused(state);
@@ -20,7 +25,7 @@ export function StoreAutoDeploy({ state }: { state: StoreService }) {
   if (state.source === "image" && (image.includes("@sha256:") || state.rows.get("registryCredential")?.value != null
     || (saved && (state.changes.has("image") || state.changes.has("registryCredential") || !followable.has(state.service.id))))) return null;
   const hint = paused === "unsigned" ? "Starts with your next deploy."
-    : paused === "uncovered" ? "Paused. Your next deploy resumes it."
+    : paused === "uncovered" ? WAITS[state.source]
     : (state.source === "git" && row.note) || FOLLOWS[state.source];
   return (
     <CommitSwitchRow id="setting-autoDeploy" label="Auto-deploy" ariaLabel="Auto-deploy" hint={hint}
