@@ -117,6 +117,7 @@ fn deploy(store: &ConfigStore, writer: &Writer, n: u8) -> DeploymentSummary {
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 version: None,
+                upload_services: Vec::new(),
                 upload: None,
                 accept_volume_loss: Vec::new(),
                 message: None,

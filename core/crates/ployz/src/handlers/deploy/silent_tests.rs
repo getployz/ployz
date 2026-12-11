@@ -551,6 +551,7 @@ fn staged_by_store(edits: &[(&str, Value)]) -> Vec<ployz_store::NodeChange> {
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 version: None,
+                upload_services: Vec::new(),
                 upload: None,
                 accept_volume_loss: Vec::new(),
                 message: None,

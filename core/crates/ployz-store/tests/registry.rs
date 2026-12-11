@@ -134,6 +134,7 @@ fn try_admit(store: &ConfigStore, n: u8) -> Result<DeploymentId, RpcError> {
             services: Vec::new(),
             version: None,
             // `blank` has no source of its own: it builds this upload.
+            upload_services: Vec::new(),
             upload: Some(Box::new(ployz_store::UploadedSource {
                 digest: ployz_core::UploadDigest::parse("d".repeat(64)).unwrap(),
                 base: None,
@@ -390,6 +391,7 @@ fn a_credential_lost_from_the_store_says_to_set_it_again() {
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 version: None,
+                upload_services: Vec::new(),
                 upload: None,
                 accept_volume_loss: Vec::new(),
                 message: None,

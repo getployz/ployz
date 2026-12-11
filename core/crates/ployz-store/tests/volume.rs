@@ -162,6 +162,7 @@ fn admit_named(
                     .map(|name| ServiceName::parse(*name).unwrap())
                     .collect(),
                 version,
+                upload_services: Vec::new(),
                 upload: None,
                 accept_volume_loss: accept
                     .iter()
@@ -1529,6 +1530,7 @@ fn a_deploy_that_leaves_out_the_volume_keeps_the_saved_consent() {
                 environment: EnvironmentRef::default(),
                 services: vec![ServiceName::parse("api").unwrap()],
                 version: None,
+                upload_services: Vec::new(),
                 upload: None,
                 accept_volume_loss: Vec::new(),
                 message: None,

@@ -1838,6 +1838,7 @@ fn removed_but_unswept() -> ConfigStore {
                 environment: production(),
                 services: Vec::new(),
                 version: None,
+                upload_services: Vec::new(),
                 upload: None,
                 accept_volume_loss: Vec::new(),
                 message: None,

@@ -10,9 +10,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ployz_core::config::{SavedEnvironmentIntent, ServiceSource};
+use ployz_core::ServiceName;
+use ployz_core::config::{SavedEnvironmentIntent, SavedServiceIntent, ServiceSource};
 use ployz_core::{RpcError, UploadDigest};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use ts_rs::TS;
 
 use super::{Frozen, Stored, UploadedSource, columns, stored};
@@ -187,42 +189,78 @@ fn lineage<'a>(
 
 /// What a Deployment admitted with `upload` builds its target Services without a
 /// source from: the upload it carries, and each such Service's digest by lineage.
-/// A new upload is every one's. Without one, the choice is [`chosen`]'s, and it is
-/// chosen again as the Deployment starts.
+/// A new upload is every one's, or only the named ones', each other one keeping
+/// the upload it last built from as admission finds it. Without one, the choice is
+/// [`chosen`]'s, and it is chosen again as the Deployment starts.
 pub(crate) fn admitted(
     tx: &mut dyn Tx,
     environment: &EnvironmentId,
     intent: &SavedEnvironmentIntent,
     frozen: &Frozen,
-    upload: Option<UploadedSource>,
+    upload: Option<(UploadedSource, &[ServiceName])>,
 ) -> Result<(Option<UploadedSource>, Option<ServiceUploads>), RpcError> {
-    let sourceless: Vec<&str> = intent
+    let sourceless: Vec<&SavedServiceIntent> = intent
         .services
         .iter()
         .filter(|service| matches!(service.config.source, ServiceSource::Empty { .. }))
         .filter(|service| frozen.targets(&service.id))
-        .map(|service| service.id.as_str())
         .collect();
-    if sourceless.is_empty() {
-        return Ok((upload, None));
-    }
-    if let Some(upload) = upload {
-        let services = sourceless
-            .iter()
-            .map(|service| ((*service).to_owned(), upload.digest.clone()))
-            .collect();
-        return Ok((
-            Some(upload),
-            Some(ServiceUploads {
-                choice: UploadChoice::Sent,
-                services,
-            }),
+    if let Some((_, named)) = &upload
+        && let Some(name) = named.iter().find(|name| {
+            !sourceless
+                .iter()
+                .any(|service| service.slug == name.as_str())
+        })
+    {
+        return Err(error::invalid(
+            format!("{name} doesn't build from an upload in this Deploy"),
+            json!({ "service": name }),
         ));
     }
-    Ok(chosen(&uploaded(tx, environment)?, &sourceless)?
-        .map_or((None, None), |(carried, uploads)| {
-            (Some(carried), Some(uploads))
-        }))
+    if sourceless.is_empty() {
+        return Ok((upload.map(|(upload, _)| upload), None));
+    }
+    let Some((upload, named)) = upload else {
+        return Ok(chosen(&uploaded(tx, environment)?, &ids(&sourceless))?
+            .map_or((None, None), |(carried, uploads)| {
+                (Some(carried), Some(uploads))
+            }));
+    };
+    let (sent, others): (Vec<&SavedServiceIntent>, Vec<&SavedServiceIntent>) =
+        sourceless.iter().partition(|service| {
+            named.is_empty() || named.iter().any(|name| name.as_str() == service.slug)
+        });
+    let mut services: BTreeMap<String, UploadDigest> = ids(&sent)
+        .into_iter()
+        .map(|service| (service.to_owned(), upload.digest.clone()))
+        .collect();
+    let deployments = match others.is_empty() {
+        true => Vec::new(),
+        false => uploaded(tx, environment)?,
+    };
+    for service in others {
+        let Some((_, own)) = chosen(&deployments, &[service.id.as_str()])? else {
+            return Err(error::invalid(
+                format!(
+                    "{} has no upload of its own yet: deploy it with an upload first",
+                    service.slug
+                ),
+                json!({ "service": service.slug }),
+            ));
+        };
+        services.extend(own.services);
+    }
+    Ok((
+        Some(upload),
+        Some(ServiceUploads {
+            choice: UploadChoice::Sent,
+            services,
+        }),
+    ))
+}
+
+fn ids<'a>(services: &[&'a SavedServiceIntent]) -> Vec<&'a str> {
+    services.iter().map(|service| service.id.as_str()).collect()
 }
 
 /// Choose again, as `stored` starts, the uploads admission chose it by lineage: the

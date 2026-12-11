@@ -470,6 +470,7 @@ impl Tool for DeployInput {
                 environment: scope,
                 services: self.services,
                 version: self.version,
+                upload_services: Vec::new(),
                 upload: None,
                 accept_volume_loss: self.accept_volume_loss,
                 message: self.message,

@@ -179,6 +179,7 @@ fn admit(store: &ConfigStore, who: &Actor, n: u8, services: &[&str]) -> Deployme
                 environment: EnvironmentRef::default(),
                 services: services.iter().map(|service| name(service)).collect(),
                 version: None,
+                upload_services: Vec::new(),
                 upload: None,
                 accept_volume_loss: Vec::new(),
                 message: None,

@@ -828,6 +828,7 @@ fn redeploy(
             environment: carried.environment.clone(),
             services,
             version: Some(plan.version),
+            upload_services: Vec::new(),
             upload: None,
             accept_volume_loss: Vec::new(),
             message: Some("Key rotation".to_owned()),

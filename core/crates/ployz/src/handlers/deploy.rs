@@ -586,6 +586,7 @@ pub(super) fn upload_and_ship(
                     environment: environment.clone(),
                     services: services.clone(),
                     version,
+                    upload_services: Vec::new(),
                     upload: upload.clone().map(Box::new),
                     accept_volume_loss,
                     message: message.clone(),

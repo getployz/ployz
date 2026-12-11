@@ -133,6 +133,7 @@ fn try_deploy_services(
             environment: EnvironmentRef::default(),
             services,
             version: None,
+            upload_services: Vec::new(),
             upload: None,
             accept_volume_loss: Vec::new(),
             message: None,

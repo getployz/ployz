@@ -228,6 +228,7 @@ fn deploy(store: &ConfigStore, who: &Actor, environment: &str, services: &[&str]
                     .map(|name| ServiceName::parse(*name).unwrap())
                     .collect(),
                 version: None,
+                upload_services: Vec::new(),
                 upload: None,
                 accept_volume_loss: Vec::new(),
                 message: None,

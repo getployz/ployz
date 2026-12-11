@@ -81,6 +81,11 @@ pub struct Deploy {
     #[serde(default)]
     #[ts(optional = nullable, as = "Option<UploadedSource>")]
     pub upload: Option<Box<UploadedSource>>,
+    /// The Services `upload` is for; none means every target Service without a
+    /// source. Each other one builds from the upload it last built from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<ServiceName>>", optional)]
+    pub upload_services: Vec<ServiceName>,
     /// Deployed Volumes whose data this Deploy may delete, by name. A Deploy that
     /// deletes data, or publishes a removal that will, refuses with
     /// `confirmation_required` unless it names each one and passes the `version`
@@ -583,7 +588,7 @@ fn deploy(
                 push: None,
             },
             &services,
-            upload,
+            upload.map(|upload| (upload, admit.upload_services.as_slice())),
             admit.message.clone(),
         ),
         &environment,

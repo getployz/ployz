@@ -6249,6 +6249,7 @@ fn applied(store: &Target, environment: &str) {
                 },
                 services: Vec::new(),
                 version: None,
+                upload_services: Vec::new(),
                 upload: None,
                 accept_volume_loss: Vec::new(),
                 message: None,

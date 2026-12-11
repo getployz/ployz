@@ -423,6 +423,7 @@ fn admit(store: &ConfigStore, who: &Actor, n: u8, services: &[&str]) -> Deployme
                     .map(|name| ServiceName::parse(*name).unwrap())
                     .collect(),
                 version: None,
+                upload_services: Vec::new(),
                 upload: None,
                 accept_volume_loss: Vec::new(),
                 message: None,
@@ -1198,6 +1199,7 @@ fn admit_numbered(store: &ConfigStore, who: &Actor, n: u64) -> DeploymentId {
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 version: None,
+                upload_services: Vec::new(),
                 upload: None,
                 accept_volume_loss: Vec::new(),
                 message: None,
@@ -3981,6 +3983,7 @@ fn admit_sourced(
             environment: EnvironmentRef::default(),
             services: Vec::new(),
             version: None,
+            upload_services: Vec::new(),
             upload: None,
             accept_volume_loss: Vec::new(),
             message: None,

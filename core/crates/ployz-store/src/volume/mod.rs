@@ -1374,6 +1374,7 @@ mod tests {
                     environment: EnvironmentRef::default(),
                     services: Vec::new(),
                     version: None,
+                    upload_services: Vec::new(),
                     upload: None,
                     accept_volume_loss: Vec::new(),
                     message: None,

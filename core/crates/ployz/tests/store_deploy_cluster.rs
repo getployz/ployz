@@ -464,6 +464,7 @@ async fn builds_git_services_then_retries() {
                         environment: EnvironmentRef::default(),
                         services: Vec::new(),
                         version: None,
+                        upload_services: Vec::new(),
                         upload: None,
                         accept_volume_loss: Vec::new(),
                         message: None,
@@ -742,6 +743,7 @@ async fn redeploys_sharing_a_dockerfile(reaches_data: bool) {
                         environment: EnvironmentRef::default(),
                         services: Vec::new(),
                         version: None,
+                        upload_services: Vec::new(),
                         upload: None,
                         accept_volume_loss: Vec::new(),
                         message: None,
@@ -1097,6 +1099,7 @@ async fn builds_an_upload_then_reuses_it() {
                         environment: EnvironmentRef::default(),
                         services: Vec::new(),
                         version: None,
+                        upload_services: Vec::new(),
                         upload: upload.then_some(Box::new(UploadedSource {
                             digest,
                             base: None,

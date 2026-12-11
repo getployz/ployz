@@ -69,6 +69,7 @@ fn admitted_in(
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 version: None,
+                upload_services: Vec::new(),
                 upload: upload.map(Box::new),
                 accept_volume_loss: Vec::new(),
                 message: None,
@@ -114,6 +115,7 @@ fn take_over(run: &Run, actor: &ployz_store::Actor) {
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 version: None,
+                upload_services: Vec::new(),
                 upload: None,
                 accept_volume_loss: Vec::new(),
                 message: None,
@@ -1420,6 +1422,7 @@ fn separately_uploaded() -> Claimed {
                         .map(|name| ServiceName::parse(*name).unwrap())
                         .collect(),
                     version: None,
+                    upload_services: Vec::new(),
                     upload: digest.map(|digest| {
                         Box::new(UploadedSource {
                             digest: UploadDigest::parse(digest.to_string().repeat(64)).unwrap(),
@@ -1712,6 +1715,7 @@ async fn a_deploy_with_a_reused_build_still_recreates_the_services_its_claim_lis
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 version: None,
+                upload_services: Vec::new(),
                 upload: None,
                 accept_volume_loss: Vec::new(),
                 message: None,
@@ -1845,6 +1849,7 @@ async fn redeploy(
                 environment: ployz_store::EnvironmentRef::default(),
                 services: Vec::new(),
                 version: None,
+                upload_services: Vec::new(),
                 upload: None,
                 accept_volume_loss: Vec::new(),
                 message: None,
