@@ -211,8 +211,8 @@ pub struct NodeChange {
     /// to take its new files.
     #[serde(default)]
     pub restarts: Vec<ployz_core::ServiceName>,
-    /// Domains it adds that anyone can open, while another domain of its Service asks
-    /// for Ployz login.
+    /// Domains it opens to anyone: added beside a domain behind Ployz login, or with
+    /// their own login taken off.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub public_domains: Vec<String>,
@@ -802,6 +802,9 @@ pub(crate) fn consent(saved: Option<&Saved>) -> &[crate::VolumeLoss] {
 
 pub(crate) fn public_domains(changes: &mut [NodeChange], working: &SavedEnvironmentIntent) {
     for change in changes {
+        if change.node.node_type != EnvironmentNodeType::Service {
+            continue;
+        }
         let gated = (working.services.iter())
             .find(|service| service.id == change.node.id)
             .is_some_and(|service| {
@@ -813,22 +816,25 @@ pub(crate) fn public_domains(changes: &mut [NodeChange], working: &SavedEnvironm
                     || (service.config.managed_hostnames.iter())
                         .any(|managed| managed.login.is_some())
             });
-        if change.node.node_type != EnvironmentNodeType::Service || !gated {
-            continue;
-        }
         let edits: Vec<crate::DomainChange> = (change.settings.iter())
             .filter_map(crate::DomainChange::of)
             .flatten()
             .collect();
-        change.public_domains = (edits.iter())
-            .filter(|added| matches!(added.edit, crate::DomainEdit::Added { .. }))
-            .filter(|added| {
-                !edits.iter().any(|login| {
-                    login.domain == added.domain
-                        && matches!(login.edit, crate::DomainEdit::LoginRequired(_))
-                })
+        let required = |domain: &str| {
+            edits.iter().any(|login| {
+                login.domain == domain && matches!(login.edit, crate::DomainEdit::LoginRequired(_))
             })
-            .map(|added| added.domain.clone())
+        };
+        change.public_domains = (edits.iter())
+            .filter(|edit| match edit.edit {
+                crate::DomainEdit::Added { .. } => gated && !required(&edit.domain),
+                crate::DomainEdit::LoginRemoved => true,
+                crate::DomainEdit::Removed
+                | crate::DomainEdit::Repointed { .. }
+                | crate::DomainEdit::LoginRequired(_)
+                | crate::DomainEdit::LoginChanged(_) => false,
+            })
+            .map(|edit| edit.domain.clone())
             .collect();
     }
 }

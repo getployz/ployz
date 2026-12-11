@@ -996,6 +996,7 @@ pub(crate) fn plan_named(
                     prefix: None,
                     port: public.port.map(Some),
                     login: public.login.as_ref().map(|login| Some(login.login())),
+                    only_add: false,
                 }));
             }
             TemplateDomainChoice::Custom { hostname } => {
@@ -1006,6 +1007,7 @@ pub(crate) fn plan_named(
                     prefix: None,
                     port: public.port.map(Some),
                     login: public.login.as_ref().map(|login| Some(login.login())),
+                    only_add: false,
                 });
             }
             TemplateDomainChoice::None => {}
@@ -1024,6 +1026,7 @@ pub(crate) fn plan_named(
                 prefix: None,
                 port: domain.port.map(Some),
                 login: domain.login(service.public.as_ref()),
+                only_add: false,
             });
         }
     }

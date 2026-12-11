@@ -5022,7 +5022,8 @@
               },
               "service": "web",
               "hostname": "app.example.com",
-              "prefix": null
+              "prefix": null,
+              "only_add": true
             }
           }
         },
@@ -5089,7 +5090,8 @@
               },
               "service": "web",
               "hostname": "app.example.com",
-              "prefix": null
+              "prefix": null,
+              "only_add": true
             }
           }
         },

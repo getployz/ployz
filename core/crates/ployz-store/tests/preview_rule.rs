@@ -179,6 +179,7 @@ fn shop_running(db_image: &str) -> (ConfigStore, Actor) {
                 prefix: None,
                 port: None,
                 login: None,
+                only_add: false,
             },
             &trusted,
         )
@@ -836,6 +837,7 @@ fn a_preview_resolves_public_domain_from_generated_domain_and_omits_it_for_custo
                 prefix: None,
                 port: None,
                 login: None,
+                only_add: false,
             },
             &cloud(),
         )
@@ -986,6 +988,7 @@ fn a_preview_resolves_public_domain_from_generated_domain_and_omits_it_for_custo
                 prefix: None,
                 port: None,
                 login: None,
+                only_add: false,
             },
             &cloud(),
         )

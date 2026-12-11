@@ -91,6 +91,7 @@ fn add(hostname: Option<&str>, port: Option<u16>) -> AddDomain {
         prefix: None,
         port: Some(port),
         login: None,
+        only_add: false,
     }
 }
 
@@ -2646,4 +2647,79 @@ fn a_new_domain_beside_one_behind_the_login_starts_behind_it_unless_told_otherwi
         .flat_map(|change| &change.public_domains)
         .collect();
     assert_eq!(public, ["open.acme.ployz.app", "hooks.example.com"]);
+}
+
+#[test]
+fn an_add_only_write_refuses_to_change_a_domain_the_service_has() {
+    let (store, who) = shop();
+    let gate = login(json!({}));
+    store
+        .write_trusted(
+            &who,
+            &AddDomain {
+                login: Some(Some(gate.clone())),
+                ..add(None, None)
+            },
+            &cloud(),
+        )
+        .unwrap();
+    store
+        .write_trusted(&who, &add(Some("app.example.com"), None), &cloud())
+        .unwrap();
+    admit(&store, &who, 1, &cloud()).unwrap();
+    apply(&store, 1);
+
+    let only_add = |add: AddDomain| AddDomain {
+        only_add: true,
+        ..add
+    };
+    for (edit, domain, free) in [
+        (
+            only_add(AddDomain {
+                login: Some(None),
+                ..add(None, None)
+            }),
+            "web.acme.ployz.app",
+            json!("web-2"),
+        ),
+        (
+            only_add(add(Some("app.example.com"), Some(8080))),
+            "app.example.com",
+            Value::Null,
+        ),
+    ] {
+        let refused = store.write_trusted(&who, &edit, &cloud()).unwrap_err();
+        assert_eq!(refused.code, RpcErrorCode::Conflict, "{}", refused.message);
+        assert_eq!(
+            (&refused.details["domain"], &refused.details["free_prefix"]),
+            (&json!(domain), &free)
+        );
+    }
+    let again = store
+        .write_trusted(&who, &only_add(add(None, None)), &cloud())
+        .unwrap();
+    assert!(!again.added && again.written.staged.is_empty());
+    assert!(
+        rows(&store, &who, &cloud())
+            .iter()
+            .all(|row| row.domain.login == Some(gate.clone()))
+    );
+
+    store
+        .write_trusted(
+            &who,
+            &AddDomain {
+                login: Some(None),
+                ..add(None, None)
+            },
+            &cloud(),
+        )
+        .unwrap();
+    let diff: DiffView = store
+        .read_trusted(&who, &DiffQuery::default(), &cloud())
+        .unwrap();
+    let public: Vec<&String> = (diff.changes.iter())
+        .flat_map(|change| &change.public_domains)
+        .collect();
+    assert_eq!(public, ["web.acme.ployz.app"]);
 }

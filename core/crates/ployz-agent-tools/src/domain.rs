@@ -277,6 +277,7 @@ impl DomainAdd {
             prefix: self.prefix,
             port: self.port.map(Some),
             login: self.login.clone(),
+            only_add: true,
         })?;
         let view = cx.one(&DomainsQuery {
             environment: scope,
@@ -412,6 +413,7 @@ impl DomainUpdate {
                     prefix: None,
                     port,
                     login: self.login,
+                    only_add: false,
                 })?
                 .written
             }
