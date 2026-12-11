@@ -145,6 +145,9 @@ pub(super) fn diff(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
                     crate::ui::stream(format_args!("  {line}"));
                 }
             }
+            for domain in &change.public_domains {
+                crate::ui::warn(format!("{domain} will be public, without Ployz login"));
+            }
             restarts(change);
             match change.data {
                 Some(ployz_store::DataEffect::Deleted) => crate::ui::stream(format_args!(

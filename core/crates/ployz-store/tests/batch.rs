@@ -201,6 +201,7 @@ fn a_batch_adds_a_generated_domain_after_creating_a_service_and_replays_idempote
                 prefix: None,
                 port: Some(Some(5678)),
                 login: None,
+                only_add: false,
             }),
             BatchCommand::Edit(Edit {
                 environment: EnvironmentRef::default(),
@@ -282,6 +283,7 @@ fn a_batch_refuses_a_custom_domain_and_rolls_back_earlier_commands() {
                 prefix: None,
                 port: None,
                 login: None,
+                only_add: false,
             }),
         ],
         expect: None,

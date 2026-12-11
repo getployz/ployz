@@ -363,12 +363,20 @@ pub(super) fn logins(
     spec: &RequestedServiceSpec,
 ) -> Vec<SummaryRow> {
     let was = prior.map(ingress);
+    let now = ingress(spec);
+    let gated = now.values().any(Option::is_some);
     let mut rows = Vec::new();
-    for (host, login) in ingress(spec) {
+    for (host, login) in now {
         let known = was.as_ref().and_then(|was| was.get(&host)).copied();
         let before = known.flatten();
         let then = known.map(login_words);
         let now = login_words(login);
+        if gated && login.is_none() && known.is_none() {
+            rows.push(
+                SummaryRow::new("Ployz login", RowRisk::Warning, plain(None, now)).about(&host),
+            );
+            continue;
+        }
         if then.as_ref() != Some(&now) && (login.is_some() || known.is_some()) {
             let risk = match known.is_some() && exposes_more(before, login) {
                 true => RowRisk::Warning,

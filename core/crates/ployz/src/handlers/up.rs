@@ -264,6 +264,7 @@ fn add_service(
                 .and_then(|dockerfile| DockerfileFacts::parse(dockerfile).ports.first().copied())
                 .map(Some),
             login: None,
+            only_add: false,
         })?;
     }
     Ok(())

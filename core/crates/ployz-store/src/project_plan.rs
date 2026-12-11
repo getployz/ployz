@@ -646,7 +646,13 @@ fn plan(
                     .iter()
                     .find(|route| route.hostname == hostname.as_str())
             });
-            route.is_none_or(|route| add.port.is_some_and(|port| port != route.target_port))
+            route.is_none_or(|route| {
+                add.port.is_some_and(|port| port != route.target_port)
+                    || add
+                        .login
+                        .as_ref()
+                        .is_some_and(|login| *login != route.login)
+            })
         })
         .collect();
 
