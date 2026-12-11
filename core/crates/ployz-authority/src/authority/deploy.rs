@@ -26,9 +26,9 @@ use super::{
 };
 use crate::value::hex_newtype;
 use crate::{
-    ContainerKind, ContainerResources, Namespace, Placement, PortPublication, PullPolicy,
-    RawVolumeSource, RequestedServiceSpec, ResolvedServiceSpec, ServiceContainerSpec, ServiceMode,
-    ServiceName, ServiceNetwork, ServiceVolume, UpdateConfig, VolumeDriver,
+    ContainerKind, ContainerResources, Namespace, Placement, PortPublication, PreDeployHook,
+    PullPolicy, RawVolumeSource, RequestedServiceSpec, ResolvedServiceSpec, ServiceContainerSpec,
+    ServiceMode, ServiceName, ServiceNetwork, ServiceVolume, UpdateConfig, VolumeDriver,
 };
 
 hex_newtype!(
@@ -394,14 +394,14 @@ impl ApprovedChange {
     }
 }
 
-/// What `spec` asks of the host beyond an ordinary Container: its [`host_reach`], with the
-/// hook's command before a privileged hook.
+/// What `spec` asks of the host beyond an ordinary Container: its [`host_reach`], with a
+/// privileged hook's command before it. An unprivileged hook runs as the Service's own
+/// Container does, so it asks nothing of the host.
 pub(super) fn host_sensitive(spec: &RequestedServiceSpec) -> Vec<Shown> {
     let mut host = host_reach(spec);
-    if let Some(hook) = &spec.pre_deploy {
-        let privileged = usize::from(hook.privileged == Some(true));
+    if let Some(hook) = privileged_hook(spec) {
         host.insert(
-            host.len().saturating_sub(privileged),
+            host.len().saturating_sub(1),
             hook.command
                 .as_slice()
                 .iter()
@@ -431,10 +431,14 @@ pub(super) fn host_fields(spec: &RequestedServiceSpec) -> Value {
         ports,
         volumes,
         container.network,
-        spec.pre_deploy
-            .as_ref()
-            .map(|hook| (&hook.command, hook.privileged)),
+        privileged_hook(spec).map(|hook| &hook.command),
     ])
+}
+
+fn privileged_hook(spec: &RequestedServiceSpec) -> Option<&PreDeployHook> {
+    spec.pre_deploy
+        .as_ref()
+        .filter(|hook| hook.privileged == Some(true))
 }
 
 /// What `spec` reaches on its Machine beyond its own Environment: privileges, devices and

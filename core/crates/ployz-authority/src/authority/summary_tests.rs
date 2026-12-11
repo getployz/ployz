@@ -887,3 +887,34 @@ fn every_other_setting_reads_in_words() {
     assert_eq!(summary.rows[0].risk, RowRisk::Warning);
     reads_as_words(&summary);
 }
+
+#[test]
+fn an_unprivileged_hook_reads_as_its_command_and_a_privileged_one_as_host_access() {
+    let hooked = |privileged: bool| {
+        let mut spec = no_volume("18");
+        spec["pre_deploy"] = json!({"command": ["migrate"], "privileged": privileged});
+        approved(spec)
+    };
+    let contained = summary_against(hooked(false), Before::New);
+    assert!(
+        !labels(&contained).contains(&"Host access"),
+        "{:#?}",
+        contained.rows
+    );
+    assert!(
+        contained.rows.iter().all(|row| row.risk == RowRisk::None),
+        "{:#?}",
+        contained.rows
+    );
+    assert_eq!(value(&contained, "Pre-deploy command").1, "migrate");
+
+    let privileged = summary_against(hooked(true), Before::New);
+    assert_eq!(
+        chips(&privileged, "Host access"),
+        ["hook migrate", "privileged hook"]
+    );
+    assert_eq!(row(&privileged, "Host access").risk, RowRisk::Warning);
+
+    let widened = summary_against(hooked(true), as_approved(hooked(false)));
+    assert_eq!(row(&widened, "Host access").risk, RowRisk::Warning);
+}

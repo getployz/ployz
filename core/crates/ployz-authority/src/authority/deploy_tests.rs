@@ -1193,7 +1193,7 @@ fn a_change_lists_its_settings_under_the_service_line() {
         [
             "Approved web: nginx@sha256:0000000000000000000000000000000000000000000000000000000000000001 \
              (device /dev/null:/dev/null, adds NET_ADMIN, sysctl net.core.somaxconn, host port \
-             8080, binds /srv/web, hook migrate)",
+             8080, binds /srv/web)",
             "  variables PLAIN=one, SECRET (sealed)",
             r#"  pre-deploy ["migrate"]"#,
             r#"  mounts Docker volume app_data at /data, driver {"name":"local","options":{"type":"tmpfs"}}, read-write: data from before this version of Ployz recorded where data began"#,

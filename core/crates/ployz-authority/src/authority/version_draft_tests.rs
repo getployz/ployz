@@ -742,8 +742,9 @@ fn a_git_service_no_rule_covers_is_signed_as_its_commit_which_a_servers_build_st
         "the version signs the commit, not an image"
     );
     assert!(
-        (draft.lines.iter()).any(|line| line
-            == &format!("Approved web: Ployz-test/lab-service on main at {COMMIT} (hook migrate)")),
+        (draft.lines.iter()).any(
+            |line| line == &format!("Approved web: Ployz-test/lab-service on main at {COMMIT}")
+        ),
         "the person reads the repository, branch and whole commit: {:?}",
         draft.lines
     );
