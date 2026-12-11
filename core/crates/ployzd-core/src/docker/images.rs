@@ -508,7 +508,7 @@ fn pulled_pin(image: &str, repo_digests: &[String]) -> Option<String> {
 }
 
 /// The other names of the image `retention` names, which go with it so its space frees:
-/// a registry pull leaves the image under its tag or digest too. None when the image
+/// a registry pull leaves the image under its tag or digest too. Empty when the image
 /// has a name outside `retention`'s repository, is a Build's, or is one this daemon
 /// runs for itself.
 fn freed_with(retention: &str, repo_tags: &[String], repo_digests: &[String]) -> Vec<String> {
