@@ -1014,8 +1014,9 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   });
   const canvas = useCachedStoreView(params.organizationSlug, canvasQuery(ref));
   const waiting = canvas?.ok ? [...canvas.value.rule.sources, ...canvas.value.rule.images ?? []].filter((source) => source.paused).map((source) => source.service) : [];
+  const waitingIds = store.services.flatMap(({ service }) => waiting.includes(service.private_dns) ? [service.id] : []);
   const sources = new Map([...useSourceStates(params.organizationSlug, ref)]
-    .map(([id, state]): [string, typeof state] => [id, waiting.includes(state.service) ? { ...state, auto_deploy: false } : state]));
+    .map(([id, state]): [string, typeof state] => [id, waitingIds.includes(id) ? { ...state, auto_deploy: false } : state]));
   const images = useImageStates(params.organizationSlug, ref);
   const draftCount = diff.draft_count ?? (diff.holds_staged ? 0 : diff.total_count);
   const hasSomethingToSave = draftCount > 0;

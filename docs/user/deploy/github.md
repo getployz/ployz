@@ -183,17 +183,16 @@ the tap, the deploy is refused:
 
 In **Settings**, click the environment: **Automatic deploys** lists each rule, such as **Pushes to main**.
 `ployz github rule ls` lists them too, each **on**, **waits for deploy** or **revoked**. A rule
-waits for deploy when a service it covers changed since it was signed. New pushes then wait: each
-one shows on the canvas as a change, and your next deploy signs the rule again, for the services,
-settings and servers as they are now.
+waits for deploy when a service it covers changed since it was signed. New pushes then wait: the
+branch's latest commit shows on the canvas as a change, and your next deploy signs the rule again,
+for the services, settings and servers as they are now.
 
 **Revoke** ends that rule with one prompt, and leaves the environment's other rules as they are.
 If your servers don't trust your passkey, the dialog says so before it asks, with a link to
 **Security**. If Ployz Cloud doesn't answer, **Try again** doesn't ask for your passkey again.
 Pushes to its branch stop deploying under it, each server refuses
 the rule once it sees the ending, and a Save never approves it again. A **Deploy** of a service the rule built shows the rule again, as
-`Approves pushes from acme/web on main`, and your passkey signs it with the deploy. **Approve
-again** does the same without deploying. If the rule changed after the page loaded, for example
+`Approves pushes from acme/web on main`, and your passkey signs it with the deploy. If the rule changed after the page loaded, for example
 in another tab, nothing is revoked:
 `The rule changed since this page loaded. Reload.`
 A deploy signed before you revoked the rule, and sent after, deploys nothing:
@@ -287,7 +286,7 @@ deploy of another environment from it builds on your servers.
 - **A saved change waits for you.** A Save or Deploy in the dashboard, or `ployz deploy`, signs
   the change with the rule. A change saved without it, such as a CLI save with no deploy, to a service the rule covers, its settings or
   how it builds, or a new service that builds from the rule's branch, makes new pushes wait for
-  your next deploy. Each waiting push shows on the canvas as a change to deploy, and the
+  your next deploy. The latest waiting commit shows on the canvas as a change to deploy, and the
   service's **Auto-deploy** says **New pushes wait for your next deploy.** Your next Deploy, or
   `ployz deploy`, signs the rule and names what changed, as
   `changed     web since the last approval`. A push that changes only
