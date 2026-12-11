@@ -117,10 +117,15 @@ pub struct Trusted {
     pub preview_homes: Option<Vec<MachineId>>,
     /// The Cluster's Sealing public key, as Cloud read it: what the Store seals a
     /// generated secret to. None when the Cluster has no Server yet, which refuses a
-    /// generated secret.
+    /// generated secret unless `awaits_server`.
     #[serde(default)]
     #[ts(optional)]
     pub sealing: Option<SealingRecipient>,
+    /// Cloud read that the Organization has no Server yet, so no Sealing key: a generated
+    /// secret waits as Pending, made in a person's browser or CLI at Deploy.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub awaits_server: bool,
     /// The keys a Server of the Cluster trusts, as Cloud read them from it: a preview
     /// rule's signature checks against them before the Store keeps it. None when Cloud
     /// didn't read them, which keeps no preview rule.
@@ -270,6 +275,7 @@ impl Trusted {
         crate::client_sealed::Sealer {
             organization: &who.organization,
             recipient: self.sealing.as_ref(),
+            awaits_server: self.awaits_server,
             from_cli: self.from_cli,
         }
     }

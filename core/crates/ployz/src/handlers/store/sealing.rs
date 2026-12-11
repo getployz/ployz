@@ -48,6 +48,24 @@ enum Sealing {
     },
 }
 
+/// Whether a write with no Server to seal to goes on: only generated secrets can,
+/// since the Store keeps them Pending and the Deploy makes them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wait {
+    No,
+    UntilServer,
+}
+
+impl Wait {
+    const fn only_if(generated_only: bool) -> Self {
+        if generated_only {
+            Self::UntilServer
+        } else {
+            Self::No
+        }
+    }
+}
+
 impl Backend {
     /// What Cloud answers about sealing `query`'s secrets; None for the in-process Store,
     /// which seals every secret itself.
@@ -79,13 +97,15 @@ impl Store<'_> {
         let refused = |error| fail(StoreCallError::Refused(error));
         // A login this CLI can't read is refused here, so its text never leaves.
         let logins = edit.carries_plaintext_login().map_err(refused)?;
-        if !edit.carries_plaintext_secret() && !edit.carries_generated_secret() && !logins {
+        let plaintext = edit.carries_plaintext_secret() || logins;
+        if !plaintext && !edit.carries_generated_secret() {
             return Ok(edit);
         }
         let query = SealingTargetsQuery::Edit {
             environment: edit.environment.clone(),
         };
-        let Some((recipient, targets)) = self.ready(&query, &fail)? else {
+        let Some((recipient, targets)) = self.ready(&query, &fail, Wait::only_if(!plaintext))?
+        else {
             return Ok(edit);
         };
         let SealingTargetsView::Edit {
@@ -124,7 +144,7 @@ impl Store<'_> {
         fail: impl Fn(StoreCallError) -> Error,
     ) -> Result<Batch, Error> {
         let refused = |error| fail(StoreCallError::Refused(error));
-        let mut needs_sealing = false;
+        let (mut plaintext, mut generated) = (false, false);
         for command in &batch.commands {
             let BatchCommand::Edit(edit) = command else {
                 continue;
@@ -132,17 +152,17 @@ impl Store<'_> {
             // Check every Edit's logins before returning or querying, so malformed logins
             // never leave this computer.
             let logins = edit.carries_plaintext_login().map_err(&refused)?;
-            if edit.carries_plaintext_secret() || edit.carries_generated_secret() || logins {
-                needs_sealing = true;
-            }
+            plaintext |= edit.carries_plaintext_secret() || logins;
+            generated |= edit.carries_generated_secret();
         }
-        if !needs_sealing {
+        if !plaintext && !generated {
             return Ok(batch);
         }
         let query = SealingTargetsQuery::Edit {
             environment: batch.environment.clone(),
         };
-        let Some((recipient, targets)) = self.ready(&query, &fail)? else {
+        let Some((recipient, targets)) = self.ready(&query, &fail, Wait::only_if(!plaintext))?
+        else {
             return Ok(batch);
         };
         let SealingTargetsView::Edit {
@@ -193,7 +213,7 @@ impl Store<'_> {
             into: request.into.clone(),
             rows,
         };
-        let Some((recipient, targets)) = self.ready(&query, &fail)? else {
+        let Some((recipient, targets)) = self.ready(&query, &fail, Wait::No)? else {
             return Ok(request);
         };
         let SealingTargetsView::Sync {
@@ -227,15 +247,21 @@ impl Store<'_> {
         Ok(request)
     }
 
-    /// The key to seal to and where `query`'s secrets land; `None` when the Store seals.
-    /// Cloud's key counts only when it is the one pinned for the Organization it names.
+    /// The key to seal to and where `query`'s secrets land; `None` when the Store seals,
+    /// or, under [`Wait::UntilServer`], keeps generated secrets Pending until a Server
+    /// joins. Cloud's key counts only when it is the one pinned for the Organization it
+    /// names.
     fn ready(
         &self,
         query: &SealingTargetsQuery,
         fail: impl Fn(StoreCallError) -> Error,
+        wait: Wait,
     ) -> Result<Option<(SealingPublicKey, SealingTargetsView)>, Error> {
         match self.backend.sealing(query).map_err(&fail)? {
             None => Ok(None),
+            Some(Sealing::NoServer {
+                awaits_recovery: false,
+            }) if wait == Wait::UntilServer => Ok(None),
             Some(Sealing::Off) => Err(Error::coded(
                 RpcErrorCode::Unsupported,
                 "Ployz Cloud offered no key to seal this secret to on your computer, so nothing \

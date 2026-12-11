@@ -202,6 +202,7 @@ export const gatherTrusted = Effect.fn("ConfigStore.gatherTrusted")(function* (
   const trusted: ConfigTrusted = { ...git, domains, runs_signed: !legacy };
   // Values the Store seals itself go where the browser's do: to the recipient key once the Cluster activated.
   if (sealing?.state === "ready") trusted.sealing = { publicKey: sealing.publicKey };
+  if (sealing?.state === "no_server" && !("awaitsRecovery" in sealing)) trusted.awaits_server = true;
   if (volumes !== undefined) trusted.volumes = volumes;
   if (unanswered !== undefined) trusted.unanswered = unanswered;
   if (running !== undefined) trusted.running = running;

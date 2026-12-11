@@ -16,12 +16,13 @@ export async function requireOrganizationWithOrgStore(
   context: RouteDataContext,
   organizationSlug: string,
   pathname: string,
+  template: string | undefined,
 ) {
   const orgStoreReady = prefetchOrgStore(context, organizationSlug);
   try {
     const organization = await requireOrganization(context, organizationSlug);
-    requirePasskey(organization);
-    requireSetup(organization, pathname);
+    requirePasskey(organization, template);
+    requireSetup(organization, pathname, template);
     await orgStoreReady;
     return organization;
   } catch (error) {
@@ -32,22 +33,22 @@ export async function requireOrganizationWithOrgStore(
 
 /**
  * A passkey comes before any Organization: a member without one lands on the passkey page from every page of every
- * Organization. Support staff look in without one.
+ * Organization, carrying the template a Deploy link asked for. Support staff look in without one.
  */
-export function requirePasskey(organization: { readonly access: "member" | "support"; readonly hasPasskey: boolean }) {
-  if (organization.access === "member" && !organization.hasPasskey) throw redirect({ to: "/cloud/passkey", replace: true });
+export function requirePasskey(organization: { readonly access: "member" | "support"; readonly hasPasskey: boolean }, template?: string) {
+  if (organization.access === "member" && !organization.hasPasskey) throw redirect({ to: "/cloud/passkey", search: { template }, replace: true });
 }
 
 /**
  * Setup is a gate: a member lands on it from every page of an Organization that hasn't finished it, and leaves it once it
  * has. Support staff look in without it.
  */
-export function requireSetup(organization: { readonly slug: string; readonly access: "member" | "support"; readonly setupCompleted: boolean }, pathname: string) {
+export function requireSetup(organization: { readonly slug: string; readonly access: "member" | "support"; readonly setupCompleted: boolean }, pathname: string, template?: string) {
   if (organization.access !== "member") return;
   const setup = `/cloud/${organization.slug}/~/setup`;
   const onSetup = pathname === setup || pathname.startsWith(`${setup}/`);
   const params = { organizationSlug: organization.slug };
-  if (!organization.setupCompleted && !onSetup) throw redirect({ to: "/cloud/$organizationSlug/~/setup", params, replace: true });
+  if (!organization.setupCompleted && !onSetup) throw redirect({ to: "/cloud/$organizationSlug/~/setup", params, search: { template }, replace: true });
   if (organization.setupCompleted && onSetup) throw redirect({ to: "/cloud/$organizationSlug/~", params, replace: true });
 }
 

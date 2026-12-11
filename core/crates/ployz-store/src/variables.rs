@@ -92,8 +92,12 @@ enum Input {
 }
 
 /// A variable's value as reads show it: text with references by Service name,
-/// `{"secret": true}`, or `{"secret": false}` for a secret still without a value.
+/// `{"secret": true}`, or `{"secret": false}` for a secret still without a value. A
+/// Pending one shows set: the Deploy that needs it makes it.
 pub(crate) fn shown(variable: &SavedVariableIntent, names: &BTreeMap<String, String>) -> Value {
+    if matches!(variable.value, VariableValue::Pending { .. }) {
+        return json!({ "secret": true });
+    }
     shown_value(&variable.value.to_saved_value(), names)
 }
 
@@ -228,6 +232,11 @@ pub(crate) fn set(
             kept(current)
         }
         (Some(Input::Generate(generator @ Generator::Keypair(_))), _) => {
+            (VariableValue::Pending { generator }, None)
+        }
+        (Some(Input::Generate(generator @ Generator::Characters(_))), _)
+            if sealer.recipient.is_none() && sealer.awaits_server =>
+        {
             (VariableValue::Pending { generator }, None)
         }
         (Some(Input::Generate(Generator::Characters(characters))), _) => {
