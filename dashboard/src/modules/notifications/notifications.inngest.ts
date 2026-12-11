@@ -15,9 +15,14 @@ export const createSweepExpiredNotifications = (inngest: PloyzInngest, runEffect
       const now = new Date();
       const resolved = await step.run("sweep", () => runEffect(sweepExpiredNotifications(now)));
       const offline = await step.run("sweep-silent-servers", () => runEffect(sweepSilentServers(now)));
-      const domains = await step.run("sweep-service-domains", () => runEffect(sweepServiceDomainNotifications(now)));
-      return { resolved, offline, domains };
+      return { resolved, offline };
     },
+  );
+
+export const createSweepServiceDomainNotifications = (inngest: PloyzInngest, runEffect: EffectRunner = runInngestEffect) =>
+  inngest.createFunction(
+    { id: "sweep-service-domain-notifications", retries: 1, triggers: [{ cron: "*/15 * * * *" }], concurrency: [{ limit: 1 }] },
+    async ({ step }) => await step.run("sweep", () => runEffect(sweepServiceDomainNotifications(new Date()))),
   );
 
 /** Its own function: a slow ClickHouse must not hold back the other sweeps. */

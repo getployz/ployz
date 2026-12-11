@@ -43,7 +43,12 @@ import { createSweepProposals } from "#/modules/proposals/proposals.inngest";
 import { createServiceActFunctions } from "#/modules/service-act/service-act.inngest";
 import { createServiceMoveFunctions } from "#/modules/service-move/service-move.inngest";
 import { createSendMail } from "#/modules/mail/mail.inngest";
-import { createMailOpenedIncident, createSweepExpiredNotifications, createSweepServerDiskSpace } from "#/modules/notifications/notifications.inngest";
+import {
+  createMailOpenedIncident,
+  createSweepExpiredNotifications,
+  createSweepServerDiskSpace,
+  createSweepServiceDomainNotifications,
+} from "#/modules/notifications/notifications.inngest";
 import { createCrashMailFunctions } from "#/modules/observe-ingest/crash-mail.inngest";
 import { createWebAnalyticsFunctions } from "#/modules/web-analytics/web-analytics.inngest";
 import { createDeliverPushTargets } from "#/modules/observe-ingest/push-target.inngest";
@@ -96,6 +101,7 @@ export function createWorkerFunctions(inngest: PloyzInngest, billingMode: PolarC
     createSweepExpiredNotifications(inngest),
     createMailOpenedIncident(inngest),
     createSweepServerDiskSpace(inngest),
+    createSweepServiceDomainNotifications(inngest),
     ...createCrashMailFunctions(inngest),
     createDeliverPushTargets(inngest),
     ...createWebAnalyticsFunctions(inngest),

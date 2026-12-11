@@ -7,6 +7,7 @@ import { requestBillingSync } from "#/modules/billing/billing-sync.server";
 import { machineEnrollmentToken, organizationMachine } from "#/modules/machines/tables";
 import type { ServerRelease } from "#/modules/machines/machine-removal-states";
 import { resolveByResource } from "#/modules/notifications/notifications.server";
+import { forgetMachineSigners } from "#/modules/observe-ingest/machine-signers.server";
 import { organizationPairing } from "#/modules/runtime/tables";
 import { ADVISORY_LOCK } from "#/server/advisory-locks";
 import { Database } from "#/server/database.server";
@@ -88,6 +89,7 @@ export const dropRemovedServer = Effect.fn("PairingRelease.dropRemoved")(
         eq(organizationMachine.clusterKey, generation),
         eq(organizationMachine.machineId, input.machineId),
       ));
+      yield* forgetMachineSigners({ organizationId, machineId: input.machineId });
       yield* resolveByResource(organizationId, "server", input.machineId);
       yield* drizzle.update(machineEnrollmentToken).set({ expiresAt: sql`now()`, updatedAt: sql`now()` }).where(and(
         eq(machineEnrollmentToken.organizationId, organizationId),
