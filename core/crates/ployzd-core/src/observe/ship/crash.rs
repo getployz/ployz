@@ -442,22 +442,22 @@ impl<F: Fn() -> bool> Sender<F> {
     pub(in crate::observe) async fn run(self) {
         let mut backoff = Doubling::between(BACKOFF_FLOOR, BACKOFF_CAP);
         loop {
-            let sent = self.send_once().await;
-            match sent {
-                Sent::Progress => backoff.reset(),
-                Sent::Empty | Sent::Unconnected => {
-                    let tick = if sent == Sent::Empty {
-                        EMPTY_TICK
-                    } else {
-                        UNCONNECTED_TICK
-                    };
+            let idle = match self.send_once().await {
+                Sent::Progress => {
                     backoff.reset();
-                    tokio::select! {
-                        () = self.outbox.wake.notified() => {}
-                        () = tokio::time::sleep(tick) => {}
-                    }
+                    continue;
                 }
-                Sent::Retry => tokio::time::sleep(backoff.take()).await,
+                Sent::Retry => {
+                    tokio::time::sleep(backoff.take()).await;
+                    continue;
+                }
+                Sent::Empty => EMPTY_TICK,
+                Sent::Unconnected => UNCONNECTED_TICK,
+            };
+            backoff.reset();
+            tokio::select! {
+                () = self.outbox.wake.notified() => {}
+                () = tokio::time::sleep(idle) => {}
             }
         }
     }

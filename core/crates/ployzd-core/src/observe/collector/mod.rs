@@ -196,15 +196,15 @@ impl Inner {
         let Some(connected) = self.target() else {
             return self.tear_down(state).await;
         };
-        let mut found = Unmasked {
-            values: self.values_of(container_labels)?,
-            containers: Vec::new(),
+        let mut found = if state.as_ref().is_some_and(|state| state.inventoried) {
+            Unmasked {
+                values: SealedValues::none(),
+                containers: Vec::new(),
+            }
+        } else {
+            self.unmasked_values(None).await?
         };
-        if !state.as_ref().is_some_and(|state| state.inventoried) {
-            let live = self.unmasked_values(None).await?;
-            found.values.merge(live.values);
-            found.containers = live.containers;
-        }
+        found.values.merge(self.values_of(container_labels)?);
         self.converge(state, &connected, found).await
     }
 
