@@ -53,8 +53,6 @@ export const refreshMirrors = Effect.fn("MirrorSync.refreshMirrors")(function* (
   organizationId: string, onlyEnvironmentId: string | null, observe: SessionCopies = sessionCopies,
 ) {
   const volumesOf = (owned: OwnedNamespace) => ownedVolumes(organizationId, owned).pipe(
-    // In the organization-wide pass, an Environment the Store can't read keeps its mirrors as they are; it stops no
-    // other Environment's refresh. A Deploy's own Environment still fails its Deploy.
     Effect.catchTag("StoreRefused", (refused) => onlyEnvironmentId !== null ? Effect.fail(refused) : Effect.logWarning(
       "Mirror refresh skipped an Environment the Store can't read.",
       { organizationId, project: owned.project, environment: owned.environment, reason: refused.message },
@@ -62,7 +60,6 @@ export const refreshMirrors = Effect.fn("MirrorSync.refreshMirrors")(function* (
   );
   let held: ReadonlyArray<EnvironmentVolume> | null = null;
   let deployed: OwnedNamespace | null = null;
-  // An organization or a Deploy's Environment that holds no Volume has no mirror to refresh, so the Cluster is never asked.
   if (onlyEnvironmentId === null) {
     held = (yield* Effect.forEach(yield* allOwners(organizationId), volumesOf)).flat();
     if (held.length === 0) return [];

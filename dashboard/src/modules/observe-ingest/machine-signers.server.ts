@@ -15,7 +15,6 @@ type Signer = { readonly database: object; readonly organizationId: string; read
 
 const signers = new Map<MachineId, Signer>();
 
-/** Drops cached signers once the removal that wrote this commits, so the next push reads Postgres again. */
 export const forgetMachineSigners = (removed: { readonly organizationId: string; readonly machineId?: MachineId }) =>
   afterDatabaseCommit(Effect.sync(() => {
     for (const [machineId, signer] of signers) {

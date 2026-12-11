@@ -82,20 +82,16 @@ export const withClusterDomain = <A, R>(
 const PROBE_CONCURRENCY = 16;
 const NOTHING_SERVED: string[] = [];
 
-/**
- * Probes every ingress Server with a public IP in the Cluster's runtime frame, and names the certificates the frame
- * shows the Cluster serving, so the sync republishes the wildcard only when the Cluster lacks it.
- */
 export const probeIngressServers = Effect.fn("ClusterDomain.probeIngressServers")(function* (organizationId: string) {
   const session = yield* (yield* OrganizationRuntime).open(organizationId);
-  if (session.status === "no_connection") return { probe: { kind: "no_servers" } satisfies IngressProbe, served: NOTHING_SERVED };
-  if (session.status !== "connected") return { probe: { kind: "unknown" } satisfies IngressProbe, served: NOTHING_SERVED };
+  if (session.status === "no_connection") return { probe: { kind: "no_servers" } satisfies IngressProbe, servedCertificates: NOTHING_SERVED };
+  if (session.status !== "connected") return { probe: { kind: "unknown" } satisfies IngressProbe, servedCertificates: NOTHING_SERVED };
   const frame = yield* session.connected.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS);
-  const served = frame.certificates.flatMap(({ hostname, status }) => status === "available" ? [hostname] : []);
-  return { probe: yield* probeFrame(frame), served };
+  const servedCertificates = frame.certificates.flatMap(({ hostname, status }) => status === "available" ? [hostname] : []);
+  return { probe: yield* probeFrame(frame), servedCertificates };
 }, Effect.scoped, Effect.catch((error) =>
   Effect.logWarning("No runtime frame for the Cluster Domain sync; records stay as published.", error)
-    .pipe(Effect.as({ probe: { kind: "unknown" } satisfies IngressProbe, served: NOTHING_SERVED }))));
+    .pipe(Effect.as({ probe: { kind: "unknown" } satisfies IngressProbe, servedCertificates: NOTHING_SERVED }))));
 
 const probeFrame = Effect.fn("ClusterDomain.probeFrame")(function* (frame: RuntimeView) {
   if (frame.machines.length === 0) return { kind: "no_servers" } satisfies IngressProbe;
@@ -214,23 +210,17 @@ export const ensureClusterDomainCertificate = Effect.fn("ClusterDomain.ensureCer
   return true;
 });
 
-/** A wildcard issued this recently is republished on every sync, in case a publish after its renewal was lost. */
 const CERTIFICATE_REPUBLISH_FOR_MS = 86_400_000;
 
-/**
- * Publishes the stored wildcard to the Cluster as `*.name` when the Cluster doesn't serve it, or when it was issued in
- * the last day, so a re-paired Cluster gets it back and a renewal reaches it. `served` is the certificates the probe's
- * frame showed available. False when nothing was published: no certificate yet, the Cluster serves it, or no Cluster.
- */
 export const publishClusterDomainCertificate = Effect.fn("ClusterDomain.publishCertificate")(function* (
   organizationId: string,
-  served: ReadonlyArray<string>,
+  servedCertificates: ReadonlyArray<string>,
 ) {
   const row = yield* loadClusterDomain(organizationId);
   if (!row?.certificateChain || !row.encryptedCertificatePrivateKey) return false;
   const issuedAt = new Date(new X509Certificate(row.certificateChain).validFrom).getTime();
   const recent = (yield* Clock.currentTimeMillis) - issuedAt < CERTIFICATE_REPUBLISH_FOR_MS;
-  if (!recent && served.includes(`*.${row.name}`)) return false;
+  if (!recent && servedCertificates.includes(`*.${row.name}`)) return false;
   return yield* publishToCluster(organizationId, {
     hostname: `*.${row.name}`,
     change: {

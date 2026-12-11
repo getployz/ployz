@@ -22,7 +22,6 @@ const refresh = (store: CloudStore["Service"], runtime: OrganizationRuntime["Ser
   refreshMirrors("org", null, observe).pipe(
     Effect.provideService(OrganizationRuntime, runtime),
     Effect.provideService(CloudStore, store),
-    // The database is not read before the copies come back.
     Effect.provideService(Database, asTestDouble<Database["Service"]>()({})),
     Effect.provideService(InngestClient, asTestDouble<InngestClient["Service"]>()({})),
   );
