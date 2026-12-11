@@ -285,6 +285,12 @@ runcmd:
   - curl -fsSL https://ployz.sh | sh -s -- VERSION join abcd-efgh-ijkl-mnop-qrst-uvwx
 ```
 
+Tick **Turn on security updates and add 2 GB of swap** to set up the server before Ployz installs.
+On Debian and Ubuntu it turns on automatic security updates. On any server with no swap and at
+least 10 GiB free on its main disk, it adds a 2 GB `/swapfile` that stays after a reboot and sets
+`vm.swappiness` to 10. A step that doesn't apply is skipped, and Ployz installs either way. Ployz
+itself never changes these settings.
+
 ### Add many servers at once
 
 Choose **Options** and set **Servers**, from 1 to 100. The card makes a new code that adds that

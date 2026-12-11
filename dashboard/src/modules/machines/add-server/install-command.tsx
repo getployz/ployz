@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CheckIcon } from "lucide-react";
 import { CopyButton } from "#/components/copy-button";
 import { Button } from "#/components/ui/button";
+import { Checkbox } from "#/components/ui/checkbox";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Separator } from "#/components/ui/separator";
@@ -38,6 +39,7 @@ export function InstallCommand({ organizationSlug, cluster }: {
   const tunnel = plan?.kind === "tunnel";
   const [minted, setMinted] = useState<Awaited<ReturnType<typeof mint.mutateAsync>>>();
   const [cloudInit, setCloudInit] = useState(false);
+  const [hostDefaults, setHostDefaults] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
   const remint = useCallback((count: number) => mutate(count, { onSuccess: setMinted }), [mutate]);
 
@@ -83,6 +85,8 @@ export function InstallCommand({ organizationSlug, cluster }: {
       founding={cluster !== null}
       cloudInit={cloudInit}
       onCloudInit={setCloudInit}
+      hostDefaults={hostDefaults}
+      onHostDefaults={setHostDefaults}
       options={showOptions ? options : null}
       onOptions={() => setShowOptions(!showOptions)}
       onCopied={copied}
@@ -90,20 +94,23 @@ export function InstallCommand({ organizationSlug, cluster }: {
   );
 }
 
-function MintedCode({ organizationSlug, code, stale, founding, cloudInit, onCloudInit, options, onOptions, onCopied }: {
+function MintedCode({ organizationSlug, code, stale, founding, cloudInit, onCloudInit, hostDefaults, onHostDefaults, options, onOptions, onCopied }: {
   organizationSlug: string;
   code: InstallCode;
   stale: boolean;
   founding: boolean;
   cloudInit: boolean;
   onCloudInit: (cloudInit: boolean) => void;
+  hostDefaults: boolean;
+  onHostDefaults: (hostDefaults: boolean) => void;
   options: ReactNode;
   onOptions: () => void;
   onCopied: () => void;
 }) {
   const keep = useKeepInstallCode(organizationSlug);
   const progress = useQuery(installCodeProgressQueryOptions(organizationSlug, code.id)).data;
-  const lines = installCodeLines(code);
+  const id = useId();
+  const lines = installCodeLines(code, { hostDefaults });
   const kept = () => {
     keep.mutate(code.id);
     onCopied();
@@ -111,6 +118,12 @@ function MintedCode({ organizationSlug, code, stale, founding, cloudInit, onClou
   return (
     <div className="flex flex-col gap-3">
       <CommandLine value={cloudInit ? lines.cloudInit : lines.shell} multiline={cloudInit} stale={stale} onCopied={kept} />
+      {cloudInit ? (
+        <Field orientation="horizontal">
+          <Checkbox id={id} checked={hostDefaults} onCheckedChange={onHostDefaults} />
+          <FieldLabel htmlFor={id}>Turn on security updates and add 2 GB of swap</FieldLabel>
+        </Field>
+      ) : null}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <p className="text-sm text-muted-foreground">{reach(code, progress)}</p>
         <div className="flex items-center">

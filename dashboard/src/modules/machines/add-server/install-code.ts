@@ -41,15 +41,38 @@ export type InstallCodeProgress = {
 
 export type InstallCodeLines = { readonly shell: string; readonly cloudInit: string };
 
+/** Turns on apt's automatic security updates. Servers without apt skip it. */
+const SECURITY_UPDATES = `if command -v apt-get >/dev/null 2>&1; then
+  export DEBIAN_FRONTEND=noninteractive
+  dpkg -s unattended-upgrades >/dev/null 2>&1 || { apt-get update -q && apt-get install -y -q unattended-upgrades; }
+  printf '%s\\n' 'APT::Periodic::Update-Package-Lists "1";' 'APT::Periodic::Unattended-Upgrade "1";' > /etc/apt/apt.conf.d/20auto-upgrades
+fi`;
+
+/** Adds a 2 GB swapfile when the Server has no swap and its root disk has 10 GiB free. */
+const SWAPFILE = `if [ -z "$(swapon --show --noheadings)" ] && [ ! -e /swapfile ] && [ "$(df -Pk / | awk 'NR==2 {print $4}')" -ge 10485760 ]; then
+  if { fallocate -l 2G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=2048; } && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile; then
+    grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+    mkdir -p /etc/sysctl.d && echo 'vm.swappiness=10' > /etc/sysctl.d/99-swappiness.conf
+    sysctl -q -w vm.swappiness=10
+  else
+    rm -f /swapfile
+  fi
+fi`;
+
 /**
  * The line that installs the pinned release and adds the Server with `code`. It carries no key: the Server fetches the
  * key the code's fingerprint names and refuses any other, so the line can sit in shell history or user data.
+ * `hostDefaults` puts security updates and swap ahead of it in the user data.
  */
-export function installCodeLines({ code, cloudOrigin, ployzVersion, ingressClosed }: Pick<InstallCode, "code" | "cloudOrigin" | "ployzVersion" | "ingressClosed">): InstallCodeLines {
+export function installCodeLines(
+  { code, cloudOrigin, ployzVersion, ingressClosed }: Pick<InstallCode, "code" | "cloudOrigin" | "ployzVersion" | "ingressClosed">,
+  { hostDefaults = false }: { readonly hostDefaults?: boolean } = {},
+): InstallCodeLines {
   const cloud = cloudOrigin === PLOYZ_ORIGIN ? "" : ` --cloud-url '${cloudOrigin}'`;
   const closed = ingressClosed ? " --ingress-closed" : "";
   const shell = `curl -fsSL ${INSTALL_ORIGIN} | sh -s -- ${ployzVersion} join ${code}${cloud}${closed}`;
-  return { shell, cloudInit: `#cloud-config\nruncmd:\n  - ${shell}` };
+  const setup = hostDefaults ? [SECURITY_UPDATES, SWAPFILE].map((script) => `  - |\n${script.replace(/^/gm, "    ")}\n`).join("") : "";
+  return { shell, cloudInit: `#cloud-config\nruncmd:\n${setup}  - ${shell}` };
 }
 
 export type InstallStep = "connected" | "installing" | "cluster" | "online";
