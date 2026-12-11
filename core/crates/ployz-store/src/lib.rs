@@ -100,9 +100,9 @@ pub use deployment::{
 };
 pub use domain::{
     AddDomain, ClusterDomain, ClusterDomainStatus, DnsLookup, Domain, DomainAction, DomainAdded,
-    DomainChange, DomainEvidence, DomainName, DomainQuery, DomainRow, DomainStaged, DomainStatus,
-    DomainView, DomainsQuery, DomainsView, LoginShown, PublishedHostname, RemoveDomain,
-    SetGeneratedDomain, TunnelEvidence,
+    DomainChange, DomainEdit, DomainEvidence, DomainName, DomainQuery, DomainRow, DomainStaged,
+    DomainStatus, DomainView, DomainsQuery, DomainsView, LoginShown, PublishedHostname,
+    RemoveDomain, SetGeneratedDomain, TunnelEvidence,
 };
 pub use error::{Accept, Confirmation, did_you_mean};
 pub use git::{AuthorizedRepository, CreateGitService};

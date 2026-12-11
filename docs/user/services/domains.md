@@ -171,6 +171,17 @@ member's keys locks them out on their next request.
 
 It works the same behind a [Cloudflare Tunnel](cloudflare-tunnel.md).
 
+### New domains start behind the login
+
+A new domain on a service that already has a domain behind the login starts with that login:
+**Require Ployz login** is on when you add it. Turn it off to make the new domain public.
+`ployz domain add web app.example.com` copies it too and says from which domain; add
+`--login=off` for a public one.
+
+A new public domain on such a service shows **Public, without Ployz login** in **Details** and
+when you approve the deploy, and `ployz deploy --plan` prints
+`! app.example.com will be public, without Ployz login`.
+
 To sign in from a computer you approved with `ployz login`, without a browser session, on a
 domain with no user header:
 

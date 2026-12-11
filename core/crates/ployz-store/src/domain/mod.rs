@@ -30,7 +30,7 @@ use crate::{Actor, Trusted};
 mod change;
 mod status;
 
-pub use change::{DomainChange, LoginShown};
+pub use change::{DomainChange, DomainEdit, LoginShown};
 use status::row;
 
 /// What Cloud or the Standalone CLI observed of the public traffic, passed in-process with
@@ -195,7 +195,8 @@ pub struct AddDomain {
     )]
     #[ts(type = "number | null", optional)]
     pub port: Option<Option<u16>>,
-    /// The Ployz login it asks for: omitted keeps a domain's own, `null` removes it.
+    /// The Ployz login it asks for: omitted keeps a domain's own, `null` removes it. A
+    /// new domain given none copies the login of the Service's first domain that has one.
     #[serde(
         default,
         deserialize_with = "present",
@@ -279,6 +280,11 @@ pub struct DomainAdded {
     /// A prefix free for another generated domain, when one was asked for without
     /// a prefix and the Service already had one.
     pub free_prefix: Option<DomainPrefix>,
+    /// For a domain this added, the Service's domain whose Ployz login it copies when
+    /// given none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub gated_by: Option<String>,
 }
 
 /// A Service's public domain.
@@ -530,6 +536,8 @@ pub(crate) fn add_domain(
         )?;
     }
     let service = environment.service_mut(&add.service)?;
+    let login_domain = first_login_domain(service, trusted);
+    let inherited = login_domain.as_ref().map(|(_, login)| login.clone());
     let mut free = None;
     let (name, port, login, added, changed) = match &add.hostname {
         Some(hostname) => {
@@ -541,10 +549,11 @@ pub(crate) fn add_domain(
             let port = add
                 .port
                 .unwrap_or_else(|| existing.as_ref().and_then(|route| route.target_port));
-            let login = add
-                .login
-                .clone()
-                .unwrap_or_else(|| existing.as_ref().and_then(|route| route.login.clone()));
+            let login = match (&add.login, &existing) {
+                (Some(login), _) => login.clone(),
+                (None, Some(route)) => route.login.clone(),
+                (None, None) => inherited,
+            };
             let changed = existing
                 .as_ref()
                 .is_none_or(|route| route.target_port != port || route.login != login);
@@ -594,7 +603,7 @@ pub(crate) fn add_domain(
                         None => free_prefix(&base, &taken),
                     };
                     refuse_too_long(&prefix, cluster, "prefix")?;
-                    let login = add.login.clone().flatten();
+                    let login = add.login.clone().unwrap_or(inherited);
                     managed.push(ServiceManagedHostname {
                         prefix: prefix.clone(),
                         target_port: add.port.flatten(),
@@ -630,6 +639,25 @@ pub(crate) fn add_domain(
         },
         added,
         free_prefix: free,
+        gated_by: login_domain.filter(|_| added).map(|(name, _)| name),
+    })
+}
+
+fn first_login_domain(
+    service: &SavedServiceIntent,
+    trusted: &Trusted,
+) -> Option<(String, ServiceRouteLogin)> {
+    let generated = service.config.managed_hostnames.iter().find_map(|managed| {
+        let login = managed.login.clone()?;
+        let name = (trusted.domains.cluster_domain.as_ref()).map_or_else(
+            || managed.prefix.clone(),
+            |cluster| generated_hostname(&managed.prefix, &cluster.name),
+        );
+        Some((name, login))
+    });
+    generated.or_else(|| {
+        (service.config.routes.iter())
+            .find_map(|route| Some((route.hostname.clone(), route.login.clone()?)))
     })
 }
 

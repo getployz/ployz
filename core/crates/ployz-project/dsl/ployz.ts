@@ -65,10 +65,13 @@ export interface Domain {
   readonly generated?: { port?: number; login?: true | ServiceRouteLogin };
   readonly hostname?: string;
   readonly port?: number;
+  readonly login?: boolean | ServiceRouteLogin;
 }
 
 export interface DomainOptions {
   port?: number;
+  /** Its Ployz login, `false` for none; omitted, the generated domain's. */
+  login?: boolean | ServiceRouteLogin;
   /** The Environments it is added in; every one when omitted. */
   only?: string | readonly string[];
 }
@@ -80,7 +83,7 @@ function onlyHere(only: DomainOptions["only"]): boolean {
 
 export function domain(hostname: string, options: DomainOptions = {}): Domain | undefined {
   if (!onlyHere(options.only)) return undefined;
-  return { hostname, port: options.port };
+  return { hostname, port: options.port, login: options.login };
 }
 
 domain.generated = (options: { port?: number; login?: true | ServiceRouteLogin; only?: DomainOptions["only"] } = {}): Domain | undefined => {
@@ -152,7 +155,7 @@ export function service(name: string, options: ServiceOptions): Service {
     stopSignal: options.stopSignal,
     restartPolicy: options.restartPolicy,
     public: generated && { port: generated.port, login: generated.login },
-    domains: domains.flatMap((d) => d.hostname === undefined ? [] : [{ hostname: d.hostname, port: d.port }]),
+    domains: domains.flatMap((d) => d.hostname === undefined ? [] : [{ hostname: d.hostname, port: d.port, login: d.login }]),
     cpuLimit: options.cpu,
     memLimit: options.memory,
     after: options.after?.map((s) => typeof s === "string" ? s : s.name),
@@ -222,7 +225,8 @@ function features(services: readonly TemplateService[]): TemplateFeature[] {
     if (s.source.kind === "repository") found.add("repository");
     if ((s.domains ?? []).length > 0) found.add("domains");
     if (s.cpuLimit !== undefined || s.memLimit !== undefined) found.add("limits");
-    if (s.public?.login !== undefined) found.add("login");
+    if (s.public?.login !== undefined || (s.domains ?? []).some((d) => d.login !== undefined && d.login !== false)) found.add("login");
+    if ((s.domains ?? []).some((d) => (d.login === undefined ? s.public?.login !== undefined : d.login !== false))) found.add("domain_login");
   }
   return [...found].sort();
 }

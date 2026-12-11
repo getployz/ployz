@@ -211,6 +211,11 @@ pub struct NodeChange {
     /// to take its new files.
     #[serde(default)]
     pub restarts: Vec<ployz_core::ServiceName>,
+    /// Domains it adds that anyone can open, while another domain of its Service asks
+    /// for Ployz login.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub public_domains: Vec<String>,
 }
 
 impl NodeChange {
@@ -622,6 +627,7 @@ fn compare(
                     settings,
                     data,
                     restarts,
+                    public_domains: Vec::new(),
                 })
             })
             .collect::<Result<_, RpcError>>()?,
@@ -794,6 +800,39 @@ pub(crate) fn consent(saved: Option<&Saved>) -> &[crate::VolumeLoss] {
     saved.map_or(&[], |saved| saved.accepted.as_slice())
 }
 
+pub(crate) fn public_domains(changes: &mut [NodeChange], working: &SavedEnvironmentIntent) {
+    for change in changes {
+        let gated = (working.services.iter())
+            .find(|service| service.id == change.node.id)
+            .is_some_and(|service| {
+                service
+                    .config
+                    .routes
+                    .iter()
+                    .any(|route| route.login.is_some())
+                    || (service.config.managed_hostnames.iter())
+                        .any(|managed| managed.login.is_some())
+            });
+        if change.node.node_type != EnvironmentNodeType::Service || !gated {
+            continue;
+        }
+        let edits: Vec<crate::DomainChange> = (change.settings.iter())
+            .filter_map(crate::DomainChange::of)
+            .flatten()
+            .collect();
+        change.public_domains = (edits.iter())
+            .filter(|added| matches!(added.edit, crate::DomainEdit::Added { .. }))
+            .filter(|added| {
+                !edits.iter().any(|login| {
+                    login.domain == added.domain
+                        && matches!(login.edit, crate::DomainEdit::LoginRequired(_))
+                })
+            })
+            .map(|added| added.domain.clone())
+            .collect();
+    }
+}
+
 /// Core compares a new Service with its introduction, which holds the source it was
 /// added with, so its create gets [`introduced_source`]. One changed since already has
 /// its row.
@@ -913,6 +952,7 @@ fn renames(view: &mut DiffView, working: &SavedEnvironmentIntent, head: &SavedEn
                 settings: vec![row],
                 data: None,
                 restarts: Vec::new(),
+                public_domains: Vec::new(),
             }),
         }
     }

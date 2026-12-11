@@ -2588,3 +2588,62 @@ fn removing_the_last_domain_reports_broken_public_domain_references() {
     let diff: DiffView = store.read(&who, &DiffQuery::default()).unwrap();
     assert_eq!(diff.broken, last.broken);
 }
+
+#[test]
+fn a_new_domain_beside_one_behind_the_login_starts_behind_it_unless_told_otherwise() {
+    let (store, who) = shop();
+    let gate = login(json!({ "open": ["/webhook/*"] }));
+    store
+        .write_trusted(
+            &who,
+            &AddDomain {
+                login: Some(Some(gate.clone())),
+                ..add(None, None)
+            },
+            &cloud(),
+        )
+        .unwrap();
+    let copied = store
+        .write_trusted(&who, &add(Some("app.example.com"), None), &cloud())
+        .unwrap();
+    assert_eq!(copied.written.domain.login, Some(gate.clone()));
+    assert_eq!(copied.gated_by.as_deref(), Some("web.acme.ployz.app"));
+    let public = store
+        .write_trusted(
+            &who,
+            &AddDomain {
+                login: Some(None),
+                ..add(Some("hooks.example.com"), None)
+            },
+            &cloud(),
+        )
+        .unwrap();
+    assert_eq!(public.written.domain.login, None);
+    assert_eq!(public.gated_by.as_deref(), Some("web.acme.ployz.app"));
+    let generated = store
+        .write_trusted(&who, &add_prefix("shop"), &cloud())
+        .unwrap();
+    assert_eq!(generated.written.domain.login, Some(gate));
+    store
+        .write_trusted(
+            &who,
+            &AddDomain {
+                login: Some(None),
+                ..add_prefix("open")
+            },
+            &cloud(),
+        )
+        .unwrap();
+    let again = store
+        .write_trusted(&who, &add(Some("hooks.example.com"), Some(3000)), &cloud())
+        .unwrap();
+    assert_eq!((again.written.domain.login, again.gated_by), (None, None));
+
+    let diff: DiffView = store
+        .read_trusted(&who, &DiffQuery::default(), &cloud())
+        .unwrap();
+    let public: Vec<&String> = (diff.changes.iter())
+        .flat_map(|change| &change.public_domains)
+        .collect();
+    assert_eq!(public, ["open.acme.ployz.app", "hooks.example.com"]);
+}

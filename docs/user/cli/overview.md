@@ -383,6 +383,7 @@ These do what the domain's **Require Ployz login** switch does. See
 | **Login paths**, with **Require login only on these paths** checked | `--login-only /admin/*`, once per path |
 | **User header** | `--login-user-header X-WEBAUTH-USER` |
 | Turning the switch off | `ployz domain set web grafana.example.com --login=off` |
+| A new public domain beside one behind the login | `ployz domain add web hooks.example.com --login=off` |
 
 Any login flag replaces the domain's whole login. `ployz get web.domains` shows each domain's
 login, and `ployz open grafana.example.com` opens it signed in with this computer's key when the domain has no user header.
