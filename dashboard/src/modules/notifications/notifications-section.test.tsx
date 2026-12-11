@@ -16,6 +16,7 @@ const settings = (mailOn: boolean, shippingOn = true): NotificationSettings => (
     "server-offline": "email",
     "domain-attention": "email",
     "volume-space": "email",
+    "server-disk-space": "email",
   },
   inApp: {
     uptime: true,
@@ -25,6 +26,7 @@ const settings = (mailOn: boolean, shippingOn = true): NotificationSettings => (
     "server-offline": true,
     "domain-attention": true,
     "volume-space": true,
+    "server-disk-space": true,
   },
 });
 
@@ -57,8 +59,11 @@ describe("NotificationsSection", () => {
     fireEvent.click(toggle("Uptime incidents: Email"));
     expect(onChannelChange).toHaveBeenLastCalledWith({ type: "uptime", channel: "email" });
 
-    expect(toggle("Offline servers: In-app")).toBeTruthy();
-    expect(screen.queryByRole("switch", { name: "Offline servers: Email" })).toBeNull();
+    fireEvent.click(toggle("Server disk space: Email"));
+    expect(onChannelChange).toHaveBeenLastCalledWith({ type: "server-disk-space", channel: "none" });
+
+    expect(toggle("Domains needing attention: In-app")).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Domains needing attention: Email" })).toBeNull();
   });
 
   it("disables only Email, and says why, when this Cloud has no Mailer", () => {

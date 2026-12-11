@@ -9,33 +9,15 @@ import {
   listActiveNotificationsByKind,
   resolveNotification,
 } from "#/modules/notifications/notifications.server";
-import type { NotificationSeverity, NotificationTarget } from "#/modules/notifications/notification-types";
+import type { NotificationTarget } from "#/modules/notifications/notification-types";
+import { announceOpenedIncident } from "#/modules/notifications/incident-mail.server";
+import { classifySpace, spacePercent, spaceSeverity, spaceUsage } from "#/modules/notifications/space-bands";
 import { organization } from "#/modules/organization/tables";
 import { parseDockerVolumeName } from "#/modules/runtime/naming";
 import { incompleteKeys } from "#/modules/runtime/runtime-view";
 import { Database } from "#/server/database.server";
 
-export const VOLUME_SPACE_HIGH_PERCENT = 90;
-export const VOLUME_SPACE_LOW_PERCENT = 80;
-export const VOLUME_SPACE_CRITICAL_PERCENT = 95;
-
 export const volumeSpaceDedupeKey = (volumeId: string) => `volume-space:${volumeId}`;
-
-export type VolumeSpaceBand = "high" | "deadband" | "low" | "ignore";
-
-export function classifyVolumeSpace(usedBytes: number, boundBytes: number): VolumeSpaceBand {
-  if (!Number.isFinite(usedBytes) || !Number.isFinite(boundBytes) || boundBytes <= 0 || usedBytes < 0) {
-    return "ignore";
-  }
-  if (usedBytes * 100 >= boundBytes * VOLUME_SPACE_HIGH_PERCENT) return "high";
-  if (usedBytes * 100 < boundBytes * VOLUME_SPACE_LOW_PERCENT) return "low";
-  return "deadband";
-}
-
-function formatGigabytes(bytes: number): string {
-  const gb = bytes / 1_000_000_000;
-  return gb >= 10 ? gb.toFixed(1).replace(/\.0$/u, "") : gb.toFixed(2).replace(/\.?0+$/u, "");
-}
 
 type VolumeMetadata = {
   readonly name: string;
@@ -142,7 +124,7 @@ export const syncVolumeSpaceNotifications = Effect.fn("VolumeSpaceNotifications.
   const high: ObservedVolume[] = [];
   const low: ObservedVolume[] = [];
   for (const entry of byVolume.values()) {
-    const band = classifyVolumeSpace(entry.usedBytes, entry.boundBytes);
+    const band = classifySpace(entry.usedBytes, entry.boundBytes);
     if (band === "high") high.push(entry);
     else if (band === "low") low.push(entry);
   }
@@ -159,13 +141,12 @@ export const syncVolumeSpaceNotifications = Effect.fn("VolumeSpaceNotifications.
 
   for (const entry of high) {
     const dedupeKey = volumeSpaceDedupeKey(entry.volumeId);
-    const percent = Math.min(100, Math.floor((entry.usedBytes * 100) / entry.boundBytes));
-    const severity: NotificationSeverity =
-      entry.usedBytes * 100 >= entry.boundBytes * VOLUME_SPACE_CRITICAL_PERCENT ? "destructive" : "warning";
+    const percent = spacePercent(entry.usedBytes, entry.boundBytes);
+    const severity = spaceSeverity(entry.usedBytes, entry.boundBytes);
     const metadata = yield* loadVolumeMetadata(organizationId, entry.namespace, entry.volumeId);
     const label = metadata?.name ?? entry.volumeId;
     const title = `${label} is ${percent}% full`;
-    const usage = `${formatGigabytes(entry.usedBytes)} GB of ${formatGigabytes(entry.boundBytes)} GB used.`;
+    const usage = spaceUsage(entry.usedBytes, entry.boundBytes);
     const body = metadata ? `${metadata.project} / ${metadata.environment} · ${usage}` : usage;
 
     const existing = active.get(dedupeKey);
@@ -197,7 +178,7 @@ export const syncVolumeSpaceNotifications = Effect.fn("VolumeSpaceNotifications.
           machineId: entry.machineId,
         };
 
-    yield* emitNotification({
+    const row = yield* emitNotification({
       organizationId,
       kind: "volume-space",
       dedupeKey,
@@ -210,6 +191,7 @@ export const syncVolumeSpaceNotifications = Effect.fn("VolumeSpaceNotifications.
       countMode: "keep",
       now,
     });
+    if (row.opened) yield* announceOpenedIncident(row.id);
     emitted += 1;
   }
 

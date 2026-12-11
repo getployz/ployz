@@ -10,6 +10,7 @@ import {
   resolveNotification,
   resolveNotificationIfActive,
 } from "#/modules/notifications/notifications.server";
+import { announceOpenedIncident } from "#/modules/notifications/incident-mail.server";
 import { organization } from "#/modules/organization/tables";
 import { incompleteKeys } from "#/modules/runtime/runtime-view";
 import { Database } from "#/server/database.server";
@@ -108,7 +109,7 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
     }
     const slug = yield* targetSlug(server.machineId);
     if (slug === null) continue;
-    yield* emitNotification({
+    const row = yield* emitNotification({
       organizationId,
       kind: "server-offline",
       dedupeKey,
@@ -121,6 +122,7 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
       countMode: "keep",
       now,
     });
+    if (row.opened) yield* announceOpenedIncident(row.id);
     if (active.has(legacyKey)) {
       yield* resolveNotification(organizationId, legacyKey, now);
     }
@@ -135,7 +137,7 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
     if (existing !== undefined && existing.severity === "warning" && existing.title === title && existing.body === body) continue;
     const slug = yield* targetSlug(server.machineId);
     if (slug === null) continue;
-    yield* emitNotification({
+    const row = yield* emitNotification({
       organizationId,
       kind: "server-offline",
       dedupeKey,
@@ -148,6 +150,7 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
       countMode: "keep",
       now,
     });
+    if (row.opened) yield* announceOpenedIncident(row.id);
     emitted += 1;
   }
 
@@ -227,5 +230,6 @@ export const sweepSilentServers = Effect.fn("ServerOfflineNotifications.sweepSil
     do nothing
     returning id
   `, "objects");
+  yield* Effect.forEach(rows, (row) => announceOpenedIncident(row.id), { discard: true });
   return rows.length;
 });

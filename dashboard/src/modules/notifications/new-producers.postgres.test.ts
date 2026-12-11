@@ -18,13 +18,16 @@ import { user } from "#/modules/identity/tables";
 import { hashEnrollmentToken } from "#/modules/machines/enrollment.server";
 import { dropRemovedServer } from "#/modules/machines/pairing-release.server";
 import { forgetCluster, seeCluster } from "#/modules/machines/pairing-removal.server";
+import { syncServerDiskSpaceNotifications } from "#/modules/machines/server-disk-space-notifications.server";
 import {
   SERVER_OFFLINE_HEARTBEAT_THRESHOLD_MS,
   sweepSilentServers,
   syncServerOfflineNotifications,
 } from "#/modules/machines/server-offline-notifications.server";
 import { organizationMachine } from "#/modules/machines/tables";
+import { INCIDENT_MAIL_GAP_MS, mailOpenedIncident } from "#/modules/notifications/incident-mail.server";
 import { emitNotification, listInboxNotifications } from "#/modules/notifications/notifications.server";
+import { classifySpace } from "#/modules/notifications/space-bands";
 import {
   getNotificationSettings,
   setNotificationChannel,
@@ -45,10 +48,7 @@ import {
   volumeFixture,
 } from "#/modules/runtime/runtime-rows.test-fixture";
 import { organizationPairing } from "#/modules/runtime/tables";
-import {
-  classifyVolumeSpace,
-  syncVolumeSpaceNotifications,
-} from "#/modules/volumes/volume-space-notifications.server";
+import { syncVolumeSpaceNotifications } from "#/modules/volumes/volume-space-notifications.server";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
 import { testConfigEnvironment } from "#/test/config-environment";
@@ -73,7 +73,8 @@ let harness: PostgresTestHarness;
 let adaId: string;
 
 const inngest = new Inngest({ id: "pr4-notifications-postgres-test" });
-vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
+const send = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
+const sentIds = () => send.mock.calls.flatMap(([payload]) => (Array.isArray(payload) ? payload : [payload])).map((event) => event.id);
 
 const run = <A, E>(effect: Effect.Effect<A, E, Database | AppConfig | InngestClient | SecretEncryption>) => {
   const config = AppConfig.layer.pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({
@@ -140,8 +141,8 @@ beforeEach(async () => {
 });
 
 describe("PR-4 preferences and check constraints", () => {
-  it("persists In-app and Email preferences and email unsubscribe for all three new notification types", async () => {
-    const types = ["server-offline", "domain-attention", "volume-space"] as const;
+  it("persists In-app and Email preferences and email unsubscribe for the infrastructure notification types", async () => {
+    const types = ["server-offline", "domain-attention", "volume-space", "server-disk-space"] as const;
     const initial = await run(getNotificationSettings({ userId: adaId }));
     for (const type of types) {
       expect(initial.inApp[type]).toBe(true);
@@ -815,11 +816,11 @@ describe("domain-attention producer", () => {
 
 describe("volume-space producer and 90%/80% hysteresis", () => {
   it("classifies boundaries cleanly and keeps alert active at 85%/80% until usage drops below 80%", async () => {
-    expect(classifyVolumeSpace(899, 1000)).toBe("deadband");
-    expect(classifyVolumeSpace(900, 1000)).toBe("high");
-    expect(classifyVolumeSpace(800, 1000)).toBe("deadband");
-    expect(classifyVolumeSpace(799, 1000)).toBe("low");
-    expect(classifyVolumeSpace(100, 0)).toBe("ignore");
+    expect(classifySpace(899, 1000)).toBe("deadband");
+    expect(classifySpace(900, 1000)).toBe("high");
+    expect(classifySpace(800, 1000)).toBe("deadband");
+    expect(classifySpace(799, 1000)).toBe("low");
+    expect(classifySpace(100, 0)).toBe("ignore");
 
     const GB = 1_000_000_000;
     const bound = 10 * GB;
@@ -876,6 +877,59 @@ describe("volume-space producer and 90%/80% hysteresis", () => {
     expect(feed.active).toHaveLength(0);
     expect(feed.resolved).toHaveLength(1);
     expect(feed.resolved[0]?.id).toBe(alertId);
+  });
+});
+
+describe("server-disk-space producer and incident email", () => {
+  const GB = 1_000_000_000;
+  const disk = (usedGb: number) => [{ machineId: MACHINE_1, name: "fra-1", totalBytes: 100 * GB, freeBytes: (100 - usedGb) * GB }];
+  const sync = (usedGb: number, now: Date) => run(syncServerDiskSpaceNotifications(ORG_ID, "acme", disk(usedGb), now));
+  const feed = () => run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }));
+
+  it("opens at 90%, escalates at 95%, holds until below 80%, and emails each opened incident once", async () => {
+    send.mockClear();
+    const opened = new Date("2026-12-11T10:00:00Z");
+    expect(await sync(89, opened)).toEqual({ emitted: 0, resolved: 0 });
+    expect(await sync(90, opened)).toEqual({ emitted: 1, resolved: 0 });
+    const [alert] = (await feed()).active;
+    expect(alert).toMatchObject({
+      kind: "server-disk-space",
+      severity: "warning",
+      title: "fra-1's disk is 90% full",
+      body: "90 GB of 100 GB used.",
+      target: { kind: "server", organizationSlug: "acme", machineId: MACHINE_1 },
+    });
+    if (alert === undefined) throw new Error("expected an alert");
+    expect(sentIds()).toEqual([`notification-opened-${alert.id}`]);
+
+    expect(await sync(96, opened)).toEqual({ emitted: 1, resolved: 0 });
+    expect(await sync(85, opened)).toEqual({ emitted: 0, resolved: 0 });
+    expect((await feed()).active).toMatchObject([{ id: alert.id, severity: "destructive", title: "fra-1's disk is 96% full" }]);
+    expect(sentIds()).toHaveLength(1);
+
+    send.mockClear();
+    expect(await run(mailOpenedIncident(alert.id, opened))).toBe(1);
+    expect(sentIds()).toEqual([`mail-notification:${alert.id}:${adaId}`]);
+    expect(send.mock.calls[0]?.[0]).toMatchObject({ name: "mail/send", data: { to: "ada@pr4.test", subject: "fra-1's disk is 96% full in Acme" } });
+
+    const resolvedAt = new Date(opened.getTime() + 60_000);
+    expect(await sync(79, resolvedAt)).toEqual({ emitted: 0, resolved: 1 });
+    expect(await run(mailOpenedIncident(alert.id, resolvedAt))).toBe(0);
+
+    const reopened = new Date(resolvedAt.getTime() + INCIDENT_MAIL_GAP_MS - 60_000);
+    expect(await sync(91, reopened)).toEqual({ emitted: 1, resolved: 0 });
+    const [again] = (await feed()).active;
+    if (again === undefined) throw new Error("expected a reopened alert");
+    expect(again.id).not.toBe(alert.id);
+    expect(await run(mailOpenedIncident(again.id, reopened))).toBe(0);
+
+    await run(unsubscribe({ userId: adaId, type: "server-disk-space" }));
+    expect(await sync(79, reopened)).toEqual({ emitted: 0, resolved: 1 });
+    const later = new Date(reopened.getTime() + INCIDENT_MAIL_GAP_MS + 60_000);
+    expect(await sync(92, later)).toEqual({ emitted: 1, resolved: 0 });
+    const [third] = (await feed()).active;
+    if (third === undefined) throw new Error("expected a third alert");
+    expect(await run(mailOpenedIncident(third.id, later))).toBe(0);
   });
 });
 

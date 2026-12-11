@@ -12,6 +12,7 @@ import { sampleMail } from "#/modules/mail/sample";
 import { deployFailedMail, deployWaitingMail } from "#/modules/config-store/deploy-failed-mail";
 import { inviteSamples } from "#/modules/organization/invite-mail";
 import { crashSamples } from "#/modules/observe-ingest/crash-mail";
+import { incidentSamples } from "#/modules/notifications/incident-mail";
 import { upgradeFailedSamples } from "#/modules/server-upgrade/upgrade-failed-mail";
 import { NOTIFICATION_TYPES } from "#/modules/notifications/notification-types";
 import { uptimeAlertSamples } from "#/modules/uptime/alert-mail";
@@ -82,6 +83,12 @@ export async function run() {
       Object.entries(crashSamples(origin)).map(([name, content]) => [
         name,
         { ...content, unsubscribe: { label: NOTIFICATION_TYPES.crash.unsubscribe, url: unsubscribe.url } },
+      ]),
+    ),
+    ...Object.fromEntries(
+      Object.entries(incidentSamples(origin)).map(([type, content]) => [
+        type,
+        { ...content, unsubscribe: { label: NOTIFICATION_TYPES[type as keyof typeof NOTIFICATION_TYPES].unsubscribe, url: unsubscribe.url } },
       ]),
     ),
   };

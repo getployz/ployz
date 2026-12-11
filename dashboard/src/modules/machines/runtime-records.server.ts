@@ -54,6 +54,7 @@ export const runtimeRecords = Effect.gen(function* () {
     write: (organizationId, generation, rows) => syncServerOfflineNotifications(organizationId, rows, { generation }).pipe(
       Effect.as("settled" as const),
       Effect.provideService(Database, database),
+      Effect.provideService(InngestClient, inngest),
     ),
   };
   const volumeSpace: RuntimeRecord = {
@@ -66,6 +67,7 @@ export const runtimeRecords = Effect.gen(function* () {
         }, { generation }).pipe(
           Effect.as("settled" as const),
           Effect.provideService(Database, database),
+          Effect.provideService(InngestClient, inngest),
         ),
   };
   const hook = clusterDomainSyncHook((request) => Effect.runFork(request.pipe(

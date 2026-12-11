@@ -44,6 +44,8 @@ export type EmittedNotification = {
   readonly id: string;
   readonly count: number;
   readonly createdAt: Date;
+  /** This emit inserted the row rather than updating an active one. */
+  readonly opened: boolean;
 };
 
 const isUuid = Schema.is(Uuid);
@@ -89,7 +91,7 @@ export const emitNotification = Effect.fn("Notifications.emit")(function* (input
       and auto_resolve_at <= ${at}::timestamptz
   `);
 
-  const [row] = yield* drizzle.execute<{ id: string; count: number; createdAt: string }>(sql`
+  const [row] = yield* drizzle.execute<{ id: string; count: number; createdAt: string; opened: boolean }>(sql`
     insert into notification (
       organization_id, kind, dedupe_key, severity, status, title, body, target,
       resource_kind, resource_id, count, auto_resolve_at, created_at, updated_at
@@ -111,13 +113,13 @@ export const emitNotification = Effect.fn("Notifications.emit")(function* (input
       count = ${countUpdateSql},
       auto_resolve_at = excluded.auto_resolve_at,
       updated_at = excluded.updated_at
-    returning id, count, created_at::text as "createdAt"
+    returning id, count, created_at::text as "createdAt", (xmax = 0) as "opened"
   `, "objects");
 
   if (row === undefined) {
     return yield* Effect.die(new Error("Notification upsert returned no row."));
   }
-  return { id: row.id, count: row.count, createdAt: new Date(row.createdAt) } satisfies EmittedNotification;
+  return { id: row.id, count: row.count, createdAt: new Date(row.createdAt), opened: row.opened } satisfies EmittedNotification;
 });
 
 /** Read the currently active (unexpired) notification for `(organizationId, dedupeKey)`, or null. */

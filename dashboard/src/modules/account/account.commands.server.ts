@@ -13,7 +13,9 @@ const Channel = Schema.Literals(NOTIFICATION_CHANNELS);
 const channelFlag = (about: string) =>
   Schema.optionalKey(Channel.annotate({ description: `${about}: email or none. Leave it out to keep it as it is` }));
 
-const Notifications = Schema.Struct({ uptime: Channel, deploys: Channel, upgrades: Channel, crashes: Channel });
+const Notifications = Schema.Struct({
+  uptime: Channel, deploys: Channel, upgrades: Channel, crashes: Channel, offline: Channel, volumes: Channel, disks: Channel,
+});
 
 const Session = Schema.Struct({
   id: Schema.String,
@@ -50,11 +52,17 @@ export const accountNotifications = defineCommand({
     deploys: channelFlag("Failed GitHub deploys"),
     upgrades: channelFlag("Failed automatic Server upgrades"),
     crashes: channelFlag("Crashed Services"),
+    offline: channelFlag("Offline Servers"),
+    volumes: channelFlag("Volumes past 90% full"),
+    disks: channelFlag("Server disks past 90% full"),
   }),
   output: Notifications,
   render: "record",
   run: (caller, input) => Effect.gen(function* () {
-    const asked = [["uptime", input.uptime], ["deploy-failed", input.deploys], ["upgrade-failed", input.upgrades], ["crash", input.crashes]] as const;
+    const asked = [
+      ["uptime", input.uptime], ["deploy-failed", input.deploys], ["upgrade-failed", input.upgrades], ["crash", input.crashes],
+      ["server-offline", input.offline], ["volume-space", input.volumes], ["server-disk-space", input.disks],
+    ] as const;
     const changes = asked.flatMap(([type, channel]) => channel === undefined ? [] : [[type, channel] as const]);
     if (changes.length > 0) {
       const { mailOn } = yield* getNotificationSettings(caller);
@@ -62,7 +70,13 @@ export const accountNotifications = defineCommand({
       for (const [type, channel] of changes) yield* setNotificationChannel(caller.userId, type, channel);
     }
     const { channels } = yield* getNotificationSettings(caller);
-    return { ok: true, output: { uptime: channels.uptime, deploys: channels["deploy-failed"], upgrades: channels["upgrade-failed"], crashes: channels.crash } } as const;
+    return {
+      ok: true,
+      output: {
+        uptime: channels.uptime, deploys: channels["deploy-failed"], upgrades: channels["upgrade-failed"], crashes: channels.crash,
+        offline: channels["server-offline"], volumes: channels["volume-space"], disks: channels["server-disk-space"],
+      },
+    } as const;
   }),
 });
 
