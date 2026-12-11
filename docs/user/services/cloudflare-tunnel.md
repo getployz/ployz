@@ -12,8 +12,8 @@ Both ways work with the same services and domains. Ployz runs the tunnel on ever
 takes web traffic, so a request reaches your app whichever server Cloudflare picks.
 The tunnel carries TCP and UDP. It doesn't carry `ping`, so a WARP client can't ping through it.
 
-A new organization can choose Cloudflare Tunnel before its first server, in **Setup** or on the
-card that gives the install line; see
+A new organization can choose Cloudflare Tunnel before its first server, under **Options** on
+the install line; see
 [Choose a name and Cloudflare Tunnel first](../servers/add-a-server.md#choose-a-name-and-cloudflare-tunnel-first).
 
 ## Switch from the dashboard
