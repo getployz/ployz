@@ -167,23 +167,11 @@ fn apt_settings(text: &str, settings: &mut BTreeMap<String, String>) {
                     Some(scope) => format!("{scope}::{word}"),
                     None => word,
                 };
-                match tokens.peek() {
-                    Some(AptToken::Open) => {
-                        tokens.next();
-                        scopes.push(key);
-                    }
-                    Some(AptToken::Value(_)) => {
-                        let Some(AptToken::Value(value)) = tokens.next() else {
-                            unreachable!("peeked a value");
-                        };
-                        if tokens.peek() == Some(&AptToken::Open) {
-                            tokens.next();
-                            scopes.push(key);
-                        } else {
-                            settings.insert(key, value);
-                        }
-                    }
-                    _ => {}
+                let value = tokens.next_if(|token| matches!(token, AptToken::Value(_)));
+                if tokens.next_if_eq(&AptToken::Open).is_some() {
+                    scopes.push(key);
+                } else if let Some(AptToken::Value(value)) = value {
+                    settings.insert(key, value);
                 }
             }
             AptToken::Open | AptToken::Value(_) | AptToken::End => {}
