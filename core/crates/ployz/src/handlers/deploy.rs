@@ -548,7 +548,6 @@ pub(super) fn upload_and_ship(
     };
     if listing.is_none()
         && services.is_empty()
-        && device.is_none()
         && let Err(error) =
             approve::removals_need_yes(matches, store, &environment, ui::unattended())
     {
