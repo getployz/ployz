@@ -5240,12 +5240,10 @@ fn a_carried_upload_reaches_only_the_services_its_deploy_named() {
         run(2),
         std::collections::BTreeMap::from([own("back", 'b'), own("front", 'a')])
     );
-    let refused = deploy(3, 'c', &["nope"]).unwrap_err();
-    assert!(refused.message.contains("nope"), "{}", refused.message);
     create(8, "worker");
     let refused = deploy(4, 'c', &["back"]).unwrap_err();
     assert!(refused.message.contains("worker"), "{}", refused.message);
-    deploy(5, 'c', &["back", "worker"]).unwrap();
+    deploy(5, 'c', &["back", "worker", "gone"]).unwrap();
     assert_eq!(
         run(5),
         std::collections::BTreeMap::from([own("back", 'c'), own("front", 'a'), own("worker", 'c')])
@@ -5685,7 +5683,6 @@ fn cloud_names_the_uploader_and_uploaded_builds_report_like_git_ones() {
             environment: EnvironmentRef::default(),
             services: Vec::new(),
             version: None,
-            // A caller can't name the uploader: only Cloud's authentication does.
             upload_services: Vec::new(),
             upload: Some(Box::new(upload(Some("mallory")))),
             accept_volume_loss: Vec::new(),

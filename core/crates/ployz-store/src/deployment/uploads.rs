@@ -187,19 +187,22 @@ fn lineage<'a>(
         .find_map(|(at, deployment)| own(deployment, service).map(|digest| (at, digest)))
 }
 
-pub(crate) type SentUpload<'a> = (UploadedSource, &'a [ServiceName]);
+pub(crate) struct Sent<'a> {
+    pub(crate) upload: UploadedSource,
+    pub(crate) to: UploadFor<'a>,
+}
 
-/// What a Deployment admitted with `upload` builds its target Services without a
-/// source from: the upload it carries, and each such Service's digest by lineage.
-/// A new upload is every one's, or only the named ones', each other one keeping
-/// the upload it last built from as admission finds it. Without one, the choice is
-/// [`chosen`]'s, and it is chosen again as the Deployment starts.
+pub(crate) enum UploadFor<'a> {
+    Every,
+    Only(&'a [ServiceName]),
+}
+
 pub(crate) fn admitted(
     tx: &mut dyn Tx,
     environment: &EnvironmentId,
     intent: &SavedEnvironmentIntent,
     frozen: &Frozen,
-    upload: Option<SentUpload<'_>>,
+    sent: Option<Sent<'_>>,
 ) -> Result<(Option<UploadedSource>, Option<ServiceUploads>), RpcError> {
     let sourceless: Vec<&SavedServiceIntent> = intent
         .services
@@ -207,32 +210,21 @@ pub(crate) fn admitted(
         .filter(|service| matches!(service.config.source, ServiceSource::Empty { .. }))
         .filter(|service| frozen.targets(&service.id))
         .collect();
-    if let Some((_, named)) = &upload
-        && let Some(name) = named.iter().find(|name| {
-            !sourceless
-                .iter()
-                .any(|service| service.slug == name.as_str())
-        })
-    {
-        return Err(error::invalid(
-            format!("{name} doesn't build from an upload in this Deploy"),
-            json!({ "service": name }),
-        ));
-    }
     if sourceless.is_empty() {
-        return Ok((upload.map(|(upload, _)| upload), None));
+        return Ok((sent.map(|sent| sent.upload), None));
     }
-    let Some((upload, named)) = upload else {
+    let Some(Sent { upload, to }) = sent else {
         return Ok(chosen(&uploaded(tx, environment)?, &ids(&sourceless))?
             .map_or((None, None), |(carried, uploads)| {
                 (Some(carried), Some(uploads))
             }));
     };
-    let (sent, others): (Vec<&SavedServiceIntent>, Vec<&SavedServiceIntent>) =
-        sourceless.iter().partition(|service| {
-            named.is_empty() || named.iter().any(|name| name.as_str() == service.slug)
+    let (named, others): (Vec<&SavedServiceIntent>, Vec<&SavedServiceIntent>) =
+        sourceless.iter().partition(|service| match to {
+            UploadFor::Every => true,
+            UploadFor::Only(named) => named.iter().any(|name| name.as_str() == service.slug),
         });
-    let mut services: BTreeMap<String, UploadDigest> = ids(&sent)
+    let mut services: BTreeMap<String, UploadDigest> = ids(&named)
         .into_iter()
         .map(|service| (service.to_owned(), upload.digest.clone()))
         .collect();

@@ -40,7 +40,7 @@ pub(crate) fn admit(
     (admission, services, upload, message): (
         Admission<'_>,
         &[ServiceName],
-        Option<super::uploads::SentUpload<'_>>,
+        Option<super::uploads::Sent<'_>>,
         Option<String>,
     ),
     at: &scope::Environment,
@@ -67,8 +67,6 @@ pub(crate) fn admit(
     };
     crate::volume::check_admitted(tx, environment, &intent)?;
     let environment_id = environment.as_str();
-    // Without a new upload, each target Service without a source builds from the upload
-    // it last built from.
     let (upload, service_uploads) =
         super::uploads::admitted(tx, environment, &intent, frozen, upload)?;
     // A Service with nothing to run would fail the whole Deploy on the Servers.

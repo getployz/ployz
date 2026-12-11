@@ -76,13 +76,15 @@ pub struct Deploy {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub version: Option<String>,
-    /// A new upload for the target Services without a source of their own; without
-    /// one, each builds from the upload it last built from.
+    /// A new upload for the target Services without a source of their own, or for
+    /// those `upload_services` names; without one, each builds from the upload it
+    /// last built from.
     #[serde(default)]
     #[ts(optional = nullable, as = "Option<UploadedSource>")]
     pub upload: Option<Box<UploadedSource>>,
-    /// The Services `upload` is for; none means every target Service without a
-    /// source. Each other one builds from the upload it last built from.
+    /// The Services `upload` is for; empty means every target Service without a
+    /// source. Each other one builds from the upload it last built from, and the
+    /// Deploy is refused when one never built from an upload.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<ServiceName>>", optional)]
     pub upload_services: Vec<ServiceName>,
@@ -475,6 +477,12 @@ fn deploy(
             json!({ "services": admit.services }),
         ));
     }
+    if admit.upload.is_none() && !admit.upload_services.is_empty() {
+        return Err(error::invalid(
+            "A Deploy without an upload can't name Services for one: send the upload, or drop upload_services",
+            json!({ "upload_services": admit.upload_services }),
+        ));
+    }
     if admit.prune && admit.no_prune {
         return Err(error::invalid(
             "A Deploy can't both prune and keep other Services: drop one",
@@ -588,7 +596,13 @@ fn deploy(
                 push: None,
             },
             &services,
-            upload.map(|upload| (upload, admit.upload_services.as_slice())),
+            upload.map(|upload| deployment::uploads::Sent {
+                upload,
+                to: match admit.upload_services.as_slice() {
+                    [] => deployment::uploads::UploadFor::Every,
+                    named => deployment::uploads::UploadFor::Only(named),
+                },
+            }),
             admit.message.clone(),
         ),
         &environment,
