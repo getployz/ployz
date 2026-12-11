@@ -9,7 +9,7 @@ use futures_util::StreamExt;
 use ployz_core::{
     CADDY_ADMIN_ENV, ContainerId, ContainerKind, ContainerObservation, ContainerRuntimeObservation,
     CopyPlace, DockerVolume, DockerVolumeName, DockerVolumeStorageObservation, LocalMachinePhase,
-    ResolvedServiceSpec, VolumeInventory,
+    MachineId, ResolvedServiceSpec, VolumeInventory,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -23,6 +23,8 @@ use crate::machine::RecordOwner;
 
 const RESCAN_INTERVAL: Duration = Duration::from_secs(30);
 const EVENT_DEBOUNCE: Duration = Duration::from_millis(100);
+/// Inspects at once in a scan, so a few unanswering HTTP health probes don't stall the rest.
+const INSPECTS_AT_ONCE: usize = 8;
 
 #[derive(Clone)]
 pub(super) struct ObservationSink {
@@ -283,12 +285,13 @@ impl ContainerRuntime {
         let mut doors = Vec::new();
         let mut at_rest = Vec::new();
         let mut complete = true;
-        for container_id in &container_ids {
-            match self
-                .observation()
-                .inspect_managed(container_id, &machine_id)
-                .await
-            {
+        let scans: Vec<_> = container_ids
+            .iter()
+            .map(|container_id| self.scan_one(container_id, &machine_id))
+            .collect();
+        let mut scanned = futures_util::stream::iter(scans).buffered(INSPECTS_AT_ONCE);
+        while let Some((container_id, observation, door)) = scanned.next().await {
+            match observation {
                 Ok(observation) => {
                     if matches!(
                         observation.runtime,
@@ -298,10 +301,10 @@ impl ContainerRuntime {
                         at_rest.push(*container_id);
                     }
                     live.observed(redacted_container(&observation));
-                    match self.door_facts_of(&observation).await {
-                        Ok(Some(facts)) => doors.push(facts),
-                        Ok(None) => {}
-                        Err(error) => {
+                    match door {
+                        Some(Ok(Some(facts))) => doors.push(facts),
+                        Some(Ok(None)) | None => {}
+                        Some(Err(error)) => {
                             complete = false;
                             eprintln!(
                                 "failed to inspect Ingress door {container_id}: {error}",
@@ -363,6 +366,26 @@ impl ContainerRuntime {
             });
         }
         Ok(())
+    }
+
+    async fn scan_one<'a>(
+        &self,
+        container_id: &'a ContainerId,
+        machine_id: &MachineId,
+    ) -> (
+        &'a ContainerId,
+        Result<ContainerObservation, Error>,
+        Option<Result<Option<DoorFacts>, Error>>,
+    ) {
+        let observation = self
+            .observation()
+            .inspect_managed(container_id, machine_id)
+            .await;
+        let door = match &observation {
+            Ok(observation) => Some(self.door_facts_of(observation).await),
+            Err(_) => None,
+        };
+        (container_id, observation, door)
     }
 
     /// The Docker facts of a reserved Ingress Container, or `None` for any other.

@@ -1197,14 +1197,23 @@ impl LocalMachine {
             return;
         };
         let lifecycle = containers.lifecycle();
-        let every = match lifecycle.every_governed().await {
-            Ok(every) => every,
+        // A refused start leaves its Container created or exited, so only those are inspected.
+        let at_rest = match lifecycle.managed_at_rest().await {
+            Ok(at_rest) => at_rest,
             Err(error) => {
                 tracing::warn!(error = %inline(&error), "the Baton's supervisor couldn't list its Service Containers");
                 return;
             }
         };
-        for governed in every {
+        for id in at_rest {
+            let governed = match lifecycle.governed(&id).await {
+                Ok(Some(governed)) => governed,
+                Ok(None) => continue,
+                Err(error) => {
+                    tracing::warn!(container = %id, error = %inline(&error), "the Baton's supervisor couldn't inspect a stopped Service Container");
+                    continue;
+                }
+            };
             let restarts = governed
                 .restart
                 .is_some_and(|policy| restart_after(policy, 1, 0).is_some());

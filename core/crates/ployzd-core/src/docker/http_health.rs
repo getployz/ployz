@@ -1,7 +1,25 @@
 //! HTTP health observations made directly against the inspected container.
 
 use ployz_core::{ContainerAddress, HealthObservation, HttpCheckError, LastHealthCheck};
-use std::time::Duration;
+use std::{sync::OnceLock, time::Duration};
+
+/// Built once, since building one loads the TLS roots. It keeps no idle connection, so each
+/// probe still opens its own to the container.
+fn client() -> Option<&'static reqwest::Client> {
+    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            ployz_core::http_client_builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .pool_max_idle_per_host(0)
+                // ponytail: 1s probes keep inspections responsive; add a separate probe timeout if slow endpoints need it.
+                .timeout(Duration::from_secs(1))
+                .build()
+                .ok()
+        })
+        .as_ref()
+}
 
 /// One Machine-local probe per inspection. Redirects and ambient proxies cannot
 /// move the request away from the inspected container's bridge address.
@@ -15,20 +33,11 @@ pub(super) async fn probe(
             None,
         );
     };
-    let client = match ployz_core::http_client_builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        // ponytail: 1s probes keep inspections responsive; add a separate probe timeout if slow endpoints need it.
-        .timeout(Duration::from_secs(1))
-        .build()
-    {
-        Ok(client) => client,
-        Err(_) => {
-            return (
-                HealthObservation::Unrecognized("HTTP probe unavailable".into()),
-                None,
-            );
-        }
+    let Some(client) = client() else {
+        return (
+            HealthObservation::Unrecognized("HTTP probe unavailable".into()),
+            None,
+        );
     };
     match client
         .get(format!("http://{}:{}{}", address.0, check.port, check.path))

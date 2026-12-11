@@ -285,9 +285,11 @@ fn spawn_events_watcher(docker: Docker, generation: Weak<AtomicU64>) -> AbortOnD
             if generation.upgrade().is_none() {
                 return;
             }
+            // The cached list holds only managed containers, so no other container's event can stale it.
             let filters: HashMap<&str, Vec<&str>> = HashMap::from([
                 ("type", vec!["container"]),
                 ("event", WATCHED_EVENTS.to_vec()),
+                ("label", vec![ployz_core::labels::MANAGED]),
             ]);
             let options = EventsOptionsBuilder::default().filters(&filters).build();
             let mut stream = Box::pin(docker.events(Some(options)));

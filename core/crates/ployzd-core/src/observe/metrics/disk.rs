@@ -18,7 +18,7 @@ use crate::{
     observe::layout::StoreRoot,
 };
 
-const INTERVAL: Duration = Duration::from_secs(60);
+const INTERVAL: Duration = Duration::from_secs(300);
 const BLOCK_BYTES: u64 = 512;
 const DOCKER_TIMEOUT: Duration = Duration::from_secs(10);
 const SYSTEM_LOGS: &str = "/var/log";
@@ -105,7 +105,7 @@ enum Placement {
     Unknown,
 }
 
-/// The last 60 s reading.
+/// The last slow reading.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SlowReading {
     pub(super) pool: PoolBytes,
@@ -127,7 +127,9 @@ impl Default for SlowReading {
     }
 }
 
-/// Reads the slow disk sources every 60 s into `latest` until dropped.
+/// Reads the slow disk sources every 5 min into `latest` until dropped. The first reading
+/// comes at once; later ones start at a random point of the interval, so Machines booted
+/// together don't walk their disks together.
 pub(super) async fn run(
     store: StoreRoot,
     zfs: ZfsUsageReader,
@@ -137,10 +139,15 @@ pub(super) async fn run(
 ) {
     let mut ticks = interval(INTERVAL);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut image_root = None;
+    let mut first = true;
     loop {
         ticks.tick().await;
+        if std::mem::take(&mut first) {
+            ticks.reset_after(INTERVAL.mul_f64(fastrand::f64()));
+        }
         let usage = zfs.read().await;
-        let images = images(&docker).await;
+        let images = images(&docker, &mut image_root).await;
         let caches = build_caches(&docker).await;
         let (store, pool_file) = (store.clone(), pool_file.clone());
         let read = tokio::task::spawn_blocking(move || {
@@ -235,14 +242,19 @@ fn pool_bytes(usage: &ZfsUsage, placement: Placement) -> PoolBytes {
 /// Where Docker keeps its images, and their bytes as Docker counts them: each
 /// layer once, unpacked plus, in the containerd store, its compressed content.
 /// Docker reads the sizes from its own records rather than walking the files.
-async fn images(docker: &Docker) -> Option<(PathBuf, u64)> {
-    let info = timeout(DOCKER_TIMEOUT, docker.info()).await.ok()?.ok()?;
-    let root = if info.driver_status.as_deref().is_some_and(containerd_store) {
-        PathBuf::from(CONTAINERD_ROOT)
-    } else {
-        PathBuf::from(info.docker_root_dir?)
-    };
-    Some((root, image_bytes(docker).await?))
+/// `root` keeps where Docker keeps its images once read, since only a dockerd restart moves it.
+async fn images(docker: &Docker, root: &mut Option<PathBuf>) -> Option<(PathBuf, u64)> {
+    if root.is_none() {
+        let info = timeout(DOCKER_TIMEOUT, docker.info()).await.ok()?.ok()?;
+        *root = Some(
+            if info.driver_status.as_deref().is_some_and(containerd_store) {
+                PathBuf::from(CONTAINERD_ROOT)
+            } else {
+                PathBuf::from(info.docker_root_dir?)
+            },
+        );
+    }
+    Some((root.clone()?, image_bytes(docker).await?))
 }
 
 /// Bollard can't encode `DataUsageOptions`' type list as a query, so the filter
