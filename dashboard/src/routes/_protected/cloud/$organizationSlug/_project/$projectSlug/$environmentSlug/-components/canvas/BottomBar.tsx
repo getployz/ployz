@@ -90,6 +90,7 @@ type BottomBarProps = {
   signing?: boolean;
   review?: DeployReview | null;
   discarding?: ReadonlySet<string>;
+  suggestedMessage?: string;
   authors?: ReviewProps["authors"];
 };
 
@@ -131,6 +132,7 @@ export function BottomBar({
   signing = false,
   review = null,
   discarding,
+  suggestedMessage = "",
   authors,
 }: BottomBarProps) {
   const slot = useContext(BottomBarSlot);
@@ -138,7 +140,8 @@ export function BottomBar({
   const opener = useContext(OpenReview);
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const [open, setOpen] = useState(false);
-  const [message, setMessage] = useState("");
+  const [typed, setMessage] = useState<string | null>(null);
+  const message = typed ?? suggestedMessage;
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const workspaceRef = useRef<HTMLElement | null>(null);
@@ -183,14 +186,14 @@ export function BottomBar({
     if (admitting) return;
     setOpen(false);
     onDeploy(message, approved ? { noPrune, approved } : { noPrune });
-    setMessage("");
+    setMessage(null);
   }
 
   // A message edited while the save is in flight is the next one: keep it.
   function save() {
     void onSave(message).then((saved) => {
       if (!saved) return;
-      setMessage((now) => now === message ? "" : now);
+      setMessage((now) => now === typed ? null : now);
       toast.success("Saved, not deployed");
     });
   }
