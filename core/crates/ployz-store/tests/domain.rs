@@ -2664,7 +2664,14 @@ fn an_add_only_write_refuses_to_change_a_domain_the_service_has() {
         )
         .unwrap();
     store
-        .write_trusted(&who, &add(Some("app.example.com"), None), &cloud())
+        .write_trusted(
+            &who,
+            &AddDomain {
+                login: Some(None),
+                ..add(Some("app.example.com"), None)
+            },
+            &cloud(),
+        )
         .unwrap();
     admit(&store, &who, 1, &cloud()).unwrap();
     apply(&store, 1);
@@ -2687,6 +2694,14 @@ fn an_add_only_write_refuses_to_change_a_domain_the_service_has() {
             "app.example.com",
             Value::Null,
         ),
+        (
+            only_add(AddDomain {
+                login: Some(None),
+                ..add_prefix("web")
+            }),
+            "web.acme.ployz.app",
+            json!("web-2"),
+        ),
     ] {
         let refused = store.write_trusted(&who, &edit, &cloud()).unwrap_err();
         assert_eq!(refused.code, RpcErrorCode::Conflict, "{}", refused.message);
@@ -2702,10 +2717,16 @@ fn an_add_only_write_refuses_to_change_a_domain_the_service_has() {
         .write_trusted(&who, &only_add(add(None, None)), &cloud())
         .unwrap();
     assert!(!again.added && again.written.staged.is_empty());
-    assert!(
-        rows(&store, &who, &cloud())
-            .iter()
-            .all(|row| row.domain.login == Some(gate.clone()))
+    let mut logins: Vec<_> = (rows(&store, &who, &cloud()).into_iter())
+        .map(|row| (row.domain.shown().to_owned(), row.domain.login))
+        .collect();
+    logins.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        logins,
+        [
+            ("app.example.com".to_owned(), None),
+            ("web.acme.ployz.app".to_owned(), Some(gate))
+        ]
     );
 
     store

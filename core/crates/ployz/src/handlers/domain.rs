@@ -285,7 +285,10 @@ fn with_set_hints(matches: &ArgMatches, add: &AddDomain, error: Error) -> Error 
     match field("free_prefix") {
         Some(free) => error.hint(Hint::Next(store::next(
             matches,
-            &["domain", "add", service, "--prefix", free],
+            &["domain", "add", service, "--prefix", free]
+                .into_iter()
+                .chain(flags.iter().map(String::as_str))
+                .collect::<Vec<_>>(),
         ))),
         None => error,
     }

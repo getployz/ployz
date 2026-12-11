@@ -616,7 +616,7 @@ pub(crate) fn add_domain(
                     (prefix, add.port.flatten(), login, true, true)
                 }
             };
-            if add.prefix.is_none() && !added {
+            if !added && (add.prefix.is_none() || (add.only_add && changed)) {
                 taken.extend(own_prefixes.iter().map(String::as_str));
                 free = DomainPrefix::parse(free_prefix(&base, &taken)).ok();
             }
