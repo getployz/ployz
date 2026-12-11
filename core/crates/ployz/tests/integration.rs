@@ -24,6 +24,7 @@ mod mcp_cli;
 mod operator_cluster;
 mod org_approval_cli;
 mod output_contract;
+mod project_file_cli;
 mod published_cli;
 mod published_parity;
 mod service_cluster;

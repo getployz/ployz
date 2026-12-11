@@ -34,6 +34,8 @@ pub const APPROVAL_EXIT: u8 = 4;
 /// The caller's access refused it.
 pub const DENIED_EXIT: u8 = 5;
 
+pub const CHANGES_EXIT: u8 = 6;
+
 pub const CANCELLED_EXIT: u8 = 130;
 
 /// The exit code for an error code: 2 when the command line is wrong, 4 when it waits on

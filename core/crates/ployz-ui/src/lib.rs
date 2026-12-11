@@ -19,7 +19,8 @@ mod tree;
 pub use agent::{acting_as_agent_login, coding_agent, serving_mcp, set_agent_login};
 pub use error::{UiError, UiErrorJson, VALID_SHOWN};
 pub use exit::{
-    APPROVAL_EXIT, CANCELLED_EXIT, DENIED_EXIT, ExitError, PARTIAL_EXIT, exit, exit_code,
+    APPROVAL_EXIT, CANCELLED_EXIT, CHANGES_EXIT, DENIED_EXIT, ExitError, PARTIAL_EXIT, exit,
+    exit_code,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use exit::{after_result, plain};

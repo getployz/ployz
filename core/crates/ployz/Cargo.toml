@@ -44,6 +44,7 @@ ployz-connect = { workspace = true, features = ["ui"] }
 ployz-core.workspace = true
 ployz-decide.workspace = true
 ployz-agent-tools.workspace = true
+ployz-project.workspace = true
 ployz-store.workspace = true
 ployz-ui = { workspace = true, features = ["cli"] }
 regex = "1.13.1"

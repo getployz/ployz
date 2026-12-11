@@ -176,7 +176,7 @@ fn every_catalog_template_applied_as_a_project_file_plans_nothing_the_second_tim
 }
 
 #[test]
-fn removing_from_the_file_removes_only_what_the_file_applied() {
+fn leaving_something_out_of_the_file_removes_it_wherever_it_was_made() {
     let (store, who, trusted) = shop();
     let data = TemplateVolume {
         mounts: vec![TemplateMount {
@@ -219,6 +219,7 @@ fn removing_from_the_file_removes_only_what_the_file_applied() {
         removed,
         [
             (ProjectNode::Service, "worker", true),
+            (ProjectNode::Service, "admin", true),
             (ProjectNode::Volume, "data", true),
         ]
     );
@@ -273,7 +274,7 @@ fn a_change_made_since_the_last_apply_is_named_where_the_file_overwrites_it() {
 }
 
 #[test]
-fn a_variable_the_file_drops_is_unset_and_a_generated_secret_is_kept() {
+fn a_variable_the_file_leaves_out_is_unset_and_a_generated_secret_is_kept() {
     let (store, who, trusted) = shop();
     let secret = r#"${{ secret(32, "a-zA-Z0-9") }}"#;
     apply(
@@ -285,6 +286,7 @@ fn a_variable_the_file_drops_is_unset_and_a_generated_secret_is_kept() {
             Vec::new(),
         ),
     );
+    set(&store, &who, "web.env.MADE_HERE", json!("y"));
     let planned = plan(
         &store,
         &who,
@@ -298,7 +300,7 @@ fn a_variable_the_file_drops_is_unset_and_a_generated_secret_is_kept() {
             .iter()
             .map(|field| (field.field.as_str(), field.to.clone()))
             .collect::<Vec<_>>(),
-        [("env.OLD", None)]
+        [("env.MADE_HERE", None), ("env.OLD", None)]
     );
     assert!(
         planned.secret_slots.is_empty(),
@@ -339,7 +341,7 @@ fn removed(planned: &ProjectPlanView) -> Vec<(ProjectNode, &str)> {
 }
 
 #[test]
-fn a_same_named_replacement_made_since_the_apply_is_never_removed() {
+fn what_the_dashboard_adds_beside_the_file_goes_on_the_next_apply() {
     let (store, who, trusted) = shop();
     let data: TemplateVolume = serde_json::from_value(json!({ "key": "data" })).unwrap();
     let files: TemplateConfig = serde_json::from_value(json!({
@@ -385,18 +387,24 @@ fn a_same_named_replacement_made_since_the_apply_is_never_removed() {
         )
         .unwrap();
 
-    let planned = plan(&store, &who, &spec(vec![service("web", &[])], Vec::new()));
-    assert_eq!(removed(&planned), [], "{:#?}", planned.changes);
+    let planned = plan(&store, &who, &applied);
+    assert_eq!(
+        removed(&planned),
+        [(ProjectNode::Volume, "data-old")],
+        "{:#?}",
+        planned.changes
+    );
     assert!(
         planned
             .batch
             .commands
             .iter()
-            .any(|command| matches!(command, BatchCommand::RemoveConfigFile(remove) if remove.file.as_str() == "app.toml")),
+            .any(|command| matches!(command, BatchCommand::RemoveConfigFile(remove) if remove.file.as_str() == "extra.toml")),
         "{:#?}",
         planned.batch.commands
     );
     store.write_trusted(&who, &planned.batch, &trusted).unwrap();
+    assert!(plan(&store, &who, &applied).is_empty());
 }
 
 #[test]
@@ -478,4 +486,29 @@ fn the_applied_view_names_the_last_apply() {
     let view = store.read(&who, &AppliedQuery::default()).unwrap();
     let applied = view.applied.expect("an applied record");
     assert_eq!(applied.commit.as_deref(), Some("3f2a91c"));
+}
+
+#[test]
+fn a_setting_the_file_leaves_out_goes_back_to_its_default() {
+    let (store, who, trusted) = shop();
+    let file = spec(vec![service("web", &[])], Vec::new());
+    apply(&store, &who, &trusted, &file);
+    set(&store, &who, "web.replicas", json!(3));
+    let planned = plan(&store, &who, &file);
+    let [web] = planned.changes.as_slice() else {
+        panic!("one change expected: {:#?}", planned.changes);
+    };
+    assert_eq!(
+        web.fields
+            .iter()
+            .map(|field| (
+                field.field.as_str(),
+                field.to.clone(),
+                field.changed_since_applied
+            ))
+            .collect::<Vec<_>>(),
+        [("replicas", None, true)]
+    );
+    store.write_trusted(&who, &planned.batch, &trusted).unwrap();
+    assert!(plan(&store, &who, &file).is_empty());
 }

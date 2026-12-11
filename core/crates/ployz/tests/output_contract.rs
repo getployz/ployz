@@ -19,6 +19,7 @@ const fn call(command: &'static str, args: &'static [&'static str]) -> Call {
 }
 
 const CALLS: &[Call] = &[
+    call("apply", &["apply", "--yes"]),
     call(
         "approval approve",
         &[
@@ -119,6 +120,7 @@ const CALLS: &[Call] = &[
     call("history undo", &["history", "undo", "1", "--preview"]),
     call("ingress", &["ingress"]),
     call("ingress use", &["ingress", "use", "public"]),
+    call("init", &["init"]),
     call("key add", &["key", "add", "--ci", "--env", "production"]),
     call("key ls", &["key", "ls"]),
     call("key rm", &["key", "rm", "ABCD-EFGH"]),
@@ -137,6 +139,7 @@ const CALLS: &[Call] = &[
     call("org use", &["org", "use", "acme"]),
     call("permissions", &["permissions"]),
     call("permissions check", &["permissions", "check", "deploy"]),
+    call("plan", &["plan"]),
     call("preview close", &["preview", "close", "42"]),
     call("preview deploy", &["preview", "deploy", "42"]),
     call("preview ls", &["preview", "ls"]),
