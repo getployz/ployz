@@ -477,6 +477,10 @@ const MIGRATIONS: &[(&str, Step)] = &[
         "0077_staged",
         Step::Sql(include_str!("migrations/0077_staged.sql")),
     ),
+    (
+        "0078_project_created",
+        Step::Sql(include_str!("migrations/0078_project_created.sql")),
+    ),
 ];
 
 enum Step {

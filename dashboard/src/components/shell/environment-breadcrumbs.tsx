@@ -20,6 +20,7 @@ import { PREVIEW_ROUTE_TO } from "#/lib/environment-routes";
 import { prPlansQuery } from "#/modules/config-store/store-pull-requests";
 import { previewsQuery } from "#/modules/previews/previews.contract";
 import { environmentsQuery, projectsQuery, useCachedStoreRead } from "#/modules/config-store/store-view.queries";
+import { sortProjects } from "#/modules/config-store/project-order";
 import { storeEnvironmentNotes } from "#/modules/config-store/store-workspace";
 
 type EnvironmentScope = Extract<DashboardScope, { kind: "environment" }>;
@@ -102,7 +103,7 @@ function useStoreEnvironments(scope: EnvironmentScope) {
 function ProjectCrumb({ scope }: { scope: EnvironmentScope }) {
   const [open, setOpen] = useState(false);
   const { result, failed, refetch } = useCachedStoreRead(scope.organizationSlug, open ? projectsQuery() : null);
-  const projects = result?.ok ? result.value.projects : [];
+  const projects = result?.ok ? sortProjects(result.value.projects, "activity") : [];
   const retry = result?.ok !== true && (failed || result !== undefined) ? refetch : undefined;
   const navigate = useNavigate();
   const router = useRouter();
@@ -201,7 +202,7 @@ function SwitcherCommand({ scope, projects, onPick, onCreate }: {
         <CommandList className="max-h-[min(24rem,60dvh)]">
           {projects && projectList?.ok ? <>
             <CommandGroup heading="Projects">
-              {projectList.value.projects.map((candidate) => {
+              {sortProjects(projectList.value.projects, "activity").map((candidate) => {
                 const destination = getDashboardDestination({ ...scope, projectSlug: candidate.name, environmentSlug: candidate.default_environment }, section);
                 return (
                   <CommandItem key={candidate.id} value={`project:${candidate.name}`} data-checked={candidate.name === scope.projectSlug}

@@ -131,13 +131,14 @@ pub(crate) fn create_project(
     refuse_unseen_region(create.region.as_ref(), trusted)?;
     crate::storage::ranked::unordered(crate::storage::ranked::Lock::project(&create.id));
     tx.execute(
-        "INSERT INTO config_project (id, organization_id, name, default_environment_id) \
-         VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO config_project (id, organization_id, name, default_environment_id, created_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
         &[
             create.id.as_str().into(),
             who.organization.as_str().into(),
             create.name.as_str().into(),
             create.default_environment.as_str().into(),
+            crate::storage::now().into(),
         ],
     )?;
     let project = Project {
