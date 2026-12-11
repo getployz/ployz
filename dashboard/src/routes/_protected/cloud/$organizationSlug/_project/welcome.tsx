@@ -17,11 +17,6 @@ import { ConnectServer } from "#/modules/onboarding/connect-server";
 import { templateSpecOptions, useCatalogTemplates } from "#/modules/template-catalog/template-catalog.queries";
 import { ServiceCreateCommand } from "./-components/service-create/service-create-command";
 
-/**
- * Where every new Organization starts, and the only page it opens besides its Projects until onboarding finishes. It
- * stages what the person came to deploy, or asks what that is, then hands over to the ready card on its canvas. An
- * Organization that already has a Project, staged from the CLI or an earlier visit, goes straight there.
- */
 export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_project/welcome")({
   validateSearch: Schema.toStandardSchemaV1(IntentSearch),
   loaderDeps: ({ search }) => ({ intent: intentOf(search) }),
@@ -47,8 +42,7 @@ function WelcomePage() {
   const name = intentName(intent, catalog);
   const { servers } = useServers(organizationSlug);
   const spec = useQuery({ ...templateSpecOptions(intent.kind === "template" ? intent.template : ""), enabled: intent.kind === "template" }).data;
-  // A password the template asks for is sealed to the Cluster's key, which the first Server makes: it joins first.
-  const serverFirst = servers.length === 0 && spec?.ok === true && asksForSecret(spec.value);
+  const needsSealingKeyFirst = servers.length === 0 && spec?.ok === true && asksForSecret(spec.value);
   const stage = intent.kind === "template" && spec === undefined ? (
     <p role="status" className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
       <Spinner className="shrink-0" />
@@ -77,7 +71,7 @@ function WelcomePage() {
         >
           <OnboardingSteps>
             <OnboardingStep n={1} state="done" label="Signed in" />
-            {serverFirst ? (
+            {needsSealingKeyFirst ? (
               <>
                 <OnboardingStep n={2} state="active" label="Connect a server">
                   <ConnectServer organizationSlug={organizationSlug} hint={`Run this on any Linux server as root. ${name} asks for a password next, sealed to it.`} />

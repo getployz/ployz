@@ -14,7 +14,6 @@ import { setPostHogOrganization } from "#/modules/analytics/posthog";
 /**
  * `chat` names the open agent thread; it rides along every Organization page so the sidebar stays put.
  * `inbox=needs-you` opens the Inbox, the page an agent's approval link sends a person to.
- * `template`, `image` and `repo` are what a Deploy link asked for; the passkey and onboarding gates keep it.
  */
 const OrganizationSearch = Schema.Struct({
   chat: Schema.optional(Schema.String),
@@ -63,7 +62,6 @@ function OrganizationLayout() {
   const { access, onboarding } = Route.useLoaderData();
   const organizationName = useOrganizationName(organizationSlug);
   const navigate = useNavigate();
-  // Onboarding is the page alone: nothing else opens until it finishes.
   const bare = useMatches({ select: (matches) => matches.some((match) => match.staticData.bare === true) }) || onboarding;
   const scope: DashboardScope = projectSlug && environmentSlug
     ? { kind: "environment", organizationSlug, projectSlug, environmentSlug }

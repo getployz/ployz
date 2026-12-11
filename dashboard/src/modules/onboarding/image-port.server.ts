@@ -28,7 +28,6 @@ const decodeToken = Schema.decodeUnknownOption(Schema.Struct({ token: Schema.opt
 
 type Reference = { readonly host: string; readonly repository: string; readonly reference: string };
 
-/** Where a public image lives, for the registries a new user's link can name; null for any other. */
 export function imageLocation(image: string): Reference | null {
   const [named = "", digest] = image.trim().split("@");
   const segments = named.split("/");
@@ -49,7 +48,6 @@ export function imageLocation(image: string): Reference | null {
   };
 }
 
-/** The lowest TCP port an image's config exposes, from Docker's `ExposedPorts` keys (`80/tcp`); null when none. */
 export function lowestTcpPort(keys: readonly string[]): number | null {
   const ports = keys
     .map((key) => /^(\d{1,5})(?:\/tcp)?$/u.exec(key)?.[1])
@@ -104,10 +102,6 @@ async function readPort(location: Reference, signal: AbortSignal) {
   return lowestTcpPort(Object.keys(blob?.config?.ExposedPorts ?? {}));
 }
 
-/**
- * The port a public image says it serves on, read from its registry: the lowest TCP port its config exposes. Null when
- * it exposes none, lives in a registry Cloud doesn't read, or can't be read in time.
- */
 export const imageHttpPort = Effect.fn("Onboarding.imageHttpPort")(function* (image: string) {
   const location = imageLocation(image);
   if (location === null) return null;

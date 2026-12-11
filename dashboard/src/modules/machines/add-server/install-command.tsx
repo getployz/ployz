@@ -211,7 +211,6 @@ const STEPS: readonly { readonly step: InstallStep; readonly label: string; read
 
 const PENDING_JOIN_POLL_MS = 5_000;
 
-/** How long the line waits for any Server before it says what usually went wrong. */
 const STALL_MS = 3 * 60_000;
 
 function Timeline({ organizationSlug, progress, founding }: { organizationSlug: string; progress: InstallCodeProgress | undefined; founding: boolean }) {
@@ -253,7 +252,6 @@ function Timeline({ organizationSlug, progress, founding }: { organizationSlug: 
   );
 }
 
-/** Whether `waiting` has held for STALL_MS. */
 function useStalled(waiting: boolean) {
   const [stalled, setStalled] = useState(false);
   useEffect(() => {

@@ -3,7 +3,6 @@ import { CheckIcon } from "lucide-react";
 import { Card, CardAction, CardContent, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
 import { cn } from "#/lib/utils";
 
-/** The one card onboarding shows, over an empty canvas on welcome and over the staged canvas after. */
 export function OnboardingCard({ title, action, footer, children }: {
   title: ReactNode;
   action?: ReactNode;

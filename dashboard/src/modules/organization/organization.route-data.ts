@@ -9,10 +9,6 @@ export async function requireOrganization(context: RouteDataContext, organizatio
   return { ...activeOrganization, hasPasskey };
 }
 
-/**
- * Starts Org Store readiness in parallel with the Organization gate, then enforces passkey/onboarding
- * redirects before awaiting the Org Store (suppressing background errors if a redirect is thrown).
- */
 export async function requireOrganizationWithOrgStore(
   context: RouteDataContext,
   organizationSlug: string,
@@ -34,19 +30,14 @@ export async function requireOrganizationWithOrgStore(
 
 /**
  * A passkey comes before any Organization: a member without one lands on the passkey page from every page of every
- * Organization, carrying what they came to deploy. Support staff look in without one.
+ * Organization. Support staff look in without one.
  */
 export function requirePasskey(organization: { readonly access: "member" | "support"; readonly hasPasskey: boolean }, intent: IntentSearch) {
   if (organization.access === "member" && !organization.hasPasskey) throw redirect({ to: "/cloud/passkey", search: carriedIntent(intent), replace: true });
 }
 
-/** The first segments under an Organization that aren't a Project's name. */
 const ORGANIZATION_PAGES = new Set(["", "~", "new", "welcome", "approve"]);
 
-/**
- * What an Organization that hasn't finished onboarding may open: the welcome page, an approval link, and its Projects'
- * pages, where the ready card stands over the canvas. Everything else, including any page added later, opens welcome.
- */
 export function opensWhileOnboarding(organizationSlug: string, pathname: string) {
   const base = `/cloud/${organizationSlug}/`;
   if (!pathname.startsWith(base)) return false;
@@ -56,10 +47,6 @@ export function opensWhileOnboarding(organizationSlug: string, pathname: string)
   return !ORGANIZATION_PAGES.has(first);
 }
 
-/**
- * Onboarding is a gate: someone onboarding lands on the welcome page from every page but the few it allows, carrying
- * what they came to deploy, and leaves welcome once they're done or were never onboarding.
- */
 export function requireOnboarding(
   organization: { readonly slug: string; readonly onboarding: boolean },
   pathname: string,

@@ -695,7 +695,6 @@ fn sealing_cloud(state: Option<SealingState>) -> Target {
     }
 }
 
-/// A Cloud whose Organization has no Server yet, so the Store keeps generated secrets Pending.
 fn awaiting_cloud() -> Target {
     Target::Cloud {
         url: cloud(
@@ -8673,7 +8672,6 @@ fn set_refuses_a_new_secret_until_a_server_holds_the_sealing_key_and_writes_noth
     // A plain variable still goes through: nothing to seal.
     ok(&cloud, &["set", "web.env.LOG_LEVEL=info"]);
 
-    // A generated one waits Pending for the Deploy to make it.
     let awaiting = &awaiting_cloud();
     ok(awaiting, &["project", "new", "shop"]);
     ok(awaiting, &["volume", "add", "db-data"]);

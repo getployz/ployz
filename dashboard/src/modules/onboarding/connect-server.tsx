@@ -3,7 +3,6 @@ import { useClusterName } from "#/modules/cluster-name/cluster-name.hooks";
 import { InstallCommand } from "#/modules/machines/add-server/install-command";
 import { useDefaultTraffic } from "./onboarding.hooks";
 
-/** The first Server's install line, with its live progress. */
 export function ConnectServer({ organizationSlug, hint }: { organizationSlug: string; hint?: ReactNode }) {
   const traffic = useDefaultTraffic(organizationSlug);
   const name = useClusterName(organizationSlug);

@@ -48,20 +48,18 @@ enum Sealing {
     },
 }
 
-/// Whether a write with no Server to seal to goes on: only generated secrets can,
-/// since the Store keeps them Pending and the Deploy makes them.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Wait {
-    No,
-    UntilServer,
+enum WithoutServer {
+    Refuse,
+    KeepGeneratedPending,
 }
 
-impl Wait {
-    const fn only_if(generated_only: bool) -> Self {
+impl WithoutServer {
+    const fn for_writes(generated_only: bool) -> Self {
         if generated_only {
-            Self::UntilServer
+            Self::KeepGeneratedPending
         } else {
-            Self::No
+            Self::Refuse
         }
     }
 }
@@ -104,7 +102,8 @@ impl Store<'_> {
         let query = SealingTargetsQuery::Edit {
             environment: edit.environment.clone(),
         };
-        let Some((recipient, targets)) = self.ready(&query, &fail, Wait::only_if(!plaintext))?
+        let Some((recipient, targets)) =
+            self.ready(&query, &fail, WithoutServer::for_writes(!plaintext))?
         else {
             return Ok(edit);
         };
@@ -161,7 +160,8 @@ impl Store<'_> {
         let query = SealingTargetsQuery::Edit {
             environment: batch.environment.clone(),
         };
-        let Some((recipient, targets)) = self.ready(&query, &fail, Wait::only_if(!plaintext))?
+        let Some((recipient, targets)) =
+            self.ready(&query, &fail, WithoutServer::for_writes(!plaintext))?
         else {
             return Ok(batch);
         };
@@ -213,7 +213,7 @@ impl Store<'_> {
             into: request.into.clone(),
             rows,
         };
-        let Some((recipient, targets)) = self.ready(&query, &fail, Wait::No)? else {
+        let Some((recipient, targets)) = self.ready(&query, &fail, WithoutServer::Refuse)? else {
             return Ok(request);
         };
         let SealingTargetsView::Sync {
@@ -247,21 +247,17 @@ impl Store<'_> {
         Ok(request)
     }
 
-    /// The key to seal to and where `query`'s secrets land; `None` when the Store seals,
-    /// or, under [`Wait::UntilServer`], keeps generated secrets Pending until a Server
-    /// joins. Cloud's key counts only when it is the one pinned for the Organization it
-    /// names.
     fn ready(
         &self,
         query: &SealingTargetsQuery,
         fail: impl Fn(StoreCallError) -> Error,
-        wait: Wait,
+        without_server: WithoutServer,
     ) -> Result<Option<(SealingPublicKey, SealingTargetsView)>, Error> {
         match self.backend.sealing(query).map_err(&fail)? {
             None => Ok(None),
             Some(Sealing::NoServer {
                 awaits_recovery: false,
-            }) if wait == Wait::UntilServer => Ok(None),
+            }) if without_server == WithoutServer::KeepGeneratedPending => Ok(None),
             Some(Sealing::Off) => Err(Error::coded(
                 RpcErrorCode::Unsupported,
                 "Ployz Cloud offered no key to seal this secret to on your computer, so nothing \

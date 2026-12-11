@@ -31,8 +31,7 @@ export function trafficPlanOf(row: Pick<OrganizationSetupRow, "traffic" | "tunne
   return null;
 }
 
-/** Why onboarding can't finish yet; null when it can. `cluster`: a Cluster exists, so its doors are chosen already. */
-export function finishRefusal(facts: { readonly cluster: boolean; readonly plan: TrafficPlan | null }) {
-  if (!facts.cluster && facts.plan === null) return "Choose how visitors reach your apps first.";
+export function finishRefusal(facts: { readonly trafficFixed: boolean; readonly plan: TrafficPlan | null }) {
+  if (!facts.trafficFixed && facts.plan === null) return "Choose how visitors reach your apps first.";
   return null;
 }

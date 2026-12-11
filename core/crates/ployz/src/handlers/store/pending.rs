@@ -6,10 +6,7 @@ use super::{Backend, Store, environment};
 use crate::cloud::account::StoreCallError;
 
 impl Store<'_> {
-    /// `call`, once more after this CLI makes, seals and saves the Pending values its
-    /// refusal lists: a template staged before the Organization had a Server leaves its
-    /// generated secrets for the Deploy to make, so Cloud never sees one.
-    pub(crate) fn making_pending<T>(
+    pub(crate) fn retry_after_making_pending<T>(
         &self,
         call: impl Fn() -> Result<T, StoreCallError>,
     ) -> Result<T, StoreCallError> {
@@ -35,7 +32,6 @@ impl Store<'_> {
             if let Change::Set { value, .. } = change
                 && let Some(sealed) = value.get_mut("secret").and_then(Value::as_object_mut)
             {
-                // Fills only a value still Pending, as a second Deploy filling it at once keeps the first's.
                 sealed.remove("replace");
             }
         }
@@ -44,8 +40,6 @@ impl Store<'_> {
     }
 }
 
-/// The changes that ask for each Pending value `refused` lists, or `None` when it
-/// lists none.
 fn pending(refused: &ployz_core::RpcError) -> Option<Vec<Change>> {
     if refused.code != RpcErrorCode::InvalidArgument {
         return None;

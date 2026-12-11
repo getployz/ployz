@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { ArrowLeftIcon } from "lucide-react";
 import { InputGroup, InputGroupAddon, InputGroupButton } from "#/components/ui/input-group";
 
-/** `title` null: the picker sits inside a page that names it already. */
 export function SourcePickerLayout({ title, children }: { title: string | null; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-3">

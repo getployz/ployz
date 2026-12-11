@@ -19,7 +19,6 @@ const where = (onboarding: boolean, pathname: string) => {
     return { to: thrown.options.to, search: thrown.options.search };
   }
 };
-/** The pages a new member may open before onboarding ends: welcome, an approval, and their Projects. */
 const opens = (path: string) => {
   const first = path.slice(ORGANIZATION.length + 1).split("/")[0] ?? "";
   return first === "welcome" || first === "approve" || first.startsWith("$");

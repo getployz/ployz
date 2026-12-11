@@ -1064,7 +1064,7 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
           environment={ref}
           services={store.services.map(({ service }) => service)}
           empty={store.services.length === 0}
-          staged={deployable}
+          undeployed={deployable}
           admitting={busy.has("saving") || busy.has("deploying") || actions.preparingDeploy || actions.signing || actions.review !== null}
           inFlight={deployments?.in_flight ?? []}
           latest={deployments?.latest}

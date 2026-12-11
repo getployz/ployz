@@ -53,7 +53,7 @@ export const finishSetup = Effect.fn("OrganizationSetup.finish")(function* (acto
   const { organization } = yield* requireAccess(actor, organizationSlug, "org:settings");
   const { drizzle } = yield* Database;
   const refusal = finishRefusal({
-    cluster: yield* hasFirstServer(organization.id),
+    trafficFixed: yield* hasFirstServer(organization.id),
     plan: yield* readTrafficPlan(organization.id),
   });
   if (refusal !== null) return yield* new Conflict({ message: refusal, userFacing: true });

@@ -130,11 +130,11 @@ const organizationColumns = {
   logo: organization.logo,
 };
 
-/** Onboarding is the founder's: the Organization's first member sees it until it's finished; someone invited never does. */
-const onboarding = sql<boolean>`${organizationSetup.completedAt} is null and not exists (
+const isFounder = sql`not exists (
   select 1 from ${member} as earlier
   where earlier.organization_id = ${member.organizationId} and earlier.created_at < ${member.createdAt}
 )`;
+const onboarding = sql<boolean>`${organizationSetup.completedAt} is null and ${isFounder}`;
 
 /**
  * The Organizations the actor may open: their own, then, for staff, every one that allows support. A listing is never a

@@ -102,9 +102,7 @@ type ProjectCommandProps = {
   mode?: "project";
   organizationSlug: string;
   initialPanel?: CreatePanel;
-  /** What a Deploy link asked for: its picker opens on it. */
   intent?: Intent;
-  /** Onboarding stages the intent without asking where it can, and lands on the canvas. */
   onboarding?: boolean;
 };
 
@@ -181,10 +179,6 @@ function RootPanel({ mode, emptyProject, organizationSlug, onSelectItem, isPendi
 
 type SealingBlock = { message: string } | null;
 
-/**
- * Why a template can't be added yet: its secrets are sealed to the Cluster's key. With no Server yet they wait as Pending
- * until Deploy, but a Server that lost the key must get it back first.
- */
 function useSealingBlock(organizationSlug: string): SealingBlock {
   const { data, isError } = useQuery({
     ...sealingQueryOptions(organizationSlug),
@@ -478,7 +472,6 @@ function useServiceCreateActions({
       });
     });
 
-  /** Onboarding gives an image that says which port it serves a generated domain, as a template's gets. */
   async function createImageWithDomain(placement: NewServicePlacement, image: string): Promise<CreatedService> {
     const port = await imageHttpPortServerFn({ data: { image } }).catch(() => null);
     const created = createStoreService(placement, { type: "image", image });
@@ -565,8 +558,6 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
     ...templateSpecOptions(linkedTemplate ?? ""),
     enabled: linkedTemplate !== undefined,
   });
-  // Onboarding stages what the link asked for without asking: a template unless it needs an answer, an image, a public
-  // repository. Anything it can't stage opens its picker, where a template asks or GitHub connects.
   const [staging, setStaging] = useState(onboarding && intent.kind !== "none");
   const staged = useRef(false);
   useEffect(() => {

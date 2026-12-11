@@ -26,18 +26,11 @@ type Phase =
   | { kind: "attention"; reason: string | null }
   | { kind: "live"; url: string | null };
 
-/**
- * Onboarding over the staged canvas: what's done, the install line with its live progress until a Server joins, one
- * Deploy, then the address once it serves HTTPS. Live only shows once the latest Deployment applied and its domain is
- * ready; a deploy that stops, or a domain that needs the user, says so. It stands in for the bottom bar until it finishes.
- */
-export function OnboardingReady({ environment, services, empty, staged, admitting, inFlight, latest, progress, noServers, onDeploy }: {
+export function OnboardingReady({ environment, services, empty, undeployed, admitting, inFlight, latest, progress, noServers, onDeploy }: {
   environment: EnvironmentRef;
   services: readonly { readonly name: string; readonly template: { readonly id: string } | null }[];
-  /** The Environment holds nothing to deploy. */
   empty: boolean;
-  /** Changes wait to deploy. */
-  staged: boolean;
+  undeployed: boolean;
   admitting: boolean;
   inFlight: readonly DeploymentSummary[];
   latest: DeploymentSummary | null | undefined;
@@ -52,10 +45,8 @@ export function OnboardingReady({ environment, services, empty, staged, admittin
   const domains = useCachedStoreView(params.organizationSlug, domainsQuery(environment));
   const domain = domains?.ok ? primaryDomain(domains.value.domains) : null;
   const catalog = useCatalogTemplates();
-  // What the person knows it as: the Service visitors reach, else the first, by its template's name when it has one.
-  const named = services.find((service) => service.name === domain?.service) ?? services[0];
-  const label = named ? (named.template ? templateLabel(named.template, catalog) : named.name) : environment.project ?? "Your app";
-  const phase = phaseOf({ empty, staged, noServers, admitting, inFlight, latest, progress, domain });
+  const label = appLabel(services, domain, catalog) ?? environment.project ?? "Your app";
+  const phase = phaseOf({ empty, undeployed, noServers, admitting, inFlight, latest, progress, domain });
   const host = domain ? hostnameOf(domain) : null;
   if (slot === null) return null;
 
@@ -109,9 +100,9 @@ export function OnboardingReady({ environment, services, empty, staged, admittin
   );
 }
 
-function phaseOf({ empty, staged, noServers, admitting, inFlight, latest, progress, domain }: {
+function phaseOf({ empty, undeployed, noServers, admitting, inFlight, latest, progress, domain }: {
   empty: boolean;
-  staged: boolean;
+  undeployed: boolean;
   noServers: boolean;
   admitting: boolean;
   inFlight: readonly DeploymentSummary[];
@@ -125,7 +116,7 @@ function phaseOf({ empty, staged, noServers, admitting, inFlight, latest, progre
   if (admitting || running !== undefined) return { kind: "deploying", progress: running ? progress(running.id) : null };
   if (latest == null) return { kind: "ready" };
   if (latest.status === "failed" || latest.status === "unknown") return { kind: "failed", deployment: latest };
-  if (latest.status !== "applied" || staged) return { kind: "ready" };
+  if (latest.status !== "applied" || undeployed) return { kind: "ready" };
   if (domain === null) return { kind: "live", url: null };
   if (domain.status === "ready") return { kind: "live", url: `https://${hostnameOf(domain)}` };
   if (domain.status === "setting_up") return { kind: "settling", reason: domain.reason };
@@ -158,7 +149,16 @@ function summaryOf(phase: Phase, label: string) {
   }
 }
 
-/** The domain a person opens: a generated one first. */
+function appLabel(
+  services: readonly { readonly name: string; readonly template: { readonly id: string } | null }[],
+  domain: DomainRow | null,
+  catalog: Parameters<typeof templateLabel>[1],
+) {
+  const reached = services.find((service) => service.name === domain?.service) ?? services[0];
+  if (reached === undefined) return null;
+  return reached.template ? templateLabel(reached.template, catalog) : reached.name;
+}
+
 function primaryDomain(domains: readonly DomainRow[]) {
   return domains.find((domain) => domain.kind === "generated") ?? domains[0] ?? null;
 }

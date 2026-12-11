@@ -92,8 +92,7 @@ enum Input {
 }
 
 /// A variable's value as reads show it: text with references by Service name,
-/// `{"secret": true}`, or `{"secret": false}` for a secret still without a value. A
-/// Pending one shows set: the Deploy that needs it makes it.
+/// `{"secret": true}`, or `{"secret": false}` for a secret still without a value.
 pub(crate) fn shown(variable: &SavedVariableIntent, names: &BTreeMap<String, String>) -> Value {
     if matches!(variable.value, VariableValue::Pending { .. }) {
         return json!({ "secret": true });
