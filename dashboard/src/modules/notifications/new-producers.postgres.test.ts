@@ -25,7 +25,7 @@ import {
   syncServerOfflineNotifications,
 } from "#/modules/machines/server-offline-notifications.server";
 import { organizationMachine } from "#/modules/machines/tables";
-import { INCIDENT_MAIL_GAP_MS, mailOpenedIncident } from "#/modules/notifications/incident-mail.server";
+import { REOPEN_MAIL_QUIET_MS, mailOpenedIncident } from "#/modules/notifications/incident-mail.server";
 import { emitNotification, listInboxNotifications } from "#/modules/notifications/notifications.server";
 import { classifySpace } from "#/modules/notifications/space-bands";
 import {
@@ -916,7 +916,7 @@ describe("server-disk-space producer and incident email", () => {
     expect(await sync(79, resolvedAt)).toEqual({ emitted: 0, resolved: 1 });
     expect(await run(mailOpenedIncident(alert.id, resolvedAt))).toBe(0);
 
-    const reopened = new Date(resolvedAt.getTime() + INCIDENT_MAIL_GAP_MS - 60_000);
+    const reopened = new Date(resolvedAt.getTime() + REOPEN_MAIL_QUIET_MS - 60_000);
     expect(await sync(91, reopened)).toEqual({ emitted: 1, resolved: 0 });
     const [again] = (await feed()).active;
     if (again === undefined) throw new Error("expected a reopened alert");
@@ -925,7 +925,7 @@ describe("server-disk-space producer and incident email", () => {
 
     await run(unsubscribe({ userId: adaId, type: "server-disk-space" }));
     expect(await sync(79, reopened)).toEqual({ emitted: 0, resolved: 1 });
-    const later = new Date(reopened.getTime() + INCIDENT_MAIL_GAP_MS + 60_000);
+    const later = new Date(reopened.getTime() + REOPEN_MAIL_QUIET_MS + 60_000);
     expect(await sync(92, later)).toEqual({ emitted: 1, resolved: 0 });
     const [third] = (await feed()).active;
     if (third === undefined) throw new Error("expected a third alert");

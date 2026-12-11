@@ -15,13 +15,11 @@ import { observeConfigured, queryObserveOrg } from "#/modules/observe-store/clic
 import { organization } from "#/modules/organization/tables";
 import { Database } from "#/server/database.server";
 
-/** A Server whose newest disk reading is older than this is left as it is: its offline alert says more. */
 export const SERVER_DISK_READING_MAX_AGE_MS = 15 * 60_000;
 const SWEEP_CONCURRENCY = 4;
 
 export const serverDiskSpaceDedupeKey = (machineId: string) => `server-disk-space:${machineId}`;
 
-/** A Server's newest Docker-root reading: the whole disk and what is free on it. */
 export type ServerDisk = {
   readonly machineId: string;
   readonly name: string;
@@ -66,7 +64,7 @@ export const syncServerDiskSpaceNotifications = Effect.fn("ServerDiskSpaceNotifi
       countMode: "keep",
       now,
     });
-    if (row.opened) yield* announceOpenedIncident(row.id);
+    if (row.inserted) yield* announceOpenedIncident(row.id);
     emitted += 1;
   }
   return { emitted, resolved };
@@ -74,7 +72,6 @@ export const syncServerDiskSpaceNotifications = Effect.fn("ServerDiskSpaceNotifi
 
 const diskReading = Schema.Struct({ machine: Schema.String, total: Schema.Number, free: Schema.Number });
 
-/** Each Machine's newest `total` and `free` since `since`. A Machine missing either is left out, never read as empty. */
 const readServerDisks = Effect.fn("ServerDiskSpaceNotifications.read")(function* (organizationId: string, since: number) {
   return yield* queryObserveOrg(organizationId, `
     SELECT ResourceAttributes['ployz.machine'] AS machine,
@@ -90,11 +87,6 @@ const readServerDisks = Effect.fn("ServerDiskSpaceNotifications.read")(function*
     HAVING countIf(Attributes['kind'] = '${DISK_KINDS.total}') > 0 AND countIf(Attributes['kind'] = '${DISK_KINDS.free}') > 0`, new Map([["since", String(since)]]), diskReading);
 });
 
-/**
- * Open, update or resolve each enrolled Server's disk alert from its newest disk reading. Only Servers that reported
- * in the last `SERVER_DISK_READING_MAX_AGE_MS` are read, one ClickHouse query per Organization. One Organization's
- * failed read is logged and skipped.
- */
 export const sweepServerDiskSpace = Effect.fn("ServerDiskSpaceNotifications.sweep")(function* (now = new Date()) {
   if (!(yield* observeConfigured)) return { emitted: 0, resolved: 0 };
   const since = now.getTime() - SERVER_DISK_READING_MAX_AGE_MS;

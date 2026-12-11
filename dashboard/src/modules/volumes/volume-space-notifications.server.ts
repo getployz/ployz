@@ -191,7 +191,7 @@ export const syncVolumeSpaceNotifications = Effect.fn("VolumeSpaceNotifications.
       countMode: "keep",
       now,
     });
-    if (row.opened) yield* announceOpenedIncident(row.id);
+    if (row.inserted) yield* announceOpenedIncident(row.id);
     emitted += 1;
   }
 

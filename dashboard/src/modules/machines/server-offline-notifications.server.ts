@@ -122,7 +122,7 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
       countMode: "keep",
       now,
     });
-    if (row.opened) yield* announceOpenedIncident(row.id);
+    if (row.inserted) yield* announceOpenedIncident(row.id);
     if (active.has(legacyKey)) {
       yield* resolveNotification(organizationId, legacyKey, now);
     }
@@ -150,7 +150,7 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
       countMode: "keep",
       now,
     });
-    if (row.opened) yield* announceOpenedIncident(row.id);
+    if (row.inserted) yield* announceOpenedIncident(row.id);
     emitted += 1;
   }
 

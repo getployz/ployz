@@ -1,7 +1,6 @@
 import type { MailContent } from "#/modules/mail/layout";
 import { notificationTargetHref, type NotificationTarget } from "#/modules/notifications/notification-types";
 
-/** The kinds whose email repeats the Inbox row: a Server or Volume that needs a look. */
 const INCIDENT_MAIL_TYPES = ["server-offline", "volume-space", "server-disk-space"] as const;
 export type IncidentMailType = (typeof INCIDENT_MAIL_TYPES)[number];
 
@@ -45,7 +44,6 @@ export function incidentMail({ type, organization, title, body, target, origin }
 const ACME = { name: "Acme", slug: "acme" };
 const WEB_1 = "a".repeat(32);
 
-/** Previews: one of each kind. */
 export const incidentSamples = (origin: string) => ({
   "server-offline": incidentMail({
     type: "server-offline",
