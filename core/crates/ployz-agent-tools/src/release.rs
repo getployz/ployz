@@ -109,6 +109,10 @@ impl Tool for Review {
             "rules": saved_rules.as_ref().map(ployz_store::RuleView::listed).unwrap_or_default(),
             "destroys": destroys,
             "broken": diff.broken.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            "warnings": (diff.changes.iter())
+                .flat_map(|change| &change.public_domains)
+                .map(|domain| format!("{domain} will be public, without Ployz login"))
+                .collect::<Vec<_>>(),
         }))
     }
 }

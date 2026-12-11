@@ -30,6 +30,9 @@ const web = service("web", {
 export default project("shop", { services: [web, ...db.services], volumes: db.volumes });
 ```
 
+A domain takes `login` like `domain.generated()` does: `domain("admin.acme.com", { login: true })`.
+A custom domain without one gets the generated domain's login; `login: false` keeps it public.
+
 ## Start from what you have
 
 ```sh

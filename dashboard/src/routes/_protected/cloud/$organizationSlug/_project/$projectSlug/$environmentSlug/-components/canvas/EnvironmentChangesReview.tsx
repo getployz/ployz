@@ -182,6 +182,11 @@ export function ChangeGroups({ groups, onDiscardNode, onDiscardRow, discarding }
                 {group.unreached ? <span className="shrink-0 text-muted-foreground">Not reached</span> : null}
               </p>
               {row.loss !== undefined ? <p className="text-destructive">{row.loss}</p> : null}
+              {row.publicDomains?.map((domain) => (
+                <p key={domain} className="text-warning">
+                  {row.label === "Custom domain" ? "Public, without Ployz login" : `${domain} is public, without Ployz login`}
+                </p>
+              ))}
               {row.detail !== undefined ? <p className="text-muted-foreground">{row.detail}</p> : null}
               {row.steps?.length ? <p className="text-muted-foreground">{row.steps.join(" · ")}</p> : null}
               {restarts}

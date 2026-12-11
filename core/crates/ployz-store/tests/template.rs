@@ -200,6 +200,7 @@ fn a_repository_service_installs_with_its_build_limits_and_domains_only_when_req
     web.domains = vec![TemplateDomain {
         hostname: Hostname::parse("shop.acme.com").unwrap(),
         port: Some(3000),
+        login: None,
     }];
     let mut spec = base_spec(vec![web]);
 
@@ -665,6 +666,75 @@ fn custom_domain_override_goes_to_post_batch_domains_and_none_omits() {
         })
         .collect::<Vec<_>>();
     assert_eq!(logins, [Some(Some(Default::default()))]);
+    let with = |requires: &[&str], public: Option<Value>, domains: Value| {
+        let mut spec = catalog::spec("n8n");
+        spec.requires = requires.iter().map(ToString::to_string).collect();
+        for service in &mut spec.services {
+            if let Some(slot) = &mut service.public {
+                slot.login = public
+                    .clone()
+                    .map(|login| serde_json::from_value(login).unwrap());
+                service.domains = serde_json::from_value(domains.clone()).unwrap();
+            }
+        }
+        store.read(&who, &TemplatePlanQuery::of(spec))
+    };
+    let with_domains = |requires: &[&str], public: Option<Value>| {
+        with(
+            requires,
+            public,
+            json!([
+                { "hostname": "admin.acme.com" },
+                { "hostname": "hooks.acme.com", "login": false },
+                { "hostname": "blog.acme.com", "login": { "only": ["/ghost/*"] } },
+            ]),
+        )
+    };
+    fn logins_of(
+        plan: &ployz_store::TemplatePlanView,
+    ) -> Vec<(
+        Option<&str>,
+        Option<Option<ployz_core::config::ServiceRouteLogin>>,
+    )> {
+        (plan.post_batch_domains.iter())
+            .map(|add| {
+                (
+                    add.hostname.as_ref().map(Hostname::as_str),
+                    add.login.clone(),
+                )
+            })
+            .collect()
+    }
+    let all = ["login", "domains", "domain_login"];
+    let extra = with_domains(&all, Some(json!(true))).unwrap();
+    assert_eq!(
+        logins_of(&extra),
+        [
+            (Some("admin.acme.com"), Some(Some(Default::default()))),
+            (Some("hooks.acme.com"), Some(None)),
+            (
+                Some("blog.acme.com"),
+                Some(Some(
+                    serde_json::from_value(json!({ "only": ["/ghost/*"] })).unwrap()
+                ))
+            ),
+        ]
+    );
+    for requires in [&["domains"][..], &["login", "domains"]] {
+        assert_eq!(
+            with_domains(requires, None).unwrap_err().code,
+            RpcErrorCode::InvalidArgument
+        );
+    }
+    let inherited = json!([{ "hostname": "admin.acme.com" }]);
+    assert_eq!(
+        with(&["login", "domains"], Some(json!(true)), inherited.clone())
+            .unwrap_err()
+            .code,
+        RpcErrorCode::InvalidArgument
+    );
+    let left_alone = with(&["domains"], None, inherited).unwrap();
+    assert_eq!(logins_of(&left_alone), [(Some("admin.acme.com"), None)]);
     let refused = gated(json!({ "open": ["/a"], "only": ["/b"] })).unwrap_err();
     assert_eq!(refused.code, RpcErrorCode::InvalidArgument);
     assert!(

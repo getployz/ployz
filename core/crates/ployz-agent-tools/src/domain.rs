@@ -163,6 +163,14 @@ impl Tool for DomainSet {
     }
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
+        let login = match (self.login, self.no_login) {
+            (Some(_), true) => {
+                return Err(Refusal::invalid("Give login or no_login, not both", "login").into());
+            }
+            (Some(login), false) => Some(Some(login.into())),
+            (None, true) => Some(None),
+            (None, false) => None,
+        };
         match (self.domain, self.service) {
             (Some(_), Some(_)) => Err(Refusal::invalid(
                 "Name the domain to change, or the service to add one to, not both",
@@ -182,16 +190,6 @@ impl Tool for DomainSet {
                     )
                     .into());
                 }
-                let login = match (self.login, self.no_login) {
-                    (Some(_), true) => {
-                        return Err(
-                            Refusal::invalid("Give login or no_login, not both", "login").into(),
-                        );
-                    }
-                    (Some(login), false) => Some(Some(login.into())),
-                    (None, true) => Some(None),
-                    (None, false) => None,
-                };
                 DomainUpdate {
                     domain,
                     prefix: self.prefix,
@@ -209,17 +207,12 @@ impl Tool for DomainSet {
                 "default_port",
             )
             .into()),
-            (None, Some(_)) if self.no_login => Err(Refusal::invalid(
-                "A new domain has no Ployz login unless you give one; leave out no_login",
-                "no_login",
-            )
-            .into()),
             (None, Some(service)) => DomainAdd {
                 service,
                 prefix: self.prefix,
                 hostname: self.hostname,
                 port: self.port,
-                login: self.login.map(Into::into),
+                login,
                 expect_revision: self.expect_revision,
                 project: self.project,
                 environment: self.environment,
@@ -234,7 +227,7 @@ struct DomainAdd {
     prefix: Option<DomainPrefix>,
     hostname: Option<Hostname>,
     port: Option<u16>,
-    login: Option<ServiceRouteLogin>,
+    login: Option<Option<ServiceRouteLogin>>,
     expect_revision: Option<u64>,
     project: Option<ployz_store::ProjectName>,
     environment: Option<ployz_store::EnvironmentName>,
@@ -283,7 +276,8 @@ impl DomainAdd {
             hostname: self.hostname,
             prefix: self.prefix,
             port: self.port.map(Some),
-            login: self.login.map(Some),
+            login: self.login.clone(),
+            only_add: true,
         })?;
         let view = cx.one(&DomainsQuery {
             environment: scope,
@@ -302,6 +296,9 @@ impl DomainAdd {
             "domain": domain(written),
             "dns": dns,
             "free_prefix": added.free_prefix,
+            "login_from": added.gated_by.as_ref().filter(|_| self.login.is_none() && written.login.is_some()),
+            "warning": added.gated_by.as_ref().filter(|_| written.login.is_none())
+                .map(|gate| format!("{} is public. {gate} requires Ployz login.", written.shown())),
         }))
     }
 }
@@ -416,6 +413,7 @@ impl DomainUpdate {
                     prefix: None,
                     port,
                     login: self.login,
+                    only_add: false,
                 })?
                 .written
             }

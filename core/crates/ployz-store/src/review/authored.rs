@@ -1785,6 +1785,7 @@ impl Plan {
                     settings: Vec::new(),
                     data: None,
                     restarts: Vec::new(),
+                    public_domains: Vec::new(),
                 });
             }
             let change = changes

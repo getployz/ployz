@@ -66,6 +66,8 @@ template_features! {
     Limits = "limits",
     /// A public domain behind a Ployz login (`public.login`).
     Login = "login",
+    /// A custom domain behind a Ployz login: its own `login`, or its Service's `public.login`.
+    DomainLogin = "domain_login",
 }
 
 /// The names in `requires` this release doesn't implement.
@@ -176,6 +178,49 @@ pub struct TemplateDomain {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub port: Option<u16>,
+    /// Its Ployz login: `true` or its options, `false` for none. Omitted, the Service's
+    /// `public.login`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub login: Option<TemplateDomainLogin>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+pub enum TemplateDomainLogin {
+    Off(#[ts(type = "false")] NoLogin),
+    On(TemplateLogin),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NoLogin;
+
+impl Serialize for NoLogin {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bool(false)
+    }
+}
+
+impl<'de> Deserialize<'de> for NoLogin {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if bool::deserialize(deserializer)? {
+            Err(serde::de::Error::custom("not false"))
+        } else {
+            Ok(Self)
+        }
+    }
+}
+
+impl TemplateDomain {
+    fn login(&self, public: Option<&TemplatePublic>) -> Option<Option<ServiceRouteLogin>> {
+        match &self.login {
+            Some(TemplateDomainLogin::Off(NoLogin)) => Some(None),
+            Some(TemplateDomainLogin::On(login)) => Some(Some(login.login())),
+            None => public
+                .and_then(|public| public.login.as_ref())
+                .map(|login| Some(login.login())),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -951,6 +996,7 @@ pub(crate) fn plan_named(
                     prefix: None,
                     port: public.port.map(Some),
                     login: public.login.as_ref().map(|login| Some(login.login())),
+                    only_add: false,
                 }));
             }
             TemplateDomainChoice::Custom { hostname } => {
@@ -961,6 +1007,7 @@ pub(crate) fn plan_named(
                     prefix: None,
                     port: public.port.map(Some),
                     login: public.login.as_ref().map(|login| Some(login.login())),
+                    only_add: false,
                 });
             }
             TemplateDomainChoice::None => {}
@@ -978,7 +1025,8 @@ pub(crate) fn plan_named(
                 hostname: Some(domain.hostname.clone()),
                 prefix: None,
                 port: domain.port.map(Some),
-                login: None,
+                login: domain.login(service.public.as_ref()),
+                only_add: false,
             });
         }
     }
@@ -1286,10 +1334,19 @@ fn validate(spec: &TemplateSpec, naming: Naming) -> Result<(), RpcError> {
         }
         validate_service_requires_and_source(spec, service, &input_defs)?;
         validate_service_stamp(spec, service)?;
-        if let Some(login) = service
+        let own = service
+            .domains
+            .iter()
+            .filter_map(|domain| match &domain.login {
+                Some(TemplateDomainLogin::On(login)) => Some(login),
+                Some(TemplateDomainLogin::Off(NoLogin)) | None => None,
+            });
+        for login in service
             .public
             .as_ref()
             .and_then(|public| public.login.as_ref())
+            .into_iter()
+            .chain(own)
         {
             if !spec.requires.iter().any(|name| name == "login") {
                 return Err(error::invalid(
@@ -2321,6 +2378,17 @@ fn validate_service_requires_and_source(
     };
     if !service.domains.is_empty() {
         needs("domains", "names custom domains")?;
+    }
+    let public_login = service
+        .public
+        .as_ref()
+        .is_some_and(|public| public.login.is_some());
+    if service.domains.iter().any(|domain| match domain.login {
+        Some(TemplateDomainLogin::On(_)) => true,
+        Some(TemplateDomainLogin::Off(NoLogin)) => false,
+        None => public_login,
+    }) {
+        needs("domain_login", "puts a custom domain behind a Ployz login")?;
     }
     if service.cpu_limit.is_some() || service.mem_limit.is_some() {
         needs("limits", "sets a CPU or memory limit")?;
