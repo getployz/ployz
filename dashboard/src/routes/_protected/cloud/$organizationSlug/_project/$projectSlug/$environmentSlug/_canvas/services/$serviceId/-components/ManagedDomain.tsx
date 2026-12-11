@@ -20,7 +20,7 @@ import { parseServiceSetting, type ServiceManagedHostname } from "@ployz/sdk/con
 import { strictParseOptions } from "#/lib/schema";
 import type { ServiceRouteLogin } from "@ployz/sdk";
 import { domainPortSchema } from "./domain-port";
-import { DomainLoginFields, useDomainLogin, type LoginChange, type LoginGate } from "./domain-login";
+import { DomainLoginFields, useDomainLogin, type LoginChange, type LoginSource } from "./domain-login";
 
 /** A field core admits: Effect owns the form's envelope, Rust the rule and its message. */
 function coreSetting<T>(parse: <Input>(value: Input) => T) {
@@ -41,7 +41,7 @@ const serviceManagedHostnameSchema = coreSetting((value) => parseServiceSetting(
 
 type ManagedDomainMode =
   | { mode?: "edit"; login?: ServiceRouteLogin | null }
-  | { mode: "generate"; login?: never; gate?: LoginGate | null };
+  | { mode: "generate"; login?: never; loginFrom?: LoginSource | null };
 
 export function ManagedDomainDialog({
   choosePrefix: asked,
@@ -64,8 +64,8 @@ export function ManagedDomainDialog({
 }) {
   const mode = editing.mode ?? "edit";
   const choosePrefix = asked ?? mode === "edit";
-  const gate = editing.mode === "generate" ? editing.gate ?? null : null;
-  const loginState = useDomainLogin(editing.login ?? null, gate);
+  const loginFrom = editing.mode === "generate" ? editing.loginFrom ?? null : null;
+  const loginState = useDomainLogin(editing.login ?? null, loginFrom);
   const taken = new Set(takenPrefixes);
   const schema = Schema.toStandardSchemaV1(
     Schema.Struct({
@@ -162,7 +162,7 @@ export function ManagedDomainDialog({
                   />
                 )}
               </form.Field>
-              {mode === "edit" || gate ? <DomainLoginFields state={loginState} /> : null}
+              {mode === "edit" || loginFrom ? <DomainLoginFields state={loginState} /> : null}
             </FieldGroup>
             <DialogFooter>
               <DialogClose

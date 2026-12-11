@@ -801,11 +801,6 @@ pub(crate) fn consent(saved: Option<&Saved>) -> &[crate::VolumeLoss] {
     saved.map_or(&[], |saved| saved.accepted.as_slice())
 }
 
-/// Core compares a new Service with its introduction, which holds the source it was
-/// added with, so its create gets [`introduced_source`]. One changed since already has
-/// its row.
-/// Marks each domain a Service change adds without Ployz login while another of the
-/// Service's domains asks for it.
 fn public_domains(view: &mut DiffView, working: &SavedEnvironmentIntent) {
     for change in &mut view.changes {
         let gated = (working.services.iter())
@@ -839,6 +834,9 @@ fn public_domains(view: &mut DiffView, working: &SavedEnvironmentIntent) {
     }
 }
 
+/// Core compares a new Service with its introduction, which holds the source it was
+/// added with, so its create gets [`introduced_source`]. One changed since already has
+/// its row.
 fn sources(view: &mut DiffView, working: &SavedEnvironmentIntent) {
     for change in &mut view.changes {
         if change.lifecycle != ReviewLifecycleKind::Create

@@ -21,7 +21,7 @@ import { failureReason } from "#/components/store-write/use-commit-hold";
 import { CustomDomainDialog, type CustomDomain } from "./CustomDomainDialog";
 import { DomainTitle, PendingActions, PublicDomainRow, storeStatusView } from "./domain-row";
 import { ManagedDomainDialog } from "./ManagedDomain";
-import type { LoginChange, LoginGate } from "./domain-login";
+import type { LoginChange, LoginSource } from "./domain-login";
 
 type Editor =
   | { kind: "generate" }
@@ -52,8 +52,7 @@ function withLogin<C extends Extract<ConfigCommand, { command: "add_domain" | "s
 const Route = Schema.Struct({ hostname: Schema.String });
 const Managed = Schema.Array(Schema.Struct({ prefix: Schema.String }));
 
-/** The Service's first domain that asks for Ployz login, a generated one before a custom one, as the Store picks it. */
-function loginGate(domains: readonly DomainRow[]): LoginGate | null {
+function loginSource(domains: readonly DomainRow[]): LoginSource | null {
   const gated = [...domains].sort((a, b) => Number(a.kind === "custom") - Number(b.kind === "custom"))
     .find((domain) => domain.login !== undefined);
   return gated?.login === undefined ? null : { hostname: gated.hostname ?? nameOf(gated), login: gated.login };
@@ -171,7 +170,7 @@ function NetworkingDomains({ state }: { state: StoreService }) {
   const allPrefixes = prefixesOf(all);
   const clusterDomain = all.flatMap((domain) =>
     domain.kind === "generated" && domain.hostname ? [domain.hostname.slice(domain.prefix.length + 1)] : [])[0] ?? null;
-  const gate = loginGate(domains);
+  const loginFrom = loginSource(domains);
   const add = (hostname: string | null, port: number | null, prefix: string | null, login: LoginChange) =>
     writer.commit(withLogin({ command: "add_domain", environment, service: service.name, hostname, prefix, port }, login));
   const remove = (domain: string) => writer.commit({ command: "remove_domain", environment, domain });
@@ -239,7 +238,7 @@ function NetworkingDomains({ state }: { state: StoreService }) {
           takenPrefixes={allPrefixes}
           defaultTargetPort={blankPort}
           onClose={() => setEditor(null)}
-          gate={gate}
+          loginFrom={loginFrom}
           onSubmit={({ prefix, targetPort }, login) => void add(null, targetPort, own.length > 0 ? prefix.trim().toLowerCase() : null, login)}
         />
       ) : null}
@@ -264,7 +263,7 @@ function NetworkingDomains({ state }: { state: StoreService }) {
         <CustomDomainDialog
           route={edited?.kind === "custom" ? { hostname: edited.hostname, targetPort: edited.port } : undefined}
           login={edited?.login ?? null}
-          gate={gate}
+          loginFrom={loginFrom}
           hostnameFixed
           takenHostnames={[
             ...domains.flatMap((domain) => domain.kind === "custom" && domain.hostname !== edited?.hostname ? [domain.hostname] : []),

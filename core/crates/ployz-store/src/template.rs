@@ -210,7 +210,6 @@ impl<'de> Deserialize<'de> for NoLogin {
 }
 
 impl TemplateDomain {
-    /// The login it is added with, its own or else its Service's.
     fn login(&self, public: Option<&TemplatePublic>) -> Option<ServiceRouteLogin> {
         match &self.login {
             Some(TemplateDomainLogin::Off(NoLogin)) => None,

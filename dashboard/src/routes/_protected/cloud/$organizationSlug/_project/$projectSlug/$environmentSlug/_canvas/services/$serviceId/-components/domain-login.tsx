@@ -39,8 +39,7 @@ const loginKey = (login: ServiceRouteLogin | null) =>
 
 export type LoginChange = { kind: "keep" } | { kind: "remove" } | { kind: "set"; login: ServiceRouteLogin };
 
-/** A Service's domain that asks for Ployz login: a new domain starts with its login. */
-export type LoginGate = { hostname: string; login: ServiceRouteLogin };
+export type LoginSource = { hostname: string; login: ServiceRouteLogin };
 
 const changed = (initial: ServiceRouteLogin | null, next: ServiceRouteLogin | null): LoginChange =>
   loginKey(initial) === loginKey(next) ? { kind: "keep" } : next === null ? { kind: "remove" } : { kind: "set", login: next };
@@ -54,9 +53,9 @@ function problems(draft: LoginDraft) {
   };
 }
 
-export function useDomainLogin(current: ServiceRouteLogin | null, gate: LoginGate | null = null) {
+export function useDomainLogin(current: ServiceRouteLogin | null, loginFrom: LoginSource | null = null) {
   const [initial] = useState(current);
-  const start = gate?.login ?? initial;
+  const start = loginFrom?.login ?? initial;
   const [draft, setDraft] = useState<LoginDraft>({
     on: start !== null,
     paths: (start?.only ?? start?.open ?? []).join("\n"),
@@ -69,11 +68,11 @@ export function useDomainLogin(current: ServiceRouteLogin | null, gate: LoginGat
   const chosen = loginOf(draft);
   return {
     draft,
-    gate,
+    loginFrom,
     shown: checked ? found : { paths: undefined, header: undefined },
     change: (next: Partial<LoginDraft>) => setDraft({ ...draft, ...next }),
     check: () => setChecked(true),
-    login: !valid ? null : gate === null ? changed(initial, chosen)
+    login: !valid ? null : loginFrom === null ? changed(initial, chosen)
       : chosen === null ? { kind: "remove" } as const : { kind: "set", login: chosen } as const,
   };
 }
@@ -82,7 +81,7 @@ export type DomainLoginState = ReturnType<typeof useDomainLogin>;
 
 export function DomainLoginFields({ state }: { state: DomainLoginState }) {
   const id = useId();
-  const { draft, change, shown, check, gate } = state;
+  const { draft, change, shown, check, loginFrom } = state;
   const hasOptions = draft.paths.trim() !== "" || draft.header.trim() !== "";
   return (
     <>
@@ -90,8 +89,8 @@ export function DomainLoginFields({ state }: { state: DomainLoginState }) {
       <Field orientation="horizontal">
         <FieldContent>
           <FieldLabel htmlFor={`${id}-login`}>Require Ployz login</FieldLabel>
-          {gate !== null && !draft.on ? (
-            <FieldDescription className="text-warning">Anyone can open it. {gate.hostname} requires login.</FieldDescription>
+          {loginFrom !== null && !draft.on ? (
+            <FieldDescription className="text-warning">Anyone can open it. {loginFrom.hostname} requires login.</FieldDescription>
           ) : (
             <FieldDescription>Only people trusted on your Servers can open it.</FieldDescription>
           )}

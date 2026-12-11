@@ -36,7 +36,6 @@ export type ChangeRow = {
   detail?: string;
   /** What the change loses, which Details shows in red. */
   loss?: string;
-  /** Domains it adds that anyone can open beside one that asks for Ployz login, which Details shows in amber. */
   publicDomains?: readonly string[];
   /** A placement change's steps, in the order the Deploy runs them. */
   steps?: readonly string[];
@@ -138,7 +137,6 @@ export function changeGroups(diff: Pick<DiffView, "changes">, services: readonly
   }));
 }
 
-/** The hostnames a domain row stores: a custom domain's, or each generated one's as the Store names it. */
 function rowDomains(row: NodeChange["settings"][number]): string[] {
   const route = Schema.decodeUnknownOption(Schema.Struct({ hostname: Schema.String }))(row.after);
   if (Option.isSome(route)) return [route.value.hostname];

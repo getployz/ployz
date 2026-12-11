@@ -536,8 +536,8 @@ pub(crate) fn add_domain(
         )?;
     }
     let service = environment.service_mut(&add.service)?;
-    let gate = gate(service, trusted);
-    let inherited = gate.as_ref().map(|(_, login)| login.clone());
+    let login_domain = first_login_domain(service, trusted);
+    let inherited = login_domain.as_ref().map(|(_, login)| login.clone());
     let mut free = None;
     let (name, port, login, added, changed) = match &add.hostname {
         Some(hostname) => {
@@ -639,12 +639,14 @@ pub(crate) fn add_domain(
         },
         added,
         free_prefix: free,
-        gated_by: gate.filter(|_| added).map(|(name, _)| name),
+        gated_by: login_domain.filter(|_| added).map(|(name, _)| name),
     })
 }
 
-/// The Service's first domain that asks for Ployz login, as people read it, with that login.
-fn gate(service: &SavedServiceIntent, trusted: &Trusted) -> Option<(String, ServiceRouteLogin)> {
+fn first_login_domain(
+    service: &SavedServiceIntent,
+    trusted: &Trusted,
+) -> Option<(String, ServiceRouteLogin)> {
     let generated = service.config.managed_hostnames.iter().find_map(|managed| {
         let login = managed.login.clone()?;
         let name = (trusted.domains.cluster_domain.as_ref()).map_or_else(
