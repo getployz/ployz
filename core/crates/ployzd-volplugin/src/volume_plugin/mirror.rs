@@ -720,7 +720,7 @@ impl VolumeStorage {
         let mut args = vec!["holds", "-H"];
         args.extend(held.iter().map(String::as_str));
         let mut tags_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for line in self.zfs(&args).await?.lines() {
+        for line in self.zfs_listing(&args).await?.lines() {
             let mut fields = line.split('\t');
             if let (Some(snapshot), Some(tag)) = (fields.next(), fields.next())
                 && tag.starts_with(HOLD_PREFIX)

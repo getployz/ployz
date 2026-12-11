@@ -825,4 +825,12 @@ fn root_reads_parse_zfs_get_rows_as_get_reads_each_mark() {
         super::super::marks::RootRead::parse("tank/ployz/data\tguid\t7\n").is_err(),
         "a row cut short reads as nothing"
     );
+    assert!(
+        super::super::marks::RootRead::parse(concat!(
+            "tank/ployz/new\tguid\t8\t-\n",
+            "tank/ployz/new\tployz:generation\t2\tlocal\n",
+        ))
+        .is_err(),
+        "a root whose hide marks went unprinted is never read as shown"
+    );
 }

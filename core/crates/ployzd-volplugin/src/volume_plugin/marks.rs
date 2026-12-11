@@ -479,7 +479,11 @@ pub(super) struct RootRead {
     promote: bool,
     restored: bool,
     generation: Option<String>,
+    rows: usize,
 }
+
+/// The properties [`VolumeStorage::root_reads`] asks for, one row each per dataset.
+const ROOT_READ_PROPERTIES: usize = 4;
 
 impl RootRead {
     pub(super) fn hidden(&self) -> bool {
@@ -519,6 +523,7 @@ impl RootRead {
                 return Err(format!("zfs get printed a row Ployz doesn't read: {line:?}").into());
             };
             let read = reads.entry(dataset.to_owned()).or_default();
+            read.rows += 1;
             let set = value != "-";
             match property {
                 "guid" => read.guid = set.then(|| value.to_owned()),
@@ -535,6 +540,13 @@ impl RootRead {
                     .into());
                 }
             }
+        }
+        // A root missing a row would read as not hidden, so a cut listing shows nothing.
+        if let Some((dataset, _)) = reads
+            .iter()
+            .find(|(_, read)| read.rows != ROOT_READ_PROPERTIES)
+        {
+            return Err(format!("zfs get printed only part of {dataset}'s properties").into());
         }
         Ok(reads)
     }
@@ -553,7 +565,7 @@ impl VolumeStorage {
         );
         RootRead::parse(
             &self
-                .zfs(&[
+                .zfs_listing(&[
                     "get",
                     "-H",
                     "-r",
