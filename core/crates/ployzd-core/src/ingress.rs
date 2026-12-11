@@ -563,7 +563,7 @@ where
                                     | caddy::Error::Unconfirmed(_),
                                 )) => Applied::BeforeServing(Probe::Unchanged),
                             };
-                            let marker_after = admin.marker().await.ok().flatten();
+                            let marker_after = read_marker_after(&admin).await;
                             let result = match result {
                                 Ok(()) if marker_after.as_ref() != Some(&input.marker) => {
                                     Err(ApplyError::BeforeServing(caddy::Error::Unconfirmed(
@@ -820,6 +820,20 @@ pub(crate) enum ApplyError {
     BeforeServing(caddy::Error),
     #[error("{0}")]
     AfterServing(#[source] caddy::Error, CaddyFile),
+}
+
+/// Read back Caddy's running load marker after `apply_caddy`. A transient HTTP transport
+/// error right after `POST /config/` (e.g., Caddy finishing its admin listener swap) is
+/// retried once; any other error or marker mismatch stays unconfirmed.
+async fn read_marker_after<A: CaddyAdmin>(admin: &A) -> Option<Marker> {
+    for attempt in 0..2 {
+        match admin.marker().await {
+            Ok(marker) => return marker,
+            Err(caddy::Error::Http(_)) if attempt == 0 => continue,
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 /// Write shared certificate state and concretely reconcile Caddy. Without a running

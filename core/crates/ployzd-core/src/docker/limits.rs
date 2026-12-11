@@ -94,6 +94,7 @@ impl ContainerRuntime {
             .update_container(container_id.as_str(), update_body(requested))
             .await
             .map_err(|error| docker_error(container_id, error))?;
+        self.lifecycle.invalidate_list_cache();
         let inspected = self.docker.inspect(container_id).await?;
         let observed = confirm(container_id, requested, &inspected)?;
         // Docker's `update` event can rescan before the spec is written, so the write
@@ -101,6 +102,7 @@ impl ContainerRuntime {
         if !self.specs.replace_spec(container_id, spec).await? {
             return Err(Error::LimitsSpecNotFound(*container_id));
         }
+        self.lifecycle.invalidate_list_cache();
         Ok(ContainerLimitsUpdated {
             container_id: *container_id,
             limits: observed,
