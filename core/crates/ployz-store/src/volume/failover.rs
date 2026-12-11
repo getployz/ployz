@@ -94,6 +94,7 @@ pub(crate) fn record_failover(
                 .iter()
                 .find(|source| source.resource_id == from.volume)?;
             let fills = from.moved.is_none()
+                && from.trash.is_none()
                 && from.at.checked_mul(1000) == Some(confirmed.taken_at.as_millis())
                 && physical(&source.resource_id).ok().as_ref() == Some(&mirror.of);
             from.birth
@@ -332,23 +333,11 @@ fn place(
     volume: &str,
     to: MachineId,
 ) -> Result<(), RpcError> {
-    match super::first_copy::first_copies(tx, environment)?.get(volume) {
-        Some(machine) if *machine == to => Ok(()),
-        Some(_) => Err(error::conflict(
-            "Another Deploy already placed this volume on another Server. Fail over again.",
-            json!({}),
-        )),
-        None => {
-            tx.execute(
-                "INSERT INTO config_volume_first_copy (environment_id, volume_id, machine_id) \
-                 VALUES (?1, ?2, ?3)",
-                &[
-                    environment.as_str().into(),
-                    volume.into(),
-                    to.to_string().as_str().into(),
-                ],
-            )?;
-            Ok(())
-        }
+    if super::first_copy::pin(tx, environment, volume, to)? {
+        return Ok(());
     }
+    Err(error::conflict(
+        "Another Deploy already placed this volume on another Server. Fail over again.",
+        json!({}),
+    ))
 }

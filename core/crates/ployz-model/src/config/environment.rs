@@ -678,6 +678,21 @@ pub struct RestoredFrom {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "string")]
     pub backup: Option<crate::backup::ManifestDigest>,
+    /// A restore from a Server's Trash: the entry and the Server that holds it. `volume`
+    /// then only labels the data, since its Volume may be in no live Environment. Written
+    /// only when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trash: Option<Box<RestoredTrash>>,
+}
+
+/// The Trash entry a restore brings back, on the one Server that holds it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct RestoredTrash {
+    pub id: crate::TrashId,
+    #[ts(type = "string")]
+    pub machine: crate::MachineId,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

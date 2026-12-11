@@ -2770,3 +2770,75 @@ fn an_environment_in_trash_with_its_project_comes_back_only_after_the_project() 
     restore(Some("staging")).unwrap();
     assert_eq!(listed(&store, &who), ["production*", "staging"]);
 }
+
+fn restore_trash_into(
+    store: &ConfigStore,
+    who: &Actor,
+    environment: &str,
+    n: u8,
+) -> Result<ployz_store::RestoreStaged, RpcError> {
+    use ployz_core::authority::Timestamp;
+    store.write(
+        who,
+        &ployz_store::RestoreTrash {
+            id: ployz_store::VolumeId::parse(uuid(n)).unwrap(),
+            environment: at(environment),
+            name: ployz_store::VolumeName::parse(format!("restored-{n}")).unwrap(),
+            trash_id: "aaaaaaaaaaaaaaaaaaaaaaaaaa".parse().unwrap(),
+            machine: ployz_core::MachineId::parse("d".repeat(32)).unwrap(),
+            source_name: "data".into(),
+            bound: 1_000_000_000.try_into().unwrap(),
+            at: Timestamp::from_millis(1_765_000_000_000).unwrap(),
+            made_at: Timestamp::from_millis(1_765_000_100_000).unwrap(),
+            nonce: ployz_core::BirthNonce::from_bytes([3; 16]),
+        },
+    )
+}
+
+fn trashed_namespaces(store: &ConfigStore, who: &Actor) -> Vec<(String, bool)> {
+    store
+        .read(who, &ployz_store::NamespacesQuery {})
+        .unwrap()
+        .namespaces
+        .into_iter()
+        .map(|owned| (owned.environment.to_string(), owned.trashed))
+        .collect()
+}
+
+#[test]
+fn the_trash_restores_only_into_an_environment_that_is_not_in_trash() {
+    let (store, who) = shop();
+    restore_trash_into(&store, &who, "staging", 20).unwrap();
+    assert_eq!(
+        trashed_namespaces(&store, &who),
+        [("staging".to_owned(), false)]
+    );
+
+    let trashed = store
+        .write_trusted(&who, &request(Some("staging")), &trashing(observed()))
+        .unwrap();
+    assert!(matches!(trashed, Removal::Trashed { .. }), "{trashed:?}");
+    assert_eq!(
+        trashed_namespaces(&store, &who),
+        [("staging".to_owned(), true)],
+        "Cloud offers no Environment in Trash as a restore's target"
+    );
+    let refused = refusal(restore_trash_into(&store, &who, "staging", 21));
+    assert_eq!(refused.code, RpcErrorCode::Conflict);
+    assert!(refused.message.contains("in Trash"), "{}", refused.message);
+
+    store
+        .write(
+            &who,
+            &CancelRemoval {
+                project: ProjectName::parse("shop").unwrap(),
+                environment: Some(EnvironmentName::parse("staging").unwrap()),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        trashed_namespaces(&store, &who),
+        [("staging".to_owned(), false)]
+    );
+    restore_trash_into(&store, &who, "staging", 21).unwrap();
+}

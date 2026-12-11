@@ -325,7 +325,7 @@ fn lost_after(
         let from = restored
             .restored_from
             .as_ref()
-            .filter(|from| from.moved.is_none())?;
+            .filter(|from| from.moved.is_none() && from.trash.is_none())?;
         let new = running
             .volumes
             .iter()

@@ -224,7 +224,8 @@ pub(crate) fn record_copies(
             ));
         }
         let restores = volume.restored_from.as_ref().is_some_and(|from| {
-            from.at.checked_mul(1000) == Some(copy.taken_at.as_millis())
+            from.trash.is_none()
+                && from.at.checked_mul(1000) == Some(copy.taken_at.as_millis())
                 && from.backup == copy.backup.map(|backup| backup.manifest)
                 && match copy.backup {
                     Some(_) => physical(&from.volume).ok().as_ref() == Some(&copy.source),
@@ -272,6 +273,46 @@ pub(crate) fn record_copies(
             .insert(volume.resource_id.clone(), copy.birth.clone());
     }
     Ok(())
+}
+
+/// Record `birth` for `volume`, which a Server's Trash entry became. A birth already
+/// recorded stays, so a retry posting it again changes nothing.
+///
+/// # Errors
+/// Returns `conflict` when another approval recorded a different birth first, and
+/// `invalid_argument` when a Deploy already applied the Volume, so its data is no
+/// Trash entry's.
+pub(crate) fn record_trash(
+    tx: &mut dyn Tx,
+    environment: &EnvironmentId,
+    intent: &SavedEnvironmentIntent,
+    volume: &ployz_core::config::SavedVolumeIntent,
+    birth: &VolumeBirth,
+) -> Result<(), RpcError> {
+    let held = Held::read(tx, environment, intent)?;
+    match held.born.get(&volume.resource_id) {
+        Some(recorded) if recorded == birth => return Ok(()),
+        Some(_) => {
+            return Err(error::conflict(
+                format!(
+                    "Another approval already made {} a new volume. Restore again.",
+                    volume.name
+                ),
+                json!({ "volume": volume.name }),
+            ));
+        }
+        None if held.applied.contains(&volume.resource_id) => {
+            return Err(error::invalid(
+                format!(
+                    "{} already holds data, so the Trash can't be restored into it.",
+                    volume.name
+                ),
+                json!({ "volume": volume.name }),
+            ));
+        }
+        None => {}
+    }
+    insert(tx, environment, &volume.resource_id, birth)
 }
 
 /// A copy of a Volume, carrying `origin`, that Cloud's restore run makes its writer.

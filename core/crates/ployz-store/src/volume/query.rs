@@ -116,6 +116,11 @@ pub struct RestoreListing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub backup: Option<RestoredBackup>,
+    /// A restore from a Server's Trash: the entry and its Server. `source` is then none,
+    /// since the entry is in no Namespace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trash: Option<ployz_core::config::RestoredTrash>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -384,6 +389,7 @@ fn listed_with(
                         from: working
                             .volumes
                             .iter()
+                            .filter(|_| from.trash.is_none())
                             .find(|source| source.resource_id == from.volume)
                             .and_then(|source| VolumeName::parse(&source.name).ok()),
                         at: from.at,
@@ -393,8 +399,14 @@ fn listed_with(
                             true => RestoreState::Ready,
                             false => RestoreState::Pending,
                         },
-                        source: physical(&from.volume)?,
-                        source_birth: born.get(&from.volume).cloned(),
+                        source: match from.trash {
+                            Some(_) => None,
+                            None => physical(&from.volume)?,
+                        },
+                        source_birth: born
+                            .get(&from.volume)
+                            .filter(|_| from.trash.is_none())
+                            .cloned(),
                         into: physical(&node.resource_id)?,
                         birth: from.birth.clone(),
                         backup: from
@@ -407,6 +419,7 @@ fn listed_with(
                                 })
                             })
                             .transpose()?,
+                        trash: from.trash.as_deref().copied(),
                     })
                 })
                 .transpose()?;

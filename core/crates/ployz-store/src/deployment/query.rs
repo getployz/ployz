@@ -269,6 +269,11 @@ pub struct OwnedNamespace {
         as = "Option<BTreeMap<ServiceName, Vec<ployz_core::Region>>>"
     )]
     pub replica_regions: BTreeMap<ServiceName, Vec<ployz_core::Region>>,
+    /// Its Project or Environment is in Trash or being removed, so nothing may be
+    /// restored into it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub trashed: bool,
 }
 
 /// One page of an Environment's Deployments, newest first.
@@ -764,10 +769,13 @@ pub(crate) fn saved_target_in(
 /// Every Namespace `who`'s Environments own.
 pub(crate) fn namespaces(tx: &mut dyn Tx, who: &Actor) -> Result<NamespacesView, RpcError> {
     let rows = tx.query(
-        "SELECT n.namespace, p.name, e.name, e.working FROM config_namespace n \
-         JOIN config_environment e ON e.id = n.environment_id \
-         JOIN config_project p ON p.id = e.project_id \
-         WHERE n.organization_id = ?1 ORDER BY n.namespace",
+        &format!(
+            "SELECT n.namespace, p.name, e.name, e.working, {} FROM config_namespace n \
+             JOIN config_environment e ON e.id = n.environment_id \
+             JOIN config_project p ON p.id = e.project_id \
+             WHERE n.organization_id = ?1 ORDER BY n.namespace",
+            crate::removal::mark::removing("e.id", "p.id")
+        ),
         &[who.organization.as_str().into()],
     )?;
     let namespaces = rows
@@ -794,6 +802,7 @@ pub(crate) fn namespaces(tx: &mut dyn Tx, who: &Actor) -> Result<NamespacesView,
                 unread: intent.is_none(),
                 region: intent.and_then(|intent| intent.region),
                 replica_regions,
+                trashed: row.int(4)? != 0,
             })
         })
         .collect::<Result<_, RpcError>>()?;

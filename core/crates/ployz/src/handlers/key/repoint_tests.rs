@@ -209,6 +209,7 @@ fn made(
         into: Some(DockerVolumeName::parse(into).unwrap()),
         birth: None,
         backup: None,
+        trash: None,
     }))
 }
 
