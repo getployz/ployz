@@ -710,7 +710,6 @@ impl ReplicatedStore {
         .await
     }
 
-    /// Whether the store holds a `cluster` row under `key`, whatever its value.
     async fn holds_cluster_key(&self, key: &str) -> Result<bool, Error> {
         let query = self
             .api

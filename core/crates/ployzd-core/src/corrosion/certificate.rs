@@ -525,7 +525,6 @@ impl DecodedCertificates {
         Ok(row)
     }
 
-    /// Forget every hostname a read no longer returned.
     pub(crate) fn keep_only(&self, read: &std::collections::BTreeSet<&CertificateHost>) {
         self.held().retain(|hostname, _| read.contains(hostname));
     }
