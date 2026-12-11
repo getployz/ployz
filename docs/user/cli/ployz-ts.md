@@ -78,8 +78,10 @@ ployz plan --out plan.json
 ployz apply --plan plan.json
 ```
 
-If `ployz.ts`, a file it imports, or the Environment changed since the plan was saved, the
-apply stages nothing and asks you to plan again.
+The file holds no variable values or Config file contents, so you can keep it as a CI artifact.
+It records the template versions the plan used, and the apply uses those same versions. If
+`ployz.ts`, a file it imports, or the Environment changed since the plan was saved, the apply
+stages nothing and asks you to plan again.
 
 ## What the file owns
 

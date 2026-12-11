@@ -20,17 +20,45 @@ use crate::template_catalog::Catalog;
 use crate::ui::{self, Next};
 
 const FILE: &str = "ployz.ts";
-const PLAN_VERSION: u32 = 1;
-const KEY_PREFIXES: &[&str] = &[
-    "sk_live_",
-    "sk_test_",
-    "rk_live_",
-    "ghp_",
-    "gho_",
-    "github_pat_",
-    "xoxb-",
-    "xoxp-",
-    "-----BEGIN",
+const PLAN_VERSION: u32 = 2;
+const KEYS: &[(&str, usize, usize)] = &[
+    ("sk_live_", 1, usize::MAX),
+    ("sk_test_", 1, usize::MAX),
+    ("rk_live_", 1, usize::MAX),
+    ("rk_test_", 1, usize::MAX),
+    ("whsec_", 20, usize::MAX),
+    ("sk-proj-", 20, usize::MAX),
+    ("sk-svcacct-", 20, usize::MAX),
+    ("sk-admin-", 20, usize::MAX),
+    ("sk-ant-", 20, usize::MAX),
+    ("sk-or-v1-", 20, usize::MAX),
+    ("ghp_", 20, usize::MAX),
+    ("gho_", 20, usize::MAX),
+    ("ghu_", 20, usize::MAX),
+    ("ghs_", 20, usize::MAX),
+    ("ghr_", 20, usize::MAX),
+    ("github_pat_", 20, usize::MAX),
+    ("glpat-", 20, usize::MAX),
+    ("xoxb-", 10, usize::MAX),
+    ("xoxp-", 10, usize::MAX),
+    ("xoxa-", 10, usize::MAX),
+    ("xoxe-", 10, usize::MAX),
+    ("AKIA", 16, 16),
+    ("ASIA", 16, 16),
+    ("AIza", 35, 35),
+    ("hf_", 30, usize::MAX),
+    ("gsk_", 40, usize::MAX),
+    ("xai-", 40, usize::MAX),
+    ("r8_", 30, usize::MAX),
+    ("npm_", 30, usize::MAX),
+    ("pypi-AgEIcHlwaS5vcmc", 1, usize::MAX),
+    ("SG.", 20, usize::MAX),
+    ("dop_v1_", 40, usize::MAX),
+    ("shpat_", 20, usize::MAX),
+    ("shpss_", 20, usize::MAX),
+    ("lin_api_", 20, usize::MAX),
+    ("sbp_", 30, usize::MAX),
+    ("pplx-", 30, usize::MAX),
 ];
 
 pub(super) fn plan_command(command: Command) -> Command {
@@ -97,6 +125,29 @@ fn hide_values(changes: &[ProjectChange]) -> Vec<ProjectChange> {
     changes
 }
 
+fn hide_spec(mut spec: TemplateSpec) -> TemplateSpec {
+    for entry in spec
+        .services
+        .iter_mut()
+        .flat_map(|service| service.env.values_mut())
+    {
+        entry.value = HIDDEN.to_owned();
+    }
+    for file in spec
+        .configs
+        .iter_mut()
+        .flat_map(|config| config.files.iter_mut())
+    {
+        file.content = HIDDEN.to_owned();
+    }
+    for input in &mut spec.inputs {
+        if let Some(default) = &mut input.default {
+            *default = Value::String(HIDDEN.to_owned());
+        }
+    }
+    spec
+}
+
 const HIDDEN: &str = "«hidden»";
 
 fn file_arg() -> clap::Arg {
@@ -117,6 +168,8 @@ struct SavedPlan {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     commit: Option<String>,
     digest: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    templates: BTreeMap<String, NonZeroU32>,
     spec: TemplateSpec,
     changes: Vec<ProjectChange>,
     domains: Vec<AddDomain>,
@@ -152,8 +205,9 @@ pub(super) fn plan(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
     let applied = store.read(&AppliedQuery {
         environment: store::environment(matches)?,
     })?;
-    let spec = evaluate(&project, &applied.environment)?;
-    let view = plan_spec(&store, &applied.environment, &project, spec.clone())?;
+    let (spec, templates) = evaluate(&project, &applied.environment, &BTreeMap::new())?;
+    let saved_spec = hide_spec(spec.clone());
+    let view = plan_spec(&store, &applied.environment, &project, spec)?;
     if let Some(path) = matches.get_one::<PathBuf>("out") {
         let saved = SavedPlan {
             version: PLAN_VERSION,
@@ -163,7 +217,8 @@ pub(super) fn plan(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
             source: project.source.clone(),
             commit: project.commit.clone(),
             digest: project.modules.digest(),
-            spec,
+            templates,
+            spec: saved_spec,
             changes: hide_values(&view.changes),
             domains: view.post_batch_domains.clone(),
         };
@@ -201,7 +256,7 @@ pub(super) fn apply(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
             let applied = store.read(&AppliedQuery {
                 environment: store::environment(matches)?,
             })?;
-            let spec = evaluate(&project, &applied.environment)?;
+            let (spec, _) = evaluate(&project, &applied.environment, &BTreeMap::new())?;
             plan_spec(&store, &applied.environment, &project, spec)?
         }
     };
@@ -367,7 +422,8 @@ fn saved_plan(
         environment: Some(saved.environment.clone()),
     };
     let applied = store.read(&AppliedQuery { environment })?;
-    if evaluate(project, &applied.environment)? != saved.spec {
+    let (spec, _) = evaluate(project, &applied.environment, &saved.templates)?;
+    if hide_spec(spec.clone()) != saved.spec {
         return Err(Error::conflict(format!(
             "{} doesn't declare what this plan holds. Nothing staged.",
             project.source
@@ -382,7 +438,7 @@ fn saved_plan(
         source: saved.source,
         commit: saved.commit,
     };
-    let view = plan_spec(store, &applied.environment, &project, saved.spec)?;
+    let view = plan_spec(store, &applied.environment, &project, spec)?;
     if view.environment.revision != saved.revision
         || hide_values(&view.changes) != saved.changes
         || view.post_batch_domains != saved.domains
@@ -446,9 +502,11 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
 fn evaluate(
     project: &ProjectFile,
     environment: &EnvironmentSummary,
-) -> Result<TemplateSpec, Error> {
+    pinned: &BTreeMap<String, NonZeroU32>,
+) -> Result<(TemplateSpec, BTreeMap<String, NonZeroU32>), Error> {
     let uses = project.modules.uses();
     let mut catalog = BTreeMap::new();
+    let mut templates = BTreeMap::new();
     if !uses.is_empty() {
         let source = Catalog::from_env()?;
         let runtime = super::runtime()?;
@@ -457,9 +515,15 @@ fn evaluate(
                 Some((id, version)) => (id, Some(version.parse::<NonZeroU32>().map_err(|_| {
                     Error::usage(format!("use(\"{used}\"): the version after @ must be a whole number, like postgres@2."))
                 })?)),
-                None => (used.as_str(), None),
+                None => (used.as_str(), pinned.get(&used).copied()),
             };
-            let spec = runtime.block_on(source.spec_at(id, None, version))?;
+            let spec = match version {
+                Some(version) => runtime.block_on(source.spec_at(id, version))?,
+                None => runtime.block_on(source.spec(id, None))?,
+            };
+            if let Some(version) = spec.version {
+                templates.insert(used.clone(), version);
+            }
             let spec = serde_json::to_value(spec)
                 .map_err(|err| Error::coded(RpcErrorCode::Internal, err.to_string()))?;
             catalog.insert(used, spec);
@@ -479,7 +543,7 @@ fn evaluate(
         )
     })?;
     refuse_keys(&spec, &project.source)?;
-    Ok(spec)
+    Ok((spec, templates))
 }
 
 fn eval_error(error: EvalError) -> Error {
@@ -505,14 +569,21 @@ fn refuse_keys(spec: &TemplateSpec, file: &str) -> Result<(), Error> {
 }
 
 fn looks_like_key(value: &str) -> bool {
-    KEY_PREFIXES.iter().any(|prefix| value.contains(prefix))
-        || value.match_indices("AKIA").any(|(at, _)| {
-            value.get(at.saturating_add(4)..).is_some_and(|rest| {
-                rest.chars()
-                    .take(16)
-                    .filter(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-                    .count()
-                    == 16
+    value.contains("-----BEGIN")
+        || value.contains("T3BlbkFJ")
+        || KEYS.iter().any(|&(prefix, shortest, longest)| {
+            value.match_indices(prefix).any(|(at, _)| {
+                let before = value
+                    .get(..at)
+                    .and_then(|before| before.chars().next_back());
+                let body = value
+                    .get(at.saturating_add(prefix.len())..)
+                    .unwrap_or_default()
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+                    .count();
+                !before.is_some_and(|c| c.is_ascii_alphanumeric())
+                    && (shortest..=longest).contains(&body)
             })
         })
 }
@@ -527,7 +598,7 @@ pub(super) fn plan_unwritten(
         source: FILE.to_owned(),
         commit: None,
     };
-    let spec = evaluate(&project, environment)?;
+    let (spec, _) = evaluate(&project, environment, &BTreeMap::new())?;
     plan_spec(store, environment, &project, spec)
 }
 
@@ -742,6 +813,62 @@ mod tests {
             "AKIA",
             "${{ inputs.STRIPE_KEY }}",
             "production",
+        ] {
+            assert!(!looks_like_key(plain), "{plain}");
+        }
+    }
+
+    #[test]
+    fn current_ai_and_cloud_keys_are_refused() {
+        let body = "Xa9Kq2Lm7Rt4Vw1Zb8Nc5Pd3Fg6Hj0Ks".repeat(3);
+        for key in [
+            format!("sk-proj-{body}T3BlbkFJ{body}"),
+            format!("sk-proj-{body}"),
+            format!("sk-svcacct-{body}"),
+            format!("sk-{}T3BlbkFJ{}", &body[..20], &body[..20]),
+            format!("sk-ant-api03-{body}-AA"),
+            format!("sk-ant-admin01-{body}"),
+            format!("sk-or-v1-{body}"),
+            format!("Bearer ghs_{body}"),
+            format!("glpat-{}", &body[..20]),
+            format!("xoxe-1-{body}"),
+            format!("whsec_{body}"),
+            format!("ASIA{}", body[..16].to_ascii_uppercase()),
+            format!("AIza{}", &body[..35]),
+            format!("hf_{}", &body[..34]),
+            format!("gsk_{}", &body[..52]),
+            format!("xai-{}", &body[..80]),
+            format!("r8_{}", &body[..37]),
+            format!("npm_{}", &body[..36]),
+            format!("SG.{}.{}", &body[..22], &body[..43]),
+            format!("KEY={}", format_args!("sk-ant-api03-{body}")),
+        ] {
+            assert!(looks_like_key(&key), "{key}");
+        }
+    }
+
+    #[test]
+    fn ordinary_values_that_share_a_prefix_are_kept() {
+        for plain in [
+            "sk-SK",
+            "task-runner-queue",
+            "ask-anything",
+            "sk-proj-name",
+            "sk-ant-placeholder",
+            "hf_cache",
+            "/root/.cache/hf_home",
+            "npm_config_cache",
+            "gsk_fast",
+            "xai-grok-4",
+            "Asia/Makassar",
+            "ASIAPACIFICREGION1234",
+            "AIzaWrongLength",
+            "SG.default",
+            "postgres://app:app@db:5432/app",
+            "redis://redis:6379/0",
+            "us-east-1",
+            "ghcr.io/acme/web:sha-3f2a91c",
+            "3f2a91c8e4b7d6a5c9f0e1d2b3a4c5d6e7f8a9b0",
         ] {
             assert!(!looks_like_key(plain), "{plain}");
         }

@@ -215,20 +215,24 @@ fn seal_generated(store: &ConfigStore, who: &Actor, batch: &mut Batch) -> Result
 /// test process runs, for `PLOYZ_TEMPLATES_URL`.
 pub fn url() -> String {
     static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    URL.get_or_init(|| {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
-        let address = listener.local_addr().expect("a bound address");
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                std::thread::spawn(move || serve(stream));
-            }
-        });
-        format!("http://{address}/index.json")
-    })
-    .clone()
+    URL.get_or_init(|| serve(dir())).clone()
 }
 
-fn serve(mut stream: std::net::TcpStream) {
+/// The URL of `root`'s `index.json`, served over HTTP on this machine for as long as the test
+/// process runs.
+pub fn serve(root: PathBuf) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let address = listener.local_addr().expect("a bound address");
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let root = root.clone();
+            std::thread::spawn(move || answer(&root, stream));
+        }
+    });
+    format!("http://{address}/index.json")
+}
+
+fn answer(root: &Path, mut stream: std::net::TcpStream) {
     use std::io::{BufRead, Write};
     let mut reader = std::io::BufReader::new(stream.try_clone().expect("a clone of the stream"));
     let mut request = String::new();
@@ -248,7 +252,7 @@ fn serve(mut stream: std::net::TcpStream) {
         .trim_start_matches('/')
         .split('/')
         .all(|part| !part.is_empty() && part != "..")
-        .then(|| std::fs::read(dir().join(path.trim_start_matches('/'))).ok())
+        .then(|| std::fs::read(root.join(path.trim_start_matches('/'))).ok())
         .flatten();
     let (status, body) = match file {
         Some(body) => ("200 OK", body),

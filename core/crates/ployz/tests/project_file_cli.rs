@@ -9,13 +9,17 @@ use serde_json::Value;
 
 struct Project {
     dir: tempfile::TempDir,
+    catalog: String,
 }
 
 impl Project {
     fn new(file: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("repo/lib")).unwrap();
-        let project = Self { dir };
+        let project = Self {
+            dir,
+            catalog: ployz_store::testing::catalog::url(),
+        };
         project.write("ployz.ts", file);
         project.write(
             "lib/image.ts",
@@ -47,6 +51,7 @@ impl Project {
             )
             .env_remove("PLOYZ_KEY")
             .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
+            .env("PLOYZ_TEMPLATES_URL", &self.catalog)
             .env("PLOYZ_PROJECT", "shop")
             .env_remove("PLOYZ_ENV")
             .stdin(Stdio::null())
@@ -128,6 +133,76 @@ fn a_saved_plan_stages_nothing_once_an_import_or_the_environment_moves() {
     let (code, json) = project.ployz(&["apply", "--plan", plan, "--yes", "--confirm-destructive"]);
     assert_eq!(code, Some(0), "{json}");
     assert!(project.changes().is_empty());
+}
+
+fn using(template: &str) -> String {
+    format!(
+        "import {{ project, service, use }} from \"ployz\";\nconst used = use(\"{template}\");\nconst web = service(\"web\", {{ image: \"nginx\", env: {{ MODE: \"plain-mode-value\" }} }});\nexport default project(\"shop\", {{ services: [web, ...used.services], volumes: used.volumes, configs: used.configs }});\n"
+    )
+}
+
+#[test]
+fn a_template_pinned_to_an_older_version_plans_that_version() {
+    let fixture = ployz_store::testing::catalog::dir();
+    let moved_on = tempfile::tempdir().unwrap();
+    let mut index: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(fixture.join("index.json")).unwrap()).unwrap();
+    for entry in index["templates"].as_array_mut().unwrap() {
+        if entry["id"] == "postgres" {
+            entry["version"] = serde_json::json!(3);
+            entry["variants"] = serde_json::json!([
+                { "id": "18", "name": "PostgreSQL 18", "description": "Newest." },
+                { "id": "17", "name": "PostgreSQL 17", "description": "Older." },
+            ]);
+        }
+    }
+    std::fs::write(moved_on.path().join("index.json"), index.to_string()).unwrap();
+    std::fs::create_dir_all(moved_on.path().join("templates/postgres")).unwrap();
+    std::fs::copy(
+        fixture.join("templates/postgres/2.json"),
+        moved_on.path().join("templates/postgres/2.json"),
+    )
+    .unwrap();
+
+    let mut project = Project::new(&using("postgres@2"));
+    project.catalog = ployz_store::testing::catalog::serve(moved_on.path().to_owned());
+    let (code, json) = project.ployz(&["plan"]);
+    assert_eq!(code, Some(0), "{json}");
+    assert!(json.to_string().contains("postgres"), "{json}");
+
+    for never in ["postgres@1", "postgres@4"] {
+        project.write("ployz.ts", &using(never));
+        let (code, json) = project.ployz(&["plan"]);
+        assert_eq!(
+            (code, refused(&json)),
+            (Some(1), "not_found"),
+            "{never}: {json}"
+        );
+    }
+}
+
+#[test]
+fn a_saved_plan_holds_no_values_and_applies_with_the_template_versions_it_planned() {
+    let project = Project::new(&using("postgres"));
+    let plan = project.dir.path().join("plan.json");
+    let plan = plan.to_str().unwrap();
+    let (code, json) = project.ployz(&["plan", "--out", plan]);
+    assert_eq!(code, Some(0), "{json}");
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(plan).unwrap()).unwrap();
+    assert!(!saved.to_string().contains("plain-mode-value"), "{saved}");
+    assert_eq!(
+        saved["templates"],
+        serde_json::json!({ "postgres": 2 }),
+        "{saved}"
+    );
+
+    let mut older = saved;
+    older["templates"]["postgres"] = serde_json::json!(1);
+    let doctored = project.dir.path().join("older.json");
+    std::fs::write(&doctored, older.to_string()).unwrap();
+    let (code, json) = project.ployz(&["apply", "--plan", doctored.to_str().unwrap(), "--yes"]);
+    assert_eq!((code, refused(&json)), (Some(1), "not_found"), "{json}");
 }
 
 #[test]

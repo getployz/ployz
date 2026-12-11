@@ -1,6 +1,7 @@
 //! The online template catalog, read at `PLOYZ_TEMPLATES_URL` (by default getployz/templates on
 //! GitHub Pages). Nothing is kept between reads: when the catalog can't be reached, the read fails.
 
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use ployz_core::{Hint, RpcError, RpcErrorCode};
@@ -60,49 +61,73 @@ impl Catalog {
     /// Returns `not_found` for an ID or variant the catalog lacks, and `unavailable` when the
     /// catalog can't be reached or the spec can't be read.
     pub async fn spec(&self, id: &str, variant: Option<&str>) -> Result<TemplateSpec, RpcError> {
-        self.spec_at(id, variant, None).await
-    }
-
-    /// Version `version` of template `id`, else its latest.
-    ///
-    /// # Errors
-    /// As [`Self::spec`]; a version the catalog never had is `unavailable`.
-    pub async fn spec_at(
-        &self,
-        id: &str,
-        variant: Option<&str>,
-        version: Option<std::num::NonZeroU32>,
-    ) -> Result<TemplateSpec, RpcError> {
         let index = self.index().await?;
-        let mut entry = template_catalog::find(&index, id)?.clone();
-        if let Some(version) = version {
-            entry.version = version;
-        }
-        let entry = &entry;
+        let entry = template_catalog::find(&index, id)?;
         let variant = entry.variant(variant)?;
-        let url = self
-            .url
-            .join(&entry.spec_path(variant))
-            .map_err(|_| self.unreadable())?;
-        let bytes = self.get(&url).await?;
+        let bytes = self.get(&self.join(&entry.spec_path(variant))?).await?;
         template_catalog::parse_spec(entry, variant, &bytes)
             .map_err(|err| RpcError::new(RpcErrorCode::Unavailable, err.message))
     }
 
+    /// Version `version` of template `id` as it was published, in that version's default variant.
+    ///
+    /// # Errors
+    /// Returns `not_found` for an ID or version the catalog never had, and `unavailable` when
+    /// the catalog can't be reached or the spec can't be read.
+    pub async fn spec_at(&self, id: &str, version: NonZeroU32) -> Result<TemplateSpec, RpcError> {
+        let index = self.index().await?;
+        let entry = template_catalog::find(&index, id)?;
+        let never = || {
+            RpcError::new(
+                RpcErrorCode::NotFound,
+                format!(
+                    "The {id} template has no version {version}. Its latest is {}.",
+                    entry.version
+                ),
+            )
+            .with_hint(Hint::Next(format!(
+                "use(\"{id}@{}\") for the latest, or use(\"{id}\") to follow it",
+                entry.version
+            )))
+        };
+        if version > entry.version {
+            return Err(never());
+        }
+        let url = self.join(&format!("templates/{id}/{version}.json"))?;
+        let bytes = self.fetch(&url).await?.ok_or_else(never)?;
+        template_catalog::parse_version(&entry.id, version, &bytes)
+            .map_err(|err| RpcError::new(RpcErrorCode::Unavailable, err.message))
+    }
+
+    fn join(&self, path: &str) -> Result<Url, RpcError> {
+        self.url.join(path).map_err(|_| self.unreadable())
+    }
+
     async fn get(&self, url: &Url) -> Result<Vec<u8>, RpcError> {
+        self.fetch(url).await?.ok_or_else(|| self.unreachable())
+    }
+
+    async fn fetch(&self, url: &Url) -> Result<Option<Vec<u8>>, RpcError> {
         let response = self
             .client
             .get(url.clone())
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await
-            .and_then(reqwest::Response::error_for_status)
             .map_err(|_| self.unreachable())?;
-        Ok(response
-            .bytes()
-            .await
-            .map_err(|_| self.unreachable())?
-            .to_vec())
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let response = response
+            .error_for_status()
+            .map_err(|_| self.unreachable())?;
+        Ok(Some(
+            response
+                .bytes()
+                .await
+                .map_err(|_| self.unreachable())?
+                .to_vec(),
+        ))
     }
 
     fn unreachable(&self) -> RpcError {
