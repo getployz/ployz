@@ -59,7 +59,7 @@ use super::{
 };
 use crate::{
     dataset_layout::{DatasetLayout, Place, SlotAt},
-    machine_pool::{MachinePool, Read},
+    machine_pool::{MachinePool, ROOT_BACKED_POOL_NAME, Read},
     volume_copy::{RestoreTrashIntoPluginRequest, TrashSwept},
 };
 
@@ -1531,6 +1531,7 @@ impl VolumeStorage {
                 }),
             }
         }
+        self.release_soon();
         Ok(emptied)
     }
 
@@ -1602,7 +1603,58 @@ impl VolumeStorage {
             }
         }
         self.reap_unlanded_restores(&pool, &datasets).await;
+        self.release_soon();
         Ok(swept)
+    }
+
+    fn release_soon(&self) {
+        let storage = self.clone();
+        tokio::spawn(async move {
+            let Ok(_held) = storage.admit_mutation().await else {
+                return;
+            };
+            let Ok(_pool_guard) = storage.pool.lock_mutation().await else {
+                return;
+            };
+            if let Ok(Some(pool)) = storage.pool.one_usable().await {
+                storage.release_when_empty(&pool).await;
+            }
+        });
+    }
+
+    pub(super) async fn release_when_empty(&self, pool: &MachinePool) {
+        if pool.name() != ROOT_BACKED_POOL_NAME {
+            return;
+        }
+        let datasets = match self.complete_datasets(pool).await {
+            Ok(datasets) => datasets,
+            Err(error) => {
+                tracing::debug!(%error, "could not read whether the Machine Pool is empty");
+                return;
+            }
+        };
+        let layout = DatasetLayout::of(pool);
+        let empty = [
+            pool.name().to_owned(),
+            layout.root_parent(),
+            layout.mirror_root(),
+            layout.trash_parent(),
+        ];
+        if datasets
+            .iter()
+            .any(|dataset| !empty.contains(&dataset.name))
+        {
+            return;
+        }
+        let Ok(gate) = self.creation_gate() else {
+            return;
+        };
+        match self.pool.release(gate).await {
+            Ok(()) => tracing::info!("released the empty Machine Pool and its backing file"),
+            Err(error) => {
+                tracing::warn!(%error, "could not release the empty Machine Pool; it tries again next hour");
+            }
+        }
     }
 
     async fn reap_unlanded_restores(&self, pool: &MachinePool, datasets: &[Dataset]) {

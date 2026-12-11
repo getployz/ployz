@@ -487,6 +487,70 @@ async fn prepare_refuses_what_fits_only_once_the_trash_is_emptied_with_the_trash
     );
 }
 
+async fn pool_holding_data(test: &TestDir) -> VolumeStorage {
+    let storage = fake_first_pool(&test.0, 4096);
+    let size = BTreeMap::from([("size".to_owned(), "1g".to_owned())]);
+    storage
+        .create(&"data".parse().unwrap(), &size)
+        .await
+        .unwrap();
+    storage
+}
+
+async fn release(storage: &VolumeStorage) {
+    let pool = storage.pool.one_usable().await.unwrap().unwrap();
+    storage.release_when_empty(&pool).await;
+}
+
+#[tokio::test]
+async fn an_emptied_pool_gives_its_disk_back_and_the_next_volume_starts_a_new_one() {
+    let test = test_dir();
+    let storage = pool_holding_data(&test).await;
+    fs::create_dir_all(test.0.join("ployz-volumes/data")).unwrap();
+    fs::remove_file(test.0.join("volume")).unwrap();
+
+    release(&storage).await;
+
+    let log = fs::read_to_string(test.0.join("commands")).unwrap();
+    assert!(log.contains("zpool export ployz"), "{log}");
+    assert!(!test.0.join(POOL_BACKING_FILE).exists());
+    assert!(!test.0.join("ployz-volumes").exists());
+    assert!(!storage.pool.has_held_a_pool().unwrap());
+
+    let size = BTreeMap::from([("size".to_owned(), "1g".to_owned())]);
+    storage
+        .create(&"data".parse().unwrap(), &size)
+        .await
+        .unwrap();
+    let log = fs::read_to_string(test.0.join("commands")).unwrap();
+    assert_eq!(log.matches("zpool create ").count(), 2, "{log}");
+}
+
+#[tokio::test]
+async fn a_pool_holding_a_volume_or_trash_or_mount_root_files_is_kept() {
+    let test = test_dir();
+    let storage = pool_holding_data(&test).await;
+    release(&storage).await;
+
+    fs::remove_file(test.0.join("volume")).unwrap();
+    fs::write(
+        test.0.join("trash-entry"),
+        "00112233445566778899aabbccddeeff 4096\n",
+    )
+    .unwrap();
+    release(&storage).await;
+
+    fs::remove_file(test.0.join("trash-entry")).unwrap();
+    fs::create_dir_all(test.0.join("ployz-volumes/data")).unwrap();
+    fs::write(test.0.join("ployz-volumes/data/left"), "").unwrap();
+    release(&storage).await;
+
+    let log = fs::read_to_string(test.0.join("commands")).unwrap();
+    assert!(!log.contains("zpool export"), "{log}");
+    assert!(test.0.join(POOL_BACKING_FILE).exists());
+    assert!(test.0.join("ployz-volumes/data/left").exists());
+}
+
 pub(super) async fn start_pool_with_data(
     test: &TestDir,
 ) -> (PathBuf, tokio::task::JoinHandle<std::io::Result<()>>) {
@@ -985,6 +1049,7 @@ case "$name" in
         fi
         ;;
       'destroy -f ployz') rm -f '{pool}' '{root}' '{volume}' '{volume_bound}' '{other}' '{other_bound}' '{claimed}' ;;
+      'export ployz') rm -f '{pool}' '{root}' '{claimed}' ;;
       *) echo "unexpected fake zpool command: $*" >&2; exit 2 ;;
     esac
     ;;
