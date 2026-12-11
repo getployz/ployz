@@ -557,7 +557,8 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
   const [staging, setStaging] = useState(onboarding && intent.kind !== "none");
   const staged = useRef(false);
   useEffect(() => {
-    if (linkedTemplate === undefined || linked === undefined || (onboarding && isPending)) return;
+    if (linkedTemplate === undefined || linked === undefined || (onboarding && isPending) || staged.current) return;
+    staged.current = true;
     setLinkedTemplate(undefined);
     if (!linked.ok) {
       setStaging(false);
