@@ -997,7 +997,8 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const removed = (diff.effects ?? []).flatMap((effect) => (effect.kind === "removes_service" || effect.kind === "deletes_volume") && effect.name !== undefined ? [effect.name] : []);
   const [admitted, setAdmitted] = useState<string | null>(null);
   const { asks, waitingUpload } = useEnvironmentAsks(params.organizationSlug, diff.environment.id);
-  const actions = useStoreChangeActions(params.organizationSlug, ref, diff.version, setAdmitted, placements.loss, removed, waitingUpload);
+  const uploadSourced = store.services.filter(({ service }) => service.source === "empty" || service.source === "uploaded").length;
+  const actions = useStoreChangeActions(params.organizationSlug, ref, diff.version, setAdmitted, placements.loss, removed, uploadSourced > 1 ? null : waitingUpload);
   const deployments = useStoreDeployments(params.organizationSlug, ref).data.pages[0];
   const listed = admitted !== null && [...deployments?.in_flight ?? [], ...deployments?.deployments ?? [], ...deployments?.latest ? [deployments.latest] : []].some(({ id }) => id === admitted);
   useEffect(() => {
