@@ -866,6 +866,7 @@ fn rpc_server() -> Server {
     Server::builder()
         .initial_stream_window_size(ployz_core::RPC_STREAM_WINDOW_BYTES)
         .initial_connection_window_size(ployz_core::RPC_CONNECTION_WINDOW_BYTES)
+        .max_concurrent_streams(1024)
 }
 
 async fn finish_interrupted_reset(

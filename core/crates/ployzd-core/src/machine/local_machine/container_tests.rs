@@ -2737,7 +2737,7 @@ mod stopped_on_request {
 
     mod removal_wait {
         use super::*;
-        use crate::machine::local_machine::container::log_read_remaining;
+        use crate::machine::local_machine::container::{log_read_remaining, log_read_wait};
 
         const GRACE: Duration = Duration::from_secs(2);
 
@@ -2823,6 +2823,43 @@ mod stopped_on_request {
                     "exited {exited_at:?}"
                 );
             }
+        }
+
+        #[test]
+        fn log_read_wait_skips_empty_logs_unless_rotated() {
+            let dir = tempfile::tempdir().unwrap();
+            let empty = dir.path().join("empty-json.log");
+            std::fs::write(&empty, b"").unwrap();
+            let now = chrono::Utc::now();
+            assert_eq!(log_read_wait(Some(now), Some(&empty), now), Duration::ZERO);
+
+            let rotated_gz = dir.path().join("empty-json.log.1.gz");
+            std::fs::write(&rotated_gz, b"gz").unwrap();
+            assert_eq!(
+                log_read_wait(Some(now), Some(&empty), now),
+                GRACE,
+                "compressed rotated sibling still needs collector grace"
+            );
+            std::fs::remove_file(&rotated_gz).unwrap();
+
+            let rotated = dir.path().join("empty-json.log.1");
+            std::fs::write(&rotated, b"{\"log\":\"line\\n\"}\n").unwrap();
+            assert_eq!(
+                log_read_wait(Some(now), Some(&empty), now),
+                GRACE,
+                "rotated sibling still needs collector grace"
+            );
+
+            let active = dir.path().join("active-json.log");
+            std::fs::write(&active, b"{\"log\":\"hi\\n\"}\n").unwrap();
+            assert_eq!(
+                log_read_wait(Some(now), Some(&active), now),
+                GRACE,
+                "non-empty log waits full grace from exit"
+            );
+
+            let missing = dir.path().join("missing-json.log");
+            assert_eq!(log_read_wait(Some(now), Some(&missing), now), GRACE);
         }
 
         #[tokio::test]

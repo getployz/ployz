@@ -51,11 +51,11 @@ const IMAGE_SWEEP_LIMIT: Duration = Duration::from_secs(60);
 
 /// A settle inspects local Docker, so a short poll costs little and sets how late a
 /// verdict is seen. Remote health waits keep `HEALTH_POLL_INTERVAL`.
-const SETTLE_POLL: Duration = Duration::from_millis(100);
+const SETTLE_POLL: Duration = Duration::from_millis(25);
 
 /// Reading a copy's sockets is cheap, so a short poll costs little and sets how late
 /// an idle copy is seen.
-const DRAIN_POLL: Duration = Duration::from_millis(50);
+const DRAIN_POLL: Duration = Duration::from_millis(20);
 /// How often a stop Docker's client gave up on reads whether the Container still runs.
 const STOP_POLL: Duration = Duration::from_secs(2);
 /// How long such a stop keeps its slot at most, so a Docker that never ends the stop
@@ -81,6 +81,29 @@ fn log_read_remaining(
         .and_then(|exited_at| (now - exited_at).to_std().ok())
         .unwrap_or(Duration::ZERO);
     LOG_READ_GRACE.saturating_sub(since_exit)
+}
+
+/// How long to wait for the Collector to read `log_path` after exit. An empty log file
+/// without a rotated sibling (`.1` or `.1.gz`) has nothing to read; otherwise waits
+/// [`LOG_READ_GRACE`] from `exited_at`.
+fn log_read_wait(
+    exited_at: Option<chrono::DateTime<chrono::Utc>>,
+    log_path: Option<&std::path::Path>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Duration {
+    if let Some(path) = log_path
+        && let Ok(meta) = std::fs::metadata(path)
+        && meta.len() == 0
+    {
+        let mut rotated = path.as_os_str().to_os_string();
+        rotated.push(".1");
+        let mut rotated_gz = rotated.clone();
+        rotated_gz.push(".gz");
+        if !std::path::Path::new(&rotated).exists() && !std::path::Path::new(&rotated_gz).exists() {
+            return Duration::ZERO;
+        }
+    }
+    log_read_remaining(exited_at, now)
 }
 
 /// Whether the container ran a Service's process, whose last lines a removal must not
@@ -2338,22 +2361,25 @@ impl LocalMachine {
         self.record().push_target().is_some()
     }
 
-    /// Sleeps until [`LOG_READ_GRACE`] after the container exited, read once the stop has
-    /// returned. No Collector, or a container Docker no longer has, waits for nothing; an
-    /// exit time Docker cannot give waits the full grace.
+    /// Sleeps until [`LOG_READ_GRACE`] after exit, read once the stop has returned.
+    /// No Collector, an empty log file without a rotated sibling, or a container Docker
+    /// no longer has waits for nothing; an exit time Docker cannot give waits the full grace.
     async fn await_log_read(&self, container: &ContainerId, logs_to_read: bool) {
         if !logs_to_read || !self.ships_logs() {
             return;
         }
-        let exited_at = match self.docker() {
-            Ok(containers) => match containers.observation().exited_at(container).await {
+        let (exited_at, log_path) = match self.docker() {
+            Ok(containers) => match containers.observation().exit_log_info(container).await {
                 Err(crate::docker::Error::ContainerNotFound(_)) => return,
-                Ok(exited_at) => exited_at,
-                Err(_) => None,
+                Ok(info) => info,
+                Err(_) => (None, None),
             },
-            Err(_) => None,
+            Err(_) => (None, None),
         };
-        tokio::time::sleep(log_read_remaining(exited_at, chrono::Utc::now())).await;
+        let wait = log_read_wait(exited_at, log_path.as_deref(), chrono::Utc::now());
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
     }
 
     /// Why `id` may not serve a request pinned to `pin`: it runs another image.

@@ -90,6 +90,7 @@ pub(crate) struct Inspected {
     pub(super) network_settings: Option<RawNetworkSettings>,
     pub(super) host_config: Option<RawHostConfig>,
     pub(super) mounts: Option<Vec<RawMount>>,
+    pub(super) log_path: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
