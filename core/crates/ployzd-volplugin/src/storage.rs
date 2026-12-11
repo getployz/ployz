@@ -1,6 +1,6 @@
 //! Access to the local volume plugin's storage admission boundary.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use ployz_core::{RpcError, StorageCapacityError};
 use serde::{Serialize, de::DeserializeOwned};
@@ -8,7 +8,7 @@ use serde::{Serialize, de::DeserializeOwned};
 /// The socket-activated volume plugin, reached over its Docker plugin socket.
 #[derive(Clone, Debug)]
 pub struct Plugin {
-    socket: PathBuf,
+    client: Result<reqwest::Client, Arc<reqwest::Error>>,
 }
 
 impl Default for Plugin {
@@ -20,7 +20,31 @@ impl Default for Plugin {
 impl Plugin {
     #[must_use]
     pub fn at(socket: PathBuf) -> Self {
-        Self { socket }
+        let client = ployz_core::http_client_builder()
+            .unix_socket(socket)
+            .build()
+            .map_err(Arc::new);
+        Self { client }
+    }
+
+    fn client(&self) -> Result<&reqwest::Client, RpcError> {
+        self.client.as_ref().map_err(|error| {
+            StorageCapacityError::StorageCapacityUnknown {
+                message: ployz_core::error_chain::inline(error.as_ref()),
+            }
+            .into_rpc_error()
+        })
+    }
+
+    /// Every Volume the plugin's Docker Get would show, read in one call.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RpcError`] when the plugin cannot be reached, doesn't serve the route, or
+    /// can't read its Volumes.
+    pub async fn volumes(&self) -> Result<Vec<crate::volume_copy::PluginVolume>, RpcError> {
+        self.call(crate::volume_copy::VOLUME_STATUSES_ROUTE, &())
+            .await
     }
 
     /// Ask the plugin for a bounded storage operation.
@@ -33,12 +57,11 @@ impl Plugin {
         route: &str,
         request: &impl Serialize,
     ) -> Result<T, RpcError> {
+        let client = self.client()?;
         async {
-            ployz_core::http_client_builder()
-                .unix_socket(self.socket.clone())
-                .timeout(ployz_core::VOLUME_PLUGIN_CALL_TIMEOUT)
-                .build()?
+            client
                 .post(format!("http://localhost/{route}"))
+                .timeout(ployz_core::VOLUME_PLUGIN_CALL_TIMEOUT)
                 .json(request)
                 .send()
                 .await?
@@ -67,12 +90,11 @@ impl Plugin {
             #[serde(rename = "Err", default)]
             error: String,
         }
+        let client = self.client()?;
         let removed = async {
-            ployz_core::http_client_builder()
-                .unix_socket(self.socket.clone())
-                .timeout(ployz_core::VOLUME_PLUGIN_CALL_TIMEOUT)
-                .build()?
+            client
                 .post("http://localhost/VolumeDriver.Remove")
+                .timeout(ployz_core::VOLUME_PLUGIN_CALL_TIMEOUT)
                 .json(&serde_json::json!({ "Name": name.as_str() }))
                 .send()
                 .await?
@@ -107,10 +129,9 @@ impl Plugin {
     ) -> Result<T, RpcError> {
         let request = serde_json::to_string(request)
             .map_err(|error| RpcError::internal(format!("the request doesn't encode: {error}")))?;
+        let client = self.client()?;
         async {
-            ployz_core::http_client_builder()
-                .unix_socket(self.socket.clone())
-                .build()?
+            client
                 .post(format!("http://localhost/{route}"))
                 .header(header, request)
                 .body(body)

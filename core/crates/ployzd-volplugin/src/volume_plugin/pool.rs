@@ -26,6 +26,7 @@ const POOL_NAME: &str = machine_pool::ROOT_BACKED_POOL_NAME;
 /// Pool's size when the host root fills up.
 const PERIODIC_TRIM: &str = "org.debian:periodic-trim";
 const PERIODIC_TRIM_DISABLED: &str = "org.debian:periodic-trim=disable";
+const EMPTY_SCAN_FRESH: std::time::Duration = std::time::Duration::from_secs(600);
 const LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 const POOL_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(300);
 
@@ -46,6 +47,7 @@ pub(super) struct PoolStorage {
     volume_root: PathBuf,
     host_root: PathBuf,
     sys_dev_block: PathBuf,
+    scanned_empty: std::sync::Arc<std::sync::Mutex<Option<tokio::time::Instant>>>,
 }
 
 impl VolumeStorage {
@@ -159,6 +161,7 @@ impl PoolStorage {
             volume_root: crate::dataset_layout::MOUNT_ROOT.into(),
             host_root: "/".into(),
             sys_dev_block: "/sys/dev/block".into(),
+            scanned_empty: std::sync::Arc::default(),
         }
     }
 
@@ -182,6 +185,7 @@ impl PoolStorage {
             files: DevicePoolFiles::new(backing),
             host_root,
             sys_dev_block,
+            scanned_empty: std::sync::Arc::default(),
         }
     }
 
@@ -283,6 +287,26 @@ impl PoolStorage {
             Some(pool) => Ok(Some(pool)),
             None => self.recover(unlabeled).await,
         }
+    }
+
+    /// Like [`Self::admit`] for reads, caching an empty scan so idle observations don't
+    /// re-run `zpool import`; mutations still call `admit` so an attached device Pool is
+    /// imported before creating a new one.
+    pub(super) async fn observe(&self) -> Result<Option<MachinePool>> {
+        if let Some(pool) = self.one_usable().await? {
+            return Ok(Some(pool));
+        }
+        if self.has_held_a_pool()? {
+            return self.recover(UnlabeledBacking::Preserve).await;
+        }
+        let now = tokio::time::Instant::now();
+        let scanned = *self.scanned_empty.lock().expect("scan time lock");
+        if scanned.is_some_and(|scanned| now.duration_since(scanned) < EMPTY_SCAN_FRESH) {
+            return Ok(None);
+        }
+        let recovered = self.recover(UnlabeledBacking::Preserve).await?;
+        *self.scanned_empty.lock().expect("scan time lock") = recovered.is_none().then_some(now);
+        Ok(recovered)
     }
 
     /// Whether a device Pool marker, backing file, or retained Volume mount root exists.

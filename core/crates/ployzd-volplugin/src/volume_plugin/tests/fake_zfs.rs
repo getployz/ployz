@@ -237,13 +237,16 @@ case "$*" in
     fi
     ;;
   'holds -H '*)
-    require "$3"
-    h='{props}'/"${{3%%@*}}/holds"
-    if [ -e "$h" ]; then
-      grep "^$3	" "$h" | while IFS="$(printf '\t')" read -r snap tag; do
-        printf '%s\t%s\t0\n' "$snap" "$tag"
-      done || true
-    fi
+    shift 2
+    for held in "$@"; do
+      require "$held"
+      h='{props}'/"${{held%%@*}}/holds"
+      if [ -e "$h" ]; then
+        grep "^$held	" "$h" | while IFS="$(printf '\t')" read -r snap tag; do
+          printf '%s\t%s\t0\n' "$snap" "$tag"
+        done || true
+      fi
+    done
     ;;
   'release '*)
     require "$3"
@@ -353,6 +356,39 @@ case "$*" in
   'get -H -o value guid '*)
     require "$6"
     prop "$6" guid 1
+    ;;
+  'get -H -r -t filesystem -o name,property,value,source '*)
+    require "$9"
+    for d in tank/ployz tank/ployz/data tank/ployz/data/child tank/ployz/sibling tank/ployz/{seed}; do
+      case "$d" in "$9"|"$9"/*) ;; *) continue ;; esac
+      exists "$d" || continue
+      for p in $(printf '%s' "$8" | tr ',' ' '); do
+        if [ "$p" = guid ]; then
+          printf '%s\tguid\t%s\t-\n' "$d" "$(prop "$d" guid 1)"
+        elif [ -e '{props}'/"$d/$p" ]; then
+          printf '%s\t%s\t%s\tlocal\n' "$d" "$p" "$(prop "$d" "$p" -)"
+        elif [ -e '{props}'/inherited/"$d/$p" ]; then
+          printf '%s\t%s\t%s\tinherited from tank\n' "$d" "$p" "$(cat '{props}'/inherited/"$d/$p")"
+        else
+          printf '%s\t%s\t-\t-\n' "$d" "$p"
+        fi
+      done
+    done
+    ;;
+  'list -Hp -t snapshot -o name,guid,creation,userrefs -S createtxg -r '*)
+    require "${{10}}"
+    for d in tank/ployz tank/ployz/data tank/ployz/data/child tank/ployz/sibling tank/ployz/{seed}; do
+      case "$d" in "${{10}}"|"${{10}}"/*) ;; *) continue ;; esac
+      exists "$d" || continue
+      f='{props}'/"$d/snapshots"
+      h='{props}'/"$d/holds"
+      [ -e "$f" ] || continue
+      while IFS="$(printf '\t')" read -r snap guid created; do
+        count=0
+        if [ -e "$h" ]; then count=$(grep -c "^$snap	" "$h" || true); fi
+        printf '%s\t%s\t%s\t%s\n' "$snap" "$guid" "$created" "$count"
+      done < "$f"
+    done
     ;;
   'get -r -H -s local -o value '*)
     require "$9"

@@ -1546,8 +1546,18 @@ impl VolumeStorage {
         let parent = self.ensure_trash_parent(pool.name(), &datasets).await?;
         self.keep_slack(&parent).await;
         let mut hours = self.sweep_hours(&parent).await?;
+        let layout = DatasetLayout::of(&pool);
+        let holds_entries = datasets.iter().any(
+            |dataset| matches!(layout.place(&dataset.name), Place::Trash(id) if !id.contains('/')),
+        );
+        // Skip hour tracking when Trash is empty; a later delete gains at most one sweep hour,
+        // same as deleting right before a sweep.
         let now = self.now_seconds();
-        let last = self.marks(&parent).local(Mark::TrashLast).await?;
+        let last = if holds_entries {
+            self.marks(&parent).local(Mark::TrashLast).await?
+        } else {
+            None
+        };
         let last = last.and_then(|last| last.parse::<i64>().ok());
         let advanced = last.is_some_and(|last| now.saturating_sub(last) >= HOUR_SECONDS);
         // An advance counts the hour after `last`, so a sweep that runs late loses no hour.
@@ -1560,7 +1570,7 @@ impl VolumeStorage {
             Some(last) if !advanced && now >= last => None,
             _ => Some(now),
         };
-        if let Some(counted) = counted {
+        if let Some(counted) = counted.filter(|_| holds_entries) {
             // The time goes first: a stop between the two writes loses an hour rather than
             // adding one.
             self.marks(&parent)
@@ -1603,7 +1613,9 @@ impl VolumeStorage {
             }
         }
         self.reap_unlanded_restores(&pool, &datasets).await;
-        self.release_soon();
+        if Self::may_release(&pool, &datasets) {
+            self.release_soon();
+        }
         Ok(swept)
     }
 
@@ -1620,6 +1632,22 @@ impl VolumeStorage {
                 storage.release_when_empty(&pool).await;
             }
         });
+    }
+
+    fn may_release(pool: &MachinePool, datasets: &[Dataset]) -> bool {
+        if pool.name() != ROOT_BACKED_POOL_NAME {
+            return false;
+        }
+        let layout = DatasetLayout::of(pool);
+        let empty = [
+            pool.name().to_owned(),
+            layout.root_parent(),
+            layout.mirror_root(),
+            layout.trash_parent(),
+        ];
+        datasets.iter().all(|dataset| {
+            empty.contains(&dataset.name) || matches!(layout.place(&dataset.name), Place::Trash(_))
+        })
     }
 
     pub(super) async fn release_when_empty(&self, pool: &MachinePool) {

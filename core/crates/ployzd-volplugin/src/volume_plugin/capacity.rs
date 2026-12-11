@@ -9,6 +9,7 @@ use ployz_core::{
 use std::collections::BTreeMap;
 
 use super::{VolumeName, VolumeStorage};
+use crate::machine_pool::MachinePool;
 
 type Volumes = BTreeMap<ployz_core::DockerVolumeName, ProvisionedVolumeMaximumBytes>;
 
@@ -40,16 +41,12 @@ fn storage_error(error: super::PluginError) -> ployz_core::RpcError {
 }
 
 impl VolumeStorage {
-    async fn capacity(&self) -> super::Result<StorageCapacity> {
-        let pool = self
-            .pool
-            .admit(super::pool::UnlabeledBacking::Preserve)
-            .await?;
+    async fn capacity(&self, pool: Option<&MachinePool>) -> super::Result<StorageCapacity> {
         let mut volumes = BTreeMap::new();
         let mut copies: BTreeMap<ployz_core::DockerVolumeName, ProvisionedCopy> = BTreeMap::new();
         let mut managed_used_bytes = 0u64;
         let mut slot_bound_bytes = 0u64;
-        if let Some(pool) = &pool {
+        if let Some(pool) = pool {
             let datasets = self.datasets(pool).await?;
             for dataset in &datasets {
                 let place = DatasetLayout::of(pool).place(&dataset.name);
@@ -105,8 +102,8 @@ impl VolumeStorage {
             }
         }
         Ok(StorageCapacity {
-            backing: self.pool.capacity_backing(pool.as_ref()).await?,
-            unmanaged_used_bytes: pool.as_ref().map_or(0, |pool| {
+            backing: self.pool.capacity_backing(pool).await?,
+            unmanaged_used_bytes: pool.map_or(0, |pool| {
                 pool.used_bytes().saturating_sub(managed_used_bytes)
             }),
             volumes,
@@ -121,13 +118,14 @@ impl VolumeStorage {
         tokio::spawn(async move {
             let _admission = admission;
             let _pool_guard = storage.pool.lock_mutation().await.map_err(unread)?;
-            let capacity = storage.capacity().await;
-            if storage.pool.one_usable().await.map_err(unread)?.is_none()
-                && storage.pool.disk_missing().map_err(unread)?
-            {
+            let pool = storage.pool.observe().await;
+            if !matches!(pool, Ok(Some(_))) && storage.pool.disk_missing().map_err(unread)? {
                 return Err(StorageCapacityError::PoolMissing.into_rpc_error());
             }
-            capacity.map_err(unread)
+            storage
+                .capacity(pool.map_err(unread)?.as_ref())
+                .await
+                .map_err(unread)
         })
         .await
         .unwrap_or_else(|error| Err(unknown(error)))
@@ -153,8 +151,15 @@ impl VolumeStorage {
         requested: &Volumes,
     ) -> Result<Vec<ployz_core::DockerVolumeName>, ployz_core::RpcError> {
         let _pool_guard = self.pool.lock_mutation().await.map_err(storage_error)?;
-        let mut capacity = self.capacity().await.map_err(unread)?;
-        let existing_pool = self.pool.one_usable().await.map_err(storage_error)?;
+        let existing_pool = self
+            .pool
+            .admit(super::pool::UnlabeledBacking::Preserve)
+            .await
+            .map_err(unread)?;
+        let mut capacity = self
+            .capacity(existing_pool.as_ref())
+            .await
+            .map_err(unread)?;
         let datasets = match &existing_pool {
             Some(pool) => self.datasets(pool).await.map_err(storage_error)?,
             None => Vec::new(),

@@ -472,3 +472,111 @@ impl Marks<'_> {
         Ok(())
     }
 }
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct RootRead {
+    guid: Option<String>,
+    promote: bool,
+    restored: bool,
+    generation: Option<String>,
+    rows: usize,
+}
+
+/// The properties [`VolumeStorage::root_reads`] asks for, one row each per dataset.
+const ROOT_READ_PROPERTIES: usize = 4;
+
+impl RootRead {
+    pub(super) fn hidden(&self) -> bool {
+        self.promote || self.restored
+    }
+
+    pub(super) fn incarnation(&self, dataset: &str) -> Result<ployz_core::VolumeIncarnation> {
+        let guid = self.guid.as_deref().unwrap_or_default();
+        let guid = guid.parse::<u64>().map_err(|error| {
+            PluginError::from(format!(
+                "{dataset} carries an unreadable guid {guid:?}: {error}"
+            ))
+        })?;
+        let generation = match &self.generation {
+            None => 0,
+            Some(value) => value.parse().map_err(|error| {
+                PluginError::from(format!(
+                    "{dataset} carries an unreadable {} {value:?}: {error}",
+                    Mark::Generation
+                ))
+            })?,
+        };
+        Ok(ployz_core::VolumeIncarnation::zfs(guid, generation))
+    }
+
+    pub(super) fn parse(output: &str) -> Result<std::collections::BTreeMap<String, Self>> {
+        let mut reads = std::collections::BTreeMap::<String, Self>::new();
+        for line in output.lines() {
+            let mut fields = line.split('\t');
+            let (Some(dataset), Some(property), Some(value), Some(source), None) = (
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+            ) else {
+                return Err(format!("zfs get printed a row Ployz doesn't read: {line:?}").into());
+            };
+            let read = reads.entry(dataset.to_owned()).or_default();
+            read.rows += 1;
+            let set = value != "-";
+            match property {
+                "guid" => read.guid = set.then(|| value.to_owned()),
+                _ if property == Mark::Promote.name() => read.promote = set,
+                _ if property == Mark::Restored.name() => read.restored = set,
+                _ if property == Mark::Generation.name() => {
+                    read.generation =
+                        (source == "local" && set && !value.is_empty()).then(|| value.to_owned());
+                }
+                _ => {
+                    return Err(format!(
+                        "zfs get printed a property Ployz didn't ask for: {line:?}"
+                    )
+                    .into());
+                }
+            }
+        }
+        // A root missing a row would read as not hidden, so a cut listing shows nothing.
+        if let Some((dataset, _)) = reads
+            .iter()
+            .find(|(_, read)| read.rows != ROOT_READ_PROPERTIES)
+        {
+            return Err(format!("zfs get printed only part of {dataset}'s properties").into());
+        }
+        Ok(reads)
+    }
+}
+
+impl VolumeStorage {
+    pub(super) async fn root_reads(
+        &self,
+        parent: &str,
+    ) -> Result<std::collections::BTreeMap<String, RootRead>> {
+        let properties = format!(
+            "guid,{},{},{}",
+            Mark::Promote.name(),
+            Mark::Restored.name(),
+            Mark::Generation.name()
+        );
+        RootRead::parse(
+            &self
+                .zfs_listing(&[
+                    "get",
+                    "-H",
+                    "-r",
+                    "-t",
+                    "filesystem",
+                    "-o",
+                    "name,property,value,source",
+                    &properties,
+                    parent,
+                ])
+                .await?,
+        )
+    }
+}

@@ -12,6 +12,18 @@ use ployz_core::{
 };
 use serde::{Deserialize, Serialize};
 
+/// A Volume as Docker's Get and List read it from the plugin, and as
+/// [`VOLUME_STATUSES_ROUTE`] answers it.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PluginVolume {
+    #[serde(rename = "Name")]
+    pub name: String,
+    #[serde(rename = "Mountpoint")]
+    pub mountpoint: String,
+    #[serde(rename = "Status")]
+    pub status: crate::VolumePluginStatus,
+}
+
 /// The plugin's words, after a Volume's name, for a root it refused because a Container
 /// that mounts the name expects other data. The daemon reads them back out of Docker's
 /// refusal of a create.
@@ -32,6 +44,8 @@ pub const STORAGE_DEMOTE_ROUTE: &str = "Storage.Demote";
 pub const STORAGE_SEAL_ROUTE: &str = "Storage.Seal";
 /// One Volume as the plugin finds it.
 pub const VOLUME_INSPECT_ROUTE: &str = "Volume.Inspect";
+/// Every Volume Docker's Get would show, each as Get shows it.
+pub const VOLUME_STATUSES_ROUTE: &str = "Volume.Statuses";
 /// A Volume created from a seed.
 pub const VOLUME_SEED_ROUTE: &str = "Volume.Seed";
 /// A Volume created from a seed a person's Copy step approved, carrying the step's birth.

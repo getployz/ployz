@@ -4,6 +4,7 @@ use crate::{
     VolumePluginStatus,
     dataset_layout::{DatasetLayout, MOUNT_ROOT},
     machine_pool::MachinePool,
+    volume_copy::PluginVolume,
 };
 use axum::{
     Json,
@@ -31,10 +32,20 @@ impl VolumeStorage {
             .pool
             .admit(super::pool::UnlabeledBacking::Preserve)
             .await?;
+        Ok((guard, self.held_imported(pool)?))
+    }
+
+    async fn observed_pool(&self) -> Result<(std::fs::File, Option<MachinePool>)> {
+        let guard = self.pool.lock_mutation().await?;
+        let pool = self.pool.observe().await?;
+        Ok((guard, self.held_imported(pool)?))
+    }
+
+    fn held_imported(&self, pool: Option<MachinePool>) -> Result<Option<MachinePool>> {
         if pool.is_none() && self.pool.has_held_a_pool()? {
             return Err(PluginError::HeldPoolNotImported);
         }
-        Ok((guard, pool))
+        Ok(pool)
     }
 
     async fn remove(&self, name: &VolumeName) -> Result<()> {
@@ -63,7 +74,7 @@ impl VolumeStorage {
     }
 
     async fn inspect(&self, name: &VolumeName) -> Result<Option<PluginVolume>> {
-        let (_pool_guard, pool) = self.imported_pool().await?;
+        let (_pool_guard, pool) = self.observed_pool().await?;
         let Some(pool) = pool else {
             return Ok(None);
         };
@@ -125,21 +136,25 @@ impl VolumeStorage {
     async fn list(&self) -> Result<Vec<PluginVolume>> {
         let _guard = self.mutation.lock().await;
         let _pool_guard = self.pool.lock_mutation().await?;
-        let Some(pool) = self
-            .pool
-            .admit(super::pool::UnlabeledBacking::Preserve)
-            .await?
-        else {
+        let Some(pool) = self.pool.observe().await? else {
             return Ok(Vec::new());
         };
         let datasets = self.datasets(&pool).await?;
         let layout = DatasetLayout::of(&pool);
         let root_name = layout.root_parent();
-        let root = datasets.iter().find(|dataset| dataset.name == root_name);
-        if let Some(root) = root {
-            root.require_mountpoint(MOUNT_ROOT)?;
-            root.require_writable()?;
-        }
+        let Some(root) = datasets.iter().find(|dataset| dataset.name == root_name) else {
+            let prefix = format!("{root_name}/");
+            if datasets
+                .iter()
+                .any(|dataset| dataset.name.starts_with(&prefix))
+            {
+                return Err(format!("ZFS did not report managed root dataset {root_name}").into());
+            }
+            return Ok(Vec::new());
+        };
+        root.require_mountpoint(MOUNT_ROOT)?;
+        root.require_writable()?;
+        let reads = self.root_reads(&root_name).await?;
         let prefix = format!("{root_name}/");
         let mut volumes = Vec::new();
         for dataset in &datasets {
@@ -153,15 +168,17 @@ impl VolumeStorage {
                 )
                 .into());
             }
-            if root.is_none() {
-                return Err(format!("ZFS did not report managed root dataset {root_name}").into());
-            }
             let name = name.parse::<VolumeName>()?;
             dataset.require_provisioned(&name)?;
-            if self.marks(&dataset.name).hidden().await? {
+            let read = reads.get(&dataset.name).ok_or_else(|| {
+                PluginError::from(format!("zfs get printed no row for {}", dataset.name))
+            })?;
+            if read.hidden() {
                 continue;
             }
-            volumes.push(PluginVolume::new(&name, dataset));
+            let mut volume = PluginVolume::new(&name, dataset);
+            volume.status.observe(read.incarnation(&dataset.name));
+            volumes.push(volume);
         }
         Ok(volumes)
     }
@@ -194,6 +211,12 @@ pub(super) async fn get(
     Ok(Json(GetResponse { volume, error }))
 }
 
+pub(super) async fn statuses(
+    State(storage): State<VolumeStorage>,
+) -> Json<std::result::Result<Vec<PluginVolume>, ployz_core::RpcError>> {
+    Json(storage.list().await.map_err(ployz_core::RpcError::from))
+}
+
 pub(super) async fn list(State(storage): State<VolumeStorage>) -> Json<ListResponse> {
     match storage.list().await {
         Ok(volumes) => Json(ListResponse {
@@ -221,16 +244,6 @@ pub(super) struct ListResponse {
     volumes: Vec<PluginVolume>,
     #[serde(rename = "Err")]
     error: String,
-}
-
-#[derive(Serialize)]
-struct PluginVolume {
-    #[serde(rename = "Name")]
-    name: String,
-    #[serde(rename = "Mountpoint")]
-    mountpoint: String,
-    #[serde(rename = "Status")]
-    status: VolumePluginStatus,
 }
 
 impl PluginVolume {

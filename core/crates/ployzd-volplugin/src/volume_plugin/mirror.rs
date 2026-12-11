@@ -675,7 +675,7 @@ impl VolumeStorage {
             return Ok(Vec::new());
         };
         let layout = DatasetLayout::of(&pool);
-        let mut found = Vec::new();
+        let mut roots = BTreeMap::new();
         for dataset in self.datasets(&pool).await? {
             let Some(name) = layout.place(&dataset.name).writer_root() else {
                 continue;
@@ -688,23 +688,69 @@ impl VolumeStorage {
             {
                 continue;
             }
-            let snapshots = self.snapshots(&dataset.name).await?;
-            let mut tags: BTreeMap<String, Vec<Snapshot>> = BTreeMap::new();
-            for (snapshot, tag) in self.holds_on(&dataset.name, &snapshots).await? {
-                if !tag.starts_with(HOLD_PREFIX) {
-                    continue;
-                }
-                if let Some(held) = snapshots.iter().find(|listed| listed.name == snapshot) {
-                    tags.entry(tag).or_default().push(held.clone());
-                }
-            }
-            found.extend(tags.into_iter().map(|(tag, snapshots)| MirrorHold {
-                name: wire.clone(),
-                tag,
-                snapshots,
-            }));
+            roots.insert(dataset.name, wire);
         }
-        Ok(found)
+        if roots.is_empty() {
+            return Ok(Vec::new());
+        }
+        let listed = HeldSnapshot::parse(
+            &self
+                .zfs_listing(&[
+                    "list",
+                    "-Hp",
+                    "-t",
+                    "snapshot",
+                    "-o",
+                    "name,guid,creation,userrefs",
+                    "-S",
+                    "createtxg",
+                    "-r",
+                    &layout.root_parent(),
+                ])
+                .await?,
+        )?;
+        let held: Vec<String> = listed
+            .iter()
+            .filter(|listed| listed.held && roots.contains_key(&listed.dataset))
+            .map(|listed| format!("{}@{}", listed.dataset, listed.snapshot.name))
+            .collect();
+        if held.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut args = vec!["holds", "-H"];
+        args.extend(held.iter().map(String::as_str));
+        let mut tags_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for line in self.zfs_listing(&args).await?.lines() {
+            let mut fields = line.split('\t');
+            if let (Some(snapshot), Some(tag)) = (fields.next(), fields.next())
+                && tag.starts_with(HOLD_PREFIX)
+            {
+                tags_of
+                    .entry(snapshot.to_owned())
+                    .or_default()
+                    .push(tag.to_owned());
+            }
+        }
+        let mut found: BTreeMap<(&str, String), Vec<Snapshot>> = BTreeMap::new();
+        for listed in &listed {
+            let full = format!("{}@{}", listed.dataset, listed.snapshot.name);
+            for tag in tags_of.get(&full).into_iter().flatten() {
+                found
+                    .entry((listed.dataset.as_str(), tag.clone()))
+                    .or_default()
+                    .push(listed.snapshot.clone());
+            }
+        }
+        Ok(found
+            .into_iter()
+            .filter_map(|((dataset, tag), snapshots)| {
+                Some(MirrorHold {
+                    name: roots.get(dataset)?.clone(),
+                    tag,
+                    snapshots,
+                })
+            })
+            .collect())
     }
 
     async fn holds_on(
@@ -952,5 +998,47 @@ mod tests {
         assert!(!replaces(Some(&passed), &stamp(4, 7)));
         assert!(replaces(Some(&stamp(4, 7)), &passed));
         assert!(!replaces(Some(&stamp_at(5, 1, 2)), &stamp(4, 9)));
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct HeldSnapshot {
+    dataset: String,
+    snapshot: Snapshot,
+    held: bool,
+}
+
+impl HeldSnapshot {
+    fn parse(output: &str) -> Result<Vec<Self>> {
+        let mut listed = Vec::new();
+        for line in output.lines() {
+            let invalid = || PluginError::from(format!("invalid ZFS snapshot output: {line}"));
+            let mut fields = line.split('\t');
+            let (Some(full_name), Some(guid), Some(created), Some(userrefs), None) = (
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+            ) else {
+                return Err(invalid());
+            };
+            let Some((dataset, name)) = full_name.split_once('@') else {
+                return Err(invalid());
+            };
+            let Ok(name) = name.parse::<SnapshotName>() else {
+                continue;
+            };
+            listed.push(Self {
+                dataset: dataset.to_owned(),
+                snapshot: Snapshot {
+                    name,
+                    guid: ployz_core::SnapshotGuid::new(guid.parse().map_err(|_| invalid())?),
+                    created_unix_seconds: created.parse().map_err(|_| invalid())?,
+                },
+                held: userrefs.parse::<u64>().map_err(|_| invalid())? > 0,
+            });
+        }
+        Ok(listed)
     }
 }
