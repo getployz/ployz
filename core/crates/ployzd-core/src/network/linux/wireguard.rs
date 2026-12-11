@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     io,
     net::{IpAddr, Ipv4Addr},
     path::Path,
@@ -321,9 +321,10 @@ pub(super) fn peer_changes<'peers>(
                     || current.persistent_keepalive_interval != peer.persistent_keepalive_interval)
         })
         .collect::<Vec<_>>();
+    let listed: HashSet<&Key> = planned.iter().map(|peer| &peer.public_key).collect();
     let (kept, removals): (Vec<_>, Vec<_>) = installed
         .keys()
-        .filter(|key| !planned.iter().any(|peer| &peer.public_key == *key))
+        .filter(|key| !listed.contains(key))
         .partition(|key| keeps_unlisted(key));
     let settled = kept.is_empty() && (set.replaces() || installed.is_empty() && planned.is_empty());
     PeerChanges {
@@ -442,7 +443,7 @@ impl NetworkPlane {
             return;
         }
         self.paths.set(peer.machine_id, path, report.rtt);
-        // The prober reports every known path each round; log only a change.
+        // The prober offers a path again until it is placed; log only a change.
         if before == Some(path) {
             return;
         }
@@ -753,7 +754,8 @@ impl NetworkPlane {
         self.routes.prune(&desired, &mut IpRoute);
     }
 
-    pub(super) fn audit_routes(&mut self) {
+    /// The `ip` listings run off the runtime; a repair writes inline, as rarely as drift.
+    pub(super) async fn audit_routes(&mut self) {
         let device = match self.wireguard.read_interface_data() {
             Ok(device) => device,
             Err(error) => {
@@ -770,8 +772,15 @@ impl NetworkPlane {
             &mut self.lowered,
             self.machine.subnet.gateway().0,
         );
-        for family in [Family::V4, Family::V6] {
-            let table = kernel_routes(family)
+        let Ok(tables) = tokio::task::spawn_blocking(|| {
+            [Family::V4, Family::V6].map(|family| (family, kernel_routes(family)))
+        })
+        .await
+        else {
+            return;
+        };
+        for (family, table) in tables {
+            let table = table
                 .inspect_err(|error| {
                     eprintln!(
                         "failed to read the {family} routes on {WIREGUARD_INTERFACE_NAME}, so each is written again: {error}",

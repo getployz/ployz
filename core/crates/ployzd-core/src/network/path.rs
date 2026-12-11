@@ -19,32 +19,37 @@
 //! over the mesh. A short window of those times is the RTT `server show` prints (#3502):
 //! Corrosion's own samples are whole milliseconds of each connection's minimum, so they
 //! read 0 on a fast path and never rise when it slows. The round's first echo is not timed:
-//! after a minute idle it pays to wake the path and can take ten times its steady round
-//! trip (#3528).
+//! after a round's wait idle it pays to wake the path and can take ten times its steady
+//! round trip (#3528).
 //!
 //! Bound (bet 3): a Machine-local loop acting only on its own routes. Each round, every
-//! [`PROBE_EVERY`], sends each peer one echo of its current MTU and one small timed echo.
-//! Only a lost one adds more: [`ATTEMPTS`] tries per size, one small echo and a binary search of about five
-//! sizes between [`MIN_MTU`] and the MTU. A lowered peer is probed at full size every
-//! [`RAISE_EVERY`].
+//! [`PROBE_EVERY`], sends each peer one echo of its current MTU and one small timed echo,
+//! [`IN_FLIGHT`] peers at a time over one socket. A peer new to the mesh gets its round as
+//! soon as it joins. Only a lost echo adds more: [`ATTEMPTS`] tries per size, one small echo
+//! and a binary search of about five sizes between [`MIN_MTU`] and the MTU. A lowered peer
+//! is probed at full size every [`RAISE_EVERY`].
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     future::Future,
     io,
     net::{Ipv6Addr, SocketAddrV6},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU16, Ordering},
+    },
     time::{Duration, SystemTime},
 };
 
-use futures_util::future::join_all;
+use futures_util::StreamExt;
 use ployz_core::{
     LargePackets, MachineId, MachineName, PathObservation, RttStatistics, WireGuardObservation,
 };
 use rustix::net::{RecvFlags, SendFlags, sockopt::Ipv6PathMtuDiscovery};
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::{
-    sync::{mpsc, watch},
+    io::unix::AsyncFd,
+    sync::{mpsc, oneshot, watch},
     time::Instant,
 };
 use tokio_util::sync::CancellationToken;
@@ -52,7 +57,9 @@ use tokio_util::sync::CancellationToken;
 use super::{PEER_DOWN_INTERVAL, PeerStatus, WIREGUARD_INTERFACE_NAME};
 
 /// How often each peer's path is probed.
-pub(super) const PROBE_EVERY: Duration = Duration::from_secs(60);
+pub(super) const PROBE_EVERY: Duration = Duration::from_secs(5 * 60);
+/// Peers probed at once in a round.
+const IN_FLIGHT: usize = 16;
 /// How often a peer whose MTU was lowered is probed at the full MTU again.
 pub(super) const RAISE_EVERY: Duration = Duration::from_secs(10 * 60);
 /// The smallest MTU IPv6 allows, and so the lowest the management route can take.
@@ -69,11 +76,11 @@ const IPV6_HEADER: u32 = 40;
 const ICMP_HEADER: u32 = 8;
 const ECHO_REQUEST: u8 = 128;
 const ECHO_REPLY: u8 = 129;
-/// Round trips kept per peer: about five minutes at one per round.
-const RTT_SAMPLES: usize = 5;
+/// Round trips kept per peer: one per round.
+const RTT_SAMPLES: usize = 3;
 /// How long a round trip counts. A peer whose echoes stop coming back reads as unmeasured
 /// once its last one is this old, rather than keeping an RTT nobody measured lately.
-const RTT_FRESH: Duration = Duration::from_secs(60 * (RTT_SAMPLES as u64 + 1));
+const RTT_FRESH: Duration = Duration::from_secs(PROBE_EVERY.as_secs() * (RTT_SAMPLES as u64 + 1));
 
 /// This Machine's latest path observation of each peer, its recent round trips and its
 /// WireGuard view, written by the network plane and read by the Machine API.
@@ -97,11 +104,16 @@ struct Judged {
     at: SystemTime,
 }
 
-/// The network plane polls every second; a judgment it hasn't confirmed for this long, as
-/// when the device can't be read, says nothing.
-const JUDGMENT_FRESH: Duration = Duration::from_secs(10);
+/// The network plane polls every five seconds; a judgment it hasn't confirmed for this
+/// long, as when the device can't be read, says nothing.
+const JUDGMENT_FRESH: Duration = Duration::from_secs(15);
 
 impl PeerPath {
+    fn sample(&mut self, rtt: Duration, now: std::time::Instant) {
+        self.rtts.push_front((now, rtt));
+        self.rtts.truncate(RTT_SAMPLES);
+    }
+
     fn rtt_at(&self, now: std::time::Instant) -> Option<RttStatistics> {
         let samples = self
             .rtts
@@ -145,8 +157,17 @@ impl PathBook {
         let peer = paths.entry(machine_id).or_default();
         peer.path = Some(path);
         if let Some(rtt) = rtt {
-            peer.rtts.push_front((now, rtt));
-            peer.rtts.truncate(RTT_SAMPLES);
+            peer.sample(rtt, now);
+        }
+    }
+
+    /// Record a round trip to a peer whose path is in place; none for a peer the plane
+    /// dropped or never placed.
+    fn sample(&self, machine_id: &MachineId, rtt: Duration) {
+        if let Some(peer) = self.paths().get_mut(machine_id)
+            && peer.path.is_some()
+        {
+            peer.sample(rtt, std::time::Instant::now());
         }
     }
 
@@ -355,12 +376,14 @@ impl PeerState {
     }
 }
 
-/// Probe every peer's path each [`PROBE_EVERY`] and report each known path to `reports`
-/// every round, not only on change: the plane applies a report idempotently, so one it
-/// could not place, as during a join, is simply placed by the next round.
+/// Probe every peer's path each [`PROBE_EVERY`], and a peer new to the mesh at once. A
+/// round trip on a path the plane already holds goes straight into `paths`. Any other
+/// path goes to `reports` for the plane to place, until `paths` shows it placed, so one
+/// it could not place, as during a join, is offered again the next round.
 pub(super) async fn probe_paths(
     mut peers: watch::Receiver<Vec<ProbedPeer>>,
     full: u32,
+    paths: PathBook,
     reports: mpsc::Sender<PathReport>,
     shutdown: CancellationToken,
 ) {
@@ -368,29 +391,66 @@ pub(super) async fn probe_paths(
     let mut ticker = tokio::time::interval(PROBE_EVERY);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        tokio::select! {
+        let every = tokio::select! {
             biased;
             () = shutdown.cancelled() => return,
-            _ = ticker.tick() => {}
-        }
-        let round = peers.borrow_and_update().clone();
-        states.retain(|machine_id, _| round.iter().any(|peer| peer.machine_id == *machine_id));
-        let now = Instant::now();
-        let checks = round.iter().map(|peer| {
-            let state = states.entry(peer.machine_id).or_insert(PeerState {
-                path: None,
-                raise_at: now,
-            });
-            let current = state.mtu(full);
-            let try_full = state.raise_due(full, now);
-            let address = peer.address;
-            async move {
-                let (finding, rtt) =
-                    probe(|size| passes(address, size), full, current, try_full).await;
-                (peer, finding, rtt)
+            _ = ticker.tick() => true,
+            changed = peers.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                false
             }
-        });
-        for (peer, finding, rtt) in join_all(checks).await {
+        };
+        let mesh = peers.borrow_and_update().clone();
+        states.retain(|machine_id, _| mesh.iter().any(|peer| peer.machine_id == *machine_id));
+        let round: Vec<ProbedPeer> = mesh
+            .into_iter()
+            .filter(|peer| every || !states.contains_key(&peer.machine_id))
+            .collect();
+        if round.is_empty() {
+            continue;
+        }
+        let prober = match Prober::open() {
+            Ok(prober) => prober,
+            Err(error) => {
+                eprintln!(
+                    "path probes could not open their socket: {error}",
+                    error = ployz_core::error_chain::inline(&error),
+                );
+                continue;
+            }
+        };
+        let now = Instant::now();
+        let planned: Vec<(ProbedPeer, u32, bool)> = round
+            .into_iter()
+            .map(|peer| {
+                let state = states.entry(peer.machine_id).or_insert(PeerState {
+                    path: None,
+                    raise_at: now,
+                });
+                let current = state.mtu(full);
+                let try_full = state.raise_due(full, now);
+                (peer, current, try_full)
+            })
+            .collect();
+        let prober = &prober;
+        let checks = planned
+            .into_iter()
+            .map(|(peer, current, try_full)| async move {
+                let address = peer.address;
+                let (finding, rtt) =
+                    probe(|size| prober.passes(address, size), full, current, try_full).await;
+                (peer, finding, rtt)
+            });
+        let found = prober
+            .while_receiving(
+                futures_util::stream::iter(checks)
+                    .buffer_unordered(IN_FLIGHT)
+                    .collect::<Vec<_>>(),
+            )
+            .await;
+        for (peer, finding, rtt) in found {
             let Some(state) = states.get_mut(&peer.machine_id) else {
                 continue;
             };
@@ -398,6 +458,12 @@ pub(super) async fn probe_paths(
             let Some(path) = state.path else {
                 continue;
             };
+            if paths.get(&peer.machine_id) == Some(path) {
+                if let Some(rtt) = rtt {
+                    paths.sample(&peer.machine_id, rtt);
+                }
+                continue;
+            }
             let report = PathReport {
                 machine_id: peer.machine_id,
                 path,
@@ -410,67 +476,146 @@ pub(super) async fn probe_paths(
     }
 }
 
-/// The round trip of the first of [`ATTEMPTS`] echoes of `size` bytes to `address` to come
-/// back, or none if none did.
-async fn passes(address: Ipv6Addr, size: u32) -> Option<Duration> {
-    for _ in 0..ATTEMPTS {
-        match tokio::task::spawn_blocking(move || echo(address, size, REPLY_WAIT)).await {
-            Ok(Ok(Some(rtt))) => return Some(rtt),
-            Ok(Ok(None)) => {}
-            Ok(Err(error)) => {
-                eprintln!(
-                    "path probe to {address} could not send: {error}",
-                    error = ployz_core::error_chain::inline(&error),
-                );
-                return None;
-            }
-            Err(_) => return None,
-        }
-    }
-    None
+/// One raw ICMPv6 socket on the mesh interface that a round's echoes share. Each
+/// reply goes to the echo waiting on its sequence. A socket lasts one round, so a
+/// WireGuard device made again since is the one probed.
+struct Prober {
+    socket: AsyncFd<Socket>,
+    identifier: u16,
+    sequence: AtomicU16,
+    /// Each echo awaiting its reply, by sequence, with the peer it was sent to.
+    waiting: Mutex<HashMap<u16, (Ipv6Addr, oneshot::Sender<std::time::Instant>)>>,
 }
 
-/// Send one ICMPv6 echo of `size` bytes over the WireGuard interface and wait up to `wait`
-/// for its reply, returning the round trip. The socket probes past the route MTU this plane
-/// may have lowered, and never fragments, so the echo crosses at exactly `size` or not at all.
-fn echo(address: Ipv6Addr, size: u32, wait: Duration) -> io::Result<Option<Duration>> {
-    let socket = Socket::new(Domain::IPV6, Type::RAW, Some(Protocol::ICMPV6))?;
-    socket.bind_device(Some(WIREGUARD_INTERFACE_NAME.as_bytes()))?;
-    rustix::net::sockopt::set_ipv6_mtu_discover(&socket, Ipv6PathMtuDiscovery::PROBE)?;
-    let identifier = fastrand::u16(..);
-    let sequence = fastrand::u16(..);
-    let request = echo_request(identifier, sequence, size);
-    // Before the send: a thread descheduled after it would start the clock after the reply.
-    let sent = std::time::Instant::now();
-    rustix::net::sendto(
-        &socket,
-        &request,
-        SendFlags::empty(),
-        &SocketAddrV6::new(address, 0, 0, 0),
-    )?;
-    let deadline = sent + wait;
-    let mut reply = vec![0_u8; request.len().max(64)];
-    loop {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        if left.is_zero() {
-            return Ok(None);
+impl Prober {
+    /// The socket probes past the route MTU this plane may have lowered, and never
+    /// fragments, so an echo crosses at exactly its size or not at all.
+    fn open() -> io::Result<Self> {
+        let socket = Socket::new(Domain::IPV6, Type::RAW, Some(Protocol::ICMPV6))?;
+        socket.bind_device(Some(WIREGUARD_INTERFACE_NAME.as_bytes()))?;
+        rustix::net::sockopt::set_ipv6_mtu_discover(&socket, Ipv6PathMtuDiscovery::PROBE)?;
+        socket.set_nonblocking(true)?;
+        Ok(Self {
+            socket: AsyncFd::new(socket)?,
+            identifier: fastrand::u16(..),
+            sequence: AtomicU16::new(fastrand::u16(..)),
+            waiting: Mutex::default(),
+        })
+    }
+
+    /// Run `probes` while this socket's replies reach them.
+    async fn while_receiving<T>(&self, probes: impl Future<Output = T>) -> T {
+        tokio::pin!(probes);
+        tokio::select! {
+            found = &mut probes => found,
+            error = self.receive() => {
+                eprintln!(
+                    "path probes stopped hearing replies: {error}",
+                    error = ployz_core::error_chain::inline(&error),
+                );
+                probes.await
+            }
         }
-        // Under a microsecond would round to a zero timeout, which blocks.
-        socket.set_read_timeout(Some(left.max(Duration::from_millis(1))))?;
-        let (received, _, from) =
-            match rustix::net::recvfrom(&socket, &mut reply[..], RecvFlags::empty()) {
-                Ok(received) => received,
-                Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => continue,
-                Err(error) => return Err(error.into()),
+    }
+
+    async fn receive(&self) -> io::Error {
+        let mut packet = vec![0_u8; 1 << 16];
+        loop {
+            let mut ready = match self.socket.readable().await {
+                Ok(ready) => ready,
+                Err(error) => return error,
             };
-        let from = from.and_then(|from| std::net::SocketAddr::try_from(from).ok());
-        if from.is_some_and(|from| from.ip() == address)
-            && reply
-                .get(..received)
-                .is_some_and(|packet| is_reply(packet, identifier, sequence))
-        {
-            return Ok(Some(sent.elapsed()));
+            let received = ready.try_io(|socket| {
+                rustix::net::recvfrom(socket.get_ref(), &mut packet[..], RecvFlags::empty())
+                    .map_err(io::Error::from)
+            });
+            let at = std::time::Instant::now();
+            let (length, from) = match received {
+                Ok(Ok((length, _, from))) => (length, from),
+                Ok(Err(error)) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Ok(Err(error)) => return error,
+                Err(_would_block) => continue,
+            };
+            let from = from
+                .and_then(|from| std::net::SocketAddr::try_from(from).ok())
+                .map(|from| from.ip());
+            let Some(sequence) = packet
+                .get(..length)
+                .and_then(|packet| reply_sequence(packet, self.identifier))
+            else {
+                continue;
+            };
+            let mut waiting = self.waiting();
+            if waiting
+                .get(&sequence)
+                .is_some_and(|(address, _)| from == Some((*address).into()))
+                && let Some((_, replied)) = waiting.remove(&sequence)
+            {
+                let _ = replied.send(at);
+            }
         }
+    }
+
+    /// The round trip of the first of [`ATTEMPTS`] echoes of `size` bytes to `address` to
+    /// come back, or none if none did.
+    async fn passes(&self, address: Ipv6Addr, size: u32) -> Option<Duration> {
+        for _ in 0..ATTEMPTS {
+            match self.echo(address, size).await {
+                Ok(Some(rtt)) => return Some(rtt),
+                Ok(None) => {}
+                Err(error) => {
+                    eprintln!(
+                        "path probe to {address} could not send: {error}",
+                        error = ployz_core::error_chain::inline(&error),
+                    );
+                    return None;
+                }
+            }
+        }
+        None
+    }
+
+    /// Send one echo of `size` bytes and wait up to [`REPLY_WAIT`] for its reply,
+    /// returning the round trip.
+    async fn echo(&self, address: Ipv6Addr, size: u32) -> io::Result<Option<Duration>> {
+        let sequence = self.sequence.fetch_add(1, Ordering::Relaxed);
+        let (replied, reply) = oneshot::channel();
+        self.waiting().insert(sequence, (address, replied));
+        let request = echo_request(self.identifier, sequence, size);
+        // Before the send: a task descheduled after it would start the clock after the reply.
+        let sent = std::time::Instant::now();
+        let outcome = match self.send(&request, address).await {
+            Ok(()) => Ok(tokio::time::timeout(REPLY_WAIT, reply)
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .map(|at| at.saturating_duration_since(sent))),
+            Err(error) => Err(error),
+        };
+        self.waiting().remove(&sequence);
+        outcome
+    }
+
+    async fn send(&self, request: &[u8], address: Ipv6Addr) -> io::Result<()> {
+        let to = SocketAddrV6::new(address, 0, 0, 0);
+        loop {
+            let mut ready = self.socket.writable().await?;
+            if let Ok(sent) = ready.try_io(|socket| {
+                rustix::net::sendto(socket.get_ref(), request, SendFlags::empty(), &to)
+                    .map_err(io::Error::from)
+            }) {
+                return sent.map(drop);
+            }
+        }
+    }
+
+    fn waiting(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<u16, (Ipv6Addr, oneshot::Sender<std::time::Instant>)>>
+    {
+        self.waiting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -485,13 +630,13 @@ fn echo_request(identifier: u16, sequence: u16, size: u32) -> Vec<u8> {
     packet
 }
 
-fn is_reply(packet: &[u8], identifier: u16, sequence: u16) -> bool {
-    let [kind, _code, _checksum @ .., i0, i1, s0, s1] = packet.get(..8).unwrap_or_default() else {
-        return false;
+/// The sequence of an echo reply to one of `identifier`'s requests.
+fn reply_sequence(packet: &[u8], identifier: u16) -> Option<u16> {
+    let [kind, _code, _checksum @ .., i0, i1, s0, s1] = packet.get(..8)? else {
+        return None;
     };
-    *kind == ECHO_REPLY
-        && [*i0, *i1] == identifier.to_be_bytes()
-        && [*s0, *s1] == sequence.to_be_bytes()
+    (*kind == ECHO_REPLY && [*i0, *i1] == identifier.to_be_bytes())
+        .then_some(u16::from_be_bytes([*s0, *s1]))
 }
 
 #[cfg(test)]
@@ -731,8 +876,8 @@ mod tests {
         if let Some(kind) = reply.first_mut() {
             *kind = ECHO_REPLY;
         }
-        assert!(is_reply(&reply, 7, 9));
-        assert!(!is_reply(&reply, 7, 10));
-        assert!(!is_reply(&request, 7, 9));
+        assert_eq!(reply_sequence(&reply, 7), Some(9));
+        assert_eq!(reply_sequence(&reply, 8), None);
+        assert_eq!(reply_sequence(&request, 7), None);
     }
 }

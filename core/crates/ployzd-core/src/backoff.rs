@@ -2,6 +2,11 @@
 
 use std::time::Duration;
 
+/// `delay` cut by up to half at random, so loops that failed together retry apart.
+pub(crate) fn jitter(delay: Duration) -> Duration {
+    delay.mul_f64(1.0 - fastrand::f64() / 2.0)
+}
+
 /// A delay that starts at `floor` and doubles on each take until it reaches `cap`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Doubling {
@@ -24,6 +29,11 @@ impl Doubling {
         let delay = self.next;
         self.next = (delay * 2).min(self.cap);
         delay
+    }
+
+    /// [`Self::take`], with [`jitter`].
+    pub(crate) fn take_jittered(&mut self) -> Duration {
+        jitter(self.take())
     }
 
     pub(crate) fn reset(&mut self) {
@@ -50,5 +60,13 @@ mod tests {
         );
         backoff.reset();
         assert_eq!(backoff.take(), secs(1));
+    }
+
+    #[test]
+    fn jitter_keeps_at_least_half_the_delay_and_never_adds() {
+        for _ in 0..1000 {
+            let jittered = super::jitter(secs(10));
+            assert!((secs(5)..=secs(10)).contains(&jittered), "{jittered:?}");
+        }
     }
 }

@@ -22,12 +22,17 @@ use super::{
     peers_for,
 };
 use crate::{
+    backoff::Doubling,
     corrosion::{MachineView, ReplicatedStore},
     machine::{LocalMachineBody, LocalMachineRecord, RecordOwner},
 };
 
 const NETWORK_MTU: u32 = 1420;
-const ROUTE_AUDIT_INTERVAL: Duration = Duration::from_secs(60);
+const ROUTE_AUDIT_INTERVAL: Duration = Duration::from_secs(5 * 60);
+/// How often the device is read for handshakes and roaming.
+const POLL_EVERY: Duration = Duration::from_secs(5);
+/// The longest an unsettled mesh waits before it reads the store and the device again.
+const PENDING_RETRY_CAP: Duration = Duration::from_secs(60);
 
 pub struct NetworkPlane {
     machine: Machine,
@@ -140,7 +145,9 @@ impl NetworkPlane {
 
     /// Keep the mesh matching the Machine view and the WireGuard device.
     ///
-    /// The device is polled every second: handshakes and endpoint roaming have no event.
+    /// The device is polled every [`POLL_EVERY`]: handshakes and endpoint roaming have no
+    /// event. A rebuild that leaves the mesh unsettled is tried again less often each time,
+    /// up to [`PENDING_RETRY_CAP`].
     /// An operator's endpoint from `choices` goes to WireGuard at once. The firewall is
     /// applied again every [`FIREWALL_INTERVAL`], since ufw-docker, a firewalld reload or a
     /// security agent can rewrite iptables at any time.
@@ -174,12 +181,15 @@ impl NetworkPlane {
         tokio::spawn(path::probe_paths(
             self.probed.subscribe(),
             self.mtu,
+            self.paths.clone(),
             reports,
             probing,
         ));
         let memory = EndpointMemory::new(local.clone());
         let mut pending = true;
-        let mut ticker = tokio::time::interval(Duration::from_secs(1));
+        let mut retry = Doubling::between(POLL_EVERY, PENDING_RETRY_CAP);
+        let mut retry_at = tokio::time::Instant::now();
+        let mut ticker = tokio::time::interval(POLL_EVERY);
         // A slow store read must not leave ticks queued ahead of operator choices.
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut audit = tokio::time::interval_at(
@@ -214,12 +224,16 @@ impl NetworkPlane {
                 Some(choice) = choices.recv() => self.apply_choice(choice, &memory).await,
                 Some(report) = path_reports.recv() => self.apply_path(report),
                 _ = ticker.tick() => {
-                    if pending {
+                    if pending && retry_at <= tokio::time::Instant::now() {
                         pending = !self.rebuild_latest(&replicated, &machines, &local, &memory).await?;
+                        retry_at = tokio::time::Instant::now() + retry.take_jittered();
                     }
                     self.poll_endpoints(&memory);
                 }
-                _ = audit.tick() => self.audit_routes(),
+                _ = audit.tick() => self.audit_routes().await,
+            }
+            if !pending {
+                retry.reset();
             }
         }
         if local.record().phase() == LocalMachinePhase::Resetting {

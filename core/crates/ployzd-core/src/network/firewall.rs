@@ -18,7 +18,7 @@ use super::{
     CORROSION_GOSSIP_PORT, DOCKER_NETWORK_NAME, MACHINE_API_PORT, NetworkError,
     TUNNEL_NETWORK_NAME, UNREGISTRY_PORT, WIREGUARD_INTERFACE_NAME, WIREGUARD_PORT,
     bridge::retired::{Fenced, Retired},
-    docker_firewall::Ipv6Off,
+    docker_firewall::{Dockerd, Ipv6Off},
 };
 
 const INPUT_CHAIN: &str = "PLOYZ-INPUT";
@@ -33,11 +33,21 @@ const RETIRED_CHAIN: &str = "PLOYZ-RETIRED";
 
 /// Each writer here moves hooks from a listing it read first, and a Build's
 /// fence runs beside the network's periodic re-apply. One writer at a time
-/// keeps that listing true when the restore lands. The count names the current
-/// [`Installed`] firewall: every install and every removal moves it on.
-static WRITER: Mutex<u64> = Mutex::new(0);
+/// keeps that listing true when the restore lands.
+static WRITER: Mutex<Writer> = Mutex::new(Writer {
+    generation: 0,
+    written: None,
+});
 
-pub(super) fn writer() -> MutexGuard<'static, u64> {
+pub(super) struct Writer {
+    /// Names the current [`Installed`] firewall: every install and every removal moves it on.
+    generation: u64,
+    /// The chains this firewall owns as the kernel listed them right after its last
+    /// write. A re-apply that finds them so, with every hook in place, writes nothing.
+    written: Option<String>,
+}
+
+pub(super) fn writer() -> MutexGuard<'static, Writer> {
     WRITER.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -73,6 +83,8 @@ pub struct Restored {
     /// The mesh's nat POSTROUTING RETURN, which Docker displaces with its own
     /// MASQUERADE each time it creates a network or restarts.
     pub behind_docker_nat: Vec<String>,
+    /// Whether the pass restored the policy; `false` when the kernel already held it.
+    pub wrote: bool,
 }
 
 impl Installed {
@@ -85,11 +97,18 @@ impl Installed {
     /// does.
     pub fn reapply(&self, retired: &Retired) -> Result<Option<Restored>, NetworkError> {
         let fenced = retired.fenced();
-        let generation = writer();
-        if *generation != self.generation {
+        let mut writer = writer();
+        if writer.generation != self.generation {
             return Ok(None);
         }
-        install(self.subnet, self.management_address, self.fence, &fenced).map(Some)
+        install(
+            self.subnet,
+            self.management_address,
+            self.fence,
+            &fenced,
+            &mut writer.written,
+        )
+        .map(Some)
     }
 }
 
@@ -117,11 +136,24 @@ pub fn apply_firewall_rules(
     retired: &Retired,
 ) -> Result<Installed, NetworkError> {
     let fenced = retired.fenced();
-    let mut generation = writer();
-    *generation += 1;
-    install(subnet, management_address, fence, &fenced)?;
+    let mut writer = writer();
+    writer.generation += 1;
+    writer.written = None;
+    install(
+        subnet,
+        management_address,
+        fence,
+        &fenced,
+        &mut writer.written,
+    )?;
+    // Nothing puts an earlier daemon's hooks back, so they go once, here.
+    for hook in hooks(subnet) {
+        if hook.place == Place::Retired {
+            hook.delete()?;
+        }
+    }
     Ok(Installed {
-        generation: *generation,
+        generation: writer.generation,
         subnet,
         management_address,
         fence,
@@ -133,10 +165,14 @@ fn install(
     management_address: ManagementAddress,
     fence: BridgeFence,
     fenced: &Fenced<'_>,
+    written: &mut Option<String>,
 ) -> Result<Restored, NetworkError> {
     let mut restored = Restored::default();
     let hooks = hooks(subnet);
     let placed = |place| hooks.iter().filter(move |hook: &&Hook| hook.place == place);
+    let dockerd = Dockerd::find();
+    let ipv4_listing = Listing::read("iptables")?;
+    let ipv6_listing = Listing::read("ip6tables")?;
     let gateway = subnet.gateway().0;
     let dns_port = dns::PORT;
     let mut ipv4 = mesh_ports();
@@ -146,58 +182,153 @@ fn install(
         ));
     }
     let mut ipv4_document =
-        Chain::input().document("iptables", &ipv4, &[], &mut restored.displaced)?;
+        Chain::input().document(&ipv4_listing, &ipv4, &[], &mut restored.displaced)?;
     ipv4_document.push_str(&format!("*filter\n{}COMMIT\n", retired_chain(fenced)));
     for hook in placed(Place::BehindDockerNat) {
-        ipv4_document.push_str(&hook.document(&mut restored.behind_docker_nat)?);
+        ipv4_document.push_str(&hook.document(&ipv4_listing, &mut restored.behind_docker_nat)?);
     }
     let moved = &mut restored.displaced;
-    ipv4_document.push_str(&sections("iptables", &hooks, moved)?);
+    ipv4_document.push_str(&sections(&ipv4_listing, &hooks, moved)?);
     // The tunnel's hook first, so the build hook's insert lands above it.
     ipv4_document.push_str(&tunnel_forward_document(
-        "iptables",
+        &ipv4_listing,
         &ipv4_tunnel_forwarding(),
         moved,
     )?);
     ipv4_document.push_str(&build_forward_document(
-        "iptables",
+        &ipv4_listing,
         &ipv4_build_forwarding(),
         moved,
     )?);
-    restore("iptables", &ipv4_document)?;
-    for hook in placed(Place::Appended) {
-        hook.append(moved);
-    }
-    for hook in placed(Place::Retired) {
-        hook.delete()?;
-    }
     let mut ipv6_document = Chain::input().document(
-        "ip6tables",
+        &ipv6_listing,
         &management_policy(management_address),
         &[],
         moved,
     )?;
-    if keeps_fence(fence, docker_ipv6_firewall())? {
+    if keeps_fence(fence, ipv6_firewall(&dockerd, &ipv6_listing))? {
         for hook in placed(Place::Fence) {
-            ipv6_document.push_str(&hook.document(moved)?);
+            ipv6_document.push_str(&hook.document(&ipv6_listing, moved)?);
         }
     }
-    ipv6_document.push_str(&sections("ip6tables", &hooks, moved)?);
+    ipv6_document.push_str(&sections(&ipv6_listing, &hooks, moved)?);
     // The tunnel's hook first, so the build hook's insert lands above it.
     ipv6_document.push_str(&tunnel_forward_document(
-        "ip6tables",
+        &ipv6_listing,
         &ipv6_tunnel_forwarding(),
         moved,
     )?);
     ipv6_document.push_str(&build_forward_document(
-        "ip6tables",
+        &ipv6_listing,
         &ipv6_build_forwarding(),
         moved,
     )?);
-    restore("ip6tables", &ipv6_document)?;
-    docker_forwards_through_user()?;
+    let in_place = restored.displaced.is_empty()
+        && restored.behind_docker_nat.is_empty()
+        && written.as_deref() == Some(owned(&ipv4_listing, &ipv6_listing).as_str());
+    if !in_place {
+        *written = None;
+        restore("iptables", &ipv4_document)?;
+        restore("ip6tables", &ipv6_document)?;
+        restored.wrote = true;
+        *written = Some(owned(
+            &Listing::read("iptables")?,
+            &Listing::read("ip6tables")?,
+        ));
+    }
+    for hook in placed(Place::Appended) {
+        hook.append(&ipv4_listing, &mut restored.displaced);
+    }
+    docker_forwards_through_user(dockerd.as_ref().ok(), &ipv4_listing)?;
     filter_bridged()?;
     Ok(restored)
+}
+
+/// One family's tables as `<program>-save` printed them, read once so a pass that finds
+/// everything in place forks nothing more. Its rules read as `-S` prints them.
+struct Listing {
+    program: &'static str,
+    text: String,
+}
+
+impl Listing {
+    fn read(program: &'static str) -> Result<Self, NetworkError> {
+        let output = super::checked_command(&format!("{program}-save"), &[])?;
+        Ok(Self {
+            program,
+            text: String::from_utf8_lossy(&output.stdout).into_owned(),
+        })
+    }
+
+    /// `table`'s chains and rules; empty when the family has no such table loaded.
+    fn table(&self, table: &str) -> &str {
+        let header = format!("*{table}");
+        let mut offset = 0;
+        let mut start = None;
+        for line in self.text.split_inclusive('\n') {
+            let end = offset + line.len();
+            match start {
+                None if line.trim_end() == header => start = Some(end),
+                Some(start) if line.trim_end() == "COMMIT" => return &self.text[start..offset],
+                _ => {}
+            }
+            offset = end;
+        }
+        start.map_or("", |start| &self.text[start..])
+    }
+
+    /// Each `-A` line of `chain` in `table`, in order.
+    fn rules(&self, table: &str, chain: &str) -> Vec<&str> {
+        let appended = format!("-A {chain}");
+        self.table(table)
+            .lines()
+            .filter(|line| {
+                line.strip_prefix(&appended)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+            })
+            .collect()
+    }
+
+    fn has_chain(&self, table: &str, chain: &str) -> bool {
+        let declared = format!(":{chain}");
+        self.table(table)
+            .lines()
+            .any(|line| line.split(' ').next() == Some(declared.as_str()))
+    }
+}
+
+/// The chains this firewall owns, as listed: their declarations without counters and
+/// their rules.
+fn owned(ipv4: &Listing, ipv6: &Listing) -> String {
+    let owns = |name: &str| {
+        [
+            INPUT_CHAIN,
+            RETIRED_CHAIN,
+            BUILD_FORWARD_CHAIN,
+            TUNNEL_FORWARD_CHAIN,
+        ]
+        .contains(&name)
+    };
+    let mut lines = String::new();
+    for listing in [ipv4, ipv6] {
+        lines.push_str(listing.program);
+        lines.push('\n');
+        for line in listing.text.lines() {
+            if let Some(chain) = line.strip_prefix(':') {
+                let name = chain.split(' ').next().unwrap_or_default();
+                if owns(name) {
+                    lines.push_str(&format!(":{name}\n"));
+                }
+            } else if line
+                .strip_prefix("-A ")
+                .is_some_and(|rule| owns(rule.split(' ').next().unwrap_or_default()))
+            {
+                lines.push_str(line);
+                lines.push('\n');
+            }
+        }
+    }
+    lines
 }
 
 /// A rule this firewall puts in a chain it doesn't own.
@@ -354,18 +485,17 @@ fn mesh_into_bridge() -> Hook {
 }
 
 fn sections(
-    program: &str,
+    listing: &Listing,
     hooks: &[Hook],
     moved: &mut Vec<String>,
 ) -> Result<String, NetworkError> {
     let first: Vec<&Hook> = hooks
         .iter()
-        .filter(|hook| hook.program == program && hook.place == Place::First)
+        .filter(|hook| hook.program == listing.program && hook.place == Place::First)
         .collect();
     let tables: BTreeSet<&str> = first.iter().map(|hook| hook.table).collect();
     let mut document = String::new();
     for table in tables {
-        let listing = xtables(program, &["-t", table, "-S"])?;
         let in_table: Vec<&Hook> = first
             .iter()
             .copied()
@@ -373,7 +503,7 @@ fn sections(
             .collect();
         document.push_str(&table_section(
             table,
-            &String::from_utf8_lossy(&listing.stdout),
+            listing.table(table),
             &in_table,
             moved,
         ));
@@ -428,8 +558,8 @@ impl Hook {
 
     /// Restore lines that put this hook first in its chain, in a section of their own;
     /// none when it already is.
-    fn document(&self, moved: &mut Vec<String>) -> Result<String, NetworkError> {
-        let moves = move_to_top(self.program, self.table, self.chain, &self.rule, moved)?;
+    fn document(&self, listing: &Listing, moved: &mut Vec<String>) -> Result<String, NetworkError> {
+        let moves = move_to_top(listing, self.table, self.chain, &self.rule, moved)?;
         Ok(if moves.is_empty() {
             moves
         } else {
@@ -440,8 +570,15 @@ impl Hook {
     /// Append this hook outside the policy's restore: a kernel without the TCPMSS target
     /// loses only the clamp, and the route MTU still covers the Machine's own TCP. An
     /// added hook is recorded in `moved`.
-    fn append(&self, moved: &mut Vec<String>) {
+    fn append(&self, listing: &Listing, moved: &mut Vec<String>) {
         let words = self.words();
+        let listed = format!("-A {} {}", self.chain, self.rule);
+        if listing
+            .rules(self.table, self.chain)
+            .contains(&listed.as_str())
+        {
+            return;
+        }
         let added = rule_exists(self.program, self.table, self.chain, &words).and_then(|exists| {
             if exists {
                 return Ok(false);
@@ -580,13 +717,15 @@ fn turn_on(family: &str, path: &str) -> Result<(), NetworkError> {
 
 /// Docker sends forwarded IPv4 through DOCKER-USER, where the mesh's accept hooks, only with
 /// its iptables firewall backend. Without that jump nothing this firewall hooks there runs.
-fn docker_forwards_through_user() -> Result<(), NetworkError> {
+fn docker_forwards_through_user(
+    dockerd: Option<&Dockerd>,
+    ipv4: &Listing,
+) -> Result<(), NetworkError> {
     // Docker keeps the old jump when it moves to nftables, so the jump alone proves nothing.
-    if let Some(cause) = super::docker_firewall::ipv4_off() {
+    if let Some(cause) = dockerd.and_then(Dockerd::ipv4_off) {
         return Err(NetworkError::DockerFirewallBackend { cause: Some(cause) });
     }
-    let listing = xtables("iptables", &["-t", "filter", "-S", "FORWARD"])?;
-    if forwards_through_user(&String::from_utf8_lossy(&listing.stdout)) {
+    if forwards_through_user(ipv4.table("filter")) {
         Ok(())
     } else {
         Err(NetworkError::DockerFirewallBackend { cause: None })
@@ -604,8 +743,18 @@ fn forwards_through_user(listing: &str) -> bool {
 /// the bridge gets no IPv6. The chain outlives a Docker restart that turns
 /// ip6tables off, so dockerd's own settings decide, and name the cause first.
 pub(super) fn docker_ipv6_firewall() -> Result<(), Ipv6Off> {
-    super::docker_firewall::docker_filters_ipv6()?;
+    Dockerd::find()?.filters_ipv6()?;
     if docker_user_chain() {
+        Ok(())
+    } else {
+        Err(Ipv6Off::NoDockerUserChain)
+    }
+}
+
+/// [`docker_ipv6_firewall`], from a pass's own reads.
+fn ipv6_firewall(dockerd: &Result<Dockerd, Ipv6Off>, ipv6: &Listing) -> Result<(), Ipv6Off> {
+    dockerd.as_ref().map_err(Clone::clone)?.filters_ipv6()?;
+    if ipv6.has_chain("filter", "DOCKER-USER") {
         Ok(())
     } else {
         Err(Ipv6Off::NoDockerUserChain)
@@ -623,7 +772,8 @@ pub(super) fn docker_user_chain() -> bool {
 /// Returns an error when ip6tables rejects the rule.
 pub(super) fn fence_container_ipv6() -> Result<(), NetworkError> {
     let _writer = writer();
-    let document = container_mesh_fence().document(&mut Vec::new())?;
+    let document =
+        container_mesh_fence().document(&Listing::read("ip6tables")?, &mut Vec::new())?;
     if document.is_empty() {
         Ok(())
     } else {
@@ -709,11 +859,11 @@ fn build_bridges() -> String {
 }
 
 fn build_forward_document(
-    program: &str,
+    listing: &Listing,
     rules: &[String],
     moved: &mut Vec<String>,
 ) -> Result<String, NetworkError> {
-    Chain::build_forward().document(program, rules, &[], moved)
+    Chain::build_forward().document(listing, rules, &[], moved)
 }
 
 /// The Tunnel Connector dials whatever origin its tunnel's routes name, and a tunnel
@@ -758,11 +908,11 @@ fn edge_returns(family: impl Fn(&str) -> bool) -> impl Iterator<Item = String> {
 /// which matches other interfaces, so neither reapply moves the other. Its document
 /// goes before the build one, whose insert at the top then lands above it.
 fn tunnel_forward_document(
-    program: &str,
+    listing: &Listing,
     rules: &[String],
     moved: &mut Vec<String>,
 ) -> Result<String, NetworkError> {
-    Chain::tunnel_forward().document(program, rules, &[Chain::build_forward().jump], moved)
+    Chain::tunnel_forward().document(listing, rules, &[Chain::build_forward().jump], moved)
 }
 
 const LINK_LOCAL: &str = "169.254.0.0/16";
@@ -790,11 +940,11 @@ pub fn fence_builder(fence: &ployz_build::Fence) -> Result<(), String> {
         ("iptables", ipv4_fence(fence), ipv4_build_forwarding()),
         ("ip6tables", ipv6_fence(fence), ipv6_build_forwarding()),
     ] {
-        chain
-            .document(program, &rules, &[], &mut moved)
-            .and_then(
-                |fence| Ok(fence + &build_forward_document(program, &forwarding, &mut moved)?),
-            )
+        Listing::read(program)
+            .and_then(|listing| {
+                let fence = chain.document(&listing, &rules, &[], &mut moved)?;
+                Ok(fence + &build_forward_document(&listing, &forwarding, &mut moved)?)
+            })
             .and_then(|document| restore(program, &document))
             .map_err(|error| ployz_core::error_chain::inline(&error))?;
     }
@@ -979,7 +1129,7 @@ impl Chain {
     /// leading rules among `ahead`.
     fn document(
         &self,
-        program: &str,
+        listing: &Listing,
         rules: &[String],
         ahead: &[String],
         moved: &mut Vec<String>,
@@ -994,7 +1144,7 @@ impl Chain {
         for rule in rules {
             document.push_str(&format!("-A {name} {rule}\n"));
         }
-        document.push_str(&move_behind(program, table, hook, jump, ahead, moved)?);
+        document.push_str(&move_behind(listing, table, hook, jump, ahead, moved)?);
         document.push_str("COMMIT\n");
         Ok(document)
     }
@@ -1019,32 +1169,27 @@ impl Chain {
 /// Restore lines that make `rule` the first in `chain`; none when it already is.
 /// A rule that needs them is recorded in `moved`.
 fn move_to_top(
-    program: &str,
+    listing: &Listing,
     table: &str,
     chain: &str,
     rule: &str,
     moved: &mut Vec<String>,
 ) -> Result<String, NetworkError> {
-    move_behind(program, table, chain, rule, &[], moved)
+    move_behind(listing, table, chain, rule, &[], moved)
 }
 
 /// Restore lines that put `rule` in `chain` right after the leading rules that are
 /// among `ahead`, so first but for them; none when it already is there.
 fn move_behind(
-    program: &str,
+    listing: &Listing,
     table: &str,
     chain: &str,
     rule: &str,
     ahead: &[String],
     moved: &mut Vec<String>,
 ) -> Result<String, NetworkError> {
-    let listing = xtables(program, &["-t", table, "-S", chain])?;
-    let listing = String::from_utf8_lossy(&listing.stdout);
     let appended = |rule: &str| format!("-A {chain} {rule}");
-    let rules = listing
-        .lines()
-        .filter(|line| line.starts_with("-A "))
-        .collect::<Vec<_>>();
+    let rules = listing.rules(table, chain);
     let leading = rules
         .iter()
         .take_while(|line| ahead.iter().any(|rule| **line == appended(rule)))
@@ -1055,7 +1200,9 @@ fn move_behind(
     moved.push(format!("{table} {chain}: {rule}"));
     let words: Vec<&str> = rule.split(' ').collect();
     let mut moves = String::new();
-    if rule_exists(program, table, chain, &words)? {
+    if rules.contains(&appended(rule).as_str())
+        || rule_exists(listing.program, table, chain, &words)?
+    {
         moves.push_str(&format!("-D {chain} {rule}\n"));
     }
     moves.push_str(&format!("-I {chain} {} {rule}\n", leading + 1));
@@ -1088,8 +1235,9 @@ pub(super) fn restore(program: &str, document: &str) -> Result<(), NetworkError>
 }
 
 pub(super) fn remove_firewall_rules(subnet: MachineSubnet) -> Result<(), NetworkError> {
-    let mut generation = writer();
-    *generation += 1;
+    let mut writer = writer();
+    writer.generation += 1;
+    writer.written = None;
     let mut failures = Vec::new();
     let mut attempt = |result: Result<(), NetworkError>| {
         if let Err(error) = result {
@@ -1512,25 +1660,25 @@ COMMIT
                 insert.extend(rule.split(' '));
                 xtables("iptables", &insert).unwrap();
             }
-            restore(
-                "iptables",
-                &build_forward_document("iptables", &ipv4_build_forwarding(), &mut Vec::new())
-                    .unwrap(),
-            )
-            .unwrap();
-            restore(
-                "ip6tables",
-                &build_forward_document("ip6tables", &ipv6_build_forwarding(), &mut Vec::new())
-                    .unwrap(),
-            )
-            .unwrap();
+            for (program, rules) in [
+                ("iptables", ipv4_build_forwarding()),
+                ("ip6tables", ipv6_build_forwarding()),
+            ] {
+                let listing = Listing::read(program).unwrap();
+                restore(
+                    program,
+                    &build_forward_document(&listing, &rules, &mut Vec::new()).unwrap(),
+                )
+                .unwrap();
+            }
             for (program, rules) in [
                 ("iptables", ipv4_tunnel_forwarding()),
                 ("ip6tables", ipv6_tunnel_forwarding()),
             ] {
+                let listing = Listing::read(program).unwrap();
                 restore(
                     program,
-                    &tunnel_forward_document(program, &rules, &mut Vec::new()).unwrap(),
+                    &tunnel_forward_document(&listing, &rules, &mut Vec::new()).unwrap(),
                 )
                 .unwrap();
             }
@@ -1549,7 +1697,8 @@ COMMIT
     }
 
     /// The periodic re-apply finds every hook where the install put it, the build
-    /// bridges' and the tunnel's in mangle FORWARD included, so it moves none.
+    /// bridges' and the tunnel's in mangle FORWARD included, so it moves none and
+    /// writes nothing, until another tool changes a chain the firewall owns.
     #[test]
     #[ignore = "needs root and ip netns"]
     fn reapplying_an_untouched_firewall_moves_nothing() {
@@ -1565,6 +1714,18 @@ COMMIT
             for _ in 0..2 {
                 let restored = installed.reapply(&Retired::off()).unwrap().unwrap();
                 assert_eq!(restored.displaced, Vec::<String>::new());
+                assert!(!restored.wrote, "an untouched firewall was written again");
+            }
+            for program in ["iptables", "ip6tables"] {
+                xtables(program, &["-A", INPUT_CHAIN, "-j", "ACCEPT"]).unwrap();
+                assert!(installed.reapply(&Retired::off()).unwrap().unwrap().wrote);
+                let listing = xtables(program, &["-S", INPUT_CHAIN]).unwrap().stdout;
+                assert!(
+                    !String::from_utf8(listing)
+                        .unwrap()
+                        .contains(&format!("-A {INPUT_CHAIN} -j ACCEPT")),
+                    "{program} kept a rule another tool added to the firewall's chain"
+                );
             }
             return;
         }
