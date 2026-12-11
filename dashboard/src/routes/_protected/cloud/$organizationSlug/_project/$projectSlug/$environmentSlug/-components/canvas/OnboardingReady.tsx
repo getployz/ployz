@@ -1,11 +1,10 @@
 import { useContext, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { createPortal } from "react-dom";
 import { Link, useParams } from "@tanstack/react-router";
 import type { DeploymentSummary, DomainRow, EnvironmentRef } from "@ployz/sdk";
 import { CheckIcon, ExternalLinkIcon } from "lucide-react";
 import { Button } from "#/components/ui/button";
-import { Input } from "#/components/ui/input";
-import { Label } from "#/components/ui/label";
 import { CopyButton } from "#/components/copy-button";
 import { Spinner } from "#/components/ui/spinner";
 import { DEPLOYMENT_ROUTE_TO, ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
@@ -14,10 +13,17 @@ import { useServers } from "#/modules/machines/use-servers";
 import { OnboardingCard, OnboardingStep, OnboardingSteps } from "#/modules/onboarding/onboarding-card";
 import { ConnectServer } from "#/modules/onboarding/connect-server";
 import { useFinishOnboarding } from "#/modules/onboarding/onboarding.hooks";
-import { typedSecrets } from "#/modules/sealing/typed-secrets";
+import { useCollectionScope } from "#/collections/use-collection-scope";
+import { RiskyLines } from "#/modules/deploy-approval/change-rows";
+import { isPending } from "#/modules/deploy-approval/deploy-tap";
+import { deployPlanQueryOptions } from "#/modules/deploy-approval/deploy-plan.queries";
+import { FieldGroup } from "#/components/ui/field";
+import { type Awaiting, typedSecrets } from "#/modules/sealing/typed-secrets";
+import { TypedSecretFields } from "#/modules/sealing/typed-secret-fields";
 import { templateLabel } from "#/modules/template-catalog/template-catalog";
 import { useCatalogTemplates } from "#/modules/template-catalog/template-catalog.queries";
 import { BottomBarSlot } from "./BottomBar";
+import type { DeployReview } from "./useStoreChangeActions";
 
 type Phase =
   | { kind: "empty" }
@@ -29,11 +35,9 @@ type Phase =
   | { kind: "attention"; reason: string | null }
   | { kind: "live"; url: string | null };
 
-export function OnboardingReady({ environment, environmentId, services, awaiting, empty, undeployed, admitting, inFlight, latest, progress, noServers, onDeploy }: {
+export function OnboardingReady({ environment, services, empty, undeployed, admitting, review, inFlight, latest, progress, noServers, onDeploy }: {
   environment: EnvironmentRef;
-  environmentId: string;
-  /** Secrets that still need a value, by Service name: the ones this tab doesn't hold are asked for above Deploy. */
-  awaiting: readonly { readonly service: string; readonly key: string }[];
+  review: DeployReview | null;
   services: readonly { readonly name: string; readonly template: { readonly id: string } | null }[];
   empty: boolean;
   undeployed: boolean;
@@ -54,6 +58,14 @@ export function OnboardingReady({ environment, environmentId, services, awaiting
   const label = appLabel(services, domain ?? null, catalog) ?? environment.project ?? "Your app";
   const phase = phaseOf({ empty, undeployed, noServers, admitting, inFlight, latest, progress, domain });
   const host = domain ? hostnameOf(domain) : null;
+  const scope = useCollectionScope();
+  const planned = useQuery({
+    ...deployPlanQueryOptions(params.organizationSlug, scope, { environment, services: [] }),
+    enabled: phase.kind === "ready",
+  }).data;
+  const pending = planned?.kind === "refused" && isPending(planned.details) ? planned.details : null;
+  const awaiting = pending === null ? []
+    : pending.pending.flatMap((item) => "input" in item && typedSecrets.get(pending.environment, item.service, item.key) === undefined ? [item] : []);
   if (slot === null) return null;
 
   if (!open) {
@@ -95,7 +107,7 @@ export function OnboardingReady({ environment, environmentId, services, awaiting
                 <ConnectServer organizationSlug={params.organizationSlug} />
               </OnboardingStep>
               <OnboardingStep n={4} state={noServers || phase.kind === "empty" ? "waiting" : "active"} label={host ? <>Live at <span className="font-mono">{host}</span></> : "Go live"}>
-                <GoLive phase={phase} label={label} admitting={admitting} environmentId={environmentId} awaiting={awaiting} onDeploy={onDeploy} />
+                <GoLive phase={phase} label={label} admitting={admitting} review={review} environment={pending?.environment ?? ""} awaiting={awaiting} onDeploy={onDeploy} />
               </OnboardingStep>
             </OnboardingSteps>
           )}
@@ -181,35 +193,41 @@ function ServerConnected() {
   return name ? <><span className="font-mono">{name}</span> connected</> : "Server connected";
 }
 
-function GoLive({ phase, label, admitting, environmentId, awaiting, onDeploy }: {
+function GoLive({ phase, label, admitting, review, environment, awaiting, onDeploy }: {
   phase: Phase;
   label: string;
   admitting: boolean;
-  environmentId: string;
-  awaiting: readonly { readonly service: string; readonly key: string }[];
+  review: DeployReview | null;
+  environment: string;
+  awaiting: readonly Awaiting[];
   onDeploy: () => void;
 }) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
-  const asked = awaiting.filter(({ service, key }) => typedSecrets.get(environmentId, service, key) === undefined);
-  const [typed, setTyped] = useState<Record<string, string>>({});
-  const nameOf = ({ service, key }: { service: string; key: string }) => `${service}.${key}`;
+  const [typed, setTyped] = useState<ReadonlyMap<string, string>>(new Map());
   const deploy = () => {
-    for (const secret of asked) typedSecrets.keep(environmentId, secret.service, secret.key, typed[nameOf(secret)] ?? "");
-    setTyped({});
+    for (const item of awaiting) typedSecrets.keep(environment, item.service, item.key, typed.get(item.input) ?? "");
+    setTyped(new Map());
     onDeploy();
   };
+  if (review !== null) {
+    return (
+      <div className="flex flex-col gap-3">
+        <RiskyLines draft={review.ask?.draft ?? null} names={review.ask?.names ?? new Map()} picks={review.ask?.picks ?? []} extra={review.extra} />
+        <div className="flex flex-wrap gap-2">
+          <Button autoFocus onClick={review.confirm}>Deploy {label}</Button>
+          <Button variant="outline" onClick={review.cancel}>Cancel</Button>
+        </div>
+      </div>
+    );
+  }
   switch (phase.kind) {
     case "ready":
       return (
         <form className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); deploy(); }}>
-          {asked.map((secret) => (
-            <div key={nameOf(secret)} className="flex flex-col gap-1.5">
-              <Label htmlFor={`awaiting-${nameOf(secret)}`} className="font-mono">{secret.key}</Label>
-              <Input id={`awaiting-${nameOf(secret)}`} type="password" autoComplete="new-password" value={typed[nameOf(secret)] ?? ""}
-                onChange={(event) => setTyped((prev) => ({ ...prev, [nameOf(secret)]: event.target.value }))} />
-            </div>
-          ))}
-          <Button type="submit" className="w-fit" disabled={admitting || asked.some((secret) => !typed[nameOf(secret)])}>
+          {awaiting.length > 0 ? (
+            <FieldGroup><TypedSecretFields awaiting={awaiting} values={typed} onChange={setTyped} /></FieldGroup>
+          ) : null}
+          <Button type="submit" className="w-fit" disabled={admitting || awaiting.some((item) => !typed.get(item.input))}>
             Deploy {label}
           </Button>
         </form>

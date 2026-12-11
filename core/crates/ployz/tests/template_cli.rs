@@ -693,7 +693,7 @@ fn a_template_installed_before_any_server_waits_for_its_typed_secret_and_refuses
     let wire = recorded.lock().unwrap();
     assert_eq!(wire.writes.len(), 1, "writes: {:?}", wire.writes);
     assert!(
-        wire.writes[0].contains(r#""awaitInput":true"#),
+        wire.writes[0].contains(r#":API_KEY"}"#) && wire.writes[0].contains("awaitInput"),
         "write: {}",
         wire.writes[0]
     );

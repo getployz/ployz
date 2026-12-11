@@ -51,6 +51,7 @@ fn pending(refused: &ployz_core::RpcError) -> Result<Option<Vec<Change>>, Error>
         return Ok(None);
     };
     let mut changes = Vec::new();
+    let mut answers = std::collections::BTreeMap::<String, String>::new();
     for item in listed {
         let field = |name: &str| item.get(name).and_then(Value::as_str);
         let (Some(service), Some(key)) = (field("service"), field("key")) else {
@@ -61,10 +62,20 @@ fn pending(refused: &ployz_core::RpcError) -> Result<Option<Vec<Change>>, Error>
         };
         let value = match field("generated") {
             Some(generated) => json!({ "secret": { "generate": generated } }),
-            None if item.get("input") == Some(&Value::Bool(true)) => {
-                json!({ "secret": typed(service, key)? })
+            None => {
+                let Some(input) = field("input") else {
+                    return Ok(None);
+                };
+                let answer = match answers.get(input) {
+                    Some(answer) => answer.clone(),
+                    None => {
+                        let answer = typed(service, key)?;
+                        answers.insert(input.to_owned(), answer.clone());
+                        answer
+                    }
+                };
+                json!({ "secret": answer })
             }
-            None => return Ok(None),
         };
         changes.push(Change::Set { path, value });
     }

@@ -651,7 +651,7 @@ fn a_typed_secret_staged_before_any_server_refuses_every_deploy_until_set() {
     edit(
         &store,
         "web.env.ADMIN_PASSWORD",
-        json!({ "secret": { "awaitInput": true } }),
+        json!({ "secret": { "awaitInput": "install-1:ADMIN_PASSWORD" } }),
     )
     .unwrap();
     assert_eq!(
@@ -667,7 +667,7 @@ fn a_typed_secret_staged_before_any_server_refuses_every_deploy_until_set() {
     );
     assert_eq!(
         error.details["pending"],
-        json!([{ "service": "web", "id": uuid(3), "key": "ADMIN_PASSWORD", "input": true }])
+        json!([{ "service": "web", "id": uuid(3), "key": "ADMIN_PASSWORD", "input": "install-1:ADMIN_PASSWORD" }])
     );
 
     let typed =

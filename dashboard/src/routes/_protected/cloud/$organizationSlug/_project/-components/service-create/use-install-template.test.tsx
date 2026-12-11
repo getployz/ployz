@@ -249,7 +249,7 @@ describe("useInstallTemplate", () => {
     expect(made).not.toHaveBeenCalled();
     expect(JSON.stringify(written)).not.toContain("my-top-secret");
     if (typed) {
-      expect(JSON.stringify(written)).toContain(`"secret":{"awaitInput":true}`);
+      expect(JSON.stringify(written)).toMatch(/"secret":\{"awaitInput":"[0-9a-f-]{36}:API_TOKEN"\}/u);
       expect(typedSecrets.get(ENV_ID, "n8n", "API_TOKEN")).toBe("my-top-secret");
     } else expect(written).toMatchObject([{ command: "batch", commands: plan.batch.commands }]);
   });

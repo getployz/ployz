@@ -436,7 +436,7 @@ pub(super) fn sealed_cell(env: &Intent, cells: &Cells, row: &RowId) -> SealedCel
             | VariableValue::Generated { .. }
             | VariableValue::Arriving { .. }
             | VariableValue::Pending { .. }
-            | VariableValue::AwaitsInput
+            | VariableValue::AwaitsInput { .. }
             | VariableValue::NotSet => None,
         });
     match value {
@@ -523,9 +523,9 @@ fn variable_cell(variable: &SavedVariableIntent) -> Cell {
         VariableValue::Sealed { fingerprint, .. } => Cell::Secret {
             fingerprint: fingerprint.to_string(),
         },
-        VariableValue::Pending { .. } | VariableValue::AwaitsInput | VariableValue::NotSet => {
-            Cell::SecretWithoutValue
-        }
+        VariableValue::Pending { .. }
+        | VariableValue::AwaitsInput { .. }
+        | VariableValue::NotSet => Cell::SecretWithoutValue,
     }
 }
 

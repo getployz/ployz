@@ -56,7 +56,7 @@ it("leaves a Deploy alone when nothing is pending", async () => {
 it("seals a secret typed before the first Server from this tab's memory, and forgets it once written", async () => {
   typedSecrets.keep("env-1", "gitea", "ADMIN_PASSWORD", "typed-before-join");
   const awaiting: DeployPlan = { kind: "refused", message: "gitea.ADMIN_PASSWORD needs a value. Set it at Deploy.",
-    details: { environment: "env-1", pending: [{ service: "gitea", id: "svc-2", key: "ADMIN_PASSWORD", input: true }] } };
+    details: { environment: "env-1", pending: [{ service: "gitea", id: "svc-2", key: "ADMIN_PASSWORD", input: "install-1:ADMIN_PASSWORD" }] } };
   const plaintexts: SealItem[] = [];
   const sealer = Object.assign(async (item: SealItem): Promise<ClientSealedValue> => {
     plaintexts.push(item);
@@ -69,4 +69,14 @@ it("seals a secret typed before the first Server from this tab's memory, and for
   expect(JSON.stringify(sent)).not.toContain("typed-before-join");
   expect(typedSecrets.get("env-1", "gitea", "ADMIN_PASSWORD")).toBeUndefined();
   expect(await fillPending(command, awaiting, () => Promise.reject(new Error("sealed")), () => Promise.reject(new Error("wrote")))).toBeNull();
+});
+
+it("forgets a typed secret the sealer refuses, so the next Deploy asks for it again", async () => {
+  typedSecrets.keep("env-1", "gitea", "ADMIN_PASSWORD", "short");
+  const awaiting: DeployPlan = { kind: "refused", message: "gitea.ADMIN_PASSWORD needs a value. Set it at Deploy.",
+    details: { environment: "env-1", pending: [{ service: "gitea", id: "svc-2", key: "ADMIN_PASSWORD", input: "install-1:ADMIN_PASSWORD" }] } };
+  const refusing = Object.assign(async (): Promise<ClientSealedValue> => { throw new Error("Too short."); }, { publicKey: "key" }) satisfies Sealer;
+  const command = admitDeploy({ project: "shop", environment: "main" }, "deploy-1", { version: "3:1:1" });
+  await expect(fillPending(command, awaiting, async () => refusing, () => Promise.reject(new Error("wrote")))).rejects.toThrow("Too short.");
+  expect(typedSecrets.get("env-1", "gitea", "ADMIN_PASSWORD")).toBeUndefined();
 });

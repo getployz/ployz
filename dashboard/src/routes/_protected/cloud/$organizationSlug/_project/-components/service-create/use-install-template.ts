@@ -348,11 +348,12 @@ export function useInstallTemplate(organizationSlug: string) {
       const sealer = await sealing.sealerOnceServer();
       if (sealer === null) {
         timing.sealMs = 0;
-        const typed = plan.secretSlots.filter((slot) => slot.kind.kind !== "generated");
-        return applyTemplateSecrets(plan.batch, typed, new Map(typed.map((slot): [string, JsonValue] => {
-          const plaintext = slot.kind.kind === "generated" ? undefined : secretInputs[slot.kind.inputKey];
+        const install = crypto.randomUUID();
+        const typed = plan.secretSlots.flatMap((slot) => slot.kind.kind === "generated" ? [] : [{ slot, input: slot.kind.inputKey }]);
+        return applyTemplateSecrets(plan.batch, typed.map(({ slot }) => slot), new Map(typed.map(({ slot, input }): [string, JsonValue] => {
+          const plaintext = secretInputs[input];
           if (plaintext !== undefined) typedSecrets.keep(plan.environment.id, slot.serviceName, slot.envKey, plaintext);
-          return [secretSlotKey(slot), { awaitInput: true }];
+          return [secretSlotKey(slot), { awaitInput: `${install}:${input}` }];
         })));
       }
       const entries = await Promise.all(plan.secretSlots.map(async (slot): Promise<[string, JsonValue]> => {

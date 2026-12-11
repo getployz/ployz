@@ -89,9 +89,7 @@ enum Input {
     Generate(Generator),
     /// `${{ secret(…) }}`: a plain value the Store makes, unless one is stored already.
     Generated(Characters),
-    /// `{"secret": {"awaitInput": true}}`: a secret a person types at Deploy, unless one
-    /// is stored already.
-    AwaitInput,
+    AwaitInput(String),
 }
 
 /// A variable's value as reads show it: text with references by Service name,
@@ -233,12 +231,12 @@ pub(crate) fn set(
         {
             kept(current)
         }
-        (Some(Input::AwaitInput), Some(current))
+        (Some(Input::AwaitInput(_)), Some(current))
             if matches!(current.value, VariableValue::Sealed { .. }) =>
         {
             kept(current)
         }
-        (Some(Input::AwaitInput), _) => (VariableValue::AwaitsInput, None),
+        (Some(Input::AwaitInput(input)), _) => (VariableValue::AwaitsInput { input }, None),
         (Some(Input::Generate(generator @ Generator::Keypair(_))), _) => {
             (VariableValue::Pending { generator }, None)
         }
@@ -1019,7 +1017,7 @@ pub(crate) fn new_generated_secret(
                 | Input::Seal(_)
                 | Input::ClientSealed(..)
                 | Input::Generated(_)
-                | Input::AwaitInput,
+                | Input::AwaitInput(_),
             )
             | None,
             _,
@@ -1064,7 +1062,7 @@ pub(crate) fn new_secret(key: &VariableKey, value: &Value) -> Result<Option<NewS
                 | Input::ClientSealed(..)
                 | Input::Generate(_)
                 | Input::Generated(_)
-                | Input::AwaitInput,
+                | Input::AwaitInput(_),
             )
             | None,
             _,
@@ -1114,10 +1112,13 @@ fn input(key: &VariableKey, value: Value) -> Result<Input, RpcError> {
         },
         Value::Object(fields) if fields.len() == 1 => match fields.get("secret") {
             Some(Value::Bool(_)) => Ok(Input::Keep),
-            Some(Value::Object(asked))
-                if asked.len() == 1 && asked.get("awaitInput") == Some(&Value::Bool(true)) =>
-            {
-                Ok(Input::AwaitInput)
+            Some(Value::Object(asked)) if asked.len() == 1 && asked.contains_key("awaitInput") => {
+                match asked.get("awaitInput") {
+                    Some(Value::String(input)) if input_name(input) => {
+                        Ok(Input::AwaitInput(input.clone()))
+                    }
+                    _ => Err(invalid(key, "awaitInput takes the template input's name")),
+                }
             }
             Some(Value::Object(asked)) if asked.len() == 1 && asked.contains_key("generate") => {
                 match asked.get("generate") {
@@ -1353,6 +1354,14 @@ pub(crate) fn awaiting_dashboard(variable: &str) -> String {
 }
 
 /// A refused variable value: never echoed.
+fn input_name(input: &str) -> bool {
+    !input.is_empty()
+        && input.len() <= 128
+        && input
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':'))
+}
+
 fn invalid(key: &VariableKey, message: &str) -> RpcError {
     error::invalid(
         format!("{key}: {message}"),
