@@ -314,6 +314,88 @@ fn every_reverse_proxy_balances_by_load_dials_briefly_and_bounds_the_wait_for_he
 }
 
 #[test]
+fn multi_region_upstreams_weight_local_region_first_and_single_region_keeps_least_conn() {
+    let proxy_id = MachineId::parse("1".repeat(32)).unwrap();
+    let peer_eu_id = MachineId::parse("2".repeat(32)).unwrap();
+    let peer_us_id = MachineId::parse("3".repeat(32)).unwrap();
+    let eu = ployz_core::Region::parse("eu").unwrap();
+    let us = ployz_core::Region::parse("us").unwrap();
+
+    let proxy_machine = Machine {
+        labels: [("region".parse().unwrap(), "eu".parse().unwrap())].into(),
+        accepts_builds: true,
+        accepts_services: true,
+        accepts_ingress: true,
+        id: proxy_id,
+        name: MachineName::parse("eu-1").unwrap(),
+        subnet: "10.210.1.0/24".parse().unwrap(),
+        public_key: WireGuardPublicKey([1; 32]),
+        public_ip: None,
+        advertised_endpoints: Vec::new(),
+        runtime: Default::default(),
+        join_approval: None,
+        build_concurrency: None,
+    };
+
+    let port = || {
+        vec![PortPublication::Ingress {
+            hostname: IngressHost::parse("app.example.com").unwrap(),
+            container_port: std::num::NonZeroU16::new(8080).unwrap(),
+            http_protocol: HttpProtocol::Http,
+            login: None,
+            load_balancer_port: std::num::NonZeroU16::new(80).unwrap(),
+        }]
+    };
+    let containers = service_containers([
+        observation(1, &peer_us_id, "api", Some([10, 210, 3, 2]), port()),
+        observation(2, &peer_eu_id, "api", Some([10, 210, 2, 2]), port()),
+    ]);
+    let routes = proxy_routes(&containers, |_| false, &ProxyRoutes::new());
+    let mixed_regions = BTreeMap::from([
+        (proxy_id, eu.clone()),
+        (peer_eu_id, eu.clone()),
+        (peer_us_id, us),
+    ]);
+    let mixed = config(&IngressProjection::derive_with_regions(
+        &proxy_machine,
+        &containers,
+        &BTreeMap::new(),
+        &routes,
+        &mixed_regions,
+    ));
+    let route = site(&mixed, HTTP, Some("app.example.com")).unwrap();
+    let proxy = answer(route);
+    assert_eq!(
+        proxy["upstreams"],
+        json!([{"dial": "10.210.2.2:8080"}, {"dial": "10.210.3.2:8080"}])
+    );
+    assert_eq!(
+        proxy["load_balancing"]["selection_policy"],
+        json!({"policy": "weighted_round_robin", "weights": [100, 1]})
+    );
+
+    // When every upstream is in the same region, keep least_conn unchanged.
+    let single_regions = BTreeMap::from([
+        (proxy_id, eu.clone()),
+        (peer_eu_id, eu.clone()),
+        (peer_us_id, eu),
+    ]);
+    let single = config(&IngressProjection::derive_with_regions(
+        &proxy_machine,
+        &containers,
+        &BTreeMap::new(),
+        &routes,
+        &single_regions,
+    ));
+    let route = site(&single, HTTP, Some("app.example.com")).unwrap();
+    let proxy = answer(route);
+    assert_eq!(
+        proxy["load_balancing"]["selection_policy"],
+        json!({"policy": "least_conn"})
+    );
+}
+
+#[test]
 fn a_route_retries_past_its_fenced_upstreams_onto_a_live_one() {
     let (max_fails, most_fenced) = (super::MAX_FAILS, ployz_core::FENCED_RETIREMENTS);
     for upstreams in 1..=16 {

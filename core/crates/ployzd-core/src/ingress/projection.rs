@@ -2,7 +2,7 @@
 
 use ployz_core::{
     CertificateHost, ContainerAddress, ContainerId, HttpProtocol, IngressHost, IngressLogin,
-    LoginPaths, Machine, MachineId, PortPublication, ProxyRoutes, QualifiedService,
+    LoginPaths, Machine, MachineId, PortPublication, ProxyRoutes, QualifiedService, Region,
     ServiceContainer, UserHeader, hostname_owners, published_hostnames,
 };
 use serde::Serialize;
@@ -61,6 +61,8 @@ pub(crate) struct IngressEndpoint {
     pub(super) address: ContainerAddress,
     /// Published container port.
     pub(super) port: NonZeroU16,
+    /// Whether this Container runs in the same Region as the local Ingress Proxy.
+    pub(super) local_region: bool,
 }
 
 /// Certificate state that can affect ingress behavior or generated output.
@@ -186,6 +188,7 @@ impl IngressProjection {
         self.traces.get(owner).unwrap_or(&NO_TRACE)
     }
 
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn derive(
         machine: &Machine,
@@ -193,6 +196,26 @@ impl IngressProjection {
         certificates: &BTreeMap<CertificateHost, CertificateRow>,
         routes: &ProxyRoutes,
     ) -> Self {
+        Self::derive_with_regions(machine, containers, certificates, routes, &BTreeMap::new())
+    }
+
+    #[must_use]
+    pub(crate) fn derive_with_regions(
+        machine: &Machine,
+        containers: &[ServiceContainer],
+        certificates: &BTreeMap<CertificateHost, CertificateRow>,
+        routes: &ProxyRoutes,
+        regions: &BTreeMap<MachineId, Region>,
+    ) -> Self {
+        let proxy_region = regions
+            .get(&machine.id)
+            .cloned()
+            .unwrap_or_else(|| Region::of(machine));
+        let is_local_region = |machine_id: &MachineId| {
+            regions
+                .get(machine_id)
+                .is_none_or(|region| *region == proxy_region)
+        };
         let owners = hostname_owners(containers.iter().map(ServiceContainer::as_observation));
         let mut sites = BTreeMap::<IngressHost, SiteBuilder>::new();
         for (hostname, owner, protocol) in
@@ -203,11 +226,19 @@ impl IngressProjection {
 
         let mut user_headers = BTreeMap::<QualifiedService, BTreeSet<UserHeader>>::new();
         let mut serving: Vec<_> = routes.values().flatten().collect();
-        serving.sort_by_key(|serving| container_order(&machine.id, serving.as_container()));
+        serving.sort_by_key(|serving| {
+            let observation = serving.as_observation();
+            container_order(
+                &machine.id,
+                is_local_region(&observation.machine_id),
+                serving.as_container(),
+            )
+        });
         for serving in serving {
             let observation = serving.as_observation();
             let address = serving.address();
             let owner = observation.identity();
+            let local_region = is_local_region(&observation.machine_id);
             for port in &observation.resolved_spec.ports {
                 let PortPublication::Ingress {
                     hostname,
@@ -234,6 +265,7 @@ impl IngressProjection {
                         .push(IngressEndpoint {
                             address,
                             port: *container_port,
+                            local_region,
                         });
                 }
             }
@@ -350,11 +382,13 @@ impl SiteBuilder {
 
 fn container_order(
     local_machine: &MachineId,
+    local_region: bool,
     container: &ServiceContainer,
-) -> (bool, QualifiedService, (i64, ContainerId)) {
+) -> (bool, bool, QualifiedService, (i64, ContainerId)) {
     let observation = container.as_observation();
     (
         observation.machine_id != *local_machine,
+        !local_region,
         observation.identity(),
         observation.recency_key(),
     )
@@ -387,6 +421,7 @@ mod tests {
         IngressEndpoint {
             address: ContainerAddress("10.210.1.2".parse().unwrap()),
             port: NonZeroU16::new(port).unwrap(),
+            local_region: true,
         }
     }
 

@@ -3,7 +3,7 @@
 use ployz_core::{
     CertificateHost, ContainerAddress, ContainerId, ContainerObservation, HttpProtocol,
     IngressHost, KeptNames, Machine, MachineId, PortPublication, ProxyRoutes, QualifiedService,
-    ServiceContainer, ServingContainer, service_containers,
+    Region, ServiceContainer, ServingContainer, service_containers,
 };
 use ployz_decide::caddy_load::{
     self as load, Applied, CaddyFile, Input, Probe, RouteEvidence, Through,
@@ -409,14 +409,26 @@ where
     }
     loop {
         reach.update_down(load_down().await);
-        // Read each pass, since turning the role off doesn't restart the daemon.
-        let takes_ingress = !matches!(
-            replicated.machine(machine.id.as_str()).await,
-            Ok(Some(Machine {
-                accepts_ingress: false,
-                ..
-            }))
-        );
+        // Read each pass, since turning the role off or changing a Server's Region doesn't
+        // restart the daemon.
+        let (takes_ingress, regions) = match replicated.machines().await {
+            Ok(listed) => {
+                let takes_ingress = !matches!(
+                    listed.observations.iter().find(|row| row.id == machine.id),
+                    Some(Machine {
+                        accepts_ingress: false,
+                        ..
+                    })
+                );
+                let regions = listed
+                    .observations
+                    .into_iter()
+                    .map(|row| (row.id, Region::of(&row)))
+                    .collect();
+                (takes_ingress, regions)
+            }
+            Err(_) => (true, BTreeMap::new()),
+        };
         if proxy == ProxyRow::Unread {
             match replicated.proxy_disabled(&machine.id).await {
                 Ok(disabled) => {
@@ -452,8 +464,15 @@ where
                 route_hints.merge(&mut containers.observations);
                 let incomplete = containers.incomplete_ids.into_iter().collect();
                 let containers = service_containers(containers.observations);
-                let (routes, projection) =
-                    next_pass(&machine, &containers, &incomplete, &rows, &reach, &kept);
+                let (routes, projection) = next_pass(
+                    &machine,
+                    &containers,
+                    &incomplete,
+                    &rows,
+                    &regions,
+                    &reach,
+                    &kept,
+                );
                 let projection = certificates.quarantine(projection);
                 Ok((
                     newest_local_ingress(&machine, &containers),
@@ -758,11 +777,18 @@ fn next_pass(
     containers: &[ServiceContainer],
     incomplete: &BTreeSet<ContainerId>,
     certificates: &BTreeMap<CertificateHost, CertificateRow>,
+    regions: &BTreeMap<MachineId, Region>,
     reach: &Reach,
     kept: &KeptNames,
 ) -> (ProxyRoutes, IngressProjection) {
     let pass = reach.pass(containers, incomplete, kept);
-    let projection = IngressProjection::derive(machine, &pass.view, certificates, &pass.reachable);
+    let projection = IngressProjection::derive_with_regions(
+        machine,
+        &pass.view,
+        certificates,
+        &pass.reachable,
+        regions,
+    );
     (pass.routes, projection)
 }
 

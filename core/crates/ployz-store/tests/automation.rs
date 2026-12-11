@@ -1878,7 +1878,7 @@ fn a_deploy_whose_rule_was_ended_since_its_tap_deploys_nothing_and_leaves_it_end
 }
 
 #[test]
-fn the_rule_list_says_whether_each_rule_is_on_on_hold_or_revoked() {
+fn the_rule_list_says_whether_each_rule_is_on_waiting_or_revoked() {
     let (store, who) = shop();
     publish(&store, &who);
     approve_rule(&store, &who, 1).unwrap();
@@ -1907,7 +1907,7 @@ fn the_rule_list_says_whether_each_rule_is_on_on_hold_or_revoked() {
 
     add_git_service(&store, &who, 5, "worker");
     publish(&store, &who);
-    assert_eq!(listed(&store)[0].1, ployz_store::RuleState::OnHold);
+    assert_eq!(listed(&store)[0].1, ployz_store::RuleState::WaitsForDeploy);
 
     end_rule(&store, &who, 2);
     assert_eq!(listed(&store)[0].1, ployz_store::RuleState::Revoked);
@@ -2212,10 +2212,7 @@ fn a_push_under_a_rule_waits_for_approval_again_once_a_setting_changed() {
     assert!(automated.admitted.is_empty());
     assert_eq!(
         reasons(&automated),
-        vec![
-            "web changed since the automatic deploy rule was signed. Your next deploy \
-             signs a new rule."
-        ]
+        vec!["web changed. Pushes wait for your next deploy."]
     );
     // Approved again over the new settings, the next push deploys.
     approve_rule(&store, &who, 2).unwrap();
@@ -2228,10 +2225,7 @@ fn a_push_under_a_rule_waits_for_approval_again_once_a_setting_changed() {
     assert!(automated.admitted.is_empty());
     assert_eq!(
         reasons(&automated),
-        vec![
-            "web changed since the automatic deploy rule was signed. Your next deploy \
-             signs a new rule."
-        ]
+        vec!["web changed. Pushes wait for your next deploy."]
     );
 }
 
@@ -2246,10 +2240,7 @@ fn a_new_service_on_the_rules_branch_holds_the_push_and_shows_in_the_rule_view()
     assert!(automated.admitted.is_empty());
     assert_eq!(
         reasons(&automated),
-        vec![
-            "worker changed since the automatic deploy rule was signed. Your next deploy \
-             signs a new rule."
-        ]
+        vec!["worker changed. Pushes wait for your next deploy."]
     );
     // The view the dashboard reads names what holds the push, so it can be approved.
     let view = store
@@ -3135,10 +3126,7 @@ fn ships_the_service_running_its_image_under_a_rule(verified_for: &str) {
     assert!(automated.admitted.is_empty());
     assert_eq!(
         reasons(&automated),
-        vec![
-            "worker changed since the automatic deploy rule was signed. Your next deploy \
-             signs a new rule."
-        ]
+        vec!["worker changed. Pushes wait for your next deploy."]
     );
     let view: ployz_store::RuleView = store
         .read(

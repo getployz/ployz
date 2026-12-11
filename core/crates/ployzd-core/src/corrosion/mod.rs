@@ -6,6 +6,7 @@ mod certificate;
 mod link;
 mod machine_view;
 mod publisher;
+mod rejoin;
 mod service;
 mod store;
 mod watch;
@@ -29,6 +30,7 @@ pub use certificate::{
 pub use link::{ClusterContext, ClusterLink};
 pub use machine_view::{MachineView, MachinesSnapshot, ViewedMachines};
 pub use publisher::{LiveRuntime, run_machine_publisher, wait_for_catch_up};
+pub use rejoin::rejoin_unknown_peers;
 pub use service::{
     CorrosionConfig, CorrosionPaths, DEFAULT_CONTAINER_NAME, IMAGE, RunningCorrosion,
     remove_retained,
