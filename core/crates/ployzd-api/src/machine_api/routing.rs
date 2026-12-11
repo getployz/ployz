@@ -5,7 +5,7 @@ use std::{
     convert::Infallible,
     future::poll_fn,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use bytes::{Bytes, BytesMut};
@@ -105,6 +105,17 @@ fn route_status(error: &TargetResolutionError, visible: &[Machine]) -> Status {
     ployz_core::caused_status(tonic::Code::InvalidArgument, error)
 }
 
+/// How long a cached channel to a target may sit unused before the next lookup drops it.
+/// An idle connection sends no keepalive pings, so a peer that vanished silently is found
+/// only by a call; this keeps a call off a connection idle longer than the 5s ping plus
+/// 10s timeout that an active call takes to notice the same.
+const BACKEND_IDLE: Duration = Duration::from_secs(15);
+
+struct Backend {
+    channel: Channel,
+    used: Instant,
+}
+
 #[derive(Clone)]
 pub struct MachineProxy {
     local: Routes,
@@ -112,8 +123,7 @@ pub struct MachineProxy {
     remote_port: u16,
     replicated: Option<ReplicatedStore>,
     machines: Option<MachineView>,
-    // TODO: stale remote backends intentionally reconnect until ployzd restarts.
-    remote_backends: Arc<Mutex<HashMap<ManagementAddress, Channel>>>,
+    remote_backends: Arc<Mutex<HashMap<ManagementAddress, Backend>>>,
     paths: ployzd_core::network::PathBook,
 }
 
@@ -342,8 +352,11 @@ impl MachineProxy {
             .remote_backends
             .lock()
             .map_err(|_| BackendError::Poisoned)?;
-        if let Some(channel) = backends.get(&address) {
-            return Ok(channel.clone());
+        let now = Instant::now();
+        backends.retain(|_, backend| now.duration_since(backend.used) < BACKEND_IDLE);
+        if let Some(backend) = backends.get_mut(&address) {
+            backend.used = now;
+            return Ok(backend.channel.clone());
         }
         let endpoint =
             Endpoint::from_shared(format!("http://[{}]:{}", address.0, self.remote_port))?
@@ -351,11 +364,28 @@ impl MachineProxy {
                 // A peer that vanishes without closing the connection fails its calls
                 // within 15s instead of waiting out TCP retransmission.
                 .http2_keep_alive_interval(Duration::from_secs(5))
-                .keep_alive_timeout(Duration::from_secs(10))
-                .keep_alive_while_idle(true);
+                .keep_alive_timeout(Duration::from_secs(10));
         let channel = endpoint.connect_lazy();
-        backends.insert(address, channel.clone());
+        backends.insert(
+            address,
+            Backend {
+                channel: channel.clone(),
+                used: now,
+            },
+        );
         Ok(channel)
+    }
+
+    /// Sends calls for `address` over `channel` until it sits idle past [`BACKEND_IDLE`].
+    #[cfg(test)]
+    fn insert_backend(&self, address: ManagementAddress, channel: Channel) {
+        self.remote_backends.lock().unwrap().insert(
+            address,
+            Backend {
+                channel,
+                used: Instant::now(),
+            },
+        );
     }
 }
 
