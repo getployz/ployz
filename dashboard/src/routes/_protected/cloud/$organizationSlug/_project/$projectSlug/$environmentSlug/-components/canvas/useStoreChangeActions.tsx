@@ -15,7 +15,7 @@ import { admitDeploy } from "#/modules/config-store/admit-deploy";
 import type { RiskLine } from "#/modules/deploy-approval/change-rows";
 import { hasRisk } from "#/modules/deploy-approval/change-rows";
 import { type Confirm, useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
-import type { Ask } from "#/modules/deploy-approval/deploy-tap";
+import { type Ask, namesReview } from "#/modules/deploy-approval/deploy-tap";
 import { useSaveTap } from "#/modules/deploy-approval/save-sheet";
 type Action = "deploy" | "publish";
 type WaitingUpload = { id: string; upload: UploadedSource; message: string | null };
@@ -66,6 +66,7 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
   const admitting = useStoreBusy(organizationSlug, environment).has("deploying") || tap.preparing;
   // The mark shows only after a render, so two clicks in one tick need this lock to admit one Deployment.
   const inFlight = useRef(false);
+  const shown = version;
   const latestVersion = useRef(version);
   useLayoutEffect(() => {
     latestVersion.current = version;
@@ -134,7 +135,7 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
     } else if (saving || reviewMoving(queryClient, organizationSlug, environment, mark)) {
       return { status: "staging" };
     }
-    const carried = effectiveVersion === version ? waitingUpload : null;
+    const carried = namesReview(shown, effectiveVersion) ? waitingUpload : null;
     const id = action === "deploy" && carried !== null ? carried.id : crypto.randomUUID();
     const command: ConfigCommand = action === "deploy"
       ? deployCommand(id, { accept, version: effectiveVersion }, message, choice, carried)
