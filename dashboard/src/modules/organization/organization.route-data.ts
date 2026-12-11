@@ -57,22 +57,20 @@ export function opensWhileOnboarding(organizationSlug: string, pathname: string)
 }
 
 /**
- * Onboarding is a gate: a member of an Organization that hasn't finished it lands on the welcome page from every page
- * but the few it allows, carrying what they came to deploy, and leaves welcome once it has. Support staff look in
- * without it.
+ * Onboarding is a gate: someone onboarding lands on the welcome page from every page but the few it allows, carrying
+ * what they came to deploy, and leaves welcome once they're done or were never onboarding.
  */
 export function requireOnboarding(
-  organization: { readonly slug: string; readonly access: "member" | "support"; readonly setupCompleted: boolean },
+  organization: { readonly slug: string; readonly onboarding: boolean },
   pathname: string,
   intent: IntentSearch,
 ) {
-  if (organization.access !== "member") return;
   const params = { organizationSlug: organization.slug };
-  if (!organization.setupCompleted && !opensWhileOnboarding(organization.slug, pathname)) {
+  if (organization.onboarding && !opensWhileOnboarding(organization.slug, pathname)) {
     throw redirect({ to: "/cloud/$organizationSlug/welcome", params, search: carriedIntent(intent), replace: true });
   }
   const welcome = `/cloud/${organization.slug}/welcome`;
-  if (organization.setupCompleted && (pathname === welcome || pathname === `${welcome}/`)) {
+  if (!organization.onboarding && (pathname === welcome || pathname === `${welcome}/`)) {
     throw redirect({ to: "/cloud/$organizationSlug/~", params, replace: true });
   }
 }

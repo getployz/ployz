@@ -28,7 +28,7 @@ export const Route = createFileRoute("/_protected/cloud/$organizationSlug")({
   loaderDeps: ({ search }) => ({ intent: carriedIntent(search) }),
   loader: async ({ params, context, location, deps }) => {
     const organization = await requireOrganizationWithOrgStore(context, params.organizationSlug, location.pathname, deps.intent);
-    return { organizationId: organization.id, access: organization.access, onboarding: organization.access === "member" && !organization.setupCompleted };
+    return { organizationId: organization.id, access: organization.access, onboarding: organization.onboarding };
   },
   component: RouteComponent,
 });

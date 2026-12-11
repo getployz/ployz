@@ -10,9 +10,9 @@ const pages = [...new Set(
     .filter((path) => path === ORGANIZATION || path.startsWith(`${ORGANIZATION}/`)),
 )];
 const visit = (path: string) => path.replace("$organizationSlug", "acme").replace(/\$\w+/gu, "x");
-const where = (organization: { setupCompleted: boolean; access?: "member" | "support" }, pathname: string) => {
+const where = (onboarding: boolean, pathname: string) => {
   try {
-    requireOnboarding({ slug: "acme", access: organization.access ?? "member", ...organization }, pathname, { template: "n8n" });
+    requireOnboarding({ slug: "acme", onboarding }, pathname, { template: "n8n" });
     return null;
   } catch (thrown) {
     if (!isRedirect(thrown)) throw thrown;
@@ -31,15 +31,14 @@ describe("onboarding gate", () => {
   });
 
   it.each(pages.filter((path) => !opens(path)))("sends a new member from %s to welcome, carrying what they came to deploy", (path) => {
-    expect(where({ setupCompleted: false }, visit(path))).toEqual({ to: "/cloud/$organizationSlug/welcome", search: { template: "n8n" } });
+    expect(where(true, visit(path))).toEqual({ to: "/cloud/$organizationSlug/welcome", search: { template: "n8n" } });
   });
 
   it.each(pages.filter(opens))("lets a new member open %s", (path) => {
-    expect(where({ setupCompleted: false }, visit(path))).toBeNull();
+    expect(where(true, visit(path))).toBeNull();
   });
 
-  it.each(pages)("lets support staff and onboarded members open %s, but not welcome", (path) => {
-    expect(where({ setupCompleted: false, access: "support" }, visit(path))).toBeNull();
-    expect(where({ setupCompleted: true }, visit(path))).toEqual(path.endsWith("/welcome") ? { to: "/cloud/$organizationSlug/~", search: undefined } : null);
+  it.each(pages)("lets everyone not onboarding open %s, but not welcome", (path) => {
+    expect(where(false, visit(path))).toEqual(path.endsWith("/welcome") ? { to: "/cloud/$organizationSlug/~", search: undefined } : null);
   });
 });

@@ -61,6 +61,7 @@ import type { CatalogTemplate } from "#/modules/template-catalog/template-catalo
 import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
 import { useNewEnvironmentRegion } from "#/modules/machines/server-regions.hooks";
 import { resolvePublicGithubRepositoryServerFn } from "#/modules/github/github.functions";
+import { imageHttpPortServerFn } from "#/modules/onboarding/onboarding.functions";
 import type { Intent } from "#/modules/onboarding/intent";
 
 type Panel = { kind: CreatePanel } | { kind: "template-configure"; template: TemplateSpec };
@@ -477,8 +478,20 @@ function useServiceCreateActions({
       });
     });
 
+  /** Onboarding gives an image that says which port it serves a generated domain, as a template's gets. */
+  async function createImageWithDomain(placement: NewServicePlacement, image: string): Promise<CreatedService> {
+    const port = await imageHttpPortServerFn({ data: { image } }).catch(() => null);
+    const created = createStoreService(placement, { type: "image", image });
+    const service = created.service.name;
+    if (port === null || service === undefined) return created;
+    return { ...created, persisted: created.persisted.then(() =>
+      storeWriter.commit({ command: "add_domain", environment: placement.store, service, hostname: null, port })) };
+  }
+
   const createServiceFromSource = (source: NewServiceSource) =>
-    createInTarget(source, "service", (placement) => createStoreService(placement, source));
+    createInTarget(source, "service", (placement) => landsOnCanvas && source.type === "image"
+      ? createImageWithDomain(placement, source.image)
+      : createStoreService(placement, source));
   const createTemplate = (template: TemplateSpec, submission?: TemplateConfigureSubmission) =>
     createInTarget(undefined, "template", (placement) =>
       installTemplate({

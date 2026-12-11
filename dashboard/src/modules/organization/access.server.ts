@@ -128,9 +128,13 @@ const organizationColumns = {
   name: organization.name,
   slug: organization.slug,
   logo: organization.logo,
-  /** Setup gates every page of the Organization until an owner or admin finishes it. */
-  setupCompleted: sql<boolean>`${organizationSetup.completedAt} is not null`,
 };
+
+/** Onboarding is the founder's: the Organization's first member sees it until it's finished; someone invited never does. */
+const onboarding = sql<boolean>`${organizationSetup.completedAt} is null and not exists (
+  select 1 from ${member} as earlier
+  where earlier.organization_id = ${member.organizationId} and earlier.created_at < ${member.createdAt}
+)`;
 
 /**
  * The Organizations the actor may open: their own, then, for staff, every one that allows support. A listing is never a
@@ -140,7 +144,7 @@ export const listAccessibleOrganizations = Effect.fn("Access.listAccessibleOrgan
   const { drizzle } = yield* Database;
   const staff = yield* SupportStaff;
   const memberships = yield* drizzle
-    .select(organizationColumns)
+    .select({ ...organizationColumns, onboarding })
     .from(member)
     .innerJoin(organization, eq(member.organizationId, organization.id))
     .leftJoin(organizationSetup, eq(organizationSetup.organizationId, organization.id))
@@ -153,11 +157,10 @@ export const listAccessibleOrganizations = Effect.fn("Access.listAccessibleOrgan
     .select(organizationColumns)
     .from(organizationSupportAccess)
     .innerJoin(organization, eq(organizationSupportAccess.organizationId, organization.id))
-    .leftJoin(organizationSetup, eq(organizationSetup.organizationId, organization.id))
     .where(eq(organizationSupportAccess.allowed, true))
     .orderBy(organization.name);
   return [
     ...own,
-    ...allowing.filter((row) => !ownIds.has(row.id)).map((row) => ({ ...row, access: "support" as const })),
+    ...allowing.filter((row) => !ownIds.has(row.id)).map((row) => ({ ...row, onboarding: false, access: "support" as const })),
   ];
 });
