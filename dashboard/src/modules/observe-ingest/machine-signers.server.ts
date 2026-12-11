@@ -14,9 +14,11 @@ const SIGNER_TTL_MS = 30_000;
 type Signer = { readonly database: object; readonly organizationId: string; readonly identity: string; readonly until: number };
 
 const signers = new Map<MachineId, Signer>();
+const forgets = { count: 0 };
 
 export const forgetMachineSigners = (removed: { readonly organizationId: string; readonly machineId?: MachineId }) =>
   afterDatabaseCommit(Effect.sync(() => {
+    forgets.count += 1;
     for (const [machineId, signer] of signers) {
       if (signer.organizationId === removed.organizationId && (removed.machineId === undefined || removed.machineId === machineId)) {
         signers.delete(machineId);
@@ -48,6 +50,7 @@ export const organizationOfSigningMachine = Effect.fn("ObserveIngest.signingOrga
   const cached = signers.get(machineId);
   if (cached?.database === drizzle && cached.until > now && signedBy(cached.identity)) return cached.organizationId;
   signers.delete(machineId);
+  const forgetsBefore = forgets.count;
   const rows = yield* drizzle.select({
     organizationId: organizationMachine.organizationId,
     managementIdentity: organizationMachine.managementIdentity,
@@ -83,6 +86,6 @@ export const organizationOfSigningMachine = Effect.fn("ObserveIngest.signingOrga
     yield* Effect.logWarning("A Machine verified for more than one Organization; refused.", { machineId, organizations: verified.length });
     return yield* new Unauthorized();
   }
-  signers.set(machineId, { ...signer, database: drizzle, until: now + SIGNER_TTL_MS });
+  if (forgets.count === forgetsBefore) signers.set(machineId, { ...signer, database: drizzle, until: now + SIGNER_TTL_MS });
   return signer.organizationId;
 });

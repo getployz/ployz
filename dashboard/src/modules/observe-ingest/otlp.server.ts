@@ -49,9 +49,11 @@ export const recordMachineSeen = Effect.fn("ObserveIngest.machineSeen")(function
   const key = `${sender.organizationId}:${sender.machineId}`;
   const now = yield* Clock.currentTimeMillis;
   if (now - (written.get(key) ?? -Infinity) < SEEN_THROTTLE_MS) return;
+  written.set(key, now);
   yield* seen(sender).pipe(
-    Effect.tap(() => Effect.sync(() => written.set(key, now))),
-    Effect.catchCause((cause) => Effect.logWarning("Cannot record a Machine's last report.", { cause })),
+    Effect.catchCause((cause) => Effect.sync(() => written.delete(key)).pipe(
+      Effect.andThen(Effect.logWarning("Cannot record a Machine's last report.", { cause })),
+    )),
   );
 });
 

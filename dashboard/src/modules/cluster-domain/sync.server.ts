@@ -210,7 +210,7 @@ export const ensureClusterDomainCertificate = Effect.fn("ClusterDomain.ensureCer
   return true;
 });
 
-const CERTIFICATE_REPUBLISH_FOR_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 
 export const publishClusterDomainCertificate = Effect.fn("ClusterDomain.publishCertificate")(function* (
   organizationId: string,
@@ -219,8 +219,9 @@ export const publishClusterDomainCertificate = Effect.fn("ClusterDomain.publishC
   const row = yield* loadClusterDomain(organizationId);
   if (!row?.certificateChain || !row.encryptedCertificatePrivateKey) return false;
   const issuedAt = new Date(new X509Certificate(row.certificateChain).validFrom).getTime();
-  const recent = (yield* Clock.currentTimeMillis) - issuedAt < CERTIFICATE_REPUBLISH_FOR_MS;
-  if (!recent && servedCertificates.includes(`*.${row.name}`)) return false;
+  const hoursOld = Math.floor(((yield* Clock.currentTimeMillis) - issuedAt) / HOUR_MS);
+  const due = hoursOld < 24 || hoursOld % 24 === 0;
+  if (!due && servedCertificates.includes(`*.${row.name}`)) return false;
   return yield* publishToCluster(organizationId, {
     hostname: `*.${row.name}`,
     change: {

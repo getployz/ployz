@@ -453,15 +453,19 @@ describe("sync-cluster-domain", () => {
     expect(await row()).toMatchObject({ name: "acme.ployz.test" });
   });
 
-  it("leaves a wildcard the Cluster serves alone once it is a day old, and publishes it again when the Cluster loses it", async () => {
+  it("republishes a wildcard the Cluster serves only once a day after its first day, and at once when the Cluster loses it", async () => {
     const serving = runtimeViewFixture({ machines: [], certificates: [certificateFixture("*.acme.ployz.test", { status: "available" })] });
     frame = serving;
     expect((await sync()).result).toMatchObject({ certificateIssued: true, certificatePublished: true });
-    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * 86_400_000);
+    const issued = Date.now();
+    const later = vi.spyOn(Date, "now").mockReturnValue(issued + 2.5 * 86_400_000);
     expect((await sync()).result).toMatchObject({ certificateIssued: false, certificatePublished: false });
+    later.mockReturnValue(issued + 3 * 86_400_000 + 60_000);
+    expect((await sync()).result).toMatchObject({ certificateIssued: false, certificatePublished: true });
+    later.mockReturnValue(issued + 3.5 * 86_400_000);
     frame = runtimeViewFixture({ machines: [] });
     expect((await sync()).result).toMatchObject({ certificateIssued: false, certificatePublished: true });
-    expect(publishedMaterial).toHaveLength(2);
+    expect(publishedMaterial).toHaveLength(3);
   });
 
   it("issues the wildcard once, stores its key encrypted, and republishes it to a Cluster that doesn't serve it", async () => {
