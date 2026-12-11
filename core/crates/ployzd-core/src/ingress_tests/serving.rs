@@ -153,3 +153,54 @@ fn a_refused_certificate_is_left_out_and_named_and_forgotten_once_its_site_is_go
         "a refusal for a site no longer pinned is dropped"
     );
 }
+
+#[tokio::test]
+async fn read_marker_after_retries_one_http_error_and_preserves_mismatch() {
+    use std::collections::{BTreeSet, VecDeque};
+    use std::sync::Mutex;
+
+    use crate::ingress::caddy::{self, CaddyAdmin, Marker};
+
+    struct ScriptedAdmin {
+        answers: Mutex<VecDeque<Result<Option<Marker>, caddy::Error>>>,
+    }
+
+    impl CaddyAdmin for ScriptedAdmin {
+        async fn load(&self, _json: &str) -> Result<(), caddy::Error> {
+            Ok(())
+        }
+
+        async fn marker(&self) -> Result<Option<Marker>, caddy::Error> {
+            self.answers.lock().unwrap().pop_front().unwrap()
+        }
+
+        async fn loaded_certificates(&self) -> Result<BTreeSet<String>, caddy::Error> {
+            Ok(BTreeSet::new())
+        }
+    }
+
+    let expected = Marker::fresh();
+    let http_err = ployz_core::http_client_builder()
+        .build()
+        .unwrap()
+        .get("http://127.0.0.1:1")
+        .send()
+        .await
+        .unwrap_err();
+    let admin = ScriptedAdmin {
+        answers: Mutex::new(VecDeque::from([
+            Err(caddy::Error::Http(http_err)),
+            Ok(Some(expected.clone())),
+        ])),
+    };
+    assert_eq!(
+        crate::ingress::read_marker_after(&admin).await,
+        Some(expected)
+    );
+
+    let other = Marker::fresh();
+    let admin = ScriptedAdmin {
+        answers: Mutex::new(VecDeque::from([Ok(Some(other.clone()))])),
+    };
+    assert_eq!(crate::ingress::read_marker_after(&admin).await, Some(other));
+}

@@ -71,6 +71,7 @@ impl ContainerRuntime {
         if !self.specs.replace_spec(container_id, spec).await? {
             return Err(Error::SpecNotFound(*container_id));
         }
+        self.lifecycle.invalidate_list_cache();
         Ok(updated)
     }
 }

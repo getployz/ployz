@@ -114,6 +114,10 @@ impl AdminClient {
         Ok(Some(Self {
             client: ployz_core::http_client_builder()
                 .timeout(ADMIN_TIMEOUT)
+                // Caddy shuts down its previous admin HTTP server asynchronously after
+                // `POST /config/`, closing idle keep-alive sockets; dial fresh on the local
+                // unix socket so the post-load marker check does not hit a closed pool socket.
+                .pool_max_idle_per_host(0)
                 .unix_socket(socket)
                 .build()?,
         }))
@@ -242,7 +246,7 @@ where
             .parent()
             .ok_or_else(|| io::Error::other("Caddy admin socket has no parent"))?,
     )?;
-    super::watch_caddy(
+    Box::pin(super::watch_caddy(
         machine,
         replicated,
         load_down,
@@ -272,7 +276,7 @@ where
                 }
             }
         },
-    )
+    ))
     .await
 }
 

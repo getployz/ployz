@@ -217,6 +217,7 @@ async fn repair_door(runtime: &Lifecycle, repair: &Repair, creates: u64) -> Resu
                 .client
                 .stop_container(joined.as_str(), None)
                 .await;
+            runtime.invalidate_list_cache();
             idempotent_lifecycle_result(joined, result)?;
             let inspected = runtime.observation.ensure_managed(joined).await?;
             runtime.start_inspected(joined, &inspected).await?;
