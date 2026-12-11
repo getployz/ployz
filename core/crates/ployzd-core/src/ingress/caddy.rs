@@ -235,6 +235,7 @@ pub async fn run<LoadDown, DownFuture>(
     admin_socket: PathBuf,
     host: CaddyHost,
     route_publishes: tokio::sync::watch::Sender<super::PublishedRoutes>,
+    route_hints: super::RouteHints,
     shutdown: CancellationToken,
 ) -> io::Result<()>
 where
@@ -246,12 +247,13 @@ where
             .parent()
             .ok_or_else(|| io::Error::other("Caddy admin socket has no parent"))?,
     )?;
-    Box::pin(super::watch_caddy(
+    Box::pin(super::watch_caddy_with_hints(
         machine,
         replicated,
         load_down,
         config_file,
         route_publishes,
+        route_hints,
         shutdown,
         move || {
             let (admin_socket, host) = (admin_socket.clone(), host.clone());

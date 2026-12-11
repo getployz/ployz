@@ -803,6 +803,38 @@ impl Client {
             .collect()
     }
 
+    /// Best-effort parallel push of fresher Container observations to `targets` so
+    /// Ingress Proxies can reload Caddy without waiting for Corrosion gossip. Older
+    /// daemons refusing `ployz.serving.routes.hint.v1` and transient errors are ignored.
+    pub async fn push_route_hints(
+        &self,
+        targets: impl IntoIterator<Item = MachineId>,
+        containers: Vec<ployz_core::ContainerObservation>,
+    ) {
+        if containers.is_empty() {
+            return;
+        }
+        const HINT_TIMEOUT: Duration = Duration::from_secs(1);
+        let request = ployz_core::PushRouteHintRequest { containers };
+        let _ = fan_out(targets, |machine_id| {
+            let client = self.clone();
+            let request = request.clone();
+            async move {
+                let target = MachineTarget::from(&machine_id);
+                let _ = client
+                    .call_shared::<op::PushRouteHint>(
+                        request,
+                        Call::once()
+                            .to(&target)
+                            .within(Deadline::Target(HINT_TIMEOUT)),
+                    )
+                    .await;
+                Ok::<Option<()>, std::convert::Infallible>(Some(()))
+            }
+        })
+        .await;
+    }
+
     async fn capped_list(
         &mut self,
         request: ListMachinesRequest,

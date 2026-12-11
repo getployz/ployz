@@ -83,7 +83,7 @@ impl Copy {
 
 #[derive(Debug)]
 pub enum BroughtIn {
-    In,
+    In(Box<ContainerObservation>),
     NotIn { health: Option<HealthVerdict> },
     Refused(ContainerRefusal),
 }
@@ -100,8 +100,12 @@ pub enum NotIn {
 
 impl BroughtIn {
     pub fn not_in(self) -> Result<(), NotIn> {
+        self.into_observation().map(|_| ())
+    }
+
+    pub fn into_observation(self) -> Result<ContainerObservation, NotIn> {
         match self {
-            BroughtIn::In => Ok(()),
+            BroughtIn::In(observation) => Ok(*observation),
             BroughtIn::NotIn { health } => Err(NotIn::Health(health)),
             BroughtIn::Refused(refusal)
                 if refusal.reason == ContainerRefusalReason::OlderThanIn =>
@@ -130,7 +134,9 @@ pub async fn bring_in<C: CopyLifecycle>(
     let answer = client.ensure_unsettled(&copy.machine_id, want).await;
     match answer {
         Ok(EnsuredContainer::Ensured { now, health, .. }) => Ok(match now.present() {
-            Some(observed) if *observed.rotation() == CopyRotation::In => BroughtIn::In,
+            Some(observed) if *observed.rotation() == CopyRotation::In => {
+                BroughtIn::In(Box::new(observed.clone()))
+            }
             _ => BroughtIn::NotIn { health },
         }),
         Ok(EnsuredContainer::Refused { refusal, .. }) => Ok(BroughtIn::Refused(refusal)),
@@ -140,7 +146,7 @@ pub async fn bring_in<C: CopyLifecycle>(
                 .await
                 .map_err(|_| error)?;
             if *details.container.rotation() == CopyRotation::In {
-                Ok(BroughtIn::In)
+                Ok(BroughtIn::In(Box::new(details.container)))
             } else {
                 Ok(BroughtIn::NotIn { health: None })
             }
@@ -684,15 +690,24 @@ pub enum Sent {
     Unwritten,
 }
 
+#[derive(Debug)]
+pub struct SentOut {
+    pub sent: Sent,
+    pub observation: Option<Box<ContainerObservation>>,
+}
+
 /// Asks the copy Out without waiting for proxies to drop it, giving the Machine's
 /// refusal when it has one.
 pub async fn send_out<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
     empty: EmptyPolicy,
-) -> Result<Result<Sent, ContainerRefusal>, RpcError> {
+) -> Result<Result<SentOut, ContainerRefusal>, RpcError> {
     if !matches!(copy.rotation, CopyRotation::In | CopyRotation::Held(_)) {
-        return Ok(Ok(Sent::Unwritten));
+        return Ok(Ok(SentOut {
+            sent: Sent::Unwritten,
+            observation: None,
+        }));
     }
     let want = ContainerWant::Out {
         container: copy.locator(),
@@ -702,10 +717,17 @@ pub async fn send_out<C: CopyLifecycle>(
     Ok(
         match client.ensure_unsettled(&copy.machine_id, want).await? {
             EnsuredContainer::Ensured {
+                now,
                 rotation_written: true,
                 ..
-            } => Ok(Sent::Wrote),
-            EnsuredContainer::Ensured { .. } => Ok(Sent::Unwritten),
+            } => Ok(SentOut {
+                sent: Sent::Wrote,
+                observation: now.present().cloned().map(Box::new),
+            }),
+            EnsuredContainer::Ensured { now, .. } => Ok(SentOut {
+                sent: Sent::Unwritten,
+                observation: now.present().cloned().map(Box::new),
+            }),
             EnsuredContainer::Refused { refusal, .. } => Err(refusal),
         },
     )
@@ -716,7 +738,7 @@ pub async fn send_out_retrying_last_in<C: CopyLifecycle>(
     copy: &Copy,
     cancellation: &CancellationToken,
     deadline: Instant,
-) -> Result<Result<Sent, ContainerRefusal>, RpcError> {
+) -> Result<Result<SentOut, ContainerRefusal>, RpcError> {
     let abandoned = |why: &str| {
         RpcError::unavailable(format!(
             "The Out to {} on {} {why} before its answer came back.",
@@ -859,7 +881,7 @@ pub async fn retire_listed<C: CopyLifecycle>(
     }
     Ok(
         match send_out_retrying_last_in(client, copy, cancellation, deadline).await {
-            Ok(Ok(sent)) if proxy_wait.skips(copy, EmptyPolicy::RequireOtherIn, sent) => {
+            Ok(Ok(sent)) if proxy_wait.skips(copy, EmptyPolicy::RequireOtherIn, sent.sent) => {
                 remove(client, copy, proxy_wait.drain(), anonymous_volumes)
                     .await
                     .map(Rotated::from)
@@ -899,7 +921,7 @@ pub async fn retire<C: CopyLifecycle>(
             .map(Rotated::from);
     }
     let sent = match send_out(client, copy, empty).await? {
-        Ok(sent) => sent,
+        Ok(sent) => sent.sent,
         Err(refusal) => return Ok(Rotated::Refused(refusal)),
     };
     if proxy_wait.skips(copy, empty, sent) {
@@ -1459,7 +1481,7 @@ async fn run_pending<C: CopyLifecycle>(client: &C, copy: &Copy) -> Result<UserSt
 /// `copy` carries the rotation the In ask expected, which a refusal leaves in place.
 fn started(copy: &Copy, brought: BroughtIn) -> Result<UserStarted, RpcError> {
     match brought {
-        BroughtIn::In => Ok(UserStarted::In),
+        BroughtIn::In(_) => Ok(UserStarted::In),
         BroughtIn::NotIn { health } => Ok(UserStarted::NotIn(health)),
         // The user rows of the caller table never retire a copy, so a superseded one
         // is named with the rotation it keeps.
@@ -1522,7 +1544,7 @@ fn say_restored(
     brought: &Result<BroughtIn, RpcError>,
     left: &str,
 ) -> RpcError {
-    let tail = if matches!(brought, Ok(BroughtIn::In)) {
+    let tail = if matches!(brought, Ok(BroughtIn::In(_))) {
         "It is back In."
     } else {
         left

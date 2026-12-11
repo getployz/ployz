@@ -135,6 +135,12 @@ impl MachineApiBuilder {
         self
     }
 
+    #[must_use]
+    pub(crate) fn with_route_hints(mut self, hints: ployzd_core::ingress::RouteHints) -> Self {
+        self.service.route_hints = hints;
+        self
+    }
+
     /// Route calls to other Machines, and list them, by the daemon's shared Machines view.
     #[must_use]
     pub(crate) fn with_machines(mut self, machines: ployzd_core::corrosion::MachineView) -> Self {

@@ -21,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     corrosion::{
         CertificateRow, ChangeWatch, ClusterContext, ClusterLink, Debounce,
-        Error as CorrosionError, ProxyState, ReplicatedStore, Wake, WatchPolicy,
+        Error as CorrosionError, ProxyState, ReplicatedStore, Subscription, Wake, WatchPolicy,
     },
     filesystem::set_ployz_group,
     reach::Reach,
@@ -46,10 +46,13 @@ const WATCH_RESNAPSHOT: Duration = Duration::from_secs(5);
 pub mod caddy;
 mod certificates;
 mod error_page;
+mod hints;
 pub mod login;
 mod projection;
 mod publication_trace;
 mod withheld;
+
+pub use hints::{HINT_TTL, RouteHints};
 
 use caddy::{CaddyAdmin, Marker};
 use certificates::{remove_stale_certificate_files, write_certificate_files};
@@ -67,6 +70,7 @@ pub struct PublishedRoutes {
 
 /// Run the Caddy watcher over `link`, with its files under the daemon's `data_dir` and
 /// the Ingress Proxy's runtime mount at `runtime_dir`.
+#[expect(clippy::too_many_arguments, reason = "daemon plane wiring")]
 pub async fn run(
     machine: Machine,
     link: ClusterLink,
@@ -74,6 +78,7 @@ pub async fn run(
     runtime_dir: PathBuf,
     host: caddy::CaddyHost,
     route_publishes: watch::Sender<PublishedRoutes>,
+    route_hints: RouteHints,
     shutdown: CancellationToken,
 ) -> io::Result<()> {
     let local = machine.id;
@@ -94,6 +99,7 @@ pub async fn run(
         runtime_dir.join("caddy/admin.sock"),
         host,
         route_publishes,
+        route_hints,
         shutdown,
     )
     .await
@@ -312,12 +318,49 @@ fn without(projection: &IngressProjection, excluded: &BTreeSet<String>) -> Ingre
 ///
 /// Returns when connecting to Caddy administration fails. Replicated-store
 /// subscription failures are retried until shutdown.
+#[cfg(test)]
 pub(crate) async fn watch_caddy<A: CaddyAdmin, Connect, ConnectFuture, LoadDown, DownFuture>(
+    machine: Machine,
+    replicated: ReplicatedStore,
+    load_down: LoadDown,
+    config_file: PathBuf,
+    route_publishes: watch::Sender<PublishedRoutes>,
+    shutdown: CancellationToken,
+    connect: Connect,
+) -> io::Result<()>
+where
+    Connect: FnMut() -> ConnectFuture,
+    ConnectFuture: Future<Output = Result<Option<A>, caddy::Error>>,
+    LoadDown: FnMut() -> DownFuture,
+    DownFuture: Future<Output = Result<BTreeSet<MachineId>, CorrosionError>>,
+{
+    watch_caddy_with_hints(
+        machine,
+        replicated,
+        load_down,
+        config_file,
+        route_publishes,
+        RouteHints::default(),
+        shutdown,
+        connect,
+    )
+    .await
+}
+
+#[expect(clippy::too_many_arguments, reason = "internal ingress watch loop")]
+pub(crate) async fn watch_caddy_with_hints<
+    A: CaddyAdmin,
+    Connect,
+    ConnectFuture,
+    LoadDown,
+    DownFuture,
+>(
     machine: Machine,
     replicated: ReplicatedStore,
     mut load_down: LoadDown,
     config_file: PathBuf,
     route_publishes: watch::Sender<PublishedRoutes>,
+    route_hints: RouteHints,
     shutdown: CancellationToken,
     mut connect: Connect,
 ) -> io::Result<()>
@@ -403,9 +446,10 @@ where
             replicated.containers().await,
             replicated.certificate_state().await,
         ) {
-            (Ok(names), Ok(containers), Ok(rows)) => {
+            (Ok(names), Ok(mut containers), Ok(rows)) => {
                 kept.keep(names);
                 kept.keep_signed(&containers.observations);
+                route_hints.merge(&mut containers.observations);
                 let incomplete = containers.incomplete_ids.into_iter().collect();
                 let containers = service_containers(containers.observations);
                 let (routes, projection) =
@@ -471,7 +515,7 @@ where
                         publishes.count += 1;
                     });
                     reach.keep(routes);
-                    if changes.next().await == Wake::Shutdown {
+                    if !wait_for_next(&mut changes, &route_hints, &shutdown).await {
                         return Ok(());
                     }
                     continue;
@@ -679,9 +723,26 @@ where
                 );
             }
         }
-        if changes.next().await == Wake::Shutdown {
+        if !wait_for_next(&mut changes, &route_hints, &shutdown).await {
             return Ok(());
         }
+    }
+}
+
+async fn wait_for_next<Open, Opening>(
+    changes: &mut ChangeWatch<Open>,
+    route_hints: &RouteHints,
+    shutdown: &CancellationToken,
+) -> bool
+where
+    Open: FnMut() -> Opening,
+    Opening: Future<Output = Result<Vec<Subscription>, CorrosionError>>,
+{
+    tokio::select! {
+        biased;
+        () = shutdown.cancelled() => false,
+        wake = changes.next() => wake != Wake::Shutdown,
+        () = route_hints.notified() => true,
     }
 }
 

@@ -276,6 +276,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "claims nothing: a proxy whose daemon refuses it is unanswered, a gap that confirms no copy routed or unrouted",
     ),
     (
+        "ployz.serving.routes.hint.v1",
+        "falls back: deploy publish ignores Unsupported and transient errors and waits on Corrosion gossip as before",
+    ),
+    (
         "ployz.ingress.doors.v1",
         "gated: the CLI calls SetIngressDoors only on Machines advertising it, falls back: an older daemon keeps its running Ingress Proxy and the CLI names the Server as needing a newer Ployz, claims nothing: no proxy change on that Machine",
     ),

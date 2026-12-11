@@ -731,6 +731,9 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         (ployz_core::SET_CLUSTER_DOORS_CAPABILITY, _) => {
             unary::<op::SetClusterDoors>(json!({"doors": ["public"]}))
         }
+        (ployz_core::PUSH_ROUTE_HINT_CAPABILITY, _) => {
+            unary::<op::PushRouteHint>(json!({"containers": []}))
+        }
         (ployz_core::EXEC_CONTAINER_CAPABILITY, _) => Sample::Exec,
         (ployz_core::BUILD_CAPABILITY, _) => Sample::Build,
         (capability, branch) => panic!("{capability} has no sample for branch {branch:?}"),

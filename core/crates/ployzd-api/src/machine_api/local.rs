@@ -50,6 +50,7 @@ pub struct MachineService {
     pub(crate) endpoint_chooser: Option<ployzd_core::network::EndpointChooser>,
     pub(crate) published_routes:
         tokio::sync::watch::Receiver<ployzd_core::ingress::PublishedRoutes>,
+    pub(crate) route_hints: ployzd_core::ingress::RouteHints,
     pub(crate) paths: ployzd_core::network::PathBook,
     /// The daemon's shared Machines view, which ListMachines answers from.
     pub(crate) machines: Option<ployzd_core::corrosion::MachineView>,
@@ -115,6 +116,7 @@ impl MachineService {
                 ployzd_core::ingress::PublishedRoutes::default(),
             )
             .1,
+            route_hints: ployzd_core::ingress::RouteHints::default(),
         }
     }
 
@@ -1150,6 +1152,12 @@ impl MachineRpc for MachineService {
             routes,
             revision: Some(published.count),
         })
+    }
+
+    async fn push_route_hint(&self, request: Request<OpaquePayload>) -> Answer {
+        let request = expect::<op::PushRouteHint>(request)?;
+        let _ = self.route_hints.push(request.containers);
+        respond(ployz_core::PushRouteHintResponse {})
     }
 
     async fn read_cluster_name(&self, request: Request<OpaquePayload>) -> Answer {

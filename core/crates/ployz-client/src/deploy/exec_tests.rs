@@ -1756,6 +1756,13 @@ impl CopyLifecycle for Scripted {
         }
         self.read_at(observer.machine().as_ref(), questions).await
     }
+
+    async fn push_route_hints(
+        &self,
+        _proxies: &[MachineId],
+        _observations: &[ContainerObservation],
+    ) {
+    }
 }
 
 impl DeployOperations for Scripted {

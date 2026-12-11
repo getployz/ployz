@@ -212,7 +212,7 @@ macro_rules! define_request_body {
         ///
         /// The catalog stores caller-facing request types unboxed so
         /// `Rpc::Request` is the payload. That makes a few variants large.
-        #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+        #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
         #[serde(rename_all = "snake_case", tag = "command", content = "payload")]
         pub enum RpcRequestBody {
             $($unary_variant($unary_request),)+
@@ -377,7 +377,7 @@ pub trait Rpc {
 
 crate::rpc_catalog!(define_request_body);
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RpcRequest {
     pub protocol_major: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -531,6 +531,7 @@ define_responses! {
     LiveRoutesRead(LiveRoutesRead) => "live_routes_read";
     RoutedAddresses(RoutedAddresses) => "routed_addresses";
     RoutedCopies(RoutedCopies) => "routed_copies";
+    PushRouteHintResponse(PushRouteHintResponse) => "route_hint_pushed";
     IngressDoorsSet(IngressDoorsSet) => "ingress_doors_set";
     PrivateAccessSet(PrivateAccessSet) => "private_access_set";
     BackupBucketSet(BackupBucketSet) => "backup_bucket_set";
