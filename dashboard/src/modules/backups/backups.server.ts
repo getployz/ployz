@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { BucketBackups, EnvironmentRef, MachineId } from "@ployz/sdk";
+import type { BornVolume, BucketBackups, EnvironmentRef, MachineId, VolumeListing } from "@ployz/sdk";
 import { Effect } from "effect";
 import { readStore } from "#/modules/config-store/config-store.server";
 import { namespaceEnvironments, owners } from "#/modules/config-store/store-lookup.server";
@@ -51,7 +51,39 @@ const listed = Effect.fn("Backups.listed")(function* (organizationId: string) {
   return yield* Effect.firstSuccessOf(answers).pipe(Effect.orElseSucceed((): Listed => ({ state: "unreachable" })));
 }, Effect.scoped);
 
-type Label = { readonly name: string; readonly environment: { readonly project: string; readonly environment: string }; readonly live: { readonly id: string; readonly name: string } | null };
+type Label = {
+  readonly name: string;
+  readonly environment: { readonly project: string; readonly environment: string } | null;
+  readonly live: { readonly id: string; readonly name: string } | null;
+};
+
+export type LabeledNamespaceVolumes = {
+  readonly named: ReadonlyMap<string, Label>;
+  readonly eligible: readonly EligibleVolume[];
+};
+
+export function labelVolumesForNamespace(
+  owned: { readonly namespace: string; readonly project: string; readonly environment: string; readonly trashed?: boolean },
+  volumes: readonly VolumeListing[],
+  everBorn: readonly BornVolume[],
+  global: ReadonlySet<string>,
+): LabeledNamespaceVolumes {
+  const named = new Map<string, Label>();
+  const environment = { project: owned.project, environment: owned.environment };
+  if (owned.trashed === true) {
+    for (const volume of everBorn) named.set(volume.origin, { name: volume.name, environment: null, live: null });
+    for (const volume of volumes) {
+      if (volume.origin !== undefined) named.set(volume.origin, { name: volume.name, environment: null, live: null });
+    }
+    return { named, eligible: [] };
+  }
+  const eligible = eligibleVolumes(owned.namespace, environment, volumes, global);
+  for (const volume of everBorn) named.set(volume.origin, { name: volume.name, environment, live: null });
+  for (const volume of volumes) {
+    if (volume.origin !== undefined) named.set(volume.origin, { name: volume.name, environment, live: { id: volume.id, name: volume.name } });
+  }
+  return { named, eligible };
+}
 
 const labels = Effect.fn("Backups.labels")(function* (organizationId: string, global: ReadonlySet<string>) {
   const named = new Map<string, Label>();
@@ -59,11 +91,9 @@ const labels = Effect.fn("Backups.labels")(function* (organizationId: string, gl
   for (const owned of yield* owners(organizationId)) {
     const environment = { project: owned.project, environment: owned.environment };
     const { volumes, ever_born: everBorn } = yield* readStore(organizationId, { query: "volumes", environment });
-    eligible.push(...eligibleVolumes(owned.namespace, environment, volumes, global));
-    for (const volume of everBorn) named.set(volume.origin, { name: volume.name, environment, live: null });
-    for (const volume of volumes) {
-      if (volume.origin !== undefined) named.set(volume.origin, { name: volume.name, environment, live: { id: volume.id, name: volume.name } });
-    }
+    const labeled = labelVolumesForNamespace(owned, volumes, everBorn, global);
+    eligible.push(...labeled.eligible);
+    for (const [origin, label] of labeled.named) named.set(origin, label);
   }
   return { named, eligible };
 });
@@ -89,7 +119,7 @@ export const readBackups = Effect.fn("Backups.read")(function* (actor: Actor, in
         origin: volume.volume,
         name: label?.name ?? null,
         environment: label?.environment ?? null,
-        volume: label?.live === null || label === undefined ? null : { environment: label.environment, ...label.live },
+        volume: label?.live === null || label?.environment === null || label === undefined ? null : { environment: label.environment, ...label.live },
         backups: volume.backups.map(backupOf),
       };
     }), eligible),
