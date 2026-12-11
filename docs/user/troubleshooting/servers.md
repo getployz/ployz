@@ -911,7 +911,7 @@ sudo firewall-cmd --reload
 `ployz-wg` only carries traffic from your own servers and the apps on them. Trusting it lets them
 reach anything listening on this server's private address, as they could without firewalld, while
 Ployz keeps its own ports closed to everything else. On some older systems the reload also clears
-Ployz's own iptables rules; Ployz puts them back within a minute, as
+Ployz's own iptables rules; Ployz puts them back within 5 minutes, as
 [Services on other servers stop answering after a firewall change](#services-on-other-servers-stop-answering-after-a-firewall-change)
 describes. On Ployz 0.3.16 and earlier, run `sudo systemctl restart ployz` after the reload
 instead.
