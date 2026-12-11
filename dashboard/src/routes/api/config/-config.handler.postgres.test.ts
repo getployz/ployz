@@ -159,9 +159,13 @@ it.live("a generated secret waits for a Server, then is sealed to the Cluster's 
 
       const jwk = generateKeyPairSync("x25519").publicKey.export({ format: "jwk" });
       yield* serverReported(Buffer.from(jwk.x ?? "", "base64url").toString("base64"));
-      const saved = yield* send("write", generate);
-      assert.deepStrictEqual([saved.status, "staged" in saved.json && saved.json.staged], [200, ["web.env.PASSWORD"]]);
-      assert.deepStrictEqual((yield* settings)["web.env.PASSWORD"], { secret: true });
+      const remade = yield* send("write", generate);
+      assert.deepStrictEqual([remade.status, remade.json], [422, {
+        error: { code: "invalid_argument", message: "web.PASSWORD has no value yet. Deploy from the dashboard to make it.", details: { variable: "web.PASSWORD" } },
+      }]);
+      const saved = yield* send("write", set("TOKEN", { secret: { generate: true } }));
+      assert.deepStrictEqual([saved.status, "staged" in saved.json && saved.json.staged], [200, ["web.env.TOKEN"]]);
+      assert.deepStrictEqual((yield* settings)["web.env.TOKEN"], { secret: true });
     }).pipe(Effect.provide(yield* cloud));
   }), 60_000);
 
