@@ -609,6 +609,17 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         (ployz_core::RESTORE_TRASH_CAPABILITY, _) => {
             unary::<op::RestoreTrash>(json!({"id": "a".repeat(26)}))
         }
+        (ployz_core::RESTORE_TRASH_INTO_CAPABILITY, _) => unary::<op::RestoreTrashInto>(json!({
+            "id": "a".repeat(26),
+            "into": "app_restore",
+            "birth": {
+                "namespace": "app",
+                "name": "restore",
+                "made_at": 1_000,
+                "nonce": "0".repeat(32),
+            },
+            "bound": 1_073_741_824u64,
+        })),
         (ployz_core::EMPTY_TRASH_CAPABILITY, _) => {
             unary::<op::EmptyTrash>(json!({"ids": ["a".repeat(26)]}))
         }

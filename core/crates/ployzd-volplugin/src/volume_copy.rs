@@ -42,6 +42,8 @@ pub const VOLUME_SIZE_SET_ROUTE: &str = "Volume.Size.Set";
 pub const TRASH_LIST_ROUTE: &str = "Ployz.Trash.List";
 /// A Trash entry put back where it was taken from.
 pub const TRASH_RESTORE_ROUTE: &str = "Ployz.Trash.Restore";
+/// A Trash entry's data made the root of a new Volume.
+pub const TRASH_RESTORE_INTO_ROUTE: &str = "Ployz.Trash.RestoreInto";
 /// Named Trash entries destroyed.
 pub const TRASH_EMPTY_ROUTE: &str = "Ployz.Trash.Empty";
 /// The hourly sweep: one hour counted, and the entries 168 hours old destroyed.
@@ -222,6 +224,15 @@ pub struct ArrivedRequest {
     pub name: DockerVolumeName,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub settle: bool,
+}
+
+/// Entry `id`'s data made the root of `into`, carrying `origin`, bounded at `bound` bytes.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct RestoreTrashIntoPluginRequest {
+    pub id: ployz_core::TrashId,
+    pub into: DockerVolumeName,
+    pub origin: VolumeOrigin,
+    pub bound: ployz_core::ProvisionedVolumeMaximumBytes,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

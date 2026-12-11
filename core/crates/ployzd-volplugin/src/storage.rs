@@ -55,6 +55,45 @@ impl Plugin {
         })?
     }
 
+    /// Docker's own `VolumeDriver.Remove` of `name`, for a root Docker never registered and
+    /// so can't remove itself: the plugin moves it to the Trash as any delete does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RpcError`] when the plugin cannot be reached or refuses the remove.
+    pub async fn remove(&self, name: &ployz_core::DockerVolumeName) -> Result<(), RpcError> {
+        #[derive(serde::Deserialize)]
+        struct Removed {
+            #[serde(rename = "Err", default)]
+            error: String,
+        }
+        let removed = async {
+            ployz_core::http_client_builder()
+                .unix_socket(self.socket.clone())
+                .timeout(ployz_core::VOLUME_PLUGIN_CALL_TIMEOUT)
+                .build()?
+                .post("http://localhost/VolumeDriver.Remove")
+                .json(&serde_json::json!({ "Name": name.as_str() }))
+                .send()
+                .await?
+                .error_for_status()?
+                .json::<Removed>()
+                .await
+        }
+        .await
+        .map_err(|error: reqwest::Error| {
+            StorageCapacityError::StorageCapacityUnknown {
+                message: ployz_core::error_chain::inline(&error),
+            }
+            .into_rpc_error()
+        })?;
+        if removed.error.is_empty() {
+            Ok(())
+        } else {
+            Err(RpcError::conflict(removed.error))
+        }
+    }
+
     /// Stream a request body to the plugin and decode its JSON response.
     ///
     /// # Errors

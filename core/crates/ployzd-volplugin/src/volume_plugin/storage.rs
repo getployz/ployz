@@ -227,7 +227,10 @@ impl VolumeStorage {
             // A root restored from the Trash registers only for the data it holds; a Create
             // for other data changes nothing on it.
             let restored = marks.is_set(Mark::Restored).await?;
-            if restored && self.local_origin(&existing.name, Mark::Origin).await? != origin {
+            if restored
+                && (marks.is_set(Mark::TrashRestoring).await?
+                    || self.local_origin(&existing.name, Mark::Origin).await? != origin)
+            {
                 return Err(PluginError::RestoredForOtherData {
                     name: name.to_string(),
                 });
@@ -523,11 +526,14 @@ impl VolumeStorage {
         args.push(dataset);
         match checked_command(&self.zfs, &args).await {
             Err(error) if recursive => {
-                self.release_mirror_holds(dataset).await?;
-                checked_command(&self.zfs, &args)
-                    .await
-                    .map(drop)
-                    .map_err(|_| error)
+                if self.release_mirror_holds(dataset).await? {
+                    checked_command(&self.zfs, &args)
+                        .await
+                        .map(drop)
+                        .map_err(|_| error)
+                } else {
+                    Err(error)
+                }
             }
             destroyed => destroyed.map(drop),
         }

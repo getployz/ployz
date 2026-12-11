@@ -734,8 +734,26 @@ impl VolumeStorage {
     }
 
     /// Releases every Mirror's hold on the snapshots of `dataset` and its children, so a
-    /// destroy of data no Server writes anymore isn't refused for them.
-    pub(super) async fn release_mirror_holds(&self, dataset: &str) -> Result<()> {
+    /// destroy of data no Server writes anymore isn't refused for them. Returns whether
+    /// any hold was released.
+    pub(super) async fn release_mirror_holds(&self, dataset: &str) -> Result<bool> {
+        self.release_holds_matching(dataset, |tag| tag.starts_with(HOLD_PREFIX))
+            .await
+    }
+
+    pub(super) async fn release_ployz_holds(&self, dataset: &str) -> Result<()> {
+        self.release_holds_matching(dataset, |tag| {
+            tag.starts_with(HOLD_PREFIX) || tag == super::snapshots::BACKUP_HOLD
+        })
+        .await
+        .map(drop)
+    }
+
+    async fn release_holds_matching(
+        &self,
+        dataset: &str,
+        matches: impl Fn(&str) -> bool,
+    ) -> Result<bool> {
         let output = self
             .zfs(&[
                 "list",
@@ -749,18 +767,20 @@ impl VolumeStorage {
                 dataset,
             ])
             .await?;
+        let mut released = false;
         for (snapshot, refs) in output.lines().filter_map(|line| line.split_once('\t')) {
             if refs.trim() == "0" {
                 continue;
             }
             let holds = self.zfs(&["holds", "-H", snapshot]).await?;
             for tag in holds.lines().filter_map(|line| line.split('\t').nth(1)) {
-                if tag.starts_with(HOLD_PREFIX) {
+                if matches(tag) {
                     self.zfs(&["release", tag, snapshot]).await?;
+                    released = true;
                 }
             }
         }
-        Ok(())
+        Ok(released)
     }
 }
 

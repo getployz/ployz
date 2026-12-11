@@ -107,6 +107,7 @@ macro_rules! rpc_catalog {
                 SetVolumeSize: (set_volume_size, SetVolumeSizeRequest, SetVolumeSizeReply, SET_VOLUME_SIZE_CAPABILITY, "ployz.volume.size.set.v1", Container, Operator),
                 ListTrash: (list_trash, ListTrashRequest, TrashList, LIST_TRASH_CAPABILITY, "ployz.volume.trash.v1", Container, Operator),
                 RestoreTrash: (restore_trash, RestoreTrashRequest, TrashRestored, RESTORE_TRASH_CAPABILITY, "ployz.volume.trash-restore.v1", Container, Operator),
+                RestoreTrashInto: (restore_trash_into, RestoreTrashIntoRequest, TrashRestoredInto, RESTORE_TRASH_INTO_CAPABILITY, "ployz.volume.trash-restore-into.v1", Container, Operator),
                 EmptyTrash: (empty_trash, EmptyTrashRequest, TrashEmptied, EMPTY_TRASH_CAPABILITY, "ployz.volume.trash-empty.v1", Container, Operator),
                 BatonStatus: (baton_status, BatonStatusRequest, BatonStatus, BATON_STATUS_CAPABILITY, "ployz.baton.status.v1", Container, Operator),
                 SnapshotVolume: (snapshot_volume, SnapshotVolumeRequest, VolumeSnapshotTaken, SNAPSHOT_VOLUME_CAPABILITY, "ployz.volume.snapshot.v1", Container, Operator),

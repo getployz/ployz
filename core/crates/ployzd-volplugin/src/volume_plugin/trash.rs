@@ -29,6 +29,14 @@
 //! the Trash with `canmount=off`, renames it into place, then puts its `canmount` back and
 //! takes the trash marks off. The root keeps the entry's ID until Docker's Create, so a
 //! call stopped after the rename finishes when run again.
+//!
+//! Any entry, a root, a slot or a copy, can instead become the root of a new Volume a person
+//! named with its birth ([`VolumeStorage::restore_trash_into`]). Under the Pool lock it marks
+//! the data in the Trash only as restoring and renames it into place hidden, keeping the
+//! entry's own origin, epoch and bound intact until the rename commits. After the rename it
+//! sets the bound asked, releases mirror and backup holds and drops every old snapshot, makes
+//! the root mountable, takes the trash marks off, and stamps the new origin and epoch 1 last.
+//! A call run again after the rename finds the root by the entry's ID and finishes.
 
 use std::fmt;
 
@@ -37,7 +45,7 @@ use chrono::DateTime;
 use ployz_core::{
     EmptyTrashRequest, REPLACE_EMPTY_BYTES, Replace, RestoreTrashRequest, RpcError, SlotRole,
     TRASH_SWEEP_HOURS, TrashEmptied, TrashEntry, TrashFailure, TrashId, TrashList, TrashPlace,
-    TrashRestore, TrashRestored, UnreadableTrash, WriterEpoch,
+    TrashRestore, TrashRestored, TrashRestoredInto, UnreadableTrash, WriterEpoch,
 };
 use ring::rand::{SecureRandom as _, SystemRandom};
 
@@ -52,7 +60,7 @@ use super::{
 use crate::{
     dataset_layout::{DatasetLayout, Place, SlotAt},
     machine_pool::{MachinePool, Read},
-    volume_copy::TrashSwept,
+    volume_copy::{RestoreTrashIntoPluginRequest, TrashSwept},
 };
 
 const HOUR_SECONDS: i64 = 3600;
@@ -569,6 +577,9 @@ impl VolumeStorage {
                     trashed_at: entry.at,
                     expires_at: entry.expires_at(hours, now),
                     used_bytes: entry.dataset.used_bytes,
+                    bound_bytes: Self::entry_data(&datasets, &entry)
+                        .map(|data| data.refquota)
+                        .filter(|bound| *bound > 0),
                     restoring: entry.pin.is_some(),
                 }),
                 Err((id, dataset, reason)) => list.unreadable.push(UnreadableTrash {
@@ -602,6 +613,16 @@ impl VolumeStorage {
         // A promote that renamed the entry left its ID on the root, so a call run again
         // finishes it there before it looks for the entry.
         if let Some(root) = self.restored_root(&layout, &datasets, id).await? {
+            if self
+                .marks(&root)
+                .local(Mark::TrashRestoring)
+                .await?
+                .is_some()
+            {
+                return Err(RpcError::conflict(format!(
+                    "Trash entry {id} is being restored into a new Volume on this Server; finish that restore instead."
+                )));
+            }
             let restored = self.finish_restore(&layout, &root, id).await?;
             if replace.is_some() {
                 self.register_restored(&root).await?;
@@ -919,12 +940,15 @@ impl VolumeStorage {
         let mut marks = vec![
             Write::Set(Mark::Epoch, epoch.to_string()),
             Write::Set(Mark::TrashRestored, id.to_string()),
+            Write::Inherit(Mark::TrashRestoring),
             Write::Inherit(Mark::Cut),
             Write::Inherit(Mark::Promote),
             Write::Inherit(Mark::Seed),
         ];
         if hidden {
             marks.push(Write::Set(Mark::Restored, "on".to_owned()));
+        } else {
+            marks.push(Write::Inherit(Mark::Restored));
         }
         self.marks(path).apply(&marks).await?;
         self.zfs(&["set", "readonly=off", path]).await?;
@@ -1147,6 +1171,16 @@ impl VolumeStorage {
             self.zfs(&["rename", path, &layout.slot_parent(name)])
                 .await?;
             self.unmark(&layout.slot_parent(name)).await?;
+            let slot_fs = layout.slot_fs(name);
+            if self.exists(&slot_fs).await? {
+                self.marks(&slot_fs)
+                    .apply(&[
+                        Write::Inherit(Mark::Restored),
+                        Write::Inherit(Mark::TrashRestored),
+                        Write::Inherit(Mark::TrashRestoring),
+                    ])
+                    .await?;
+            }
         } else {
             let parent = layout.slot_parent(name);
             if !resumed {
@@ -1163,7 +1197,15 @@ impl VolumeStorage {
             crate::faults::kill_inside(crate::faults::Point::Verb("Trash.SlotMade"), None);
             entry.was.put_back(self, path).await?;
             self.zfs(&["rename", path, &layout.slot_fs(name)]).await?;
-            self.unmark(&layout.slot_fs(name)).await?;
+            let slot_fs = layout.slot_fs(name);
+            self.unmark(&slot_fs).await?;
+            self.marks(&slot_fs)
+                .apply(&[
+                    Write::Inherit(Mark::Restored),
+                    Write::Inherit(Mark::TrashRestored),
+                    Write::Inherit(Mark::TrashRestoring),
+                ])
+                .await?;
             self.marks(&parent)
                 .apply(&[Write::Inherit(Mark::TrashRestoring)])
                 .await?;
@@ -1200,6 +1242,257 @@ impl VolumeStorage {
             .await?;
         self.marks(dataset)
             .apply(&[Write::Inherit(Mark::TrashPin)])
+            .await
+    }
+
+    /// The dataset holding an entry's data: the entry itself for a root or a copy, the
+    /// slot's `fs` for a slot, `None` for a slot that holds none.
+    fn entry_data<'datasets>(
+        datasets: &'datasets [Dataset],
+        entry: &Entry<'_>,
+    ) -> Option<&'datasets Dataset> {
+        let data = match entry.place {
+            TrashPlace::Root | TrashPlace::Copy => entry.dataset.name.clone(),
+            TrashPlace::Slot => format!("{}/fs", entry.dataset.name),
+        };
+        datasets.iter().find(|dataset| dataset.name == data)
+    }
+
+    /// Makes entry `request.id` the root of `request.into`; see the module doc.
+    async fn restore_trash_into(
+        &self,
+        request: &RestoreTrashIntoPluginRequest,
+    ) -> std::result::Result<TrashRestoredInto, RpcError> {
+        let RestoreTrashIntoPluginRequest {
+            id,
+            into: ref wire,
+            origin,
+            bound,
+        } = *request;
+        let into = VolumeName::try_from(wire)?;
+        let bound = bound.get();
+        let _held = self.admit_mutation().await?;
+        let _pool_guard = self.pool.lock_mutation().await?;
+        let (pool, own) = self.pool.restoring().await?;
+        let pool = pool.ok_or_else(|| PluginError::from("no usable existing Machine Pool"))?;
+        own_pool(own)?;
+        let layout = DatasetLayout::of(&pool);
+        let datasets = self.complete_datasets(&pool).await?;
+        let restored = TrashRestoredInto {
+            id,
+            into: wire.clone(),
+            origin,
+        };
+        let taken = || {
+            RpcError::conflict(format!(
+                "Volume {into} already has a copy on this Server, so Trash entry {id} wasn't restored into it."
+            ))
+        };
+        // A call that renamed the entry left its ID on the root, so a call run again finishes
+        // it there.
+        if let Some(root) = self.restored_root(&layout, &datasets, id).await? {
+            let finishing = self
+                .marks(&root)
+                .local(Mark::TrashRestoring)
+                .await?
+                .as_deref()
+                == Some(id.as_str());
+            if root != layout.root(&into)
+                || (!finishing && self.local_origin(&root, Mark::Origin).await? != Some(origin))
+            {
+                return Err(RpcError::conflict(format!(
+                    "Trash entry {id} was already restored into another Volume on this Server."
+                )));
+            }
+            let slot_parent = layout.trash_entry(&id);
+            let slot_prefix = format!("{slot_parent}/");
+            let cleanup_slot_parent = datasets.iter().any(|dataset| dataset.name == slot_parent)
+                && !datasets
+                    .iter()
+                    .any(|dataset| dataset.name.starts_with(&slot_prefix));
+            if !finishing {
+                if cleanup_slot_parent
+                    && let Err(error) = self.destroy(&slot_parent, Holds::Nothing).await
+                {
+                    tracing::warn!(%error, slot = %slot_parent, "the restored slot's empty parent stays in the Trash until the sweep");
+                }
+                return Ok(restored);
+            }
+            if let Some(current) = datasets.iter().find(|dataset| dataset.name == root) {
+                if bound < current.referenced_bytes {
+                    return Err(RpcError::conflict(format!(
+                        "Trash entry {id} holds {}, more than the {} bound asked for {into}.",
+                        bytes(current.referenced_bytes),
+                        bytes(bound),
+                    )));
+                }
+                if bound > current.refquota {
+                    self.ensure_commitment(&pool, &datasets, bound - current.refquota)
+                        .await?;
+                }
+            }
+            self.finish_restore_into(&layout, &root, id, origin, bound, cleanup_slot_parent)
+                .await?;
+            return Ok(restored);
+        }
+        let path = layout.trash_entry(&id);
+        let listed = datasets.iter().find(|dataset| dataset.name == path);
+        if let Some(existing) = Self::dataset(&datasets, &pool, &into)? {
+            // Docker's Create took up a root an earlier call made: the entry is gone and the
+            // root carries the origin asked.
+            if listed.is_none()
+                && self.local_origin(&existing.name, Mark::Origin).await? == Some(origin)
+            {
+                return Ok(restored);
+            }
+            return Err(taken());
+        }
+        if Self::slot(&datasets, &pool, &into).is_some() {
+            return Err(taken());
+        }
+        let Some(dataset) = listed else {
+            return Err(RpcError::not_found(format!(
+                "This Server's Trash holds no {id}. Check `ployz volume trash ls` on it."
+            )));
+        };
+        let entry = self.entry(id, dataset).await?.map_err(|why| {
+            RpcError::conflict(format!("Trash entry {id} can't be restored: {why}"))
+        })?;
+        if entry.pinned().is_some() {
+            return Err(RpcError::conflict(format!(
+                "Trash entry {id} is already being restored in place on this Server."
+            )));
+        }
+        if entry.place == TrashPlace::Slot
+            && self
+                .marks(&dataset.name)
+                .local(Mark::CopyStep)
+                .await?
+                .is_some()
+        {
+            return Err(RpcError::conflict(format!(
+                "Trash entry {id} is a copy a restore was still making into {}; approve that restore again instead.",
+                entry.name
+            )));
+        }
+        let Some(source) = Self::entry_data(&datasets, &entry) else {
+            return Err(RpcError::conflict(format!(
+                "Trash entry {id} is a mirror slot that holds no copy, so there is nothing to restore."
+            )));
+        };
+        if bound < source.referenced_bytes {
+            return Err(RpcError::conflict(format!(
+                "Trash entry {id} holds {}, more than the {} bound asked for {into}.",
+                bytes(source.referenced_bytes),
+                bytes(bound),
+            )));
+        }
+        self.admit_holders(wire, Some(origin))
+            .await
+            .map_err(|unheld| match unheld {
+                Unheld::Foreign => RpcError::conflict(copy_held_for_other_data(wire)),
+                Unheld::Unlisted(cause) => RpcError::unavailable(copy_unlisted(wire, &cause)),
+            })?;
+        let bounded = Dataset {
+            refquota: bound,
+            ..source.clone()
+        };
+        self.admit_restore(&pool, &datasets, &bounded, false)
+            .await?;
+        let path = &source.name;
+        // Keep the Trash entry's own origin, epoch, bound and mountpoint intact until the
+        // rename commits, so a failure before it leaves the entry unchanged for any other
+        // restore or take_back.
+        self.ensure_root(&datasets, &layout.root_parent()).await?;
+        self.settle_entry(path).await?;
+        self.marks(path)
+            .apply(&[
+                Write::Set(Mark::Restored, "on".to_owned()),
+                Write::Set(Mark::TrashRestored, id.to_string()),
+                Write::Set(Mark::TrashRestoring, id.to_string()),
+            ])
+            .await?;
+        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.IntoReadied"), None);
+        let root = layout.root(&into);
+        if let Err(error) = self.zfs(&["rename", path, &root]).await {
+            let _ = self
+                .marks(path)
+                .apply(&[
+                    Write::Inherit(Mark::Restored),
+                    Write::Inherit(Mark::TrashRestored),
+                    Write::Inherit(Mark::TrashRestoring),
+                ])
+                .await;
+            return Err(error.into());
+        }
+        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.IntoRenamed"), None);
+        self.finish_restore_into(
+            &layout,
+            &root,
+            id,
+            origin,
+            bound,
+            entry.place == TrashPlace::Slot,
+        )
+        .await?;
+        Ok(restored)
+    }
+
+    /// The last steps of a restore into a new Volume, which a call run again repeats: remove
+    /// any empty slot parent left in Trash, set the bound, make the root writable and
+    /// mountable, drop every old snapshot after releasing mirror and backup holds, take the
+    /// trash marks off, and stamp the new origin and epoch 1 last so Docker's Create cannot
+    /// register a half-finished root. `ployz:restored` and the entry's ID stay until Create
+    /// registers the root.
+    async fn finish_restore_into(
+        &self,
+        layout: &DatasetLayout<'_>,
+        root: &str,
+        id: TrashId,
+        origin: ployz_core::VolumeOrigin,
+        bound: u64,
+        cleanup_slot_parent: bool,
+    ) -> Result<()> {
+        if cleanup_slot_parent {
+            let slot_parent = layout.trash_entry(&id);
+            if let Err(error) = self.destroy(&slot_parent, Holds::Nothing).await {
+                tracing::warn!(%error, slot = %slot_parent, "the restored slot's empty parent stays in the Trash until the sweep");
+            }
+        }
+        self.set_verified(root, "refquota", &bound.to_string())
+            .await?;
+        self.zfs(&["set", "readonly=off", root]).await?;
+        // A slot's copy or a refreshed copy mounted where its slot put it; the root mounts
+        // where every root does.
+        self.zfs(&["inherit", "mountpoint", root]).await?;
+        self.release_ployz_holds(root).await?;
+        for snapshot in self.snapshot_names(root).await? {
+            self.zfs(&["destroy", &snapshot]).await?;
+        }
+        if self.local_property(root, "canmount").await?.as_deref() != Some("on") {
+            self.zfs(&["set", "canmount=on", root]).await?;
+        }
+        self.unmark(root).await?;
+        // Clear old provenance marks before stamping the new origin, and clear
+        // `TrashRestoring` last so Docker's Create cannot register a root until every
+        // earlier ZFS mark write has committed.
+        self.marks(root)
+            .apply(&[
+                Write::Inherit(Mark::Cut),
+                Write::Inherit(Mark::Promote),
+                Write::Inherit(Mark::Seed),
+                Write::Inherit(Mark::CopyStep),
+                Write::Inherit(Mark::TrashPin),
+                Write::Inherit(Mark::Pulled),
+                Write::Inherit(Mark::Image),
+                Write::Inherit(Mark::Arrived),
+                Write::Inherit(Mark::Departed),
+                Write::Set(Mark::Epoch, "1".to_owned()),
+                Write::Set(Mark::Origin, origin.to_string()),
+                Write::Set(Mark::Restored, "on".to_owned()),
+                Write::Set(Mark::TrashRestored, id.to_string()),
+                Write::Inherit(Mark::TrashRestoring),
+            ])
             .await
     }
 
@@ -1381,6 +1674,13 @@ pub(super) async fn restore(
             .restore_trash(request.id, request.promote, request.replace)
             .await,
     )
+}
+
+pub(super) async fn restore_into(
+    State(storage): State<VolumeStorage>,
+    Json(request): Json<RestoreTrashIntoPluginRequest>,
+) -> Json<std::result::Result<TrashRestoredInto, RpcError>> {
+    Json(storage.restore_trash_into(&request).await)
 }
 
 pub(super) async fn empty(

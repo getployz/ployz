@@ -1428,3 +1428,363 @@ async fn a_server_that_cant_tell_its_own_pool_proves_nothing_and_restores_nothin
     assert!(refusal(&pinned).contains("ployz-device"), "{pinned}");
     assert_eq!(property(&test, &entry, "ployz:trash-pin"), None);
 }
+
+const SEED_ROOT: &str = "tank/ployz/seed";
+const TWO_GIB: u64 = 2 * 1024 * 1024 * 1024;
+
+fn new_origin() -> String {
+    "2".repeat(64)
+}
+
+impl Plugin {
+    async fn restore_into(&self, entry: &str, bound: u64) -> Value {
+        let id = entry.rsplit('/').next().unwrap();
+        self.post(
+            "/Ployz.Trash.RestoreInto",
+            json!({"id": id, "into": "seed", "origin": new_origin(), "bound": bound}),
+        )
+        .await
+    }
+}
+
+/// Gives `dataset` the run, backup and manual snapshots an old Volume took.
+fn old_snapshots(test: &TestDir, dataset: &str) {
+    let directory = test.0.join("props").join(dataset);
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(
+        directory.join("snapshots"),
+        format!("{dataset}@w-2\t1002\t1700000002\n{dataset}@b-1\t1001\t1700000001\n{dataset}@m-1\t1000\t1700000000\n"),
+    )
+    .unwrap();
+}
+
+/// What a root restored into `seed` must carry: the new origin at epoch 1, the bound asked,
+/// none of the old Volume's snapshots, no trash marks, and hidden until Docker's Create.
+fn assert_restored_into_seed(test: &TestDir, entry: &str, bound: u64) {
+    assert!(test.0.join("seed-volume").exists());
+    assert_eq!(trashed(test), Vec::<String>::new());
+    let id = entry.rsplit('/').next().unwrap();
+    for (mark, value) in [
+        ("ployz:origin", Some(new_origin())),
+        ("ployz:epoch", Some("1".to_owned())),
+        ("refquota", Some(bound.to_string())),
+        ("canmount", Some("on".to_owned())),
+        ("readonly", Some("off".to_owned())),
+        ("ployz:restored", Some("on".to_owned())),
+        ("ployz:trash-restored", Some(id.to_owned())),
+        ("ployz:trash-name", None),
+        ("ployz:trash-place", None),
+        ("mountpoint", None),
+    ] {
+        assert_eq!(property(test, SEED_ROOT, mark), value, "{mark}");
+    }
+    assert_eq!(snapshot_names(test, SEED_ROOT), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_deleted_root_restores_into_a_new_volume_with_its_own_origin_and_no_old_history() {
+    let test = test_dir();
+    let (plugin, entry) = deleted_root(&test).await;
+    old_snapshots(&test, &entry);
+    let listed = plugin.post("/Ployz.Trash.List", json!(null)).await;
+    assert_eq!(
+        listed.pointer("/Ok/entries/0/bound_bytes"),
+        Some(&json!(1_073_741_824u64)),
+        "{listed}"
+    );
+
+    let reply = plugin.restore_into(&entry, TWO_GIB).await;
+
+    let id = entry.rsplit('/').next().unwrap();
+    assert_eq!(
+        reply,
+        json!({"Ok": {"id": id, "into": "seed", "origin": new_origin()}})
+    );
+    assert_restored_into_seed(&test, &entry, TWO_GIB);
+    let get = plugin
+        .post("/VolumeDriver.Get", json!({"Name": "seed"}))
+        .await;
+    assert!(get.get("Volume").is_none(), "hidden until a Create: {get}");
+    assert_eq!(
+        plugin.restore_into(&entry, TWO_GIB).await,
+        reply,
+        "a call run again after the rename finds the root by the entry's ID"
+    );
+    assert_restored_into_seed(&test, &entry, TWO_GIB);
+}
+
+#[tokio::test]
+async fn a_mirror_slots_copy_restores_into_a_new_volume_and_its_empty_slot_leaves_the_trash() {
+    let test = test_dir();
+    let plugin = Plugin::start(&test, &["root"], Ok(vec![]));
+    let entry = plant_trash(&test, &trash_id(4), "data", "slot", 0, true);
+    let fs_name = format!("{entry}/fs");
+    old_snapshots(&test, &fs_name);
+    set_property(&test, &fs_name, "refquota", "1073741824");
+    set_property(&test, &fs_name, "readonly", "on");
+    set_property(
+        &test,
+        &fs_name,
+        "mountpoint",
+        "/var/lib/ployz-mirror/data/fs",
+    );
+    set_property(&test, &fs_name, "ployz:pulled", "1002");
+    let listed = plugin.post("/Ployz.Trash.List", json!(null)).await;
+    assert_eq!(
+        listed.pointer("/Ok/entries/0/bound_bytes"),
+        Some(&json!(1_073_741_824u64)),
+        "{listed}"
+    );
+
+    let reply = plugin.restore_into(&entry, TWO_GIB).await;
+
+    assert!(reply.get("Ok").is_some(), "{reply}");
+    assert_restored_into_seed(&test, &entry, TWO_GIB);
+    assert_eq!(property(&test, SEED_ROOT, "ployz:pulled"), None);
+}
+
+#[tokio::test]
+async fn a_refreshed_copy_restores_into_a_new_volume() {
+    let test = test_dir();
+    let plugin = Plugin::start(&test, &["root"], Ok(vec![]));
+    let entry = plant_trash(&test, &trash_id(5), "data", "copy", 0, false);
+    old_snapshots(&test, &entry);
+    set_property(&test, &entry, "readonly", "on");
+
+    let reply = plugin.restore_into(&entry, 1_073_741_824).await;
+
+    assert!(reply.get("Ok").is_some(), "{reply}");
+    assert_restored_into_seed(&test, &entry, 1_073_741_824);
+}
+
+#[tokio::test]
+async fn a_restore_into_refuses_a_volume_that_has_a_copy_or_a_bound_below_the_data() {
+    let test = test_dir();
+    let plugin = Plugin::start(&test, &["root", "seed-volume"], Ok(vec![]));
+    let entry = plant_trash(&test, &trash_id(6), "data", "copy", 0, false);
+    set_property(&test, SEED_ROOT, "ployz:origin", &"1".repeat(64));
+
+    let reply = plugin.restore_into(&entry, TWO_GIB).await;
+
+    assert!(refusal(&reply).contains("already has a copy"), "{reply}");
+    assert_eq!(trashed(&test), std::slice::from_ref(&entry));
+    assert_eq!(
+        property(&test, SEED_ROOT, "ployz:origin"),
+        Some("1".repeat(64))
+    );
+
+    fs::remove_file(test.0.join("seed-volume")).unwrap();
+    set_property(&test, &entry, "referenced", &TWO_GIB.to_string());
+    let reply = plugin.restore_into(&entry, 1_073_741_824).await;
+    assert!(refusal(&reply).contains("more than the"), "{reply}");
+    assert_eq!(trashed(&test), [entry]);
+    assert!(!test.0.join("seed-volume").exists());
+}
+
+#[tokio::test]
+async fn a_restore_into_releases_backup_and_mirror_holds_before_dropping_old_snapshots() {
+    let test = test_dir();
+    let (plugin, entry) = deleted_root(&test).await;
+    old_snapshots(&test, &entry);
+    fs::write(
+        test.0.join("props").join(&entry).join("holds"),
+        format!("{entry}@b-1\tployz-backup\n{entry}@w-2\tployz-mirror:1\n"),
+    )
+    .unwrap();
+
+    let reply = plugin.restore_into(&entry, TWO_GIB).await;
+
+    assert!(reply.get("Ok").is_some(), "{reply}");
+    assert_restored_into_seed(&test, &entry, TWO_GIB);
+    assert_eq!(property(&test, SEED_ROOT, "ployz:trash-restoring"), None);
+}
+
+#[tokio::test]
+async fn a_restore_into_refuses_an_entry_pinned_for_an_in_place_restore() {
+    let test = test_dir();
+    let (plugin, entry) = deleted_root(&test).await;
+    let pinned = plugin.call(&entry, false).await;
+    assert_eq!(pinned.pointer("/Ok/state/kind"), Some(&json!("pinned")));
+
+    let reply = plugin.restore_into(&entry, TWO_GIB).await;
+
+    assert!(
+        refusal(&reply).contains("already being restored in place"),
+        "{reply}"
+    );
+    assert_eq!(trashed(&test), std::slice::from_ref(&entry));
+    assert_eq!(
+        property(&test, &entry, "ployz:origin"),
+        Some(BORN.to_owned())
+    );
+    assert!(!test.0.join("seed-volume").exists());
+}
+
+#[tokio::test]
+async fn a_pre_rename_failure_leaves_the_trash_entry_unchanged() {
+    let test = test_dir();
+    let (plugin, entry) = deleted_root(&test).await;
+    old_snapshots(&test, &entry);
+    set_property(&test, &entry, "ployz:epoch", "4");
+    fs::write(
+        test.0.join("props/fail-command"),
+        format!("rename {entry} {SEED_ROOT}"),
+    )
+    .unwrap();
+
+    let reply = plugin.restore_into(&entry, TWO_GIB).await;
+
+    assert!(reply.get("Err").is_some(), "{reply}");
+    assert_eq!(trashed(&test), std::slice::from_ref(&entry));
+    assert_eq!(
+        property(&test, &entry, "ployz:origin"),
+        Some(BORN.to_owned())
+    );
+    assert_eq!(property(&test, &entry, "ployz:epoch"), Some("4".to_owned()));
+    assert_eq!(
+        property(&test, &entry, "refquota"),
+        Some("1073741824".to_owned())
+    );
+    assert_eq!(property(&test, &entry, "ployz:restored"), None);
+    assert_eq!(property(&test, &entry, "ployz:trash-restored"), None);
+    assert_eq!(property(&test, &entry, "ployz:trash-restoring"), None);
+    assert_eq!(snapshot_names(&test, &entry).len(), 3);
+}
+
+#[tokio::test]
+async fn a_slot_restore_into_stopped_after_rename_blocks_create_and_finishes_on_retry() {
+    let test = test_dir();
+    let plugin = Plugin::start(&test, &["root"], Ok(vec![]));
+    let entry = plant_trash(&test, &trash_id(7), "data", "slot", 0, true);
+    let fs_name = format!("{entry}/fs");
+    set_property(&test, &fs_name, "ployz:origin", BORN);
+    set_property(&test, &fs_name, "refquota", "1073741824");
+    set_property(&test, &fs_name, "readonly", "on");
+    old_snapshots(&test, &fs_name);
+    fs::write(
+        test.0.join("props/fail-command"),
+        format!("destroy {SEED_ROOT}@b-1"),
+    )
+    .unwrap();
+
+    let failed = plugin.restore_into(&entry, TWO_GIB).await;
+    assert!(failed.get("Err").is_some(), "{failed}");
+
+    // Half-finished root must not be registered by Docker Create or hijacked by in-place restore.
+    let create_mid = plugin
+        .post(
+            "/VolumeDriver.Create",
+            json!({"Name": "seed", "Opts": {"size": "2g", ployz_core::PROVISIONED_ORIGIN_OPTION: new_origin()}}),
+        )
+        .await;
+    assert_ne!(
+        create_mid.get("Err").and_then(Value::as_str),
+        Some(""),
+        "Create must refuse half-finished root: {create_mid}"
+    );
+    let in_place = plugin.call(&entry, true).await;
+    assert!(
+        refusal(&in_place).contains("being restored into a new Volume"),
+        "{in_place}"
+    );
+
+    // Retrying restore_into finishes the slot, drops remaining snapshots, cleans the empty slot
+    // parent, clears TrashRestoring, and stamps the new origin so Create can register it.
+    let reply = plugin.restore_into(&entry, TWO_GIB).await;
+    assert!(reply.get("Ok").is_some(), "{reply}");
+    assert_restored_into_seed(&test, &entry, TWO_GIB);
+    assert_eq!(property(&test, SEED_ROOT, "ployz:trash-restoring"), None);
+
+    let created = plugin
+        .post(
+            "/VolumeDriver.Create",
+            json!({"Name": "seed", "Opts": {"size": "2g", ployz_core::PROVISIONED_ORIGIN_OPTION: new_origin()}}),
+        )
+        .await;
+    assert_eq!(created, json!({"Err": ""}));
+}
+
+#[tokio::test]
+async fn a_post_rename_retry_admits_bound_growth_and_a_finished_replay_keeps_its_bound() {
+    let test = test_dir();
+    let (plugin, entry) = deleted_root(&test).await;
+    fs::write(
+        test.0.join("props/fail-command"),
+        format!("set refquota={TWO_GIB} {SEED_ROOT}"),
+    )
+    .unwrap();
+
+    // Stops right after rename, while `SEED_ROOT` still carries the old 1 GiB refquota.
+    let failed = plugin.restore_into(&entry, TWO_GIB).await;
+    assert!(failed.get("Err").is_some(), "{failed}");
+
+    // Another slot takes 3 GiB of the 4 GiB pool before the retry runs; growing `SEED_ROOT`
+    // from 1 GiB to 2 GiB would overcommit the pool and must be refused.
+    fs::write(test.0.join("slot"), "").unwrap();
+    let refused = plugin.restore_into(&entry, TWO_GIB).await;
+    assert!(refused.get("Err").is_some(), "{refused}");
+    assert_eq!(
+        property(&test, SEED_ROOT, "refquota"),
+        Some("1073741824".to_owned())
+    );
+
+    // Once the competing slot is gone, retrying finishes cleanly at 2 GiB.
+    fs::remove_file(test.0.join("slot")).unwrap();
+    let ok = plugin.restore_into(&entry, TWO_GIB).await;
+    assert!(ok.get("Ok").is_some(), "{ok}");
+    assert_restored_into_seed(&test, &entry, TWO_GIB);
+
+    // Replaying after completion with a larger unsigned bound must not rewrite refquota.
+    let replay = plugin.restore_into(&entry, 3 * 1024 * 1024 * 1024).await;
+    assert!(replay.get("Ok").is_some(), "{replay}");
+    assert_eq!(
+        property(&test, SEED_ROOT, "refquota"),
+        Some(TWO_GIB.to_string())
+    );
+}
+
+#[tokio::test]
+async fn a_crash_before_provenance_cleanup_keeps_create_blocked_until_retry_clears_arrived() {
+    let test = test_dir();
+    let (plugin, entry) = deleted_root(&test).await;
+    set_property(&test, &entry, "ployz:arrived", "baton-1");
+    fs::write(
+        test.0.join("props/fail-command"),
+        format!("inherit ployz:arrived {SEED_ROOT}"),
+    )
+    .unwrap();
+
+    let failed = plugin.restore_into(&entry, TWO_GIB).await;
+    assert!(failed.get("Err").is_some(), "{failed}");
+
+    // `ployz:trash-restoring` clears last, so Create cannot register a root that still carries
+    // stale provenance marks like `ployz:arrived`.
+    let create_mid = plugin
+        .post(
+            "/VolumeDriver.Create",
+            json!({"Name": "seed", "Opts": {"size": "2g", ployz_core::PROVISIONED_ORIGIN_OPTION: new_origin()}}),
+        )
+        .await;
+    assert_ne!(
+        create_mid.get("Err").and_then(Value::as_str),
+        Some(""),
+        "Create must refuse root while ployz:arrived is still set: {create_mid}"
+    );
+    assert_eq!(
+        property(&test, SEED_ROOT, "ployz:arrived"),
+        Some("baton-1".to_owned())
+    );
+
+    let ok = plugin.restore_into(&entry, TWO_GIB).await;
+    assert!(ok.get("Ok").is_some(), "{ok}");
+    assert_eq!(property(&test, SEED_ROOT, "ployz:arrived"), None);
+    assert_eq!(property(&test, SEED_ROOT, "ployz:trash-restoring"), None);
+
+    let created = plugin
+        .post(
+            "/VolumeDriver.Create",
+            json!({"Name": "seed", "Opts": {"size": "2g", ployz_core::PROVISIONED_ORIGIN_OPTION: new_origin()}}),
+        )
+        .await;
+    assert_eq!(created, json!({"Err": ""}));
+}

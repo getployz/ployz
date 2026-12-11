@@ -367,6 +367,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "RestoreTrashInto",
+        "restore_trash_into",
+        "ployz.volume.trash-restore-into.v1",
+        "Container",
+        "Operator",
+        "Unary",
+    ),
+    (
         "EmptyTrash",
         "empty_trash",
         "ployz.volume.trash-empty.v1",

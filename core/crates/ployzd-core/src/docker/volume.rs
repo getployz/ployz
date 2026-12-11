@@ -689,6 +689,17 @@ impl Volumes {
             .collect()
     }
 
+    /// Whether `error`, from a remove of `name`, says Docker has no Volume of that name, and
+    /// no Container names it either: the plugin may still hold a root Docker never
+    /// registered.
+    pub(crate) async fn absent_and_unheld(&self, name: &DockerVolumeName, error: &Error) -> bool {
+        volume_not_found(error)
+            && self
+                .volume_holders(name)
+                .await
+                .is_ok_and(|holders| holders.is_empty())
+    }
+
     async fn volume_holders(
         &self,
         name: &DockerVolumeName,

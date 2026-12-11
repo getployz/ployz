@@ -707,6 +707,12 @@ impl MachineRpc for MachineService {
         finish(local.restore_trash(&request).await)
     }
 
+    async fn restore_trash_into(&self, request: Request<OpaquePayload>) -> Answer {
+        let local = self.at(&request);
+        let request = expect::<op::RestoreTrashInto>(request)?;
+        finish(local.restore_trash_into(&request).await)
+    }
+
     async fn empty_trash(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
         let request = expect::<op::EmptyTrash>(request)?;
@@ -1466,6 +1472,13 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             &error,
             &Gate::new(ployz_core::TRASH_APPROVAL_CAPABILITY).next(
                 "ployz volume trash on the Server, or the Server's Trash in the dashboard with your passkey",
+            ),
+        )),
+        LocalMachineError::TrashIntoRefused(_) => Err(gated(
+            tonic::Code::PermissionDenied,
+            &error,
+            &Gate::new(ployz_core::RESTORE_TRASH_INTO_CAPABILITY).next(
+                "the Server's Trash in the dashboard with your passkey, or the full-access CLI",
             ),
         )),
         LocalMachineError::SessionRefused(_) => Err(gated(
