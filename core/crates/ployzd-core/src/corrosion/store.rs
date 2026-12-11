@@ -715,11 +715,11 @@ impl ReplicatedStore {
         let query = self
             .api
             .query(Statement::new(
-                "SELECT key FROM cluster WHERE key = ?",
+                "SELECT value FROM cluster WHERE key = ?",
                 [json!(key)],
             ))
             .await?;
-        Ok(!query.rows(["key"])?.is_empty())
+        Ok(!query.rows(["value"])?.is_empty())
     }
 
     #[cfg(any(test, feature = "test-support"))]
