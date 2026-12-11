@@ -201,6 +201,9 @@ impl Images {
         let (Some(id), Some(name)) = (inspected.id, ployz_core::retention_tag(&pinned)) else {
             return;
         };
+        if ployz_core::retained_digest(&name).is_some_and(|digest| daemon_pin(digest.as_str())) {
+            return;
+        }
         let Some((repo, tag)) = name.rsplit_once(':') else {
             return;
         };
@@ -354,17 +357,25 @@ impl Images {
         let mut names = Vec::with_capacity(references.len());
         for reference in references {
             let others = match self.docker.client.inspect_image(&reference).await {
-                Ok(image) => freed_with(
-                    &reference,
-                    image.repo_tags.as_deref().unwrap_or_default(),
-                    image.repo_digests.as_deref().unwrap_or_default(),
-                ),
+                Ok(image) => image
+                    .id
+                    .map(|id| {
+                        freed_with(
+                            &reference,
+                            image.repo_tags.as_deref().unwrap_or_default(),
+                            image.repo_digests.as_deref().unwrap_or_default(),
+                        )
+                        .into_iter()
+                        .map(|name| (name, Some(id.clone())))
+                        .collect()
+                    })
+                    .unwrap_or_default(),
                 Err(_) => Vec::new(),
             };
-            names.push(reference);
+            names.push((reference, None));
             names.extend(others);
         }
-        self.remove_images(&names).await
+        self.remove(&names).await
     }
 
     pub(crate) async fn sweep_images(
@@ -409,6 +420,19 @@ impl Images {
     ///
     /// Returns when Docker cannot list Containers; per-reference failures are results.
     pub async fn remove_images(&self, references: &[String]) -> Result<ImagesRemoved, Error> {
+        let references = references
+            .iter()
+            .map(|reference| (reference.clone(), None))
+            .collect::<Vec<_>>();
+        self.remove(&references).await
+    }
+
+    /// As [`Self::remove_images`], where a reference paired with an image ID goes only
+    /// while it still names that image: a tag that moved since is another image's now.
+    async fn remove(
+        &self,
+        references: &[(String, Option<String>)],
+    ) -> Result<ImagesRemoved, Error> {
         let options = ListContainersOptionsBuilder::default().all(true).build();
         let in_use = self
             .docker
@@ -419,11 +443,12 @@ impl Images {
             .filter_map(|container| container.image_id)
             .collect::<HashSet<_>>();
         let mut results = Vec::with_capacity(references.len());
-        for reference in references {
+        for (reference, expected) in references {
             // Held while a removal may take a retention name, so a sweep of peer pulls'
             // staging names never sees one that is about to go.
             let _retention = self.docker.peer_pulls.retention().lock().await;
             let outcome = match self.docker.client.inspect_image(reference).await {
+                Ok(image) if expected.is_some() && image.id != *expected => continue,
                 Ok(image) if image.id.as_ref().is_some_and(|id| in_use.contains(id)) => {
                     ImageRemovalOutcome::InUse
                 }
@@ -509,18 +534,11 @@ fn pulled_pin(image: &str, repo_digests: &[String]) -> Option<String> {
 
 /// The other names of the image `retention` names, which go with it so its space frees:
 /// a registry pull leaves the image under its tag or digest too. Empty when the image
-/// has a name outside `retention`'s repository, is a Build's, or is one this daemon
-/// runs for itself.
+/// has a name outside `retention`'s repository or is a Build's.
 fn freed_with(retention: &str, repo_tags: &[String], repo_digests: &[String]) -> Vec<String> {
-    let (Some((repository, _)), Some(digest)) = (
-        retention.split_once(RETENTION_TAG),
-        ployz_core::retained_digest(retention),
-    ) else {
+    let Some((repository, _)) = retention.split_once(RETENTION_TAG) else {
         return Vec::new();
     };
-    let daemon = crate::images::DAEMON
-        .iter()
-        .any(|pin| ployz_core::ImageRef::new(pin).digest == Some(digest.as_str()));
     // Docker lists a digest pull's name among its tags as well as its digests.
     let others = repo_tags
         .iter()
@@ -528,8 +546,7 @@ fn freed_with(retention: &str, repo_tags: &[String], repo_digests: &[String]) ->
         .filter(|name| name.as_str() != retention)
         .cloned()
         .collect::<BTreeSet<_>>();
-    if daemon
-        || repository.starts_with(ployz_core::BUILD_REPOSITORY_PREFIX)
+    if repository.starts_with(ployz_core::BUILD_REPOSITORY_PREFIX)
         || others
             .iter()
             .any(|name| ployz_core::image_repository(name) != repository)
@@ -539,14 +556,23 @@ fn freed_with(retention: &str, repo_tags: &[String], repo_digests: &[String]) ->
     others.into_iter().collect()
 }
 
+/// `references` less those naming a digest a Deploy holds or this daemon runs for itself:
+/// removing the last name of a daemon pin a workload also pulled deletes the image.
 fn unheld(references: Vec<String>, held: &BTreeSet<String>) -> Vec<String> {
     references
         .into_iter()
         .filter(|reference| {
-            ployz_core::retained_digest(reference)
-                .is_none_or(|digest| !held.contains(digest.as_str()))
+            ployz_core::retained_digest(reference).is_none_or(|digest| {
+                !held.contains(digest.as_str()) && !daemon_pin(digest.as_str())
+            })
         })
         .collect()
+}
+
+fn daemon_pin(digest: &str) -> bool {
+    crate::images::DAEMON
+        .iter()
+        .any(|pin| ployz_core::ImageRef::new(pin).digest == Some(digest))
 }
 
 fn orphaned(images: &[ImageSummary], services: &BTreeSet<String>, now: i64) -> Vec<String> {
@@ -916,8 +942,8 @@ mod tests {
     }
 
     /// A superseded pull frees its space only when its tag and digest go with its
-    /// retention name, but never a name that is a Build's, the daemon's own, or another
-    /// repository's.
+    /// retention name, but never a name that is a Build's or another repository's, and
+    /// never a daemon pin a workload also pulled.
     #[test]
     fn a_superseded_pull_takes_its_other_names_in_its_repository() {
         let names = |strs: &[&str]| strs.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
@@ -942,18 +968,13 @@ mod tests {
                 Vec::new(),
             ),
             (
-                retention("caddy", &caddy),
-                names(&["caddy:2"]),
-                Vec::new(),
-                Vec::new(),
-            ),
-            (
                 retention("ployz-build/web", &hex("b")),
                 names(&["ployz-build/web:pending"]),
                 Vec::new(),
                 Vec::new(),
             ),
         ];
+        assert!(unheld(vec![retention("caddy", &caddy)], &BTreeSet::new()).is_empty());
         for (retention, tags, digests, freed) in cases {
             assert_eq!(
                 freed_with(&retention, &tags, &digests),
