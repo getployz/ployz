@@ -1,7 +1,21 @@
-import { createContext, use, useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  createContext,
+  use,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+} from "react";
 import { replaceEqualDeep, useQuery } from "@tanstack/react-query";
-import { useHydrated } from "@tanstack/react-router";
+import { useHydrated, useNavigate, useRouter } from "@tanstack/react-router";
 import type { DomainRow, EnvironmentRef } from "@ployz/sdk";
+import {
+  ENVIRONMENT_RESOURCE_ROUTE_TO,
+  ENVIRONMENT_SERVICE_ROUTE_TO,
+  type EnvironmentRouteParams,
+} from "#/lib/environment-routes";
 import { isNeedsProduction } from "#/modules/billing/billing";
 import { sameEnvironmentRef } from "#/modules/config-store/environment-ref";
 import { usePendingMarks, type Mark, type NodeKind } from "#/modules/config-store/store-pending";
@@ -74,10 +88,19 @@ type NodeDataSnapshot = {
   placesByVolume: Map<string, VolumePlaces>;
 };
 
+type CanvasRouteMeta = {
+  params: EnvironmentRouteParams;
+  environmentId: string;
+  environment: EnvironmentRef;
+  navigate: ReturnType<typeof useNavigate>;
+  preloadNode: (kind: "service" | "resource", nodeId: string) => void;
+};
+
 export type CanvasNodeStore = ReturnType<typeof createCanvasNodeStore>;
 
-function createCanvasNodeStore(initial: NodeDataSnapshot) {
+function createCanvasNodeStore(initial: NodeDataSnapshot, initialRoute: CanvasRouteMeta) {
   let snapshot = initial;
+  let route = initialRoute;
   let litVolumeId: string | null = null;
   let dropTargetGroupId: string | null = null;
 
@@ -98,6 +121,12 @@ function createCanvasNodeStore(initial: NodeDataSnapshot) {
   };
 
   return {
+    get params() { return route.params; },
+    get environmentId() { return route.environmentId; },
+    get environment() { return route.environment; },
+    get navigate() { return route.navigate; },
+    preloadNode: (kind: "service" | "resource", nodeId: string) => route.preloadNode(kind, nodeId),
+
     subscribeDomains: sub(domainListeners),
     subscribePending: sub(pendingListeners),
     subscribeUptime: sub(uptimeListeners),
@@ -131,7 +160,9 @@ function createCanvasNodeStore(initial: NodeDataSnapshot) {
       notify(dropTargetListeners);
     },
 
-    update(next: NodeDataSnapshot) {
+    update(next: NodeDataSnapshot, nextRoute?: CanvasRouteMeta) {
+      if (nextRoute !== undefined) route = nextRoute;
+      if (next === snapshot) return;
       const prev = snapshot;
       // Preserve per-service domain array identity for unchanged services so cards don't re-render.
       const nextDomains = new Map<string, readonly DomainRow[]>();
@@ -196,16 +227,19 @@ export const CanvasNodeStoreContext = createContext<CanvasNodeStore | null>(null
  * so 100+ cards read O(1) slices via `useSyncExternalStore` instead of mounting 900+ per-card hooks.
  */
 export function CanvasNodeStoreProvider({
-  organizationSlug,
+  params,
   environmentId,
   environment,
   children,
 }: {
-  organizationSlug: string;
+  params: EnvironmentRouteParams;
   environmentId: string;
   environment: EnvironmentRef;
   children: ReactNode;
 }) {
+  const { organizationSlug } = params;
+  const navigate = useNavigate();
+  const router = useRouter();
   const hydrated = useHydrated();
   const scope = { organizationSlug, environmentId };
   const domainsView = useCachedStoreView(organizationSlug, domainsQuery(environment));
@@ -292,12 +326,116 @@ export function CanvasNodeStoreProvider({
   };
 
   const nextSnapshot = computeSnapshot();
-  const [store] = useState(() => createCanvasNodeStore(nextSnapshot));
+  const routeMeta: CanvasRouteMeta = {
+    params,
+    environmentId,
+    environment,
+    navigate,
+    preloadNode: (kind, nodeId) => {
+      if (kind === "service") {
+        void router.preloadRoute({
+          to: ENVIRONMENT_SERVICE_ROUTE_TO,
+          params: { ...params, serviceId: nodeId },
+        }).catch(() => {});
+      } else {
+        void router.preloadRoute({
+          to: ENVIRONMENT_RESOURCE_ROUTE_TO,
+          params: { ...params, resourceId: nodeId },
+        }).catch(() => {});
+      }
+    },
+  };
+  const [store] = useState(() => createCanvasNodeStore(nextSnapshot, routeMeta));
   useLayoutEffect(() => {
-    store.update(nextSnapshot);
+    store.update(nextSnapshot, routeMeta);
   });
 
   return <CanvasNodeStoreContext value={store}>{children}</CanvasNodeStoreContext>;
+}
+
+/**
+ * Lightweight canvas card/tray anchor that avoids mounting 100+ TanStack `<Link>` store subscriptions
+ * (each of which runs `router.buildLocation` on mount and on every navigation) while keeping native
+ * `<a href>` semantics, modifier clicks, hover preload, and `resetScroll: false` SPA navigation.
+ */
+export function CanvasNodeLink({
+  kind,
+  nodeId,
+  selected,
+  params,
+  navigate,
+  preloadNode,
+  className,
+  onMouseEnter,
+  onMouseLeave,
+  onFocus,
+  children,
+  ...rest
+}: Omit<ComponentPropsWithoutRef<"a">, "href" | "onClick"> & {
+  kind: "service" | "resource";
+  nodeId: string;
+  selected: boolean;
+  params: EnvironmentRouteParams;
+  navigate: ReturnType<typeof useNavigate>;
+  preloadNode?: (kind: "service" | "resource", nodeId: string) => void;
+}) {
+  const org = encodeURIComponent(params.organizationSlug);
+  const project = encodeURIComponent(params.projectSlug);
+  const env = encodeURIComponent(params.environmentSlug);
+  const id = encodeURIComponent(nodeId);
+  const href = kind === "service"
+    ? `/cloud/${org}/${project}/${env}/services/${id}`
+    : `/cloud/${org}/${project}/${env}/resources/${id}`;
+
+  return (
+    <a
+      {...rest}
+      href={href}
+      data-canvas-node={nodeId}
+      aria-current={selected ? "page" : undefined}
+      draggable={false}
+      className={className}
+      onMouseEnter={(event) => {
+        onMouseEnter?.(event);
+        preloadNode?.(kind, nodeId);
+      }}
+      onMouseLeave={onMouseLeave}
+      onFocus={(event) => {
+        onFocus?.(event);
+        preloadNode?.(kind, nodeId);
+      }}
+      onClick={(event) => {
+        if (
+          event.defaultPrevented ||
+          event.button !== 0 ||
+          event.metaKey ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.shiftKey
+        ) {
+          return;
+        }
+        event.preventDefault();
+        if (kind === "service") {
+          void navigate({
+            to: ENVIRONMENT_SERVICE_ROUTE_TO,
+            params: { ...params, serviceId: nodeId },
+            search: (prev) => ({ ...prev, tab: selected ? prev.tab : undefined }),
+            resetScroll: false,
+          });
+        } else {
+          void navigate({
+            to: ENVIRONMENT_RESOURCE_ROUTE_TO,
+            params: { ...params, resourceId: nodeId },
+            search: (prev) => ({ ...prev, tab: selected ? prev.tab : undefined }),
+            resetScroll: false,
+          });
+        }
+      }}
+    >
+      {children}
+    </a>
+  );
 }
 
 export function useCanvasNodeDomains(store: CanvasNodeStore, serviceName: string): readonly DomainRow[] {

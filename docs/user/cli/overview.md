@@ -124,13 +124,19 @@ An agent app can also use the Ployz tools without the CLI; see
 by hand for every project:
 
 ```sh
-ployz login --agent --env staging
 claude mcp add -s user ployz -- ployz mcp
 ```
 
-For Codex, run `codex mcp add ployz -- ployz mcp`. `ployz mcp` doesn't use your login. It acts as
-this computer's agent login, which `ployz login --agent` adds beside yours. Until you add one,
-every tool call fails and names the command.
+For Codex, run `codex mcp add ployz -- ployz mcp`.
+
+`ployz mcp` acts as you, counted as an agent. Where the environment's **Agent deploys** is
+**Allow**, its deploys sign with this computer's device key and go out like yours. Where it's
+**Ask first**, it asks you in the agent's app, or gives a link when the app can't ask. Attaching a
+volume's existing data always asks. Deleting something also asks unless **Destructive deploys** is
+**Allow**. See [Deploy with AI agents](../account/deploy-with-ai-agents.md).
+
+If this computer has an [agent login](#log-an-agent-in), or `PLOYZ_KEY` is set, `ployz mcp` acts
+as that instead and never uses the device key.
 
 ### Log an agent in
 
@@ -154,13 +160,13 @@ PLOYZ_LOGIN=agent ployz deploy --env staging --approve link
 
 Like a CI key, it signs a new image, variables and start command by itself with
 `ployz deploy --image SERVICE=IMAGE --var SERVICE.NAME=VALUE --start-command SERVICE=COMMAND`;
-see [Deploy from CI with a key](../deploy/deployments.md#deploy-from-ci-with-a-key). The MCP
+see [Deploy from CI with a key](../deploy/deployments.md#deploy-from-ci-with-a-key). Its MCP
 tools sign nothing, so their deploys that change a service wait for a person.
 
 An agent login always counts as an agent, and never says yes for you. Its deploys wait for a
 person where the environment's **Agent deploys** is **Ask first**, and so does anything
-destructive where **Destructive deploys** is: with `--approve link` it prints a link you approve
-with your passkey, and without it the command stops with exit 4 and names `--approve link`. It
+destructive where **Destructive deploys** is: with `--approve link` its changes stay staged and it
+prints a link where you deploy them, and without it the command stops with exit 4 and names `--approve link`. It
 refuses `--yes` and never prompts, even in a terminal, except that `ployz env rm` and
 `ployz project rm` take `--yes` from it to confirm what goes. Where **Destructive deploys** asks
 first, in any of a project's environments for `project rm`, each prints a link a person approves
@@ -172,8 +178,8 @@ first line of stderr.
 Your own login still works beside it. An agent that runs commands in your terminal without
 `PLOYZ_LOGIN=agent` acts as you, and can answer your questions. Ployz counts it as an agent only
 when it recognizes one. Ployz can't stop a process that
-runs as you from reading your device key either. To keep every yes with a person, give the agent
-only `ployz mcp`, or set `PLOYZ_LOGIN=agent` in its environment.
+runs as you from reading your device key either. To keep every yes with a person, add an agent
+login and set `PLOYZ_LOGIN=agent` in the agent's environment.
 
 There is one agent login per computer. To replace it, run `ployz logout --agent`, which revokes
 its token and removes its key from your servers, then `ployz login --agent` again. Once its token
@@ -218,8 +224,10 @@ commands that move, mirror, release or restore a copy or remove a mirror, and
 `org_member_remove`, which removes a member or revokes an invite. Staging a removal, such as `service_remove`, deletes nothing until the next deploy, so it
 isn't marked.
 
-By default an agent's deploy comes back with a link where you review and approve it, and so does
-anything [destructive](../account/permissions.md#what-counts-as-destructive). The environment's
+By default an agent's deploy leaves its changes staged under its name and comes back with a link
+where you deploy them from the canvas. Anything
+[destructive](../account/permissions.md#what-counts-as-destructive) comes back with a link to a
+proposal you approve. The environment's
 **Agent deploys** and **Destructive deploys** settings can let them run instead; a destructive
 call then comes back once with what it destroys, and runs when the agent repeats it with
 `approve` set to the yes Ployz handed back. Stops, restarts, drains and upgrades run without
@@ -237,9 +245,9 @@ agent can resend it without running it twice.
 Agent apps that run `ployz mcp` and support MCP tasks, such as Claude Code and VS Code 1.149 or
 later, follow a deploy, redeploy or started deployment as a task instead. The task shows each
 step as the deployment goes, then its result, with no 30-minute limit. A deploy that waits for
-your approval shows as a task that asks you to open the approval page. An app that can't open
-links gets the approval link in the tool's reply, as before. Opening the page approves nothing:
-the task waits until you approve or deny there, then follows the deployment. Cancelling the task cancels the deployment, as
+you shows as a task that asks you to open its page. An app that can't open links gets the link in
+the tool's reply, as before. Opening the page deploys nothing: the task waits until you deploy or
+discard the agent's changes, then follows the deployment. Cancelling the task cancels the deployment, as
 `deployment_cancel` would.
 
 ## Search the docs

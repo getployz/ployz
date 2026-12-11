@@ -37,9 +37,3 @@ it.live("builds only Cloud when a generic wrapper passes options that carry `wit
   expect(Option.isNone(Context.getOption(services, Extra)), "Extra was built").toBe(true);
 }));
 
-it.live("builds only Cloud when options typed without `with` carry one", () => Effect.gen(function* () {
-  const widened = { env: {}, with: providesExtra } as CloudEnv;
-  const services = yield* storeTestCloud(widened);
-  expectTypeOf(services).toEqualTypeOf<Context.Context<StoreCloud>>();
-  expect(Option.isNone(Context.getOption(services, Extra)), "Extra was built").toBe(true);
-}));

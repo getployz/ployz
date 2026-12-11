@@ -94,6 +94,7 @@ function ServiceMenuItems({ service }: { service: ServiceListing }) {
               to={ENVIRONMENT_SERVICE_ROUTE_TO}
               params={{ ...params, serviceId: service.id }}
               search={(prev) => ({ ...prev, tab })}
+              resetScroll={false}
             />
           }
         >

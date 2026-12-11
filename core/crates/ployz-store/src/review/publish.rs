@@ -81,6 +81,11 @@ pub struct Discard {
     /// discards everything.
     #[serde(default)]
     pub path: Option<SettingPath>,
+    /// Several paths, as `path` names one, discarded together in order; a path inside a
+    /// node another one names goes with that node.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<SettingPath>>")]
+    pub paths: Vec<SettingPath>,
     /// Refuse with `conflict` unless this is still the latest `diff` version.
     #[serde(default)]
     pub version: Option<String>,
@@ -363,26 +368,65 @@ pub(crate) fn discard(
     discard: &Discard,
     trusted: &Trusted,
 ) -> Result<Discarded, RpcError> {
-    let environment = scope::lock(tx, who, &discard.environment)?;
-    let reviewed = review::review(tx, &environment)?;
+    if discard.path.is_some() && !discard.paths.is_empty() {
+        return Err(crate::error::invalid(
+            "Name one path or several, not both",
+            serde_json::json!({}),
+        ));
+    }
+    let mut environment = scope::lock(tx, who, &discard.environment)?;
+    let mut reviewed = review::review(tx, &environment)?;
     review::check(&reviewed, discard.version.as_deref())?;
-    let prepared = super::authored::prepare_discard(
-        tx,
-        &environment,
-        &reviewed,
-        discard.target,
-        discard.path.as_ref(),
-        trusted,
-    )?;
-    let (environment, changed) = prepared.persist(tx)?;
+    let saved = reviewed.saved.as_ref().map(|saved| saved.revision);
     let before = reviewed.view.review_changes();
     let region = reviewed.view.region.clone();
-    let view = if changed {
-        let after = scope::load_by_id(tx, &environment.id)?;
-        review::review(tx, &after)?.view
-    } else {
-        reviewed.view
+    let steps: Vec<Option<&SettingPath>> = match discard.paths.as_slice() {
+        [] => vec![discard.path.as_ref()],
+        paths => paths
+            .iter()
+            .filter(|path| !paths.iter().any(|node| whole_node_of(node, path)))
+            .map(Some)
+            .collect(),
     };
+    let mut changed = false;
+    let mut summary = environment.summary.clone();
+    let mut pending = steps;
+    while !pending.is_empty() {
+        let tried = pending.len();
+        let mut waiting = Vec::new();
+        let mut refused = None;
+        for path in pending {
+            let prepared = match super::authored::prepare_discard(
+                tx,
+                &environment,
+                &reviewed,
+                discard.target,
+                path,
+                trusted,
+            ) {
+                Ok(prepared) => prepared,
+                Err(error) if error.code == ployz_core::RpcErrorCode::Conflict => {
+                    refused.get_or_insert(error);
+                    waiting.push(path);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let (after, moved) = prepared.persist(tx)?;
+            summary = after;
+            if moved {
+                changed = true;
+                environment = scope::load_by_id(tx, &summary.id)?;
+                reviewed = review::review(tx, &environment)?;
+            }
+        }
+        if let Some(error) = refused.filter(|_| waiting.len() == tried) {
+            return Err(error);
+        }
+        pending = waiting;
+    }
+    let environment = summary;
+    let view = reviewed.view;
     let reversed = view
         .reversals()
         .into_iter()
@@ -397,12 +441,20 @@ pub(crate) fn discard(
     }
     Ok(Discarded {
         environment,
-        saved: reviewed.saved.as_ref().map(|saved| saved.revision),
+        saved,
         saved_ran_nothing: view.saved_ran_nothing,
         changed,
         reversed,
         dropped,
     })
+}
+
+fn whole_node_of(node: &SettingPath, path: &SettingPath) -> bool {
+    node != path
+        && node.target().is_none()
+        && node.node_field().is_none()
+        && node.node().is_some()
+        && node.node() == path.node()
 }
 
 /// Core names a source that changed since its introduction `web.source`; `set`, and

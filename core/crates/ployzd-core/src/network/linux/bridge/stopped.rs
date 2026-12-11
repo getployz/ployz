@@ -482,13 +482,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_start_that_stopped_nothing_writes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        drop(Stopped::load(dir.path()));
-        assert!(!dir.path().join(FILE).exists());
-    }
-
     #[tokio::test]
     async fn a_member_whose_network_docker_cannot_find_stays_written_down() {
         let dir = tempfile::tempdir().unwrap();

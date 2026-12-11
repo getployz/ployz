@@ -6,10 +6,7 @@ import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
 import { Spinner } from "#/components/ui/spinner";
-import { useDeployApproval } from "#/modules/deploy-approval/approve-deploy";
 import { keptAnswer } from "#/modules/deploy-approval/kept-answer";
-import { destroyedLine } from "#/modules/deploy-approval/review";
-import { ProposalChanges } from "#/modules/deploy-approval/proposal-changes";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import type { Approval } from "#/modules/passkeys/browser-session";
 import { askPasskey, problemOf } from "#/modules/passkeys/passkey-statement";
@@ -17,7 +14,7 @@ import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { signRemovalInOrganization } from "#/modules/machines/removal-approval";
 import type { OperationId, Signed } from "@ployz/sdk";
-import { asksPasskey, isCall, isDeploy, removedServer, rolledBack, type StepProgress, stepLosses, stepTitle } from "#/modules/proposals/proposal";
+import { asksPasskey, isCall, removedServer, rolledBack, type StepProgress, stepLosses, stepTitle } from "#/modules/proposals/proposal";
 import { restoreSignedWithProposal } from "#/modules/volumes/restore";
 import { decideApproved, proposalStatement, signProposal, type StatementAnswer, statementOperation } from "#/modules/proposals/proposal-statement";
 import { denial, DenyReason, DenyWithReasonButton, DestroyedItem, DestroysList, ServerLine } from "./decision-parts";
@@ -31,12 +28,10 @@ const onlyCall = (proposal: ProposalView) => {
   return proposal.steps.length === 1 && first !== undefined && isCall(first) ? first : null;
 };
 
-/** A card's title: `Deploy shop/production` for a Deploy, the call's own for one call, else `2 steps in shop/production`. */
 const titleOf = (proposal: ProposalView) => {
   const call = onlyCall(proposal);
   if (call !== null) return stepTitle(call);
-  const place = `${proposal.project}/${proposal.environment}`;
-  return proposal.steps.some(isDeploy) ? `Deploy ${place}` : `${stepsWord(proposal.steps.length)} in ${place}`;
+  return `${stepsWord(proposal.steps.length)} in ${proposal.project}/${proposal.environment}`;
 };
 
 /** `listed` is a card among others on one surface, so its approve isn't the surface's one solid button. */
@@ -119,15 +114,8 @@ function PendingProposal({ organizationSlug, proposal, listed }: { organizationS
   const owner = useSessionOwner(organizationSlug);
   const [unanswered, setUnanswered] = useState(false);
   const call = onlyCall(proposal);
-  const [first] = proposal.steps;
-  const deploy = first !== undefined && isDeploy(first) ? first : null;
-  const deploying = useDeployApproval(organizationSlug, deploy === null ? null : proposal, false);
-  const losses = [
-    ...proposal.steps.flatMap((step, index) => stepLosses(step).map((loss, at) => ({ key: `${index}-${at}`, ...loss }))),
-    ...(deploying.review?.effects ?? []).map((effect) => ({ key: `deploy:${effect.kind}:${effect.path}`, ...destroyedLine(effect) })),
-  ];
+  const losses = proposal.steps.flatMap((step, index) => stepLosses(step).map((loss, at) => ({ key: `${index}-${at}`, ...loss })));
   const destroys = losses.length > 0;
-  const deployBusy = deploying.busy !== null && deploying.busy !== "denying";
 
   const land = (answer: Awaited<ReturnType<typeof decideProposal>>) => {
     setSending(false);
@@ -207,7 +195,7 @@ function PendingProposal({ organizationSlug, proposal, listed }: { organizationS
                 <span className="w-4 shrink-0 text-right tabular-nums text-muted-foreground">{index + 1}.</span>
                 <span className="flex min-w-0 flex-col">
                   <span>{stepTitle(step)}</span>
-                  {!isDeploy(step) && !isCall(step) && <ServerLine namespace={step.namespace} runtime={step.runtime} />}
+                  {!isCall(step) && <ServerLine namespace={step.namespace} runtime={step.runtime} />}
                 </span>
               </li>
             ))}
@@ -215,7 +203,6 @@ function PendingProposal({ organizationSlug, proposal, listed }: { organizationS
         ) : proposal.project !== null && (
           <p className="text-xs text-muted-foreground">In {proposal.project}/{proposal.environment}</p>
         )}
-        {deploy !== null && <ProposalChanges organizationSlug={organizationSlug} id={proposal.id} command={deploy.deploy.command} />}
         {destroys && (
           <DestroysList label="Destroys">
             {losses.map((loss) => <DestroyedItem key={loss.key}>{loss.verb} <b>{loss.name}</b>{loss.after}</DestroyedItem>)}
@@ -225,27 +212,18 @@ function PendingProposal({ organizationSlug, proposal, listed }: { organizationS
           <DenyReason value={reason} onChange={setReason} />
         )}
         {refused && <ProblemAlert problem={refused} organizationSlug={organizationSlug} from="approval" />}
-        {deploying.problem && <ProblemAlert problem={deploying.problem} organizationSlug={organizationSlug} from="approval" />}
       </CardContent>
       <CardFooter className="flex-wrap gap-1.5">
-        {deploy !== null ? (
-          <Button size="sm" variant={listed ? "outline" : "default"} disabled={sending || deployBusy} onClick={() => void deploying.approve()}>
-            {deployBusy ? <Spinner data-icon="inline-start" /> : null}
-            {deploying.busy === "sending" ? "Deploying…" : deploying.retrying ? "Try again" : "Deploy"}
-          </Button>
-        ) : (
-          <Button size="sm" variant={destroys ? "destructive" : listed ? "outline" : "default"} disabled={sending} onClick={() => void approve()}>
-            {sending && clicked === "approve" ? <Spinner data-icon="inline-start" /> : null}
-            {unanswered ? "Try again" : call === null ? "Approve all" : "Approve"}
-          </Button>
-        )}
-        <Button size="sm" variant="outline" disabled={sending || deployBusy} onClick={() => void deny()}>
+        <Button size="sm" variant={destroys ? "destructive" : listed ? "outline" : "default"} disabled={sending} onClick={() => void approve()}>
+          {sending && clicked === "approve" ? <Spinner data-icon="inline-start" /> : null}
+          {unanswered ? "Try again" : call === null ? "Approve all" : "Approve"}
+        </Button>
+        <Button size="sm" variant="outline" disabled={sending} onClick={() => void deny()}>
           {sending && clicked === "deny" ? <Spinner data-icon="inline-start" /> : null}
           Deny
         </Button>
         {reason === null && <DenyWithReasonButton onClick={() => setReason("")} />}
       </CardFooter>
-      {deploying.dialog}
     </Card>
   );
 }

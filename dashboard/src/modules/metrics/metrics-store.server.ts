@@ -98,7 +98,7 @@ export const readServiceRows = Effect.fn("MetricsStore.serviceRows")(function* (
       AND ${IN_RANGE}
     GROUP BY metric, machine, bucket
     ORDER BY bucket`, params(own), metricRow),
-  ]);
+  ], { concurrency: "unbounded" });
   return [...containers, ...scrapes, ...machines];
 });
 
@@ -230,6 +230,7 @@ export const latestReading = Effect.fn("MetricsStore.latestReading")(function* (
     SELECT toUInt32(count()) AS readings, ${SAMPLED_AT} AS latest
     FROM otel.otel_metrics_sum
     WHERE OrgId = {org:String}
+      AND MetricName IN (${"machine" in scope ? names(HOST_METRICS) : names(SERVICE_METRICS)})
       AND ${"machine" in scope
         ? "ResourceAttributes['ployz.machine'] = {machine:String}"
         : "ResourceAttributes['ployz.namespace'] = {namespace:String} AND ResourceAttributes['ployz.service.name'] = {service:String}"}
@@ -237,23 +238,37 @@ export const latestReading = Effect.fn("MetricsStore.latestReading")(function* (
   return row === undefined || row.readings === 0 ? null : row.latest;
 });
 
+const maxSampledAt = (rows: readonly { readonly sampledAt: number }[]): number | null => {
+  let latest: number | null = null;
+  for (const row of rows) {
+    if (latest === null || row.sampledAt > latest) latest = row.sampledAt;
+  }
+  return latest;
+};
+
 /** A Service's rows with its Volumes' on every Machine, and when it last reported. */
 export const readServiceReadings = Effect.fn("MetricsStore.serviceReadings")(function* (organizationId: string, range: StoreRange, namespace: string, service: string) {
-  const [rows, volumes, latest] = yield* Effect.all([
+  const [rows, volumes] = yield* Effect.all([
     readServiceRows(organizationId, range, namespace, service),
     serviceVolumes(organizationId, namespace, service).pipe(Effect.flatMap((names) => readVolumeRows(organizationId, range, names))),
-    latestReading(organizationId, { namespace, service }, range.window.from),
-  ]);
+  ], { concurrency: "unbounded" });
+  const fromRows = maxSampledAt(rows);
+  const latest = fromRows !== null && fromRows >= range.window.to - 60_000
+    ? fromRows
+    : (yield* latestReading(organizationId, { namespace, service }, range.window.from)) ?? fromRows;
   return { rows: [...rows, ...volumes], latest };
 });
 
 /** A Machine's host and disk rows, and when it last reported, looking back at least a minute before `at`. */
 export const readHostReadings = Effect.fn("MetricsStore.hostReadings")(function* (organizationId: string, range: StoreRange, machine: string, at: number) {
-  const [rows, disk, latest] = yield* Effect.all([
+  const [rows, disk] = yield* Effect.all([
     readHostRows(organizationId, range, machine),
     readDiskRows(organizationId, range, machine),
-    latestReading(organizationId, { machine }, Math.min(range.window.from, at - 60_000)),
-  ]);
+  ], { concurrency: "unbounded" });
+  const fromRows = maxSampledAt(rows);
+  const latest = fromRows !== null && fromRows >= at - 60_000
+    ? fromRows
+    : (yield* latestReading(organizationId, { machine }, Math.min(range.window.from, at - 60_000))) ?? fromRows;
   return { rows, disk, latest };
 });
 
@@ -266,8 +281,7 @@ export const readOrganizationHostMeterReadings = Effect.fn("MetricsStore.organiz
   organizationId: string, range: StoreRange, at: number,
 ) {
   const since = Math.min(range.window.from, at - 60_000);
-  const [rows, latestRows] = yield* Effect.all([
-    queryObserveOrg(organizationId, `
+  const meterRowsQuery = queryObserveOrg(organizationId, `
     SELECT MetricName AS metric,
       ResourceAttributes['ployz.machine'] AS machine,
       ${identity("Attributes['cpu']", "Attributes['state']", "''", "''")} AS series,
@@ -285,17 +299,32 @@ export const readOrganizationHostMeterReadings = Effect.fn("MetricsStore.organiz
       AND ResourceAttributes['ployz.machine'] != ''
       AND ${IN_RANGE}
     GROUP BY metric, machine, series, state, bucket
-    ORDER BY bucket`, params(bounds(range)), metricRow),
+    ORDER BY bucket`, params(bounds(range)), metricRow);
+
+  // When the meter window already covers at least the last minute, derive each Machine's latest timestamp from the meter rows directly.
+  if (range.window.from <= at - 60_000 && range.window.to >= at - 10_000) {
+    const rows = yield* meterRowsQuery;
+    const latestByMachine = new Map<string, number>();
+    for (const row of rows) {
+      const current = latestByMachine.get(row.machine);
+      if (current === undefined || row.sampledAt > current) latestByMachine.set(row.machine, row.sampledAt);
+    }
+    return { rows, latestByMachine };
+  }
+
+  const [rows, latestRows] = yield* Effect.all([
+    meterRowsQuery,
     queryObserveOrg(organizationId, `
     SELECT ResourceAttributes['ployz.machine'] AS machine,
       toUInt32(count()) AS readings,
       ${SAMPLED_AT} AS latest
     FROM otel.otel_metrics_sum
     WHERE OrgId = {org:String}
+      AND MetricName IN (${METER_METRICS})
       AND ResourceAttributes['ployz.machine'] != ''
       AND TimeUnix >= fromUnixTimestamp64Milli({since:Int64})
     GROUP BY machine`, params({ since }), latestByMachineRow),
-  ]);
+  ], { concurrency: "unbounded" });
   const latestByMachine = new Map<string, number>();
   for (const row of latestRows) {
     if (row.readings > 0) latestByMachine.set(row.machine, row.latest);

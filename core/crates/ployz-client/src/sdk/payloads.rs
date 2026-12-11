@@ -362,6 +362,8 @@ fn cloud_contract_constants() -> Vec<(&'static str, Constant)> {
         ("REVISION_HEADER", Text(contract::REVISION_HEADER)),
         ("REQUEST_KEY_HEADER", Text(contract::REQUEST_KEY_HEADER)),
         ("AGENT_HEADER", Text(contract::AGENT_HEADER)),
+        ("SURFACE_HEADER", Text(contract::SURFACE_HEADER)),
+        ("SURFACE_MCP", Text(contract::SURFACE_MCP)),
         ("ERROR_CODE_HEADER", Text(contract::ERROR_CODE_HEADER)),
         (
             "REFUSAL_REASON_HEADER",

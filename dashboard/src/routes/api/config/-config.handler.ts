@@ -4,7 +4,8 @@ import { AGENT_HEADER } from "@ployz/sdk/cloud-contract";
 import { Effect, Option, Schema } from "effect";
 import { approvalAsks, writeDecided } from "#/modules/config-store/store-asks";
 import { hasApprover, needsPerson } from "#/modules/operations/gate.server";
-import { linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
+import { askDestructive, askOnVolumeLoss, type DeployLinked, linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
+import { stagingAgent } from "#/modules/deploy-asks/staging-agent";
 import { callStore } from "#/modules/config-store/config-store.server";
 import { asRecord } from "#/lib/json";
 import { refusal } from "#/lib/refusal";
@@ -73,21 +74,34 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
   if (call.operation === "write" && call.command.command === "admit" && call.command.admit === "deploy") {
     const link = yield* linkDeploy(caller, call.command);
     if (link !== null) {
-      return cliRefusalResponse("refused" in link ? link.refused : refusal("conflict", link.linked.message, { proposal_id: link.linked.proposal_id, status: link.linked.status, url: link.linked.url }));
+      return cliRefusalResponse("refused" in link ? link.refused : linkedRefusal(link.linked));
     }
   }
   // Every write here is a CLI's: a plain-text secret from one that predates sealing is refused with the update to run.
   const gate = (approval: ConfigTrusted["approval"]) => ({
     approval, asks: approvalAsks(decision), permissions: callerPermissions(caller), environment: callerEnvironment(caller), from_cli: true,
+    agent: stagingAgent(caller),
   } as const);
   const { result } = yield* writeDecided(decision, (approval) => callStore(caller.organization.id, caller.userId, call, gate(approval)));
   if (!result.ok && result.refusal.code === "approval_required" && byAgent && call.operation === "write") {
-    return cliRefusalResponse((yield* proposeStoreWrite(caller, call.command, result.refusal)) ?? needsPerson(call.command));
+    const { command } = call;
+    if (command.command === "admit" && command.admit === "deploy") {
+      const asked = yield* askDestructive(caller, command);
+      if (asked !== null) return cliRefusalResponse("refused" in asked ? asked.refused : linkedRefusal(asked.linked));
+    }
+    return cliRefusalResponse((yield* proposeStoreWrite(caller, command, result.refusal)) ?? needsPerson(command));
   }
   if (result.ok) {
     const answer = sealing === undefined ? result.value : { state: "ready", publicKey: sealing.publicKey, targets: result.value };
     return Response.json(answer, { headers: { "cache-control": "no-store" } });
   }
+  if (byAgent && call.operation === "write" && call.command.command === "admit" && call.command.admit === "deploy") {
+    const asked = yield* askOnVolumeLoss(caller, call.command, result.refusal);
+    if (asked !== null) return cliRefusalResponse("refused" in asked ? asked.refused : linkedRefusal(asked.linked));
+  }
   const yours = result.refusal.code === "confirmation_required";
   return cliRefusalResponse(yours ? { ...result.refusal, details: { ...asRecord(result.refusal.details), who: "you" } } : result.refusal);
 });
+
+const linkedRefusal = (linked: DeployLinked) =>
+  refusal("conflict", linked.message, { proposal_id: linked.proposal_id, status: linked.status, url: linked.url });

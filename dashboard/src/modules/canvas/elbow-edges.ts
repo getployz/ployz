@@ -37,6 +37,22 @@ export function svgPath(points: readonly Point[]): string {
   return points.map(({ x, y }, index) => `${index ? "L" : "M"}${x},${y}`).join(" ");
 }
 
+export type ElbowRoute = { points: readonly Point[]; path: string };
+
+const MAX_ROUTE_CACHE = 2048;
+const routeCache = new Map<string, ElbowRoute>();
+
+export function elbowRoute(source: Box, target: Box): ElbowRoute {
+  const key = `${source.x},${source.y},${source.width},${source.height}|${target.x},${target.y},${target.width},${target.height}`;
+  const cached = routeCache.get(key);
+  if (cached !== undefined) return cached;
+  const points = elbowPoints(source, target);
+  const entry: ElbowRoute = { points, path: svgPath(points) };
+  if (routeCache.size >= MAX_ROUTE_CACHE) routeCache.clear();
+  routeCache.set(key, entry);
+  return entry;
+}
+
 export function midpoint(points: readonly Point[]): Point {
   const lengths = points.slice(1).map((point, index) => {
     const before = points[index] ?? point;

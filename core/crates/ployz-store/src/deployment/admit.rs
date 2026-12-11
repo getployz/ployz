@@ -574,7 +574,7 @@ fn deploy(
         uploader: who.principal.clone(),
         ..*upload
     });
-    let summary = deployment::admit(
+    let mut summary = deployment::admit(
         tx,
         who,
         (
@@ -591,6 +591,8 @@ fn deploy(
         &frozen,
     )?;
     deployment::admitted_by_user(tx, &summary.id, trusted)?;
+    summary.staged_by =
+        deployment::staged_by(tx, &summary.id, &review.view.staged_by, &admit.services)?;
     if let Some(grant) = pruning.grant(trusted.running.as_ref()) {
         deployment::grant_prune(tx, &summary.id, grant)?;
     }

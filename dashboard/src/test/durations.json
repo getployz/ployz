@@ -359,7 +359,6 @@
   "src/routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/first-run-card.test.tsx": 1.2,
   "src/routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/fleet-health.test.tsx": 0.2,
   "src/routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/remove-server-section.test.tsx": 0.5,
-  "src/routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/removed-toast.test.ts": 0,
   "src/routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/rename-region-dialog.test.tsx": 0.5,
   "src/routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/server-meters.test.tsx": 0.2,
   "src/routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/server-now.test.ts": 0,

@@ -545,7 +545,7 @@ export const listInboxNotifications = Effect.fn("Notifications.listInbox")(funct
   const [rawActive, rawResolved] = yield* Effect.all([
     drizzle.execute<NotificationQueryRow>(buildInboxQuery(actor.userId, orgIds, enabledKinds, "active", ACTIVE_LIST_LIMIT), "objects"),
     drizzle.execute<NotificationQueryRow>(buildInboxQuery(actor.userId, orgIds, enabledKinds, "resolved", RESOLVED_LIST_LIMIT), "objects"),
-  ]);
+  ], { concurrency: "unbounded" });
 
   const active: InboxNotificationItem[] = [];
   const expiredAsResolved: InboxNotificationItem[] = [];

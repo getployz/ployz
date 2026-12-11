@@ -177,12 +177,13 @@ export function endStoreWrite(queryClient: QueryClient, organizationSlug: string
 const SOURCE_EDIT_FIELDS = new Set(["image", "repository", "branch", "rootDir", "rootDirectory", "imageFrom", "autoDeploy", "registryCredential"]);
 const DOMAIN_EDIT_FIELDS = new Set(["port", "ports", "privateDns", "domains"]);
 const RULE_EDIT_FIELDS = new Set(["autoDeploy", "waitForCi", "branch", "repository", "image"]);
+const PR_PLAN_EDIT_FIELDS = new Set(["repository", "source"]);
 
 function editTouches(changes: readonly Extract<ConfigCommand, { command: "edit" }>["changes"][number][], fields: ReadonlySet<string>) {
   return changes.some((change) => change.path.split(".").some((segment) => fields.has(segment)));
 }
 
-/** Views a plain scalar `edit` cannot change: skipping them avoids external I/O (`sources`, `domains`) and unrelated refetches. */
+/** Views a plain scalar `edit` cannot change: skipping them avoids external I/O (`sources`, `domains`) and unrelated refetches (`environments`, `pr_plans`). */
 function unaffectedByCommand(config: ConfigQuery, command?: ConfigCommand): boolean {
   if (command?.command !== "edit") return false;
   switch (config.query) {
@@ -194,7 +195,14 @@ function unaffectedByCommand(config: ConfigQuery, command?: ConfigCommand): bool
     case "numbered_deployment":
     case "build_log":
     case "versions":
-    case "namespace": return true;
+    case "namespace":
+    case "environments":
+    case "projects":
+    case "trash":
+    case "open_previews": return true;
+    case "pr_plans":
+    case "previews":
+    case "preview_rule": return !editTouches(command.changes, PR_PLAN_EDIT_FIELDS);
     case "rule": return !editTouches(command.changes, RULE_EDIT_FIELDS);
     default: return false;
   }
@@ -305,7 +313,9 @@ export async function putAnswers(
   command?: ConfigCommand,
 ) {
   const answered = new Set<Query>();
-  for (const query of viewsOf(queryClient, organizationSlug, keys)) {
+  // Cover org-wide and project-wide views (e.g. `environments`, `pr_plans`) unaffected by this command
+  // so our own write's SSE echo cursor does not trigger unnecessary refetches of them.
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: storeViewPrefix(organizationSlug) })) {
     const config = queryOf(query);
     if (config !== null && unaffectedByCommand(config, command)) {
       answered.add(query);
@@ -313,8 +323,11 @@ export async function putAnswers(
         const prev = answeredCursor.get(query);
         if (prev === undefined || changeCursor > prev) answeredCursor.set(query, changeCursor);
       }
-      continue;
     }
+  }
+  for (const query of viewsOf(queryClient, organizationSlug, keys)) {
+    if (answered.has(query)) continue;
+    const config = queryOf(query);
     const answer = answers.find((candidate) => JSON.stringify(candidate.query) === JSON.stringify(config));
     if (answer === undefined || !answer.result.ok) continue;
     answered.add(query);
@@ -364,6 +377,43 @@ export function cachedRevision(queryClient: QueryClient, organizationSlug: strin
     if (revision !== undefined && (latest === null || revision > latest)) latest = revision;
   }
   return latest;
+}
+
+const carriesCanvasDiff = Schema.is(Schema.Struct({
+  ok: Schema.Literal(true),
+  value: Schema.Struct({
+    view: Schema.Literal("canvas"),
+    diff: Schema.Struct({
+      environment: Schema.Struct({ revision: Schema.Number }),
+      version: Schema.String,
+    }),
+  }),
+}));
+
+const carriesDiff = Schema.is(Schema.Struct({
+  ok: Schema.Literal(true),
+  value: Schema.Struct({
+    view: Schema.Literal("diff"),
+    environment: Schema.Struct({ revision: Schema.Number }),
+    version: Schema.String,
+  }),
+}));
+
+/** The newest `diff.version` any cached `canvas` or `diff` view of the Environment holds, if any. */
+export function cachedDiffVersion(queryClient: QueryClient, organizationSlug: string, environment: EnvironmentRef): string | null {
+  const key = environmentKey(environment);
+  let latestRevision = -1;
+  let version: string | null = null;
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: storeViewPrefix(organizationSlug) })) {
+    if (!isOfEnvironment(query, key)) continue;
+    const result = query.state.data;
+    const diff = carriesCanvasDiff(result) ? result.value.diff : carriesDiff(result) ? result.value : null;
+    if (diff && diff.environment.revision >= latestRevision) {
+      latestRevision = diff.environment.revision;
+      version = diff.version;
+    }
+  }
+  return version;
 }
 
 /** Unified canvas snapshot: compact Settings, Services, Diff, Volumes, Configs, Namespace and Rule in one Store read. */

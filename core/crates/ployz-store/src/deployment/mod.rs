@@ -221,6 +221,10 @@ pub struct DeploymentSummary {
     /// When it was admitted, in Unix seconds.
     #[ts(type = "number")]
     pub admitted_at: i64,
+    /// Who staged the changes it shipped, when people or agents did.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<crate::StagedBy>>", optional)]
+    pub staged_by: Vec<crate::StagedBy>,
     /// When its runner claimed it, in Unix seconds.
     #[ts(type = "number | null")]
     pub started_at: Option<i64>,
@@ -1418,7 +1422,8 @@ fn columns(tx: &dyn Tx) -> String {
     let clock = tx.backend().wall_clock();
     format!(
         "{}, cleanup_status, cleanup_deadline, CAST(CASE
-         WHEN cleanup_status = 'pending' AND cleanup_deadline < {clock} THEN 1 ELSE 0 END AS BIGINT)",
+         WHEN cleanup_status = 'pending' AND cleanup_deadline < {clock} THEN 1 ELSE 0 END AS BIGINT), \
+         staged_by",
         COLUMNS.as_str()
     )
 }
@@ -2245,6 +2250,9 @@ fn stored(tx: &mut dyn Tx, row: &Row) -> Result<Stored, RpcError> {
             prune: run.prune,
             admitted_by: row.parse_optional(13, "identity")?,
             admitted_at,
+            staged_by: row
+                .optional_json(27, "who staged a Deployment's changes")?
+                .unwrap_or_default(),
             started_at,
             live_at: run.live_at,
             cleanup: cleanup.status(),

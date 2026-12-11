@@ -1,13 +1,9 @@
-use std::collections::BTreeMap;
-
 use clap::{ArgMatches, Command};
+use ployz_core::RpcErrorCode;
 use ployz_core::authority::{RemovalApproval, RemovalTerms, SignerKey, Timestamp};
-use ployz_core::{RpcErrorCode, ServiceName};
-use ployz_store::{CommitSha, EnvironmentName, EnvironmentRef, ProjectName};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::store::store;
 use super::{Error, config_path, leaf_matches, required, runtime};
 use crate::cli::{base, positional};
 use crate::cloud;
@@ -21,10 +17,8 @@ pub(super) fn approve_command(command: Command) -> Command {
     )
     .long_about(
         "Approve a proposal with this computer's device key, which starts its first step. \
-             A deploy in it is signed here, as ployz deploy signs one. It shows each step and \
-             what it destroys and asks first; without a terminal, pass --yes. A deploy that \
-             picks an older commit still asks at a terminal; without one, approve it in \
-             Ployz Cloud.",
+             It shows each step and what it destroys and asks first; without a terminal, pass \
+             --yes.",
     )
     .arg(positional("proposal", true).help("The proposal's ID, from ployz approval ls"))
     .arg(crate::cli::yes("Approve without asking"))
@@ -44,7 +38,6 @@ struct Shown {
     status: Status,
     place: String,
     steps: Vec<Step>,
-    deploy: Option<Shipped>,
     statement: String,
     removes: Option<Removes>,
 }
@@ -59,15 +52,6 @@ struct Removes {
 struct Step {
     title: String,
     destroys: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct Shipped {
-    project: Option<ProjectName>,
-    environment: Option<EnvironmentName>,
-    services: Vec<ServiceName>,
-    version: Option<String>,
-    at: BTreeMap<ServiceName, CommitSha>,
 }
 
 pub(super) fn approve(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
@@ -122,42 +106,6 @@ pub(super) fn approve(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
                 signer: SignerKey::Device(signing.device_key()),
             }))?;
             approval.insert("removal".into(), json!(removal));
-        }
-    }
-    if let Some(deploy) = &shown.deploy {
-        let environment = EnvironmentRef {
-            project: deploy.project.clone(),
-            environment: deploy.environment.clone(),
-        };
-        let store = store(root)?;
-        let signed = super::deploy::approve::sign(
-            matches,
-            &store,
-            (&environment, &deploy.services),
-            &[],
-            &deploy.at,
-        )?;
-        let Some(signed) = signed else {
-            return Err(Error::usage(
-                "This computer can't sign the deploy. Approve it in Ployz Cloud. Nothing was \
-                 approved.",
-            ));
-        };
-        if let Some(bound) = &deploy.version
-            && *bound != signed.version
-            && !bound.starts_with(&format!("{}:", signed.version))
-        {
-            return Err(Error::coded(
-                RpcErrorCode::Conflict,
-                "The deploy changed since the agent asked. Nothing was approved.",
-            ));
-        }
-        approval.insert("versions".into(), json!(signed.versions));
-        if let Some(rule) = signed.rule {
-            approval.insert("rule".into(), json!(rule));
-        }
-        if !signed.selected.is_empty() {
-            approval.insert("selected".into(), json!(signed.selected));
         }
     }
     let key = uuid::Uuid::new_v4().to_string();

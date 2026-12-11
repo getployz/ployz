@@ -1682,6 +1682,7 @@ fn a_restored_generated_prefix_never_takes_a_hostname_a_custom_domain_holds() {
     assert_eq!(refused.code, RpcErrorCode::Conflict, "{refused:?}");
 
     let discard = ployz_store::Discard {
+        paths: Vec::new(),
         environment: at(None),
         target: Some(ployz_store::DiscardTarget::Saved),
         path: None,

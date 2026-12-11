@@ -195,6 +195,7 @@ pub(super) fn discard(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
         .map(|path| SettingPath::parse(path))
         .transpose()?;
     let discard = Discard {
+        paths: Vec::new(),
         environment: environment(matches)?,
         target: matches.get_one::<DiscardTarget>("target").copied(),
         path: path.clone(),

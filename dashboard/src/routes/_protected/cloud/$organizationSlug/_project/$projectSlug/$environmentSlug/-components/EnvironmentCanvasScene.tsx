@@ -1,8 +1,9 @@
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { effectiveVolumes } from "#/modules/config-store/store-volumes";
 import { replicaCount } from "#/modules/config-store/volume-sharing";
-import { CANVAS_FIT_VIEW } from "./canvas/constants";
+import { CANVAS_FIT_VIEW, CANVAS_MIN_ZOOM } from "./canvas/constants";
 import { Suspense, memo, useMemo, useRef, useState } from "react";
+import type { SettingRow } from "@ployz/sdk";
 import {
   Background,
   BackgroundVariant,
@@ -12,7 +13,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { eq, useLiveSuspenseQuery } from "@tanstack/react-db";
 import { useStructurallyShared } from "#/lib/structural-sharing";
-import { Outlet, useLoaderData, useParams, useRouter } from "@tanstack/react-router";
+import { Outlet, useHydrated, useLoaderData, useParams, useRouter } from "@tanstack/react-router";
 import { getCanvasGroupsCollection, getCanvasPositionsCollection } from "#/collections/collections";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { parseLiveQueryRow } from "#/lib/tanstack-db";
@@ -23,18 +24,22 @@ import { selectedNodeIdFromMatches } from "./useCanvasInspectorSelection";
 import { LOADING_NODE, canvasNodeTypes } from "./canvas/canvas-node-types";
 import { useStorePendingNodes } from "#/modules/config-store/store-pending";
 import { BottomBarSlot, OpenReview } from "./canvas/BottomBar";
-import { CanvasFlow } from "./canvas/CanvasFlow";
+import { CanvasFlow, CanvasSsrShell } from "./canvas/CanvasFlow";
 import { buildScopedServiceEdges } from "./canvas/group-layout";
 import { arrivingNodes, buildStoreNodes, canvasPlacements, volumeTrays } from "./canvas/nodes";
 import type { StoreCanvas } from "./canvas/types";
 import { configTrays } from "#/modules/config-store/store-configs";
 import { canvasQuery, requireView, useStoreView } from "#/modules/config-store/store-view.queries";
 import { desiredReplicas } from "#/modules/config-store/replica-rows";
-import { serviceChangeCount, serviceChanges, serviceSettingRows, settingText } from "#/modules/config-store/store-services";
+import { serviceChangeCount, serviceChanges, settingRowsByService, settingText } from "#/modules/config-store/store-services";
 import { notSetVariables } from "#/modules/config-store/store-variables";
 import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import { RuntimeLensProvider } from "./canvas/RuntimeLensProvider";
 import { StoreRenameLock } from "./StoreRenameLock";
+
+const EMPTY_SETTING_ROWS = new Map<string, SettingRow>();
+const EMPTY_POSITIONS: CanvasPosition[] = [];
+const EMPTY_GROUPS: CanvasGroup[] = [];
 
 export function PendingCanvas() {
   return (
@@ -81,15 +86,16 @@ function canvasStore(
   const volumes = { ...canvas.volumes, volumes: effectiveVolumes(canvas.volumes.volumes, services.services, settings) };
   const configListings = canvas.configs.configs;
   const configs = configTrays(services.services, configListings, diff);
+  const rowsByService = settingRowsByService(settings);
   const { trays, unmounted } = volumeTrays(services.services, volumes.volumes, diff,
-    (name) => replicaCount(serviceSettingRows(settings, name).get("replicas")));
+    (name) => replicaCount(rowsByService.get(name)?.get("replicas")));
   return {
     services: services.services.map((service) => {
       const changes = serviceChanges(diff, service.id);
       // What runs asks for the deployed count, not one the next Deploy would set.
-      const serviceRows = serviceSettingRows(settings, service.name);
+      const serviceRows = rowsByService.get(service.name) ?? EMPTY_SETTING_ROWS;
       const row = serviceRows.get("replicas");
-      const replicas = changes.get("replicas")?.before ?? row?.value;
+      const replicas = changes.get("replicas")?.before ?? row?.value ?? row?.default ?? 1;
       // Its containers are named by the deployed private DNS until the Deploy that changes it lands.
       const privateDns = settingText(changes.get("privateDns")?.before) || service.private_dns;
       return {
@@ -143,13 +149,15 @@ function CanvasFlowShell({
 
   return (
     <ReactFlowProvider
-      initialNodes={initial.nodes}
-      initialEdges={initial.edges}
+      defaultNodes={initial.nodes}
+      defaultEdges={initial.edges}
       initialWidth={1200}
       initialHeight={800}
       fitView={initial.fitView}
       initialFitViewOptions={CANVAS_FIT_VIEW}
+      initialMinZoom={CANVAS_MIN_ZOOM}
       initialMaxZoom={1.25}
+      zIndexMode="manual"
     >
       <CanvasFlow
         organizationId={organizationId}
@@ -158,6 +166,8 @@ function CanvasFlowShell({
         canvasGroups={canvasGroups}
         placements={placements}
         store={store}
+        initialNodes={initial.nodes}
+        initialEdges={initial.edges}
       />
     </ReactFlowProvider>
   );
@@ -181,16 +191,28 @@ const CanvasWithData = memo(function CanvasWithData() {
     query: (q) => q.from({ group: groupsCollection }).where(({ group }) => eq(group.environmentId, environmentId))
       .select(({ group }) => group),
   });
+  const hydrated = useHydrated();
   const pending = useStorePendingNodes(organizationSlug, ref);
   const arriving = useStructurallyShared(pending.arriving);
-  const canvasPositions = useMemo(() => positionRows.map((row) => parseLiveQueryRow(canvasPositionSchema, row)), [positionRows]);
-  const canvasGroups = useMemo(() => groupRows.map((row) => parseLiveQueryRow(canvasGroupSchema, row)), [groupRows]);
+  const canvasPositions = useMemo(
+    () => hydrated ? positionRows.map((row) => parseLiveQueryRow(canvasPositionSchema, row)) : EMPTY_POSITIONS,
+    [hydrated, positionRows],
+  );
+  const canvasGroups = useMemo(
+    () => hydrated ? groupRows.map((row) => parseLiveQueryRow(canvasGroupSchema, row)) : EMPTY_GROUPS,
+    [hydrated, groupRows],
+  );
   const computedStore = useMemo(
-    () => canvasStore(canvasResult, arriving),
-    [canvasResult, arriving],
+    () => hydrated ? canvasStore(canvasResult, arriving) : null,
+    [hydrated, canvasResult, arriving],
   );
   const store = useStructurallyShared(computedStore);
   const placements = useMemo(() => store === null ? null : canvasPlacements(store, canvasPositions), [store, canvasPositions]);
+  if (!hydrated) {
+    if (!canvasResult.ok && canvasResult.refusal.code === "not_found") return <PendingCanvas />;
+    const canvas = requireView(canvasResult);
+    return <CanvasSsrShell services={canvas.services.services} />;
+  }
   if (store === null || placements === null) return <PendingCanvas />;
 
   return (

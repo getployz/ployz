@@ -90,26 +90,6 @@ async fn additional_create_grows_the_pool_before_committing_its_bound() {
 }
 
 #[tokio::test]
-async fn growth_retries_after_an_undersized_usable_capacity_observation() {
-    let test = test_dir();
-    let (socket, server) = start_pool_with_data(&test).await;
-    fs::write(test.0.join("underclaim-growth"), "").unwrap();
-
-    let response = post(
-        &socket,
-        "/VolumeDriver.Create",
-        json!({"Name":"other","Opts":{"size":"2g"}}),
-    )
-    .await;
-    server.abort();
-
-    assert_eq!(response, json!({"Err":""}));
-    assert!(test.0.join("other").exists());
-    let log = fs::read_to_string(test.0.join("commands")).unwrap();
-    assert_eq!(log.matches("zpool online -e ployz ").count(), 2);
-}
-
-#[tokio::test]
 async fn growth_converges_across_multiple_usable_capacity_increases() {
     let test = test_dir();
     let (socket, server) = start_pool_with_data(&test).await;

@@ -95,13 +95,15 @@ fn stage_move(
         .volume
         .name;
     let service = &service.name;
+    let mirror = mirror_line(leaf, old, to_name);
     out.reply(&serde_json::json!({ "service": service, "to": to_name, "volume": new }), || {
         crate::ui::stream(format!(
             "{service}  staged to move to {to_name} with its data in new volume {new}; {old} stays Not in use"
         ));
         crate::ui::note(format!(
-            "Deploy to move it. It stops for about the time of one mirror pull, up to {max_downtime_secs} s."
+            "Deploy to move it once {to_name} holds a mirror of {old}. It stops for about the time of one mirror pull, up to {max_downtime_secs} s."
         ));
+        crate::ui::hint(&Hint::Next(mirror));
     }).map_err(Into::into)
 }
 
@@ -159,6 +161,18 @@ pub(super) fn volume_move_line(
     to: &MachineName,
 ) -> String {
     let mut words = vec!["volume", "move", volume.as_str(), "--to", to.as_str()];
+    scope(matches, &mut words);
+    crate::cli::rerun(matches, &words)
+}
+
+pub(super) fn mirror_line(matches: &ArgMatches, volume: &VolumeName, to: &MachineName) -> String {
+    let mut words = vec!["volume", "mirror", "--to", to.as_str(), "--wait"];
+    scope(matches, &mut words);
+    words.extend(["--", volume.as_str()]);
+    crate::cli::rerun(matches, &words)
+}
+
+fn scope<'a>(matches: &'a ArgMatches, words: &mut Vec<&'a str>) {
     for flag in ["project", "env"] {
         if matches.value_source(flag) == Some(ValueSource::CommandLine)
             && let Some(value) = matches.get_one::<String>(flag)
@@ -173,7 +187,6 @@ pub(super) fn volume_move_line(
             ]);
         }
     }
-    crate::cli::rerun(matches, &words)
 }
 
 fn refused(root: &ArgMatches, refusal: MoveRefusal) -> Error {

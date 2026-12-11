@@ -3,7 +3,7 @@
 import { createContext, type RefObject, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
-import { Link, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { CircleDashedIcon, MoreVerticalIcon, XIcon } from "lucide-react";
 import { AgentDock } from "#/components/agent-sidebar/agent-sidebar";
 import { Button } from "#/components/ui/button";
@@ -91,6 +91,7 @@ type BottomBarProps = {
   review?: DeployReview | null;
   discarding?: ReadonlySet<string>;
   suggestedMessage?: string;
+  authors?: ReviewProps["authors"];
 };
 
 type ReviewProps = Parameters<typeof EnvironmentChangesReview>[0];
@@ -132,6 +133,7 @@ export function BottomBar({
   review = null,
   discarding,
   suggestedMessage = "",
+  authors,
 }: BottomBarProps) {
   const slot = useContext(BottomBarSlot);
   const dock = useContext(AgentDock);
@@ -223,6 +225,14 @@ export function BottomBar({
   useEffect(() => {
     opener.current = openReview;
     return () => { opener.current = null; };
+  });
+
+  const navigate = useNavigate();
+  const linked = useSearch({ strict: false, select: (search) => search.details === true });
+  useEffect(() => {
+    if (!linked || !hasChanges) return;
+    openReview();
+    void navigate({ to: ".", search: (search) => ({ ...search, details: undefined }), replace: true });
   });
 
   useEffect(() => {
@@ -318,7 +328,7 @@ export function BottomBar({
     onSave: save,
     onDiscardAll: nothingToDiscard ? undefined : discardAll,
     onDiscardNode, onDiscardRow,
-    after,
+    after, authors,
   };
   return (
     <>

@@ -213,12 +213,6 @@ it("never deploys from Alt+click, even once everything is saved and the changes 
   expect(onSave).not.toHaveBeenCalled();
 });
 
-it("counts the secrets the Deploy leaves out beside the changes", async () => {
-  notSet = 2;
-  open(canvasUrl, [replicas], 1);
-  expect((await bar()).getByText("1 change · 2 not set")).toBeTruthy();
-});
-
 it("names a Save no Deploy ships as not deployed, apart from staged changes, with Deploy", async () => {
   stagedChanges = 0;
   undeployedSave = 4;
@@ -377,15 +371,6 @@ it("otherwise shows the running Deployment, whose Logs open its Run", async () =
   expect(router.state.location.href).toBe(`${canvasUrl}/deployments/${running}`);
 });
 
-it("words a Deploy's storage step while it moves a Volume before its Services", async () => {
-  active = [deployment(queued, "queued", 2)];
-  storage = (id) => id === queued ? "pg-data · Moving to web-2" : null;
-  open(canvasUrl);
-  const shown = await bar();
-  expect(shown.getByText("Queued · Deployment #2")).toBeTruthy();
-  expect(shown.getByText("pg-data · Moving to web-2")).toBeTruthy();
-});
-
 it("shows how a Deployment it watched ended, until dismissed, and a Deployed one only for a few seconds", async () => {
   active = [deployment(running, "running", 1)];
   open(canvasUrl);
@@ -439,12 +424,6 @@ it("shows the newest Deployment Failed on a fresh mount, until dismissed, and ke
   fireEvent.click(failed.getByRole("button", { name: "Dismiss" }));
   expect(screen.queryByRole("group", { name: "Bottom bar" })).toBeNull();
   cleanup();
-  open(canvasUrl);
-  await act(async () => {});
-  expect(screen.queryByRole("group", { name: "Bottom bar" })).toBeNull();
-});
-
-it("hides while nothing is staged or running", async () => {
   open(canvasUrl);
   await act(async () => {});
   expect(screen.queryByRole("group", { name: "Bottom bar" })).toBeNull();

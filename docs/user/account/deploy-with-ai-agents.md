@@ -34,12 +34,15 @@ Remote MCP reaches Ployz only through Ployz Cloud, so it always asks. If your ag
 computer, remove `https://ployz.dev/mcp` from its MCP servers and
 [add `ployz mcp`](#let-your-agent-deploy-on-its-own) instead.
 
-Chat apps such as claude.ai and ChatGPT can only use Remote MCP. Approve their deploys as below.
+Chat apps such as claude.ai and ChatGPT can only use Remote MCP. Deploy what they stage as below.
 
-## Approve a deploy that waits
+## Deploy what an agent staged
 
-Open it in the agent's app, from the link the agent gives you, or under **Inbox → Needs you**.
-Click **Deploy** or **Deny**. Nothing deploys until you do.
+An agent's deploy that waits leaves its changes staged under its name. Open the link the agent
+gives you, or the deploy under **Inbox → Needs you**: the canvas opens with **Details**, the
+agent's changes grouped under its name with why they wait, like **Remote MCP can't deploy · Use
+Local MCP**. Click **Deploy** as you would for your own changes, or **Discard** the agent's group.
+Nothing deploys until you do.
 
 ## Why Remote MCP always asks
 

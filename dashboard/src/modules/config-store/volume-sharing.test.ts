@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mountRefusal, replicaCap, replicaCount, volumeWriters, writersText } from "./volume-sharing";
+import { mountRefusal, replicaCap, volumeWriters, writersText } from "./volume-sharing";
 
 const mount = (service: string) => ({ service, path: "/data" });
 const replicas = (counts: Record<string, number>) => (service: string) => counts[service] ?? 1;
@@ -42,10 +42,3 @@ describe("volumeWriters", () => {
   });
 });
 
-describe("replicaCount", () => {
-  it("reads a staged value over the default", () => {
-    expect(replicaCount({ value: 2, default: 1 })).toBe(2);
-    expect(replicaCount({ value: null, default: 1 })).toBe(1);
-    expect(replicaCount(undefined)).toBe(1);
-  });
-});

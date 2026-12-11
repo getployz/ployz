@@ -64,27 +64,29 @@ the work needed that Ployz can't do), `issue`, `praise` or `other`, a `message`,
 `sentiment`. It needs no `intent`, answers "Thanks. The Ployz team reads this." and changes nothing
 in your organization. A Self-hosted Cloud sends neither the feedback nor the calls' reasons anywhere.
 
-## Approve a deploy
+## Deploy what the agent staged
 
-The agent holds no key, so every deploy that changes a service waits for you. To let an agent
-deploy on its own, see [Deploy with AI agents](deploy-with-ai-agents.md).
+The agent holds no key, so a deploy that changes a service doesn't run on its own. Its changes stay
+staged under its name, and the agent gets a link to pass you, like **Staged 2 changes in
+shop/production. Not deployed: Remote MCP can't deploy. A person deploys them from …**. To let an
+agent deploy on its own, see [Deploy with AI agents](deploy-with-ai-agents.md).
 
-An agent app that can open links for you, such as a recent Claude Code, asks you to open the
-approval page itself. Otherwise the agent gets a link to the deploy and passes it to you.
+1. Open the link, or the deploy waiting under **Needs you** in the **Inbox**. Either opens the
+   environment's canvas with **Details** open, the agent's changes grouped under its name.
+2. Click **Deploy**, as for your own changes, or **Discard** the agent's group.
+3. The agent picks up where the deploy stands and carries on. It follows the deploy with its
+   `approvals` tool, which answers with the deployment's number and how it went once you deploy,
+   or that you discarded its changes. Calling the deploy again with the same `request_key`
+   answers the same way.
 
-1. Open the link.
-2. Read what the deploy does, and approve it with your passkey, or deny it.
-3. The agent picks up where the deploy stands and carries on. An agent app that doesn't open the
-   page for you follows the deploy with its `approvals` tool. Once you approve, that answers
-   with the deployment's number and how it went. Once you deny, it answers with your reason.
-   Calling the deploy again with the same `request_key` answers the same way.
-
-To deploy a specific commit, the agent names one service and the commit's full SHA. You approve
-it the same way. See [Deploy a specific commit](../deploy/github.md#deploy-a-specific-commit).
+The agent can't pick an older commit to deploy for you. It tells you to choose **Deploy a
+version…** from the service's **Source** menu instead. See
+[Deploy a specific commit](../deploy/github.md#deploy-a-specific-commit).
 
 Starting, stopping or restarting a service, and draining or upgrading a server, run without
 asking. Anything [destructive](permissions.md#what-counts-as-destructive), such as a save that
-removes a service, restoring a volume or removing a server, waits on a link the same way. Where
+removes a service, restoring a volume or removing a server, waits on a link to a proposal you
+approve with your passkey. Where
 the environment's **Destructive deploys**, or for a server the organization's **Server
 removals**, is **Allow**, the call comes back once with what it destroys instead, and runs when
 the agent repeats it with the yes Ployz handed back.

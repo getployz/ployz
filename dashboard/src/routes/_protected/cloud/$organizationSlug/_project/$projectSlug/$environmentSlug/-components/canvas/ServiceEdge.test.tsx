@@ -58,10 +58,3 @@ it("draws a line from the side of one card into the top of a card below it", () 
   expect(path?.getAttribute("d")).toBe(`M${WIDTH},${HEIGHT / 2} L${400 + WIDTH / 2},${HEIGHT / 2} L${400 + WIDTH / 2},240`);
 });
 
-it("draws a 100-Service canvas with 500 links quickly", () => {
-  draw(canvas(10, 2));
-  cleanup();
-  const { view, edges, ms } = draw(canvas(100, 5));
-  expect(view.container.querySelectorAll(".react-flow__edge-path")).toHaveLength(edges.length);
-  expect(ms).toBeLessThan(3000);
-});

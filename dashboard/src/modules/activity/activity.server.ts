@@ -2,15 +2,19 @@ import "@tanstack/react-start/server-only";
 import type { ActivityEvent, EventsAnswer, EventsQuery } from "@ployz/sdk";
 import { type SQL, sql } from "drizzle-orm";
 import { Effect } from "effect";
+import { plural } from "#/lib/plural";
 import { refused } from "#/lib/refusal";
 import type { StoreResult } from "#/modules/config-store/store.contract";
 import { namespaceEnvironments, owners } from "#/modules/config-store/store-lookup.server";
 import { type Caller, callerEnvironment } from "#/modules/identity/actor";
 import { refusedFor } from "#/modules/operations/operations.server";
 import { landsIn } from "#/modules/policy/decide";
+import { settleAsks } from "#/modules/deploy-asks/deploy-asks.server";
 import { Database } from "#/server/database.server";
 
 export const ACTIVITY_LIMIT = 200;
+
+const OWN_CHANGES = sql`(jsonb_array_length(a.keys) > 0 or a.upload is not null)`;
 
 /** Where a page of Activity starts and what it keeps; `namespaces` null reads every Namespace. */
 export type ActivityFilter = {
@@ -33,6 +37,7 @@ type Row = {
   service: string | null;
   deployment: string | null;
   actor: string | null;
+  staged_by: string | null;
 };
 
 const CURSOR = /^(\d{1,16}):(.{1,200})$/;
@@ -61,12 +66,18 @@ const runtimeScope = (column: SQL, { namespaces, namespace, service }: ActivityF
   return parts.length === 0 ? sql`true` : sql.join(parts, sql` and `);
 };
 
-const deploymentScope = ({ namespaces, namespace }: ActivityFilter) => {
+const deploymentScope = ({ namespaces, namespace }: ActivityFilter, column = sql`d.namespace`) => {
   const parts: SQL[] = [];
-  if (namespaces !== null) parts.push(namespaces.length === 0 ? sql`false` : sql`d.namespace in (${sql.join(namespaces.map((one) => sql`${one}`), sql`, `)})`);
-  if (namespace !== null) parts.push(sql`d.namespace = ${namespace}`);
+  if (namespaces !== null) parts.push(namespaces.length === 0 ? sql`false` : sql`${column} in (${sql.join(namespaces.map((one) => sql`${one}`), sql`, `)})`);
+  if (namespace !== null) parts.push(sql`${column} = ${namespace}`);
   return parts.length === 0 ? sql`true` : sql.join(parts, sql` and `);
 };
+
+const stagedBy = sql`(select string_agg(distinct coalesce(x->'agent'->>'client', x->>'name'), ', ')
+  from jsonb_array_elements(coalesce(d.staged_by, '[]')::jsonb) x
+  where x->'agent' is not null or x->>'name' is distinct from d.admitted_by)`;
+
+const VIA = sql`case a.via when 'local_mcp' then 'Local MCP' when 'remote_mcp' then 'Remote MCP' when 'cli' then 'CLI' when 'ci' then 'CI' else 'Ployz agent' end`;
 
 /** Activity's rows from Cloud's own tables, newest first, one more than `limit` so the caller knows a next page exists. */
 export const activityRows = Effect.fn("Activity.rows")(function* (organizationId: string, filter: ActivityFilter) {
@@ -74,7 +85,7 @@ export const activityRows = Effect.fn("Activity.rows")(function* (organizationId
   const runtime = (table: "crash_event" | "health_event", kind: "crash" | "health", detail: SQL) => branch(
     sql`select ${ms(sql`e.occurred_at`)} as at, ${`${kind}:`} || e.id as key, ${kind} as kind, ${detail} as detail,
       coalesce(m.machine_name, e.machine_id) as server, split_part(e.service_name, '/', 1) as namespace,
-      split_part(e.service_name, '/', 2) as service, d.number as deployment, null::text as actor
+      split_part(e.service_name, '/', 2) as service, d.number as deployment, null::text as actor, null::text as staged_by
     from ${sql.identifier(table)} e
       left join organization_machine m on m.organization_id = e.organization_id and m.machine_id = e.machine_id
       left join config_deployment d on d.id = e.deployment_id and d.organization_id = e.organization_id::text`,
@@ -87,7 +98,7 @@ export const activityRows = Effect.fn("Activity.rows")(function* (organizationId
   const deployment = (column: "started" | "ended", detail: SQL, statuses: SQL) => branch(
     sql`select d.${sql.raw(column)} * 1000 as at, ${`${column}:`} || d.id as key, 'deployment' as kind, ${detail} as detail,
       null::text as server, d.namespace, null::text as service, d.number as deployment,
-      ${column === "started" ? sql`d.admitted_by` : sql`null::text`} as actor
+      ${column === "started" ? sql`d.admitted_by` : sql`null::text`} as actor, ${column === "started" ? stagedBy : sql`null::text`} as staged_by
     from config_deployment d`,
     sql`to_timestamp(d.${sql.raw(column)})`,
     sql`(d.${sql.raw(column)} * 1000)`,
@@ -100,18 +111,36 @@ export const activityRows = Effect.fn("Activity.rows")(function* (organizationId
     runtime("health_event", "health", sql`e.health`),
     deployment("started", sql`'started'`, sql`('running', 'cancelling', 'applied', 'failed', 'unknown', 'cancelled')`),
     deployment("ended", sql`d.status`, sql`('applied', 'failed', 'unknown', 'cancelled')`),
+    branch(
+      sql`select ${ms(sql`a.created_at`)} as at, 'staged:' || a.id as key, 'deployment' as kind,
+        'staged:' || greatest(jsonb_array_length(a.keys), 1) as detail, null::text as server, n.namespace, null::text as service,
+        null::bigint as deployment, a.client || ' · ' || ${VIA} as actor, null::text as staged_by
+      from deploy_asks a left join config_namespace n on n.organization_id = a.organization_id::text and n.environment_id = a.environment_id`,
+      sql`a.created_at`, ms(sql`a.created_at`), sql`'staged:' || a.id`,
+      sql`a.organization_id = ${organizationId} and ${OWN_CHANGES} and ${deploymentScope(filter, sql`n.namespace`)}`, filter,
+    ),
+    branch(
+      sql`select ${ms(sql`a.settled_at`)} as at, 'discarded:' || a.id as key, 'deployment' as kind,
+        'discarded:' || greatest(jsonb_array_length(a.keys), 1) as detail, null::text as server, n.namespace, null::text as service,
+        null::bigint as deployment, a.settled_by as actor, a.client as staged_by
+      from deploy_asks a left join config_namespace n on n.organization_id = a.organization_id::text and n.environment_id = a.environment_id`,
+      sql`a.settled_at`, ms(sql`a.settled_at`), sql`'discarded:' || a.id`,
+      sql`a.organization_id = ${organizationId} and a.settled = 'discarded' and ${OWN_CHANGES} and ${deploymentScope(filter, sql`n.namespace`)}`, filter,
+    ),
   ];
   if (filter.servers) {
     branches.push(
       branch(
         sql`select ${ms(sql`m.created_at`)} as at, 'joined:' || m.machine_id as key, 'server' as kind, 'joined' as detail,
-          coalesce(m.machine_name, m.machine_id) as server, null::text as namespace, null::text as service, null::bigint as deployment, null::text as actor
+          coalesce(m.machine_name, m.machine_id) as server, null::text as namespace, null::text as service, null::bigint as deployment, null::text as actor,
+          null::text as staged_by
         from organization_machine m`,
         sql`m.created_at`, ms(sql`m.created_at`), sql`'joined:' || m.machine_id`, sql`m.organization_id = ${organizationId}`, filter,
       ),
       branch(
         sql`select ${ms(sql`r.terminal_at`)} as at, 'removed:' || r.id as key, 'server' as kind, 'removed' as detail,
-          coalesce(r.server_name, r.machine_id) as server, null::text as namespace, null::text as service, null::bigint as deployment, null::text as actor
+          coalesce(r.server_name, r.machine_id) as server, null::text as namespace, null::text as service, null::bigint as deployment, null::text as actor,
+          null::text as staged_by
         from machine_remove_attempt r`,
         sql`r.terminal_at`, ms(sql`r.terminal_at`), sql`'removed:' || r.id`, sql`r.organization_id = ${organizationId} and r.state = 'succeeded'`, filter,
       ),
@@ -145,8 +174,11 @@ const textOf = ({ kind, detail }: Row) => {
       return detail.startsWith("exit:") ? `Exited with code ${detail.slice(5)}` : "Exited";
     case "health":
       return HEALTH_TEXT.get(detail) ?? detail;
-    case "deployment":
+    case "deployment": {
+      const [what, count] = detail.split(":");
+      if (count !== undefined && (what === "staged" || what === "discarded")) return `${plural(Number(count), "change")} ${what}`;
       return DEPLOYMENT_TEXT.get(detail) ?? detail;
+    }
     case "server":
       return detail === "joined" ? "Server joined" : "Server removed";
   }
@@ -163,6 +195,7 @@ export const readActivity = Effect.fn("Activity.read")(function* (caller: Caller
   if (query.service !== null && query.namespace === null) return refused("invalid_argument", "Name the Service's Environment too.");
   const before = query.before === null ? null : parseCursor(query.before);
   if (query.before !== null && before === null) return refused("invalid_argument", "That page cursor isn't one Activity wrote.");
+  yield* settleAsks(caller.organization.id);
   const owned = yield* owners(caller.organization.id);
   const environments = yield* namespaceEnvironments(caller.organization.id);
   if (query.namespace !== null) {
@@ -194,6 +227,7 @@ export const readActivity = Effect.fn("Activity.read")(function* (caller: Caller
       service: row.service,
       deployment: row.deployment === null ? null : Number(row.deployment),
       actor: row.actor,
+      staged_by: row.staged_by,
     })),
     next: rows.length > query.limit && last !== undefined ? `${last.at}:${last.key}` : null,
   };

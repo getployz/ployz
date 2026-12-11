@@ -1,8 +1,9 @@
 import type {
   BuildView, ChangeKind, DiscardTarget, DeploymentStatus, DeploymentSummary, DeploymentView, DeploymentWarning, DeployWarning, DiffView, JsonValue, NodeChange, NodeOutcome, NodeStatus, Outcome, RowId,
-  ServiceListing,
+  ServiceListing, StagedBy,
 } from "@ployz/sdk";
 import { Option, Schema } from "effect";
+import { listNames } from "#/lib/plural";
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { settingTitle } from "./catalog";
 import { healthcheckOf } from "./healthcheck";
@@ -222,11 +223,6 @@ function cpuCount(value: JsonValue): string {
 
 const withLogin = ({ login }: { login?: unknown }) => login === undefined || login === null ? "" : " · Ployz login";
 
-/**
- * A diff value as a cell shows it: text as is, a sealed one as Sealed or needing a value, a route by its hostname, a
- * healthcheck by its path or command and timeout, generated domains by name and port, a Volume's storage by its limit;
- * else its JSON.
- */
 export function shownValue(value: JsonValue): string {
   if (value === null) return "";
   const check = healthcheckOf(value);
@@ -234,13 +230,20 @@ export function shownValue(value: JsonValue): string {
   return Option.match(decodeShown(value), {
     onNone: () => JSON.stringify(value),
     onSome: (shown) => {
-      if (Schema.is(Schema.String)(shown)) return shown;
+      if (Schema.is(Schema.String)(shown)) return shownText(shown);
       if ("hostname" in shown) return `${shown.hostname}${withLogin(shown)}`;
       if ("secret" in shown) return shown.secret ? "Sealed" : "Not set";
       if ("kind" in shown) return volumeStorageText(shown);
       return shown.map((managed) => `${managed.targetPort === null ? managed.prefix : `${managed.prefix} → port ${managed.targetPort}`}${withLogin(managed)}`).join(", ");
     },
   });
+}
+
+const invisible = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+function shownText(text: string): string {
+  if (text.search(invisible) === -1 && text.trim() === text) return text;
+  return JSON.stringify(text).replace(invisible, (c) => `\\u{${c.codePointAt(0)?.toString(16)}}`);
 }
 
 /** The Deployment as a Cancel the Store hasn't answered shows it: Cancelling, while it still runs or waits. */
@@ -384,6 +387,11 @@ export function deploysLabel({ services, ships, remove }: Pick<DeploymentSummary
 }
 
 const time = (seconds: number | null) => seconds === null ? null : new Date(seconds * 1000);
+
+export function stagedByLabel(staged: readonly StagedBy[] | undefined, by: string | null | undefined) {
+  const names = [...new Set((staged ?? []).filter((one) => one.agent !== undefined || one.name !== by).map((one) => one.agent?.client ?? one.name))];
+  return names.length > 0 ? `staged by ${listNames(names)}` : null;
+}
 
 /** Who admitted a Deployment (nobody for the Store's own automation), and when it was admitted, started and ended. */
 export function admission(deployment: DeploymentSummary) {

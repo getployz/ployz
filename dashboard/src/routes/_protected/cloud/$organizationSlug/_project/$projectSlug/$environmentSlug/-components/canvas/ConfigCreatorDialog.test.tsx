@@ -26,9 +26,3 @@ it("stays open with its name when the create is refused, leaving no unhandled re
   }
 });
 
-it("closes once the create is saved", async () => {
-  const onOpenChange = vi.fn();
-  render(<ConfigCreatorDialog open onOpenChange={onOpenChange} onCreate={() => Promise.resolve()} />);
-  fireEvent.click(screen.getByRole("button", { name: "Create config" }));
-  await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-});

@@ -79,6 +79,7 @@ fn discarded_mount_reversal_affects_automatic_deploy_only_after_save() {
         .write(
             &who,
             &ployz_store::Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(SettingPath::parse("web.configs.errors").unwrap()),

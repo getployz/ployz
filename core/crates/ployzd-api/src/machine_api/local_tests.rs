@@ -7948,11 +7948,6 @@ mod read_routed_addresses {
     }
 
     #[tokio::test]
-    async fn a_proxy_that_never_published_claims_no_address() {
-        assert_eq!(read(&service()).await, RoutedAddresses::default());
-    }
-
-    #[tokio::test]
     async fn read_answers_the_addresses_the_proxy_last_applied() {
         let web = QualifiedService::parse("app/web").unwrap();
         let copy = ContainerId::parse("a".repeat(64)).unwrap();

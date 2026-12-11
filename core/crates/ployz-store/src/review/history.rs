@@ -47,6 +47,10 @@ pub struct SavedRevision {
     pub revision: Revision,
     pub message: Option<String>,
     pub saved_by: Option<Principal>,
+    /// Who staged the changes the first Deployment of it shipped, when people or agents did.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<crate::StagedBy>>", optional)]
+    pub staged_by: Vec<crate::StagedBy>,
     /// Seconds since the Unix epoch; absent on legacy snapshots.
     pub saved_at: Option<i64>,
     pub predecessor: Option<Revision>,
@@ -142,7 +146,10 @@ pub(crate) fn history(
     let limit = query.limit.unwrap_or(HISTORY_PAGE).max(1);
     // One extra row is the oldest shown revision's predecessor, and says more exist.
     let mut rows = tx.query(
-        "SELECT revision, intent, message, saved_by, saved_at, value_changes FROM config_saved WHERE environment_id = ?1 ORDER BY revision DESC LIMIT ?2",
+        "SELECT s.revision, s.intent, s.message, s.saved_by, s.saved_at, s.value_changes, \
+           (SELECT d.staged_by FROM config_deployment d WHERE d.environment_id = s.environment_id \
+              AND d.saved_revision = s.revision AND d.staged_by IS NOT NULL ORDER BY d.admitted LIMIT 1) \
+         FROM config_saved s WHERE s.environment_id = ?1 ORDER BY s.revision DESC LIMIT ?2",
         &[
             environment.summary.id.as_str().into(),
             (i64::from(limit) + 1).into(),
@@ -172,6 +179,9 @@ pub(crate) fn history(
                 revision,
                 message: row.optional_text(2)?.map(str::to_owned),
                 saved_by: row.parse_optional(3, "saved actor")?,
+                staged_by: row
+                    .optional_json(6, "who staged a Deployment's changes")?
+                    .unwrap_or_default(),
                 saved_at: row.optional_int(4)?,
                 predecessor: previous.as_ref().map(|(revision, _)| *revision),
                 changes: changes.changes,

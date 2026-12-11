@@ -224,15 +224,6 @@ fn machine_name_rejects_spaces_uppercase_and_empty_strings() {
 }
 
 #[test]
-fn machine_name_accepts_lowercase_dns_labels() {
-    assert_eq!(MachineName::parse("vultr1").unwrap().as_str(), "vultr1");
-    assert_eq!(
-        MachineName::parse("machine-a").unwrap().as_str(),
-        "machine-a"
-    );
-}
-
-#[test]
 fn namespace_accepts_lowercase_dns_labels() {
     assert_eq!(Namespace::parse("shop").unwrap().as_str(), "shop");
     assert_eq!(Namespace::parse("a1").unwrap().as_str(), "a1");

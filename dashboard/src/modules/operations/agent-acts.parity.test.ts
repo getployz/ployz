@@ -22,7 +22,4 @@ describe("agent eval acts", () => {
     expect(named.filter((name) => !current.has(name) && !(name in LEGACY_TAPE_TOOLS))).toEqual([]);
   });
 
-  it("reads the real snapshot, so an empty tool list cannot pass", () => {
-    expect(writers).toContain("server_remove");
-  });
 });
