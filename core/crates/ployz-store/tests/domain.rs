@@ -2624,6 +2624,16 @@ fn a_new_domain_beside_one_behind_the_login_starts_behind_it_unless_told_otherwi
         .write_trusted(&who, &add_prefix("shop"), &cloud())
         .unwrap();
     assert_eq!(generated.written.domain.login, Some(gate));
+    store
+        .write_trusted(
+            &who,
+            &AddDomain {
+                login: Some(None),
+                ..add_prefix("open")
+            },
+            &cloud(),
+        )
+        .unwrap();
     let again = store
         .write_trusted(&who, &add(Some("hooks.example.com"), Some(3000)), &cloud())
         .unwrap();
@@ -2635,5 +2645,5 @@ fn a_new_domain_beside_one_behind_the_login_starts_behind_it_unless_told_otherwi
     let public: Vec<&String> = (diff.changes.iter())
         .flat_map(|change| &change.public_domains)
         .collect();
-    assert_eq!(public, ["hooks.example.com"]);
+    assert_eq!(public, ["open.acme.ployz.app", "hooks.example.com"]);
 }

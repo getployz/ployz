@@ -226,6 +226,7 @@ function features(services: readonly TemplateService[]): TemplateFeature[] {
     if ((s.domains ?? []).length > 0) found.add("domains");
     if (s.cpuLimit !== undefined || s.memLimit !== undefined) found.add("limits");
     if (s.public?.login !== undefined || (s.domains ?? []).some((d) => d.login !== undefined && d.login !== false)) found.add("login");
+    if ((s.domains ?? []).some((d) => (d.login === undefined ? s.public?.login !== undefined : d.login !== false))) found.add("domain_login");
   }
   return [...found].sort();
 }

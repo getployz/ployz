@@ -66,6 +66,8 @@ template_features! {
     Limits = "limits",
     /// A public domain behind a Ployz login (`public.login`).
     Login = "login",
+    /// A custom domain behind a Ployz login: its own `login`, or its Service's `public.login`.
+    DomainLogin = "domain_login",
 }
 
 /// The names in `requires` this release doesn't implement.
@@ -210,13 +212,13 @@ impl<'de> Deserialize<'de> for NoLogin {
 }
 
 impl TemplateDomain {
-    fn login(&self, public: Option<&TemplatePublic>) -> Option<ServiceRouteLogin> {
+    fn login(&self, public: Option<&TemplatePublic>) -> Option<Option<ServiceRouteLogin>> {
         match &self.login {
-            Some(TemplateDomainLogin::Off(NoLogin)) => None,
-            Some(TemplateDomainLogin::On(login)) => Some(login.login()),
+            Some(TemplateDomainLogin::Off(NoLogin)) => Some(None),
+            Some(TemplateDomainLogin::On(login)) => Some(Some(login.login())),
             None => public
                 .and_then(|public| public.login.as_ref())
-                .map(TemplateLogin::login),
+                .map(|login| Some(login.login())),
         }
     }
 }
@@ -1021,7 +1023,7 @@ pub(crate) fn plan_named(
                 hostname: Some(domain.hostname.clone()),
                 prefix: None,
                 port: domain.port.map(Some),
-                login: Some(domain.login(service.public.as_ref())),
+                login: domain.login(service.public.as_ref()),
             });
         }
     }
@@ -2355,6 +2357,17 @@ fn validate_service_requires_and_source(
     };
     if !service.domains.is_empty() {
         needs("domains", "names custom domains")?;
+    }
+    let public_login = service
+        .public
+        .as_ref()
+        .is_some_and(|public| public.login.is_some());
+    if service.domains.iter().any(|domain| match domain.login {
+        Some(TemplateDomainLogin::On(_)) => true,
+        Some(TemplateDomainLogin::Off(NoLogin)) => false,
+        None => public_login,
+    }) {
+        needs("domain_login", "puts a custom domain behind a Ployz login")?;
     }
     if service.cpu_limit.is_some() || service.mem_limit.is_some() {
         needs("limits", "sets a CPU or memory limit")?;

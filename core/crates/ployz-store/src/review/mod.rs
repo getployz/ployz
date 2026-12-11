@@ -632,7 +632,6 @@ fn compare(
             })
             .collect::<Result<_, RpcError>>()?,
     };
-    public_domains(&mut view, &environment.working);
     sources(&mut view, &environment.working);
     renames(&mut view, &environment.working, &head.intent);
     Ok(view)
@@ -801,8 +800,8 @@ pub(crate) fn consent(saved: Option<&Saved>) -> &[crate::VolumeLoss] {
     saved.map_or(&[], |saved| saved.accepted.as_slice())
 }
 
-fn public_domains(view: &mut DiffView, working: &SavedEnvironmentIntent) {
-    for change in &mut view.changes {
+pub(crate) fn public_domains(changes: &mut [NodeChange], working: &SavedEnvironmentIntent) {
+    for change in changes {
         let gated = (working.services.iter())
             .find(|service| service.id == change.node.id)
             .is_some_and(|service| {

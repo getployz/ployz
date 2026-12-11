@@ -387,6 +387,7 @@ pub(crate) fn plan(
     let mut review = review::review(tx, &environment)?;
     let rows = review::service_rows(&mut review.view.changes);
     crate::domain::name_generated(tx, &environment, &review.head, trusted, rows)?;
+    review::public_domains(&mut review.view.changes, &environment.working);
     let namespace = deployment::namespace(tx, who, &environment.summary)?;
     let target = canonicalize_environment_intent(environment.working.clone());
     // Which Docker Volumes a removal deletes only the Servers can say. Naming
