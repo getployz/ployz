@@ -236,11 +236,11 @@ address, `/mcp` and `/connect` answer `404`, and agents use
 ## Keep logs and metrics in Cloud (optional)
 
 Every server connected to your Cloud sends it what the server sees: each service's log lines,
-with [Sealed values masked](observe/logs.md#secrets-in-logs) as far as Ployz can, CPU, memory, network and disk use for the server and each service every
-10 seconds, crashes, and, where [analytics](observe/analytics.md) is on, the requests to your
-domains. It sends them over the address it already uses. A server keeps a service's logs only
-as long as Docker keeps its container, and no metrics history, so Cloud is where that history
-lives.
+with [Sealed values masked](observe/logs.md#secrets-in-logs) as far as Ployz can, CPU, memory,
+network and disk use for the server and each service every 10 seconds, crashes, and, where
+[analytics](observe/analytics.md) is on, the requests to your domains. It sends them over the
+address it already uses. A server keeps a service's logs only as long as Docker keeps its
+container, and no metrics history, so Cloud is where that history lives.
 
 Without the `observe` profile, your Cloud has nowhere to keep them. Charts say
 **Metrics aren't enabled**, and the Logs page says **Log history isn’t set up**: it shows live
