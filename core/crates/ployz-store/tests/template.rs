@@ -463,10 +463,12 @@ fn a_secret_input_two_services_read_awaits_one_answer_per_install() {
             .collect::<Vec<_>>()
     };
     let first = awaiting(spec.clone());
-    assert_eq!(first.len(), 2, "{first:?}");
-    assert_eq!(first[0], first[1]);
-    assert!(first[0].ends_with(":API_KEY"), "{first:?}");
-    assert_ne!(awaiting(spec)[0], first[0]);
+    let [app, worker] = first.as_slice() else {
+        panic!("{first:?}");
+    };
+    assert_eq!(app, worker);
+    assert!(app.ends_with(":API_KEY"), "{first:?}");
+    assert_ne!(awaiting(spec).first(), Some(app));
 }
 
 #[test]

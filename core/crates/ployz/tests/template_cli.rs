@@ -691,11 +691,12 @@ fn a_template_installed_before_any_server_waits_for_its_typed_secret_and_refuses
     );
     assert!(String::from_utf8_lossy(&staged.stdout).contains("set at deploy"));
     let wire = recorded.lock().unwrap();
-    assert_eq!(wire.writes.len(), 1, "writes: {:?}", wire.writes);
+    let [write] = wire.writes.as_slice() else {
+        panic!("writes: {:?}", wire.writes);
+    };
     assert!(
-        wire.writes[0].contains(r#":API_KEY"}"#) && wire.writes[0].contains("awaitInput"),
-        "write: {}",
-        wire.writes[0]
+        write.contains(r#":API_KEY"}"#) && write.contains("awaitInput"),
+        "write: {write}"
     );
-    assert!(!wire.writes[0].contains("typed-too-early"));
+    assert!(!write.contains("typed-too-early"));
 }

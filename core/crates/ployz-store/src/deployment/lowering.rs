@@ -1121,7 +1121,11 @@ fn refuse_pending(
             let made = match &variable.value {
                 ployz_core::config::VariableValue::Pending { generator } => Ok(generator),
                 ployz_core::config::VariableValue::AwaitsInput { input } => Err(input),
-                _ => continue,
+                ployz_core::config::VariableValue::Plain { .. }
+                | ployz_core::config::VariableValue::Generated { .. }
+                | ployz_core::config::VariableValue::Arriving { .. }
+                | ployz_core::config::VariableValue::Sealed { .. }
+                | ployz_core::config::VariableValue::NotSet => continue,
             };
             pending.push((
                 format!("{}.{}", service.slug, variable.key),

@@ -1121,7 +1121,12 @@ impl Serialize for SavedVariableIntent {
             generated: self.value.generator(),
             awaits_input: match &self.value {
                 VariableValue::AwaitsInput { input } => Some(input),
-                _ => None,
+                VariableValue::Plain { .. }
+                | VariableValue::Generated { .. }
+                | VariableValue::Arriving { .. }
+                | VariableValue::Sealed { .. }
+                | VariableValue::Pending { .. }
+                | VariableValue::NotSet => None,
             },
         }
         .serialize(serializer)

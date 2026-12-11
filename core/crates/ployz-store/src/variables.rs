@@ -89,7 +89,7 @@ enum Input {
     Generate(Generator),
     /// `${{ secret(…) }}`: a plain value the Store makes, unless one is stored already.
     Generated(Characters),
-    AwaitInput(String),
+    Asked(String),
 }
 
 /// A variable's value as reads show it: text with references by Service name,
@@ -231,12 +231,12 @@ pub(crate) fn set(
         {
             kept(current)
         }
-        (Some(Input::AwaitInput(_)), Some(current))
+        (Some(Input::Asked(_)), Some(current))
             if matches!(current.value, VariableValue::Sealed { .. }) =>
         {
             kept(current)
         }
-        (Some(Input::AwaitInput(input)), _) => (VariableValue::AwaitsInput { input }, None),
+        (Some(Input::Asked(input)), _) => (VariableValue::AwaitsInput { input }, None),
         (Some(Input::Generate(generator @ Generator::Keypair(_))), _) => {
             (VariableValue::Pending { generator }, None)
         }
@@ -1017,7 +1017,7 @@ pub(crate) fn new_generated_secret(
                 | Input::Seal(_)
                 | Input::ClientSealed(..)
                 | Input::Generated(_)
-                | Input::AwaitInput(_),
+                | Input::Asked(_),
             )
             | None,
             _,
@@ -1062,7 +1062,7 @@ pub(crate) fn new_secret(key: &VariableKey, value: &Value) -> Result<Option<NewS
                 | Input::ClientSealed(..)
                 | Input::Generate(_)
                 | Input::Generated(_)
-                | Input::AwaitInput(_),
+                | Input::Asked(_),
             )
             | None,
             _,
@@ -1115,7 +1115,7 @@ fn input(key: &VariableKey, value: Value) -> Result<Input, RpcError> {
             Some(Value::Object(asked)) if asked.len() == 1 && asked.contains_key("awaitInput") => {
                 match asked.get("awaitInput") {
                     Some(Value::String(input)) if input_name(input) => {
-                        Ok(Input::AwaitInput(input.clone()))
+                        Ok(Input::Asked(input.clone()))
                     }
                     _ => Err(invalid(key, "awaitInput takes the template input's name")),
                 }

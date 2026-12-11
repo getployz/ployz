@@ -235,10 +235,11 @@ impl Tool for TemplateInstall {
             .missing_secrets
             .iter()
             .any(|missing| missing.required)
+            && let Some(answer) = answer.as_object_mut()
         {
-            answer["next"] = json!(
+            answer.insert("next".to_owned(), json!(
                 "The person sets each required secret when they deploy: Ployz Cloud's Deploy and the deploy approval ask for it. A deploy is refused until it is set."
-            );
+            ));
         }
         Ok(answer)
     }
