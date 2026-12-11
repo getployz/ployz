@@ -494,9 +494,12 @@ ployz volume leftovers
 ```
 
 Each row shows the copy's server, slot, last snapshot, size, and whether it may hold writes no other
-server has. In Ployz Cloud, a server's page lists its copies under **Copies of deleted volumes**,
-and **Copy delete command** copies the command for one. To delete one, run `ployz volume leftovers rm` with the volume and server from the
-list. The first run shows the copy and deletes nothing:
+server has. In Ployz Cloud, a server's page lists these copies under **Copies of deleted volumes**,
+and **Copy delete command** copies the command for one. That section also lists unowned volumes on
+the server that are not attached to any project, with **Move to Trash** so you can restore the data
+into a live environment from Trash or delete it. To delete a leftover copy from a terminal, run
+`ployz volume leftovers rm` with the volume and server from the list. The first run shows the copy
+and deletes nothing:
 
 ```
 error: shop-production_vol-3f2a on web-1: slot 7, last snapshot dep-1763600000 (2025-11-20 01:33 UTC), up to 10.0 GB; may hold writes no other Server has. Run ployz volume leftovers rm shop-production_vol-3f2a --on web-1 --confirm 7-1234-written to delete it

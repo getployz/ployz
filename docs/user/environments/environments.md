@@ -199,10 +199,13 @@ something off your servers. An agent's delete asks a person first, unless the en
 ### Get a deleted one back
 
 A deleted project or environment waits in Trash for 7 days, then Ployz deletes it for good. Its
-name stays taken until then.
+name stays taken until then. **Settings → Trash** is the single place to recover deleted projects,
+environments, and standalone deleted volumes.
 
 1. Open **Settings → Trash** for your organization.
-2. Click **Restore** next to it.
+2. Click **Restore** next to the project or environment. Each entry shows the primary volume data
+   waiting on your servers that comes back when you restore and deploy. Mirror copies and volumes
+   deleted earlier appear under **Deleted volumes** to restore separately.
 
 Or from a terminal, where `ployz trash ls` lists what's in Trash:
 
@@ -220,9 +223,16 @@ started on. A volume you moved comes back on the server you moved it to only if 
 its only copy when you deleted, so remove its mirrors first with `ployz volume mirror rm`.
 Otherwise its data waits in that server's trash and the deploy doesn't bring it back.
 
-To delete one for good before then, click **Delete** next to it in Trash and type its name, or run
-`ployz trash rm my-app/staging`. Only a person can: Ployz refuses it to the agents it [recognizes](../account/permissions.md#who-counts-as-an-agent). A volume's data stays in its
-server's trash until that runs out.
+If you deleted a project for good, or deleted a single volume, its volume data still appears under
+**Settings → Trash** while it remains on your servers. Click **Restore…** to restore it into any
+live environment as a new volume, or run `ployz volume trash restore ID --server web-1 --into
+data-restored --project my-app --env production`. See
+[Get deleted data back](../services/volumes.md#get-deleted-data-back).
+
+To delete a project or environment for good before 7 days pass, click **Delete** next to it in
+Trash and type its name, or run `ployz trash rm my-app/staging`. Only a person can delete for good.
+Ployz refuses it to the agents it [recognizes](../account/permissions.md#who-counts-as-an-agent).
+A volume's data stays in its server's trash until that runs out.
 
 Without Ployz Cloud, and for [preview environments](preview-environments.md), deleting is for good
 at once.
