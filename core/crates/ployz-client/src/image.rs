@@ -183,26 +183,13 @@ pub async fn ensure_cluster_image(
     let Some(owners) = hinted else {
         return from_peers(client, holders, dest, image, policy, Peers::Everyone)
             .await
-            .map(|already_present| {
-                if already_present {
-                    Looked::AlreadyPresent
-                } else {
-                    Looked::Everywhere
-                }
-            });
+            .map(|()| Looked::Everywhere);
     };
     match from_peers(client, holders, dest, image, policy, Peers::Hinted(&owners)).await {
-        Ok(true) => Ok(Looked::AlreadyPresent),
-        Ok(false) => Ok(Looked::ByHints),
+        Ok(()) => Ok(Looked::ByHints),
         Err(_) => from_peers(client, holders, dest, image, policy, Peers::Everyone)
             .await
-            .map(|already_present| {
-                if already_present {
-                    Looked::AlreadyPresent
-                } else {
-                    Looked::Everywhere
-                }
-            }),
+            .map(|()| Looked::Everywhere),
     }
 }
 
@@ -211,7 +198,6 @@ pub async fn ensure_cluster_image(
 pub enum Looked {
     Everywhere,
     ByHints,
-    AlreadyPresent,
 }
 
 enum Peers<'owners> {
@@ -226,15 +212,15 @@ async fn from_peers(
     image: &str,
     policy: PullPolicy,
     peers: Peers<'_>,
-) -> Result<bool, RpcError> {
+) -> Result<(), RpcError> {
     match policy {
-        PullPolicy::Always => return Ok(false),
+        PullPolicy::Always => return Ok(()),
         PullPolicy::Missing | PullPolicy::Never => {}
     }
     // A peer can't serve a tag from a registry with a port, so its registry pull decides.
     let any_server = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0));
     if ployz_core::image_server_reference(any_server, image).is_none() {
-        return Ok(false);
+        return Ok(());
     }
     let mut listing_client = client.clone();
     let machines = holders
@@ -245,7 +231,7 @@ async fn from_peers(
     // longer shows it, nothing here can name its platform; the destination's
     // own pull policy decides, as it does when no peer holds the image.
     let Some(destination) = machines.iter().find(|machine| machine.machine.id == *dest) else {
-        return Ok(false);
+        return Ok(());
     };
     let architecture = destination.machine.runtime.architecture.as_str();
     // Docker's reference filter does not match repository@digest.
@@ -258,7 +244,7 @@ async fn from_peers(
         .iter()
         .any(|success| available_variant(&success.value.images, image, architecture).is_some())
     {
-        return Ok(true);
+        return Ok(());
     }
     let (pool, listed) = match peers {
         Peers::Hinted(owners) => {
@@ -273,7 +259,7 @@ async fn from_peers(
             )
             .await;
             if found.is_empty() {
-                return Ok(false);
+                return Ok(());
             }
             (holders::Pool::Hinted, found)
         }
@@ -301,7 +287,7 @@ async fn from_peers(
     let sources = holders.sources(image, architecture, pool, || listed);
     let mut lent = loop {
         let Some(lent) = sources.lend(dest).await else {
-            return Ok(false);
+            return Ok(());
         };
         match hold(&mut listing_client, &lent.machine, image).await {
             Err(error) if error.code == RpcErrorCode::NotFound => lent.absent(),
@@ -325,7 +311,7 @@ async fn from_peers(
         .await
         .map_err(|error| answered_by(dest, error))?;
     lent.served();
-    Ok(false)
+    Ok(())
 }
 
 async fn hinted_variants(
@@ -429,14 +415,12 @@ pub async fn pull_cluster_image(
     if policy == PullPolicy::Missing && holders.hints.has_live_container(dest, image) {
         return Ok(ImagePulled::default());
     }
-    let pinned = ployz_core::authority::deploy::content_addressed(image);
-    if !pinned && client.image_naming(dest) == Naming::Retention {
+    if !ployz_core::authority::deploy::content_addressed(image)
+        && client.image_naming(dest) == Naming::Retention
+    {
         return registry_pull(client, dest, image, policy, registry_login).await;
     }
     let looked = ensure_cluster_image(client, holders, dest, image, policy).await?;
-    if looked == Looked::AlreadyPresent && policy == PullPolicy::Missing && pinned {
-        return Ok(ImagePulled::default());
-    }
     let pulled = registry_pull(client, dest, image, policy, registry_login.clone()).await;
     if looked == Looked::ByHints && pulled.is_err() {
         from_peers(client, holders, dest, image, policy, Peers::Everyone).await?;
