@@ -267,8 +267,6 @@ async fn get_returns_volume_identity_mountpoint_bound_and_usage() {
     server.abort();
 }
 
-/// One read answers every Volume as Get answers it: a root waiting on Docker's Create
-/// stays hidden, and each shown root carries its own guid and locally set generation.
 #[tokio::test]
 async fn list_and_statuses_answer_each_root_as_get_does() {
     let test = test_dir();
@@ -303,8 +301,6 @@ async fn list_and_statuses_answer_each_root_as_get_does() {
     server.abort();
 }
 
-/// A Machine that never held a Pool has nothing a read could import, so the reads the
-/// daemon repeats scan for one at most once a while; a Create still scans first.
 #[tokio::test]
 async fn reads_on_a_machine_without_a_pool_scan_for_one_at_most_once_a_while() {
     let test = test_dir();

@@ -473,9 +473,6 @@ impl Marks<'_> {
     }
 }
 
-/// What Get and List read of one root, taken for every root at once by
-/// [`VolumeStorage::root_reads`]: the same values [`VolumeStorage::property`] and
-/// [`Marks::local`] read one `zfs get` at a time.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct RootRead {
     guid: Option<String>,
@@ -485,12 +482,10 @@ pub(super) struct RootRead {
 }
 
 impl RootRead {
-    /// [`Marks::hidden`].
     pub(super) fn hidden(&self) -> bool {
         self.promote || self.restored
     }
 
-    /// The incarnation [`VolumeStorage::incarnation`] reads, failing as it fails.
     pub(super) fn incarnation(&self, dataset: &str) -> Result<ployz_core::VolumeIncarnation> {
         let guid = self.guid.as_deref().unwrap_or_default();
         let guid = guid.parse::<u64>().map_err(|error| {
@@ -510,8 +505,6 @@ impl RootRead {
         Ok(ployz_core::VolumeIncarnation::zfs(guid, generation))
     }
 
-    /// Every root's read from `zfs get -H -o name,property,value,source` over the four
-    /// properties, keyed by dataset.
     pub(super) fn parse(output: &str) -> Result<std::collections::BTreeMap<String, Self>> {
         let mut reads = std::collections::BTreeMap::<String, Self>::new();
         for line in output.lines() {
@@ -548,7 +541,6 @@ impl RootRead {
 }
 
 impl VolumeStorage {
-    /// [`RootRead`] for `parent` and every filesystem under it, from one `zfs get`.
     pub(super) async fn root_reads(
         &self,
         parent: &str,

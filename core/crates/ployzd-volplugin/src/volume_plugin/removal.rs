@@ -35,7 +35,6 @@ impl VolumeStorage {
         Ok((guard, self.held_imported(pool)?))
     }
 
-    /// [`Self::imported_pool`] for a read, admitted by [`super::pool::PoolStorage::observe`].
     async fn observed_pool(&self) -> Result<(std::fs::File, Option<MachinePool>)> {
         let guard = self.pool.lock_mutation().await?;
         let pool = self.pool.observe().await?;
@@ -134,8 +133,6 @@ impl VolumeStorage {
         }))
     }
 
-    /// Every root Get answers for, with what Get answers, from one dataset listing and one
-    /// `zfs get` however many roots there are.
     async fn list(&self) -> Result<Vec<PluginVolume>> {
         let _guard = self.mutation.lock().await;
         let _pool_guard = self.pool.lock_mutation().await?;
@@ -214,8 +211,6 @@ pub(super) async fn get(
     Ok(Json(GetResponse { volume, error }))
 }
 
-/// Every Volume Docker's Get would show, as Get shows it, so the daemon reads them all
-/// with one call instead of one Get each.
 pub(super) async fn statuses(
     State(storage): State<VolumeStorage>,
 ) -> Json<std::result::Result<Vec<PluginVolume>, ployz_core::RpcError>> {

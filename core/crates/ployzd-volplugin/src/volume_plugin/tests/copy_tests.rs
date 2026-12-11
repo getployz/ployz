@@ -4873,8 +4873,6 @@ async fn inspect_answers_a_cut_listing_as_an_error_not_no_copy() {
     server.abort();
 }
 
-/// The Mirror holds on every writer root, read together: only `ployz-mirror:` tags, each
-/// with the snapshots it holds newest first, and nothing for a root nothing holds.
 #[tokio::test]
 async fn mirror_holds_answers_each_mirrors_held_snapshots_across_roots() {
     let test = test_dir();

@@ -8,8 +8,6 @@ use serde::{Serialize, de::DeserializeOwned};
 /// The socket-activated volume plugin, reached over its Docker plugin socket.
 #[derive(Clone, Debug)]
 pub struct Plugin {
-    /// One connection pool for every call, built once; a client that failed to build
-    /// fails each call with why.
     client: Result<reqwest::Client, Arc<reqwest::Error>>,
 }
 

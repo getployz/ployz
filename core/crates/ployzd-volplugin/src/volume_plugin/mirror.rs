@@ -670,8 +670,6 @@ impl VolumeStorage {
         Ok(())
     }
 
-    /// Every Mirror's hold on the writer roots, from one snapshot listing of them all and,
-    /// only when a snapshot is held at all, one `zfs holds` of the held ones.
     async fn mirror_holds(&self, request: &MirrorHoldsRequest) -> Result<Vec<MirrorHold>> {
         let Some(pool) = self.pool.one_usable().await? else {
             return Ok(Vec::new());
@@ -1003,7 +1001,6 @@ mod tests {
     }
 }
 
-/// One run snapshot from a listing of many datasets' snapshots, and whether anything holds it.
 #[derive(Debug, PartialEq, Eq)]
 struct HeldSnapshot {
     dataset: String,
@@ -1012,8 +1009,6 @@ struct HeldSnapshot {
 }
 
 impl HeldSnapshot {
-    /// The rows of `zfs list -Hp -t snapshot -o name,guid,creation,userrefs`, in their order,
-    /// leaving out snapshots whose names aren't a run's.
     fn parse(output: &str) -> Result<Vec<Self>> {
         let mut listed = Vec::new();
         for line in output.lines() {

@@ -475,9 +475,7 @@ impl Volumes {
         Ok(inventory)
     }
 
-    /// The plugin's Volumes as its Docker Get answers each, by name, from one call. Empty
-    /// when the call fails, as it does against a plugin older than the route, so each
-    /// Volume is inspected through Docker instead.
+    /// Returns empty when the plugin predates `Volume.Statuses` so callers fall back to Docker inspect.
     async fn served_volumes(&self) -> HashMap<String, ServedVolume> {
         match self.plugin.volumes().await {
             Ok(volumes) => volumes

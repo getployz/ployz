@@ -891,8 +891,6 @@ async fn list_and_empty_refuse_while_a_held_pool_is_not_imported() {
     }
 }
 
-/// Hours an empty Trash swept through count for no entry, so it writes none, and an entry
-/// deleted later counts its hours from its own delete.
 #[tokio::test]
 async fn an_empty_trash_counts_no_hour_and_a_later_delete_counts_from_its_delete() {
     let test = test_dir();

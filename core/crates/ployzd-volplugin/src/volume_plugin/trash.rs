@@ -1550,9 +1550,8 @@ impl VolumeStorage {
         let holds_entries = datasets.iter().any(
             |dataset| matches!(layout.place(&dataset.name), Place::Trash(id) if !id.contains('/')),
         );
-        // An empty Trash has no entry whose hours count, so it reads and writes no hour. A
-        // later delete then gains at most the one hour the next sweep counts, as a delete
-        // just before any sweep does.
+        // Skip hour tracking when Trash is empty; a later delete gains at most one sweep hour,
+        // same as deleting right before a sweep.
         let now = self.now_seconds();
         let last = if holds_entries {
             self.marks(&parent).local(Mark::TrashLast).await?
@@ -1635,8 +1634,6 @@ impl VolumeStorage {
         });
     }
 
-    /// Whether the sweep could have left `pool` as [`Self::release_when_empty`] releases
-    /// it: root-backed, holding nothing but its own layout and Trash entries.
     fn may_release(pool: &MachinePool, datasets: &[Dataset]) -> bool {
         if pool.name() != ROOT_BACKED_POOL_NAME {
             return false;

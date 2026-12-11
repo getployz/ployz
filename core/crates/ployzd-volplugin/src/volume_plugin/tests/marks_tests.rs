@@ -791,8 +791,6 @@ async fn a_stale_seed_slot_reads_the_four_marks_before_it_clears() {
     server.abort();
 }
 
-/// What one `zfs get -r` prints for the roots: the effective promote and restore marks
-/// hide a root, and only a generation set on the root itself counts, as Get reads them.
 #[test]
 fn root_reads_parse_zfs_get_rows_as_get_reads_each_mark() {
     let reads = super::super::marks::RootRead::parse(concat!(

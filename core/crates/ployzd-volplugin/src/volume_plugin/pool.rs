@@ -26,8 +26,6 @@ const POOL_NAME: &str = machine_pool::ROOT_BACKED_POOL_NAME;
 /// Pool's size when the host root fills up.
 const PERIODIC_TRIM: &str = "org.debian:periodic-trim";
 const PERIODIC_TRIM_DISABLED: &str = "org.debian:periodic-trim=disable";
-/// How long a read trusts a `zpool import` scan that found nothing, on a Machine that never
-/// held a Pool, before it scans again.
 const EMPTY_SCAN_FRESH: std::time::Duration = std::time::Duration::from_secs(600);
 const LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 const POOL_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(300);
@@ -49,8 +47,6 @@ pub(super) struct PoolStorage {
     volume_root: PathBuf,
     host_root: PathBuf,
     sys_dev_block: PathBuf,
-    /// When a read's `zpool import` scan last found nothing to recover, on a Machine that
-    /// never held a Pool.
     scanned_empty: std::sync::Arc<std::sync::Mutex<Option<tokio::time::Instant>>>,
 }
 
@@ -293,13 +289,9 @@ impl PoolStorage {
         }
     }
 
-    /// [`Self::admit`] for a read. On a Machine that never held a Pool, a scan that found
-    /// nothing to import stands for [`EMPTY_SCAN_FRESH`], so the daemon's observations of
-    /// a Machine with no Pool don't run `zpool import` every time. A mutation still admits,
-    /// so a device Pool is imported before a new one is made.
-    ///
-    /// # Errors
-    /// Returns an error when selection, ownership recording, or recovery fails.
+    /// Like [`Self::admit`] for reads, caching an empty scan so idle observations don't
+    /// re-run `zpool import`; mutations still call `admit` so an attached device Pool is
+    /// imported before creating a new one.
     pub(super) async fn observe(&self) -> Result<Option<MachinePool>> {
         if let Some(pool) = self.one_usable().await? {
             return Ok(Some(pool));

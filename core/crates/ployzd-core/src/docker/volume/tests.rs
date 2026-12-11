@@ -152,8 +152,6 @@ async fn inventory_reads_provisioned_details_and_keeps_healthy_siblings() {
     );
 }
 
-/// The plugin's one answer for its Volumes stands in for Docker's Get of each; a Volume it
-/// doesn't answer for is still inspected through Docker, failures and all.
 #[tokio::test]
 async fn inventory_reads_the_plugins_volumes_in_one_call_and_inspects_the_rest() {
     let (runtime, fake) = fake_runtime().await;
