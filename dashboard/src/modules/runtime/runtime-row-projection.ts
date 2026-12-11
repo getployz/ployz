@@ -45,9 +45,23 @@ function machineForBrowser({ machine, membership, heard }: MachineRow, derived: 
     sealing: runtimeSealing(machine.runtime),
     storage: machineStorage({ machine }),
     degraded: degradedSubsystem(machine.runtime),
+    hostPosture: hostPosture(machine.runtime),
     membership,
     heard: heard ?? null,
   }, strict);
+}
+
+function hostPosture({ host_posture: posture, memory_total_bytes }: MachineRuntime) {
+  if (!posture) return null;
+  return {
+    memoryTotalBytes: memory_total_bytes ?? null,
+    swapTotalBytes: posture.swap_total_bytes ?? null,
+    swapFreeBytes: posture.swap_free_bytes ?? null,
+    rebootRequired: posture.reboot_required ?? null,
+    automaticUpdates: posture.automatic_updates ?? null,
+    sshPasswordAuth: posture.ssh_password_auth ?? null,
+    publicListeners: posture.public_listeners?.map(({ protocol, port }) => ({ protocol, port })) ?? null,
+  };
 }
 
 function runtimeSealing(runtime: MachineRuntime & { sealing?: Sealing | null }) {

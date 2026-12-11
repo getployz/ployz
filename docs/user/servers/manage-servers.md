@@ -57,6 +57,13 @@ Click a server. Its page shows its status and public IP address, then:
 
   ![A server's Resources: CPU, memory and disk meters over CPU, memory and network charts](../images/server-resources.png)
 
+- **Host**: what the server reads of its OS every five minutes: **Swap**, whether a **Reboot** is
+  needed to finish an update, whether **Automatic OS updates** are on, whether **SSH password
+  login** is allowed, and the **Open ports** listening on every address or a public one. A firewall
+  in front of the server can still block those ports. Ployz only reads these and never changes them.
+  A fact the server couldn't read has no row, and a server on an older Ployz version has no Host
+  section. A server that runs builds with under 4 GB of memory and no swap warns that builds can run
+  it out of memory. Your agent's **server_show** reports the same facts under `host`.
 - **Running here**: the server's services, with the CPU and memory each uses on this server now,
   refreshed when you open or return to the page. A service with no recent readings on this server
   shows **–**. Past five, **All 12 services** opens the

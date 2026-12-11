@@ -21,6 +21,7 @@ import { volumePlacementsQueryOptions } from "#/modules/volume-placement/volume-
 import { prefetchRemote, streamRemote } from "#/collections/route-data";
 import { NOW_RANGE } from "./-components/server-now";
 import { RunningHere } from "./-components/running-here";
+import { ServerHostSection } from "./-components/server-host-section";
 import { ServerLeftoversSection } from "./-components/server-leftovers-section";
 import { ServerRecoveryNote } from "./-components/server-recovery-note";
 import { ServerResources } from "./-components/server-resources";
@@ -113,6 +114,7 @@ function RouteComponent() {
         </Alert>
       ) : <ServerRecoveryNote sealing={machine.sealing} />}
       {server.status === "offline" ? null : <ServerResources organizationSlug={organizationSlug} server={{ id: machine.id, name: server.name, version: machine.daemonVersion }} />}
+      <ServerHostSection posture={machine.hostPosture} acceptsBuilds={machine.acceptsBuilds} />
       <RunningHere organizationSlug={organizationSlug} server={server} servers={servers} stale={stale} />
       <Suspense fallback={<SettingsSectionSkeleton rows={1} />}>
         <ServerUpgradeSection machine={machine} status={server.status} organizationSlug={organizationSlug} />

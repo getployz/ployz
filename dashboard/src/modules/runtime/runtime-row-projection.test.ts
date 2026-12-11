@@ -1,4 +1,4 @@
-import type { MachineHealth } from "@ployz/sdk";
+import type { MachineHealth, MachineRuntime } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
 import { rowOpsForBrowser } from "#/modules/runtime/runtime-row-projection";
 import { containerFixture, machineFixture, machineRowFixture, volumeFixture } from "#/modules/runtime/runtime-rows.test-fixture";
@@ -48,5 +48,25 @@ describe("rowOpsForBrowser", () => {
     expect(degraded({ storage: { state: "unrecognized" } })).toBeNull();
     expect(degraded({})).toBeNull();
     expect(degraded(undefined)).toBeNull();
+  });
+
+  // A fact the daemon didn't read stays null, never false or zero, and an older daemon's row has no posture at all.
+  it("sends a Server's host posture with unread facts as null", () => {
+    const posture = (host_posture: MachineRuntime["host_posture"]) => {
+      const machine = machineFixture("m1", "edge-1");
+      const row = machineRowFixture({ machine: { ...machine, runtime: { ...machine.runtime, memory_total_bytes: 2e9, ...(host_posture !== undefined && { host_posture }) } } });
+      const [op] = rowOpsForBrowser([{ op: "put", kind: "machine", row }], derived);
+      return op?.op === "put" && op.kind === "machine" ? op.row.hostPosture : "not a machine put";
+    };
+    expect(posture({ swap_total_bytes: 0, public_listeners: [{ protocol: "tcp", port: 22 }] })).toEqual({
+      memoryTotalBytes: 2e9,
+      swapTotalBytes: 0,
+      swapFreeBytes: null,
+      rebootRequired: null,
+      automaticUpdates: null,
+      sshPasswordAuth: null,
+      publicListeners: [{ protocol: "tcp", port: 22 }],
+    });
+    expect(posture(undefined)).toBeNull();
   });
 });
