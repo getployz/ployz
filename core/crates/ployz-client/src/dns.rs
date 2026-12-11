@@ -199,6 +199,9 @@ pub async fn resolve_ingress_dns_warnings_for_ports<'a>(
     cluster_domain: Option<&IngressHost>,
 ) -> Vec<IngressDnsWarning> {
     let targets = ingress_targets_from_ports(ports);
+    if targets.is_empty() {
+        return Vec::new();
+    }
     let probe = match HostnameProbe::new(Duration::from_secs(2)) {
         Ok(probe) => probe,
         Err(error) => {
@@ -206,11 +209,22 @@ pub async fn resolve_ingress_dns_warnings_for_ports<'a>(
             return Vec::new();
         }
     };
-    let mut verdicts = Vec::with_capacity(targets.len());
+    let probed = join_all(
+        targets
+            .into_iter()
+            .map(|(hostname, mentions_certificates)| {
+                let probe = &probe;
+                async move {
+                    let answers = probe_ingress_hostname(probe, hostname).await;
+                    (hostname, mentions_certificates, answers)
+                }
+            }),
+    )
+    .await;
+    let mut verdicts = Vec::with_capacity(probed.len());
     // The IPv6 address each silent hostname resolved to, if any.
     let mut silent_ipv6 = Vec::new();
-    for (hostname, mentions_certificates) in targets {
-        let answers = probe_ingress_hostname(&probe, hostname).await;
+    for (hostname, mentions_certificates, answers) in probed {
         let Some(verdict) =
             judge_answers(&answers, machine_ids, cluster_addresses, ingress_returning)
         else {

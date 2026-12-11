@@ -322,7 +322,15 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
         })
         .collect();
     let mut schedule = Schedule::new(plan.groups().to_vec(), tasks);
-    let pulls = pulls(operations, plan.groups());
+    let pulls: Vec<_> = pulls(operations, plan.groups())
+        .into_iter()
+        .filter(|pull| {
+            !(pull.spec.container.pull_policy == PullPolicy::Missing
+                && facts
+                    .image_hints
+                    .has_live_container(&pull.machine, &pull.spec.container.image))
+        })
+        .collect();
     for task in pulls.iter().flat_map(|pull| &pull.tasks) {
         schedule.wait_for_pull(*task);
     }

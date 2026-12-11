@@ -1187,7 +1187,7 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .iter()
                 .map(|copy| (copy.container_id, born_volumes(copy)))
                 .collect(),
-            image_hints: crate::image::ImageHints::Unread,
+            image_hints: crate::image::ImageHints::unread(),
             chosen_ssh: BTreeMap::new(),
             asked: BTreeMap::new(),
             volume_names: BTreeMap::new(),

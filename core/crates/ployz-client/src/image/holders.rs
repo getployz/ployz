@@ -39,13 +39,17 @@ pub(super) enum Pool {
 }
 
 #[derive(Clone, Debug, Default)]
-pub enum ImageHints {
-    #[default]
-    Unread,
-    Read(BTreeMap<PinnedImage, BTreeSet<MachineId>>),
+pub struct ImageHints {
+    rows: Option<BTreeMap<PinnedImage, BTreeSet<MachineId>>>,
+    live: BTreeMap<PinnedImage, BTreeSet<MachineId>>,
 }
 
 impl ImageHints {
+    #[must_use]
+    pub fn unread() -> Self {
+        Self::default()
+    }
+
     #[must_use]
     pub fn of(view: &RuntimeView) -> Self {
         let mut hints = BTreeMap::<_, BTreeSet<_>>::new();
@@ -54,20 +58,55 @@ impl ImageHints {
                 hints.entry(image).or_default().insert(container.machine_id);
             }
         }
-        Self::Read(hints)
+        Self {
+            rows: Some(hints),
+            live: BTreeMap::new(),
+        }
+    }
+
+    pub fn extend_live_containers<'a>(
+        &mut self,
+        containers: impl IntoIterator<Item = &'a ployz_core::ContainerObservation>,
+    ) {
+        for container in containers {
+            if let Some(image) = pinned(&container.resolved_spec.container.image) {
+                self.live
+                    .entry(image.clone())
+                    .or_default()
+                    .insert(container.machine_id);
+                if let Some(rows) = &mut self.rows {
+                    rows.entry(image).or_default().insert(container.machine_id);
+                }
+            }
+        }
+    }
+
+    /// True only when a live container listing on `machine` proved it currently holds
+    /// `image`. Replicated rows alone never skip a pull because Image Cleanup can prune
+    /// an image before a lagging row disappears.
+    #[must_use]
+    pub fn has_live_container(&self, machine: &MachineId, image: &str) -> bool {
+        let Some(image) = pinned(image) else {
+            return false;
+        };
+        self.live
+            .get(&image)
+            .is_some_and(|machines| machines.contains(machine))
     }
 
     #[cfg(test)]
     pub fn running(image: &str, machines: impl IntoIterator<Item = MachineId>) -> Self {
         let image = pinned(image).expect("a test hints a pinned image");
-        Self::Read(BTreeMap::from([(image, machines.into_iter().collect())]))
+        Self {
+            rows: Some(BTreeMap::from([(image, machines.into_iter().collect())])),
+            live: BTreeMap::new(),
+        }
     }
 
     pub(super) fn owners(&self, image: &PinnedImage) -> Option<BTreeSet<MachineId>> {
-        match self {
-            Self::Unread => None,
-            Self::Read(hints) => Some(hints.get(image).cloned().unwrap_or_default()),
-        }
+        self.rows
+            .as_ref()
+            .map(|hints| hints.get(image).cloned().unwrap_or_default())
     }
 }
 
@@ -451,5 +490,16 @@ mod tests {
         assert!(Sources::new(Vec::new()).lend(&id(2)).await.is_none());
         let only = Sources::new(vec![(id(2), "linux/amd64".to_owned())]);
         assert!(only.lend(&id(2)).await.is_none());
+    }
+
+    #[test]
+    fn replicated_row_hint_never_skips_pull_without_live_container() {
+        let image = "ghcr.io/example/app@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let machine = id(1);
+        let hints = ImageHints::running(image, [machine]);
+        assert!(
+            !hints.has_live_container(&machine, image),
+            "replicated rows are peer hints only and must not skip PullImage"
+        );
     }
 }

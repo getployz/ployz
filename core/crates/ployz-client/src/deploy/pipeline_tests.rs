@@ -257,7 +257,9 @@ mod scoped {
         let read = asked(&ledger, "list_containers", false);
         assert_eq!(read.len(), touched.len());
         assert_eq!(asked(&ledger, "list_volumes", false), read);
-        assert_eq!(asked(&ledger, "list_containers", true).len(), 256);
+        let census = asked(&ledger, "list_containers", true);
+        assert!(census.is_disjoint(&read));
+        assert_eq!(census.len() + read.len(), 256);
     }
 
     #[tokio::test]
@@ -420,7 +422,9 @@ mod scoped {
             .collect::<BTreeSet<_>>();
         assert_eq!(asked(&ledger, "list_volumes", false), read);
         assert_eq!(asked(&ledger, "list_containers", false), read);
-        assert_eq!(asked(&ledger, "list_containers", true).len(), 256);
+        let census = asked(&ledger, "list_containers", true);
+        assert_eq!(census.union(&read).count(), 256);
+        assert!(!census.contains("m1"));
     }
 
     #[tokio::test]
@@ -790,7 +794,7 @@ mod scoped {
             &mut client,
             &machines,
             (intent, &BTreeMap::new()),
-            census,
+            Some(census),
             None,
             &rows,
         )
@@ -817,7 +821,7 @@ mod scoped {
             &mut client,
             &machines,
             (intent, &BTreeMap::new()),
-            census,
+            Some(census),
             None,
             &rows,
         )

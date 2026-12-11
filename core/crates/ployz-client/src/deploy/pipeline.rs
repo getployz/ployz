@@ -636,14 +636,13 @@ async fn planned(
             (None, None)
         }
         Ok(entry) => {
-            let census = CensusLane::start(client, &machines, &intent.namespace);
             let rows = Box::pin(read_rows(client)).await;
             let pruning_through = intent.prune_refusal(true).is_none().then_some(entry);
             let scoped = plan_scoped(
                 client,
                 &machines,
                 (intent, holds),
-                census,
+                None,
                 pruning_through,
                 &rows,
             );
@@ -659,9 +658,9 @@ async fn planned(
             }
         }
     };
-    let hints = match &rows {
+    let mut hints = match &rows {
         Some(Rows::Read(view)) => crate::image::ImageHints::of(view),
-        Some(Rows::Unsupported | Rows::Unread(_)) | None => crate::image::ImageHints::Unread,
+        Some(Rows::Unsupported | Rows::Unread(_)) | None => crate::image::ImageHints::unread(),
     };
     let mut snapshot = Box::pin(gather_deploy_snapshot(
         client,
@@ -672,6 +671,7 @@ async fn planned(
     ))
     .await?;
     snapshot.failover_holds.clone_from(holds);
+    hints.extend_live_containers(&snapshot.containers);
     let mut plan = Box::pin(preview_gathered(&snapshot, intent)).await?;
     plan.hint_images(hints);
     Ok((plan, CensusTail::default()))
@@ -684,7 +684,7 @@ async fn plan_scoped(
         &DeployIntent,
         &BTreeMap<ployz_core::ServiceName, super::FailoverHold>,
     ),
-    census: CensusLane,
+    census: Option<CensusLane>,
     pruning_through: Option<MachineId>,
     rows: &Rows,
 ) -> Result<(DeployPlan, CensusTail), planning::Widen> {
@@ -694,6 +694,14 @@ async fn plan_scoped(
         Rows::Unread(error) => return Err(planning::Widen::RowsUnread(error.clone())),
     };
     let scope = planning::scope(intent, view, machines)?;
+    let census = census.unwrap_or_else(|| {
+        let unasked: Vec<_> = machines
+            .iter()
+            .filter(|machine| !scope.contains(&machine.machine.id))
+            .cloned()
+            .collect();
+        CensusLane::start(client, &unasked, &intent.namespace)
+    });
     let mut snapshot = read_scope(client, machines, &scope, intent).await?;
     snapshot.failover_holds.clone_from(holds);
     let read = |machines| {
@@ -701,7 +709,7 @@ async fn plan_scoped(
         async move { client.deploy_snapshot(machines).await }
     };
     Box::pin(read_picks(&mut snapshot, intent, read)).await?;
-    let (cut, ends) = census.cut();
+    let (cut, ends) = census.cut().await;
     let cut = vouch_for_unasked(cut, &snapshot.unasked)?;
     let tail = CensusTail::of(&snapshot, &cut, ends);
     let mut unheard = unlisted(&snapshot, &cut);
@@ -744,7 +752,9 @@ async fn plan_scoped(
     let mut plan = finish_preview(&snapshot, intent, plan)
         .await
         .map_err(refused)?;
-    plan.hint_images(crate::image::ImageHints::of(view));
+    let mut hints = crate::image::ImageHints::of(view);
+    hints.extend_live_containers(&snapshot.containers);
+    plan.hint_images(hints);
     Ok((plan, tail))
 }
 
@@ -925,9 +935,22 @@ fn unlisted(snapshot: &DeploySnapshot, cut: &CensusCut) -> BTreeMap<MachineId, R
         .map(|machine| machine.machine.id)
         .filter(|machine| !cut.answered.contains(machine) && !listed(snapshot, machine))
         .map(|machine| {
-            let why = cut.missed.get(&machine).cloned().unwrap_or_else(|| {
-                RpcError::unavailable("it began taking calls after the deploy listed its Servers")
-            });
+            let why = cut
+                .missed
+                .get(&machine)
+                .cloned()
+                .or_else(|| {
+                    snapshot
+                        .container_failures
+                        .iter()
+                        .find(|failure| failure.machine_id == machine)
+                        .map(|failure| failure.error.clone())
+                })
+                .unwrap_or_else(|| {
+                    RpcError::unavailable(
+                        "it began taking calls after the deploy listed its Servers",
+                    )
+                });
             (machine, why)
         })
         .collect()
@@ -1009,6 +1032,10 @@ struct CensusLane {
     calls: BTreeMap<MachineId, (CensusEnd, CensusCall)>,
 }
 
+/// Maximum time `CensusLane::cut` waits for outstanding unasked Servers to answer after
+/// `read_scope` finishes, before cutting and handing stragglers to `CensusTail`.
+const CENSUS_SETTLE: std::time::Duration = std::time::Duration::from_millis(200);
+
 impl CensusLane {
     fn start(client: &Client, machines: &[MachineObservation], namespace: &Namespace) -> Self {
         let mut calls = BTreeMap::new();
@@ -1026,7 +1053,19 @@ impl CensusLane {
         Self { calls }
     }
 
-    fn cut(self) -> (CensusCut, BTreeMap<MachineId, (CensusEnd, CensusCall)>) {
+    async fn cut(self) -> (CensusCut, BTreeMap<MachineId, (CensusEnd, CensusCall)>) {
+        if self.calls.values().any(|(end, _)| end.borrow().is_none()) {
+            let _ = tokio::time::timeout(
+                CENSUS_SETTLE,
+                futures_util::future::join_all(self.calls.values().map(|(end, _)| {
+                    let mut end = end.clone();
+                    async move {
+                        let _ = end.wait_for(Option::is_some).await;
+                    }
+                })),
+            )
+            .await;
+        }
         let mut cut = CensusCut::default();
         for (machine, (end, _)) in &self.calls {
             match &*end.borrow() {
