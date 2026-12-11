@@ -116,6 +116,21 @@ impl TemplateIndexEntry {
 /// # Errors
 /// Returns `invalid_argument` when `bytes` is not an index at all.
 pub fn parse_index(bytes: &[u8]) -> Result<TemplateIndex, RpcError> {
+    let mut index = parse_published_index(bytes)?;
+    index.templates = index
+        .templates
+        .into_iter()
+        .filter_map(installable)
+        .collect();
+    Ok(index)
+}
+
+/// Every template in `index.json` that parses, whether or not this release can install its
+/// latest version.
+///
+/// # Errors
+/// Returns `invalid_argument` when `bytes` is not an index at all.
+pub fn parse_published_index(bytes: &[u8]) -> Result<TemplateIndex, RpcError> {
     #[derive(Deserialize)]
     struct Raw {
         templates: Vec<Value>,
@@ -130,7 +145,6 @@ pub fn parse_index(bytes: &[u8]) -> Result<TemplateIndex, RpcError> {
         .templates
         .into_iter()
         .filter_map(|entry| serde_json::from_value::<TemplateIndexEntry>(entry).ok())
-        .filter_map(installable)
         .collect();
     Ok(TemplateIndex { templates })
 }
@@ -164,33 +178,50 @@ pub fn parse_spec(
     variant: Option<&TemplateVariant>,
     bytes: &[u8],
 ) -> Result<TemplateSpec, RpcError> {
-    let broken = |why: String| {
-        error::invalid(
-            format!("The catalog's {} template can't be used: {why}", entry.id),
-            json!({
-                "template": entry.id.as_str(),
-                "version": entry.version,
-                "variant": variant.map(|variant| variant.id.as_str()),
-            }),
-        )
-    };
-    let spec: TemplateSpec =
-        serde_json::from_slice(bytes).map_err(|err| broken(err.to_string()))?;
-    if spec.id.as_deref() != Some(entry.id.as_str()) || spec.version != Some(entry.version) {
-        return Err(broken(format!(
-            "its spec isn't version {} of {}",
-            entry.version, entry.id
-        )));
-    }
+    let spec = parse_version(&entry.id, entry.version, bytes)?;
     let expected = variant.map(|variant| &variant.id);
     if spec.variant.as_ref() != expected {
-        return Err(broken(format!(
-            "its spec isn't the {} variant",
-            expected.map_or("default", TemplateVariantId::as_str)
-        )));
+        return Err(broken(
+            &entry.id,
+            entry.version,
+            &format!(
+                "its spec isn't the {} variant",
+                expected.map_or("default", TemplateVariantId::as_str)
+            ),
+        ));
     }
-    validate_template_spec(&spec).map_err(|err| broken(err.message))?;
     Ok(spec)
+}
+
+/// Version `version` of template `id` as `templates/<id>/<version>.json` holds it: that
+/// version's default variant, whichever it was, or its only spec.
+///
+/// # Errors
+/// Returns `invalid_argument` when the spec doesn't parse, isn't that ID and version, or fails
+/// [`validate_template_spec`].
+pub fn parse_version(
+    id: &ServiceTemplateId,
+    version: NonZeroU32,
+    bytes: &[u8],
+) -> Result<TemplateSpec, RpcError> {
+    let spec: TemplateSpec =
+        serde_json::from_slice(bytes).map_err(|err| broken(id, version, &err.to_string()))?;
+    if spec.id.as_deref() != Some(id.as_str()) || spec.version != Some(version) {
+        return Err(broken(
+            id,
+            version,
+            &format!("its spec isn't version {version} of {id}"),
+        ));
+    }
+    validate_template_spec(&spec).map_err(|err| broken(id, version, &err.message))?;
+    Ok(spec)
+}
+
+fn broken(id: &ServiceTemplateId, version: NonZeroU32, why: &str) -> RpcError {
+    error::invalid(
+        format!("The catalog's {id} template can't be used: {why}"),
+        json!({ "template": id.as_str(), "version": version }),
+    )
 }
 
 /// The entry named `id`, or `not_found` listing the IDs there are.
