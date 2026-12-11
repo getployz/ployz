@@ -9,7 +9,6 @@
 
 use std::{collections::BTreeMap, future::Future, time::Duration};
 
-use futures_util::StreamExt as _;
 use ployz_core::{DescribeContractRequest, MachineId, MachineRpcClient, ManagementAddress, op};
 use tokio::{sync::watch, time::Instant};
 use tonic::transport::{Channel, Endpoint};
@@ -23,9 +22,10 @@ const MISSES: u32 = 2;
 /// How long a new prober waits before its first round, so a stream that closes as soon
 /// as it has its snapshot asks no peer.
 const FIRST_ROUND_DELAY: Duration = Duration::from_millis(500);
-/// The most probes in flight at once. With every peer of a 255-Machine Cluster silent, a
-/// round still ends within 8 probe timeouts.
-const CONCURRENT_PROBES: usize = 32;
+/// How long a round spreads its probes' starts over, so a large Cluster's probes don't
+/// leave at once. Every probe still runs beside the others, so a round of silent peers
+/// ends within this plus one probe timeout.
+const STAGGER: Duration = Duration::from_millis(250);
 /// How long the dialer keeps a channel no probe asks for, as when its peer left the list.
 const CHANNEL_IDLE: Duration = Duration::from_secs(60);
 
@@ -125,17 +125,18 @@ pub(crate) async fn probe_peers<P, F>(
             }
         };
         let round = peers.borrow_and_update().clone();
-        let probes: Vec<_> = round
-            .iter()
-            .map(|(machine, address)| {
+        let peers_in_round = u32::try_from(round.len()).unwrap_or(u32::MAX);
+        let replies = futures_util::future::join_all(round.iter().zip(0_u32..).map(
+            |((machine, address), place)| {
+                let start = STAGGER * place / peers_in_round;
                 let reply = answers(*address);
-                async move { (*machine, *address, reply.await) }
-            })
-            .collect();
-        let replies: Vec<_> = futures_util::stream::iter(probes)
-            .buffer_unordered(CONCURRENT_PROBES)
-            .collect()
-            .await;
+                async move {
+                    tokio::time::sleep(start).await;
+                    (*machine, *address, reply.await)
+                }
+            },
+        ))
+        .await;
         let now = misses.round(&replies, at, interval);
         heard.send_if_modified(|current| {
             let changed = *current != now;

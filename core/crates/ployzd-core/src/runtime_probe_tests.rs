@@ -155,6 +155,39 @@ fn a_peer_at_a_new_address_starts_again() {
     );
 }
 
+/// A Cluster's worth of peers that all stopped answering is named unanswered within the
+/// ten seconds the docs promise, though every probe waits out its timeout.
+#[tokio::test(start_paused = true)]
+async fn every_peer_of_a_full_cluster_going_silent_is_named_within_ten_seconds() {
+    let peers: Vec<_> = (1..=254_u16)
+        .map(|last| {
+            let id = MachineId::parse(format!("{last:032x}")).unwrap();
+            (id, address(last))
+        })
+        .collect();
+    let (_peers_tx, peers_rx) = tokio::sync::watch::channel(peers.clone());
+    let (heard_tx, mut heard) = tokio::sync::watch::channel(Heard::default());
+    let started = Instant::now();
+    tokio::spawn(super::probe_peers(
+        peers_rx,
+        heard_tx,
+        super::PROBE_INTERVAL,
+        |_| async {
+            tokio::time::sleep(super::PROBE_TIMEOUT).await;
+            false
+        },
+    ));
+    heard
+        .wait_for(|heard| heard.unanswered.len() == peers.len())
+        .await
+        .unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
 mod dialer {
     use std::{convert::Infallible, future::Ready, net::Ipv6Addr, time::Duration};
 
