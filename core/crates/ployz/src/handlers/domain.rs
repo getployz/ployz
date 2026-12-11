@@ -28,11 +28,9 @@ pub(super) fn add_command(command: Command) -> Command {
     )
     .arg(positional("service", true).help("Service name"))
     .arg(positional("host", false).help("Custom hostname, like app.example.com"))
-    .arg(
-        value("prefix", None)
-            .conflicts_with("host")
-            .help("Generated domain's prefix, to add another [default: a free one]"),
-    )
+    .arg(value("prefix", None).conflicts_with("host").help(
+        "Generated domain's prefix [default: a free one when the Service has no generated domain]",
+    ))
     .arg(
         value("port", None)
             .value_parser(clap::value_parser!(u16).range(1..))
@@ -189,6 +187,7 @@ pub(super) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
         prefix,
         port: matches.get_one::<u16>("port").copied().map(Some),
         login: login_arg(matches)?.field(),
+        only_add: true,
     };
     let store = store::store(root)?;
     // Only Cloud reserves the Cluster Domain a generated one lives under, so without
@@ -212,7 +211,9 @@ pub(super) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
             &["domain", "add", service, "HOST"],
         ))));
     }
-    let added = store.write(&add)?;
+    let added = store
+        .write(&add)
+        .map_err(|error| with_set_hints(matches, &add, error))?;
     let (followed, done) = staged(
         matches,
         out,
@@ -236,6 +237,16 @@ pub(super) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
             say_dns(row);
         }
     }
+    if let Some(gate) = &added.gated_by {
+        let domain = added.written.domain.shown();
+        match (&added.written.domain.login, &add.login) {
+            (Some(_), None) => ui::note(format_args!(
+                "{domain} requires Ployz login, like {gate}. Add --login=off to make it public."
+            )),
+            (None, _) => ui::warn(format!("{domain} is public. {gate} requires Ployz login.")),
+            (Some(_), Some(_)) => {}
+        }
+    }
     followed.say();
     if let Some(free) = &added.free_prefix {
         let service = add.service.as_str();
@@ -245,6 +256,42 @@ pub(super) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
         )));
     }
     Ok(done)
+}
+
+fn with_set_hints(matches: &ArgMatches, add: &AddDomain, error: Error) -> Error {
+    let report = error.report();
+    let field = |key: &str| report.details.get(key).and_then(serde_json::Value::as_str);
+    let (RpcErrorCode::Conflict, Some(domain)) = (report.code, field("already_added")) else {
+        return error;
+    };
+    let service = add.service.as_str();
+    let mut flags = Vec::new();
+    if let Some(port) = matches.get_one::<u16>("port") {
+        flags.push(format!("--port={port}"));
+    }
+    if let Some(login) = matches.get_one::<String>("login") {
+        flags.push(format!("--login={login}"));
+    }
+    for flag in ["login-open", "login-only", "login-user-header"] {
+        for value in matches.get_many::<String>(flag).into_iter().flatten() {
+            flags.push(format!("--{flag}={value}"));
+        }
+    }
+    let set: Vec<&str> = ["domain", "set", service, domain]
+        .into_iter()
+        .chain(flags.iter().map(String::as_str))
+        .collect();
+    let error = error.hint(Hint::Next(store::next(matches, &set)));
+    match field("free_prefix") {
+        Some(free) => error.hint(Hint::Next(store::next(
+            matches,
+            &["domain", "add", service, "--prefix", free]
+                .into_iter()
+                .chain(flags.iter().map(String::as_str))
+                .collect::<Vec<_>>(),
+        ))),
+        None => error,
+    }
 }
 
 /// A generated domain's prefix as typed; a rejected one is never echoed.
@@ -285,6 +332,7 @@ pub(super) fn set(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
                         prefix: None,
                         port: port.map(Some),
                         login,
+                        only_add: false,
                     })?
                     .written
             }

@@ -1358,6 +1358,7 @@ fn a_push_deploy_refuses_a_hostname_another_namespace_publishes() {
                 prefix: None,
                 port: None,
                 login: None,
+                only_add: false,
             },
             &trusted,
         )

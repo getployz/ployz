@@ -38,5 +38,6 @@ pub(crate) fn diff_with_review(
     let rows = review::service_rows(&mut view.changes)
         .chain(review::service_rows(&mut view.draft_changes));
     crate::domain::name_generated(tx, environment, &review.head, trusted, rows)?;
+    review::public_domains(&mut view.changes, &environment.working);
     Ok(view)
 }

@@ -20,7 +20,7 @@ import { strictParseOptions } from "#/lib/schema";
 import { NOT_A_HOSTNAME, storedHostname } from "#/modules/config-store/store-hostname";
 import type { ServiceRouteLogin } from "@ployz/sdk";
 import { domainPortSchema } from "./domain-port";
-import { DomainLoginFields, useDomainLogin, type LoginChange } from "./domain-login";
+import { DomainLoginFields, useDomainLogin, type LoginChange, type LoginSource } from "./domain-login";
 
 /** A public DNS name with a dot: labels of letters, digits and inner hyphens. The Store checks the rest. */
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/u;
@@ -76,6 +76,7 @@ const customDomainFormSchema = (taken: ReadonlySet<string>) => Schema.toStandard
 export function CustomDomainDialog({
   route,
   login = null,
+  loginFrom = null,
   initial,
   refusal,
   hostnameFixed = false,
@@ -86,6 +87,7 @@ export function CustomDomainDialog({
 }: {
   route?: CustomDomain;
   login?: ServiceRouteLogin | null;
+  loginFrom?: LoginSource | null;
   /** A new domain's typed values, as before the Store refused them. */
   initial?: CustomDomain;
   /** Why the Store refused `initial`, shown until the hostname changes. */
@@ -98,7 +100,7 @@ export function CustomDomainDialog({
   onClose: () => void;
   onSubmit: (next: CustomDomain & { login: LoginChange }) => void;
 }) {
-  const loginState = useDomainLogin(login);
+  const loginState = useDomainLogin(login, route ? null : loginFrom);
   const form = useAppForm({
     ...appFormOptions.strictSchema({
       defaultValues: {
@@ -165,7 +167,7 @@ export function CustomDomainDialog({
                   />
                 )}
               </form.Field>
-              {route ? <DomainLoginFields state={loginState} /> : null}
+              {route || loginFrom ? <DomainLoginFields state={loginState} /> : null}
             </FieldGroup>
             <DialogFooter>
               <DialogClose
