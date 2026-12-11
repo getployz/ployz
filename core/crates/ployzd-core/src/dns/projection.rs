@@ -69,12 +69,21 @@ pub(super) struct Snapshot {
 }
 
 impl ProjectionInputs {
-    pub(super) fn load(&mut self, snapshot: Snapshot) {
+    /// Whether `snapshot` changed what a build reads.
+    pub(super) fn load(&mut self, snapshot: Snapshot) -> bool {
+        let kept = self.kept.clone();
         self.kept.keep(snapshot.kept);
         self.kept.keep_signed(&snapshot.observations);
-        self.observations = snapshot.observations;
-        self.incomplete = snapshot.incomplete;
-        self.cluster = snapshot.cluster;
+        let changed = self.kept != kept
+            || self.observations != snapshot.observations
+            || self.incomplete != snapshot.incomplete
+            || self.cluster != snapshot.cluster;
+        if changed {
+            self.observations = snapshot.observations;
+            self.incomplete = snapshot.incomplete;
+            self.cluster = snapshot.cluster;
+        }
+        changed
     }
 
     pub(super) fn new(local_id: MachineId) -> Self {

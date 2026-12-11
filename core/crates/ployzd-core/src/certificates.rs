@@ -37,7 +37,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     corrosion::{
         AcmeWrite, CertificateChallenge, CertificateMaterial, CertificateRow, ChangeWatch,
-        Debounce, REFRESH_INTERVAL, ReplicatedStore, Wake, WatchPolicy, published_cover,
+        Debounce, MachineView, REFRESH_INTERVAL, ReplicatedStore, ViewedMachines, Wake,
+        WatchPolicy, published_cover,
     },
     filesystem::{atomic_write, set_ployz_group},
 };
@@ -344,8 +345,11 @@ pub(crate) fn wanted_certificate_hosts<'a>(
         .collect()
 }
 
+/// Passes on a container or certificate change, a changed Certificate Policy, or when the
+/// next hostname's clock or renewal comes due. With nothing due it waits for a change.
 pub async fn run(
     store: ReplicatedStore,
+    machines: MachineView,
     data_dir: PathBuf,
     directory_default: Option<String>,
     machine_id: MachineId,
@@ -357,7 +361,12 @@ pub async fn run(
         "certificate",
         || {
             let store = store.clone();
-            async move { Ok(vec![store.subscribe_container_changes().await?]) }
+            async move {
+                Ok(vec![
+                    store.subscribe_container_changes().await?,
+                    store.subscribe_certificate_changes().await?,
+                ])
+            }
         },
         WatchPolicy {
             debounce: Some(Debounce {
@@ -375,8 +384,11 @@ pub async fn run(
         return;
     }
     loop {
+        // No subscription covers the policy, so a refresh tick compares it with this read.
+        let policy = store.certificate_policy().await.ok();
         let wait = match issue_wanted(
             &store,
+            &machines,
             &directory_default,
             &account_dir,
             &machine_id,
@@ -390,18 +402,31 @@ pub async fn run(
                     "failed to obtain certificates: {error}",
                     error = ployz_core::error_chain::inline(&error),
                 );
-                RETRY_INTERVAL
+                Some(RETRY_INTERVAL)
             }
         };
         // The next ACME work item is a wake of its own, so a refresh tick, which only
-        // checks the subscription, does not restart this sleep.
-        let due = tokio::time::sleep(wait);
+        // checks the subscription and the policy, does not restart this sleep.
+        let due = async {
+            match wait {
+                Some(wait) => tokio::time::sleep(wait).await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::pin!(due);
         loop {
             tokio::select! {
                 woke = changes.next() => match woke {
                     Wake::Changed => break,
-                    Wake::Tick => {}
+                    Wake::Tick => {
+                        if store
+                            .certificate_policy()
+                            .await
+                            .is_ok_and(|read| Some(read) != policy)
+                        {
+                            break;
+                        }
+                    }
                     Wake::Shutdown => return,
                 },
                 () = &mut due => break,
@@ -429,6 +454,7 @@ struct PassInputs {
 /// records the same way, or this Machine's Public Door is closed.
 async fn read_pass(
     store: &ReplicatedStore,
+    machines: &MachineView,
     directory_default: &Option<String>,
     machine_id: &MachineId,
 ) -> Result<Option<PassInputs>, Error> {
@@ -471,7 +497,7 @@ async fn read_pass(
     if standing.closed.contains(machine_id) {
         return Ok(None);
     }
-    let machines = store.machines().await?;
+    let machines = viewed(machines)?;
     let verify_client = HostnameProbe::new(Duration::from_secs(2).min(policy.probe_timeout()))?;
     let rank = machine_rank(
         machine_id,
@@ -491,13 +517,25 @@ async fn read_pass(
     }))
 }
 
+/// The Machines as the view last read them.
+fn viewed(machines: &MachineView) -> Result<std::sync::Arc<ViewedMachines>, Error> {
+    machines.current().ok_or_else(|| {
+        Error::Io(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "the Machine view has not read the store yet",
+        ))
+    })
+}
+
+/// How long until the next pass is due, or `None` when only a change can make one due.
 async fn issue_wanted(
     store: &ReplicatedStore,
+    machines: &MachineView,
     directory_default: &Option<String>,
     account_dir: &Path,
     machine_id: &MachineId,
     hosts: &mut BTreeMap<IngressHost, Host>,
-) -> Result<Duration, Error> {
+) -> Result<Option<Duration>, Error> {
     // A read Err returns with `hosts` as it was, so an error does not cost a delay already
     // earned. A pass the policy or a missing directory stops is a blocked pass, as a hold is.
     let Some(PassInputs {
@@ -509,10 +547,10 @@ async fn issue_wanted(
         cluster,
         verify_client,
         rank,
-    }) = read_pass(store, directory_default, machine_id).await?
+    }) = read_pass(store, machines, directory_default, machine_id).await?
     else {
         hosts.clear();
-        return Ok(RETRY_INTERVAL);
+        return Ok(None);
     };
     hosts.retain(|hostname, _| wanted.contains(hostname));
     let now = Instant::now();
@@ -595,6 +633,7 @@ async fn issue_wanted(
         let results = join_all(to_order.iter().map(|(hostname, route)| {
             obtain(
                 store,
+                machines,
                 hostname,
                 *route,
                 &policy,
@@ -648,8 +687,7 @@ async fn issue_wanted(
     Ok(hosts
         .values()
         .map(|host| wake(host.issuance, rank, host.orderable_for(now), wall, &policy))
-        .min()
-        .unwrap_or(RETRY_INTERVAL))
+        .min())
 }
 
 fn cluster_addresses(machines: &[Machine]) -> Vec<IpAddr> {
@@ -661,8 +699,10 @@ fn cluster_addresses(machines: &[Machine]) -> Vec<IpAddr> {
         .collect()
 }
 
+#[expect(clippy::too_many_arguments, reason = "one order's reads and identity")]
 async fn obtain(
     store: &ReplicatedStore,
+    machines: &MachineView,
     hostname: &IngressHost,
     route: ClusterRoute,
     policy: &CertificatePolicy,
@@ -681,6 +721,7 @@ async fn obtain(
     let probe_timeout = policy.probe_timeout();
     let material = order_certificate(hostname, policy, account_dir, |challenge| {
         let store = store.clone();
+        let machines = machines.clone();
         let hostname = hostname.clone();
         async move {
             let write = store
@@ -688,7 +729,7 @@ async fn obtain(
                 .await?;
             note_acme_write(&hostname, write, "publish the HTTP-01 challenge");
             let resolved = resolve_ingress_addresses(&hostname, 80).await;
-            let machines = store.machines().await?;
+            let machines = viewed(&machines)?;
             let containers = store.containers().await?;
             let ingress_ips =
                 ingress_challenge_ips(&machines.observations, &containers.observations);

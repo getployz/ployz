@@ -233,6 +233,42 @@ pub(crate) fn config_path(data_dir: &Path) -> PathBuf {
 pub async fn run<LoadDown, DownFuture>(
     machine: Machine,
     replicated: ReplicatedStore,
+    load_down: LoadDown,
+    config_file: PathBuf,
+    admin_socket: PathBuf,
+    host: CaddyHost,
+    route_publishes: tokio::sync::watch::Sender<super::PublishedRoutes>,
+    route_hints: super::RouteHints,
+    shutdown: CancellationToken,
+) -> io::Result<()>
+where
+    LoadDown: FnMut() -> DownFuture,
+    DownFuture: Future<Output = Result<BTreeSet<MachineId>, CorrosionError>>,
+{
+    let machines = crate::corrosion::MachineView::start(replicated.clone(), shutdown.child_token());
+    run_with_view(
+        machine,
+        replicated,
+        machines,
+        load_down,
+        config_file,
+        admin_socket,
+        host,
+        route_publishes,
+        route_hints,
+        shutdown,
+    )
+    .await
+}
+
+/// [`run`] over a Machines view the daemon already holds.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each input comes from a separate daemon plane"
+)]
+pub(crate) async fn run_with_view<LoadDown, DownFuture>(
+    machine: Machine,
+    replicated: ReplicatedStore,
     machines: crate::corrosion::MachineView,
     load_down: LoadDown,
     config_file: PathBuf,
@@ -264,7 +300,9 @@ where
         move || {
             let (admin_socket, host, client) = (admin_socket.clone(), host.clone(), client.clone());
             async move {
-                if let Some(admin) = AdminClient::connect_if_available(&admin_socket, client).await? {
+                if let Some(admin) =
+                    AdminClient::connect_if_available(&admin_socket, client).await?
+                {
                     return Ok(Some(admin));
                 }
                 match host {

@@ -48,7 +48,7 @@ const WATCH_RETRY_MAX: Duration = Duration::from_secs(4);
 /// change was missed.
 pub(crate) const WATCH_RESNAPSHOT: Duration = Duration::from_secs(30);
 /// How often membership is sampled; only a changed Down set re-reads the tables.
-const DOWN_CHECK: Duration = Duration::from_secs(5);
+pub(crate) const DOWN_CHECK: Duration = Duration::from_secs(5);
 
 pub mod caddy;
 mod certificates;
@@ -94,7 +94,7 @@ pub async fn run(
         view: machines,
     } = link;
     caddy::prepare_origin_directory(&runtime_dir.join("tunnel"))?;
-    caddy::run(
+    caddy::run_with_view(
         machine,
         replicated,
         machines.clone(),

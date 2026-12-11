@@ -2,13 +2,15 @@
 //!
 //! `/run/ployz/dns.json` is the only channel between the daemon and the DNS
 //! process. The daemon publishes one spec while the local Machine participates
-//! and removes it otherwise. The process reads it at start and on every tick,
-//! and exits when the spec it serves changes.
+//! and removes it otherwise. The process reads it at start and whenever its stamp
+//! moves, and exits when the spec it serves changes.
 
 use std::{
     fs, io,
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use ipnet::Ipv4Net;
@@ -125,6 +127,26 @@ impl TryFrom<Wire> for DnsSpec {
     }
 }
 
+/// What moves when a file is rewritten or replaced, so a poller reads the file only then.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct FileStamp {
+    modified: Option<SystemTime>,
+    len: u64,
+    inode: u64,
+}
+
+impl FileStamp {
+    /// `None` when the file can't be stat'ed, such as when it is absent.
+    pub(crate) fn of(path: &Path) -> Option<Self> {
+        let metadata = fs::metadata(path).ok()?;
+        Some(Self {
+            modified: metadata.modified().ok(),
+            len: metadata.len(),
+            inode: metadata.ino(),
+        })
+    }
+}
+
 /// `dns.json` in one run directory.
 #[derive(Clone, Debug)]
 pub(crate) struct SpecFile {
@@ -160,6 +182,10 @@ impl SpecFile {
                 Err(error) => Err(error),
             },
         }
+    }
+
+    pub(crate) fn stamp(&self) -> Option<FileStamp> {
+        FileStamp::of(&self.path)
     }
 
     /// The published spec, `None` when the file is absent.

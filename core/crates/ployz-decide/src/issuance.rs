@@ -14,6 +14,10 @@ use ployz_core::{
 /// hostname.
 pub const RETRY_INTERVAL: Duration = Duration::from_secs(60);
 
+/// Longest the loop sleeps on material whose renewal is not due. Renewal is weeks away and
+/// the sleep runs on the monotonic clock, so the loop reads the wall clock again this often.
+pub const RENEWAL_RECHECK: Duration = Duration::from_secs(6 * 60 * 60);
+
 /// The rank delay's step. It must cover the 30 s ployzd waits for an HTTP-01 challenge to be
 /// served, so rank 1 cannot write a competing token while rank 0 is still probing.
 pub const RANK_STEP: Duration = Duration::from_secs(30);
@@ -229,7 +233,7 @@ pub fn wake(
         Issuance::Issued { renew_due } => renew_due
             .duration_since(wall)
             .unwrap_or(Duration::ZERO)
-            .min(RETRY_INTERVAL),
+            .min(RENEWAL_RECHECK),
         // Asks to sleep at most one step, so it meets a hold of a step or more while the loop
         // keeps that sleep. A read Err's 60 s wait, or another hostname's obtain, can miss the
         // hold.
@@ -687,6 +691,15 @@ mod tests {
                 0
             ),
             seconds(10)
+        );
+        assert_eq!(
+            wake_of(
+                Issuance::Issued {
+                    renew_due: wall() + seconds(30 * 24 * 3600)
+                },
+                0
+            ),
+            RENEWAL_RECHECK
         );
     }
 

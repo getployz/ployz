@@ -3,11 +3,11 @@
 use super::{ingress, observation, reserved};
 use crate::{
     corrosion::{
-        ApiClient, CertificateMaterial, CertificateRow, Error as CorrosionError, MachineView,
-        ReplicatedStore, fake_cluster::events,
+        ApiClient, CertificateMaterial, CertificateRow, Error as CorrosionError, ReplicatedStore,
+        fake_cluster::events,
     },
     ingress::caddy::{CONFIG_FILE, CaddyAdmin, CaddyHost, Error as CaddyError, Marker, run},
-    ingress::{PublishedRoutes, WATCH_DEBOUNCE, WATCH_RESNAPSHOT, watch_caddy},
+    ingress::{DOWN_CHECK, PublishedRoutes, WATCH_DEBOUNCE, WATCH_RESNAPSHOT, watch_caddy},
 };
 use axum::{
     Router,
@@ -59,10 +59,6 @@ async fn reconciles_resnapshots_and_retries_protocol_failures() {
     let watcher = tokio::spawn(run(
         machine.clone(),
         ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-        MachineView::start(
-            ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-            CancellationToken::new(),
-        ),
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
@@ -731,10 +727,6 @@ async fn rotation_flips_reload_caddy_with_in_upstreams() {
     let watcher = tokio::spawn(run(
         machine.clone(),
         ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-        MachineView::start(
-            ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-            CancellationToken::new(),
-        ),
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
@@ -761,6 +753,13 @@ async fn rotation_flips_reload_caddy_with_in_upstreams() {
 
 #[tokio::test]
 async fn a_down_machine_leaves_caddy_while_another_copy_serves() {
+    for row_changes in [true, false] {
+        a_down_machine_leaves_caddy(row_changes).await;
+    }
+}
+
+/// Without `row_changes`, only membership moved, as when a peer dies silently.
+async fn a_down_machine_leaves_caddy(row_changes: bool) {
     let WatcherFixture {
         machine,
         state,
@@ -786,10 +785,6 @@ async fn a_down_machine_leaves_caddy_while_another_copy_serves() {
     let watcher = tokio::spawn(run(
         machine.clone(),
         ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-        MachineView::start(
-            ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-            CancellationToken::new(),
-        ),
         load_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
@@ -802,8 +797,19 @@ async fn a_down_machine_leaves_caddy_while_another_copy_serves() {
     assert!(caddy.contains("10.210.1.2:80"), "{caddy}");
 
     down.lock().unwrap().insert(remote);
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
-    let caddy = wait_for_caddyfile_without(&caddyfile, "10.210.2.2:80").await;
+    if row_changes {
+        state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    }
+    let caddy = tokio::time::timeout(DOWN_CHECK * 2, async {
+        loop {
+            match std::fs::read_to_string(&caddyfile) {
+                Ok(caddy) if !caddy.contains("10.210.2.2:80") => return caddy,
+                _ => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        }
+    })
+    .await
+    .expect("the Down Machine stayed in the Caddyfile");
     assert!(caddy.contains("10.210.1.2:80"), "{caddy}");
 
     shutdown.cancel();
@@ -1048,10 +1054,6 @@ async fn routes_settle_without_a_caddy_admin() {
     let watcher = tokio::spawn(run(
         machine.clone(),
         ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-        MachineView::start(
-            ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-            CancellationToken::new(),
-        ),
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
@@ -1085,10 +1087,6 @@ async fn a_silent_admin_settles_nothing_while_docker_is_unavailable() {
     let watcher = tokio::spawn(run(
         machine.clone(),
         ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-        MachineView::start(
-            ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-            CancellationToken::new(),
-        ),
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),

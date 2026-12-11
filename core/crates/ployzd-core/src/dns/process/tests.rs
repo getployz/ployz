@@ -103,7 +103,8 @@ impl Harness {
                     keeper: &keeper,
                     resolv_conf,
                     exe,
-                    tick: TICK,
+                    membership: TICK,
+                    files: TICK,
                     refresh,
                     backoff: Doubling::between(
                         Duration::from_millis(20),

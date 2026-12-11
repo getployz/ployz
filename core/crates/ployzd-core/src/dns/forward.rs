@@ -31,6 +31,7 @@ use tokio_util::sync::CancellationToken;
 use super::{
     PORT,
     projection::{Answers, ResponsePlan},
+    spec::FileStamp,
 };
 
 const FORWARD_TIMEOUT: Duration = Duration::from_secs(3);
@@ -50,6 +51,7 @@ enum UpstreamSource {
 
 #[derive(Default)]
 struct ResolvConf {
+    stamp: Option<FileStamp>,
     text: Option<String>,
     nameservers: Vec<SocketAddr>,
 }
@@ -95,6 +97,11 @@ impl Upstreams {
         let mut state = state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let stamp = FileStamp::of(path);
+        if stamp.is_some() && stamp == state.stamp {
+            return false;
+        }
+        state.stamp = stamp;
         let text = match fs::read_to_string(path) {
             Ok(text) => Some(text),
             Err(error) => {

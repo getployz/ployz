@@ -2,7 +2,10 @@ use std::{
     fs, io,
     net::SocketAddrV4,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -22,7 +25,7 @@ use super::{
     machines::MachineAddresses,
     projection::{Answers, ProjectionInputs, Snapshot},
     service::{Probe, Successor},
-    spec::{CorrosionEndpoint, DnsSpec, SpecFile},
+    spec::{CorrosionEndpoint, DnsSpec, FileStamp, SpecFile},
 };
 use crate::{
     backoff::Doubling,
@@ -30,7 +33,7 @@ use crate::{
         AdminClient, ApiClient, Error as CorrosionError, REFRESH_INTERVAL, ReplicatedStore,
         Subscription,
     },
-    runtime_unit::process_identity::InstalledExe,
+    runtime_unit::process_identity::{Identity, InstalledExe},
 };
 
 /// Exit status for "the installed binary cannot serve DNS; port 53 was handed
@@ -38,7 +41,10 @@ use crate::{
 /// so systemd neither restarts the process nor reports a failure.
 pub const ABDICATED: u8 = 78;
 
-const TICK: Duration = Duration::from_secs(1);
+/// How often membership is sampled, which is how soon a Down peer leaves the answers.
+const MEMBERSHIP_TICK: Duration = Duration::from_secs(3);
+/// How often the spec, the token, the installed binary and resolv.conf are stat'ed.
+const FILES_TICK: Duration = Duration::from_secs(5);
 const BATCH_QUIET: Duration = Duration::from_millis(50);
 const BATCH_LIMIT: Duration = Duration::from_millis(500);
 const BACKOFF_MIN: Duration = Duration::from_millis(250);
@@ -83,7 +89,8 @@ pub async fn serve(run_dir: &Path) -> io::Result<DnsExit> {
             keeper: &SystemdKeeper,
             resolv_conf: PathBuf::from("/etc/resolv.conf"),
             exe: InstalledExe::current()?,
-            tick: TICK,
+            membership: MEMBERSHIP_TICK,
+            files: FILES_TICK,
             refresh: REFRESH_INTERVAL,
             backoff: Doubling::between(BACKOFF_MIN, BACKOFF_MAX),
         },
@@ -97,7 +104,8 @@ pub(crate) struct Fixture<'a> {
     pub(crate) keeper: &'a dyn Keeper,
     pub(crate) resolv_conf: PathBuf,
     pub(crate) exe: InstalledExe,
-    pub(crate) tick: Duration,
+    pub(crate) membership: Duration,
+    pub(crate) files: Duration,
     pub(crate) refresh: Duration,
     pub(crate) backoff: Doubling,
 }
@@ -117,6 +125,7 @@ pub(crate) async fn serve_with(
         fixture.keeper.ready("idle")?;
         return idle_until_spec(&fixture, &shutdown).await;
     };
+    let spec_stamp = fixture.spec.stamp();
     let adopted = adopt(inherited, spec.listen);
     fixture.keeper.forget(&names(&adopted.stale))?;
     // A rejected half pair still holds the address; the rebind below needs it released.
@@ -132,12 +141,15 @@ pub(crate) async fn serve_with(
     fixture.keeper.ready("loading")?;
 
     let upstreams = Upstreams::of(&spec.upstreams, &fixture.resolv_conf, *spec.listen.ip());
-    let mut tick = Tick {
-        spec: &fixture.spec,
-        current: &spec,
-        exe: fixture.exe,
-        upstreams: upstreams.clone(),
-        every: fixture.tick,
+    let tick = Tick {
+        files: Arc::new(Mutex::new(Files {
+            spec: fixture.spec.clone(),
+            spec_stamp,
+            current: spec.clone(),
+            exe: fixture.exe,
+            upstreams: upstreams.clone(),
+        })),
+        every: fixture.files,
     };
     let mut session = Session::new(
         spec.machine,
@@ -169,7 +181,7 @@ pub(crate) async fn serve_with(
     tokio::pin!(server);
     let exit = tokio::select! {
         served = &mut server => return served.map(|()| DnsExit::Stopped),
-        followed = session.follow(&answers, connection, fixture.tick, fixture.keeper, &shutdown) => {
+        followed = session.follow(&answers, connection, (fixture.membership, fixture.files), fixture.keeper, &shutdown) => {
             followed?;
             DnsExit::Stopped
         }
@@ -196,6 +208,8 @@ struct Connection {
     machines: MachineAddresses,
     admin: AdminClient,
     token: String,
+    /// The token file's stamp when `token` was read; the file is re-read only once it moves.
+    token_stamp: Option<FileStamp>,
     view_shutdown: CancellationToken,
 }
 
@@ -263,7 +277,7 @@ impl Session {
         &mut self,
         answers: &Answers,
         mut connection: Connection,
-        tick: Duration,
+        ticks: (Duration, Duration),
         keeper: &dyn Keeper,
         shutdown: &CancellationToken,
     ) -> io::Result<()> {
@@ -273,7 +287,7 @@ impl Session {
                 answers,
                 &mut self.inputs,
                 &self.endpoint.token_file,
-                tick,
+                ticks,
                 self.refresh,
                 shutdown,
             )
@@ -308,6 +322,7 @@ impl Session {
     }
 
     async fn connect(&self) -> Result<(Connection, Snapshot), Attempt> {
+        let token_stamp = FileStamp::of(&self.endpoint.token_file);
         let token = read_token(&self.endpoint.token_file).map_err(|_| Attempt::NoToken)?;
         let replicated = ReplicatedStore::new(ApiClient::new(self.endpoint.api, &token)?);
         let (changes, kept, snapshot) = subscribe_then_snapshot(&replicated).await?;
@@ -323,6 +338,7 @@ impl Session {
                 machines,
                 admin,
                 token,
+                token_stamp,
                 view_shutdown,
             },
             snapshot,
@@ -387,7 +403,7 @@ async fn watch_projection(
     answers: &Answers,
     inputs: &mut ProjectionInputs,
     token_file: &Path,
-    tick: Duration,
+    (membership_every, files_every): (Duration, Duration),
     refresh_every: Duration,
     shutdown: &CancellationToken,
 ) -> io::Result<Watched> {
@@ -398,10 +414,17 @@ async fn watch_projection(
         machines,
         admin,
         token,
+        token_stamp,
         ..
     } = connection;
     let local_id = inputs.reach.local_id();
-    let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + tick, tick);
+    let mut files =
+        tokio::time::interval_at(tokio::time::Instant::now() + files_every, files_every);
+    files.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut interval = tokio::time::interval_at(
+        tokio::time::Instant::now() + membership_every,
+        membership_every,
+    );
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // `Then` retains an in-flight membership read when another select branch wins, so slow
     // membership I/O never delays Container-change withdrawal.
@@ -443,10 +466,10 @@ async fn watch_projection(
                     return Ok(Watched::Lost(Lost::Stream(CorrosionError::SnapshotStalled)));
                 }
                 match loaded {
+                    // An unchanged re-read keeps the answers, and their rotation, as they are.
                     Ok(snapshot) if started == epoch.load(Ordering::Relaxed) => {
-                        inputs.load(snapshot);
                         reread = Reread::Nothing;
-                        true
+                        inputs.load(snapshot)
                     }
                     Ok(_) => false,
                     // A failed re-read waits for the next one rather than for every tick.
@@ -459,10 +482,22 @@ async fn watch_projection(
                     }
                 }
             }
-            Some(result) = membership.next() => {
-                if read_token(token_file).is_ok_and(|current| &current != token) {
+            _ = files.tick() => {
+                let (path, seen, token) = (token_file.to_owned(), *token_stamp, token.clone());
+                let (stamp, rotated) = blocking(move || {
+                    let stamp = FileStamp::of(&path);
+                    let rotated = stamp != seen
+                        && read_token(&path).is_ok_and(|current| current != token);
+                    (stamp, rotated)
+                })
+                .await;
+                if rotated {
                     return Ok(Watched::Lost(Lost::TokenRotated));
                 }
+                *token_stamp = stamp;
+                false
+            }
+            Some(result) = membership.next() => {
                 let membership = inputs.reach.update_down(result);
                 let retried = matches!(reread, Reread::Retry)
                     && reload_snapshot(replicated, inputs, &epoch).await;
@@ -531,40 +566,88 @@ async fn reload_snapshot(
     }
 }
 
-struct Tick<'a> {
-    spec: &'a SpecFile,
-    current: &'a DnsSpec,
+/// The files the process follows. They are stat'ed off the runtime, and read only when
+/// their stamp moved.
+struct Files {
+    spec: SpecFile,
+    /// The stamp of the last spec read that succeeded.
+    spec_stamp: Option<FileStamp>,
+    current: DnsSpec,
     exe: InstalledExe,
     upstreams: Upstreams,
+}
+
+enum Checked {
+    Same,
+    SpecChanged,
+    ExeChanged(Identity),
+}
+
+impl Files {
+    fn check(&mut self) -> Checked {
+        let stamp = self.spec.stamp();
+        if stamp != self.spec_stamp
+            && let Ok(next) = self.spec.read()
+        {
+            if next.as_ref() != Some(&self.current) {
+                return Checked::SpecChanged;
+            }
+            self.spec_stamp = stamp;
+        }
+        self.upstreams.reload_if_changed();
+        self.exe
+            .changed()
+            .map_or(Checked::Same, Checked::ExeChanged)
+    }
+}
+
+/// Shared so a check cut short by another select branch still lands for the next one.
+struct Tick {
+    files: Arc<Mutex<Files>>,
     every: Duration,
 }
 
-impl Tick<'_> {
-    async fn until_exit(&mut self, keeper: &dyn Keeper, listeners: &Listeners) -> DnsExit {
+impl Tick {
+    async fn until_exit(&self, keeper: &dyn Keeper, listeners: &Listeners) -> DnsExit {
         loop {
             tokio::time::sleep(self.every).await;
-            if let Ok(next) = self.spec.read()
-                && next.as_ref() != Some(self.current)
-            {
-                return DnsExit::SpecChanged;
-            }
-            if let Some(identity) = self.exe.changed() {
-                match Successor::at(self.exe.path()).probe().await {
-                    Probe::CannotServe => {
-                        if let Err(error) = keeper.forget(&listeners.names()) {
-                            eprintln!(
-                                "failed to forget the Internal DNS sockets while abdicating: {error}"
-                            );
+            let files = Arc::clone(&self.files);
+            let checked = blocking(move || lock(&files).check()).await;
+            match checked {
+                Checked::Same => {}
+                Checked::SpecChanged => return DnsExit::SpecChanged,
+                Checked::ExeChanged(identity) => {
+                    let exe = lock(&self.files).exe.path().to_owned();
+                    match Successor::at(&exe).probe().await {
+                        Probe::CannotServe => {
+                            if let Err(error) = keeper.forget(&listeners.names()) {
+                                eprintln!(
+                                    "failed to forget the Internal DNS sockets while abdicating: {error}"
+                                );
+                            }
+                            return DnsExit::Abdicated;
                         }
-                        return DnsExit::Abdicated;
+                        Probe::Serves => lock(&self.files).exe.adopt(identity),
+                        Probe::Unknown => {}
                     }
-                    Probe::Serves => self.exe.adopt(identity),
-                    Probe::Unknown => {}
                 }
             }
-            self.upstreams.reload_if_changed();
             keeper.ticked();
         }
+    }
+}
+
+fn lock(files: &Mutex<Files>) -> std::sync::MutexGuard<'_, Files> {
+    files
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Runs file work on a blocking thread, so a slow disk never holds a runtime worker.
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(done) => done,
+        Err(joined) => std::panic::resume_unwind(joined.into_panic()),
     }
 }
 
@@ -574,10 +657,11 @@ async fn idle_until_spec(
 ) -> io::Result<DnsExit> {
     loop {
         tokio::select! {
-            () = tokio::time::sleep(fixture.tick) => {}
+            () = tokio::time::sleep(fixture.files) => {}
             () = shutdown.cancelled() => return Ok(DnsExit::Stopped),
         }
-        if let Ok(Some(_)) = fixture.spec.read() {
+        let spec = fixture.spec.clone();
+        if let Ok(Some(_)) = blocking(move || spec.read()).await {
             return Ok(DnsExit::SpecChanged);
         }
         fixture.keeper.ticked();

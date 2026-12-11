@@ -1731,21 +1731,21 @@ fn reads_as(model: &AcmeIssuance, before: &State, action: Action, after: &State)
             }
         ),
         Some(Branch::PolicyRefused { record, dropped, reset, .. }) => format!(
-            "pass: resolve_certificate_policy refuses the policy, so record_certificate_error records its reason (read_pass's policy refusal arm, core/crates/ployzd-core/src/corrosion/store.rs, `record_certificate_error`): {}; read_pass stops before the gate{}, and run sleeps 60 s (issue_wanted's Ok(RETRY_INTERVAL))",
+            "pass: resolve_certificate_policy refuses the policy, so record_certificate_error records its reason (read_pass's policy refusal arm, core/crates/ployzd-core/src/corrosion/store.rs, `record_certificate_error`): {}; read_pass stops before the gate{}, and run waits for a container, certificate or policy change (issue_wanted's Ok(None))",
             error_record_words(record, dropped),
             reset_words(model, reset),
         ),
         Some(Branch::TunnelServes { record, dropped, reset, .. }) => format!(
-            "pass: door_standing finds no Public Door open and one closed, so every Server uses the Tunnel Door, and record_certificate_error records CertificateHold::TunnelServes (read_pass's standing.public.is_empty() arm, core/crates/ployzd-core/src/corrosion/store.rs, `record_certificate_error`): {}; read_pass stops before the gate{}, and run sleeps 60 s (issue_wanted's Ok(RETRY_INTERVAL))",
+            "pass: door_standing finds no Public Door open and one closed, so every Server uses the Tunnel Door, and record_certificate_error records CertificateHold::TunnelServes (read_pass's standing.public.is_empty() arm, core/crates/ployzd-core/src/corrosion/store.rs, `record_certificate_error`): {}; read_pass stops before the gate{}, and run waits for a container, certificate or policy change (issue_wanted's Ok(None))",
             error_record_words(record, dropped),
             reset_words(model, reset),
         ),
         Some(Branch::DoorClosed { reset, .. }) => format!(
-            "pass: this Machine's Public Door is closed, so read_pass stops before the gate (its standing.closed.contains(machine_id) return){}, and run sleeps 60 s (issue_wanted's Ok(RETRY_INTERVAL))",
+            "pass: this Machine's Public Door is closed, so read_pass stops before the gate (its standing.closed.contains(machine_id) return){}, and run waits for a container, certificate or policy change (issue_wanted's Ok(None))",
             reset_words(model, reset)
         ),
         Some(Branch::NoDirectory { reset, .. }) => format!(
-            "pass: the policy has no directory, so read_pass stops before the gate (its directory_url let-else){}, and run sleeps 60 s (issue_wanted's Ok(RETRY_INTERVAL))",
+            "pass: the policy has no directory, so read_pass stops before the gate (its directory_url let-else){}, and run waits for a container, certificate or policy change (issue_wanted's Ok(None))",
             reset_words(model, reset)
         ),
         Some(Branch::Errored { reset, .. }) => format!(
@@ -2170,10 +2170,10 @@ mod tests {
 
     /// The policy refusal's schedule, with rank 0 on time. At 0 s rank 1's pass waits out its
     /// rank delay. The operator sets a policy the daemon refuses, and rank 0's first pass, also
-    /// at 0 s, records the policy's reason and stops before the gate; `run` sleeps 60 s.
+    /// at 0 s, records the policy's reason and stops before the gate; `run` waits for a change.
     /// At 30 s rank 1's pass stops the same way. The operator repairs the policy. At 60 s rank
-    /// 0's sleep ends and it pushes the hostname, and a container change wakes rank 1's loop
-    /// at that moment (`changes.next()` in `run`).
+    /// 0's refresh tick reads the repaired policy and it pushes the hostname, and a container
+    /// change wakes rank 1's loop at that moment (`changes.next()` in `run`).
     const THE_POLICY_REFUSAL: [Action; 9] = [
         pass(R1),
         Action::Operator(Policy::Refused),
