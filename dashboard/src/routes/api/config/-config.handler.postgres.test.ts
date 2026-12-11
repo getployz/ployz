@@ -154,10 +154,8 @@ it.live("a generated secret waits for a Server, then is sealed to the Cluster's 
       const { send, serverReported, settings } = yield* shop();
       const generate = set("PASSWORD", { secret: { generate: true } });
       const waiting = yield* send("write", generate);
-      assert.deepStrictEqual([waiting.status, waiting.json], [409, {
-        error: { code: "conflict", message: "Add a server to set sealed values.", details: { variable: "PASSWORD" } },
-      }]);
-      assert.notProperty(yield* settings, "web.env.PASSWORD");
+      assert.deepStrictEqual([waiting.status, "staged" in waiting.json && waiting.json.staged], [200, ["web.env.PASSWORD"]]);
+      assert.deepStrictEqual((yield* settings)["web.env.PASSWORD"], { secret: true });
 
       const jwk = generateKeyPairSync("x25519").publicKey.export({ format: "jwk" });
       yield* serverReported(Buffer.from(jwk.x ?? "", "base64url").toString("base64"));
