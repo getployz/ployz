@@ -17,7 +17,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const founder: RuntimeMachineRecord = {
   id: "1".repeat(32), name: "fsn-1", subnet: "10.210.0.0/24", joinedAt: null, publicIp: null, acceptsIngress: true, endpoints: [], acceptsBuilds: false,
   acceptsServices: true, storage: "pool", buildConcurrency: null, region: "default", labels: {}, effectiveBuildConcurrency: 1, building: false,
-  daemonVersion: "0.4.0-beta.2", capabilities: [], sealing: null, degraded: null, membership: "up", heard: "answered", unanswered: false,
+  daemonVersion: "0.4.0-beta.2", capabilities: [], sealing: null, degraded: null, hostPosture: null, membership: "up", heard: "answered", unanswered: false,
   observedContainerCount: 0, observedAt: "2026-11-19T00:00:00Z",
 };
 
@@ -47,7 +47,7 @@ it("starts a new Environment in the first Server read's region while a Machine w
 const server = (name: string, region: string): RuntimeMachineRecord => ({
   id: name.padEnd(32, "0"), name, subnet: null, joinedAt: null, publicIp: null, acceptsIngress: true, endpoints: [], acceptsBuilds: false,
   acceptsServices: true, storage: "pool", buildConcurrency: null, region, labels: {}, effectiveBuildConcurrency: 1, building: false,
-  daemonVersion: "0.4.0-beta.2", capabilities: [], sealing: null, degraded: null, membership: "up", heard: "answered", unanswered: false,
+  daemonVersion: "0.4.0-beta.2", capabilities: [], sealing: null, degraded: null, hostPosture: null, membership: "up", heard: "answered", unanswered: false,
   observedContainerCount: 0, observedAt: "2026-11-19T00:00:00Z",
 });
 

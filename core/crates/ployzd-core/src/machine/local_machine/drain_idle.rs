@@ -1,12 +1,9 @@
 //! Whether a Container still serves a connection, from the `/proc/<pid>/net/tcp`
 //! and `tcp6` tables of its network namespace.
 
-use std::{
-    collections::BTreeSet,
-    fs, io,
-    net::{Ipv4Addr, Ipv6Addr},
-    path::Path,
-};
+use std::{collections::BTreeSet, fs, io, path::Path};
+
+use crate::proc_net::{is_loopback, sockets};
 
 /// The states, as the kernel prints them, in which the copy can still send the client
 /// data it waits for: ESTABLISHED, SYN_RECV, FIN_WAIT1, CLOSE_WAIT, LAST_ACK and
@@ -75,53 +72,6 @@ fn serves_connection(tables: &[&str], listening: &mut BTreeSet<u16>) -> bool {
                 || is_loopback(socket.local))
             && !is_loopback(socket.remote)
     })
-}
-
-struct Socket<'table> {
-    local: &'table str,
-    port: u16,
-    remote: &'table str,
-    state: &'table str,
-}
-
-fn sockets(table: &str) -> impl Iterator<Item = Socket<'_>> {
-    table.lines().skip(1).filter_map(|row| {
-        let mut columns = row.split_whitespace().skip(1);
-        let (local, remote, state) = (columns.next()?, columns.next()?, columns.next()?);
-        let (local, port) = local.rsplit_once(':')?;
-        let (remote, _) = remote.rsplit_once(':')?;
-        Some(Socket {
-            local,
-            port: u16::from_str_radix(port, 16).ok()?,
-            remote,
-            state,
-        })
-    })
-}
-
-/// Whether `address`, as the kernel prints it, is 127.0.0.0/8, `::1` or
-/// `::ffff:127.x.x.x`. The kernel prints each 32-bit word of the address in host
-/// order. An address that does not parse is not loopback.
-fn is_loopback(address: &str) -> bool {
-    let word = |at: usize| -> Option<[u8; 4]> {
-        let word = u32::from_str_radix(address.get(at * 8..at * 8 + 8)?, 16).ok()?;
-        Some(word.to_ne_bytes())
-    };
-    match address.len() {
-        8 => word(0).is_some_and(|word| Ipv4Addr::from(word).is_loopback()),
-        32 => {
-            let mut bytes = [0; 16];
-            for (at, chunk) in bytes.chunks_exact_mut(4).enumerate() {
-                let Some(word) = word(at) else {
-                    return false;
-                };
-                chunk.copy_from_slice(&word);
-            }
-            let ip = Ipv6Addr::from(bytes);
-            ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback())
-        }
-        _ => false,
-    }
 }
 
 #[cfg(test)]

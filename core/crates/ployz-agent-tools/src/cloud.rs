@@ -60,6 +60,15 @@ pub struct ServerReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub health: Option<ployz_core::MachineHealth>,
+    /// Absent from an older Server or answerer, which claims nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub memory_total_bytes: Option<u64>,
+    /// Absent from an older Server or answerer, and before its first reading, which
+    /// claims nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub host_posture: Option<ployz_core::HostPosture>,
     pub settings: ServerSettings,
 }
 

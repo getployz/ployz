@@ -400,6 +400,7 @@ impl Daemon {
                     || tokio::sync::watch::channel(None).1,
                     ContainerRuntime::health,
                 ),
+                ployzd_core::host_posture::watch(shutdown.clone()),
             ),
             shutdown.clone(),
         );

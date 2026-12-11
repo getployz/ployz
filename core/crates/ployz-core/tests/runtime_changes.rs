@@ -334,6 +334,7 @@ fn machine() -> Machine {
             docker_disk_flags: None,
             legacy_docker_disk: None,
             health: None,
+            host_posture: None,
         },
         join_approval: None,
         build_concurrency: None,

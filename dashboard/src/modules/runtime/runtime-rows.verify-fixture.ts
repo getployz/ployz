@@ -56,8 +56,27 @@ const wedged = (row: MachineRow): MachineRow => ({
   },
 });
 
+const posture = (row: MachineRow): MachineRow => ({
+  ...row,
+  machine: {
+    ...row.machine,
+    runtime: {
+      ...row.machine.runtime,
+      memory_total_bytes: 2_000_000_000,
+      host_posture: {
+        swap_total_bytes: 0,
+        swap_free_bytes: 0,
+        reboot_required: true,
+        automatic_updates: true,
+        ssh_password_auth: false,
+        public_listeners: [{ protocol: "tcp", port: 22 }, { protocol: "tcp", port: 80 }, { protocol: "tcp", port: 443 }, { protocol: "udp", port: 51820 }],
+      },
+    },
+  },
+});
+
 export const verifyRuntimeMachineRows = () => [
-  machine(NORMAL, "fra-1", "up", "0.3.0", [requirements.liveLogs.capability], "fra"),
+  posture(machine(NORMAL, "fra-1", "up", "0.3.0", [requirements.liveLogs.capability], "fra")),
   machine(ONES, "fra-2", "down", "0.3.0", [requirements.liveLogs.capability], "fra"),
   machine(TWOS, "syd-1", "up", "0.2.4", [requirements.liveLogs.capability], "syd"),
   wedged(machine(FOURS, "ams-1", "up", "0.3.0", [requirements.liveLogs.capability])),

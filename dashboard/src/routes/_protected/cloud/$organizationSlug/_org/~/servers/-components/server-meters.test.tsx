@@ -29,7 +29,7 @@ function viewport({ wide }: { wide: boolean }) {
 function machineFixture(id: string, name: string, membership: RuntimeMachineRecord["membership"]): RuntimeMachineRecord {
   return {
     id, name, subnet: null, joinedAt: null, publicIp: null, acceptsIngress: true, endpoints: [], acceptsBuilds: true, acceptsServices: true, storage: "pool",
-    buildConcurrency: null, region: null, labels: {}, effectiveBuildConcurrency: 1, building: false, daemonVersion: "0.3.0", capabilities: [], sealing: null, degraded: null, membership, heard: "answered", unanswered: false,
+    buildConcurrency: null, region: null, labels: {}, effectiveBuildConcurrency: 1, building: false, daemonVersion: "0.3.0", capabilities: [], sealing: null, degraded: null, hostPosture: null, membership, heard: "answered", unanswered: false,
     observedContainerCount: 0, observedAt: "2026-10-12T00:00:00Z",
   };
 }

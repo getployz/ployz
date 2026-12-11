@@ -76,6 +76,7 @@ pub(crate) struct RuntimeOverlay {
     pub(crate) storage: Option<ployz_core::StorageReading>,
     pub(crate) docker_disk: Option<ployz_core::DockerDiskFlags>,
     pub(crate) health: Option<ployz_core::MachineHealth>,
+    pub(crate) host_posture: Option<ployz_core::HostPosture>,
     pub(crate) sealing: Option<ployz_core::Sealing>,
 }
 
@@ -269,6 +270,7 @@ pub(crate) fn publishable_machine(
                 });
             machine.runtime.sealing = overlay.sealing;
             machine.runtime.health = overlay.health;
+            machine.runtime.host_posture = overlay.host_posture.map(Box::new);
             machine.runtime.device_enforcement = Some(true);
             machine.runtime.management_identity = Some(local.management_secret().public_key());
             Some(machine)

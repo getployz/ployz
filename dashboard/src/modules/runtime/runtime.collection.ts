@@ -82,6 +82,19 @@ export const runtimeSealingSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("awaits_recovery"), public_key: Schema.String }),
 ]);
 
+/** What a Server reads of its host's OS setup; each null fact went unread. Ployz never changes them. */
+export const hostPostureSchema = Schema.Struct({
+  memoryTotalBytes: Schema.NullOr(Schema.Number),
+  swapTotalBytes: Schema.NullOr(Schema.Number),
+  swapFreeBytes: Schema.NullOr(Schema.Number),
+  rebootRequired: Schema.NullOr(Schema.Boolean),
+  automaticUpdates: Schema.NullOr(Schema.Boolean),
+  sshPasswordAuth: Schema.NullOr(Schema.Boolean),
+  publicListeners: Schema.NullOr(Schema.Array(Schema.Struct({ protocol: Schema.String, port: Schema.Number }))),
+});
+
+export type HostPosture = typeof hostPostureSchema.Type;
+
 /** A Machine row as the entry reports it. `membership` is an open Runtime value; `serverStatus` reads it. */
 export const runtimeMachineRowSchema = Schema.Struct({
   id: Schema.String,
@@ -112,6 +125,8 @@ export const runtimeMachineRowSchema = Schema.Struct({
   /** The storage the Server's record publishes; null while unknown, as from an older daemon. */
   storage: Schema.NullOr(Schema.Literals(["stateless", "ready", "pool"])),
   degraded: Schema.NullOr(Schema.Struct({ subsystem: Schema.Literals(["storage"]), sinceMs: Schema.Number })),
+  /** Null before the Server's first reading and from an older daemon. */
+  hostPosture: Schema.NullOr(hostPostureSchema),
   membership: Schema.String,
   /** Whether the entry heard from this Server's daemon; null before it probed it. */
   heard: Schema.NullOr(Schema.Literals(["answered", "unanswered"])),
