@@ -488,8 +488,6 @@ fn next_read(shared: &Shared, lane: &Arc<Lane>) -> Turn {
         return plan_read(&state);
     }
     drop(state);
-    // Re-check under the canonical `lanes -> lane.state` order so a concurrent
-    // `Watch::proxies` cannot race with lane removal.
     let mut lanes = lock(&shared.lanes);
     let mut state = lock(&lane.state);
     if state.readers.is_empty() {

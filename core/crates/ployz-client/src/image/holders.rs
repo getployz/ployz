@@ -82,8 +82,7 @@ impl ImageHints {
     }
 
     /// True only when a live container listing on `machine` proved it currently holds
-    /// `image`. Replicated rows alone never skip a pull because Image Cleanup can prune
-    /// an image before a lagging row disappears.
+    /// `image`.
     #[must_use]
     pub fn has_live_container(&self, machine: &MachineId, image: &str) -> bool {
         let Some(image) = pinned(image) else {
