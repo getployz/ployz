@@ -7,7 +7,7 @@ use crate::{
         fake_cluster::events,
     },
     ingress::caddy::{CONFIG_FILE, CaddyAdmin, CaddyHost, Error as CaddyError, Marker, run},
-    ingress::{PublishedRoutes, WATCH_DEBOUNCE, watch_caddy},
+    ingress::{DOWN_CHECK, PublishedRoutes, WATCH_DEBOUNCE, WATCH_RESNAPSHOT, watch_caddy},
 };
 use axum::{
     Router,
@@ -637,7 +637,7 @@ async fn periodic_resnapshot_recovers_a_missed_change_notification() {
         Some([10, 210, 1, 3]),
         vec![ingress("example.com", 80, HttpProtocol::Http)],
     ));
-    advance(Duration::from_secs(5)).await;
+    advance(WATCH_RESNAPSHOT).await;
     settle().await;
     resume();
 
@@ -674,7 +674,7 @@ async fn periodic_resnapshot_recovers_a_missed_change_notification() {
         load_rx.try_recv().is_err(),
         "an incomplete subscription snapshot was applied after debounce"
     );
-    advance(Duration::from_secs(4)).await;
+    advance(WATCH_RESNAPSHOT - Duration::from_secs(1)).await;
     settle().await;
     assert!(
         load_rx.try_recv().is_err(),
@@ -753,6 +753,12 @@ async fn rotation_flips_reload_caddy_with_in_upstreams() {
 
 #[tokio::test]
 async fn a_down_machine_leaves_caddy_while_another_copy_serves() {
+    for row_changes in [true, false] {
+        a_down_machine_leaves_caddy(row_changes).await;
+    }
+}
+
+async fn a_down_machine_leaves_caddy(row_changes: bool) {
     let WatcherFixture {
         machine,
         state,
@@ -790,8 +796,16 @@ async fn a_down_machine_leaves_caddy_while_another_copy_serves() {
     assert!(caddy.contains("10.210.1.2:80"), "{caddy}");
 
     down.lock().unwrap().insert(remote);
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
-    let caddy = wait_for_caddyfile_without(&caddyfile, "10.210.2.2:80").await;
+    if row_changes {
+        state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    }
+    let caddy = caddyfile_where(
+        &caddyfile,
+        "the Down Machine stayed in the Caddyfile",
+        DOWN_CHECK * 2,
+        |caddy| !caddy.contains("10.210.2.2:80"),
+    )
+    .await;
     assert!(caddy.contains("10.210.1.2:80"), "{caddy}");
 
     shutdown.cancel();
@@ -1689,6 +1703,7 @@ async fn routed_addresses_are_empty_once_ingress_is_turned_off_and_its_caddy_rem
         .accepts_ingress = false;
     state.containers.lock().unwrap().remove(1);
     state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.send_machines(b"{\"change\":[\"update\",1,[],1]}\n");
     timeout(
         Duration::from_secs(5),
         published.wait_for(|published| published.addresses == Some(BTreeMap::new())),
@@ -3183,6 +3198,7 @@ async fn wait_for_caddyfile_without(path: &Path, gone: &str) -> String {
     caddyfile_where(
         path,
         &format!("Caddyfile still contained {gone}"),
+        Duration::from_secs(5),
         |caddyfile| !caddyfile.contains(gone),
     )
     .await
@@ -3192,13 +3208,19 @@ async fn wait_for_caddyfile(path: &Path, expected: &str) -> String {
     caddyfile_where(
         path,
         &format!("Caddyfile never contained {expected}"),
+        Duration::from_secs(5),
         |caddyfile| caddyfile.contains(expected),
     )
     .await
 }
 
-async fn caddyfile_where(path: &Path, what: &str, done: impl Fn(&str) -> bool) -> String {
-    tokio::time::timeout(Duration::from_secs(5), async {
+async fn caddyfile_where(
+    path: &Path,
+    what: &str,
+    within: Duration,
+    done: impl Fn(&str) -> bool,
+) -> String {
+    tokio::time::timeout(within, async {
         loop {
             if let Ok(caddyfile) = std::fs::read_to_string(path)
                 && done(&caddyfile)

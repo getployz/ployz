@@ -19,9 +19,11 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    backoff::Doubling,
     corrosion::{
         CertificateRow, ChangeWatch, ClusterContext, ClusterLink, Debounce,
-        Error as CorrosionError, ProxyState, ReplicatedStore, Subscription, Wake, WatchPolicy,
+        Error as CorrosionError, MachineView, MachinesSnapshot, ProxyState, ReplicatedStore,
+        Subscription, Wake, WatchPolicy,
     },
     filesystem::set_ployz_group,
     reach::Reach,
@@ -41,7 +43,12 @@ const WATCH_DEBOUNCE: Duration = Duration::from_millis(40);
 /// Longest a steady stream of changes can defer a pass; the quiet window resets, this does not.
 const WATCH_DEBOUNCE_LIMIT: Duration = Duration::from_millis(300);
 const WATCH_RETRY: Duration = Duration::from_millis(250);
-const WATCH_RESNAPSHOT: Duration = Duration::from_secs(5);
+const WATCH_RETRY_MAX: Duration = Duration::from_secs(4);
+/// Subscriptions wake a pass within the debounce, so this only re-reads a table whose
+/// change was missed.
+pub(crate) const WATCH_RESNAPSHOT: Duration = Duration::from_secs(30);
+/// How soon a Down peer leaves Caddy; only a changed Down set re-reads the tables.
+pub(crate) const DOWN_CHECK: Duration = Duration::from_secs(5);
 
 pub mod caddy;
 mod certificates;
@@ -87,9 +94,10 @@ pub async fn run(
         view: machines,
     } = link;
     caddy::prepare_origin_directory(&runtime_dir.join("tunnel"))?;
-    caddy::run(
+    caddy::run_with_view(
         machine,
         replicated,
+        machines.clone(),
         move || {
             let machines = machines.clone();
             let admin = admin.clone();
@@ -128,6 +136,37 @@ enum ProxyRow {
     Unread,
     Serving,
     Disabled,
+}
+
+#[derive(Clone, Eq, PartialEq)]
+struct MachineFacts {
+    takes_ingress: bool,
+    regions: BTreeMap<MachineId, Region>,
+}
+
+impl MachineFacts {
+    fn of(snapshot: &MachinesSnapshot, local: &MachineId) -> Self {
+        let Some(viewed) = snapshot else {
+            return Self {
+                takes_ingress: true,
+                regions: BTreeMap::new(),
+            };
+        };
+        Self {
+            takes_ingress: !matches!(
+                viewed.get(local),
+                Some(Machine {
+                    accepts_ingress: false,
+                    ..
+                })
+            ),
+            regions: viewed
+                .observations
+                .iter()
+                .map(|row| (row.id, Region::of(row)))
+                .collect(),
+        }
+    }
 }
 
 fn newest_local_ingress(machine: &Machine, containers: &[ServiceContainer]) -> Option<ContainerId> {
@@ -334,9 +373,11 @@ where
     LoadDown: FnMut() -> DownFuture,
     DownFuture: Future<Output = Result<BTreeSet<MachineId>, CorrosionError>>,
 {
+    let machines = MachineView::start(replicated.clone(), shutdown.child_token());
     watch_caddy_with_hints(
         machine,
         replicated,
+        machines,
         load_down,
         config_file,
         route_publishes,
@@ -357,6 +398,7 @@ pub(crate) async fn watch_caddy_with_hints<
 >(
     machine: Machine,
     replicated: ReplicatedStore,
+    machines: MachineView,
     mut load_down: LoadDown,
     config_file: PathBuf,
     route_publishes: watch::Sender<PublishedRoutes>,
@@ -379,6 +421,11 @@ where
     // row or copy frees no name.
     let mut kept = KeptNames::default();
     let mut certificates = CaddyCertificates::default();
+    let mut retry = Doubling::between(WATCH_RETRY, WATCH_RETRY_MAX);
+    let mut machine_rows = machines.watch();
+    let mut down_check =
+        tokio::time::interval_at(tokio::time::Instant::now() + DOWN_CHECK, DOWN_CHECK);
+    down_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut changes = ChangeWatch::new(
         "ingress",
         || {
@@ -387,7 +434,6 @@ where
                 Ok(vec![
                     replicated.subscribe_container_changes().await?,
                     replicated.subscribe_certificate_changes().await?,
-                    replicated.subscribe_machine_changes().await?,
                     replicated.subscribe_signed_service_changes().await?,
                 ])
             }
@@ -411,24 +457,8 @@ where
         reach.update_down(load_down().await);
         // Read each pass, since turning the role off or changing a Server's Region doesn't
         // restart the daemon.
-        let (takes_ingress, regions) = match replicated.machines().await {
-            Ok(listed) => {
-                let takes_ingress = !matches!(
-                    listed.observations.iter().find(|row| row.id == machine.id),
-                    Some(Machine {
-                        accepts_ingress: false,
-                        ..
-                    })
-                );
-                let regions = listed
-                    .observations
-                    .into_iter()
-                    .map(|row| (row.id, Region::of(&row)))
-                    .collect();
-                (takes_ingress, regions)
-            }
-            Err(_) => (true, BTreeMap::new()),
-        };
+        let facts = MachineFacts::of(&machine_rows.borrow_and_update(), &machine.id);
+        let takes_ingress = facts.takes_ingress;
         if proxy == ProxyRow::Unread {
             match replicated.proxy_disabled(&machine.id).await {
                 Ok(disabled) => {
@@ -443,7 +473,7 @@ where
                         "failed to read whether this Machine's Ingress Proxy is disabled: {error}",
                         error = ployz_core::error_chain::inline(&error),
                     );
-                    if wait_before_retry(&shutdown).await {
+                    if wait_before_retry(&mut retry, &shutdown).await {
                         continue;
                     }
                     return Ok(());
@@ -469,7 +499,7 @@ where
                     &containers,
                     &incomplete,
                     &rows,
-                    &regions,
+                    &facts.regions,
                     &reach,
                     &kept,
                 );
@@ -521,7 +551,7 @@ where
                     };
                     if let Err(error) = written {
                         eprintln!("failed to disable this Machine's Ingress Proxy: {error}");
-                        if wait_before_retry(&shutdown).await {
+                        if wait_before_retry(&mut retry, &shutdown).await {
                             continue;
                         }
                         return Ok(());
@@ -534,7 +564,18 @@ where
                         publishes.count += 1;
                     });
                     reach.keep(routes);
-                    if !wait_for_next(&mut changes, &route_hints, &shutdown).await {
+                    retry.reset();
+                    let mut wakes = Wakes {
+                        changes: &mut changes,
+                        route_hints: &route_hints,
+                        machine_rows: &mut machine_rows,
+                        seen: &facts,
+                        local: &machine.id,
+                        down_check: &mut down_check,
+                        reach: &mut reach,
+                        load_down: &mut load_down,
+                    };
+                    if !wakes.next(Closed::Yes, &shutdown).await {
                         return Ok(());
                     }
                     continue;
@@ -553,7 +594,7 @@ where
                                 "failed to enable this Machine's Ingress Proxy: {error}",
                                 error = ployz_core::error_chain::inline(&error),
                             );
-                            if wait_before_retry(&shutdown).await {
+                            if wait_before_retry(&mut retry, &shutdown).await {
                                 continue;
                             }
                             return Ok(());
@@ -726,7 +767,7 @@ where
                         "failed to update Ingress Proxy configuration: {error}",
                         error = ployz_core::error_chain::inline(&error),
                     );
-                    if wait_before_retry(&shutdown).await {
+                    if wait_before_retry(&mut retry, &shutdown).await {
                         continue;
                     }
                     return Ok(());
@@ -734,6 +775,7 @@ where
                 settle(&route_publishes, &settles);
                 route_publishes.send_modify(|publishes| publishes.count += 1);
                 reach.keep(routes);
+                retry.reset();
             }
             Err(error) => {
                 eprintln!(
@@ -742,26 +784,78 @@ where
                 );
             }
         }
-        if !wait_for_next(&mut changes, &route_hints, &shutdown).await {
+        let mut wakes = Wakes {
+            changes: &mut changes,
+            route_hints: &route_hints,
+            machine_rows: &mut machine_rows,
+            seen: &facts,
+            local: &machine.id,
+            down_check: &mut down_check,
+            reach: &mut reach,
+            load_down: &mut load_down,
+        };
+        if !wakes.next(Closed::No, &shutdown).await {
             return Ok(());
         }
     }
 }
 
-async fn wait_for_next<Open, Opening>(
-    changes: &mut ChangeWatch<Open>,
-    route_hints: &RouteHints,
-    shutdown: &CancellationToken,
-) -> bool
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Closed {
+    Yes,
+    No,
+}
+
+struct Wakes<'a, Open, LoadDown> {
+    changes: &'a mut ChangeWatch<Open>,
+    route_hints: &'a RouteHints,
+    machine_rows: &'a mut watch::Receiver<MachinesSnapshot>,
+    seen: &'a MachineFacts,
+    local: &'a MachineId,
+    down_check: &'a mut tokio::time::Interval,
+    reach: &'a mut Reach,
+    load_down: &'a mut LoadDown,
+}
+
+impl<Open, Opening, LoadDown, DownFuture> Wakes<'_, Open, LoadDown>
 where
     Open: FnMut() -> Opening,
     Opening: Future<Output = Result<Vec<Subscription>, CorrosionError>>,
+    LoadDown: FnMut() -> DownFuture,
+    DownFuture: Future<Output = Result<BTreeSet<MachineId>, CorrosionError>>,
 {
-    tokio::select! {
-        biased;
-        () = shutdown.cancelled() => false,
-        wake = changes.next() => wake != Wake::Shutdown,
-        () = route_hints.notified() => true,
+    /// A closed Caddy routes nothing, so it skips the tick and the Down check.
+    async fn next(&mut self, closed: Closed, shutdown: &CancellationToken) -> bool {
+        let open = closed == Closed::No;
+        let mut view_open = true;
+        loop {
+            tokio::select! {
+                biased;
+                () = shutdown.cancelled() => return false,
+                wake = self.changes.next() => match wake {
+                    Wake::Shutdown => return false,
+                    Wake::Changed => return true,
+                    Wake::Tick if open => return true,
+                    Wake::Tick => {}
+                },
+                () = self.route_hints.notified() => return true,
+                changed = self.machine_rows.changed(), if view_open => match changed {
+                    Ok(()) => {
+                        if MachineFacts::of(&self.machine_rows.borrow_and_update(), self.local)
+                            != *self.seen
+                        {
+                            return true;
+                        }
+                    }
+                    Err(_) => view_open = false,
+                },
+                _ = self.down_check.tick(), if open => {
+                    if self.reach.update_down((self.load_down)().await) {
+                        return true;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -989,9 +1083,9 @@ where
         .map_err(|joined| E::from(io::Error::other(joined)))?
 }
 
-async fn wait_before_retry(shutdown: &CancellationToken) -> bool {
+async fn wait_before_retry(retry: &mut Doubling, shutdown: &CancellationToken) -> bool {
     tokio::select! {
-        () = tokio::time::sleep(WATCH_RETRY) => true,
+        () = tokio::time::sleep(retry.take()) => true,
         () = shutdown.cancelled() => false,
     }
 }

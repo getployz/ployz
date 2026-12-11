@@ -585,6 +585,7 @@ impl Daemon {
                 optional_plane(link.clone(), &shutdown, |link| async {
                     certificates::run(
                         link.context.replicated,
+                        link.view,
                         certificate_data_dir,
                         acme_directory,
                         local_id,

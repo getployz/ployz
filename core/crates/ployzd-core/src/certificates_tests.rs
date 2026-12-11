@@ -23,7 +23,8 @@ use super::{
     wait_for_http01, wanted_certificate_hosts,
 };
 use crate::corrosion::{
-    AcmeWrite, CertificateChallenge, CertificateMaterial, CertificateRow, ReplicatedStore,
+    AcmeWrite, CertificateChallenge, CertificateMaterial, CertificateRow, MachineView,
+    ReplicatedStore, ViewedMachines,
     fake_cluster::FakeCluster,
     fake_cluster::{corrosion_db, identity_store},
 };
@@ -127,6 +128,7 @@ async fn certificate_loop_outlives_corrosion_outages() {
     let shutdown = tokio_util::sync::CancellationToken::new();
     let runner = tokio::spawn(run(
         cluster.store(),
+        MachineView::start(cluster.store(), shutdown.clone()),
         std::env::temp_dir().join(format!("ployz-cert-loop-{}", MachineId::random())),
         None,
         machine_id("a"),
@@ -1170,6 +1172,7 @@ async fn a_pass_the_shared_clock_holds_does_not_count_toward_the_rank_delay() {
 
     let first = issue_wanted(
         &store,
+        &view(&store).await,
         &directory,
         &account_dir,
         &machine_id("c"),
@@ -1178,7 +1181,9 @@ async fn a_pass_the_shared_clock_holds_does_not_count_toward_the_rank_delay() {
     .await
     .unwrap();
     assert!(
-        first > Duration::from_secs(50) && first <= Duration::from_secs(60),
+        first.is_some_and(
+            |first| first > Duration::from_secs(50) && first <= Duration::from_secs(60)
+        ),
         "{first:?}"
     );
     tokio::time::pause();
@@ -1186,6 +1191,7 @@ async fn a_pass_the_shared_clock_holds_does_not_count_toward_the_rank_delay() {
     tokio::time::resume();
     let second = issue_wanted(
         &store,
+        &view(&store).await,
         &directory,
         &account_dir,
         &machine_id("c"),
@@ -1194,7 +1200,8 @@ async fn a_pass_the_shared_clock_holds_does_not_count_toward_the_rank_delay() {
     .await
     .unwrap();
     assert_eq!(
-        second, RETRY_INTERVAL,
+        second,
+        Some(RETRY_INTERVAL),
         "rank 2 counted 60 s of the hold toward its rank delay: poll_wait answered RANK_STEP, its answer for an Order-due hostname"
     );
     task.abort();
@@ -1212,6 +1219,7 @@ async fn a_held_pass_wakes_when_the_shared_clock_passes() {
 
     let wait = issue_wanted(
         &store,
+        &view(&store).await,
         &Some(NO_DIRECTORY_SERVER.to_owned()),
         &account_dir,
         &machine_id("a"),
@@ -1220,7 +1228,7 @@ async fn a_held_pass_wakes_when_the_shared_clock_passes() {
     .await
     .unwrap();
     assert!(
-        wait <= Duration::from_secs(10) && wait > Duration::from_secs(5),
+        wait.is_some_and(|wait| wait <= Duration::from_secs(10) && wait > Duration::from_secs(5)),
         "rank 0 is held 10 s, and asked to sleep {wait:?}"
     );
     task.abort();
@@ -1250,6 +1258,7 @@ async fn only_rank_0_records_a_refusal() {
         async move {
             issue_wanted(
                 store,
+                &view(store).await,
                 directory,
                 account_dir,
                 &machine_id(seed),
@@ -1312,6 +1321,7 @@ async fn every_server_on_the_tunnel_door_records_one_sentence_for_each_wanted_ho
     for _ in 0..2 {
         let wait = issue_wanted(
             &store,
+            &view(&store).await,
             &directory,
             &account_dir,
             &machine.id,
@@ -1319,7 +1329,7 @@ async fn every_server_on_the_tunnel_door_records_one_sentence_for_each_wanted_ho
         )
         .await
         .unwrap();
-        assert_eq!(wait, RETRY_INTERVAL);
+        assert_eq!(wait, None, "only a change unblocks the Tunnel Door's hold");
         let row = store.certificate_row(&host(UNREACHED)).await.unwrap();
         assert_eq!(
             row.last_error(),
@@ -1353,6 +1363,7 @@ async fn a_pass_that_stops_before_the_gate_ends_the_rank_delay() {
         )]);
         let wait = issue_wanted(
             &store,
+            &view(&store).await,
             &directory,
             &account_dir,
             &machine_id("b"),
@@ -1360,7 +1371,7 @@ async fn a_pass_that_stops_before_the_gate_ends_the_rank_delay() {
         )
         .await
         .unwrap();
-        assert_eq!(wait, RETRY_INTERVAL, "{stops}");
+        assert_eq!(wait, None, "{stops}");
         assert!(kept.is_empty(), "{stops} kept {kept:?}");
         task.abort();
     }
@@ -1384,6 +1395,7 @@ async fn a_read_error_keeps_the_rank_delay_earned() {
         let before = kept.clone();
         issue_wanted(
             &store,
+            &MachineView::fixed(None),
             &Some(NO_DIRECTORY_SERVER.to_owned()),
             &account_dir,
             &machine_id("b"),
@@ -1512,4 +1524,10 @@ fn certificate_status_errors_use_plain_status_and_hostname() {
     }
     .to_string();
     assert!(order.contains("app.example.com is invalid"), "{order}");
+}
+
+async fn view(store: &ReplicatedStore) -> MachineView {
+    MachineView::fixed(Some(std::sync::Arc::new(ViewedMachines::new(
+        store.machines().await.unwrap(),
+    ))))
 }

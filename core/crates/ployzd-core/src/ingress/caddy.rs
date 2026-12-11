@@ -104,23 +104,25 @@ struct AdminClient {
 }
 
 impl AdminClient {
-    async fn connect_if_available(socket: &Path) -> Result<Option<Self>, Error> {
+    fn client(socket: &Path) -> Result<Client, Error> {
+        Ok(ployz_core::http_client_builder()
+            .timeout(ADMIN_TIMEOUT)
+            // Caddy shuts down its previous admin HTTP server asynchronously after
+            // `POST /config/`, closing idle keep-alive sockets; dial fresh on the local
+            // unix socket so the post-load marker check does not hit a closed pool socket.
+            .pool_max_idle_per_host(0)
+            .unix_socket(socket)
+            .build()?)
+    }
+
+    async fn connect_if_available(socket: &Path, client: Client) -> Result<Option<Self>, Error> {
         if !matches!(
             tokio::time::timeout(Duration::from_secs(1), UnixStream::connect(socket)).await,
             Ok(Ok(_))
         ) {
             return Ok(None);
         }
-        Ok(Some(Self {
-            client: ployz_core::http_client_builder()
-                .timeout(ADMIN_TIMEOUT)
-                // Caddy shuts down its previous admin HTTP server asynchronously after
-                // `POST /config/`, closing idle keep-alive sockets; dial fresh on the local
-                // unix socket so the post-load marker check does not hit a closed pool socket.
-                .pool_max_idle_per_host(0)
-                .unix_socket(socket)
-                .build()?,
-        }))
+        Ok(Some(Self { client }))
     }
 
     async fn get(&self, path: &str) -> Result<String, Error> {
@@ -242,23 +244,63 @@ where
     LoadDown: FnMut() -> DownFuture,
     DownFuture: Future<Output = Result<BTreeSet<MachineId>, CorrosionError>>,
 {
+    let machines = crate::corrosion::MachineView::start(replicated.clone(), shutdown.child_token());
+    run_with_view(
+        machine,
+        replicated,
+        machines,
+        load_down,
+        config_file,
+        admin_socket,
+        host,
+        route_publishes,
+        route_hints,
+        shutdown,
+    )
+    .await
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each input comes from a separate daemon plane"
+)]
+pub(crate) async fn run_with_view<LoadDown, DownFuture>(
+    machine: Machine,
+    replicated: ReplicatedStore,
+    machines: crate::corrosion::MachineView,
+    load_down: LoadDown,
+    config_file: PathBuf,
+    admin_socket: PathBuf,
+    host: CaddyHost,
+    route_publishes: tokio::sync::watch::Sender<super::PublishedRoutes>,
+    route_hints: super::RouteHints,
+    shutdown: CancellationToken,
+) -> io::Result<()>
+where
+    LoadDown: FnMut() -> DownFuture,
+    DownFuture: Future<Output = Result<BTreeSet<MachineId>, CorrosionError>>,
+{
     prepare_directory(
         admin_socket
             .parent()
             .ok_or_else(|| io::Error::other("Caddy admin socket has no parent"))?,
     )?;
+    let client = AdminClient::client(&admin_socket).map_err(io::Error::other)?;
     Box::pin(super::watch_caddy_with_hints(
         machine,
         replicated,
+        machines,
         load_down,
         config_file,
         route_publishes,
         route_hints,
         shutdown,
         move || {
-            let (admin_socket, host) = (admin_socket.clone(), host.clone());
+            let (admin_socket, host, client) = (admin_socket.clone(), host.clone(), client.clone());
             async move {
-                if let Some(admin) = AdminClient::connect_if_available(&admin_socket).await? {
+                if let Some(admin) =
+                    AdminClient::connect_if_available(&admin_socket, client).await?
+                {
                     return Ok(Some(admin));
                 }
                 match host {
