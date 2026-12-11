@@ -290,7 +290,7 @@ async fn an_unacked_crash_survives_a_failed_post_and_is_posted_again() {
     assert_eq!(held(&outbox), [5, 9]);
     assert_eq!(sender.send_once().await, Sent::Progress);
     assert_eq!(held(&outbox), [] as [u64; 0]);
-    assert_eq!(sender.send_once().await, Sent::Idle);
+    assert_eq!(sender.send_once().await, Sent::Empty);
 
     let id = |ts: i64| format!("{}:{ts}", "b".repeat(64));
     assert_eq!(
@@ -325,7 +325,7 @@ async fn without_a_push_target_nothing_is_posted_and_the_crashes_wait() {
     let (collector, address) = Collector::serve(Vec::new()).await;
     let sender = Sender::new(outbox.clone(), &address, || false).unwrap();
 
-    assert_eq!(sender.send_once().await, Sent::Idle);
+    assert_eq!(sender.send_once().await, Sent::Unconnected);
     assert_eq!(held(&outbox), [5]);
     assert!(collector.event_ids().is_empty());
 }

@@ -2,7 +2,7 @@
 //! Collector's local receiver, which ships them to Cloud beside the metrics it scrapes.
 //!
 //! The Collector runs only on a Machine connected to Cloud, so elsewhere a send is
-//! refused and the reading is dropped.
+//! refused, the reading is dropped, and the next reading waits a minute.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -26,6 +26,7 @@ use crate::{dataset_layout::Place, observe::layout::StoreRoot};
 
 const INTERVAL: Duration = Duration::from_secs(10);
 const SEND_TIMEOUT: Duration = Duration::from_secs(2);
+const UNREACHABLE_PAUSE: Duration = Duration::from_secs(60);
 const ENDPOINT: &str = "http://127.0.0.1:4320/v1/metrics";
 
 pub(crate) async fn run(store: StoreRoot, docker: bollard::Docker) {
@@ -62,6 +63,10 @@ async fn emit_every_interval(store: StoreRoot, slow: watch::Receiver<SlowReading
                 tracing::debug!(status = %response.status(), "the Collector refused ployzd's metrics");
             }
             Ok(_) => {}
+            Err(error) if error.is_connect() => {
+                tokio::time::sleep(UNREACHABLE_PAUSE).await;
+                ticks.reset();
+            }
             Err(error) => tracing::debug!(%error, "cannot send ployzd's metrics to the Collector"),
         }
     }

@@ -24,6 +24,8 @@ use ployz_core::{
 };
 use tokio::{sync::mpsc, time::Instant};
 
+use crate::backoff::Doubling;
+
 use super::{
     clock::now_nanos,
     exit_ledger::{ExitLedger, Late},
@@ -35,7 +37,8 @@ use super::{
 };
 
 const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(60);
-const EVENTS_RETRY: Duration = Duration::from_secs(2);
+const EVENTS_RETRY_FLOOR: Duration = Duration::from_secs(2);
+const EVENTS_RETRY_CAP: Duration = Duration::from_secs(60);
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(5);
 const EXIT_CODE_ATTRIBUTE: &str = "exitCode";
 const SIGNAL_ATTRIBUTE: &str = "signal";
@@ -61,8 +64,10 @@ enum Next {
 }
 
 impl Events {
-    fn reconnecting() -> Self {
-        Self::Reconnecting(Instant::now() + EVENTS_RETRY)
+    fn reconnecting(backoff: &mut Doubling) -> Self {
+        let delay = backoff.take();
+        let jitter = delay.mul_f64(0.75 + fastrand::f64() / 2.0);
+        Self::Reconnecting(Instant::now() + jitter)
     }
 
     async fn next(&mut self) -> Next {
@@ -135,6 +140,7 @@ impl Harvester {
         let (inspected, mut inspections) = mpsc::unbounded_channel();
         let mut harvester = Self::new(docker, store, inspected, data_dir, crashes);
         let mut events = Events::Open(harvester.docker_events());
+        let mut reconnects = Doubling::between(EVENTS_RETRY_FLOOR, EVENTS_RETRY_CAP);
         harvester.rescan().await;
         harvester.finish_settlements();
         harvester.clean();
@@ -148,8 +154,11 @@ impl Harvester {
             tokio::select! {
                 Some((id, inspected)) = inspections.recv() => harvester.on_inspected(id, inspected),
                 next = events.next() => match next {
-                    Next::Event(message) => harvester.on_docker_event(message),
-                    Next::Lost => events = Events::reconnecting(),
+                    Next::Event(message) => {
+                        reconnects.reset();
+                        harvester.on_docker_event(message);
+                    }
+                    Next::Lost => events = Events::reconnecting(&mut reconnects),
                     Next::Reopen => {
                         events = Events::Open(harvester.docker_events());
                         harvester.rescan().await;

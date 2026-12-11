@@ -14,7 +14,7 @@ mod requests;
 mod token;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs, io,
     os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
@@ -26,11 +26,11 @@ use std::{
 };
 
 use ployz_core::{
-    labels,
+    ContainerId, labels,
     private_fs::{Existing, create_private_dir},
     scrub::SealedValues,
 };
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OnceCell};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -45,7 +45,8 @@ use config::Paths;
 
 pub(crate) use config::CRASH_RECEIVER;
 
-const TICK: Duration = Duration::from_secs(10);
+const TICK: Duration = Duration::from_secs(60);
+const RETRY: Duration = Duration::from_secs(10);
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(10);
 const HEALTH_RETRY: Duration = Duration::from_millis(200);
 const DEFAULT_TOKEN_SECONDS: i64 = 3_600;
@@ -67,6 +68,7 @@ struct Inner {
     salts: Salts,
     salts_retry_at: AtomicI64,
     http: reqwest::Client,
+    docker_root: OnceCell<PathBuf>,
     /// `None` once a Machine with no push target tore the Collector down.
     state: Mutex<Option<State>>,
 }
@@ -78,15 +80,18 @@ struct Connected {
 
 struct State {
     values: SealedValues,
+    /// The containers whose Sealed values `values` already holds, so a tick opens only new ones.
+    masked: HashSet<ContainerId>,
     inventoried: bool,
     refresh_token_at: Option<i64>,
     requests_loaded: Option<Vec<u8>>,
 }
 
 impl State {
-    const fn new() -> Self {
+    fn new() -> Self {
         Self {
             values: SealedValues::none(),
+            masked: HashSet::new(),
             inventoried: false,
             refresh_token_at: None,
             requests_loaded: None,
@@ -111,6 +116,7 @@ impl Collector {
                 .timeout(SALTS_TIMEOUT)
                 .build()
                 .unwrap_or_default(),
+            docker_root: OnceCell::new(),
             state: Mutex::new(Some(State::new())),
         })))
     }
@@ -135,6 +141,7 @@ impl Collector {
         tracing::warn!(error = %ployz_core::error_chain::inline(&error), "the Collector could not take a new Sealed value, so it is stopped");
         if let Some(state) = state.as_mut() {
             state.inventoried = false;
+            state.masked.clear();
         }
         inner.service().remove().await?;
         Ok(())
@@ -189,10 +196,15 @@ impl Inner {
         let Some(connected) = self.target() else {
             return self.tear_down(state).await;
         };
-        let mut found = self.values_of(container_labels)?;
-        if !state.as_ref().is_some_and(|state| state.inventoried) {
-            found.merge(self.live_values().await?);
-        }
+        let mut found = if state.as_ref().is_some_and(|state| state.inventoried) {
+            Unmasked {
+                values: SealedValues::none(),
+                containers: Vec::new(),
+            }
+        } else {
+            self.unmasked_values(None).await?
+        };
+        found.values.merge(self.values_of(container_labels)?);
         self.converge(state, &connected, found).await
     }
 
@@ -225,14 +237,14 @@ impl Inner {
         let mut state = self.state.lock().await;
         let converged = match self.target() {
             None => self.tear_down(&mut state).await,
-            Some(connected) => match self.live_values().await {
+            Some(connected) => match self.unmasked_values(state.as_ref()).await {
                 Ok(found) => self.converge(&mut state, &connected, found).await,
                 Err(error) => Err(error),
             },
         };
         if let Err(error) = converged {
             tracing::warn!(error = %ployz_core::error_chain::inline(&error), "the Collector is not converged");
-            return TICK;
+            return RETRY;
         }
         let Some(at) = state.as_ref().and_then(|state| state.refresh_token_at) else {
             return TICK;
@@ -241,14 +253,29 @@ impl Inner {
         TICK.min(Duration::from_secs(until.max(1)))
     }
 
-    /// Every Sealed value of every managed container, or an error where any of them
-    /// cannot be listed or opened, since a mask missing one would let it through.
-    async fn live_values(&self) -> Result<SealedValues, Error> {
-        let mut found = SealedValues::none();
-        for (_, container_labels) in self.docker.managed_containers().await? {
-            found.merge(self.values_of(&container_labels)?);
+    /// Every Sealed value of every managed container `state` has not masked yet, or an error
+    /// where any of them cannot be listed or opened, since a mask missing one would let it
+    /// through. Values only ever join the mask, so a container masked once stays masked.
+    async fn unmasked_values(&self, state: Option<&State>) -> Result<Unmasked, Error> {
+        let mut found = Unmasked {
+            values: SealedValues::none(),
+            containers: Vec::new(),
+        };
+        for (id, container_labels) in self.docker.managed_containers().await? {
+            if state.is_some_and(|state| state.inventoried && state.masked.contains(&id)) {
+                continue;
+            }
+            found.values.merge(self.values_of(&container_labels)?);
+            found.containers.push(id);
         }
         Ok(found)
+    }
+
+    async fn docker_root(&self) -> Result<&Path, Error> {
+        self.docker_root
+            .get_or_try_init(|| self.docker.docker_root())
+            .await
+            .map(PathBuf::as_path)
     }
 
     /// Stopping needs no values, so a Machine with no push target tears the Collector
@@ -263,21 +290,25 @@ impl Inner {
         Ok(())
     }
 
-    /// Brings the Collector to what `found` says, where `found` is every Sealed value
-    /// there is, so the mask it writes is never missing one.
+    /// Brings the Collector to what `found` says, where `found` with the values already
+    /// masked is every Sealed value there is, so the mask it writes is never missing one.
     async fn converge(
         &self,
         state: &mut Option<State>,
         connected: &Connected,
-        found: SealedValues,
+        found: Unmasked,
     ) -> Result<(), Error> {
         let Connected { identity, target } = connected;
         let service = self.service();
         let state = state.get_or_insert_with(State::new);
         state.inventoried = true;
-        state.values.merge(found);
-        let docker_root = self.docker.docker_root().await?;
-        let paths = Paths::under(&self.machine_root, &self.data_dir, &docker_root);
+        state.values.merge(found.values);
+        state.masked.extend(found.containers);
+        let paths = Paths::under(
+            &self.machine_root,
+            &self.data_dir,
+            self.docker_root().await?,
+        );
         for dir in [&paths.config, &paths.token, &paths.state] {
             create_private_dir(dir, Existing::Tighten).map_err(io::Error::from)?;
         }
@@ -328,6 +359,11 @@ impl Inner {
         state.requests_loaded = Some(requests.into_bytes());
         Ok(())
     }
+}
+
+struct Unmasked {
+    values: SealedValues,
+    containers: Vec<ContainerId>,
 }
 
 fn unix_seconds() -> i64 {

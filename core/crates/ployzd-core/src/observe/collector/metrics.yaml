@@ -27,6 +27,10 @@ receivers:
       http:
         endpoint: 127.0.0.1:4320
 processors:
+  # Scrapes and ployzd's own readings land within one interval of each other, so one
+  # flush per interval sends them in a single request.
+  batch/metrics:
+    timeout: 10s
   filter/containers:
     error_mode: ignore
     metrics:
@@ -43,11 +47,11 @@ service:
   pipelines:
     metrics/containers:
       receivers: [docker_stats]
-      processors: [memory_limiter, filter/containers, transform/metrics, batch]
+      processors: [memory_limiter, filter/containers, transform/metrics, batch/metrics]
       exporters: [otlp_http]
     metrics:
       receivers: [hostmetrics, otlp/ployzd]
-      processors: [memory_limiter, batch]
+      processors: [memory_limiter, batch/metrics]
       exporters: [otlp_http]
     traces:
       receivers: [otlp/ployzd]

@@ -30,7 +30,9 @@ use crate::{
 pub(in crate::observe) const CAP: usize = 1000;
 const BATCH: usize = 100;
 const RESERVED: &str = ".reserved";
-const TICK: Duration = Duration::from_secs(10);
+const UNCONNECTED_TICK: Duration = Duration::from_secs(60);
+/// A push wakes the sender, so this only bounds a wake it missed.
+const EMPTY_TICK: Duration = Duration::from_secs(300);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const BACKOFF_FLOOR: Duration = Duration::from_secs(1);
 const BACKOFF_CAP: Duration = Duration::from_secs(30);
@@ -404,7 +406,8 @@ fn render<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Vec<u8> {
 
 #[derive(Debug, PartialEq)]
 enum Sent {
-    Idle,
+    Empty,
+    Unconnected,
     Progress,
     Retry,
 }
@@ -438,26 +441,32 @@ impl<F: Fn() -> bool> Sender<F> {
     pub(in crate::observe) async fn run(self) {
         let mut backoff = Doubling::between(BACKOFF_FLOOR, BACKOFF_CAP);
         loop {
-            match self.send_once().await {
-                Sent::Progress => backoff.reset(),
-                Sent::Idle => {
+            let idle = match self.send_once().await {
+                Sent::Progress => {
                     backoff.reset();
-                    tokio::select! {
-                        () = self.outbox.wake.notified() => {}
-                        () = tokio::time::sleep(TICK) => {}
-                    }
+                    continue;
                 }
-                Sent::Retry => tokio::time::sleep(backoff.take()).await,
+                Sent::Retry => {
+                    tokio::time::sleep(backoff.take()).await;
+                    continue;
+                }
+                Sent::Empty => EMPTY_TICK,
+                Sent::Unconnected => UNCONNECTED_TICK,
+            };
+            backoff.reset();
+            tokio::select! {
+                () = self.outbox.wake.notified() => {}
+                () = tokio::time::sleep(idle) => {}
             }
         }
     }
 
     async fn send_once(&self) -> Sent {
         if !(self.connected)() {
-            return Sent::Idle;
+            return Sent::Unconnected;
         }
         let selected = match self.outbox.select(BATCH) {
-            Ok(selected) if selected.is_empty() => return Sent::Idle,
+            Ok(selected) if selected.is_empty() => return Sent::Empty,
             Ok(selected) => selected,
             Err(error) => {
                 tracing::warn!(%error, "cannot read the crash outbox");

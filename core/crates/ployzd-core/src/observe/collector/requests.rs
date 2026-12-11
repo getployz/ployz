@@ -45,11 +45,11 @@ struct Window<'a> {
     salt: &'a Salt,
 }
 
-fn requests_receiver() -> Value {
+fn requests_receiver(poll_interval: &str) -> Value {
     json!({
         "include": [format!("{REQUESTS_MOUNT}/access*.log")],
         "start_at": "end",
-        "poll_interval": "500ms",
+        "poll_interval": poll_interval,
         "storage": "file_storage",
         "operators": [{
             "type": "json_parser",
@@ -63,11 +63,12 @@ fn requests_receiver() -> Value {
 /// The Collector config that ships every access-log line of the sites Cloud lists. A line
 /// leaves the Machine with its client address already hashed into a visitor, so Cloud never
 /// holds one. Where Cloud lists no site the file is still read and every line dropped, so
-/// its checkpoint keeps up and a site turned on later counts nothing from while it was off.
+/// its checkpoint keeps up and a site turned on later counts nothing from while it was off,
+/// though only every 10 s, since nothing waits on a dropped line.
 pub(super) fn fragment(sites: &[(Namespace, Vec<Salt>)]) -> String {
     if sites.is_empty() {
         let config: Value = json!({
-            "receivers": { "filelog/requests": requests_receiver() },
+            "receivers": { "filelog/requests": requests_receiver("10s") },
             "processors": {
                 "filter/requests": {
                     "error_mode": "silent",
@@ -134,7 +135,7 @@ pub(super) fn fragment(sites: &[(Namespace, Vec<Salt>)]) -> String {
     pipeline.push("transform/visitors".to_owned());
     pipeline.push("batch".to_owned());
     let config: Value = json!({
-        "receivers": { "filelog/requests": requests_receiver() },
+        "receivers": { "filelog/requests": requests_receiver("500ms") },
         "processors": processors,
         "service": {
             "pipelines": {
