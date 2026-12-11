@@ -35,7 +35,7 @@ impl VolumeStorage {
         Ok((guard, self.held_imported(pool)?))
     }
 
-    /// [`Self::imported_pool`] for a read, which recovers only a Pool this Machine held.
+    /// [`Self::imported_pool`] for a read, admitted by [`super::pool::PoolStorage::observe`].
     async fn observed_pool(&self) -> Result<(std::fs::File, Option<MachinePool>)> {
         let guard = self.pool.lock_mutation().await?;
         let pool = self.pool.observe().await?;

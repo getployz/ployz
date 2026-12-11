@@ -376,9 +376,9 @@ case "$*" in
     done
     ;;
   'list -Hp -t snapshot -o name,guid,creation,userrefs -S createtxg -r '*)
-    require "${{11}}"
+    require "${{10}}"
     for d in tank/ployz tank/ployz/data tank/ployz/data/child tank/ployz/sibling tank/ployz/{seed}; do
-      case "$d" in "${{11}}"|"${{11}}"/*) ;; *) continue ;; esac
+      case "$d" in "${{10}}"|"${{10}}"/*) ;; *) continue ;; esac
       exists "$d" || continue
       f='{props}'/"$d/snapshots"
       h='{props}'/"$d/holds"
