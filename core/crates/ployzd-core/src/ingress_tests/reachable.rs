@@ -133,6 +133,7 @@ fn pass_beside(
         &containers,
         incomplete,
         &BTreeMap::new(),
+        &BTreeMap::new(),
         &reach,
         &KeptNames::default(),
     );
@@ -372,6 +373,7 @@ fn an_unsigned_copy_of_a_kept_name_publishes_no_hostname_once_its_signed_copies_
         &local(),
         &service_containers([free]),
         &BTreeSet::new(),
+        &BTreeMap::new(),
         &BTreeMap::new(),
         &Reach::new(machine('a')),
         &kept,

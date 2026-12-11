@@ -843,8 +843,9 @@ fn reverse_proxy(endpoints: &[IngressEndpoint], door: Door) -> Value {
             "X-Forwarded-Host": ["{http.request.hostport}"],
             "X-Forwarded-Proto": [scheme],
         }}},
-        // A slow upstream holds more requests open, so least_conn sends it fewer new ones.
-        "load_balancing": {"selection_policy": {"policy": "least_conn"}, "retries": retries(endpoints.len())},
+        // Prefer same-region upstreams when a Service spans Regions; otherwise a slow
+        // upstream holds more requests open, so least_conn sends it fewer new ones.
+        "load_balancing": {"selection_policy": selection_policy(endpoints), "retries": retries(endpoints.len())},
         // Passive health checking: an upstream failing max_fails requests within
         // fail_duration is skipped until they expire, so one stray error never ejects a
         // Service's only upstream.
@@ -864,6 +865,28 @@ fn reverse_proxy(endpoints: &[IngressEndpoint], door: Door) -> Value {
 }
 
 const MAX_FAILS: usize = 2;
+const LOCAL_REGION_WEIGHT: u32 = 100;
+const REMOTE_REGION_WEIGHT: u32 = 1;
+
+fn selection_policy(endpoints: &[IngressEndpoint]) -> Value {
+    let has_local = endpoints.iter().any(|endpoint| endpoint.local_region);
+    let has_remote = endpoints.iter().any(|endpoint| !endpoint.local_region);
+    if has_local && has_remote {
+        let weights: Vec<u32> = endpoints
+            .iter()
+            .map(|endpoint| {
+                if endpoint.local_region {
+                    LOCAL_REGION_WEIGHT
+                } else {
+                    REMOTE_REGION_WEIGHT
+                }
+            })
+            .collect();
+        json!({"policy": "weighted_round_robin", "weights": weights})
+    } else {
+        json!({"policy": "least_conn"})
+    }
+}
 
 /// A fenced upstream refuses each dial at once and so holds no request, which `least_conn`
 /// then prefers until passive health skips it after [`MAX_FAILS`] failures: `d` fenced
