@@ -1076,6 +1076,97 @@ async fn a_failed_entry_hands_over_at_once_and_only_dials_beside_a_live_one() {
     assert_eq!(*connector.abandoned.lock().unwrap(), [1]);
 }
 
+#[tokio::test(start_paused = true)]
+async fn equal_tier_remote_entries_spread_while_preserving_tier_order() {
+    let management: Vec<Connection> = (1u8..=4)
+        .map(|byte| {
+            let capability = ployz_core::ManagementCapability::new(
+                ployz_core::ManagementIdentity::from_bytes([byte; 32]),
+                [byte; 32],
+            );
+            Connection::management(capability.to_secret_string()).unwrap()
+        })
+        .collect();
+    let ssh: Vec<Connection> = (1..=3)
+        .map(|n| Connection::ssh(SshDestination::parse(format!("user@host-{n}")).unwrap()))
+        .collect();
+
+    let mut chosen_management = std::collections::BTreeSet::new();
+    for _ in 0..32 {
+        let mut entries: Vec<_> = management
+            .iter()
+            .cloned()
+            .map(|c| (c, Scripted::Confirms))
+            .collect();
+        entries.extend(ssh.iter().cloned().map(|c| (c, Scripted::Confirms)));
+        let connector = ScriptedConnector::new(entries);
+        let client = connect_selected_with(connector.selected(), connector.clone())
+            .await
+            .unwrap();
+        let dialed = connector.dials.lock().unwrap();
+        assert_eq!(dialed.len(), 1);
+        let picked = dialed.first().unwrap().index;
+        assert!(
+            picked < management.len(),
+            "higher-priority Management tier must run before Ssh fallback"
+        );
+        assert_eq!(Some(client.connection()), management.get(picked));
+        chosen_management.insert(picked);
+    }
+    assert!(
+        chosen_management.len() > 1,
+        "equal Management entries should spread across calls"
+    );
+
+    let mut chosen_ssh = std::collections::BTreeSet::new();
+    for _ in 0..32 {
+        let mut entries: Vec<_> = management
+            .iter()
+            .cloned()
+            .map(|c| (c, Scripted::Fails))
+            .collect();
+        entries.extend(ssh.iter().cloned().map(|c| (c, Scripted::Confirms)));
+        let connector = ScriptedConnector::new(entries);
+        let client = connect_selected_with(connector.selected(), connector.clone())
+            .await
+            .unwrap();
+        let dialed = connector.dials.lock().unwrap();
+        assert_eq!(dialed.len(), management.len() + 1);
+        assert!(
+            dialed
+                .iter()
+                .take(management.len())
+                .all(|d| d.index < management.len()),
+            "every Management entry must be tried before falling back to Ssh"
+        );
+        let picked = dialed.last().unwrap().index;
+        assert!(picked >= management.len());
+        assert_eq!(
+            Some(client.connection()),
+            ssh.get(picked - management.len())
+        );
+        chosen_ssh.insert(picked);
+    }
+    assert_eq!(
+        chosen_ssh,
+        std::collections::BTreeSet::from([management.len()]),
+        "Ssh entries should preserve deterministic context order (founder first)"
+    );
+
+    for _ in 0..8 {
+        let entries: Vec<_> = management
+            .iter()
+            .cloned()
+            .map(|c| (c, Scripted::Confirms))
+            .collect();
+        let connector = ScriptedConnector::new(entries);
+        let client = connect_selected_in_order(connector.selected(), connector.clone())
+            .await
+            .unwrap();
+        assert_eq!(Some(client.connection()), management.first());
+    }
+}
+
 #[test]
 fn a_dropped_connection_keeps_the_network_reason_as_the_deepest_cause() {
     #[derive(Debug, thiserror::Error)]

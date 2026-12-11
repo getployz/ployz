@@ -2825,3 +2825,123 @@ fn a_build_refused_after_its_rule_ended_says_the_rule_was_revoked() {
         "builds are turned off"
     );
 }
+
+#[tokio::test]
+async fn a_no_op_deploy_skips_checking_ingress_while_a_real_deploy_checks_it() {
+    use crate::sdk::test_support as support;
+    use ployz_store::{
+        CreateProject, CreateService, EnvironmentRef, OrganizationId, ProjectId, ProjectName,
+        SealingKey, ServiceLineageId,
+    };
+
+    let store =
+        Arc::new(ConfigStore::open("sqlite::memory:", SealingKey::new(b"test").unwrap()).unwrap());
+    let actor = Actor::system(OrganizationId::parse("test").unwrap());
+    store
+        .write(
+            &actor,
+            &CreateProject {
+                id: ProjectId::parse("00000000-0000-4000-8000-000000000001").unwrap(),
+                name: ProjectName::parse("app").unwrap(),
+                default_environment: environment(),
+                region: None,
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            &actor,
+            &CreateService {
+                id: ServiceLineageId::parse("00000000-0000-4000-8000-000000000005").unwrap(),
+                environment: EnvironmentRef::default(),
+                name: ServiceName::parse("web").unwrap(),
+                image: Some("alpine:3.23".into()),
+                template: None,
+            },
+        )
+        .unwrap();
+
+    let machine = support::machine('a', "web-1");
+
+    // Real deploy: no container running yet -> runs operations and checks ingress.
+    let (run, claimed) = redeploy(&store, &actor, 50, &[], &"0".repeat(40)).await;
+    let spec = claimed.intent.target.first().unwrap().clone();
+    let service = support::DeployService::new(machine.clone());
+    let (address, server) = support::listening(service).await;
+    let session = crate::sdk::connect_connections(
+        vec![Connection::tcp(address)],
+        Arc::new(SystemConnector::default()),
+    )
+    .await
+    .unwrap();
+    run.execute(
+        &session,
+        claimed,
+        Vec::new(),
+        BTreeMap::new(),
+        &BTreeMap::new(),
+    )
+    .await
+    .unwrap();
+    session.close().await;
+    server.abort();
+    let real = store
+        .read(
+            &actor,
+            &DeploymentQuery {
+                id: run.deployment.clone(),
+            },
+        )
+        .unwrap();
+    assert!(
+        real.steps
+            .iter()
+            .any(|step| step.name == StepName::CheckingIngress),
+        "a deploy with cluster work must check ingress: {:?}",
+        real.steps
+    );
+
+    // No-op deploy: matching running container already present -> skips CheckingIngress.
+    let (run, claimed) = redeploy(&store, &actor, 51, &[], &"0".repeat(40)).await;
+    let service = support::DeployService::new(machine.clone());
+    let mut running =
+        support::running_container_in(&machine, &spec, claimed.intent.namespace.as_str(), 'c');
+    running
+        .try_update(|parts| parts.rotation = Some(ployz_core::CopyRotation::In))
+        .unwrap();
+    service.listed_containers().lock().unwrap().push(running);
+    let (address, server) = support::listening(service).await;
+    let session = crate::sdk::connect_connections(
+        vec![Connection::tcp(address)],
+        Arc::new(SystemConnector::default()),
+    )
+    .await
+    .unwrap();
+    run.execute(
+        &session,
+        claimed,
+        Vec::new(),
+        BTreeMap::new(),
+        &BTreeMap::new(),
+    )
+    .await
+    .unwrap();
+    session.close().await;
+    server.abort();
+    let noop = store
+        .read(
+            &actor,
+            &DeploymentQuery {
+                id: run.deployment.clone(),
+            },
+        )
+        .unwrap();
+    assert!(
+        !noop
+            .steps
+            .iter()
+            .any(|step| step.name == StepName::CheckingIngress),
+        "a no-op deploy must skip checking_ingress: {:?}",
+        noop.steps
+    );
+}

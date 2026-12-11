@@ -146,11 +146,14 @@ pub async fn connect_selected_in_order(
 }
 
 async fn connect_selected(
-    selected: SelectedConnections,
+    mut selected: SelectedConnections,
     connector: Arc<dyn Connector>,
     race: bool,
     expect: Option<&ClusterExpectation>,
 ) -> Result<Client, ConnectError> {
+    if race {
+        spread_remote_tiers(&mut selected.connections);
+    }
     let mut failures = BTreeMap::new();
     {
         let (source, connector) = (&selected.source, &connector);
@@ -238,6 +241,33 @@ async fn connect_selected(
         reached,
         last: last_error.map(Box::new),
     })
+}
+
+fn spread_remote_tiers(connections: &mut [Connection]) {
+    let mut seed = None;
+    for tier in connections.chunk_by_mut(|left, right| {
+        std::mem::discriminant(left.transport()) == std::mem::discriminant(right.transport())
+    }) {
+        if tier.len() > 1
+            && tier.first().is_some_and(|connection| {
+                matches!(connection.transport(), Transport::Management(_))
+            })
+        {
+            let state = seed.get_or_insert_with(|| uuid::Uuid::new_v4().as_u128() as u64);
+            shuffle(tier, state);
+        }
+    }
+}
+
+fn shuffle<T>(values: &mut [T], state: &mut u64) {
+    for upper in (1..values.len()).rev() {
+        *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = *state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^= z >> 31;
+        values.swap(upper, (z as usize) % (upper + 1));
+    }
 }
 
 /// Select a management connection under [`DEFAULT_SSH_TIMEOUT`].
