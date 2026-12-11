@@ -7,6 +7,7 @@ import { Button } from "#/components/ui/button";
 import { buttonVariants } from "#/components/ui/button-variants";
 import { Spinner } from "#/components/ui/spinner";
 import { AddPasskeyFailed } from "#/modules/passkeys/add-passkey-failed";
+import { carriedIntent, IntentSearch } from "#/modules/onboarding/intent";
 import { onward, requireNoPasskey } from "#/modules/passkeys/passkeys.route-data";
 import { useAddPasskey } from "#/modules/passkeys/use-add-passkey";
 
@@ -15,9 +16,9 @@ import { useAddPasskey } from "#/modules/passkeys/use-add-passkey";
  * page sends them on once they do.
  */
 export const Route = createFileRoute("/_protected/cloud/passkey")({
-  validateSearch: Schema.toStandardSchemaV1(Schema.Struct({ template: Schema.optional(Schema.String) })),
-  loaderDeps: ({ search }) => ({ template: search.template }),
-  loader: ({ context, deps }) => requireNoPasskey(context, deps.template),
+  validateSearch: Schema.toStandardSchemaV1(IntentSearch),
+  loaderDeps: ({ search }) => ({ intent: carriedIntent(search) }),
+  loader: ({ context, deps }) => requireNoPasskey(context, deps.intent),
   component: PasskeyPage,
 });
 
@@ -29,9 +30,9 @@ const REASONS = [
 
 function PasskeyPage() {
   const navigate = useNavigate();
-  const { template } = Route.useSearch();
+  const intent = Route.useSearch();
   const signOut = useSignOut();
-  const { add, failure } = useAddPasskey({ onAdded: () => void navigate(onward(template)) });
+  const { add, failure } = useAddPasskey({ onAdded: () => void navigate(onward(intent)) });
   return (
     <div className="flex min-h-dvh flex-col">
       <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3 md:px-4">

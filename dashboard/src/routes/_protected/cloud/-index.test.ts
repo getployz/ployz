@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { Route } from "./index";
 
 it.each([
-  ["/cloud?welcome=true", "/cloud/acme/~/setup"],
+  ["/cloud?welcome=true", "/cloud/acme/welcome"],
   ["/cloud", "/cloud/acme/~"],
   ["/cloud?welcome=false", "/cloud/acme/~"],
 ])("redirects %s to %s", async (entry, destination) => {

@@ -3,6 +3,7 @@ import { createFileRoute, Outlet, retainSearchParams, useMatches, useNavigate, u
 import { Schema } from "effect";
 import { useOrganizationChanges } from "#/collections/org-changes.stream";
 import { requireOrganizationWithOrgStore } from "#/modules/organization/organization.route-data";
+import { carriedIntent, IntentSearch } from "#/modules/onboarding/intent";
 import { DashboardShell } from "#/components/shell/dashboard-shell";
 import type { DashboardScope } from "#/components/shell/dashboard-navigation-model";
 import { rememberSelectedOrganization, useOrganizationName } from "#/modules/organization/organization-state.queries";
@@ -13,21 +14,21 @@ import { setPostHogOrganization } from "#/modules/analytics/posthog";
 /**
  * `chat` names the open agent thread; it rides along every Organization page so the sidebar stays put.
  * `inbox=needs-you` opens the Inbox, the page an agent's approval link sends a person to.
- * `template` is the catalog template a Deploy link asked for; the passkey and Setup gates keep it.
+ * `template`, `image` and `repo` are what a Deploy link asked for; the passkey and onboarding gates keep it.
  */
 const OrganizationSearch = Schema.Struct({
   chat: Schema.optional(Schema.String),
   inbox: Schema.optional(Schema.String),
-  template: Schema.optional(Schema.String),
+  ...IntentSearch.fields,
 });
 
 export const Route = createFileRoute("/_protected/cloud/$organizationSlug")({
   validateSearch: Schema.toStandardSchemaV1(OrganizationSearch),
   search: { middlewares: [retainSearchParams(["chat"])] },
-  loaderDeps: ({ search }) => ({ template: search.template }),
+  loaderDeps: ({ search }) => ({ intent: carriedIntent(search) }),
   loader: async ({ params, context, location, deps }) => {
-    const organization = await requireOrganizationWithOrgStore(context, params.organizationSlug, location.pathname, deps.template);
-    return { organizationId: organization.id, access: organization.access };
+    const organization = await requireOrganizationWithOrgStore(context, params.organizationSlug, location.pathname, deps.intent);
+    return { organizationId: organization.id, access: organization.access, onboarding: organization.access === "member" && !organization.setupCompleted };
   },
   component: RouteComponent,
 });
@@ -59,10 +60,11 @@ function OrganizationLayout() {
   const { organizationSlug } = Route.useParams();
   const { projectSlug, environmentSlug } = useParams({ strict: false });
   const { chat } = Route.useSearch();
-  const { access } = Route.useLoaderData();
+  const { access, onboarding } = Route.useLoaderData();
   const organizationName = useOrganizationName(organizationSlug);
   const navigate = useNavigate();
-  const bare = useMatches({ select: (matches) => matches.some((match) => match.staticData.bare === true) });
+  // Onboarding is the page alone: nothing else opens until it finishes.
+  const bare = useMatches({ select: (matches) => matches.some((match) => match.staticData.bare === true) }) || onboarding;
   const scope: DashboardScope = projectSlug && environmentSlug
     ? { kind: "environment", organizationSlug, projectSlug, environmentSlug }
     : { kind: "all", organizationSlug };

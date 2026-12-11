@@ -211,6 +211,9 @@ const STEPS: readonly { readonly step: InstallStep; readonly label: string; read
 
 const PENDING_JOIN_POLL_MS = 5_000;
 
+/** How long the line waits for any Server before it says what usually went wrong. */
+const STALL_MS = 3 * 60_000;
+
 function Timeline({ organizationSlug, progress, founding }: { organizationSlug: string; progress: InstallCodeProgress | undefined; founding: boolean }) {
   const all = progress?.servers ?? [];
   const claimed = all.filter((candidate) => !candidate.joined && candidate.machineId !== null);
@@ -220,6 +223,7 @@ function Timeline({ organizationSlug, progress, founding }: { organizationSlug: 
   const at = installStep(server);
   const current = at === null ? 0 : STEPS.findIndex(({ step }) => step === at);
   const joined = all.filter((candidate) => candidate.joined).length;
+  const stalled = useStalled(at === null);
   return (
     <div className="flex flex-col gap-2">
       {all.length > 1 ? <p className="text-sm text-muted-foreground">{joined} of {all.length} joined</p> : null}
@@ -240,8 +244,25 @@ function Timeline({ organizationSlug, progress, founding }: { organizationSlug: 
           );
         })}
       </ol>
+      {stalled ? (
+        <p role="status" className="text-sm text-muted-foreground animate-in fade-in-0 duration-300">
+          Still waiting? The server needs root, Linux and outbound HTTPS.
+        </p>
+      ) : null}
     </div>
   );
+}
+
+/** Whether `waiting` has held for STALL_MS. */
+function useStalled(waiting: boolean) {
+  const [stalled, setStalled] = useState(false);
+  useEffect(() => {
+    setStalled(false);
+    if (!waiting) return;
+    const timer = setTimeout(() => setStalled(true), STALL_MS);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+  return stalled;
 }
 
 function ApproveStep({ organizationSlug, pending }: { organizationSlug: string; pending: PendingJoin }) {

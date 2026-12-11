@@ -26,6 +26,7 @@ import {
 import { Button } from "#/components/ui/button";
 import { prefersReducedMotion } from "#/lib/motion";
 import { BottomBar } from "./BottomBar";
+import { OnboardingReady } from "./OnboardingReady";
 import { BrokenReferences } from "./broken-references";
 import {
   CANVAS_MAX_ZOOM,
@@ -992,6 +993,7 @@ function useRefitOnWidthChange(enabled: boolean) {
 function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const ref = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM }).store;
+  const { onboarding } = useLoaderData({ from: "/_protected/cloud/$organizationSlug" });
   const { diff } = store;
   const placements = useStagedPlacements(params.organizationSlug, ref, diff.environment.id, store.volumes);
   const storeGroups = reviewGroups(diff, store.services.map(({ service }) => service), store.region);
@@ -1052,6 +1054,26 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
       if (first) setAdmitted(first);
     }).finally(() => { shipping.current = false; });
   };
+  if (onboarding) {
+    const deployable = changes(groups) > 0 || undeployedSave !== null || pausedServices.length > 0;
+    return (
+      <>
+        <OnboardingReady
+          environment={ref}
+          services={store.services.map(({ service }) => service)}
+          empty={store.services.length === 0}
+          staged={deployable}
+          admitting={busy.has("saving") || busy.has("deploying") || actions.preparingDeploy || actions.signing || actions.review !== null}
+          inFlight={deployments?.in_flight ?? []}
+          latest={deployments?.latest}
+          progress={progress}
+          noServers={noServers}
+          onDeploy={() => deploy("", { noPrune: false })}
+        />
+        {actions.dialog}
+      </>
+    );
+  }
   return (
     <>
       <BottomBar

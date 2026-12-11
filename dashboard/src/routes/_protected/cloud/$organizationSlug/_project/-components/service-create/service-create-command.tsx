@@ -60,8 +60,19 @@ import { catalogTemplatesOptions, templateSpecOptions, useCatalogTemplates } fro
 import type { CatalogTemplate } from "#/modules/template-catalog/template-catalog";
 import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
 import { useNewEnvironmentRegion } from "#/modules/machines/server-regions.hooks";
+import { resolvePublicGithubRepositoryServerFn } from "#/modules/github/github.functions";
+import type { Intent } from "#/modules/onboarding/intent";
 
 type Panel = { kind: CreatePanel } | { kind: "template-configure"; template: TemplateSpec };
+
+function intentPanel(intent: Intent): CreatePanel | null {
+  switch (intent.kind) {
+    case "template": return "template";
+    case "image": return "image";
+    case "repo": return "git";
+    case "none": return null;
+  }
+}
 type CreateMode = "project" | "service";
 
 function pickerPresentation(panel: Panel, mode: CreateMode) {
@@ -90,7 +101,10 @@ type ProjectCommandProps = {
   mode?: "project";
   organizationSlug: string;
   initialPanel?: CreatePanel;
-  templateId?: string;
+  /** What a Deploy link asked for: its picker opens on it. */
+  intent?: Intent;
+  /** Onboarding stages the intent without asking where it can, and lands on the canvas. */
+  onboarding?: boolean;
 };
 
 type ServiceCommandProps = {
@@ -116,19 +130,20 @@ type ServiceCreateCommandProps = ProjectCommandProps | ServiceCommandProps;
 
 type RootPanelProps = {
   mode: CreateMode;
+  emptyProject: boolean;
   organizationSlug: string;
   onSelectItem: (item: CreateMenuItem) => void;
   isPending: boolean;
 };
 
-function RootPanel({ mode, organizationSlug, onSelectItem, isPending }: RootPanelProps) {
+function RootPanel({ mode, emptyProject, organizationSlug, onSelectItem, isPending }: RootPanelProps) {
   const { queryClient, sessionId } = useCollectionScope();
   const [chosen, setChosen] = useState<CreateMenuItem["id"] | null>(null);
   // "GitHub repository" is one tap away: its picker opens with repositories already read.
   useEffect(() => {
     preloadGithubRepos({ queryClient, sessionId, organizationSlug });
   }, [queryClient, sessionId, organizationSlug]);
-  const items = getCreateMenuItems({ includeEmptyProject: mode === "project" }).filter(({ id, panel }) =>
+  const items = getCreateMenuItems({ includeEmptyProject: emptyProject }).filter(({ id, panel }) =>
     mode === "service" || panel || id === "empty-project",
   );
   return (
@@ -330,6 +345,7 @@ function useServiceCreateActions({
   const collectionScope = useCollectionScope();
   const navigate = useNavigate();
   const markHere = useStillHere();
+  const landsOnCanvas = props.mode !== "service" && props.onboarding === true;
   const createStoreService = useCreateStoreService(props.organizationSlug);
   const installTemplate = useInstallTemplate(props.organizationSlug);
   // Holds the project a failed command already created, so any retry, from any panel, reuses it.
@@ -406,6 +422,7 @@ function useServiceCreateActions({
 
   async function navigateToEnvironment(target: CreationTarget) {
     await navigate({
+      replace: landsOnCanvas,
       to: ENVIRONMENT_INDEX_ROUTE_TO,
       params: {
         organizationSlug: props.organizationSlug,
@@ -448,7 +465,7 @@ function useServiceCreateActions({
         return;
       }
       if (!stillHere()) return;
-      if (created.grouped) {
+      if (created.grouped || landsOnCanvas) {
         await navigateToEnvironment(target);
         return;
       }
@@ -510,9 +527,11 @@ function useServiceCreateActions({
 
 export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
   const mode: CreateMode = props.mode === "service" ? "service" : "project";
-  const [linkedTemplate, setLinkedTemplate] = useState(props.mode === "service" ? undefined : props.templateId);
-  const [panel, setPanel] = useState<Panel>({ kind: linkedTemplate ? "template" : props.initialPanel ?? "root" });
-  const [query, setQuery] = useState("");
+  const intent: Intent = props.mode === "service" ? { kind: "none" } : props.intent ?? { kind: "none" };
+  const onboarding = props.mode !== "service" && props.onboarding === true;
+  const [linkedTemplate, setLinkedTemplate] = useState(intent.kind === "template" ? intent.template : undefined);
+  const [panel, setPanel] = useState<Panel>({ kind: intentPanel(intent) ?? props.initialPanel ?? "root" });
+  const [query, setQuery] = useState(intent.kind === "repo" ? intent.repo : "");
   const presentation = pickerPresentation(panel, mode);
   const sealingBlocked = useSealingBlock(props.organizationSlug);
   const {
@@ -533,12 +552,48 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
     ...templateSpecOptions(linkedTemplate ?? ""),
     enabled: linkedTemplate !== undefined,
   });
+  // Onboarding stages what the link asked for without asking: a template unless it needs an answer, an image, a public
+  // repository. Anything it can't stage opens its picker, where a template asks or GitHub connects.
+  const [staging, setStaging] = useState(onboarding && intent.kind !== "none");
+  const staged = useRef(false);
   useEffect(() => {
-    if (linkedTemplate === undefined || linked === undefined) return;
+    if (linkedTemplate === undefined || linked === undefined || (onboarding && isPending)) return;
     setLinkedTemplate(undefined);
-    if (linked.ok) openTemplateConfigure(linked.value);
-    else toast.error(linked.message);
-  }, [linkedTemplate, linked, openTemplateConfigure]);
+    if (!linked.ok) {
+      setStaging(false);
+      toast.error(linked.message);
+    } else if (onboarding && !requiresConfigureForm(linked.value)) {
+      void createTemplate(linked.value).finally(() => setStaging(false));
+    } else {
+      setStaging(false);
+      openTemplateConfigure(linked.value);
+    }
+  }, [linkedTemplate, linked, openTemplateConfigure, onboarding, isPending, createTemplate]);
+  useEffect(() => {
+    if (!onboarding || isPending || staged.current) return;
+    if (intent.kind === "image") {
+      staged.current = true;
+      void createServiceFromSource({ type: "image", image: intent.image }).finally(() => setStaging(false));
+    }
+    if (intent.kind === "repo") {
+      staged.current = true;
+      void resolvePublicGithubRepositoryServerFn({ data: { repository: intent.repo } })
+        .then(({ fullName, defaultBranch }) => createServiceFromSource({ type: "git", repository: fullName, branch: defaultBranch }))
+        .catch(() => undefined)
+        .finally(() => setStaging(false));
+    }
+  }, [onboarding, isPending, intent, createServiceFromSource]);
+
+  if (staging) {
+    const name = intent.kind === "template" ? (linked?.ok ? linked.value.name : intent.template)
+      : intent.kind === "image" ? intent.image : intent.kind === "repo" ? intent.repo : "";
+    return (
+      <p role="status" className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+        <Spinner className="shrink-0" />
+        <span className="truncate">Setting up {name}…</span>
+      </p>
+    );
+  }
 
   return (
     <div
@@ -572,6 +627,7 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
       {panel.kind === "image" ? (
         <ImageSelector
           disabled={isPending}
+          initialImage={intent.kind === "image" ? intent.image : undefined}
           onBack={() => setActivePanel("root")}
           onSelectImage={(image) => {
             void createServiceFromSource({ type: "image", image });
@@ -604,7 +660,7 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
           }}
         />
       ) : (
-      <SourcePickerLayout title={presentation.title}>
+      <SourcePickerLayout title={onboarding ? null : presentation.title}>
       <Command key={panel.kind} shouldFilter={panel.kind === "root" || panel.kind === "template"} className="gap-3 p-0">
         <SourcePickerInput
             onBack={
@@ -627,6 +683,7 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
           {panel.kind === "root" ? (
             <RootPanel
               mode={mode}
+              emptyProject={mode === "project" && !onboarding}
               organizationSlug={props.organizationSlug}
               onSelectItem={selectCreateItem}
               isPending={isPending}

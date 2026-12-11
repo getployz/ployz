@@ -31,32 +31,8 @@ export function trafficPlanOf(row: Pick<OrganizationSetupRow, "traffic" | "tunne
   return null;
 }
 
-export type SetupStep = "traffic" | "server" | "github" | "app";
-
-/** What Setup knows: each fact comes from where Cloud keeps it, never from the page. */
-export type SetupFacts = {
-  /** A Cluster exists, so its doors are chosen already and Servers › Public networking changes them. */
-  readonly cluster: boolean;
-  readonly plan: TrafficPlan | null;
-  readonly servers: number;
-  readonly githubAccounts: number;
-};
-
-/** Each step's state, and the one step Setup opens: the first required step not done, else the first optional one left. */
-export function setupProgress(facts: SetupFacts, skipped: ReadonlySet<SetupStep>) {
-  const done = {
-    traffic: facts.cluster || facts.plan !== null,
-    server: facts.servers > 0,
-    github: facts.githubAccounts > 0,
-    app: false,
-  } satisfies Record<SetupStep, boolean>;
-  const order: readonly SetupStep[] = ["traffic", "server", "github", "app"];
-  const next = order.find((step) => !done[step] && !skipped.has(step)) ?? "app";
-  return { done, next, canFinish: done.traffic };
-}
-
-/** Why Setup can't finish yet, in the words the page and the server both use; null when it can. */
-export function finishRefusal(facts: Pick<SetupFacts, "cluster" | "plan">) {
+/** Why onboarding can't finish yet; null when it can. `cluster`: a Cluster exists, so its doors are chosen already. */
+export function finishRefusal(facts: { readonly cluster: boolean; readonly plan: TrafficPlan | null }) {
   if (!facts.cluster && facts.plan === null) return "Choose how visitors reach your apps first.";
   return null;
 }

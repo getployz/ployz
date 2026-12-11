@@ -1,5 +1,6 @@
 import { notFound, redirect } from "@tanstack/react-router";
 import { prefetchOrgStore, type RouteDataContext } from "#/collections/route-data";
+import { carriedIntent, type IntentSearch } from "#/modules/onboarding/intent";
 import { organizationStateQueryOptions } from "./organization-state.queries";
 
 export async function requireOrganization(context: RouteDataContext, organizationSlug: string) {
@@ -9,20 +10,20 @@ export async function requireOrganization(context: RouteDataContext, organizatio
 }
 
 /**
- * Starts Org Store readiness in parallel with the Organization gate, then enforces passkey/setup
+ * Starts Org Store readiness in parallel with the Organization gate, then enforces passkey/onboarding
  * redirects before awaiting the Org Store (suppressing background errors if a redirect is thrown).
  */
 export async function requireOrganizationWithOrgStore(
   context: RouteDataContext,
   organizationSlug: string,
   pathname: string,
-  template: string | undefined,
+  intent: IntentSearch,
 ) {
   const orgStoreReady = prefetchOrgStore(context, organizationSlug);
   try {
     const organization = await requireOrganization(context, organizationSlug);
-    requirePasskey(organization, template);
-    requireSetup(organization, pathname, template);
+    requirePasskey(organization, intent);
+    requireOnboarding(organization, pathname, intent);
     await orgStoreReady;
     return organization;
   } catch (error) {
@@ -33,23 +34,47 @@ export async function requireOrganizationWithOrgStore(
 
 /**
  * A passkey comes before any Organization: a member without one lands on the passkey page from every page of every
- * Organization, carrying the template a Deploy link asked for. Support staff look in without one.
+ * Organization, carrying what they came to deploy. Support staff look in without one.
  */
-export function requirePasskey(organization: { readonly access: "member" | "support"; readonly hasPasskey: boolean }, template?: string) {
-  if (organization.access === "member" && !organization.hasPasskey) throw redirect({ to: "/cloud/passkey", search: { template }, replace: true });
+export function requirePasskey(organization: { readonly access: "member" | "support"; readonly hasPasskey: boolean }, intent: IntentSearch) {
+  if (organization.access === "member" && !organization.hasPasskey) throw redirect({ to: "/cloud/passkey", search: carriedIntent(intent), replace: true });
+}
+
+/** The first segments under an Organization that aren't a Project's name. */
+const ORGANIZATION_PAGES = new Set(["", "~", "new", "welcome", "approve"]);
+
+/**
+ * What an Organization that hasn't finished onboarding may open: the welcome page, an approval link, and its Projects'
+ * pages, where the ready card stands over the canvas. Everything else, including any page added later, opens welcome.
+ */
+export function opensWhileOnboarding(organizationSlug: string, pathname: string) {
+  const base = `/cloud/${organizationSlug}/`;
+  if (!pathname.startsWith(base)) return false;
+  const [first = "", ...rest] = pathname.slice(base.length).split("/");
+  if (first === "welcome") return rest.every((segment) => segment === "");
+  if (first === "approve") return rest.length > 0;
+  return !ORGANIZATION_PAGES.has(first);
 }
 
 /**
- * Setup is a gate: a member lands on it from every page of an Organization that hasn't finished it, and leaves it once it
- * has. Support staff look in without it.
+ * Onboarding is a gate: a member of an Organization that hasn't finished it lands on the welcome page from every page
+ * but the few it allows, carrying what they came to deploy, and leaves welcome once it has. Support staff look in
+ * without it.
  */
-export function requireSetup(organization: { readonly slug: string; readonly access: "member" | "support"; readonly setupCompleted: boolean }, pathname: string, template?: string) {
+export function requireOnboarding(
+  organization: { readonly slug: string; readonly access: "member" | "support"; readonly setupCompleted: boolean },
+  pathname: string,
+  intent: IntentSearch,
+) {
   if (organization.access !== "member") return;
-  const setup = `/cloud/${organization.slug}/~/setup`;
-  const onSetup = pathname === setup || pathname.startsWith(`${setup}/`);
   const params = { organizationSlug: organization.slug };
-  if (!organization.setupCompleted && !onSetup) throw redirect({ to: "/cloud/$organizationSlug/~/setup", params, search: { template }, replace: true });
-  if (organization.setupCompleted && onSetup) throw redirect({ to: "/cloud/$organizationSlug/~", params, replace: true });
+  if (!organization.setupCompleted && !opensWhileOnboarding(organization.slug, pathname)) {
+    throw redirect({ to: "/cloud/$organizationSlug/welcome", params, search: carriedIntent(intent), replace: true });
+  }
+  const welcome = `/cloud/${organization.slug}/welcome`;
+  if (organization.setupCompleted && (pathname === welcome || pathname === `${welcome}/`)) {
+    throw redirect({ to: "/cloud/$organizationSlug/~", params, replace: true });
+  }
 }
 
 /** The Organization Account opens in: the one the user is acting in, else their first. Undefined when they are in none. */
