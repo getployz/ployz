@@ -43,9 +43,9 @@ export function OnboardingReady({ environment, services, empty, undeployed, admi
   const [open, setOpen] = useState(true);
   const finish = useFinishOnboarding(params.organizationSlug);
   const domains = useCachedStoreView(params.organizationSlug, domainsQuery(environment));
-  const domain = domains?.ok ? primaryDomain(domains.value.domains) : null;
+  const domain = domains?.ok ? primaryDomain(domains.value.domains) : undefined;
   const catalog = useCatalogTemplates();
-  const label = appLabel(services, domain, catalog) ?? environment.project ?? "Your app";
+  const label = appLabel(services, domain ?? null, catalog) ?? environment.project ?? "Your app";
   const phase = phaseOf({ empty, undeployed, noServers, admitting, inFlight, latest, progress, domain });
   const host = domain ? hostnameOf(domain) : null;
   if (slot === null) return null;
@@ -108,7 +108,7 @@ function phaseOf({ empty, undeployed, noServers, admitting, inFlight, latest, pr
   inFlight: readonly DeploymentSummary[];
   latest: DeploymentSummary | null | undefined;
   progress: (id: string) => string | null;
-  domain: DomainRow | null;
+  domain: DomainRow | null | undefined;
 }): Phase {
   if (empty) return { kind: "empty" };
   if (noServers) return { kind: "connect" };
@@ -117,6 +117,7 @@ function phaseOf({ empty, undeployed, noServers, admitting, inFlight, latest, pr
   if (latest == null) return { kind: "ready" };
   if (latest.status === "failed" || latest.status === "unknown") return { kind: "failed", deployment: latest };
   if (latest.status !== "applied" || undeployed) return { kind: "ready" };
+  if (domain === undefined) return { kind: "settling", reason: null };
   if (domain === null) return { kind: "live", url: null };
   if (domain.status === "ready") return { kind: "live", url: `https://${hostnameOf(domain)}` };
   if (domain.status === "setting_up") return { kind: "settling", reason: domain.reason };

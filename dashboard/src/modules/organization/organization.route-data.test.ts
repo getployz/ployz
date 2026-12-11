@@ -20,8 +20,9 @@ const where = (onboarding: boolean, pathname: string) => {
   }
 };
 const opens = (path: string) => {
-  const first = path.slice(ORGANIZATION.length + 1).split("/")[0] ?? "";
-  return first === "welcome" || first === "approve" || first.startsWith("$");
+  const below = path.slice(ORGANIZATION.length + 1);
+  const first = below.split("/")[0] ?? "";
+  return first === "welcome" || first === "approve" || first.startsWith("$") || below === "~/settings";
 };
 
 describe("onboarding gate", () => {
@@ -35,6 +36,10 @@ describe("onboarding gate", () => {
 
   it.each(pages.filter(opens))("lets a new member open %s", (path) => {
     expect(where(true, visit(path))).toBeNull();
+  });
+
+  it.each(["welcome", "new", "approve"])("lets a new member open a Project named %s", (project) => {
+    expect(where(true, `/cloud/acme/${project}/production`)).toBeNull();
   });
 
   it.each(pages)("lets everyone not onboarding open %s, but not welcome", (path) => {

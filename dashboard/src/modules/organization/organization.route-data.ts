@@ -42,9 +42,11 @@ export function opensWhileOnboarding(organizationSlug: string, pathname: string)
   const base = `/cloud/${organizationSlug}/`;
   if (!pathname.startsWith(base)) return false;
   const [first = "", ...rest] = pathname.slice(base.length).split("/");
-  if (first === "welcome") return rest.every((segment) => segment === "");
-  if (first === "approve") return rest.length > 0;
-  return !ORGANIZATION_PAGES.has(first);
+  const below = rest.filter((segment) => segment !== "");
+  if (first === "~") return below.length === 1 && below[0] === "settings";
+  if (first === "approve") return below.length > 0;
+  if (below.length > 0) return true;
+  return first === "welcome" || !ORGANIZATION_PAGES.has(first);
 }
 
 export function requireOnboarding(

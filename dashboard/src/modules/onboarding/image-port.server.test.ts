@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { imageLocation, lowestTcpPort } from "./image-port.server";
+import { imageLocation, lowestTcpPort, publicHttps } from "./image-port.server";
 
 describe("imageLocation", () => {
   it.each([
@@ -18,5 +18,18 @@ describe("lowestTcpPort", () => {
     expect(lowestTcpPort(["53/udp", "8080/tcp", "443/tcp"])).toBe(443);
     expect(lowestTcpPort(["53/udp"])).toBeNull();
     expect(lowestTcpPort([])).toBeNull();
+  });
+});
+
+describe("publicHttps", () => {
+  it.each([
+    ["https://production.cloudfront.docker.com/blob", true],
+    ["http://registry-1.docker.io/v2/", false],
+    ["https://127.0.0.1/token", false],
+    ["https://[::1]/token", false],
+    ["https://169.254.169.254/latest", false],
+    ["https://localhost/token", false],
+  ])("%s is %s", (url, allowed) => {
+    expect(publicHttps(new URL(url))).toBe(allowed);
   });
 });
