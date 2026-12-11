@@ -3,7 +3,6 @@ import type { ConfigStore } from "@ployz/sdk";
 import { and, asc, eq, min } from "drizzle-orm";
 import { Effect, Stream } from "effect";
 import { uploadChunk } from "#/modules/config-store/tables";
-import { heldAskUploads } from "#/modules/deploy-asks/deploy-asks.server";
 import { extractUploadedSource } from "#/modules/github/github-source.server";
 import { Database, isUniqueViolation } from "#/server/database.server";
 import { StoreRefused } from "#/lib/refusal";
@@ -138,9 +137,8 @@ export const uploadOwner = Effect.fn("ConfigStore.uploadOwner")(function* (
 export const releaseUploads = Effect.fn("ConfigStore.releaseUploads")(function* (store: ConfigStore, organizationId: string) {
   const { drizzle } = yield* Database;
   const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
-  const asked = yield* heldAskUploads(organizationId);
   for (const { deploymentId, arrived, held } of yield* heldUploads(store, organizationId)) {
-    if (asked.has(deploymentId) || (held === undefined ? arrived.getTime() > dayAgo : held.kept)) continue;
+    if ((held === undefined ? arrived.getTime() > dayAgo : held.kept)) continue;
     yield* drizzle.delete(uploadChunk).where(and(eq(uploadChunk.organizationId, organizationId), eq(uploadChunk.deploymentId, deploymentId)));
   }
 });
