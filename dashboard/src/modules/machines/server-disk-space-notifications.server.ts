@@ -9,7 +9,7 @@ import {
   resolveNotification,
 } from "#/modules/notifications/notifications.server";
 import type { NotificationTarget } from "#/modules/notifications/notification-types";
-import { announceOpenedIncident } from "#/modules/notifications/incident-mail.server";
+import { announceOpenedIncidents } from "#/modules/notifications/incident-mail.server";
 import { classifySpace, spacePercent, spaceSeverity, spaceUsage } from "#/modules/notifications/space-bands";
 import { observeConfigured, queryObserveOrg } from "#/modules/observe-store/clickhouse.server";
 import { organization } from "#/modules/organization/tables";
@@ -64,7 +64,7 @@ export const syncServerDiskSpaceNotifications = Effect.fn("ServerDiskSpaceNotifi
       countMode: "keep",
       now,
     });
-    if (row.inserted) yield* announceOpenedIncident(row.id);
+    if (row.inserted) yield* announceOpenedIncidents([row.id]);
     emitted += 1;
   }
   return { emitted, resolved };
@@ -72,19 +72,26 @@ export const syncServerDiskSpaceNotifications = Effect.fn("ServerDiskSpaceNotifi
 
 const diskReading = Schema.Struct({ machine: Schema.String, total: Schema.Number, free: Schema.Number });
 
+/** Both parts come from each Machine's newest emission; a Machine whose newest emission lacks one is left out. */
 const readServerDisks = Effect.fn("ServerDiskSpaceNotifications.read")(function* (organizationId: string, since: number) {
   return yield* queryObserveOrg(organizationId, `
-    SELECT ResourceAttributes['ployz.machine'] AS machine,
-      argMaxIf(Value, TimeUnix, Attributes['kind'] = '${DISK_KINDS.total}') AS total,
-      argMaxIf(Value, TimeUnix, Attributes['kind'] = '${DISK_KINDS.free}') AS free
-    FROM otel.otel_metrics_gauge
-    WHERE OrgId = {org:String}
-      AND MetricName = '${DISK_METRIC}'
-      AND Attributes['kind'] IN ('${DISK_KINDS.total}', '${DISK_KINDS.free}')
-      AND ResourceAttributes['ployz.machine'] != ''
-      AND TimeUnix >= fromUnixTimestamp64Milli({since:Int64})
+    SELECT machine, anyIf(value, kind = '${DISK_KINDS.total}') AS total, anyIf(value, kind = '${DISK_KINDS.free}') AS free
+    FROM (
+      SELECT ResourceAttributes['ployz.machine'] AS machine,
+        Attributes['kind'] AS kind,
+        Value AS value,
+        TimeUnix AS at,
+        max(TimeUnix) OVER (PARTITION BY machine) AS newest
+      FROM otel.otel_metrics_gauge
+      WHERE OrgId = {org:String}
+        AND MetricName = '${DISK_METRIC}'
+        AND Attributes['kind'] IN ('${DISK_KINDS.total}', '${DISK_KINDS.free}')
+        AND ResourceAttributes['ployz.machine'] != ''
+        AND TimeUnix >= fromUnixTimestamp64Milli({since:Int64})
+    )
+    WHERE at = newest
     GROUP BY machine
-    HAVING countIf(Attributes['kind'] = '${DISK_KINDS.total}') > 0 AND countIf(Attributes['kind'] = '${DISK_KINDS.free}') > 0`, new Map([["since", String(since)]]), diskReading);
+    HAVING countIf(kind = '${DISK_KINDS.total}') > 0 AND countIf(kind = '${DISK_KINDS.free}') > 0`, new Map([["since", String(since)]]), diskReading);
 });
 
 export const sweepServerDiskSpace = Effect.fn("ServerDiskSpaceNotifications.sweep")(function* (now = new Date()) {

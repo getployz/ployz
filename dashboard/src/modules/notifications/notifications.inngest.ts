@@ -16,9 +16,15 @@ export const createSweepExpiredNotifications = (inngest: PloyzInngest, runEffect
       const resolved = await step.run("sweep", () => runEffect(sweepExpiredNotifications(now)));
       const offline = await step.run("sweep-silent-servers", () => runEffect(sweepSilentServers(now)));
       const domains = await step.run("sweep-service-domains", () => runEffect(sweepServiceDomainNotifications(now)));
-      const disks = await step.run("sweep-server-disk-space", () => runEffect(sweepServerDiskSpace(now)));
-      return { resolved, offline, domains, disks };
+      return { resolved, offline, domains };
     },
+  );
+
+/** Its own function: a slow ClickHouse must not hold back the other sweeps. */
+export const createSweepServerDiskSpace = (inngest: PloyzInngest, runEffect: EffectRunner = runInngestEffect) =>
+  inngest.createFunction(
+    { id: "sweep-server-disk-space", retries: 1, triggers: [{ cron: "*/5 * * * *" }], concurrency: [{ limit: 1 }] },
+    async ({ step }) => await step.run("sweep", () => runEffect(sweepServerDiskSpace(new Date()))),
   );
 
 export const createMailOpenedIncident = (inngest: PloyzInngest, runEffect: EffectRunner = runInngestEffect) =>

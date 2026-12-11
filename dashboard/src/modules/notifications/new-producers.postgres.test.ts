@@ -25,7 +25,7 @@ import {
   syncServerOfflineNotifications,
 } from "#/modules/machines/server-offline-notifications.server";
 import { organizationMachine } from "#/modules/machines/tables";
-import { REOPEN_MAIL_QUIET_MS, mailOpenedIncident } from "#/modules/notifications/incident-mail.server";
+import { mailOpenedIncident } from "#/modules/notifications/incident-mail.server";
 import { emitNotification, listInboxNotifications } from "#/modules/notifications/notifications.server";
 import { classifySpace } from "#/modules/notifications/space-bands";
 import {
@@ -220,6 +220,7 @@ describe("server-offline producer", () => {
       count: 1,
       target: { kind: "server", organizationSlug: "acme", machineId: MACHINE_2 },
     });
+    expect(sentIds()).toContain(`notification-opened-${feed.active[0]?.id}`);
     const firstId = feed.active[0]?.id;
 
     const repeat = await run(syncServerOfflineNotifications(ORG_ID, {
@@ -283,7 +284,9 @@ describe("server-offline producer", () => {
 
     expect(await sync([withStorage(MACHINE_1, "fra-1", wedged), withStorage(MACHINE_2, "fra-2", wedged)], t1)).toEqual({ emitted: 0, resolved: 0 });
 
+    const sentBefore = sentIds().length;
     expect(await run(sweepSilentServers(tSilent))).toBe(2);
+    expect(sentIds().slice(sentBefore).filter((id) => id?.startsWith("notification-opened-"))).toHaveLength(2);
     feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, tSilent));
     expect(feed.active.map((item) => item.title).sort()).toEqual([
       "fra-1 is degraded",
@@ -849,6 +852,7 @@ describe("volume-space producer and 90%/80% hysteresis", () => {
       count: 1,
     });
     const alertId = feed.active[0]?.id;
+    expect(sentIds()).toContain(`notification-opened-${alertId}`);
 
     expect(await run(syncVolumeSpaceNotifications(ORG_ID, {
       volumes: [provisionedVolume(9.6 * GB, bound)],
@@ -908,28 +912,32 @@ describe("server-disk-space producer and incident email", () => {
     expect(sentIds()).toHaveLength(1);
 
     send.mockClear();
+    const key = `mail-incident:server-disk-space:${MACHINE_1}`;
     expect(await run(mailOpenedIncident(alert.id, opened))).toBe(1);
-    expect(sentIds()).toEqual([`mail-notification:${alert.id}:${adaId}`]);
     expect(send.mock.calls[0]?.[0]).toMatchObject({ name: "mail/send", data: { to: "ada@pr4.test", subject: "fra-1's disk is 96% full in Acme" } });
 
-    const resolvedAt = new Date(opened.getTime() + 60_000);
+    const resolvedAt = new Date("2026-12-11T10:01:00Z");
     expect(await sync(79, resolvedAt)).toEqual({ emitted: 0, resolved: 1 });
     expect(await run(mailOpenedIncident(alert.id, resolvedAt))).toBe(0);
 
-    const reopened = new Date(resolvedAt.getTime() + REOPEN_MAIL_QUIET_MS - 60_000);
+    const reopened = new Date("2026-12-11T10:30:00Z");
     expect(await sync(91, reopened)).toEqual({ emitted: 1, resolved: 0 });
     const [again] = (await feed()).active;
     if (again === undefined) throw new Error("expected a reopened alert");
     expect(again.id).not.toBe(alert.id);
-    expect(await run(mailOpenedIncident(again.id, reopened))).toBe(0);
+    expect(await run(mailOpenedIncident(again.id, reopened))).toBe(1);
+
+    const nextHour = new Date("2026-12-11T11:05:00Z");
+    expect(await run(mailOpenedIncident(again.id, nextHour))).toBe(1);
+    const mailIds = sentIds().filter((id) => id?.startsWith("mail-"));
+    expect(mailIds).toEqual([
+      `${key}:${Math.floor(opened.getTime() / 3_600_000)}:${adaId}`,
+      `${key}:${Math.floor(opened.getTime() / 3_600_000)}:${adaId}`,
+      `${key}:${Math.floor(nextHour.getTime() / 3_600_000)}:${adaId}`,
+    ]);
 
     await run(unsubscribe({ userId: adaId, type: "server-disk-space" }));
-    expect(await sync(79, reopened)).toEqual({ emitted: 0, resolved: 1 });
-    const later = new Date(reopened.getTime() + REOPEN_MAIL_QUIET_MS + 60_000);
-    expect(await sync(92, later)).toEqual({ emitted: 1, resolved: 0 });
-    const [third] = (await feed()).active;
-    if (third === undefined) throw new Error("expected a third alert");
-    expect(await run(mailOpenedIncident(third.id, later))).toBe(0);
+    expect(await run(mailOpenedIncident(again.id, nextHour))).toBe(0);
   });
 });
 

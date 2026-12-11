@@ -78,13 +78,15 @@ describe("NotificationsSection", () => {
     expect(screen.getByRole("link", { name: "Set up email" }).getAttribute("href")).toMatch(/^https?:\/\//);
   });
 
-  it("keeps the crash row, still changeable, and says to set up log shipping when this Cloud keeps no logs", () => {
+  it("keeps the crash and disk rows, still changeable, and says to set up log shipping when this Cloud keeps no logs", () => {
     show(settings(true, false));
 
     expect(disabled("Crashed services: Email")).toBe(false);
     expect(disabled("Crashed services: In-app")).toBe(false);
     expect(screen.getByText(/Crash notifications need Cloud log shipping/u)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Set up log shipping" }).getAttribute("href")).toMatch(/^https?:\/\//);
+    expect(screen.getByText(/Disk space notifications need Cloud log shipping/u)).toBeTruthy();
+    expect(disabled("Server disk space: Email")).toBe(false);
+    for (const link of screen.getAllByRole("link", { name: "Set up log shipping" })) expect(link.getAttribute("href")).toMatch(/^https?:\/\//);
     expect(screen.queryByText("When a service exits with an error or runs out of memory.")).toBeNull();
     expect(screen.getByText("When a check goes down, and when it recovers.")).toBeTruthy();
   });

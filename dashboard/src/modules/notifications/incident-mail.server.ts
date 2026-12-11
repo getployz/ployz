@@ -5,16 +5,21 @@ import { sendInngestEvent } from "#/modules/inngest/client";
 import { incidentMail, isIncidentMailType } from "#/modules/notifications/incident-mail";
 import type { NotificationTarget } from "#/modules/notifications/notification-types";
 import { notificationOpened } from "#/modules/notifications/notifications.events";
-import { findLatestNotificationResolution } from "#/modules/notifications/notifications.server";
 import { queueOrganizationMail } from "#/modules/notifications/recipients.server";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
 
-export const REOPEN_MAIL_QUIET_MS = 60 * 60_000;
+/** One incident's email per window: a resource that flaps, or opens again soon after resolving, mails at most once in each. */
+export const INCIDENT_MAIL_WINDOW_MS = 60 * 60_000;
+const ANNOUNCE_TIMEOUT = "10 seconds";
 
-export const announceOpenedIncident = Effect.fn("Notifications.announceOpened")(function* (notificationId: string) {
-  yield* sendInngestEvent(notificationOpened.create({ notificationId })).pipe(
-    Effect.catchCause((cause) => Effect.logWarning("Cannot ask for an incident's email.", { notificationId, cause })),
+/** A runtime record writes uninterruptibly, so a stalled send must not hold the Organization's writer. */
+export const announceOpenedIncidents = Effect.fn("Notifications.announceOpened")(function* (notificationIds: readonly string[]) {
+  if (notificationIds.length === 0) return;
+  yield* sendInngestEvent(notificationIds.map((notificationId) => notificationOpened.create({ notificationId }))).pipe(
+    Effect.timeoutOrElse({ duration: ANNOUNCE_TIMEOUT, orElse: () => Effect.fail(new Error("Asking for an incident's email timed out")) }),
+    Effect.interruptible,
+    Effect.catchCause((cause) => Effect.logWarning("Cannot ask for an incident's email.", { notificationIds, cause })),
   );
 });
 
@@ -39,13 +44,11 @@ export const mailOpenedIncident = Effect.fn("Notifications.mailOpenedIncident")(
     where n.id = ${notificationId}::uuid and n.status = 'active'
   `, "objects");
   if (row === undefined || row.target === null || !isIncidentMailType(row.kind)) return 0;
-  const resolvedAt = yield* findLatestNotificationResolution(row.organizationId, row.dedupeKey, now);
-  if (resolvedAt !== null && now.getTime() - resolvedAt.getTime() < REOPEN_MAIL_QUIET_MS) return 0;
   const config = yield* AppConfig;
   return yield* queueOrganizationMail({
     organizationId: row.organizationId,
     type: row.kind,
-    key: `notification:${notificationId}`,
+    key: `incident:${row.dedupeKey}:${Math.floor(now.getTime() / INCIDENT_MAIL_WINDOW_MS)}`,
     content: incidentMail({
       type: row.kind,
       organization: { name: row.organizationName, slug: row.organizationSlug },

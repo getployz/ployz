@@ -44,7 +44,7 @@ Each notification type has an **In-app** toggle, and every type but **Domains ne
 - **Volume space**: when a managed volume crosses 90% disk usage (escalating at 95%). To avoid alert flap, it stays active until usage drops below 80%.
 - **Server disk space**: when a server's disk crosses 90% usage (escalating at 95%), checked every five minutes from the disk readings the server sends. It stays active until usage drops below 80%. A [self-hosted](#on-a-self-hosted-ployz-cloud) Cloud checks this only with the `observe` profile on.
 
-**Offline servers**, **Volume space** and **Server disk space** email when an alert opens, not when it updates or resolves. One that opens again within an hour of resolving updates your Inbox without a second email.
+**Offline servers**, **Volume space** and **Server disk space** email when an alert opens, not when it updates or resolves. A server or volume that keeps going down and coming back sends at most one email of a kind per clock hour, and its Inbox row still updates each time. An alert that resolves before its email goes out sends none.
 
 Both **In-app** and **Email** start enabled where supported. Changes save immediately. Turning **In-app** off hides that type from your Inbox and excludes it from your badge count without affecting other members or your email setting.
 
@@ -68,4 +68,4 @@ An invitation to an organization is sent once and has no **Turn off** link.
 
 In-app notifications in the **Inbox** work on a [self-hosted Ployz Cloud](../self-hosting.md#2-configure) even without email configured. Email toggles stay disabled until its operator sets up email, and the page says **Email isn't set up on this Cloud**. `ployz account notifications` refuses a change with the same words.
 
-Crash and server disk space alerts also need the `observe` profile, which makes Cloud keep logs and metrics. Without it the **Crashed services** row stays and says **Crash notifications need Cloud log shipping**. Turn the profile on as [Keep logs and metrics in Cloud](../self-hosting.md#keep-logs-and-metrics-in-cloud-optional) describes, and a server's crashes alert you from then on.
+Crash and server disk space alerts also need the `observe` profile, which makes Cloud keep logs and metrics. Without it the **Crashed services** and **Server disk space** rows stay and say they need Cloud log shipping. Turn the profile on as [Keep logs and metrics in Cloud](../self-hosting.md#keep-logs-and-metrics-in-cloud-optional) describes, and a server's crashes alert you from then on.

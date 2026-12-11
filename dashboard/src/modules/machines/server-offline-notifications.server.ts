@@ -10,7 +10,7 @@ import {
   resolveNotification,
   resolveNotificationIfActive,
 } from "#/modules/notifications/notifications.server";
-import { announceOpenedIncident } from "#/modules/notifications/incident-mail.server";
+import { announceOpenedIncidents } from "#/modules/notifications/incident-mail.server";
 import { organization } from "#/modules/organization/tables";
 import { incompleteKeys } from "#/modules/runtime/runtime-view";
 import { Database } from "#/server/database.server";
@@ -122,7 +122,7 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
       countMode: "keep",
       now,
     });
-    if (row.inserted) yield* announceOpenedIncident(row.id);
+    if (row.inserted) yield* announceOpenedIncidents([row.id]);
     if (active.has(legacyKey)) {
       yield* resolveNotification(organizationId, legacyKey, now);
     }
@@ -150,7 +150,7 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
       countMode: "keep",
       now,
     });
-    if (row.inserted) yield* announceOpenedIncident(row.id);
+    if (row.inserted) yield* announceOpenedIncidents([row.id]);
     emitted += 1;
   }
 
@@ -230,6 +230,6 @@ export const sweepSilentServers = Effect.fn("ServerOfflineNotifications.sweepSil
     do nothing
     returning id
   `, "objects");
-  yield* Effect.forEach(rows, (row) => announceOpenedIncident(row.id), { discard: true });
+  yield* Effect.forEach(rows, (row) => announceOpenedIncidents([row.id]), { discard: true });
   return rows.length;
 });

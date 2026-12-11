@@ -10,7 +10,7 @@ import {
   resolveNotification,
 } from "#/modules/notifications/notifications.server";
 import type { NotificationTarget } from "#/modules/notifications/notification-types";
-import { announceOpenedIncident } from "#/modules/notifications/incident-mail.server";
+import { announceOpenedIncidents } from "#/modules/notifications/incident-mail.server";
 import { classifySpace, spacePercent, spaceSeverity, spaceUsage } from "#/modules/notifications/space-bands";
 import { organization } from "#/modules/organization/tables";
 import { parseDockerVolumeName } from "#/modules/runtime/naming";
@@ -191,7 +191,7 @@ export const syncVolumeSpaceNotifications = Effect.fn("VolumeSpaceNotifications.
       countMode: "keep",
       now,
     });
-    if (row.inserted) yield* announceOpenedIncident(row.id);
+    if (row.inserted) yield* announceOpenedIncidents([row.id]);
     emitted += 1;
   }
 
