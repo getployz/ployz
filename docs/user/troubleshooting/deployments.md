@@ -771,7 +771,10 @@ everything else under `/var/lib/docker`, and Ployz keeps its records under `/var
 can be on different disks.
 
 - Free space on that server: remove files you don't need, or remove old images with
-  `docker image prune`.
+  `docker image prune`. Every hour Ployz removes images your deploys pulled or built once newer
+  ones replace them. It keeps the three newest unused images of each repository and removes
+  older ones unused for a week, or keeps only the newest when under a fifth of the disk is free.
+  It never removes an image a container uses, or one only you pulled.
 - Give the server a bigger disk if it fills up again. If you mount a data disk for Docker, mount
   one at `/var/lib/containerd` too. A data disk at `/var/lib/docker` alone doesn't hold images.
 - Run the deploy again.

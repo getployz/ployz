@@ -1,9 +1,9 @@
 //! Images on this Machine: a deploy's registry pull, and Image Cleanup, which finds
-//! each repository's superseded build images and removes them unforced, keeping any a
+//! each repository's superseded images and removes them unforced, keeping any a
 //! Container uses.
 //!
-//! Only `repository:ployz-sha256-*` tags, which Direct Image Transfer creates, are
-//! candidates.
+//! Only `repository:ployz-sha256-*` tags are candidates. Builds, Direct Image Transfer
+//! and a Deploy's own registry pull write them; an image a user pulled has none.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -98,11 +98,12 @@ impl Images {
         credential: crate::docker_image::Credential<'_>,
     ) -> Result<Vec<ExposedPort>, Error> {
         let docker = &self.docker.client;
-        if let Err(error) =
-            crate::docker_image::prepare(docker, &self.docker.flights, image, policy, credential)
-                .await
+        match crate::docker_image::prepare(docker, &self.docker.flights, image, policy, credential)
+            .await
         {
-            return Err(self.pull_failure(error).await);
+            Ok(true) => self.retain(image).await,
+            Ok(false) => {}
+            Err(error) => return Err(self.pull_failure(error).await),
         }
         self.held.hold(image);
         self.exposed_ports(image).await
@@ -153,6 +154,7 @@ impl Images {
         {
             return Err(self.pull_failure(error).await);
         }
+        self.retain(image).await;
         docker
             .inspect_image(image)
             .await
@@ -177,6 +179,41 @@ impl Images {
                 })
             }
             Err(error) => Err(Error::Docker(error)),
+        }
+    }
+
+    /// Give `image`, which this daemon just pulled from its registry for a Deploy, its
+    /// retention name, so Image Cleanup counts it in its repository. A name it can't
+    /// write is only logged: the pull stands, and the image stays as a user's would.
+    async fn retain(&self, image: &str) {
+        let docker = &self.docker.client;
+        let inspected = match docker.inspect_image(image).await {
+            Ok(inspected) => inspected,
+            Err(error) => {
+                tracing::warn!(image, error = %ployz_core::error_chain::inline(&error), "Image Cleanup could not read a pulled image");
+                return;
+            }
+        };
+        let Some(pinned) = pulled_pin(image, inspected.repo_digests.as_deref().unwrap_or_default())
+        else {
+            return;
+        };
+        let (Some(id), Some(name)) = (inspected.id, ployz_core::retention_tag(&pinned)) else {
+            return;
+        };
+        if ployz_core::retained_digest(&name).is_some_and(|digest| daemon_pin(digest.as_str())) {
+            return;
+        }
+        let Some((repo, tag)) = name.rsplit_once(':') else {
+            return;
+        };
+        self.held.hold(&pinned);
+        let options = bollard::query_parameters::TagImageOptions {
+            repo: Some(repo.to_owned()),
+            tag: Some(tag.to_owned()),
+        };
+        if let Err(error) = docker.tag_image(&id, Some(options)).await {
+            tracing::warn!(image, error = %ployz_core::error_chain::inline(&error), "Image Cleanup could not name a pulled image");
         }
     }
 
@@ -317,7 +354,28 @@ impl Images {
         if references.is_empty() {
             return Ok(ImagesRemoved::default());
         }
-        self.remove_images(&references).await
+        let mut names = Vec::with_capacity(references.len());
+        for reference in references {
+            let others = match self.docker.client.inspect_image(&reference).await {
+                Ok(image) => image
+                    .id
+                    .map(|id| {
+                        freed_with(
+                            &reference,
+                            image.repo_tags.as_deref().unwrap_or_default(),
+                            image.repo_digests.as_deref().unwrap_or_default(),
+                        )
+                        .into_iter()
+                        .map(|name| (name, Some(id.clone())))
+                        .collect()
+                    })
+                    .unwrap_or_default(),
+                Err(_) => Vec::new(),
+            };
+            names.push((reference, None));
+            names.extend(others);
+        }
+        self.remove(&names).await
     }
 
     pub(crate) async fn sweep_images(
@@ -362,6 +420,19 @@ impl Images {
     ///
     /// Returns when Docker cannot list Containers; per-reference failures are results.
     pub async fn remove_images(&self, references: &[String]) -> Result<ImagesRemoved, Error> {
+        let references = references
+            .iter()
+            .map(|reference| (reference.clone(), None))
+            .collect::<Vec<_>>();
+        self.remove(&references).await
+    }
+
+    /// As [`Self::remove_images`], where a reference paired with an image ID goes only
+    /// while it still names that image: a tag that moved since is another image's now.
+    async fn remove(
+        &self,
+        references: &[(String, Option<String>)],
+    ) -> Result<ImagesRemoved, Error> {
         let options = ListContainersOptionsBuilder::default().all(true).build();
         let in_use = self
             .docker
@@ -372,11 +443,12 @@ impl Images {
             .filter_map(|container| container.image_id)
             .collect::<HashSet<_>>();
         let mut results = Vec::with_capacity(references.len());
-        for reference in references {
+        for (reference, expected) in references {
             // Held while a removal may take a retention name, so a sweep of peer pulls'
             // staging names never sees one that is about to go.
             let _retention = self.docker.peer_pulls.retention().lock().await;
             let outcome = match self.docker.client.inspect_image(reference).await {
+                Ok(image) if expected.is_some() && image.id != *expected => continue,
                 Ok(image) if image.id.as_ref().is_some_and(|id| in_use.contains(id)) => {
                     ImageRemovalOutcome::InUse
                 }
@@ -444,21 +516,63 @@ fn swept(images: &[ImageSummary], pressure: bool, now: i64) -> Vec<String> {
             tag.split_once(RETENTION_TAG)
                 .map(|(repository, _)| repository)
         })
-        .filter(|repository| repository.starts_with(ployz_core::BUILD_REPOSITORY_PREFIX))
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .flat_map(|repository| superseded(images, repository, pressure, now))
         .collect()
 }
 
+/// `image` pinned to the digest it was pulled as: its own pin, else the one Docker
+/// recorded for the pull.
+fn pulled_pin(image: &str, repo_digests: &[String]) -> Option<String> {
+    let digest = match ployz_core::ImageRef::new(image).digest {
+        Some(digest) => digest,
+        None => repo_digests.first()?.split_once('@')?.1,
+    };
+    Some(format!("{}@{digest}", ployz_core::image_repository(image)))
+}
+
+/// The other names of the image `retention` names, which go with it so its space frees:
+/// a registry pull leaves the image under its tag or digest too. Empty when the image
+/// has a name outside `retention`'s repository or is a Build's.
+fn freed_with(retention: &str, repo_tags: &[String], repo_digests: &[String]) -> Vec<String> {
+    let Some((repository, _)) = retention.split_once(RETENTION_TAG) else {
+        return Vec::new();
+    };
+    // Docker lists a digest pull's name among its tags as well as its digests.
+    let others = repo_tags
+        .iter()
+        .chain(repo_digests)
+        .filter(|name| name.as_str() != retention)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    if repository.starts_with(ployz_core::BUILD_REPOSITORY_PREFIX)
+        || others
+            .iter()
+            .any(|name| ployz_core::image_repository(name) != repository)
+    {
+        return Vec::new();
+    }
+    others.into_iter().collect()
+}
+
+/// `references` less those naming a digest a Deploy holds or this daemon runs for itself:
+/// removing the last name of a daemon pin a workload also pulled deletes the image.
 fn unheld(references: Vec<String>, held: &BTreeSet<String>) -> Vec<String> {
     references
         .into_iter()
         .filter(|reference| {
-            ployz_core::retained_digest(reference)
-                .is_none_or(|digest| !held.contains(digest.as_str()))
+            ployz_core::retained_digest(reference).is_none_or(|digest| {
+                !held.contains(digest.as_str()) && !daemon_pin(digest.as_str())
+            })
         })
         .collect()
+}
+
+fn daemon_pin(digest: &str) -> bool {
+    crate::images::DAEMON
+        .iter()
+        .any(|pin| ployz_core::ImageRef::new(pin).digest == Some(digest))
 }
 
 fn orphaned(images: &[ImageSummary], services: &BTreeSet<String>, now: i64) -> Vec<String> {
@@ -783,11 +897,21 @@ mod tests {
             .collect()
     }
 
+    /// An image a Deploy pulled from a registry carries a retention name in its own
+    /// repository, so the sweep keeps each repository's newest unused images as it does a
+    /// Build's, never one a Container uses, and never an image a user pulled.
     #[test]
-    fn the_hourly_sweep_keeps_each_repositorys_three_newest_unused_images() {
-        let redis = |label: &str| ImageSummary {
-            repo_tags: vec![format!("redis:ployz-sha256-{}", hex(label))],
-            ..image(label, Some(30), 0)
+    fn the_hourly_sweep_keeps_each_repositorys_newest_unused_images() {
+        let pulled = |label: &str, days_ago, containers| ImageSummary {
+            repo_tags: vec![
+                format!("ghcr.io/acme/api:{label}"),
+                format!("ghcr.io/acme/api:ployz-sha256-{}", hex(label)),
+            ],
+            ..image(label, Some(days_ago), containers)
+        };
+        let users = |label: &str| ImageSummary {
+            repo_tags: vec![format!("postgres:{label}")],
+            ..image(label, Some(90), 0)
         };
         let images = [
             image("a", Some(30), 0),
@@ -796,15 +920,83 @@ mod tests {
             image("d", Some(33), 0),
             image("e", Some(34), 0),
             image("running", Some(90), 1),
-            redis("r1"),
-            redis("r2"),
-            redis("r3"),
-            redis("r4"),
-            redis("r5"),
+            pulled("r1", 1, 0),
+            pulled("r2", 30, 0),
+            pulled("r3", 31, 0),
+            pulled("r4", 32, 0),
+            pulled("r5", 33, 0),
+            pulled("live", 90, 1),
+            users("15"),
+            users("16"),
+            users("17"),
+            users("18"),
         ];
-        let mut swept = labels(&images, swept(&images, false, NOW));
-        swept.sort();
-        assert_eq!(swept, ["d", "e"]);
+        for (pressure, expected) in [
+            (false, &["d", "e", "r4", "r5"][..]),
+            (true, &["b", "c", "d", "e", "r2", "r3", "r4", "r5"][..]),
+        ] {
+            let mut swept = labels(&images, swept(&images, pressure, NOW));
+            swept.sort();
+            assert_eq!(swept, expected, "{pressure}");
+        }
+    }
+
+    /// A superseded pull frees its space only when its tag and digest go with its
+    /// retention name, but never a name that is a Build's or another repository's, and
+    /// never a daemon pin a workload also pulled.
+    #[test]
+    fn a_superseded_pull_takes_its_other_names_in_its_repository() {
+        let names = |strs: &[&str]| strs.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let retention = |repository: &str, hex: &str| format!("{repository}:ployz-sha256-{hex}");
+        let pulled = retention("ghcr.io/acme/api", &hex("x"));
+        let caddy = ployz_core::ImageRef::new(crate::images::CADDY)
+            .digest
+            .unwrap()
+            .trim_start_matches("sha256:")
+            .to_owned();
+        let cases = [
+            (
+                pulled.clone(),
+                names(&["ghcr.io/acme/api:v1", &pulled, "ghcr.io/acme/api@sha256:1"]),
+                names(&["ghcr.io/acme/api@sha256:1"]),
+                names(&["ghcr.io/acme/api:v1", "ghcr.io/acme/api@sha256:1"]),
+            ),
+            (
+                pulled.clone(),
+                names(&[&pulled, "mirror.test/api:v1"]),
+                Vec::new(),
+                Vec::new(),
+            ),
+            (
+                retention("ployz-build/web", &hex("b")),
+                names(&["ployz-build/web:pending"]),
+                Vec::new(),
+                Vec::new(),
+            ),
+        ];
+        assert!(unheld(vec![retention("caddy", &caddy)], &BTreeSet::new()).is_empty());
+        for (retention, tags, digests, freed) in cases {
+            assert_eq!(
+                freed_with(&retention, &tags, &digests),
+                freed,
+                "{retention}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pull_is_retained_under_the_digest_it_was_pulled_as() {
+        let hex = hex("p");
+        let recorded = [format!("ghcr.io/acme/api@sha256:{hex}")];
+        let retained = format!("ghcr.io/acme/api:ployz-sha256-{hex}");
+        for (image, digests) in [
+            ("ghcr.io/acme/api:v1".to_owned(), &recorded[..]),
+            (format!("ghcr.io/acme/api:v1@sha256:{hex}"), &[][..]),
+        ] {
+            let pin = pulled_pin(&image, digests).unwrap();
+            assert_eq!(ployz_core::retention_tag(&pin), Some(retained.clone()));
+        }
+        assert_eq!(pulled_pin("ghcr.io/acme/api:v1", &[]), None);
     }
 
     fn orphaned_labels(images: &[ImageSummary], services: &[&str], held: &[&str]) -> Vec<String> {

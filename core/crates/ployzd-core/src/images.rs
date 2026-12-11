@@ -39,6 +39,17 @@ pub(crate) const COLLECTOR: PinnedImage = PinnedImage::new(
     "ghcr.io/getployz/ployz-collector:0.147.0@sha256:aab30d697a4cc2c9ef2cbb320851beacab90e9b0327cb0367ab0f426add46408",
 );
 
+/// Every image this daemon runs for itself, which Image Cleanup never frees.
+pub(crate) const DAEMON: [&str; 7] = [
+    crate::corrosion::IMAGE,
+    PAUSE,
+    CADDY,
+    CLOUDFLARED,
+    TAILSCALE,
+    COLLECTOR.as_str(),
+    crate::docker::UNREGISTRY_IMAGE.as_str(),
+];
+
 /// The pinned images a Machine needs first, in the order it needs them: Corrosion before its
 /// Machine API serves, then the Ingress Proxy's holder and Caddy. The installer pulls them
 /// while it prepares the host, and an uninitialized daemon [`prefetch`]es them.

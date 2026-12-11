@@ -119,6 +119,8 @@ Ployz cleans up old images it built after each deploy, cancelled ones included, 
 For each service it keeps the three newest images no container uses, and anything newer than a
 week. When less than a fifth of the Docker disk is free, or a build is about to free cache with
 less free than builds keep, it keeps only the newest. A deleted service's images go once they've
-gone unused for a week. Ployz never removes an image a container uses, or an image it pulled for
-[Docker image services](../deploy/docker-image.md), including copies a drain moved between
-servers. Remove those with `docker image prune` when you need the space.
+gone unused for a week. Every hour it cleans up the same way, per repository, the images it pulled
+for [Docker image services](../deploy/docker-image.md) and the copies a drain moved between
+servers. Ployz never removes an image a container uses, an image only you pulled, or one an
+older version of Ployz pulled. Remove those with `docker image prune` when you need
+the space.
