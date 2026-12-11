@@ -498,6 +498,47 @@ impl CertificateRow {
     }
 }
 
+/// The rows the last certificate read decoded, each beside the digest of the body it came
+/// from, so a read that finds a body unchanged skips parsing its key and chain again. It
+/// holds only the hostnames the last read returned.
+#[derive(Default)]
+pub(crate) struct DecodedCertificates(
+    std::sync::Mutex<BTreeMap<CertificateHost, ([u8; 32], CertificateRow)>>,
+);
+
+impl DecodedCertificates {
+    /// `encoded` decoded as `hostname`'s row, from the last decode when its body is the same.
+    pub(crate) fn decode(
+        &self,
+        hostname: &CertificateHost,
+        encoded: &str,
+    ) -> Result<CertificateRow, Error> {
+        use sha2::Digest as _;
+        let digest: [u8; 32] = sha2::Sha256::digest(encoded.as_bytes()).into();
+        if let Some((seen, row)) = self.held().get(hostname)
+            && *seen == digest
+        {
+            return Ok(row.clone());
+        }
+        let row = CertificateRow::decode(encoded)?;
+        self.held().insert(hostname.clone(), (digest, row.clone()));
+        Ok(row)
+    }
+
+    /// Forget every hostname a read no longer returned.
+    pub(crate) fn keep_only(&self, read: &std::collections::BTreeSet<&CertificateHost>) {
+        self.held().retain(|hostname, _| read.contains(hostname));
+    }
+
+    fn held(
+        &self,
+    ) -> std::sync::MutexGuard<'_, BTreeMap<CertificateHost, ([u8; 32], CertificateRow)>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 /// Published material that serves `hostname`: its own published row, else a
 /// published wildcard one label above it. ACME never orders a covered hostname.
 #[must_use]
@@ -568,7 +609,7 @@ mod tests {
 
     use super::{
         CertificateChallenge, CertificateChallengeError, CertificateMaterial,
-        CertificateMaterialError, CertificateRow,
+        CertificateMaterialError, CertificateRow, DecodedCertificates,
     };
 
     #[test]
@@ -678,6 +719,38 @@ mod tests {
             );
             assert!(CertificateMaterial::parse(broken_chain, private_key).is_err());
         }
+    }
+
+    #[test]
+    fn a_held_decode_never_outlives_its_body() {
+        let decoded = DecodedCertificates::default();
+        let host = ployz_core::CertificateHost::parse("example.com").unwrap();
+        let issued = CertificateRow::issued(issued_material(), ClusterRoute::Direct)
+            .encode()
+            .unwrap();
+
+        let first = decoded.decode(&host, &issued).unwrap();
+        assert_eq!(decoded.decode(&host, &issued).unwrap(), first);
+        assert!(
+            decoded
+                .decode(&host, r#"{"published":true,"certificate":"CERT"}"#)
+                .is_err()
+        );
+        assert_eq!(decoded.decode(&host, &issued).unwrap(), first);
+        let refused = CertificateRow::from_parts(None, None)
+            .with_error("authority refused")
+            .encode()
+            .unwrap();
+        assert!(
+            decoded
+                .decode(&host, &refused)
+                .unwrap()
+                .material()
+                .is_none()
+        );
+
+        decoded.keep_only(&std::collections::BTreeSet::new());
+        assert!(decoded.held().is_empty());
     }
 
     #[test]

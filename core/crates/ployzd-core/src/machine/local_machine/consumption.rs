@@ -558,12 +558,21 @@ impl Log {
         map_io: fn(io::Error) -> E,
         edit: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<Decision<R, E>>,
     ) -> Result<R, E> {
+        self.begin(TransactionBehavior::Immediate, map_io, edit)
+    }
+
+    fn begin<R, E>(
+        &mut self,
+        behavior: TransactionBehavior,
+        map_io: fn(io::Error) -> E,
+        edit: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<Decision<R, E>>,
+    ) -> Result<R, E> {
         if self.connection.is_none() {
             self.connection = Some(open(&self.path).map_err(map_io)?);
         }
         let connection = self.connection.as_mut().expect("opened above");
         let tx = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .transaction_with_behavior(behavior)
             .map_err(sql)
             .map_err(map_io)?;
         match edit(&tx).map_err(sql).map_err(map_io)? {
@@ -580,7 +589,9 @@ impl Log {
         map_io: fn(io::Error) -> E,
         read: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<R>,
     ) -> Result<R, E> {
-        self.transact(map_io, |tx| read(tx).map(Commit))
+        self.begin(TransactionBehavior::Deferred, map_io, |tx| {
+            read(tx).map(Commit)
+        })
     }
 
     fn observed_now(&mut self, now: Timestamp) -> Result<Timestamp, Error> {

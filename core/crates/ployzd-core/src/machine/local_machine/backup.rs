@@ -587,7 +587,12 @@ impl LocalMachine {
         };
         let keys = key.backup_keys();
         let volumes = self.baton_volumes().await?;
-        for volume in opened.bucket.volumes().await.map_err(BackupError::Bucket)? {
+        let listed = if self.sweep_turn(SystemTime::now()) {
+            opened.bucket.volumes().await.map_err(BackupError::Bucket)?
+        } else {
+            Vec::new()
+        };
+        for volume in listed {
             if volumes.iter().any(|(origin, _)| *origin == volume) {
                 continue;
             }
@@ -605,6 +610,37 @@ impl LocalMachine {
                 .await;
         }
         self.refresh_holds(&opened, &keys, &mut absent, true).await
+    }
+
+    /// Whether this hour is this Machine's turn to tidy the bucket's Volumes it doesn't
+    /// hold. Members take turns in ID order, so a Cluster lists and tidies the bucket about
+    /// once an hour rather than once per Member, and a Machine that went away skips only
+    /// its own turn. Views that disagree cost at most a skipped or doubled hour. Without a
+    /// Machines view, every hour is its turn.
+    fn sweep_turn(&self, now: SystemTime) -> bool {
+        let Some(viewed) = self
+            .machines
+            .as_ref()
+            .and_then(crate::corrosion::MachineView::current)
+        else {
+            return true;
+        };
+        let mut ids: Vec<_> = viewed
+            .observations
+            .iter()
+            .map(|machine| machine.id)
+            .collect();
+        ids.sort_unstable();
+        let own = self.record().id();
+        let Some(turn) = ids.iter().position(|id| *id == own) else {
+            return true;
+        };
+        let hour = now
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+            / 3600;
+        hour % ids.len() as u64 == turn as u64
     }
 
     async fn after_upload(

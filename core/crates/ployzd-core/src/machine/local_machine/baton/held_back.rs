@@ -57,24 +57,35 @@ impl LocalMachine {
     ) -> PeersSay<MachineIds> {
         let me = self.record().id();
         let deadline = Instant::now() + PEER_ASK;
-        let Ok(replicated) = self.replicated() else {
-            return PeersSay::NoAnswer;
+        let viewed = self
+            .machines
+            .as_ref()
+            .and_then(crate::corrosion::MachineView::current);
+        let addresses = |machines: &[ployz_core::Machine]| -> Vec<_> {
+            machines
+                .iter()
+                .map(|machine| (machine.id, machine.management_address()))
+                .collect()
         };
-        let Ok(Ok(machines)) = tokio::time::timeout_at(deadline, replicated.machines()).await
-        else {
-            return PeersSay::NoAnswer;
-        };
-        let replicated = &replicated;
-        let asks = machines
-            .observations
-            .into_iter()
-            .filter(|machine| machine.id != me)
-            .map(|machine| async move {
-                let status = async {
-                    let peer = replicated.peer(&machine.id).await.ok()??;
-                    crate::mesh_peer::baton_status(peer.management_address(), PEER_ASK).await
+        let peers = match viewed {
+            Some(viewed) => addresses(&viewed.observations),
+            None => {
+                let Ok(replicated) = self.replicated() else {
+                    return PeersSay::NoAnswer;
                 };
-                (machine.id, status.await)
+                let Ok(Ok(machines)) =
+                    tokio::time::timeout_at(deadline, replicated.machines()).await
+                else {
+                    return PeersSay::NoAnswer;
+                };
+                addresses(&machines.observations)
+            }
+        };
+        let asks = peers
+            .into_iter()
+            .filter(|(id, _)| *id != me)
+            .map(|(id, address)| async move {
+                (id, crate::mesh_peer::baton_status(address, PEER_ASK).await)
             });
         first_skip(asks, birth, (me, own), deadline).await
     }
