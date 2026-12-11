@@ -41,6 +41,7 @@ use crate::{
 /// so systemd neither restarts the process nor reports a failure.
 pub const ABDICATED: u8 = 78;
 
+/// How soon a Down peer leaves the answers.
 const MEMBERSHIP_TICK: Duration = Duration::from_secs(3);
 const FILES_TICK: Duration = Duration::from_secs(5);
 const BATCH_QUIET: Duration = Duration::from_millis(50);

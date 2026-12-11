@@ -47,6 +47,7 @@ const WATCH_RETRY_MAX: Duration = Duration::from_secs(4);
 /// Subscriptions wake a pass within the debounce, so this only re-reads a table whose
 /// change was missed.
 pub(crate) const WATCH_RESNAPSHOT: Duration = Duration::from_secs(30);
+/// How soon a Down peer leaves Caddy; only a changed Down set re-reads the tables.
 pub(crate) const DOWN_CHECK: Duration = Duration::from_secs(5);
 
 pub mod caddy;

@@ -135,6 +135,7 @@ pub(crate) struct FileStamp {
 }
 
 impl FileStamp {
+    /// `None` when the file can't be stat'ed, such as when it is absent.
     pub(crate) fn of(path: &Path) -> Option<Self> {
         let metadata = fs::metadata(path).ok()?;
         Some(Self {
