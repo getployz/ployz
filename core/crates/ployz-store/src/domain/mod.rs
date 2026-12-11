@@ -640,7 +640,7 @@ pub(crate) fn add_domain(
                 "{shown} is already on {}: change it with domain set{another}",
                 add.service
             ),
-            json!({ "domain": shown, "free_prefix": free }),
+            json!({ "already_added": shown, "free_prefix": free }),
         ));
     }
     if changed {

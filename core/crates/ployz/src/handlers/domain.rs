@@ -213,7 +213,7 @@ pub(super) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
     }
     let added = store
         .write(&add)
-        .map_err(|error| already_on(matches, &add, error))?;
+        .map_err(|error| with_set_hints(matches, &add, error))?;
     let (followed, done) = staged(
         matches,
         out,
@@ -258,11 +258,10 @@ pub(super) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
     Ok(done)
 }
 
-/// `domain add` refused to change a domain the Service already has: name the commands that do.
-fn already_on(matches: &ArgMatches, add: &AddDomain, error: Error) -> Error {
+fn with_set_hints(matches: &ArgMatches, add: &AddDomain, error: Error) -> Error {
     let report = error.report();
     let field = |key: &str| report.details.get(key).and_then(serde_json::Value::as_str);
-    let (RpcErrorCode::Conflict, Some(domain)) = (report.code, field("domain")) else {
+    let (RpcErrorCode::Conflict, Some(domain)) = (report.code, field("already_added")) else {
         return error;
     };
     let service = add.service.as_str();

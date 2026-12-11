@@ -2691,7 +2691,10 @@ fn an_add_only_write_refuses_to_change_a_domain_the_service_has() {
         let refused = store.write_trusted(&who, &edit, &cloud()).unwrap_err();
         assert_eq!(refused.code, RpcErrorCode::Conflict, "{}", refused.message);
         assert_eq!(
-            (&refused.details["domain"], &refused.details["free_prefix"]),
+            (
+                &refused.details["already_added"],
+                &refused.details["free_prefix"]
+            ),
             (&json!(domain), &free)
         );
     }
