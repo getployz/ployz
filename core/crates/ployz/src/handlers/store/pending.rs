@@ -1,13 +1,14 @@
 use ployz_core::RpcErrorCode;
-use ployz_store::{Change, Edit, SettingPath};
+use ployz_store::{Change, Edit, EnvironmentRef, SettingPath};
 use serde_json::{Value, json};
 
-use super::{Backend, Store, environment};
+use super::{Backend, Store};
 use crate::cloud::account::StoreCallError;
 
 impl Store<'_> {
     pub(crate) fn retry_after_making_pending<T>(
         &self,
+        environment: &EnvironmentRef,
         call: impl Fn() -> Result<T, StoreCallError>,
     ) -> Result<T, StoreCallError> {
         let refused = match call() {
@@ -21,7 +22,7 @@ impl Store<'_> {
             return Err(StoreCallError::Refused(refused));
         }
         let edit = Edit {
-            environment: environment(self.matches).map_err(StoreCallError::Stopped)?,
+            environment: environment.clone(),
             expect: None,
             changes,
         };

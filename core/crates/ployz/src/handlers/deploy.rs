@@ -604,7 +604,7 @@ pub(super) fn upload_and_ship(
                     .unwrap_or_default(),
             });
             store
-                .retry_after_making_pending(|| store.admit(&admit))
+                .retry_after_making_pending(&environment, || store.admit(&admit))
                 .or_else(|refused| {
                     if linked::links(&refused) {
                         staged.warn_while_awaiting_link();
