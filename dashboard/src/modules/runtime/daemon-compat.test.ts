@@ -26,6 +26,7 @@ describe("serverSupports", () => {
     expect(requirementFor("ployz.build.grant.inspect.v1")).toBe(requirements.buildGrantInspect);
     expect(requirementFor("ployz.image.prune.v1")).toBe(requirements.pruneImages);
     expect(requirementFor("ployz.volume.size.shrink.v1")).toEqual({ capability: "ployz.volume.size.shrink.v1", feature: "Volume shrink" });
+    expect(requirementFor("ployz.volume.trash-restore-into.v1")).toBe(requirements.trashRestoreInto);
     expect(requirementFor("ployz.something.v9")).toBeNull();
   });
 });
