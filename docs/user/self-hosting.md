@@ -236,17 +236,17 @@ address, `/mcp` and `/connect` answer `404`, and agents use
 ## Keep logs and metrics in Cloud (optional)
 
 Every server connected to your Cloud sends it what the server sees: each service's log lines,
-with Sealed values masked, CPU, memory, network and disk use for the server and each service every
+with [Sealed values masked](observe/logs.md#secrets-in-logs) as far as Ployz can, CPU, memory, network and disk use for the server and each service every
 10 seconds, crashes, and, where [analytics](observe/analytics.md) is on, the requests to your
 domains. It sends them over the address it already uses. A server keeps a service's logs only
 as long as Docker keeps its container, and no metrics history, so Cloud is where that history
 lives.
 
 Without the `observe` profile, your Cloud has nowhere to keep them. Charts say
-**Metrics aren't enabled**, the Logs page says **Log history isn’t set up**, and only live logs
-work. The profile adds ClickHouse and a Collector, neither published on a port. Cloud then keeps
-30 days of history, which you search with **Search logs** on the Logs page or
-[`ployz logs --history --grep TEXT`](observe/logs.md#read-logs-from-the-cli).
+**Metrics aren't enabled**, and the Logs page says **Log history isn’t set up**: it shows live
+output and searches only the lines it loaded. The profile adds ClickHouse and a Collector, neither
+published on a port. Cloud then keeps 30 days of history. Search past logs with **Search logs** on
+the Logs page or [`ployz logs --history --grep TEXT`](observe/logs.md#read-logs-from-the-cli).
 
 1. Set `CLICKHOUSE_PASSWORD` in `.env` to a generated secret:
 
