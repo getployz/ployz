@@ -98,7 +98,7 @@ export const storeViewRefreshedBy = {
   sync: ["store_environment", "store_deployment"],
   // The Project names its Default Environment; a removal is a Deployment.
   environments: ["store_project", "store_environment", "store_deployment", "store_removal"],
-  projects: ["store_project", "store_environment", "store_removal"],
+  projects: ["store_project", "store_environment", "store_deployment", "store_removal"],
   trash: ["store_project", "store_environment", "store_removal"],
   // Removals the Store still owes: Environments marked for removal and their Deployments.
   due: ["store_environment", "store_deployment"],

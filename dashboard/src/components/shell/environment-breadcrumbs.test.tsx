@@ -30,8 +30,8 @@ async function renderAt(path: string, options: { environmentsFail?: boolean } = 
   const seed = (query: ConfigQuery, value: ConfigView) =>
     queryClient.setQueryData([...storeViewPrefix("acme"), "session", "user", query], { ok: true, value });
   seed(projectsQuery(), { view: "projects", projects: [
-    { id: "store", name: "store", default_environment: "production", environments: ["fix-web", "pr-142", "pr-146", "production", "staging"] },
-    { id: "docs", name: "docs", default_environment: "preview", environments: ["preview", "production"] },
+    { id: "store", name: "store", default_environment: "production", environments: ["fix-web", "pr-142", "pr-146", "production", "staging"], created_at: 1, active_at: 2 },
+    { id: "docs", name: "docs", default_environment: "preview", environments: ["preview", "production"], created_at: 1, active_at: 1 },
   ] });
   if (options.environmentsFail) queryClient.setQueryData([...storeViewPrefix("acme"), "session", "user", environmentsQuery("store")], { ok: false, refusal: { code: "unavailable", message: "no", details: null } });
   else seed(environmentsQuery("store"), { view: "environments", project: { id: "store", name: "store" }, environments: [

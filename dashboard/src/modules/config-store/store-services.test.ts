@@ -20,7 +20,7 @@ describe("newServiceName", () => {
   });
 });
 
-const project = (name: string): ProjectListing => ({ id: `${name}-id`, name, default_environment: "production", environments: ["production"] });
+const project = (name: string): ProjectListing => ({ id: `${name}-id`, name, default_environment: "production", environments: ["production"], created_at: null, active_at: null });
 
 describe("newProjectName", () => {
   it("names a Project after its first Service's repository or image, numbered past Project names taken", () => {
