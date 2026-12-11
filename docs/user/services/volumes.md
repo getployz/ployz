@@ -516,30 +516,47 @@ already have created it. Saving or deploying its deletion asks first, the same w
 
 ### Get deleted data back
 
-Each server keeps its own trash. In Ployz Cloud, open the server under **Servers** and find
-**Trash**. Pick entries, then click **Restore**, or **Delete** and type the server's name. Your
-passkey approves only the entries you picked, on that server. A server on an older Ployz shows
-its trash only on the server.
+In Ployz Cloud, open **Settings → Trash** for your organization to recover deleted projects,
+environments, and deleted volumes from one place. Deleted projects and environments list the
+primary volume data waiting on your servers that comes back when you restore the project or
+environment and deploy it. Mirror copies, volumes deleted before their project was trashed, and
+volumes from projects deleted for good appear under **Deleted volumes**. Click **Restore…** to
+restore their data as a new volume in any live environment. The new volume stays unmounted on that
+server until you attach it to a service and deploy.
+
+Each server also keeps its own **Trash** section under **Servers**. It shows what each entry
+belongs to, lets you free disk space with **Delete** after typing the server's name, links to
+**Settings → Trash** when the entry comes back with a trashed project or environment on deploy, and
+opens **Restore…** for every other deleted volume or mirror copy. Through Ployz Cloud (the
+dashboard and `ployz volume trash restore --server …`), restoring a trashed project's volume, a
+deleted project's volume, or a deleted volume in place without a live volume is refused. Your
+passkey approves only the entries you picked, on that server. A server on an older Ployz shows its
+trash only on the server.
 
 From a terminal, run these on the server with `sudo`, or from your computer with
-`--connect ssh://USER@HOST`. A context that reaches several servers is refused: pick one with
+`--connect ssh://USER@HOST`. A context that reaches several servers is refused. Pick one with
 `--connect`.
 
 ```sh
 sudo ployz volume trash ls
 ```
 
-From your computer, you can also reach a server's trash through Ployz Cloud, with no SSH: add
-`--server` and the server's name. `restore` and `empty` sign an approval of exactly the entries
-they name, on that server, with your computer's device key, so run them from a computer you
-approved with `ployz login`. Through Ployz Cloud, `empty` takes only the IDs you name, restoring
-ones included, and lists them before it asks.
+From your computer, you can also reach a server's trash through Ployz Cloud, with no SSH. Add
+`--server` and the server's name. `restore` and `empty` sign an approval of the entries they name
+on that server with your computer's device key, so run them from a computer you approved with
+`ployz login`. Through Ployz Cloud, `empty` takes only the IDs you name, restoring ones included,
+and lists them before it asks.
 
 ```sh
 ployz volume trash ls --server web-1
 ployz volume trash restore ID --server web-1
+ployz volume trash restore ID --server web-1 --into data-restored --project my-app --env production
 ployz volume trash empty ID --server web-1
 ```
+
+Pass `--into` with `--server`, `--project`, and `--env` to restore any trash entry into a live
+environment as a new volume. Ployz creates the volume on that server with the trashed data and
+leaves it unmounted until you attach it to a service and deploy.
 
 Each entry names its volume by project, environment and volume ID, like
 `shop-production_vol-0500e190-…`, and says when the trash deletes it.
