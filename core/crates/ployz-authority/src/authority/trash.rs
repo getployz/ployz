@@ -6,6 +6,12 @@
 //! names, so Cloud can carry it to no other Machine, entry or action. A Trash ID is never
 //! minted twice, so an approval sent again within its window reaches nothing it didn't
 //! already: a restored or emptied entry is gone, and a restore already pinned replays.
+//!
+//! A [`TrashIntoApproval`] makes one entry the data of a new Volume instead. It names the
+//! Volume and the birth it carries, so only a version that expects that birth mounts it,
+//! and since that Volume may then serve any Server of its Environment, only a key that may
+//! sign lasting authority signs it: a passkey's own prompt or a full CLI Device, never a
+//! dashboard session.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -13,13 +19,15 @@ use ts_rs::TS;
 use super::{
     canonical::Timestamp,
     keys::{Approver, Purpose, Signed, SignerKey, Statement},
-    open::the_signer,
+    open::{in_namespace, the_signer},
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
     scope::Ask,
     trusted_key::TrustedKeys,
     validity::{self, MAX_LIFETIME_MILLIS},
 };
-use crate::{MachineId, Replace, SealingPublicKey, TrashId};
+use crate::{
+    DockerVolumeName, MachineId, Namespace, Replace, SealingPublicKey, TrashId, VolumeBirth,
+};
 
 /// What an approval lets the Machine do to its entries.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -182,6 +190,141 @@ pub fn verify(
     ])?;
     validity::verify(body.issued_at, body.expires_at, facts.now)?;
     Ok(by)
+}
+
+/// A person's approval to make Trash entry `id` on one Machine the data of the new Volume
+/// `into`, born as `birth` in `namespace`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct TrashIntoApproval {
+    /// The Cluster's Sealing public key, which every Machine holds and Cloud cannot mint.
+    pub cluster: SealingPublicKey,
+    /// The one Machine whose Trash holds the entry.
+    pub machine: MachineId,
+    pub id: TrashId,
+    /// The Environment the new Volume is in; `into` and `birth` both name it.
+    pub namespace: Namespace,
+    /// The new Volume's physical name.
+    pub into: DockerVolumeName,
+    pub birth: VolumeBirth,
+    pub issued_at: Timestamp,
+    pub expires_at: Timestamp,
+    /// A Device, or `"passkey"` for a passkey's own prompt.
+    pub signer: SignerKey,
+}
+
+impl Statement for TrashIntoApproval {
+    const PURPOSE: Purpose = Purpose::Workflow;
+    const TAKES_ASSERTION: bool = true;
+    fn signed_at(&self) -> Option<Timestamp> {
+        Some(self.issued_at)
+    }
+}
+
+/// What a client knows when it drafts a restore into a new Volume.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct TrashIntoTerms {
+    pub cluster: SealingPublicKey,
+    pub machine: MachineId,
+    pub id: TrashId,
+    pub namespace: Namespace,
+    pub into: DockerVolumeName,
+    pub birth: VolumeBirth,
+    pub issued_at: Timestamp,
+    pub signer: SignerKey,
+}
+
+impl TrashIntoApproval {
+    /// The approval of `terms`, for the longest lifetime a Machine takes.
+    #[must_use]
+    pub fn drafted(terms: &TrashIntoTerms) -> Self {
+        Self {
+            cluster: terms.cluster,
+            machine: terms.machine,
+            id: terms.id,
+            namespace: terms.namespace.clone(),
+            into: terms.into.clone(),
+            birth: terms.birth.clone(),
+            issued_at: terms.issued_at,
+            expires_at: terms.issued_at.plus(MAX_LIFETIME_MILLIS),
+            signer: terms.signer,
+        }
+    }
+}
+
+/// What an Operator's restore into a new Volume asks of an approval.
+#[derive(Clone, Copy, Debug)]
+pub struct TrashIntoAsk<'a> {
+    pub id: TrashId,
+    pub into: &'a DockerVolumeName,
+    pub birth: &'a VolumeBirth,
+}
+
+/// Check `approval` lets this Machine make entry `ask.id` the data of `ask.into`, born as
+/// `ask.birth`, now: signed alone, not in a bundle, by a Device this Machine trusts or a
+/// trusted passkey's own prompt, whose kind may sign lasting authority, naming this Cluster
+/// and this Machine, and a Volume and birth both in the Namespace it names.
+///
+/// # Errors
+/// Returns the first [`AuthorityRefusal`] found: an unsigned or badly signed approval, a
+/// malformed body, an approver that isn't the signer the body names or may not sign a
+/// restore (a dashboard session, a CI or agent key), a body that rides a bundle or names
+/// another Cluster, Machine, entry, Namespace, Volume or birth, an invalid lifetime, or an
+/// expired window.
+pub fn verify_into(
+    approval: &Signed<TrashIntoApproval>,
+    ask: TrashIntoAsk<'_>,
+    facts: &TrashFacts<'_>,
+) -> Result<Approver, AuthorityRefusal> {
+    let approvers = approval.approvers(facts.trusted)?;
+    if approval.proposal.is_some() {
+        return Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::Proposal,
+        });
+    }
+    let body = approval.open()?;
+    let by = the_signer(approvers, body.signer)?;
+    facts.trusted.covers(&by, Ask::TrashInto)?;
+    let cluster = facts.cluster.ok_or(AuthorityRefusal::NoClusterIdentity)?;
+    first_mismatch([
+        (MismatchField::Cluster, body.cluster == cluster),
+        (MismatchField::ThisMachine, body.machine == facts.machine),
+        (MismatchField::TrashEntries, body.id == ask.id),
+        (
+            MismatchField::Namespace,
+            in_namespace(&body.namespace, &body.into) && body.birth.namespace == body.namespace,
+        ),
+        (
+            MismatchField::CopyDestination,
+            body.into == *ask.into && body.birth == *ask.birth,
+        ),
+    ])?;
+    validity::verify(body.issued_at, body.expires_at, facts.now)?;
+    Ok(by)
+}
+
+/// Open `approval` as the Store does before it records the new Volume's birth, with no key
+/// to check a signature against: one that rides a bundle or carries neither a signature nor
+/// a passkey's answer is refused, so a restore no Server would take never claims a Volume.
+///
+/// # Errors
+/// Returns [`AuthorityRefusal::Mismatch`] naming the proposal for one in a bundle,
+/// [`AuthorityRefusal::Unsigned`] for an unsigned one, and a malformed body's refusal.
+pub fn open_into(
+    approval: &Signed<TrashIntoApproval>,
+) -> Result<TrashIntoApproval, AuthorityRefusal> {
+    if approval.proposal.is_some() {
+        return Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::Proposal,
+        });
+    }
+    if approval.signatures.is_empty() && approval.assertions.is_empty() {
+        return Err(AuthorityRefusal::Unsigned {
+            purpose: Purpose::Workflow,
+        });
+    }
+    approval.open()
 }
 
 #[cfg(test)]

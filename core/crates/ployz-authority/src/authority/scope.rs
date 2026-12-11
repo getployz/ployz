@@ -249,6 +249,9 @@ pub enum Ask<'a> {
     Restore,
     /// A restore or empty of named entries in one Machine's Trash.
     Trash,
+    /// One Trash entry's data made a new Volume, which a Deploy may then mount anywhere its
+    /// Environment runs, so it lasts as a restore from a backup does.
+    TrashInto,
     Recovery,
     Removal,
     MirrorStop,
@@ -277,6 +280,7 @@ impl Ask<'_> {
             Self::Copy => "a copy of a Volume",
             Self::Restore => "a restore from a backup",
             Self::Trash => "a restore or empty of the Trash",
+            Self::TrashInto => "a restore of the Trash into a new Volume",
             Self::Recovery => "the Sealing Key's recovery",
             Self::Removal => "a Server's removal",
             Self::MirrorStop => "a mirror's removal",
@@ -301,7 +305,7 @@ impl Ask<'_> {
             | Self::Confirmation
             | Self::Retire => CapSet::bit(Cap::Spec),
             Self::Key | Self::Recovery => CapSet::bit(Cap::Key),
-            Self::Join | Self::PrivateAccess | Self::Backups | Self::Restore => {
+            Self::Join | Self::PrivateAccess | Self::Backups | Self::Restore | Self::TrashInto => {
                 CapSet::bit(Cap::Join)
             }
             Self::Removal => CapSet::bit(Cap::Remove),

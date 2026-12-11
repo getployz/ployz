@@ -3,7 +3,8 @@
 //! Cloud carries these but cannot mint them: a Machine checks the signature against the
 //! keys it trusts, checks every bound field against the request in hand, and keeps
 //! its own record of what it already acted on. Joins, key changes, signed versions,
-//! automatic deploy rules, copies of a Volume and a Trash's restores and empties each have a
+//! automatic deploy rules, copies of a Volume and a Trash's restores, restores into a new
+//! Volume and empties each have a
 //! statement type here, and
 //! [`TrustedKeys::covers`] says which trusted key may sign each. A proposal signs an ordered plan
 //! of steps once, and each step travels unsigned with the bundle in its envelope.
@@ -110,7 +111,10 @@ pub use summary::{
     ChangeSummary, ConfigDiff, DiffLine, DiffSign, ImageView, PortChange, RowChip, RowRisk,
     RowShows, SummaryBase, SummaryRow, VariableChange, VariablePart, VariableView,
 };
-pub use trash::{TrashAction, TrashApproval, TrashAsk, TrashFacts, TrashTerms};
+pub use trash::{
+    TrashAction, TrashApproval, TrashAsk, TrashFacts, TrashIntoApproval, TrashIntoAsk,
+    TrashIntoTerms, TrashTerms,
+};
 pub use trusted_key::{
     Passkey, PasskeyAccount, PasskeyApprover, PasskeyAssertion, PasskeyPublicKey, TrustedKey,
     TrustedKeys, TrustedPasskey,
