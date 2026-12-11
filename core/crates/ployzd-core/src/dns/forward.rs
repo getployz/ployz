@@ -101,9 +101,11 @@ impl Upstreams {
         if stamp.is_some() && stamp == state.stamp {
             return false;
         }
-        state.stamp = stamp;
         let text = match fs::read_to_string(path) {
-            Ok(text) => Some(text),
+            Ok(text) => {
+                state.stamp = stamp;
+                Some(text)
+            }
             Err(error) => {
                 if state.text.is_some() {
                     eprintln!(

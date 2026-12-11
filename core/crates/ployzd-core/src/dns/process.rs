@@ -114,6 +114,7 @@ pub(crate) async fn serve_with(
     shutdown: CancellationToken,
 ) -> io::Result<DnsExit> {
     let inherited = fixture.keeper.inherited()?;
+    let spec_stamp = fixture.spec.stamp();
     let spec = fixture.spec.read().unwrap_or_else(|error| {
         eprintln!("Internal DNS stays idle until its spec is readable: {error}");
         None
@@ -124,7 +125,6 @@ pub(crate) async fn serve_with(
         fixture.keeper.ready("idle")?;
         return idle_until_spec(&fixture, &shutdown).await;
     };
-    let spec_stamp = fixture.spec.stamp();
     let adopted = adopt(inherited, spec.listen);
     fixture.keeper.forget(&names(&adopted.stale))?;
     // A rejected half pair still holds the address; the rebind below needs it released.
@@ -484,9 +484,13 @@ async fn watch_projection(
                 let (path, seen, token) = (token_file.to_owned(), *token_stamp, token.clone());
                 let (stamp, rotated) = blocking(move || {
                     let stamp = FileStamp::of(&path);
-                    let rotated = stamp != seen
-                        && read_token(&path).is_ok_and(|current| current != token);
-                    (stamp, rotated)
+                    if stamp == seen {
+                        return (stamp, false);
+                    }
+                    match read_token(&path) {
+                        Ok(current) => (stamp, current != token),
+                        Err(_) => (seen, false),
+                    }
                 })
                 .await;
                 if rotated {
