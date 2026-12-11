@@ -20,7 +20,7 @@ use super::machine_calls::Observer;
 use ployz_core::error_chain::{then_sentence, with_reason};
 pub use ployz_decide::fenced_skip::{PlannedCopies, fenced_retry_has_nothing_stale};
 
-pub const ACK_POLL: Duration = Duration::from_millis(200);
+pub const ACK_POLL: Duration = Duration::from_millis(50);
 pub const ROUTE_WITHIN: Duration = Duration::from_secs(5);
 const LAST_IN_BACKOFF: Duration = Duration::from_secs(1);
 const LAST_IN_BACKOFF_CAP: Duration = Duration::from_secs(16);

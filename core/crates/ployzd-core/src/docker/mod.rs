@@ -1062,6 +1062,33 @@ impl Observation {
             .filter(|finished| finished.timestamp() > 0))
     }
 
+    /// When the Container's last run exited and the host path of its `json-file` log, if
+    /// Docker reports them.
+    ///
+    /// # Errors
+    ///
+    /// Returns when Docker cannot inspect the Container.
+    pub async fn exit_log_info(
+        &self,
+        container_id: &ContainerId,
+    ) -> Result<
+        (
+            Option<chrono::DateTime<chrono::Utc>>,
+            Option<std::path::PathBuf>,
+        ),
+        Error,
+    > {
+        let inspected = self.docker.inspect(container_id).await?;
+        let exited_at = inspected
+            .finished_at()
+            .filter(|finished| finished.timestamp() > 0);
+        let log_path = inspected
+            .log_path
+            .filter(|path| !path.is_empty())
+            .map(std::path::PathBuf::from);
+        Ok((exited_at, log_path))
+    }
+
     /// The host pid of the Container's process, or `None` when Docker reports none.
     ///
     /// # Errors

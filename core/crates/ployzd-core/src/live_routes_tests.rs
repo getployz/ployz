@@ -21,8 +21,8 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Answer, AskError, Heard, LiveRoutes, Pool, Proxy, Question, READ_BOUND, READER_TTL, Reading,
-    Transport, Waits, Watch,
+    Answer, AskError, Heard, LiveRoutes, POLL, Pool, Proxy, Question, READ_BOUND, READER_TTL,
+    REFRESH, Reading, Transport, Waits, Watch,
 };
 use crate::ingress::PublishedRoutes;
 
@@ -369,7 +369,7 @@ async fn a_read_counts_only_from_its_readers_floor_and_question() {
         .await;
     let sent = fake.sent();
     assert_eq!(sent[1].question, question(&[1, 2]));
-    assert!(sent[1].at - sent[0].at >= Duration::from_millis(200));
+    assert!(sent[1].at - sent[0].at >= POLL);
     assert_eq!(fake.state.lock().unwrap().most_in_flight, 1);
 }
 
@@ -706,7 +706,7 @@ async fn an_unreached_proxy_is_read_once_through_a_proxy_this_machine_reached() 
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_satisfied_reader_slows_its_lane_to_a_refresh_every_second() {
+async fn a_satisfied_reader_slows_its_lane_to_the_refresh_cadence() {
     let fake = Fake::new();
     let (live, _, _published) = lanes(&fake);
     let proxy = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Answers);
@@ -715,20 +715,20 @@ async fn a_satisfied_reader_slows_its_lane_to_a_refresh_every_second() {
         question(&[1]),
         Instant::now() + Duration::from_secs(60),
     ));
-    tokio::time::sleep(Duration::from_millis(1999)).await;
+    tokio::time::sleep(POLL * 10 - Duration::from_millis(1)).await;
     let polled = fake.sent().len();
-    assert_eq!(polled, 10, "a waiting reader reads every 200 ms");
+    assert_eq!(polled, 10, "a waiting reader reads every {POLL:?}");
 
     watch.satisfied(&proxy.id, true);
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    tokio::time::sleep(REFRESH * 3).await;
     assert_eq!(
         fake.sent().len() - polled,
         3,
-        "a satisfied one every second"
+        "a satisfied one every {REFRESH:?}"
     );
 
     watch.satisfied(&proxy.id, false);
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    tokio::time::sleep(POLL * 5).await;
     assert!(fake.sent().len() - polled >= 7);
 }
 

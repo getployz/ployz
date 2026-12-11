@@ -24,14 +24,14 @@ use crate::ingress::PublishedRoutes;
 
 pub(crate) const READ_BOUND: Duration = Duration::from_secs(5);
 const DIAL_BOUND: Duration = Duration::from_secs(2);
-const POLL: Duration = Duration::from_millis(200);
-const REFRESH: Duration = Duration::from_secs(1);
+const POLL: Duration = Duration::from_millis(100);
+const REFRESH: Duration = Duration::from_millis(300);
 const IDLE: Duration = Duration::from_secs(30);
 const READER_TTL: Duration = Duration::from_secs(5);
 const BUDGET: Duration = ployz_core::ACK_WAIT;
 /// An Out's whole observation: a read already in flight that it can't count, the lane's
 /// spacing, then one full read it can.
-const OUT_BUDGET: Duration = Duration::from_secs(2 * READ_BOUND.as_secs() + REFRESH.as_secs());
+const OUT_BUDGET: Duration = READ_BOUND.saturating_mul(2).saturating_add(REFRESH);
 
 pub(crate) type Question = BTreeMap<QualifiedService, Asked>;
 pub(crate) type Answer = BTreeMap<QualifiedService, BTreeMap<ContainerId, Routed>>;
@@ -483,6 +483,13 @@ enum Turn {
 }
 
 fn next_read(shared: &Shared, lane: &Arc<Lane>) -> Turn {
+    let state = lock(&lane.state);
+    if !state.readers.is_empty() {
+        return plan_read(&state);
+    }
+    drop(state);
+    // Re-check under the canonical `lanes -> lane.state` order so a concurrent
+    // `Watch::proxies` cannot race with lane removal.
     let mut lanes = lock(&shared.lanes);
     let mut state = lock(&lane.state);
     if state.readers.is_empty() {
@@ -490,6 +497,10 @@ fn next_read(shared: &Shared, lane: &Arc<Lane>) -> Turn {
         lanes.remove(&lane.proxy);
         return Turn::Gone;
     }
+    plan_read(&state)
+}
+
+fn plan_read(state: &LaneState) -> Turn {
     let now = Instant::now();
     let polling: Vec<&Reader> = state
         .readers
