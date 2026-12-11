@@ -8,6 +8,9 @@ use super::*;
 
 const ROOT: &str = "tank/ployz/data";
 
+/// The one `zfs get` List reads every root's marks with.
+const MARK_READ: &str = "get -H -r -t filesystem -o name,property,value,source guid,ployz:promote,ployz:restored,ployz:generation tank/ployz";
+
 /// Resends the Pull until it answers no pull in flight, which it does once the slot holds
 /// the target and the pull's own mark is cleared.
 async fn finished(socket: &Path, target: &str) -> Value {
@@ -627,21 +630,14 @@ async fn get_of_a_cut_volume_reads_cut_on_the_slot_copy() {
 }
 
 #[tokio::test]
-async fn list_reads_promote_once_per_volume_in_listing_order() {
+async fn list_reads_every_volumes_marks_in_one_get_and_hides_a_promoted_one() {
     let test = test_dir();
     let (socket, server) = start(&test, USABLE_POOL, &["root", "volume", "sibling"]);
     set_property(&test, "tank/ployz/sibling", "ployz:promote", "on");
 
     let reply = post(&socket, "/VolumeDriver.List", json!({})).await;
     assert_eq!(volume_names(&reply), ["data"], "{reply}");
-    assert_eq!(
-        trace(&commands(&test)),
-        [
-            "zfs get -H -o value ployz:promote tank/ployz/data",
-            "zfs get -H -o value ployz:restored tank/ployz/data",
-            "zfs get -H -o value ployz:promote tank/ployz/sibling",
-        ]
-    );
+    assert_eq!(trace(&commands(&test)), [format!("zfs {MARK_READ}")]);
     server.abort();
 }
 
@@ -656,25 +652,15 @@ async fn list_hides_a_volume_whose_promote_is_inherited() {
     server.abort();
 }
 
-/// A zfs error on one Volume's mark read fails the whole List, and a Volume that vanished
-/// between the listing and its read does the same, as ZFS answers a get of a dataset that
-/// is gone with an error. The answer is a List error and no Volumes.
+/// A zfs error on the mark read fails the whole List, and a Volume that vanished between
+/// the listing and the read does the same, as the read then prints no row for it. The
+/// answer is a List error and no Volumes.
 #[tokio::test]
 async fn list_fails_whole_when_a_volumes_mark_read_fails() {
     let test = test_dir();
     let (socket, server) = start(&test, USABLE_POOL, &["root", "volume", "sibling"]);
-    fs::write(
-        test.0.join("props/fail-command"),
-        "get -H -o value ployz:promote tank/ployz/sibling",
-    )
-    .unwrap_or_else(|_| {
-        fs::create_dir_all(test.0.join("props")).unwrap();
-        fs::write(
-            test.0.join("props/fail-command"),
-            "get -H -o value ployz:promote tank/ployz/sibling",
-        )
-        .unwrap();
-    });
+    fs::create_dir_all(test.0.join("props")).unwrap();
+    fs::write(test.0.join("props/fail-command"), MARK_READ).unwrap();
 
     let reply = post(&socket, "/VolumeDriver.List", json!({})).await;
     assert_eq!(reply.pointer("/Volumes"), Some(&json!([])), "{reply}");
@@ -683,7 +669,7 @@ async fn list_fails_whole_when_a_volumes_mark_read_fails() {
             .pointer("/Err")
             .and_then(Value::as_str)
             .unwrap()
-            .contains("get -H -o value ployz:promote tank/ployz/sibling failed"),
+            .contains(&format!("{MARK_READ} failed")),
         "{reply}"
     );
     server.abort();
@@ -694,11 +680,7 @@ async fn list_fails_whole_when_a_volume_vanishes_after_the_listing() {
     let test = test_dir();
     let (socket, server) = start(&test, USABLE_POOL, &["root", "volume", "sibling"]);
     fs::create_dir_all(test.0.join("props")).unwrap();
-    fs::write(
-        test.0.join("props/stall-command"),
-        "get -H -o value ployz:promote tank/ployz/data",
-    )
-    .unwrap();
+    fs::write(test.0.join("props/stall-command"), MARK_READ).unwrap();
 
     let list = tokio::spawn({
         let socket = socket.clone();
@@ -706,7 +688,7 @@ async fn list_fails_whole_when_a_volume_vanishes_after_the_listing() {
     });
     poll(async || test.0.join("props/stalled").exists().then_some(()))
         .await
-        .expect("the first mark read never began");
+        .expect("the mark read never began");
     fs::remove_file(test.0.join("sibling")).unwrap();
     fs::remove_file(test.0.join("props/stall-command")).unwrap();
 
@@ -717,7 +699,7 @@ async fn list_fails_whole_when_a_volume_vanishes_after_the_listing() {
             .pointer("/Err")
             .and_then(Value::as_str)
             .unwrap()
-            .contains("dataset does not exist"),
+            .contains("printed no row for tank/ployz/sibling"),
         "{reply}"
     );
     server.abort();
