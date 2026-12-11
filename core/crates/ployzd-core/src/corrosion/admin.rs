@@ -145,6 +145,15 @@ impl AdminClient {
         .filter_map(|result| result.transpose())
         .collect()
     }
+
+    /// Ask Corrosion to rejoin its SWIM gossip cluster so peers absent from
+    /// `MembershipStates` are rediscovered without waiting for random probing.
+    pub async fn rejoin(&self) -> Result<(), Error> {
+        let _ = self
+            .command(super::IO_TIMEOUT, &serde_json::json!({"Cluster": "Rejoin"}))
+            .await?;
+        Ok(())
+    }
 }
 
 fn decode_member_rtt(value: Value) -> Result<Option<RttObservation>, Error> {
@@ -398,6 +407,30 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response, vec![json!({"state": "Alive"})]);
+        server.await.unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn rejoin_sends_cluster_rejoin_command() {
+        let root = std::env::temp_dir().join(format!(
+            "ployzd-corrosion-rejoin-{}",
+            ployz_core::MachineId::random()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("admin.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let command = read_frame(&mut stream).await.unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&command).unwrap(),
+                json!({"Cluster": "Rejoin"})
+            );
+            write_frame(&mut stream, br#""Success""#).await.unwrap();
+        });
+
+        AdminClient::new(path).rejoin().await.unwrap();
         server.await.unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }

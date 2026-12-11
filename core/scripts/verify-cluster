@@ -124,7 +124,7 @@ def provider(run, commands):
 
 
 def parallel(function, items):
-    with ThreadPoolExecutor(max_workers=max(len(items), 1)) as workers:
+    with ThreadPoolExecutor(max_workers=min(max(len(items), 1), 64)) as workers:
         return list(workers.map(function, items))
 
 
@@ -531,10 +531,10 @@ done
 # The exact installed version retains these binaries and writes their own units. Releases that
 # install the observer in /etc need it enabled; later daemons start it themselves.
 ployzd install --version "$(ployzd version)" --install-only
-systemctl daemon-reload
+for _ in 1 2 3 4 5; do systemctl daemon-reload && break; sleep 2; done
 observe=
 if [ -e /etc/systemd/system/ployz-observe.service ]; then observe=ployz-observe.service; fi
-systemctl enable --now ployz.socket ployz-volume-plugin.socket ployz.service $observe
+for _ in 1 2 3 4 5; do systemctl enable --now ployz.socket ployz-volume-plugin.socket ployz.service $observe && break; sleep 2; done
 """, "install", *binaries])
 
 
@@ -715,11 +715,12 @@ done
 def teardown(run, commands, backend):
     advance(run, UNREMOVED, RunState.TEARING_DOWN)
     try:
-        for node in run["machines"]:
+        def collect(node):
             try:
                 backend.exec(node, ["bash", "-c", "journalctl -u ployz -u ployz-dns -u ployz-observe -u ployz-volume-plugin -u docker -u ssh -u ssh.socket --no-pager -n 300; zpool status; zfs list; wg show"], check=False, timeout=10)
             except (RuntimeError, subprocess.TimeoutExpired):
                 pass
+        parallel(collect, run["machines"])
     finally:
         # Evidence is best effort; a Machine that never got an address must not keep the rest alive.
         backend.destroy()
@@ -778,7 +779,7 @@ def host_runs():
 def preflight(args):
     """Refuse a launch the shared host cannot hold, naming the runs that hold it."""
     module = importlib.import_module(args.provider)
-    most = 128 if args.provider == "aws" else 8
+    most = 256 if args.provider == "aws" else 8
     if not 1 <= args.machines <= most:
         raise RuntimeError(f"--machines must be 1 to {most} with --provider {args.provider}")
     if args.provider == "boat":
@@ -1014,7 +1015,7 @@ def provision(run, backend, node, daemon, wait_for_binaries):
                         f" pkill -f {listener} || true; for i in $(seq 50); do pgrep -f {listener} >/dev/null || break; sleep 0.1; done;"
                         " rm -f /etc/ssh/ssh_host_*; ssh-keygen -A;"
                         # Every joiner's `server add` opens SSH to the founder at once; sshd's default drops past 10.
-                        " mkdir -p /etc/ssh/sshd_config.d; printf 'MaxStartups 200\\n' > /etc/ssh/sshd_config.d/ployz-verify.conf;"
+                        " mkdir -p /etc/ssh/sshd_config.d; printf 'MaxStartups 300\\n' > /etc/ssh/sshd_config.d/ployz-verify.conf;"
                         " systemctl start ssh.socket ssh.service"])
     if getattr(backend, "installs_per_run", False):
         wait_for_binaries()
@@ -1228,7 +1229,7 @@ def main():
     launch = actions.add_parser("up", help="Boot a new disposable cluster")
     launch.add_argument("--provider", choices=PROVIDERS, default="boat",
                         help="Where Machines run: boat sandboxes (default), aws EC2 spot instances, or incus VMs on this host")
-    launch.add_argument("--machines", type=int, default=1, help="1 to 8, or to 128 with --provider aws")
+    launch.add_argument("--machines", type=int, default=1, help="1 to 8, or to 256 with --provider aws")
     daemon_help = ("[MACHINE=]SOURCE, repeatable. SOURCE is checkout, main (main's CI build, stale), stable, beta or an exact release version. "
                    "When every Machine runs one release, that release's CLI drives the run, otherwise this checkout's CLI. "
                    "A bare SOURCE sets every Machine and MACHINE=SOURCE overrides one")

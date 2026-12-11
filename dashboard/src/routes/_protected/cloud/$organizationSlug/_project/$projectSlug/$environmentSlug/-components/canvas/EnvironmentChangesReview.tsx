@@ -22,7 +22,6 @@ export type EnvironmentChangesReviewProps = {
   unsavedChanges?: number;
   waits?: readonly DeployWait[];
   canDeploy: boolean;
-  pausedServices?: readonly string[];
   /** Working State differs from Saved State: Save only saves it without deploying. */
   canSave: boolean;
   /** The latest Save when every Deploy of it ran nothing, so its changes never reached a Server. */
@@ -60,8 +59,8 @@ export type Authored = {
  * Save only in the footer.
  */
 export function EnvironmentChangesReview(props: EnvironmentChangesReviewProps) {
-  const { environment, canSave, canDeploy, totalChanges, unsavedChanges = totalChanges, waits = [], onClose, after, message, onMessageChange, ranNothingSave = null, pausedServices = [] } = props;
-  const staged = canSave || totalChanges > 0 || pausedServices.length > 0;
+  const { environment, canSave, canDeploy, totalChanges, unsavedChanges = totalChanges, waits = [], onClose, after, message, onMessageChange, ranNothingSave = null } = props;
+  const staged = canSave || totalChanges > 0;
   const saving = !canSave ? "saved, not deployed" : unsavedChanges > 0 && unsavedChanges < totalChanges ? `${unsavedChanges} not yet saved` : "not yet saved";
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -70,7 +69,6 @@ export function EnvironmentChangesReview(props: EnvironmentChangesReviewProps) {
           <DialogTitle>Environment changes</DialogTitle>
           <DialogDescription>
             {!staged ? "Nothing staged here"
-              : totalChanges === 0 && !canSave ? `Auto-deploy paused for ${listNames([...pausedServices])}.`
               : `${plural(totalChanges, "change")} in ${environment}, ${saving}.`}
             {staged && ranNothingSave !== null ? ` Save #${ranNothingSave}'s deploy ran nothing, so none of its changes reached a server.` : null}
           </DialogDescription>

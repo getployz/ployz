@@ -18,6 +18,7 @@ pub(crate) fn renderer_projection() -> IngressProjection {
     let endpoint = |address: &str, port| IngressEndpoint {
         address: ContainerAddress(address.parse().unwrap()),
         port: NonZeroU16::new(port).unwrap(),
+        local_region: true,
     };
     let trace = PublicationTrace {
         deploy: Some(DeploymentLogId::parse("dep_7").unwrap()),

@@ -76,6 +76,7 @@ fn a_trace_only_change_serves_as_the_same_and_anything_else_does_not() {
         .push(IngressEndpoint {
             address: ContainerAddress("10.210.9.9".parse().unwrap()),
             port: NonZeroU16::new(80).unwrap(),
+            local_region: true,
         });
     assert!(!base.serves_as(&input(rerouted, None)));
 

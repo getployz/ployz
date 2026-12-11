@@ -409,6 +409,14 @@ impl Daemon {
         let rediscovery = ployzd_core::machine::LocalMachine::new(local.clone());
         let rediscovery_shutdown = shutdown.clone();
         tokio::spawn(async move { rediscovery.rediscover_addresses(rediscovery_shutdown).await });
+        if let Some(link) = &link {
+            tokio::spawn(ployzd_core::corrosion::rejoin_unknown_peers(
+                local_id,
+                link.view.clone(),
+                link.context.admin.clone(),
+                shutdown.clone(),
+            ));
+        }
         let closes = serving_local.clone();
         tokio::spawn(async move { closes.resume_preview_closes().await });
         tokio::spawn(serving_local.clone().sweep_images_hourly(shutdown.clone()));
