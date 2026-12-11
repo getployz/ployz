@@ -891,6 +891,40 @@ async fn list_and_empty_refuse_while_a_held_pool_is_not_imported() {
     }
 }
 
+/// Hours an empty Trash swept through count for no entry, so it writes none, and an entry
+/// deleted later counts its hours from its own delete.
+#[tokio::test]
+async fn an_empty_trash_counts_no_hour_and_a_later_delete_counts_from_its_delete() {
+    let test = test_dir();
+    let plugin = Plugin::start(&test, &["root", "volume"], Ok(vec![]));
+    set_property(&test, ROOT, "ployz:origin", BORN);
+    for _ in 0..3 {
+        let swept = plugin.sweep().await;
+        assert_eq!(swept.pointer("/Ok/hours"), Some(&json!(0)), "{swept}");
+        plugin.later(1);
+    }
+    assert_eq!(
+        property(&test, "tank/ployz-trash", "ployz:trash-last"),
+        None
+    );
+    assert_eq!(
+        property(&test, "tank/ployz-trash", "ployz:trash-hours"),
+        None
+    );
+
+    let removed = plugin
+        .post("/VolumeDriver.Remove", json!({"Name": "data"}))
+        .await;
+    assert_eq!(removed, json!({"Err": ""}));
+    let entry = trashed_one(&test, "root");
+    let first = plugin.sweep().await;
+    assert_eq!(first.pointer("/Ok/hours"), Some(&json!(0)), "{first}");
+    plugin.later(1);
+    let next = plugin.sweep().await;
+    assert_eq!(next.pointer("/Ok/hours"), Some(&json!(1)), "{next}");
+    assert_eq!(trashed(&test), [entry]);
+}
+
 /// A sweep that runs late counts the hour after the last one it counted, so sweeps half
 /// an hour off the hour still count every hour.
 #[tokio::test]

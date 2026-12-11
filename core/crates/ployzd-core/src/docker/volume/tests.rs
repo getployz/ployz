@@ -152,6 +152,65 @@ async fn inventory_reads_provisioned_details_and_keeps_healthy_siblings() {
     );
 }
 
+/// The plugin's one answer for its Volumes stands in for Docker's Get of each; a Volume it
+/// doesn't answer for is still inspected through Docker, failures and all.
+#[tokio::test]
+async fn inventory_reads_the_plugins_volumes_in_one_call_and_inspects_the_rest() {
+    let (runtime, fake) = fake_runtime().await;
+    let plugin = crate::storage::test_support::FakePlugin::default();
+    let status = |guid: u64| serde_json::json!({"bound_bytes":2147483648_u64,"used_bytes":8192,"incarnation":format!("zfs:{guid}:2")});
+    plugin.reply(
+        crate::volume_copy::VOLUME_STATUSES_ROUTE,
+        serde_json::json!({"Ok":[
+            {"Name":"healthy","Mountpoint":"/var/lib/ployz-volumes/healthy","Status":status(9)},
+            {"Name":"unavailable","Mountpoint":"/var/lib/ployz-volumes/unavailable","Status":status(5)},
+        ]}),
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let (served, server) = plugin.serve(directory.path());
+    let mut volumes = runtime.volumes().clone();
+    volumes.plugin = served;
+
+    let inventory = volumes.list_volumes(&MachineId::random()).await.unwrap();
+
+    assert_eq!(
+        inventory
+            .volumes
+            .iter()
+            .map(|volume| volume.id.name.as_str())
+            .collect::<Vec<_>>(),
+        ["plain", "healthy", "unavailable"]
+    );
+    assert_eq!(
+        inventory
+            .incarnations
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.incarnation.to_string()))
+            .collect::<Vec<_>>(),
+        [
+            ("healthy", "zfs:9:2".to_owned()),
+            ("unavailable", "zfs:5:2".to_owned())
+        ]
+    );
+    assert_eq!(
+        inventory
+            .failures
+            .iter()
+            .map(|failure| failure.id.name.as_str())
+            .collect::<Vec<_>>(),
+        ["malformed", "mismatched"]
+    );
+    let requests = fake.requests.lock().unwrap();
+    let inspected = |name: &str| {
+        requests.iter().any(|(method, path)| {
+            method == Method::GET && path.ends_with(&format!("/volumes/{name}"))
+        })
+    };
+    assert!(!inspected("healthy") && !inspected("unavailable"));
+    assert!(inspected("malformed") && inspected("mismatched"));
+    server.abort();
+}
+
 #[tokio::test]
 async fn a_provisioned_volume_whose_copy_is_unread_is_an_observation_failure() {
     let (runtime, fake) = fake_runtime().await;

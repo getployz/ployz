@@ -267,6 +267,82 @@ async fn get_returns_volume_identity_mountpoint_bound_and_usage() {
     server.abort();
 }
 
+/// One read answers every Volume as Get answers it: a root waiting on Docker's Create
+/// stays hidden, and each shown root carries its own guid and locally set generation.
+#[tokio::test]
+async fn list_and_statuses_answer_each_root_as_get_does() {
+    let test = test_dir();
+    for marker in ["root", "volume", "sibling"] {
+        fs::write(test.0.join(marker), "").unwrap();
+    }
+    set_property(&test, ROOT, "guid", "7");
+    set_property(&test, ROOT, "ployz:generation", "4");
+    set_property(&test, "tank/ployz/sibling", "ployz:restored", "on");
+    let (zpool, zfs) = fake_zfs(&test.0, USABLE_POOL);
+    let socket = test.0.join("plugin.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let server = tokio::spawn(serve(listener, VolumeStorage::with_programs(zpool, zfs)));
+    let data = json!({
+        "Name":"data",
+        "Mountpoint":"/var/lib/ployz-volumes/data",
+        "Status":{"bound_bytes":1073741824,"used_bytes":966367642,"incarnation":"zfs:7:4"}
+    });
+
+    assert_eq!(
+        post(&socket, "/VolumeDriver.Get", json!({"Name":"data"})).await,
+        json!({"Volume": data, "Err": ""})
+    );
+    assert_eq!(
+        post(&socket, "/VolumeDriver.List", json!({})).await,
+        json!({"Volumes":[data], "Err":""})
+    );
+    assert_eq!(
+        post(&socket, "/Volume.Statuses", json!(null)).await,
+        json!({"Ok":[data]})
+    );
+    server.abort();
+}
+
+/// A Machine that never held a Pool has nothing a read could import, so the reads the
+/// daemon repeats scan for one at most once a while; a Create still scans first.
+#[tokio::test]
+async fn reads_on_a_machine_without_a_pool_scan_for_one_at_most_once_a_while() {
+    let test = test_dir();
+    let (zpool, zfs) = fake_zfs(&test.0, "");
+    let socket = test.0.join("plugin.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let server = tokio::spawn(serve(listener, VolumeStorage::with_programs(zpool, zfs)));
+    let scans = || {
+        fs::read_to_string(test.0.join("commands"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| *line == "zpool import")
+            .count()
+    };
+
+    for _ in 0..3 {
+        assert_eq!(
+            post(&socket, "/VolumeDriver.List", json!({})).await,
+            json!({"Volumes":[], "Err":""})
+        );
+        assert_eq!(
+            post(&socket, "/VolumeDriver.Get", json!({"Name":"data"})).await,
+            json!({"Err":"Provisioned Volume data does not exist"})
+        );
+        post(&socket, "/Storage.Inspect", json!(null)).await;
+    }
+    assert_eq!(scans(), 1);
+
+    post(
+        &socket,
+        "/VolumeDriver.Create",
+        json!({"Name":"data","Opts":{"size":"1g"}}),
+    )
+    .await;
+    assert!(scans() > 1, "a Create scans for a Pool to import first");
+    server.abort();
+}
+
 #[tokio::test]
 async fn get_answers_only_names_it_is_sure_are_not_provisioned_volumes() {
     let test = test_dir();

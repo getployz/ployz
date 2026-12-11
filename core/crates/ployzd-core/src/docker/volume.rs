@@ -55,11 +55,16 @@ impl CreateVolumeReport {
 pub struct Volumes {
     docker: LocalDocker,
     specs: MachineSpecStore,
+    plugin: crate::storage::Plugin,
 }
 
 impl Volumes {
     pub(super) fn new(docker: LocalDocker, specs: MachineSpecStore) -> Self {
-        Self { docker, specs }
+        Self {
+            docker,
+            specs,
+            plugin: crate::storage::Plugin::default(),
+        }
     }
 
     /// Ensure every mounted Docker Volume exists and every managed source matches exactly.
@@ -411,12 +416,28 @@ impl Volumes {
             .find_map(|warning| warning.strip_prefix("list ployz: "));
         let mut inventory = VolumeInventory::default();
         let volumes = listed.volumes.unwrap_or_default();
+        let served = match ployz_list_failure {
+            None if volumes.iter().any(|volume| volume.driver == "ployz") => {
+                self.served_volumes().await
+            }
+            _ => HashMap::new(),
+        };
+        let served = &served;
         let mut observations = stream::iter(volumes.into_iter().map(|volume| async move {
             let id = docker_volume_id(machine_id, &volume.name)?;
             let observation = if volume.driver == "ployz" {
-                match ployz_list_failure {
-                    Some(message) => Err(Error::VolumePluginListFailed(message.to_owned())),
-                    None => self.inspect_copy(machine_id, &id.name).await,
+                match (ployz_list_failure, served.get(&volume.name)) {
+                    (Some(message), _) => Err(Error::VolumePluginListFailed(message.to_owned())),
+                    (None, Some(served)) => {
+                        let volume = RawVolume {
+                            mountpoint: served.mountpoint.clone(),
+                            status: Some(served.status.clone()),
+                            ..volume
+                        };
+                        let incarnation = incarnation(&volume).await;
+                        docker_volume(machine_id, volume).map(|volume| (volume, incarnation))
+                    }
+                    (None, None) => self.inspect_copy(machine_id, &id.name).await,
                 }
             } else {
                 let incarnation = incarnation(&volume).await;
@@ -452,6 +473,31 @@ impl Volumes {
             }
         }
         Ok(inventory)
+    }
+
+    /// The plugin's Volumes as its Docker Get answers each, by name, from one call. Empty
+    /// when the call fails, as it does against a plugin older than the route, so each
+    /// Volume is inspected through Docker instead.
+    async fn served_volumes(&self) -> HashMap<String, ServedVolume> {
+        match self.plugin.volumes().await {
+            Ok(volumes) => volumes
+                .into_iter()
+                .filter_map(|volume| {
+                    let status = serde_json::to_value(volume.status).ok()?;
+                    Some((
+                        volume.name,
+                        ServedVolume {
+                            mountpoint: volume.mountpoint,
+                            status,
+                        },
+                    ))
+                })
+                .collect(),
+            Err(error) => {
+                tracing::debug!(%error, "the volume plugin listed no statuses; inspecting each Volume");
+                HashMap::new()
+            }
+        }
     }
 
     /// Every Docker Volume of `namespace`, and whether this Machine's plugin serves it.
@@ -982,6 +1028,11 @@ fn docker_volume(machine_id: &MachineId, volume: RawVolume) -> Result<DockerVolu
         labels: volume.labels.unwrap_or_default().into_iter().collect(),
         storage,
     })
+}
+
+struct ServedVolume {
+    mountpoint: String,
+    status: Value,
 }
 
 #[derive(Debug, PartialEq, Eq)]

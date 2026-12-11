@@ -790,3 +790,41 @@ async fn a_stale_seed_slot_reads_the_four_marks_before_it_clears() {
     );
     server.abort();
 }
+
+/// What one `zfs get -r` prints for the roots: the effective promote and restore marks
+/// hide a root, and only a generation set on the root itself counts, as Get reads them.
+#[test]
+fn root_reads_parse_zfs_get_rows_as_get_reads_each_mark() {
+    let reads = super::super::marks::RootRead::parse(concat!(
+        "tank/ployz\tguid\t11\t-\n",
+        "tank/ployz\tployz:promote\t-\t-\n",
+        "tank/ployz\tployz:restored\t-\t-\n",
+        "tank/ployz\tployz:generation\t3\tlocal\n",
+        "tank/ployz/data\tguid\t7\t-\n",
+        "tank/ployz/data\tployz:promote\t-\t-\n",
+        "tank/ployz/data\tployz:restored\t-\t-\n",
+        "tank/ployz/data\tployz:generation\t3\tinherited from tank/ployz\n",
+        "tank/ployz/new\tguid\t8\t-\n",
+        "tank/ployz/new\tployz:promote\ton\tlocal\n",
+        "tank/ployz/new\tployz:restored\t-\t-\n",
+        "tank/ployz/new\tployz:generation\t2\tlocal\n",
+    ))
+    .unwrap();
+
+    let data = &reads["tank/ployz/data"];
+    assert!(!data.hidden());
+    assert_eq!(
+        data.incarnation("tank/ployz/data").unwrap().to_string(),
+        "zfs:7:0"
+    );
+    let new = &reads["tank/ployz/new"];
+    assert!(new.hidden());
+    assert_eq!(
+        new.incarnation("tank/ployz/new").unwrap().to_string(),
+        "zfs:8:2"
+    );
+    assert!(
+        super::super::marks::RootRead::parse("tank/ployz/data\tguid\t7\n").is_err(),
+        "a row cut short reads as nothing"
+    );
+}

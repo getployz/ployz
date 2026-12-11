@@ -59,7 +59,7 @@ use crate::{
         STORAGE_INSPECT_ROUTE, STORAGE_PREPARE_ROUTE, STORAGE_SEAL_ROUTE, TRASH_EMPTY_ROUTE,
         TRASH_LIST_ROUTE, TRASH_RESTORE_INTO_ROUTE, TRASH_RESTORE_ROUTE, TRASH_SWEEP_ROUTE,
         VOLUME_INSPECT_ROUTE, VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE, VOLUME_SIZE_SET_ROUTE,
-        VOLUME_USAGE_ROUTE, WRITER_ROUTE,
+        VOLUME_STATUSES_ROUTE, VOLUME_USAGE_ROUTE, WRITER_ROUTE,
     },
 };
 use error::PluginError;
@@ -178,6 +178,7 @@ async fn serve(listener: UnixListener, storage: VolumeStorage) -> io::Result<()>
         .route(&at(STORAGE_DEMOTE_ROUTE), post(departure::demote))
         .route(&at(STORAGE_SEAL_ROUTE), post(departure::seal))
         .route(&at(VOLUME_INSPECT_ROUTE), post(inspect::inspect))
+        .route(&at(VOLUME_STATUSES_ROUTE), post(removal::statuses))
         .route(&at(VOLUME_SEED_ROUTE), post(seed::seed_volume))
         .route(&at(VOLUME_SEED_COPY_ROUTE), post(seed::seed_copy))
         .route(&at(VOLUME_SIZE_SET_ROUTE), post(size::set_volume_size))
@@ -614,7 +615,7 @@ mod tests {
         let volume = json!({
             "Name":"data",
             "Mountpoint":"/var/lib/ployz-volumes/data",
-            "Status":{"bound_bytes":1073741824,"used_bytes":966367642}
+            "Status":{"bound_bytes":1073741824,"used_bytes":966367642,"incarnation":"zfs:1:0"}
         });
 
         assert_eq!(

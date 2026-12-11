@@ -472,3 +472,107 @@ impl Marks<'_> {
         Ok(())
     }
 }
+
+/// What Get and List read of one root, taken for every root at once by
+/// [`VolumeStorage::root_reads`]: the same values [`VolumeStorage::property`] and
+/// [`Marks::local`] read one `zfs get` at a time.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct RootRead {
+    guid: Option<String>,
+    promote: bool,
+    restored: bool,
+    generation: Option<String>,
+}
+
+impl RootRead {
+    /// [`Marks::hidden`].
+    pub(super) fn hidden(&self) -> bool {
+        self.promote || self.restored
+    }
+
+    /// The incarnation [`VolumeStorage::incarnation`] reads, failing as it fails.
+    pub(super) fn incarnation(&self, dataset: &str) -> Result<ployz_core::VolumeIncarnation> {
+        let guid = self.guid.as_deref().unwrap_or_default();
+        let guid = guid.parse::<u64>().map_err(|error| {
+            PluginError::from(format!(
+                "{dataset} carries an unreadable guid {guid:?}: {error}"
+            ))
+        })?;
+        let generation = match &self.generation {
+            None => 0,
+            Some(value) => value.parse().map_err(|error| {
+                PluginError::from(format!(
+                    "{dataset} carries an unreadable {} {value:?}: {error}",
+                    Mark::Generation
+                ))
+            })?,
+        };
+        Ok(ployz_core::VolumeIncarnation::zfs(guid, generation))
+    }
+
+    /// Every root's read from `zfs get -H -o name,property,value,source` over the four
+    /// properties, keyed by dataset.
+    pub(super) fn parse(output: &str) -> Result<std::collections::BTreeMap<String, Self>> {
+        let mut reads = std::collections::BTreeMap::<String, Self>::new();
+        for line in output.lines() {
+            let mut fields = line.split('\t');
+            let (Some(dataset), Some(property), Some(value), Some(source), None) = (
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+            ) else {
+                return Err(format!("zfs get printed a row Ployz doesn't read: {line:?}").into());
+            };
+            let read = reads.entry(dataset.to_owned()).or_default();
+            let set = value != "-";
+            match property {
+                "guid" => read.guid = set.then(|| value.to_owned()),
+                _ if property == Mark::Promote.name() => read.promote = set,
+                _ if property == Mark::Restored.name() => read.restored = set,
+                _ if property == Mark::Generation.name() => {
+                    read.generation =
+                        (source == "local" && set && !value.is_empty()).then(|| value.to_owned());
+                }
+                _ => {
+                    return Err(format!(
+                        "zfs get printed a property Ployz didn't ask for: {line:?}"
+                    )
+                    .into());
+                }
+            }
+        }
+        Ok(reads)
+    }
+}
+
+impl VolumeStorage {
+    /// [`RootRead`] for `parent` and every filesystem under it, from one `zfs get`.
+    pub(super) async fn root_reads(
+        &self,
+        parent: &str,
+    ) -> Result<std::collections::BTreeMap<String, RootRead>> {
+        let properties = format!(
+            "guid,{},{},{}",
+            Mark::Promote.name(),
+            Mark::Restored.name(),
+            Mark::Generation.name()
+        );
+        RootRead::parse(
+            &self
+                .zfs(&[
+                    "get",
+                    "-H",
+                    "-r",
+                    "-t",
+                    "filesystem",
+                    "-o",
+                    "name,property,value,source",
+                    &properties,
+                    parent,
+                ])
+                .await?,
+        )
+    }
+}

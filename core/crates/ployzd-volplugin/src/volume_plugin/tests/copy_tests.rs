@@ -4872,3 +4872,53 @@ async fn inspect_answers_a_cut_listing_as_an_error_not_no_copy() {
     assert!(cut.pointer("/Err/code").is_some(), "{cut}");
     server.abort();
 }
+
+/// The Mirror holds on every writer root, read together: only `ployz-mirror:` tags, each
+/// with the snapshots it holds newest first, and nothing for a root nothing holds.
+#[tokio::test]
+async fn mirror_holds_answers_each_mirrors_held_snapshots_across_roots() {
+    let test = test_dir();
+    let (socket, server) = start(&test, USABLE_POOL, &["root", "volume", "sibling"]);
+    set_snapshots(&test, ROOT, &[("w-3", 3), ("w-2", 2), ("b-1", 1)]);
+    set_snapshots(&test, "tank/ployz/sibling", &[("w-1", 9)]);
+    fs::write(
+        test.0.join("props").join(ROOT).join("holds"),
+        format!(
+            "{ROOT}@w-3\tployz-mirror:a\n{ROOT}@w-2\tployz-mirror:a\n{ROOT}@w-2\tployz-mirror:b\n{ROOT}@b-1\tployz-backup\n"
+        ),
+    )
+    .unwrap();
+
+    let reply = post(&socket, "/Ployz.Mirror.Holds", json!({})).await;
+
+    let held: Vec<(String, String, Vec<String>)> = reply
+        .get("Ok")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("holds: {reply}"))
+        .iter()
+        .map(|hold| {
+            (
+                hold["name"].as_str().unwrap().to_owned(),
+                hold["tag"].as_str().unwrap().to_owned(),
+                hold["snapshots"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|snapshot| snapshot["name"].as_str().unwrap().to_owned())
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        held,
+        [
+            (
+                "data".into(),
+                "ployz-mirror:a".into(),
+                vec!["w-3".into(), "w-2".into()]
+            ),
+            ("data".into(), "ployz-mirror:b".into(), vec!["w-2".into()]),
+        ]
+    );
+    server.abort();
+}

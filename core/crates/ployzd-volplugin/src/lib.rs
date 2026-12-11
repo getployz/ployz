@@ -1,7 +1,7 @@
 //! Docker Volume plugin and ZFS storage runtime for one Ployz Machine.
 
 /// Numeric status returned by the Ployz Docker Volume plugin.
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 pub struct VolumePluginStatus {
     /// Current ZFS dataset byte bound.
     pub bound_bytes: u64,
