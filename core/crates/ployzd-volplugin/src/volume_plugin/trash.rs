@@ -1531,7 +1531,7 @@ impl VolumeStorage {
                 }),
             }
         }
-        self.release_when_empty(&pool).await;
+        self.release_soon();
         Ok(emptied)
     }
 
@@ -1603,8 +1603,23 @@ impl VolumeStorage {
             }
         }
         self.reap_unlanded_restores(&pool, &datasets).await;
-        self.release_when_empty(&pool).await;
+        self.release_soon();
         Ok(swept)
+    }
+
+    fn release_soon(&self) {
+        let storage = self.clone();
+        tokio::spawn(async move {
+            let Ok(_held) = storage.admit_mutation().await else {
+                return;
+            };
+            let Ok(_pool_guard) = storage.pool.lock_mutation().await else {
+                return;
+            };
+            if let Ok(Some(pool)) = storage.pool.one_usable().await {
+                storage.release_when_empty(&pool).await;
+            }
+        });
     }
 
     pub(super) async fn release_when_empty(&self, pool: &MachinePool) {
