@@ -1140,9 +1140,13 @@ async fn a_listing_on_the_destination_does_not_replace_its_pull() {
     .await
     .unwrap();
 
-    let pulls = pulls.lock().unwrap();
-    assert_eq!(pulls.len(), 1);
-    assert_eq!(pulls[0].machine, destination.machine.id);
+    let pulled_on: Vec<_> = pulls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|pull| pull.machine)
+        .collect();
+    assert_eq!(pulled_on, [destination.machine.id]);
     server.abort();
     fs::remove_dir_all(root).unwrap();
 }
