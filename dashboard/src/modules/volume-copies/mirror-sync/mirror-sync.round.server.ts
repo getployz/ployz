@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 import type { CopyObservation, OwnedNamespace } from "@ployz/sdk";
 import { Effect, Option } from "effect";
 import { owners as allOwners, ownerOf } from "#/modules/config-store/store-lookup.server";
-import { type MirrorSyncAnswer, syncMirrors } from "#/modules/volume-copies/mirror-sync/mirror-sync.server";
+import { syncMirrors } from "#/modules/volume-copies/mirror-sync/mirror-sync.server";
 import { clusterRead, type ConnectedRuntimeClient, OrganizationRuntime, RUNTIME_ROWS_TIMEOUT_MS, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { placementRefusalIn } from "#/modules/volume-placement/volume-placement.gates.server";
 import { type EnvironmentVolume, ownedVolumes } from "#/modules/volume-placement/volume-placement.deploy.server";
@@ -83,5 +83,5 @@ export const refreshMirrors = Effect.fn("MirrorSync.refreshMirrors")(function* (
     syncMirrors(organizationId, volume).pipe(
       Effect.catch((error) => Effect.logWarning(`could not sync ${volume.name}`, { organizationId, volumeId: volume.volumeId, error }).pipe(Effect.as(null))),
     ), { concurrency: "unbounded" });
-  return answers.filter((answer): answer is MirrorSyncAnswer => answer !== null);
+  return answers.filter((answer) => answer !== null);
 });

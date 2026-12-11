@@ -32,7 +32,7 @@ function recordedServers<Server>(
  * renew the lease → probe ingress Servers →
  * full-set records PUT when something answered (which renews the lease), then record what the probe found →
  * otherwise record it, then renew the lease → replace the wildcard certificate when missing or near expiry →
- * republish it to the Cluster. With no Cluster only the lease and certificate steps do anything.
+ * publish it to a Cluster that doesn't serve it, or every sync for a day after it was issued. With no Cluster only the lease and certificate steps do anything.
  */
 export async function executeSyncClusterDomain(
   { event, step }: { event: { data: unknown }; step: StepTools<"run" | "sendEvent"> },
@@ -52,7 +52,7 @@ export async function executeSyncClusterDomain(
     await step.run("renew-lease", () => runEffect(renewClusterDomainLease(organizationId)));
     return { organizationId, name, skipped: "cloudflare" as const };
   }
-  const probe = await step.run("probe-ingress-servers", () => runEffect(probeIngressServers(organizationId)));
+  const { probe, served } = await step.run("probe-ingress-servers", () => runEffect(probeIngressServers(organizationId)));
   const reachable = probe.kind === "probed" ? recordedServers(probe) : [];
   // Hosted DNS refuses an empty set, and the last good set is better than none.
   const recordsPut = reachable.length > 0;
@@ -67,7 +67,7 @@ export async function executeSyncClusterDomain(
   }
   // Issuance can take minutes; the connect worker has no serve-style HTTP timeout, so the step waits it out.
   const certificateIssued = await step.run("ensure-certificate", () => runEffect(ensureClusterDomainCertificate(organizationId)));
-  const certificatePublished = await step.run("publish-certificate", () => runEffect(publishClusterDomainCertificate(organizationId)));
+  const certificatePublished = await step.run("publish-certificate", () => runEffect(publishClusterDomainCertificate(organizationId, served)));
   return { organizationId, name, observed: probe.kind !== "unknown", recordsPut, certificateIssued, certificatePublished };
 }
 

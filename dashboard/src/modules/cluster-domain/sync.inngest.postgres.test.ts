@@ -17,6 +17,7 @@ import { InngestClient } from "#/modules/inngest/client";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import {
+  certificateFixture,
   containerFixture,
   runtimeViewFixture,
   machineFixture,
@@ -452,7 +453,18 @@ describe("sync-cluster-domain", () => {
     expect(await row()).toMatchObject({ name: "acme.ployz.test" });
   });
 
-  it("issues the wildcard once, stores its key encrypted, and republishes it to the Cluster on every sync", async () => {
+  it("leaves a wildcard the Cluster serves alone once it is a day old, and publishes it again when the Cluster loses it", async () => {
+    const serving = runtimeViewFixture({ machines: [], certificates: [certificateFixture("*.acme.ployz.test", { status: "available" })] });
+    frame = serving;
+    expect((await sync()).result).toMatchObject({ certificateIssued: true, certificatePublished: true });
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * 86_400_000);
+    expect((await sync()).result).toMatchObject({ certificateIssued: false, certificatePublished: false });
+    frame = runtimeViewFixture({ machines: [] });
+    expect((await sync()).result).toMatchObject({ certificateIssued: false, certificatePublished: true });
+    expect(publishedMaterial).toHaveLength(2);
+  });
+
+  it("issues the wildcard once, stores its key encrypted, and republishes it to a Cluster that doesn't serve it", async () => {
     frame = runtimeViewFixture({ machines: [] });
 
     const first = await sync();

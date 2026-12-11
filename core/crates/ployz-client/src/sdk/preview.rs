@@ -3,6 +3,7 @@
 //! a preview the Store reports closed or never knew, such as one whose Close never reached
 //! it, is told to close it the next time Cloud sweeps.
 
+use futures_util::StreamExt as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -201,6 +202,8 @@ fn homes(machines: &[MachineObservation]) -> Vec<MachineId> {
         .collect()
 }
 
+const LIST_PREVIEWS_CONCURRENCY: usize = 16;
+
 async fn sweep<F, Fut>(
     client: &Verified,
     machines: &[MachineObservation],
@@ -213,32 +216,37 @@ where
     let mut swept = PreviewsSwept::default();
     let mut held = Vec::new();
     let mut closing = Vec::new();
-    for machine in machines {
-        let id = &machine.machine.id;
-        if !machine.invites_rpc()
-            || !machine
+    let asked = machines.iter().filter(|machine| {
+        machine.invites_rpc()
+            && machine
                 .machine
                 .runtime
                 .claim(LIST_PREVIEWS_CAPABILITY)
                 .may_ask()
-        {
-            continue;
+    });
+    let mut listings = futures_util::stream::iter(asked.map(|machine| {
+        let id = machine.machine.id;
+        async move {
+            let listed = client
+                .0
+                .call_shared::<op::ListPreviews>(
+                    ListPreviewsRequest {},
+                    Call::once()
+                        .to(&MachineTarget::from(&id))
+                        .within(Deadline::Target(crate::connect::target_read_timeout())),
+                )
+                .await;
+            (id, listed)
         }
-        let listed = client
-            .0
-            .call_shared::<op::ListPreviews>(
-                ListPreviewsRequest {},
-                Call::once()
-                    .to(&MachineTarget::from(id))
-                    .within(Deadline::Target(crate::connect::target_read_timeout())),
-            )
-            .await;
+    }))
+    .buffered(LIST_PREVIEWS_CONCURRENCY);
+    while let Some((id, listed)) = listings.next().await {
         let Ok(listed) = listed else {
-            swept.unanswered.push(*id);
+            swept.unanswered.push(id);
             continue;
         };
         let on = |namespace| PreviewOn {
-            machine: *id,
+            machine: id,
             namespace,
         };
         held.extend(listed.open.into_iter().map(on));
