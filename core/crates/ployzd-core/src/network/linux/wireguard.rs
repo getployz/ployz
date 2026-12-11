@@ -24,7 +24,7 @@ use crate::network::{
     WIREGUARD_KEEPALIVE_SECONDS, WIREGUARD_PORT, WireGuardPrivateKey, attach_peer_selections,
     checked_command, choose_endpoint,
     endpoint_memory::{self, EndpointMemory},
-    path::{MIN_MTU, PathReport, ProbedPeer},
+    path::{MIN_MTU, PathBook, PathReport, ProbedPeer},
     peers_for, port_held_elsewhere,
 };
 use crate::{
@@ -70,10 +70,13 @@ pub(super) fn owns_routes(
     routes.iter().all(|route| owners.get(route) == Some(&owner))
 }
 
+/// A lowered peer that lost its routes loses its place in `paths` too, so the prober offers
+/// its path again and the lowered MTU returns with the routes.
 pub(super) fn desired_routes<'a>(
     device: impl IntoIterator<Item = &'a Peer>,
     departing: &[&Key],
     lowered: &mut BTreeMap<MachineId, Lowered>,
+    paths: &PathBook,
     gateway: Ipv4Addr,
 ) -> BTreeMap<IpNet, RouteSpec> {
     let owners = route_owners(
@@ -81,7 +84,13 @@ pub(super) fn desired_routes<'a>(
             .into_iter()
             .filter(|peer| !departing.contains(&&peer.public_key)),
     );
-    lowered.retain(|_, lowered| owns_routes(&owners, lowered.owner, &lowered.routes));
+    lowered.retain(|machine_id, lowered| {
+        let owned = owns_routes(&owners, lowered.owner, &lowered.routes);
+        if !owned {
+            paths.unplace(machine_id);
+        }
+        owned
+    });
     owners
         .into_iter()
         .map(|(prefix, owner)| {
@@ -433,6 +442,7 @@ impl NetworkPlane {
             device.peers.values(),
             &[],
             &mut self.lowered,
+            &self.paths,
             self.machine.subnet.gateway().0,
         );
         if let Err(error) = self.routes.install(&desired, &mut IpRoute) {
@@ -654,6 +664,7 @@ impl NetworkPlane {
             written.peers.values(),
             &changes.removals,
             &mut self.lowered,
+            &self.paths,
             self.machine.subnet.gateway().0,
         );
         self.paths.retain(|machine_id| {
@@ -743,6 +754,7 @@ impl NetworkPlane {
             device.peers.values(),
             &[],
             &mut self.lowered,
+            &self.paths,
             self.machine.subnet.gateway().0,
         );
         if let Err(error) = self.routes.install(&desired, &mut IpRoute) {
@@ -770,6 +782,7 @@ impl NetworkPlane {
             device.peers.values(),
             &[],
             &mut self.lowered,
+            &self.paths,
             self.machine.subnet.gateway().0,
         );
         let Ok(tables) = tokio::task::spawn_blocking(|| {

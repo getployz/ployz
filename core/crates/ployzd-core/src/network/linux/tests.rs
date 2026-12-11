@@ -16,7 +16,10 @@ use defguard_wireguard_rs::{
     net::IpAddrMask,
 };
 use ipnet::IpNet;
-use ployz_core::{Machine, MachineId, MachineSubnet, SelectedEndpoint, WireGuardPublicKey};
+use ployz_core::{
+    LargePackets, Machine, MachineId, MachineSubnet, PathObservation, SelectedEndpoint,
+    WireGuardPublicKey,
+};
 use ployz_decide::bridge::Settle;
 
 use super::{bridge::address::NoAddress, bridge::*, wireguard::*, *};
@@ -73,6 +76,7 @@ fn reconcile_keeping(
         installed.values(),
         &removals.iter().collect::<Vec<_>>(),
         &mut BTreeMap::new(),
+        &PathBook::default(),
         GATEWAY,
     )
     .into_keys()
@@ -1818,7 +1822,7 @@ fn wanted(
     device: &[Peer],
     lowered: &mut BTreeMap<MachineId, Lowered>,
 ) -> BTreeMap<IpNet, routes::RouteSpec> {
-    desired_routes(device, &[], lowered, GATEWAY)
+    desired_routes(device, &[], lowered, &PathBook::default(), GATEWAY)
 }
 
 #[test]
@@ -1863,7 +1867,13 @@ fn a_restart_restores_a_missing_route_and_deletes_a_departed_peers() {
 
     let mut managed = routes::ManagedRoutes::unconfirmed(peer_routes(device.iter()).unwrap());
     let departing = Key::new(departed.public_key.0);
-    let desired = desired_routes(&device, &[&departing], &mut BTreeMap::new(), GATEWAY);
+    let desired = desired_routes(
+        &device,
+        &[&departing],
+        &mut BTreeMap::new(),
+        &PathBook::default(),
+        GATEWAY,
+    );
     managed.install(&desired, &mut ip).unwrap();
     managed.prune(&desired, &mut ip);
     assert_eq!(
@@ -1907,11 +1917,26 @@ fn an_endpoint_write_that_takes_a_subnet_clears_the_old_mtu_for_good() {
     }
     ip.take();
 
+    let paths = PathBook::default();
+    let placed = PathObservation {
+        mtu: 1300,
+        large_packets: LargePackets::Carried,
+        lowered: true,
+    };
+    paths.set(old.machine_id, placed, None);
     let after = device_of(&[&old, &other]);
     managed
-        .install(&wanted(&after, &mut lowered), &mut ip)
+        .install(
+            &desired_routes(&after, &[], &mut lowered, &paths, GATEWAY),
+            &mut ip,
+        )
         .unwrap();
     assert!(lowered.is_empty());
+    assert_eq!(
+        paths.get(&old.machine_id),
+        None,
+        "the prober offers the path again, so the MTU comes back with the routes"
+    );
     assert!(ip.kernel.values().all(|route| route.mtu.is_none()));
     let (mut writes, _) = ip.take();
     writes.sort();

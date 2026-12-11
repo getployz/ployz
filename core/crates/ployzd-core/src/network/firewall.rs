@@ -51,6 +51,14 @@ pub(super) fn writer() -> MutexGuard<'static, Writer> {
     WRITER.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// [`writer`] for a write to a chain the firewall owns. The next re-apply reads its chains
+/// afresh, so a fence written since its last pass is restored if something flushes it.
+fn owned_writer() -> MutexGuard<'static, Writer> {
+    let mut writer = writer();
+    writer.written = None;
+    writer
+}
+
 /// Whether the Docker bridge was fenced from the mesh before the firewall is
 /// installed, so the install keeps that fence or says why it can't.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -426,7 +434,7 @@ pub(super) fn write_retired(
     fenced: &mut Fenced<'_>,
     next: BTreeSet<Ipv4Addr>,
 ) -> Result<(), NetworkError> {
-    let _writer = writer();
+    let _writer = owned_writer();
     restore(
         "iptables",
         &format!("*filter\n{}COMMIT\n", retired_chain(&next)),
@@ -439,7 +447,7 @@ pub(super) fn rebuild_retired(
     fenced: &mut Fenced<'_>,
     held: Option<&BTreeSet<Ipv4Addr>>,
 ) -> Result<(), NetworkError> {
-    let _writer = writer();
+    let _writer = owned_writer();
     let Some(held) = held else {
         restore(
             "iptables",
@@ -930,7 +938,7 @@ const DNS_PORT: u16 = 53;
 ///
 /// Returns why the fence could not be installed. The Build must not solve.
 pub fn fence_builder(fence: &ployz_build::Fence) -> Result<(), String> {
-    let _writer = writer();
+    let _writer = owned_writer();
     let mut moved = Vec::new();
     let chain = Chain::build_fence(fence.slot);
     for (program, rules, forwarding) in [
@@ -1266,7 +1274,7 @@ pub fn remove_unknown_retired(running: &ContractDescription) -> Result<(), Netwo
     if running.supports(RETIRED_FENCE_CAPABILITY) {
         return Ok(());
     }
-    let _writer = writer();
+    let _writer = owned_writer();
     retired_hook().delete()?;
     remove_retired_chain()
 }
@@ -1786,6 +1794,44 @@ COMMIT
         }
         in_namespace(
             "network::firewall::tests::the_reset_fence_survives_reapplies_and_restarts_but_never_a_held_address",
+            &["filter"],
+        );
+    }
+
+    /// A fence armed after the last pass is put back when another tool flushes only
+    /// the fence chain, with every hook still in place.
+    #[test]
+    #[ignore = "needs root and ip netns"]
+    fn a_fence_armed_since_the_last_pass_survives_a_flush_of_its_chain() {
+        if in_child() {
+            xtables("iptables", &["-N", "DOCKER-USER"]).unwrap();
+            xtables("iptables", &["-A", "FORWARD", "-j", "DOCKER-USER"]).unwrap();
+            let retired = std::sync::Arc::new(Retired::kernel());
+            retired.rebuild(Some(&BTreeSet::new())).unwrap();
+            let installed = apply_firewall_rules(
+                "10.210.1.0/24".parse().unwrap(),
+                ManagementAddress("fdcc::1".parse().unwrap()),
+                BridgeFence::IfAvailable,
+                &retired,
+            )
+            .unwrap();
+            tokio::runtime::Runtime::new()
+                .unwrap()
+                .block_on(retired.arm(BTreeSet::from(["10.210.1.9".parse().unwrap()])))
+                .unwrap();
+            xtables("iptables", &["-F", RETIRED_CHAIN]).unwrap();
+            installed.reapply(&retired).unwrap().unwrap();
+            let listing = xtables("iptables", &["-S", RETIRED_CHAIN]).unwrap().stdout;
+            assert!(
+                String::from_utf8(listing)
+                    .unwrap()
+                    .contains("-d 10.210.1.9/32"),
+                "the flushed fence stayed empty"
+            );
+            return;
+        }
+        in_namespace(
+            "network::firewall::tests::a_fence_armed_since_the_last_pass_survives_a_flush_of_its_chain",
             &["filter"],
         );
     }

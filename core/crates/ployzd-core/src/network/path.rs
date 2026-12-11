@@ -224,6 +224,13 @@ impl PathBook {
         })
     }
 
+    /// Forget where the plane placed a peer's path, so the prober offers it again.
+    pub(super) fn unplace(&self, machine_id: &MachineId) {
+        if let Some(peer) = self.paths().get_mut(machine_id) {
+            peer.path = None;
+        }
+    }
+
     /// Forget every peer the mesh no longer has.
     pub(super) fn retain(&self, keep: impl Fn(&MachineId) -> bool) {
         self.paths().retain(|machine_id, _| keep(machine_id));
