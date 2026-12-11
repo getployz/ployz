@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     Answer, AskError, Heard, LiveRoutes, POLL, Pool, Proxy, Question, READ_BOUND, READER_TTL,
-    REFRESH, Reading, Transport, Waits, Watch,
+    REFRESH, Reading, Transport, WaitForChange, Waits, Watch,
 };
 use crate::ingress::PublishedRoutes;
 
@@ -75,6 +75,7 @@ enum Mode {
 struct FakeProxy {
     answers_as: MachineId,
     routes: Option<Answer>,
+    revision: Option<u64>,
     mode: Mode,
 }
 
@@ -83,6 +84,7 @@ struct Sent {
     address: SocketAddr,
     via: Option<MachineId>,
     question: Question,
+    wait: Option<WaitForChange>,
     at: Instant,
 }
 
@@ -118,6 +120,7 @@ impl Fake {
             FakeProxy {
                 answers_as: id,
                 routes,
+                revision: None,
                 mode,
             },
         );
@@ -166,7 +169,13 @@ impl Drop for InFlight {
 }
 
 impl Transport for Fake {
-    fn ask(&self, address: SocketAddr, via: Option<MachineId>, question: Question) -> Reading {
+    fn ask(
+        &self,
+        address: SocketAddr,
+        via: Option<MachineId>,
+        question: Question,
+        wait: Option<WaitForChange>,
+    ) -> Reading {
         let fake = self.clone();
         Box::pin(async move {
             let proxy = {
@@ -175,6 +184,7 @@ impl Transport for Fake {
                     address,
                     via,
                     question: question.clone(),
+                    wait,
                     at: Instant::now(),
                 });
                 let in_flight = state.in_flight.entry(address).or_default();
@@ -208,6 +218,7 @@ impl Transport for Fake {
             Ok(RoutedCopies {
                 machine: proxy.answers_as,
                 routes: proxy.routes.map(|routes| answered(&routes, &question)),
+                revision: proxy.revision,
             })
         })
     }
@@ -963,4 +974,71 @@ async fn an_out_right_after_a_quick_poll_hears_a_reply_just_inside_one_read_boun
 
     assert!(answered_in(&heard[&proxy.id], &[1]), "{heard:?}");
     drop(deploy);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unsatisfied_reader_long_polls_after_its_first_revision() {
+    let fake = Fake::new();
+    let (live, _, _published) = lanes(&fake);
+    let gate = Arc::new(Semaphore::new(0));
+    let proxy = fake.add(
+        MachineId::random(),
+        1,
+        Some(routes(&[])),
+        Mode::Gated(Arc::clone(&gate)),
+    );
+    fake.set(&proxy, |proxy| proxy.revision = Some(7));
+    let watch = polling(live.watch(
+        [proxy],
+        question(&[1]),
+        Instant::now() + Duration::from_secs(30),
+    ));
+    let cancel = CancellationToken::new();
+
+    fake.asked(1).await;
+    assert_eq!(
+        fake.sent()[0].wait,
+        None,
+        "the first read never waits for a change"
+    );
+    gate.add_permits(1);
+    let Ended::Done(_) = watch
+        .until(|heard| heard[&proxy.id].answered(), &cancel)
+        .await
+    else {
+        panic!("the first read answers");
+    };
+
+    fake.set(&proxy, |proxy| {
+        proxy.routes = Some(routes(&[1]));
+        proxy.revision = Some(8);
+    });
+    fake.asked(2).await;
+    assert_eq!(
+        fake.sent()[1].wait,
+        Some(WaitForChange {
+            wait_ms: 1000,
+            after_revision: Some(7),
+        }),
+        "an unsatisfied reader with a revision long-polls for the next change"
+    );
+
+    gate.add_permits(1);
+    let Ended::Done(heard) = watch
+        .until(|heard| answered_in(&heard[&proxy.id], &[1]), &cancel)
+        .await
+    else {
+        panic!("the long-poll wakes with the new routes");
+    };
+    assert!(answered_in(&heard[&proxy.id], &[1]));
+
+    watch.satisfied(&proxy.id, true);
+    gate.add_permits(1);
+    fake.asked(3).await;
+    assert_eq!(
+        fake.sent()[2].wait,
+        None,
+        "a satisfied lane refreshes without long-polling"
+    );
+    drop(watch);
 }

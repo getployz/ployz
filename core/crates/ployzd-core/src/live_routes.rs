@@ -26,6 +26,9 @@ pub(crate) const READ_BOUND: Duration = Duration::from_secs(5);
 const DIAL_BOUND: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(100);
 const REFRESH: Duration = Duration::from_millis(300);
+const WAIT_FOR_CHANGE: Duration = Duration::from_millis(1000);
+const WAIT_MARGIN: Duration = Duration::from_millis(50);
+const LONG_POLL_GAP: Duration = Duration::from_millis(5);
 const IDLE: Duration = Duration::from_secs(30);
 const READER_TTL: Duration = Duration::from_secs(5);
 const BUDGET: Duration = ployz_core::ACK_WAIT;
@@ -76,8 +79,20 @@ pub enum AskError {
 
 pub(crate) type Reading = Pin<Box<dyn Future<Output = Result<RoutedCopies, AskError>> + Send>>;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WaitForChange {
+    pub wait_ms: u64,
+    pub after_revision: Option<u64>,
+}
+
 pub trait Transport: Send + Sync + 'static {
-    fn ask(&self, address: SocketAddr, via: Option<MachineId>, question: Question) -> Reading;
+    fn ask(
+        &self,
+        address: SocketAddr,
+        via: Option<MachineId>,
+        question: Question,
+        wait: Option<WaitForChange>,
+    ) -> Reading;
 }
 
 #[derive(Clone)]
@@ -106,6 +121,7 @@ struct LaneState {
     driving: bool,
     sent: Option<Instant>,
     newest: Option<Read>,
+    last_waited_revision: Option<u64>,
     reached_directly: bool,
 }
 
@@ -122,8 +138,10 @@ struct Reader {
 
 struct Read {
     sent: Instant,
+    received: Instant,
     asked: Question,
     heard: Heard,
+    revision: Option<u64>,
 }
 
 impl LiveRoutes {
@@ -212,6 +230,7 @@ impl Watch {
                             driving: false,
                             sent: None,
                             newest: None,
+                            last_waited_revision: None,
                             reached_directly: false,
                         }),
                         wake: Notify::new(),
@@ -222,6 +241,7 @@ impl Watch {
             if state.address != address {
                 state.address = address;
                 state.newest = None;
+                state.last_waited_revision = None;
                 state.reached_directly = false;
             }
             state.readers.entry(self.id).or_insert_with(|| Reader {
@@ -402,6 +422,7 @@ struct Next {
     deadline: Instant,
     address: SocketAddr,
     question: Question,
+    after_revision: Option<u64>,
 }
 
 async fn drive(shared: Arc<Shared>, lane: Arc<Lane>) {
@@ -424,9 +445,18 @@ async fn drive(shared: Arc<Shared>, lane: Arc<Lane>) {
             }
             continue;
         }
+        let wait = next.after_revision.and_then(|after_revision| {
+            let wait = WAIT_FOR_CHANGE.min(bound.saturating_sub(WAIT_MARGIN));
+            let wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+            (wait_ms > 0).then_some(WaitForChange {
+                wait_ms,
+                after_revision: Some(after_revision),
+            })
+        });
         {
             let mut state = lock(&lane.state);
             state.sent = Some(now);
+            state.last_waited_revision = wait.and_then(|wait| wait.after_revision);
             for reader in state.readers.values_mut() {
                 if reader.first_counted.is_none() && reader.counts(now, &next.question, now) {
                     reader.first_counted = Some(now);
@@ -440,6 +470,7 @@ async fn drive(shared: Arc<Shared>, lane: Arc<Lane>) {
                 &lane,
                 next.address,
                 &next.question,
+                wait,
                 now,
                 now + bound,
             );
@@ -456,7 +487,7 @@ async fn drive(shared: Arc<Shared>, lane: Arc<Lane>) {
                 }
             }
         };
-        let Some((heard, reached)) = finished else {
+        let Some((heard, revision, reached)) = finished else {
             continue;
         };
         let mut state = lock(&lane.state);
@@ -465,8 +496,10 @@ async fn drive(shared: Arc<Shared>, lane: Arc<Lane>) {
         }
         state.newest = Some(Read {
             sent: now,
+            received: Instant::now(),
             asked: next.question,
             heard,
+            revision,
         });
         state.reached_directly = reached;
         for reader in state.readers.values_mut() {
@@ -508,11 +541,18 @@ fn plan_read(state: &LaneState) -> Turn {
     let Some(deadline) = polling.iter().map(|reader| reader.deadline).max() else {
         return Turn::Idle;
     };
-    let period = if polling.iter().all(|reader| reader.satisfied) {
-        REFRESH
-    } else {
-        POLL
-    };
+    let all_satisfied = polling.iter().all(|reader| reader.satisfied);
+    let period = if all_satisfied { REFRESH } else { POLL };
+    let after_revision = (!all_satisfied)
+        .then_some(state.newest.as_ref())
+        .flatten()
+        .filter(|read| {
+            read.revision.is_some()
+                && polling.iter().all(|reader| {
+                    read.sent >= reader.floor && covers(&read.asked, &reader.question)
+                })
+        })
+        .and_then(|read| read.revision);
     let mut question = Question::new();
     for reader in polling {
         for (service, asked) in &reader.question {
@@ -523,11 +563,18 @@ fn plan_read(state: &LaneState) -> Turn {
             question.insert(service.clone(), joined);
         }
     }
+    let at = match (after_revision, &state.newest) {
+        (Some(revision), Some(newest)) if Some(revision) != state.last_waited_revision => {
+            newest.received + LONG_POLL_GAP
+        }
+        _ => state.sent.map_or(now, |sent| sent + period),
+    };
     Turn::Read(Next {
-        at: state.sent.map_or(now, |sent| sent + period),
+        at,
         deadline,
         address: state.address,
         question,
+        after_revision,
     })
 }
 
@@ -536,37 +583,43 @@ async fn read(
     lane: &Lane,
     address: SocketAddr,
     question: &Question,
+    wait: Option<WaitForChange>,
     sent: Instant,
     deadline: Instant,
-) -> (Heard, bool) {
+) -> (Heard, Option<u64>, bool) {
     let proxy = lane.proxy;
-    let direct = shared.transport.ask(address, None, question.clone());
+    let direct = shared.transport.ask(address, None, question.clone(), wait);
     let relayed = match tokio::time::timeout_at(deadline, direct).await {
-        Ok(Ok(answer)) => return (identified(proxy, answer), true),
-        Ok(Err(AskError::Unanswered)) | Err(_) => return (Heard::Failed, false),
+        Ok(Ok(answer)) => {
+            let (heard, revision) = identified(proxy, answer);
+            return (heard, revision, true);
+        }
+        Ok(Err(AskError::Unanswered)) | Err(_) => return (Heard::Failed, None, false),
         Ok(Err(AskError::Unreached)) if !lane.polled(sent, question) => {
-            return (Heard::Failed, false);
+            return (Heard::Failed, None, false);
         }
         Ok(Err(AskError::Unreached)) => match relay(shared, proxy) {
-            None => return (Heard::Failed, false),
+            None => return (Heard::Failed, None, false),
             Some(relay) => {
-                let relayed = shared.transport.ask(relay, Some(proxy), question.clone());
+                let relayed = shared
+                    .transport
+                    .ask(relay, Some(proxy), question.clone(), wait);
                 tokio::time::timeout_at(deadline, relayed).await
             }
         },
     };
-    let heard = match relayed {
+    let (heard, revision) = match relayed {
         Ok(Ok(answer)) => identified(proxy, answer),
-        Ok(Err(_)) | Err(_) => Heard::Failed,
+        Ok(Err(_)) | Err(_) => (Heard::Failed, None),
     };
-    (heard, false)
+    (heard, revision, false)
 }
 
-fn identified(proxy: MachineId, answer: RoutedCopies) -> Heard {
+fn identified(proxy: MachineId, answer: RoutedCopies) -> (Heard, Option<u64>) {
     if answer.machine == proxy {
-        Heard::of(answer.routes)
+        (Heard::of(answer.routes), answer.revision)
     } else {
-        Heard::Failed
+        (Heard::Failed, None)
     }
 }
 
@@ -1042,7 +1095,13 @@ impl Drop for EvictUnlessFinished<'_> {
 }
 
 impl Transport for Pool {
-    fn ask(&self, address: SocketAddr, via: Option<MachineId>, question: Question) -> Reading {
+    fn ask(
+        &self,
+        address: SocketAddr,
+        via: Option<MachineId>,
+        question: Question,
+        wait: Option<WaitForChange>,
+    ) -> Reading {
         let pool = self.clone();
         Box::pin(async move {
             let lease = pool.lease(address).map_err(|_| AskError::Unreached)?;
@@ -1051,10 +1110,13 @@ impl Transport for Pool {
                 address,
                 finished: false,
             };
-            let payload =
-                op::ReadRoutedCopies::into_request(ReadRoutedCopiesRequest { asked: question })
-                    .encode()
-                    .map_err(|_| AskError::Unanswered)?;
+            let payload = op::ReadRoutedCopies::into_request(ReadRoutedCopiesRequest {
+                asked: question,
+                wait_for_change_ms: wait.map(|wait| wait.wait_ms),
+                after_revision: wait.and_then(|wait| wait.after_revision),
+            })
+            .encode()
+            .map_err(|_| AskError::Unanswered)?;
             let mut request = tonic::Request::new(payload);
             if let Some(via) = via {
                 apply_one_target(request.metadata_mut(), &MachineTarget::from(&via));
@@ -1086,13 +1148,20 @@ pub struct Published(pub BTreeMap<SocketAddr, (MachineId, watch::Receiver<Publis
 
 #[cfg(any(test, feature = "test-support"))]
 impl Transport for Published {
-    fn ask(&self, address: SocketAddr, _via: Option<MachineId>, question: Question) -> Reading {
+    fn ask(
+        &self,
+        address: SocketAddr,
+        _via: Option<MachineId>,
+        question: Question,
+        _wait: Option<WaitForChange>,
+    ) -> Reading {
         let answer = self
             .0
             .get(&address)
             .map(|(machine, published)| RoutedCopies {
                 machine: *machine,
                 routes: published.borrow().evidence.answer(&question),
+                revision: None,
             });
         Box::pin(async move { answer.ok_or(AskError::Unanswered) })
     }

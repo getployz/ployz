@@ -215,6 +215,14 @@ pub struct RoutedAddresses {
 pub struct ReadRoutedCopiesRequest {
     #[serde(default)]
     pub asked: BTreeMap<QualifiedService, Asked>,
+    /// Maximum milliseconds the proxy may wait for a newer route publication before answering.
+    /// Absent or zero answers immediately.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_for_change_ms: Option<u64>,
+    /// Last publish revision the caller saw; when set with `wait_for_change_ms`, the proxy
+    /// answers immediately if its current revision already differs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_revision: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -228,6 +236,9 @@ pub struct RoutedCopies {
     /// after a load it doesn't track: unknown, never empty.
     #[serde(default)]
     pub routes: Option<BTreeMap<QualifiedService, BTreeMap<ContainerId, Routed>>>,
+    /// Monotonic publish counter on the answering proxy, when it supports change waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
