@@ -33,7 +33,8 @@ install -m 755 "$core/scripts/uninstall.sh" "$stage/ployz-uninstall"
 tar -C "$stage" -czf "$out/ployz_linux_amd64.tar.gz" ployz
 tar -C "$stage" -czf "$out/ployzd_linux_amd64.tar.gz" ployzd ployz-uninstall
 (cd "$out" && sha256sum ployz_linux_amd64.tar.gz ployzd_linux_amd64.tar.gz > checksums.txt)
-[ -f "$out/release.key" ] || minisign -G -W -p "$out/release.pub" -s "$out/release.key" >/dev/null
+[ -f "$out/release.key" ] || minisign -G -E -W -p "$out/release.pub" -s "$out/release.key" >/dev/null 2>&1 \
+    || minisign -G -W -p "$out/release.pub" -s "$out/release.key" >/dev/null
 minisign -S -l -s "$out/release.key" -m "$out/checksums.txt" -x "$out/checksums.txt.minisig" -t "ployz v$version" </dev/null
 minisign -V -q -p "$out/release.pub" -m "$out/checksums.txt" -x "$out/checksums.txt.minisig"
 echo "ployz $("$stage/ployz" --version) release assets in $out, signed by $out/release.pub"
