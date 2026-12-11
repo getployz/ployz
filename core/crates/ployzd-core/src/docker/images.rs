@@ -521,12 +521,13 @@ fn freed_with(retention: &str, repo_tags: &[String], repo_digests: &[String]) ->
     let daemon = crate::images::DAEMON
         .iter()
         .any(|pin| ployz_core::ImageRef::new(pin).digest == Some(digest.as_str()));
+    // Docker lists a digest pull's name among its tags as well as its digests.
     let others = repo_tags
         .iter()
         .chain(repo_digests)
         .filter(|name| name.as_str() != retention)
         .cloned()
-        .collect::<Vec<_>>();
+        .collect::<BTreeSet<_>>();
     if daemon
         || repository.starts_with(ployz_core::BUILD_REPOSITORY_PREFIX)
         || others
@@ -535,7 +536,7 @@ fn freed_with(retention: &str, repo_tags: &[String], repo_digests: &[String]) ->
     {
         return Vec::new();
     }
-    others
+    others.into_iter().collect()
 }
 
 fn unheld(references: Vec<String>, held: &BTreeSet<String>) -> Vec<String> {
@@ -930,7 +931,7 @@ mod tests {
         let cases = [
             (
                 pulled.clone(),
-                names(&["ghcr.io/acme/api:v1", &pulled]),
+                names(&["ghcr.io/acme/api:v1", &pulled, "ghcr.io/acme/api@sha256:1"]),
                 names(&["ghcr.io/acme/api@sha256:1"]),
                 names(&["ghcr.io/acme/api:v1", "ghcr.io/acme/api@sha256:1"]),
             ),
