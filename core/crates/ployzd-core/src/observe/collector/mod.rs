@@ -361,7 +361,6 @@ impl Inner {
     }
 }
 
-/// Sealed values not yet in the mask, and the containers they were read from.
 struct Unmasked {
     values: SealedValues,
     containers: Vec<ContainerId>,

@@ -30,7 +30,6 @@ use crate::{
 pub(in crate::observe) const CAP: usize = 1000;
 const BATCH: usize = 100;
 const RESERVED: &str = ".reserved";
-/// How long a Machine without a push target waits to look for one again.
 const UNCONNECTED_TICK: Duration = Duration::from_secs(60);
 /// A push wakes the sender, so this only bounds a wake it missed.
 const EMPTY_TICK: Duration = Duration::from_secs(300);

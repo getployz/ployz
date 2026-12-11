@@ -105,7 +105,6 @@ enum Placement {
     Unknown,
 }
 
-/// The last slow reading.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SlowReading {
     pub(super) pool: PoolBytes,

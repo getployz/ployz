@@ -64,8 +64,6 @@ enum Next {
 }
 
 impl Events {
-    /// Waits out `backoff`'s next delay, give or take a quarter, so a dockerd that keeps
-    /// dropping the stream is not asked again every 2 s.
     fn reconnecting(backoff: &mut Doubling) -> Self {
         let delay = backoff.take();
         let jitter = delay.mul_f64(0.75 + fastrand::f64() / 2.0);
