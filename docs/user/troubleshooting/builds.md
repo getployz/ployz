@@ -181,7 +181,7 @@ frees build cache until a fifth of its Docker disk is free, or the `min_free_byt
 than that, Ployz may evict some or all of the cache, which slows later builds. The build log
 says `Freed 1.2 GB of build cache.` when a build freed some.
 
-- Free disk space on the server. Ployz removes old images it built every hour, so check
+- Free disk space on the server. Ployz removes old images it built or pulled every hour, so check
   `sudo docker system df` for what else is there.
 - Lower `min_free_bytes`, or give the server a bigger disk.
 

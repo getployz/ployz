@@ -84,7 +84,8 @@ pub(crate) async fn prepare_image(
 }
 
 /// Make `image` present as `policy` asks, and present `credential` only to a pull that
-/// decision issues: an image held here, or one `Never` leaves, opens no login.
+/// decision issues: an image held here, or one `Never` leaves, opens no login. Answers
+/// whether it pulled.
 ///
 /// # Errors
 ///
@@ -96,14 +97,14 @@ pub(crate) async fn prepare(
     image: &str,
     policy: PullPolicy,
     credential: Credential<'_>,
-) -> Result<(), crate::docker::Error> {
-    if pulls(docker, image, policy)
+) -> Result<bool, crate::docker::Error> {
+    let pulls = pulls(docker, image, policy)
         .await
-        .map_err(crate::docker::Error::ImagePull)?
-    {
+        .map_err(crate::docker::Error::ImagePull)?;
+    if pulls {
         pull_with(docker, flights, image, credential).await?;
     }
-    Ok(())
+    Ok(pulls)
 }
 
 /// Pull `image` from its registry, presenting `credential`, which opens only now that the
