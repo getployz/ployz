@@ -22,7 +22,6 @@ export const deployAsks = pgTable(
     via: text("via").notNull().$type<AgentVia>(),
     reason: text("reason").notNull().$type<DeployAskReason>(),
     keys: jsonb("keys").notNull().$type<AskedKey[]>(),
-    message: text("message"),
     afterNumber: integer("after_number"),
     settled: text("settled").$type<DeployAskSettled>(),
     settledAt: timestamp("settled_at", { mode: "date", withTimezone: true }),

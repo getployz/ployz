@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "10",
   "dialect": "postgres",
-  "id": "c3bee7b7-e17c-4f9a-81ec-7bead0b21e57",
+  "id": "069f2d68-bef7-416c-b717-8dd93b244118",
   "prevIds": [
     "de34b949-9dda-4dd6-9099-3b2455e47559"
   ],
@@ -19,6 +19,24 @@
         "s|col|public.deploy_asks.upload",
         "n|col|public.deploy_asks.upload",
         "e|col|public.deploy_asks.upload"
+      ],
+      "reads": [
+        "n|tbl|public.deploy_asks",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "deploy_asks",
+        "message"
+      ],
+      "writes": [
+        "s|col|public.deploy_asks.message",
+        "n|col|public.deploy_asks.message",
+        "e|col|public.deploy_asks.message"
       ],
       "reads": [
         "n|tbl|public.deploy_asks",
@@ -48,6 +66,10 @@
     {
       "op": "drop",
       "key": "columns\u0000[\"public\",\"deploy_asks\",\"upload\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"deploy_asks\",\"message\"]"
     },
     {
       "op": "alter",

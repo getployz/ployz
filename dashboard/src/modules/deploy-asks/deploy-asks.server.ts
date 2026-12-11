@@ -111,26 +111,21 @@ export const askDeploy = Effect.fn("DeployAsks.ask")(function* (
   if (view !== null && view.total_count === 0) {
     return answer({ refused: refusal("conflict", `Nothing is staged in ${place.project}/${place.name}, so nothing waits for a person. Nothing deployed.`) });
   }
-  const database = yield* Database;
-  const inserted = yield* database.transaction(Effect.gen(function* () {
-    const { drizzle } = yield* Database;
-    const [row] = yield* drizzle.insert(deployAsks).values({
-      id: command.id,
-      organizationId: caller.organization.id,
-      environmentId: place.id,
-      askedByUserId: caller.userId,
-      credentialKind: caller.credential.kind,
-      credentialId: caller.credential.id,
-      client: asker.client,
-      via: asker.via,
-      reason,
-      keys,
-      message: command.message ?? null,
-      afterNumber: newest,
-    }).onConflictDoNothing().returning({ id: deployAsks.id });
-    return row !== undefined;
-  }));
-  if (!inserted) return yield* askedAgain(caller, command);
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.insert(deployAsks).values({
+    id: command.id,
+    organizationId: caller.organization.id,
+    environmentId: place.id,
+    askedByUserId: caller.userId,
+    credentialKind: caller.credential.kind,
+    credentialId: caller.credential.id,
+    client: asker.client,
+    via: asker.via,
+    reason,
+    keys,
+    afterNumber: newest,
+  }).onConflictDoNothing().returning({ id: deployAsks.id });
+  if (row === undefined) return yield* askedAgain(caller, command);
   const own = view === null ? { own: keys.length, others: 0 } : counts(view, asker);
   const url = yield* linkOf(caller, command.id);
   return answer({

@@ -1,7 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ConfigCommand, DiscardTarget, EnvironmentRef } from "@ployz/sdk";
-import { dismissAsksServerFn } from "#/modules/deploy-asks/deploy-asks.functions";
-import { environmentAsksOptions } from "#/modules/deploy-asks/deploy-asks.queries";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { DeletionDialog } from "#/components/deletion-dialog";
 import { editFailedSince, reviewMoving, useStoreBusy, waitForPendingEdits, writeMark } from "#/modules/config-store/store-pending";
@@ -199,11 +197,6 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
     return writer.commit({ command: "discard", environment, path: null, paths: [...paths], version });
   }
 
-  function dismiss(environmentId: string, ids: readonly string[]) {
-    return dismissAsksServerFn({ data: { organizationSlug, environmentId, ids: [...ids] } })
-      .then(() => queryClient.invalidateQueries({ queryKey: environmentAsksOptions(organizationSlug, environmentId).queryKey }));
-  }
-
   return {
     deploy,
     admitting,
@@ -213,7 +206,6 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
     save,
     discard,
     discardPaths,
-    dismiss,
     dialog: (<>
       {saveTap.sheet}
       <DeletionDialog
