@@ -205,7 +205,7 @@ pub struct MachineRuntime {
     /// Absent from older daemons and before the first reading.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
-    pub host_posture: Option<crate::HostPosture>,
+    pub host_posture: Option<Box<crate::HostPosture>>,
 }
 
 /// How each of a Machine's subsystems answers it. A subsystem without a reading claims

@@ -205,7 +205,7 @@ fn server(
             .then(|| machine.runtime.capabilities.clone()),
         health: machine.runtime.health.clone(),
         memory_total_bytes: machine.runtime.memory_total_bytes,
-        host_posture: machine.runtime.host_posture.clone(),
+        host_posture: machine.runtime.host_posture.as_deref().cloned(),
         settings: ServerSettings {
             accepts_builds: machine.accepts_builds,
             accepts_services: machine.accepts_services,

@@ -270,7 +270,7 @@ pub(crate) fn publishable_machine(
                 });
             machine.runtime.sealing = overlay.sealing;
             machine.runtime.health = overlay.health;
-            machine.runtime.host_posture = overlay.host_posture;
+            machine.runtime.host_posture = overlay.host_posture.map(Box::new);
             machine.runtime.device_enforcement = Some(true);
             machine.runtime.management_identity = Some(local.management_secret().public_key());
             Some(machine)
