@@ -409,6 +409,7 @@ async fn reopening_a_participating_machine_refreshes_runtime_metadata() {
         docker_disk_flags: None,
         legacy_docker_disk: None,
         health: None,
+        host_posture: None,
     })
     .unwrap();
     fs::write(&path, serde_json::to_vec_pretty(&stale).unwrap()).unwrap();

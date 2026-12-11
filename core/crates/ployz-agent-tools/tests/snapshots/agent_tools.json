@@ -2385,7 +2385,7 @@
       "title": "Show GitHub and read repositories"
     },
     {
-      "description": "Show your Servers, or one: state, release and any newer one, settings, the Environments running there, leftovers no Environment owns and the latest operation, and a failed, lost or interrupted Drain a later operation hides. One named Server also shows each Service's use and its disk. Also the Organization's upgrade policy: its Release Channel and whether Servers upgrade on their own.",
+      "description": "Show your Servers, or one: state, release and any newer one, settings, host facts, the Environments running there, leftovers no Environment owns and the latest operation, and a failed, lost or interrupted Drain a later operation hides. One named Server also shows each Service's use and its disk. Also the Organization's upgrade policy: its Release Channel and whether Servers upgrade on their own.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,

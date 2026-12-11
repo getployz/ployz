@@ -17,6 +17,7 @@ pub struct LiveRuntime {
     storage: tokio::sync::watch::Receiver<Option<ployz_core::StorageReading>>,
     docker_disk: tokio::sync::watch::Receiver<Option<ployz_core::DockerDiskFlags>>,
     health: tokio::sync::watch::Receiver<Option<ployz_core::MachineHealth>>,
+    host_posture: tokio::sync::watch::Receiver<Option<ployz_core::HostPosture>>,
 }
 
 impl LiveRuntime {
@@ -26,12 +27,14 @@ impl LiveRuntime {
         storage: tokio::sync::watch::Receiver<Option<ployz_core::StorageReading>>,
         docker_disk: tokio::sync::watch::Receiver<Option<ployz_core::DockerDiskFlags>>,
         health: tokio::sync::watch::Receiver<Option<ployz_core::MachineHealth>>,
+        host_posture: tokio::sync::watch::Receiver<Option<ployz_core::HostPosture>>,
     ) -> Self {
         Self {
             building,
             storage,
             docker_disk,
             health,
+            host_posture,
         }
     }
 
@@ -40,6 +43,7 @@ impl LiveRuntime {
     pub fn unobserved() -> Self {
         Self::new(
             tokio::sync::watch::channel(false).1,
+            tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
@@ -52,6 +56,7 @@ impl LiveRuntime {
             storage: *self.storage.borrow_and_update(),
             docker_disk: *self.docker_disk.borrow_and_update(),
             health: self.health.borrow_and_update().clone(),
+            host_posture: self.host_posture.borrow_and_update().clone(),
             sealing,
         }
     }
@@ -62,6 +67,7 @@ impl LiveRuntime {
             storage: *self.storage.borrow(),
             docker_disk: *self.docker_disk.borrow(),
             health: self.health.borrow().clone(),
+            host_posture: self.host_posture.borrow().clone(),
             sealing,
         }
     }
@@ -73,6 +79,7 @@ impl LiveRuntime {
             Ok(()) = self.storage.changed() => {}
             Ok(()) = self.docker_disk.changed() => {}
             Ok(()) = self.health.changed() => {}
+            Ok(()) = self.host_posture.changed() => {}
             else => std::future::pending().await,
         }
     }
