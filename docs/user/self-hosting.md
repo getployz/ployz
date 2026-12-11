@@ -235,12 +235,18 @@ address, `/mcp` and `/connect` answer `404`, and agents use
 
 ## Keep logs and metrics in Cloud (optional)
 
-By default your servers keep their own logs, and Ployz Cloud keeps no logs and no metrics, so
-charts say **Metrics aren't enabled**. Servers keep no metrics history at all. The
-`observe` profile adds ClickHouse and a Collector, so Cloud can keep a copy of the logs, and
-the only copy of the metrics, that a server sends to it over the address it already uses. Neither is published on a port.
-Servers don't send them yet, so turning the profile on prepares Cloud and collects nothing until
-they do.
+Every server connected to your Cloud sends it what the server sees: each service's log lines,
+with Sealed values masked, CPU, memory, network and disk use for the server and each service every
+10 seconds, crashes, and, where [analytics](observe/analytics.md) is on, the requests to your
+domains. It sends them over the address it already uses. A server keeps a service's logs only
+as long as Docker keeps its container, and no metrics history, so Cloud is where that history
+lives.
+
+Without the `observe` profile, your Cloud has nowhere to keep them. Charts say
+**Metrics aren't enabled**, the Logs page says **Log history isn’t set up**, and only live logs
+work. The profile adds ClickHouse and a Collector, neither published on a port. Cloud then keeps
+30 days of history, which you search with **Search logs** on the Logs page or
+[`ployz logs --history --grep TEXT`](observe/logs.md#read-logs-from-the-cli).
 
 1. Set `CLICKHOUSE_PASSWORD` in `.env` to a generated secret:
 
@@ -257,9 +263,6 @@ they do.
    Add `--profile observe` to the other `docker compose` commands on this page too, such as
    `ps` and `logs`, so they include the new services. Without the profile, a server that sends
    to your Cloud gets a `503` and keeps what it has.
-
-With the profile on, the Logs page reads older lines and search from ClickHouse. Without it, the
-page says **Log history isn’t set up** and live output still works.
 
 Ployz Cloud keeps each record for 30 days from the time the server stamped on it, and files it
 under the organization that owns the server that sent it. A server can't claim another
