@@ -2027,16 +2027,34 @@ pub(in crate::handlers) fn pin_tags(
     if tagged.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let lookups = tagged.iter().map(|spec| pin_public(&spec.container.image));
+    let unique: BTreeSet<&str> = tagged
+        .iter()
+        .map(|spec| spec.container.image.as_str())
+        .collect();
+    let unique_list: Vec<&str> = unique.into_iter().collect();
+    let lookups = unique_list.iter().map(|image| pin_public(image));
     let found = super::super::runtime()?.block_on(futures_util::future::join_all(lookups));
-    tagged
+    let mut resolved = BTreeMap::new();
+    for (image, result) in unique_list.into_iter().zip(found) {
+        match result {
+            Ok(pin) => {
+                resolved.insert(image, pin.as_str().to_owned());
+            }
+            Err(error) => {
+                if let Some(spec) = tagged.iter().find(|spec| spec.container.image == image) {
+                    return Err(unpinnable(matches, spec, error));
+                }
+            }
+        }
+    }
+    Ok(tagged
         .into_iter()
-        .zip(found)
-        .map(|(spec, found)| match found {
-            Ok(pin) => Ok((spec.name.clone(), pin.as_str().to_owned())),
-            Err(error) => Err(unpinnable(matches, spec, error)),
+        .filter_map(|spec| {
+            resolved
+                .get(spec.container.image.as_str())
+                .map(|pin| (spec.name.clone(), pin.clone()))
         })
-        .collect()
+        .collect())
 }
 
 pub(in crate::handlers) fn keyless(matches: &ArgMatches) -> bool {
