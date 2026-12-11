@@ -47,7 +47,6 @@ const WATCH_RETRY_MAX: Duration = Duration::from_secs(4);
 /// Subscriptions wake a pass within the debounce, so this only re-reads a table whose
 /// change was missed.
 pub(crate) const WATCH_RESNAPSHOT: Duration = Duration::from_secs(30);
-/// How often membership is sampled; only a changed Down set re-reads the tables.
 pub(crate) const DOWN_CHECK: Duration = Duration::from_secs(5);
 
 pub mod caddy;
@@ -145,7 +144,6 @@ struct MachineFacts {
 }
 
 impl MachineFacts {
-    /// Before the view has read the table, this Machine takes ingress and no Region is known.
     fn of(snapshot: &MachinesSnapshot, local: &MachineId) -> Self {
         let Some(viewed) = snapshot else {
             return Self {
@@ -803,13 +801,10 @@ where
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Closed {
-    /// The last pass closed Caddy on a Machine that takes no ingress.
     Yes,
     No,
 }
 
-/// What wakes the next pass: a subscribed row, a route hint, a changed `MachineFacts`, a
-/// changed Down set, or the resnapshot tick.
 struct Wakes<'a, Open, LoadDown> {
     changes: &'a mut ChangeWatch<Open>,
     route_hints: &'a RouteHints,
@@ -828,8 +823,7 @@ where
     LoadDown: FnMut() -> DownFuture,
     DownFuture: Future<Output = Result<BTreeSet<MachineId>, CorrosionError>>,
 {
-    /// Whether to run another pass; `false` on shutdown. A closed Caddy routes nothing,
-    /// so it skips the tick and the Down check.
+    /// A closed Caddy routes nothing, so it skips the tick and the Down check.
     async fn next(&mut self, closed: Closed, shutdown: &CancellationToken) -> bool {
         let open = closed == Closed::No;
         let mut view_open = true;

@@ -345,8 +345,6 @@ pub(crate) fn wanted_certificate_hosts<'a>(
         .collect()
 }
 
-/// Passes on a container or certificate change, a changed Certificate Policy, or when the
-/// next hostname's clock or renewal comes due. With nothing due it waits for a change.
 pub async fn run(
     store: ReplicatedStore,
     machines: MachineView,

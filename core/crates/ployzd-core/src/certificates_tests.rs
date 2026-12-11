@@ -1526,7 +1526,6 @@ fn certificate_status_errors_use_plain_status_and_hostname() {
     assert!(order.contains("app.example.com is invalid"), "{order}");
 }
 
-/// The Machines as `store` holds them now, frozen.
 async fn view(store: &ReplicatedStore) -> MachineView {
     MachineView::fixed(Some(std::sync::Arc::new(ViewedMachines::new(
         store.machines().await.unwrap(),

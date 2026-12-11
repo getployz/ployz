@@ -758,7 +758,6 @@ async fn a_down_machine_leaves_caddy_while_another_copy_serves() {
     }
 }
 
-/// Without `row_changes`, only membership moved, as when a peer dies silently.
 async fn a_down_machine_leaves_caddy(row_changes: bool) {
     let WatcherFixture {
         machine,

@@ -104,7 +104,6 @@ struct AdminClient {
 }
 
 impl AdminClient {
-    /// One client for the watcher's life; a clone shares it.
     fn client(socket: &Path) -> Result<Client, Error> {
         Ok(ployz_core::http_client_builder()
             .timeout(ADMIN_TIMEOUT)
@@ -261,7 +260,6 @@ where
     .await
 }
 
-/// [`run`] over a Machines view the daemon already holds.
 #[expect(
     clippy::too_many_arguments,
     reason = "each input comes from a separate daemon plane"

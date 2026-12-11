@@ -41,9 +41,7 @@ use crate::{
 /// so systemd neither restarts the process nor reports a failure.
 pub const ABDICATED: u8 = 78;
 
-/// How often membership is sampled, which is how soon a Down peer leaves the answers.
 const MEMBERSHIP_TICK: Duration = Duration::from_secs(3);
-/// How often the spec, the token, the installed binary and resolv.conf are stat'ed.
 const FILES_TICK: Duration = Duration::from_secs(5);
 const BATCH_QUIET: Duration = Duration::from_millis(50);
 const BATCH_LIMIT: Duration = Duration::from_millis(500);
@@ -208,7 +206,6 @@ struct Connection {
     machines: MachineAddresses,
     admin: AdminClient,
     token: String,
-    /// The token file's stamp when `token` was read; the file is re-read only once it moves.
     token_stamp: Option<FileStamp>,
     view_shutdown: CancellationToken,
 }
@@ -566,11 +563,8 @@ async fn reload_snapshot(
     }
 }
 
-/// The files the process follows. They are stat'ed off the runtime, and read only when
-/// their stamp moved.
 struct Files {
     spec: SpecFile,
-    /// The stamp of the last spec read that succeeded.
     spec_stamp: Option<FileStamp>,
     current: DnsSpec,
     exe: InstalledExe,
@@ -643,7 +637,6 @@ fn lock(files: &Mutex<Files>) -> std::sync::MutexGuard<'_, Files> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Runs file work on a blocking thread, so a slow disk never holds a runtime worker.
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     match tokio::task::spawn_blocking(work).await {
         Ok(done) => done,
