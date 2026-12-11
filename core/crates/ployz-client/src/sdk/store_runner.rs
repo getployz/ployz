@@ -733,6 +733,9 @@ impl Run {
                 // The last chance: the store takes most warnings only while the
                 // Deployment runs.
                 self.record_warnings(&mut warnings).await;
+                let had_work = !prepared.preview().operations.is_empty()
+                    || !deletes.is_empty()
+                    || closes.is_some();
                 let removed = if matches!(outcome, DeployOutcome::Success { .. })
                     && !running.cancel.is_cancelled()
                 {
@@ -753,15 +756,17 @@ impl Run {
                 } else {
                     Vec::new()
                 };
-                match self.standing().await {
-                    Standing::Keep | Standing::Unread => {
-                        let at = now_ms();
-                        self.step(StepName::CheckingIngress, None, at, false);
-                        self.fill_ingress(session, prepared.preview.machine_names())
-                            .await;
-                        self.step(StepName::CheckingIngress, None, now_ms(), true);
+                if had_work {
+                    match self.standing().await {
+                        Standing::Keep | Standing::Unread => {
+                            let at = now_ms();
+                            self.step(StepName::CheckingIngress, None, at, false);
+                            self.fill_ingress(session, prepared.preview.machine_names())
+                                .await;
+                            self.step(StepName::CheckingIngress, None, now_ms(), true);
+                        }
+                        Standing::Cancel | Standing::Over(_) => {}
                     }
-                    Standing::Cancel | Standing::Over(_) => {}
                 }
                 self.executed(outcome, progress, removed).await
             }
