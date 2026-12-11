@@ -167,7 +167,7 @@ move_props() {{
   if [ -d '{props}'/"$1" ]; then
     mkdir -p '{props}'/"${{2%/*}}"
     mv '{props}'/"$1" '{props}'/"$2"
-    find '{props}'/"$2" -name snapshots -type f | while read -r f; do
+    find '{props}'/"$2" \( -name snapshots -o -name holds \) -type f | while read -r f; do
       sed -e "s#^$1/#$2/#" -e "s#^$1@#$2@#" "$f" > "$f.new"; mv "$f.new" "$f"
     done
   fi
@@ -223,6 +223,35 @@ case "$*" in
       ! exists "$d" || printf '%s\n' "$d"
     done
     trash_datasets
+    ;;
+  'list -H -p -t snapshot -o name,userrefs -r '*)
+    require "$9"
+    f='{props}'/"$9/snapshots"
+    h='{props}'/"$9/holds"
+    if [ -e "$f" ]; then
+      cut -f1 "$f" | while IFS= read -r snap; do
+        count=0
+        if [ -e "$h" ]; then count=$(grep -c "^$snap	" "$h" || true); fi
+        printf '%s\t%s\n' "$snap" "$count"
+      done
+    fi
+    ;;
+  'holds -H '*)
+    require "$3"
+    h='{props}'/"${{3%%@*}}/holds"
+    if [ -e "$h" ]; then
+      grep "^$3	" "$h" | while IFS="$(printf '\t')" read -r snap tag; do
+        printf '%s\t%s\t0\n' "$snap" "$tag"
+      done || true
+    fi
+    ;;
+  'release '*)
+    require "$3"
+    h='{props}'/"${{3%%@*}}/holds"
+    if [ -e "$h" ]; then
+      grep -v "^$3	$2$" "$h" > "$h.new" || true
+      mv "$h.new" "$h"
+    fi
     ;;
   'list -H -o name,guid -t snapshot -d 1 '*)
     require "$9"
@@ -317,7 +346,7 @@ case "$*" in
     [ -d "$d" ] || exit 0
     for f in "$d"/*; do
       [ -f "$f" ] || continue
-      case "${{f##*/}}" in snapshots) continue ;; esac
+      case "${{f##*/}}" in snapshots|holds) continue ;; esac
       printf '%s\t%s\n' "${{f##*/}}" "$(cat "$f")"
     done
     ;;
@@ -703,9 +732,18 @@ case "$*" in
     ;;
   'destroy '*'@'*)
     require "$2"
+    h='{props}'/"${{2%%@*}}/holds"
+    if [ -e "$h" ] && grep -q "^$2	" "$h"; then
+      echo "cannot destroy '$2': dataset is busy" >&2; exit 1
+    fi
     f='{props}'/"${{2%%@*}}/snapshots"
     grep -v "^$2	" "$f" > "$f.new" || true
     mv "$f.new" "$f"
+    ;;
+  'destroy tank/ployz-trash/'*)
+    require "$2"
+    if [ -e '{trash}'/"${{2#tank/ployz-trash/}}"/fs ]; then echo 'filesystem has children' >&2; exit 1; fi
+    rm -rf '{trash}'/"${{2#tank/ployz-trash/}}" '{props}'/"$2"
     ;;
   'receive -A tank/ployz-mirror/data/fs')
     require tank/ployz-mirror/data/fs

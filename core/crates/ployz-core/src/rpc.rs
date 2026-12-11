@@ -1,10 +1,10 @@
 use crate::ContainerDetails;
 use crate::{
     ClosePreviewRequest, EmptyTrashRequest, InspectVolumeCopyRequest, ListPreviewsRequest,
-    ListTrashRequest, PreviewClosed, PreviewsHeld, RestoreTrashRequest, RuntimeChangesRequest,
-    SeedCopyRequest, SeedVolumeRequest, SetVolumeCopyReply, SetVolumeCopyRequest,
-    SetVolumeSizeReply, SetVolumeSizeRequest, StorageCapacity, TrashEmptied, TrashList,
-    TrashRestored, VolumeCopyView,
+    ListTrashRequest, PreviewClosed, PreviewsHeld, RestoreTrashIntoRequest, RestoreTrashRequest,
+    RuntimeChangesRequest, SeedCopyRequest, SeedVolumeRequest, SetVolumeCopyReply,
+    SetVolumeCopyRequest, SetVolumeSizeReply, SetVolumeSizeRequest, StorageCapacity, TrashEmptied,
+    TrashList, TrashRestored, TrashRestoredInto, VolumeCopyView,
     baton::{
         BatonHanded, BatonStatus, BatonStatusRequest, ListSnapshotsRequest, SnapshotVolumeRequest,
         VolumeMirrors, VolumeSnapshotTaken, VolumeSnapshots,
@@ -483,6 +483,7 @@ define_responses! {
     SetVolumeSizeReply(SetVolumeSizeReply) => "set_volume_size_reply";
     TrashList(TrashList) => "trash_list";
     TrashRestored(TrashRestored) => "trash_restored";
+    TrashRestoredInto(TrashRestoredInto) => "trash_restored_into";
     TrashEmptied(TrashEmptied) => "trash_emptied";
     BatonStatus(BatonStatus) => "baton_status";
     VolumeSnapshotTaken(VolumeSnapshotTaken) => "volume_snapshot_taken";

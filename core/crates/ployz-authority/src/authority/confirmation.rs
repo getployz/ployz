@@ -5,7 +5,7 @@ use ts_rs::TS;
 use super::{
     canonical::Timestamp,
     keys::{Approver, Purpose, Signed, SignerKey, Statement},
-    open::{bundle_window, open_approval},
+    open::{bundle_window, in_namespace, open_approval},
     proposal::{ProposalApproval, ProposalRef, ProposalStep, StepBody, StepKind, listed_step},
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
     scope::Ask,
@@ -307,12 +307,6 @@ pub fn open_listed(step: &Signed<ConfirmationStep>) -> Result<ConfirmationStep, 
         });
     }
     listed_step(bundle, step)
-}
-
-fn in_namespace(namespace: &Namespace, physical: &DockerVolumeName) -> bool {
-    Namespace::declared_volume_name(physical)
-        .and_then(|declared| DockerVolumeName::parse(declared).ok())
-        .is_some_and(|declared| namespace.volume_name(&declared) == *physical)
 }
 
 #[cfg(test)]

@@ -380,6 +380,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: Ployz Cloud asks for a passkey and sends it only to a Server advertising ployz.volume.trash.approval.v1; an older daemon refuses an Operator's call as before, naming the capability",
     ),
     (
+        "ployz.volume.trash-restore-into.v1",
+        "gated: Ployz Cloud and the SDK restore an entry into a new Volume only on a Server advertising it; an older daemon refuses the call, naming the capability",
+    ),
+    (
         "ployz.volume.trash-empty.v1",
         "gated: Ployz Cloud asks for a passkey and sends it only to a Server advertising ployz.volume.trash.approval.v1; an older daemon refuses an Operator's call as before, naming the capability",
     ),

@@ -870,6 +870,32 @@ impl Client {
         to_json(&restored)
     }
 
+    /// Restore the one entry `approval` names on `machine` into the new Volume it names,
+    /// bounded by `bound` bytes, with the person's approval of exactly that there.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `approval` is not a signed restore
+    /// into a new Volume on `machine`, `bound` is not a positive byte count, the session is
+    /// closed, `machine` is not visible or its Ployz predates it, or the Server refuses it
+    /// or doesn't answer.
+    #[napi(ts_return_type = "Promise<TrashRestoredInto>")]
+    pub async fn restore_trash_into(
+        &self,
+        machine: String,
+        #[napi(ts_arg_type = "number")] bound: serde_json::Value,
+        #[napi(ts_arg_type = "Signed")] approval: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let bound = from_js(bound).map_err(invalid_argument)?;
+        let approval = from_js(approval).map_err(invalid_argument)?;
+        let restored = self
+            .inner
+            .restore_trash_into(&machine, bound, approval)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&restored)
+    }
+
     /// Empty exactly the entries `approval` names on `machine`, with the person's approval
     /// of exactly those entries there.
     ///

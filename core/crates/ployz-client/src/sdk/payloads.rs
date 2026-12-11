@@ -133,6 +133,8 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::authority::CommitApproval>();
     declarations.add::<ployz_core::authority::TrashApproval>();
     declarations.add::<ployz_core::authority::TrashTerms>();
+    declarations.add::<ployz_core::authority::TrashIntoApproval>();
+    declarations.add::<ployz_core::authority::TrashIntoTerms>();
     declarations.add::<ployz_core::authority::RecoveryDeclaration>();
     declarations.add::<ployz_core::authority::Recover>();
     declarations.add::<ployz_core::WrapRecoveryCopyRequest>();
@@ -173,6 +175,7 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::TrashList>();
     declarations.add::<ployz_core::TrashEmptied>();
     declarations.add::<super::TrashRestores>();
+    declarations.add::<ployz_core::TrashRestoredInto>();
     declarations.add::<super::KeyTrustAnswer>();
     declarations.add::<super::SessionEndAnswer>();
     declarations.add::<crate::ingress::IngressCheck>();

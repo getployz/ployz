@@ -13,7 +13,7 @@ use ployz_core::{
 
 use ployz_core::authority::{
     AuthorityRefusal, CopyFacts, CopyVerified, CopyWindow, Purpose, Signed, Timestamp,
-    TrashApproval, TrashAsk, TrashFacts, copy, trash,
+    TrashApproval, TrashAsk, TrashFacts, TrashIntoApproval, TrashIntoAsk, copy, trash,
 };
 
 use super::{AdmittedSpec, CutRefusal, Error, LocalMachine, PlacedHolder, Scope, SwitchGuard};
@@ -384,6 +384,58 @@ impl LocalMachine {
             .await
     }
 
+    /// Make Trash entry `request.id` the data of the new Volume `request.into`, born as
+    /// `request.birth`, refused before the plugin changes anything when an Operator asks
+    /// without a person's approval of exactly that entry, Volume and birth here, or when
+    /// `into` belongs to another Server's preview or a closing one.
+    ///
+    /// # Errors
+    /// Returns [`Error::TrashIntoRefused`] for an Operator's restore its approval doesn't
+    /// admit, [`Error::PreviewRefused`] for another Server's preview, and the plugin's error
+    /// otherwise.
+    pub async fn restore_trash_into(
+        &self,
+        request: &ployz_core::RestoreTrashIntoRequest,
+    ) -> Result<ployz_core::TrashRestoredInto, Error> {
+        self.admit_trash_into(
+            request.approval.as_ref(),
+            TrashIntoAsk {
+                id: request.id,
+                into: &request.into,
+                birth: &request.birth,
+            },
+        )
+        .await?;
+        let origin = ployz_core::VolumeOrigin::of(&request.birth).map_err(|error| {
+            Error::TrashIntoRefused(AuthorityRefusal::Malformed {
+                purpose: Purpose::Workflow,
+                problem: error.to_string(),
+            })
+        })?;
+        self.admit_preview_arrival(&request.into).await?;
+        let switch = self.lock_switch().await?;
+        switch.admit_preview_arrival(&request.into).await?;
+        let restore = crate::volume_copy::RestoreTrashIntoPluginRequest {
+            id: request.id,
+            into: request.into.clone(),
+            origin,
+            bound: request.bound,
+        };
+        switch
+            .finish_detached(move |switch| async move {
+                // Opened once the restore is admitted, so a refused one opens no preview.
+                switch.open_preview_arrival(&restore.into).await?;
+                switch
+                    .volume_verb(
+                        "RestoreTrashInto",
+                        crate::volume_copy::TRASH_RESTORE_INTO_ROUTE,
+                        &restore,
+                    )
+                    .await
+            })
+            .await
+    }
+
     /// Destroy the Trash entries `request` names, refused before the plugin changes
     /// anything when an Operator asks without a person's approval of exactly those entries
     /// here.
@@ -425,6 +477,35 @@ impl LocalMachine {
         let approver = trash::verify(approval, ask, &facts).map_err(Error::TrashRefused)?;
         self.keep_unseen(&clock).await;
         tracing::info!(%approver, "Trash change approved");
+        Ok(())
+    }
+
+    /// Whether this caller may restore what `ask` names into a new Volume: a Full caller
+    /// always, an Operator only with a person's approval of it on this Machine that a
+    /// dashboard session could not sign, read against this Machine's floored clock and the
+    /// keys it trusts now.
+    async fn admit_trash_into(
+        &self,
+        approval: Option<&Signed<TrashIntoApproval>>,
+        ask: TrashIntoAsk<'_>,
+    ) -> Result<(), Error> {
+        if let Scope::Full(_) = self.scope_now()? {
+            return Ok(());
+        }
+        let approval = approval.ok_or(Error::TrashIntoRefused(AuthorityRefusal::Unsigned {
+            purpose: Purpose::Workflow,
+        }))?;
+        let clock = self.approval_clock(approval).await?;
+        let facts = TrashFacts {
+            trusted: &clock.trusted,
+            cluster: clock.cluster,
+            machine: self.record().id(),
+            now: clock.now,
+        };
+        let approver =
+            trash::verify_into(approval, ask, &facts).map_err(Error::TrashIntoRefused)?;
+        self.keep_unseen(&clock).await;
+        tracing::info!(%approver, "Trash restore into a new Volume approved");
         Ok(())
     }
 
@@ -798,7 +879,7 @@ impl LocalMachine {
         Ok(turn)
     }
 
-    async fn inspect_copy(&self, name: &DockerVolumeName) -> Result<Copy, Error> {
+    pub(super) async fn inspect_copy(&self, name: &DockerVolumeName) -> Result<Copy, Error> {
         self.plugin_copy(INSPECT_ROUTE, &CopyRequest { name: name.clone() })
             .await
     }

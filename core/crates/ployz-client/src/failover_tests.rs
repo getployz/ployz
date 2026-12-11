@@ -404,6 +404,7 @@ fn restoring(from: &str) -> ployz_store::RestoreListing {
         into: None,
         birth: None,
         backup: None,
+        trash: None,
     }
 }
 

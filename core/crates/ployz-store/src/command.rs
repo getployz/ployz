@@ -32,9 +32,9 @@ pub use crate::settings::edit::{
 pub use crate::typed_address::Instead;
 pub use crate::volume::{
     CreateVolume, DEFAULT_MOVE_DOWNTIME_SECS, FailoverRecorded, Mount, RecordFailover,
-    RecordRestore, RecordStartAnyway, Remounted, RemoveVolume, RenameVolume, RestoreBackup,
-    RestoreStaged, RestoreVolume, SetVolumeSharedWrites, SetVolumeStorage, StageMove,
-    StartAnywayRecorded, VolumeStaged, VolumeSummary,
+    RecordRestore, RecordStartAnyway, RecordTrashRestore, Remounted, RemoveVolume, RenameVolume,
+    RestoreBackup, RestoreStaged, RestoreTrash, RestoreVolume, SetVolumeSharedWrites,
+    SetVolumeStorage, StageMove, StartAnywayRecorded, VolumeStaged, VolumeSummary,
 };
 
 use crate::error;
@@ -152,7 +152,9 @@ in_environment!(
     StageMove,
     RestoreVolume,
     RestoreBackup,
+    RestoreTrash,
     RecordRestore,
+    RecordTrashRestore,
     RecordFailover,
     RecordStartAnyway,
     CreateConfig,
@@ -400,6 +402,18 @@ commands! {
         needs ChangesStage
         agent none "A restore is recorded by the client that sent its step."
         => crate::volume::record_restore(tx, who, c, trusted);
+    /// Stage a restore of a Server's Trash entry into a new Volume, Not in use.
+    RestoreTrash(RestoreTrash) -> Restored(RestoreStaged)
+        keyed [c.id.as_str()] if crate::replay::same_environment
+        needs ServersOperate
+        agent none "A restore is staged from the CLI or the dashboard."
+        => crate::volume::stage_trash_restore(tx, who, c, trusted);
+    /// Record a staged Trash restore once its Server made the new Volume, so a Deploy
+    /// can mount it there.
+    RecordTrashRestore(RecordTrashRestore) -> Volume(VolumeStaged)
+        needs ServersOperate
+        agent none "A restore is recorded by the client that sent its approval."
+        => crate::volume::record_trash_restore(tx, who, c);
     /// Record a failover once its target took the Service and landed its Volumes, so a
     /// Deploy starts the Service there.
     RecordFailover(RecordFailover) -> FailedOver(FailoverRecorded)

@@ -1164,11 +1164,24 @@ impl LocalMachine {
     ) -> Result<VolumeRemoved, Error> {
         self.finish_mutation(move |local| async move {
             let origin = local.root_origin(&name).await;
-            local
-                .docker()?
-                .volumes()
-                .remove_volume(&name, force)
-                .await?;
+            let volumes = local.docker()?.volumes();
+            if let Err(error) = volumes.remove_volume(&name, force).await {
+                // A root restored from the Trash that no Create took up is hidden from
+                // Docker, so only the plugin can move it back to the Trash.
+                let orphan = volumes.absent_and_unheld(&name, &error).await
+                    && matches!(
+                        local.inspect_copy(&name).await,
+                        Ok(Some(ployz_core::VolumeCopy::Root { .. }))
+                    );
+                if !orphan {
+                    return Err(error.into());
+                }
+                local
+                    .plugin
+                    .remove(&name)
+                    .await
+                    .map_err(Error::StoragePreparation)?;
+            }
             if let Some(origin) = origin {
                 local.retire_deleted(origin).await;
             }

@@ -57,9 +57,9 @@ use crate::{
         PREVIEW_CLOSE_ROUTE, PULL_ROUTE, READONLY_ROUTE, SEND_POINT_ROUTE, SNAPSHOT_LIST_ROUTE,
         SNAPSHOT_ROUTE, SNAPSHOT_TAKE_ROUTE, SNAPSHOT_TICK_ROUTE, STORAGE_DEMOTE_ROUTE,
         STORAGE_INSPECT_ROUTE, STORAGE_PREPARE_ROUTE, STORAGE_SEAL_ROUTE, TRASH_EMPTY_ROUTE,
-        TRASH_LIST_ROUTE, TRASH_RESTORE_ROUTE, TRASH_SWEEP_ROUTE, VOLUME_INSPECT_ROUTE,
-        VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE, VOLUME_SIZE_SET_ROUTE, VOLUME_USAGE_ROUTE,
-        WRITER_ROUTE,
+        TRASH_LIST_ROUTE, TRASH_RESTORE_INTO_ROUTE, TRASH_RESTORE_ROUTE, TRASH_SWEEP_ROUTE,
+        VOLUME_INSPECT_ROUTE, VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE, VOLUME_SIZE_SET_ROUTE,
+        VOLUME_USAGE_ROUTE, WRITER_ROUTE,
     },
 };
 use error::PluginError;
@@ -210,6 +210,7 @@ async fn serve(listener: UnixListener, storage: VolumeStorage) -> io::Result<()>
         .route(&at(BACKUP_RECEIVE_ROUTE), post(restore::receive))
         .route(&at(TRASH_LIST_ROUTE), post(trash::list))
         .route(&at(TRASH_RESTORE_ROUTE), post(trash::restore))
+        .route(&at(TRASH_RESTORE_INTO_ROUTE), post(trash::restore_into))
         .route(&at(TRASH_EMPTY_ROUTE), post(trash::empty))
         .route(&at(TRASH_SWEEP_ROUTE), post(trash::sweep))
         .route(&at(PREVIEW_CLOSE_ROUTE), post(close::close))

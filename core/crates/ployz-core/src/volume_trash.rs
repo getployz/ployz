@@ -1,6 +1,7 @@
-//! A Server's Trash: the data its Pool kept from each Volume copy it deleted, and the three
-//! routes that list, restore and empty it. An Operator lists it; it restores or empties only
-//! with a person's [`TrashApproval`] of those entries on that Server.
+//! A Server's Trash: the data its Pool kept from each Volume copy it deleted, and the routes
+//! that list, restore and empty it. An Operator lists it; it restores or empties only with a
+//! person's [`TrashApproval`] of those entries on that Server, and restores one into a new
+//! Volume only with a person's [`TrashIntoApproval`] of that entry, Volume and birth.
 
 use crate::Replace;
 use crate::TrashId;
@@ -10,8 +11,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    DockerVolumeName, ValueError, VolumeOrigin, WriterEpoch,
-    authority::{Signed, TrashApproval},
+    DockerVolumeName, ProvisionedVolumeMaximumBytes, ValueError, VolumeBirth, VolumeOrigin,
+    WriterEpoch,
+    authority::{Signed, TrashApproval, TrashIntoApproval},
 };
 
 /// How many hourly sweeps a Trash entry waits before the sweep destroys it: 7 days of
@@ -85,6 +87,11 @@ pub struct TrashEntry {
     pub expires_at: i64,
     #[ts(type = "number")]
     pub used_bytes: u64,
+    /// The Volume bound its data had, which a restore into a new Volume starts from. `None`
+    /// from a Server that doesn't say, or for data that carries no bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub bound_bytes: Option<u64>,
     /// A restore pinned it: it waits to become the Volume's data, and `expires_at` counts
     /// from the restore's last attempt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -140,6 +147,31 @@ pub enum TrashRestore {
     /// The root is the Volume's data at `epoch`. It says only that the restore committed:
     /// the root may have changed since.
     Restored { epoch: WriterEpoch },
+}
+
+/// Any entry's data made the root of a new Volume `into`, born as `birth`, bounded at
+/// `bound`: a root, a mirror or old copy's slot, or a copy a refresh replaced alike. The
+/// entry leaves the Trash, and the root waits for Docker's Create of `into` by a version that
+/// expects `birth`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RestoreTrashIntoRequest {
+    pub id: TrashId,
+    pub into: DockerVolumeName,
+    pub birth: VolumeBirth,
+    pub bound: ProvisionedVolumeMaximumBytes,
+    /// A person's approval of restoring `id` into `into` as `birth` on this Machine, which
+    /// an Operator's restore needs and a Full caller's doesn't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Signed<TrashIntoApproval>>,
+}
+
+/// A restore of entry `id` that made the root of `into`, carrying `origin`. It says only that
+/// the restore committed: the root waits for Docker's Create, and may have changed since.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct TrashRestoredInto {
+    pub id: TrashId,
+    pub into: DockerVolumeName,
+    pub origin: VolumeOrigin,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

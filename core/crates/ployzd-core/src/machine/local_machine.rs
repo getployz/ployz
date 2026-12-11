@@ -259,6 +259,10 @@ pub enum Error {
     /// person's approval of those entries on this Server.
     #[error("This Server restores or empties its Trash only with your approval: {0}")]
     TrashRefused(ployz_core::authority::AuthorityRefusal),
+    /// Device enforcement refused an Operator's `RestoreTrashInto` without a person's
+    /// approval of that entry, Volume and birth on this Server.
+    #[error("This Server restores its Trash into a new Volume only with your approval: {0}")]
+    TrashIntoRefused(ployz_core::authority::AuthorityRefusal),
     #[error("{}", removal_refusal(.0))]
     RemovalRefused(ployz_core::authority::AuthorityRefusal),
     #[error("This Server ends a session only at its own key's word: {0}")]

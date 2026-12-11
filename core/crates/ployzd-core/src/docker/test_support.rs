@@ -56,6 +56,8 @@ pub struct FakeDocker {
     /// `/info` announces itself here, then never answers.
     pub info_stall: Option<Arc<tokio::sync::Notify>>,
     pub volume_users: Arc<Mutex<BTreeMap<String, Vec<serde_json::Value>>>>,
+    /// Volume names Docker has no record of: a remove of one answers 404.
+    pub unknown_volumes: Arc<Mutex<BTreeSet<String>>>,
     pub image_barrier: Option<Arc<tokio::sync::Barrier>>,
     pub create_barrier: Option<Arc<tokio::sync::Barrier>>,
     /// A start waits here twice: once to announce it began, once to be released.
@@ -1004,6 +1006,13 @@ async fn answer(fake: FakeDocker, method: Method, uri: Uri, body: Bytes) -> Resp
         (StatusCode::NO_CONTENT, serde_json::Value::Null)
     } else if method == Method::DELETE && path.contains("/volumes/") {
         let name = path.rsplit('/').next().unwrap();
+        if fake.unknown_volumes.lock().unwrap().contains(name) {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({"message": format!("get {name}: no such volume")})),
+            )
+                .into_response();
+        }
         let mounting: Vec<serde_json::Value> = fake
             .named_containers
             .iter()

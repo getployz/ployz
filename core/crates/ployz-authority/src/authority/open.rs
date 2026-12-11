@@ -8,8 +8,8 @@ use super::{
     refusal::AuthorityRefusal,
     trusted_key::TrustedKeys,
 };
-use crate::SealingPublicKey;
 use crate::authority::MismatchField;
+use crate::{DockerVolumeName, Namespace, SealingPublicKey};
 
 /// The approver among `approvers` that signs as `signer`.
 ///
@@ -104,4 +104,11 @@ pub(super) fn bundle_window<T>(step: &Signed<T>, now: Timestamp) -> Result<(), A
     };
     let plan = bundle.open()?;
     super::validity::verify(plan.issued_at, plan.expires_at, now)
+}
+
+/// Whether `physical` is a Volume's physical name in `namespace`.
+pub(super) fn in_namespace(namespace: &Namespace, physical: &DockerVolumeName) -> bool {
+    Namespace::declared_volume_name(physical)
+        .and_then(|declared| DockerVolumeName::parse(declared).ok())
+        .is_some_and(|declared| namespace.volume_name(&declared) == *physical)
 }

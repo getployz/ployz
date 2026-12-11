@@ -1530,3 +1530,221 @@ async fn a_swap_onto_a_volume_that_arrived_is_refused_and_leaves_the_baton_as_it
         assert_eq!(record, Some(Record::Held(held.clone())));
     }
 }
+
+fn restore_birth(name: &str) -> ployz_core::VolumeBirth {
+    ployz_core::VolumeBirth {
+        namespace: app(),
+        name: name.to_owned(),
+        made_at: Timestamp::from_millis(1_762_178_640_000).unwrap(),
+        nonce: ployz_core::BirthNonce::from_bytes([7; 16]),
+        adopts: None,
+    }
+}
+
+/// A Device's approval to restore entry `id` of `machine`'s Trash into `into`, born as
+/// `birth`, signed just now.
+fn trash_into_approval(
+    fixture: &Fixture,
+    machine: ployz_core::MachineId,
+    into: &str,
+    birth: ployz_core::VolumeBirth,
+) -> Signed<ployz_core::authority::TrashIntoApproval> {
+    let body =
+        ployz_core::authority::TrashIntoApproval::drafted(&ployz_core::authority::TrashIntoTerms {
+            cluster: fixture.cluster,
+            machine,
+            id: ployz_core::TrashId::parse("a".repeat(26)).unwrap(),
+            namespace: app(),
+            into: ployz_core::DockerVolumeName::parse(into).unwrap(),
+            birth,
+            issued_at: Timestamp::now(),
+            signer: SignerKey::Device(fixture.signer.public().into()),
+        });
+    Signed::sign(&body, &fixture.signer).unwrap()
+}
+
+/// An Operator restores a Trash entry into a new Volume only with a person's approval of
+/// that entry, Volume and birth on this Server, and the plugin then makes the root carry the
+/// birth's origin.
+#[tokio::test]
+async fn an_operators_restore_into_a_new_volume_takes_only_an_approval_of_that_volume_here() {
+    let fixture = fixture().await;
+    let dir = crate::test_dir::TestDir::new("trash-into-approval");
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let plugin = crate::storage::test_support::FakePlugin::default();
+    let id = ployz_core::TrashId::parse("a".repeat(26)).unwrap();
+    let birth = restore_birth("restore");
+    let origin = VolumeOrigin::of(&birth).unwrap();
+    plugin.reply(
+        crate::volume_copy::TRASH_RESTORE_INTO_ROUTE,
+        json!({"Ok": {"id": id, "into": "app_restore", "origin": origin}}),
+    );
+    let (served, _server) = plugin.serve(&dir.0);
+    let machine = fixture
+        .machine
+        .clone()
+        .with_plugin(served)
+        .at_operator_scope();
+    let here = fixture.machine.record().id();
+    let elsewhere = ployz_core::MachineId::parse("5".repeat(32)).unwrap();
+    let restore = |approval| ployz_core::RestoreTrashIntoRequest {
+        id,
+        into: ployz_core::DockerVolumeName::parse("app_restore").unwrap(),
+        birth: birth.clone(),
+        bound: ployz_core::ProvisionedVolumeMaximumBytes::new(
+            std::num::NonZeroU64::new(1 << 30).unwrap(),
+        ),
+        approval,
+    };
+    for (approval, field) in [
+        (None, None),
+        (
+            Some(trash_into_approval(
+                &fixture,
+                elsewhere,
+                "app_restore",
+                birth.clone(),
+            )),
+            Some(ployz_core::authority::MismatchField::ThisMachine),
+        ),
+        (
+            Some(trash_into_approval(
+                &fixture,
+                here,
+                "app_other",
+                birth.clone(),
+            )),
+            Some(ployz_core::authority::MismatchField::CopyDestination),
+        ),
+        (
+            Some(trash_into_approval(
+                &fixture,
+                here,
+                "app_restore",
+                restore_birth("other"),
+            )),
+            Some(ployz_core::authority::MismatchField::CopyDestination),
+        ),
+    ] {
+        let refused = machine.restore_trash_into(&restore(approval)).await;
+        match field {
+            None => assert!(
+                matches!(
+                    refused,
+                    Err(Error::TrashIntoRefused(AuthorityRefusal::Unsigned { .. }))
+                ),
+                "{refused:?}"
+            ),
+            Some(field) => assert!(
+                matches!(refused, Err(Error::TrashIntoRefused(AuthorityRefusal::Mismatch { field: got })) if got == field),
+                "{refused:?}"
+            ),
+        }
+    }
+    assert!(plugin.calls.lock().unwrap().is_empty());
+    let restored = machine
+        .restore_trash_into(&restore(Some(trash_into_approval(
+            &fixture,
+            here,
+            "app_restore",
+            birth.clone(),
+        ))))
+        .await
+        .unwrap();
+    assert_eq!(restored.origin, origin);
+    let calls = plugin.calls.lock().unwrap().clone();
+    let [(route, sent)] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(route, crate::volume_copy::TRASH_RESTORE_INTO_ROUTE);
+    assert_eq!(
+        sent,
+        &json!({"id": id, "into": "app_restore", "origin": origin, "bound": 1u64 << 30}),
+        "the plugin stamps the birth's own origin, never one the caller names"
+    );
+}
+
+/// A root a restore left hidden that no Create took up is a Volume Docker never heard of,
+/// so a delete of it reaches the plugin's own remove and goes back to the Trash.
+#[tokio::test]
+async fn a_delete_of_a_restored_root_docker_never_registered_moves_it_back_to_the_trash() {
+    let fixture = fixture().await;
+    let dir = crate::test_dir::TestDir::new("orphan-root");
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let fake = crate::docker::test_support::FakeDocker::default();
+    fake.unknown_volumes
+        .lock()
+        .unwrap()
+        .insert("app_restore".to_owned());
+    let (runtime, _docker) = crate::docker::test_support::fake_runtime_with(fake).await;
+    let plugin = crate::storage::test_support::FakePlugin::default();
+    let copy = json!({"kind": "root", "readonly": false, "epoch": 1});
+    plugin.reply(crate::volume_copy::INSPECT_ROUTE, json!({"Ok": copy}));
+    plugin.reply(
+        crate::volume_copy::VOLUME_INSPECT_ROUTE,
+        json!({"Ok": {"copy": copy}}),
+    );
+    plugin.reply("VolumeDriver.Remove", json!({"Err": ""}));
+    let (served, _server) = plugin.serve(&dir.0);
+    let machine = fixture
+        .machine
+        .clone()
+        .with_containers(Some(runtime))
+        .with_plugin(served);
+    machine
+        .remove_volume(
+            ployz_core::DockerVolumeName::parse("app_restore").unwrap(),
+            false,
+        )
+        .await
+        .unwrap();
+    let removes: Vec<Value> = plugin
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(route, _)| route == "VolumeDriver.Remove")
+        .map(|(_, sent)| sent.clone())
+        .collect();
+    assert_eq!(removes, [json!({"Name": "app_restore"})]);
+}
+
+/// Docker's not-found for a name the plugin holds no root of stays a not-found: nothing
+/// else is removed.
+#[tokio::test]
+async fn a_delete_of_a_volume_nobody_holds_removes_nothing_through_the_plugin() {
+    let fixture = fixture().await;
+    let dir = crate::test_dir::TestDir::new("orphan-none");
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let fake = crate::docker::test_support::FakeDocker::default();
+    fake.unknown_volumes
+        .lock()
+        .unwrap()
+        .insert("app_restore".to_owned());
+    let (runtime, _docker) = crate::docker::test_support::fake_runtime_with(fake).await;
+    let plugin = crate::storage::test_support::FakePlugin::default();
+    plugin.reply(crate::volume_copy::INSPECT_ROUTE, json!({"Ok": null}));
+    plugin.reply(crate::volume_copy::VOLUME_INSPECT_ROUTE, json!({"Ok": {}}));
+    plugin.reply("VolumeDriver.Remove", json!({"Err": ""}));
+    let (served, _server) = plugin.serve(&dir.0);
+    let machine = fixture
+        .machine
+        .clone()
+        .with_containers(Some(runtime))
+        .with_plugin(served);
+    assert!(
+        machine
+            .remove_volume(
+                ployz_core::DockerVolumeName::parse("app_restore").unwrap(),
+                false,
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        plugin
+            .routes_called()
+            .iter()
+            .all(|route| route != "VolumeDriver.Remove")
+    );
+}

@@ -11396,6 +11396,7 @@ fn stage_restore(store: &ConfigStore, who: &Actor, at: u64) {
                     birth: None,
                     took_over_mounts: false,
                     backup: None,
+                    trash: None,
                 }),
                 mounts: Vec::new(),
             },

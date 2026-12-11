@@ -9,8 +9,8 @@ use ployz_core::authority::{
     MirrorStopStep, MirrorStopTerms, OwnSession, Passkey, PasskeyPublicKey, PreviewBasis,
     PrivateAccessApproval, PrivateAccessTerms, Recover, RecoveryDeclaration, RemovalApproval,
     RemovalTerms, RetireStep, RetireTerms, RuleBasis, RuleTerms, SessionGrant, SessionTerms,
-    Signed, SignerKey, Timestamp, TrashApproval, TrashTerms, version_draft,
-    version_draft::VersionsAsked,
+    Signed, SignerKey, Timestamp, TrashApproval, TrashIntoApproval, TrashIntoTerms, TrashTerms,
+    version_draft, version_draft::VersionsAsked,
 };
 use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
@@ -235,6 +235,19 @@ pub fn trash_approval_body(input: &str) -> Result<String, JsError> {
     let terms: TrashTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
     ployz_core::canonical::to_canonical(&TrashApproval::drafted(&terms))
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The approval of a restore of one Trash entry into a new Volume a passkey answers for
+/// `terms`, in canonical form, by the ployz-core code the Servers run.
+///
+/// # Errors
+/// Rejects malformed terms.
+#[wasm_bindgen]
+pub fn trash_into_approval_body(input: &str) -> Result<String, JsError> {
+    let terms: TrashIntoTerms =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    ployz_core::canonical::to_canonical(&TrashIntoApproval::drafted(&terms))
         .map_err(|error| JsError::new(&error.to_string()))
 }
 

@@ -3,7 +3,8 @@ use crate::{
     MachineId, Namespace, OperationId, ServiceName, TrashId,
     authority::{
         Ask, OwnSession, Reach, RemovalApproval, RemovalFacts, RemovalTerms, TrashAction,
-        TrashApproval, TrashAsk, TrashFacts, TrashTerms,
+        TrashApproval, TrashAsk, TrashFacts, TrashIntoApproval, TrashIntoAsk, TrashIntoTerms,
+        TrashTerms,
         keys::Signer,
         removal, trash,
         trusted_key::tests::{Answer, Authenticator, HONEST},
@@ -321,6 +322,7 @@ fn a_session_signs_every_spec_ask_and_nothing_of_lasting_authority() {
         Ask::PrivateAccess,
         Ask::Backups,
         Ask::Restore,
+        Ask::TrashInto,
     ];
     for ask in lasting {
         assert_eq!(
@@ -360,6 +362,54 @@ fn a_session_signed_trash_approval_passes_its_own_verifier() {
         trash::verify(&signed, ask, &facts(&trusting(&[&passkey]))).map(|_| ()),
         Err(AuthorityRefusal::SessionNotTaken),
         "a verifier that reads no session clock takes no session"
+    );
+}
+
+#[test]
+fn a_session_never_restores_the_trash_into_a_new_volume() {
+    let passkey = Authenticator::es256(4);
+    let now = ISSUED + MINUTE;
+    let trusted = with_clock(trusting(&[&passkey]), now);
+    let namespace = Namespace::parse("app").unwrap();
+    let into = crate::DockerVolumeName::parse("app_vol-data2").unwrap();
+    let birth = crate::VolumeBirth {
+        namespace: namespace.clone(),
+        name: "data2".to_owned(),
+        made_at: at(ISSUED),
+        nonce: crate::BirthNonce::from_bytes([3; 16]),
+        adopts: None,
+    };
+    let id = TrashId::from_bytes([1; 16]);
+    let approval = TrashIntoApproval::drafted(&TrashIntoTerms {
+        cluster: cluster(),
+        machine: leaving(),
+        id,
+        namespace,
+        into: into.clone(),
+        birth: birth.clone(),
+        issued_at: at(ISSUED),
+        signer: SignerKey::Session(OwnSession::Session),
+    });
+    let signed = Signed::in_session(&approval, &browser(), grant(&passkey)).unwrap();
+    assert_eq!(
+        trash::verify_into(
+            &signed,
+            TrashIntoAsk {
+                id,
+                into: &into,
+                birth: &birth,
+            },
+            &TrashFacts {
+                trusted: &trusted,
+                cluster: Some(cluster()),
+                machine: leaving(),
+                now: at(now),
+            },
+        ),
+        Err(AuthorityRefusal::OutsideSession {
+            what: Ask::TrashInto.what()
+        }),
+        "the new Volume may serve any Server of its Environment, so only a passkey's own prompt or a full CLI Device makes it"
     );
 }
 

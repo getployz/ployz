@@ -17,7 +17,7 @@ use crate::{
     },
 };
 
-const BACKUP_HOLD: &str = "ployz-backup";
+pub(super) const BACKUP_HOLD: &str = "ployz-backup";
 
 pub(super) async fn take(
     State(storage): State<VolumeStorage>,
