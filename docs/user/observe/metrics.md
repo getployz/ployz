@@ -91,7 +91,7 @@ A crash or OOM kill also emails the organization, as
 ## See a server's metrics
 
 Open a server from **Servers** to see its CPU, memory, network per interface, and what fills its
-disk. The parts update every minute.
+disk. The parts update every five minutes.
 
 | Part | What it counts |
 | --- | --- |
