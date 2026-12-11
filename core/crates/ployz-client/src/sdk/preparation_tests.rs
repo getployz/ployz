@@ -1116,6 +1116,42 @@ async fn a_failed_registry_pull_after_a_stale_hint_copies_from_any_peer() {
 }
 
 #[tokio::test]
+async fn a_listing_on_the_destination_does_not_replace_its_pull() {
+    let (root, service, builds) = fixture();
+    let (image, store) = pinned_busybox();
+    let destination = running_on('a', "destination", "x86_64");
+    builds
+        .stores
+        .lock()
+        .unwrap()
+        .insert(destination.machine.id, store(&["linux/amd64"]));
+    let service = service.with_machines(vec![destination.clone()]);
+    let pulls = service.image_pulls();
+    let (client, server) = connected(service).await;
+
+    crate::image::pull_cluster_image(
+        &client,
+        &crate::image::ImageHolders::default(),
+        &destination.machine.id,
+        &image,
+        ployz_core::PullPolicy::Missing,
+        None,
+    )
+    .await
+    .unwrap();
+
+    let pulled_on: Vec<_> = pulls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|pull| pull.machine)
+        .collect();
+    assert_eq!(pulled_on, [destination.machine.id]);
+    server.abort();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
 async fn a_never_image_reads_every_server_whatever_the_hints() {
     let (root, service, builds) = fixture();
     let (image, store) = pinned_busybox();

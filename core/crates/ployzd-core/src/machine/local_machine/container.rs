@@ -83,9 +83,6 @@ fn log_read_remaining(
     LOG_READ_GRACE.saturating_sub(since_exit)
 }
 
-/// How long to wait for the Collector to read `log_path` after exit. An empty log file
-/// without a rotated sibling (`.1` or `.1.gz`) has nothing to read; otherwise waits
-/// [`LOG_READ_GRACE`] from `exited_at`.
 fn log_read_wait(
     exited_at: Option<chrono::DateTime<chrono::Utc>>,
     log_path: Option<&std::path::Path>,
@@ -2361,9 +2358,6 @@ impl LocalMachine {
         self.record().push_target().is_some()
     }
 
-    /// Sleeps until [`LOG_READ_GRACE`] after exit, read once the stop has returned.
-    /// No Collector, an empty log file without a rotated sibling, or a container Docker
-    /// no longer has waits for nothing; an exit time Docker cannot give waits the full grace.
     async fn await_log_read(&self, container: &ContainerId, logs_to_read: bool) {
         if !logs_to_read || !self.ships_logs() {
             return;

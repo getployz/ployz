@@ -1032,8 +1032,6 @@ struct CensusLane {
     calls: BTreeMap<MachineId, (CensusEnd, CensusCall)>,
 }
 
-/// Maximum time `CensusLane::cut` waits for outstanding unasked Servers to answer after
-/// `read_scope` finishes, before cutting and handing stragglers to `CensusTail`.
 const CENSUS_SETTLE: std::time::Duration = std::time::Duration::from_millis(200);
 
 impl CensusLane {
