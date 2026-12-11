@@ -37,9 +37,9 @@ const ACCESS_LOG: &str = "requests/access.log";
 pub(crate) fn access_log_path(run_dir: &Path) -> PathBuf {
     run_dir.join(RUNTIME_DIR).join(ACCESS_LOG)
 }
-const WATCH_DEBOUNCE: Duration = Duration::from_millis(60);
+const WATCH_DEBOUNCE: Duration = Duration::from_millis(40);
 /// Longest a steady stream of changes can defer a pass; the quiet window resets, this does not.
-const WATCH_DEBOUNCE_LIMIT: Duration = Duration::from_secs(2);
+const WATCH_DEBOUNCE_LIMIT: Duration = Duration::from_millis(300);
 const WATCH_RETRY: Duration = Duration::from_millis(250);
 const WATCH_RESNAPSHOT: Duration = Duration::from_secs(5);
 

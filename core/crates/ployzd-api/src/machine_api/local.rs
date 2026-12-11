@@ -1128,15 +1128,27 @@ impl MachineRpc for MachineService {
     }
 
     async fn read_routed_copies(&self, request: Request<OpaquePayload>) -> Answer {
+        const MAX_WAIT_FOR_CHANGE: Duration = Duration::from_millis(1000);
+
         let request = expect::<op::ReadRoutedCopies>(request)?;
-        let routes = self
-            .published_routes
-            .borrow()
-            .evidence
-            .answer(&request.asked);
+        let mut published = self.published_routes.clone();
+        if let Some(wait_ms) = request.wait_for_change_ms.filter(|ms| *ms > 0) {
+            let wait = Duration::from_millis(wait_ms).min(MAX_WAIT_FOR_CHANGE);
+            if let Some(after) = request.after_revision {
+                let _ =
+                    tokio::time::timeout(wait, published.wait_for(|routes| routes.count != after))
+                        .await;
+            } else {
+                let _ = published.borrow_and_update();
+                let _ = tokio::time::timeout(wait, published.changed()).await;
+            }
+        }
+        let published = published.borrow();
+        let routes = published.evidence.answer(&request.asked);
         respond(RoutedCopies {
             machine: self.local.record().id(),
             routes,
+            revision: Some(published.count),
         })
     }
 

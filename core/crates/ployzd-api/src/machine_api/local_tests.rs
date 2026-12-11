@@ -7971,6 +7971,8 @@ mod read_routed_addresses {
 }
 
 mod read_routed_copies {
+    use std::time::Duration;
+
     use ployz_core::{QualifiedService, ReadRoutedCopiesRequest, Routed, RoutedCopies};
     use ployz_decide::caddy_load::RouteEvidence;
     use tokio::sync::watch;
@@ -7982,11 +7984,24 @@ mod read_routed_copies {
         service: &MachineService,
         asked: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
     ) -> RoutedCopies {
+        read_with_wait(service, asked, None, None).await
+    }
+
+    async fn read_with_wait(
+        service: &MachineService,
+        asked: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
+        wait_for_change_ms: Option<u64>,
+        after_revision: Option<u64>,
+    ) -> RoutedCopies {
         let asked = asked
             .into_iter()
             .map(|(service, copies)| (service, ployz_core::Asked::Copies(copies)))
             .collect();
-        let request = op::ReadRoutedCopies::into_request(ReadRoutedCopiesRequest { asked });
+        let request = op::ReadRoutedCopies::into_request(ReadRoutedCopiesRequest {
+            asked,
+            wait_for_change_ms,
+            after_revision,
+        });
         service
             .read_routed_copies(Request::new(request.encode().unwrap()))
             .await
@@ -8016,6 +8031,7 @@ mod read_routed_copies {
             answer.routes, None,
             "before its first confirmed load a proxy says it doesn't know, never that it routes nothing"
         );
+        assert_eq!(answer.revision, Some(0));
 
         let applied = BTreeMap::from([(web.clone(), BTreeSet::from([old]))]);
         publishes.send_modify(|published| {
@@ -8030,6 +8046,72 @@ mod read_routed_copies {
             )])),
             "a load in doubt leaves the new copy possibly in, and an asked copy no config routes out"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn long_poll_wakes_immediately_when_published_routes_update() {
+        let web = QualifiedService::parse("app/web").unwrap();
+        let new = ContainerId::parse("b".repeat(64)).unwrap();
+        let asked = BTreeMap::from([(web.clone(), BTreeSet::from([new]))]);
+        let (publishes, published) = watch::channel(PublishedRoutes::default());
+        let service = MachineService {
+            published_routes: published,
+            ..super::read_routed_addresses::service()
+        };
+
+        let first = read(&service, asked.clone()).await;
+        assert_eq!(first.routes, None);
+        assert_eq!(first.revision, Some(0));
+
+        let start = tokio::time::Instant::now();
+        let publisher = async {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            let applied = BTreeMap::from([(web.clone(), BTreeSet::from([new]))]);
+            publishes.send_modify(|published| {
+                published.evidence = RouteEvidence::settled(&applied);
+                published.count += 1;
+            });
+        };
+        let (updated, ()) = tokio::join!(
+            read_with_wait(&service, asked.clone(), Some(1000), first.revision),
+            publisher,
+        );
+        assert_eq!(
+            tokio::time::Instant::now() - start,
+            Duration::from_millis(25),
+            "long-poll must wake when routes publish instead of waiting for the full timeout"
+        );
+        assert_eq!(updated.revision, Some(1));
+        assert_eq!(
+            updated.routes,
+            Some(BTreeMap::from([(
+                web.clone(),
+                BTreeMap::from([(new, Routed::In)])
+            )]))
+        );
+
+        let immediate_start = tokio::time::Instant::now();
+        let already_newer = read_with_wait(&service, asked, Some(1000), first.revision).await;
+        assert_eq!(
+            tokio::time::Instant::now() - immediate_start,
+            Duration::ZERO,
+            "when the proxy already moved past after_revision it must answer immediately"
+        );
+        assert_eq!(already_newer.revision, Some(1));
+    }
+
+    #[test]
+    fn read_routed_copies_request_without_wait_field_deserializes_compatibly() {
+        let id = ContainerId::parse("a".repeat(64)).unwrap();
+        let legacy: ReadRoutedCopiesRequest = serde_json::from_value(serde_json::json!({
+            "asked": { "app/web": { "copies": [id] } }
+        }))
+        .unwrap();
+        assert_eq!(legacy.wait_for_change_ms, None);
+        assert_eq!(legacy.after_revision, None);
+        let serialized = serde_json::to_value(&legacy).unwrap();
+        assert!(serialized.get("wait_for_change_ms").is_none());
+        assert!(serialized.get("after_revision").is_none());
     }
 }
 
