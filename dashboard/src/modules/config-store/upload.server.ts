@@ -3,6 +3,7 @@ import type { ConfigStore } from "@ployz/sdk";
 import { and, asc, eq, min } from "drizzle-orm";
 import { Effect, Stream } from "effect";
 import { uploadChunk } from "#/modules/config-store/tables";
+import { heldAskUploads } from "#/modules/deploy-asks/deploy-asks.server";
 import { extractUploadedSource } from "#/modules/github/github-source.server";
 import { Database, isUniqueViolation } from "#/server/database.server";
 import { StoreRefused } from "#/lib/refusal";
@@ -134,16 +135,12 @@ export const uploadOwner = Effect.fn("ConfigStore.uploadOwner")(function* (
     ?.deploymentId ?? deploymentId;
 });
 
-/**
- * Delete every upload of the Organization that nothing builds from any more. Each Service without a source keeps the
- * upload it last built from and its latest new one, until a newer upload for it or its removal; a Deployment that may
- * still run keeps its own. One not admitted yet stays a day.
- */
 export const releaseUploads = Effect.fn("ConfigStore.releaseUploads")(function* (store: ConfigStore, organizationId: string) {
   const { drizzle } = yield* Database;
   const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+  const asked = yield* heldAskUploads(organizationId);
   for (const { deploymentId, arrived, held } of yield* heldUploads(store, organizationId)) {
-    if (held === undefined ? arrived.getTime() > dayAgo : held.kept) continue;
+    if (asked.has(deploymentId) || (held === undefined ? arrived.getTime() > dayAgo : held.kept)) continue;
     yield* drizzle.delete(uploadChunk).where(and(eq(uploadChunk.organizationId, organizationId), eq(uploadChunk.deploymentId, deploymentId)));
   }
 });

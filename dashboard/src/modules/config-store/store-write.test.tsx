@@ -589,6 +589,56 @@ it("excludes unaffected external-I/O views from shows on plain scalar edits, but
   expect(test.write.mock.calls[1]?.[0]?.data.shows.map((q) => q.query).sort()).toEqual(["environment", "sources"]);
 });
 
+it("does not invalidate or refetch environments or pr_plans on plain scalar edits, while structural commands still invalidate them", async () => {
+  const test = setup(view(2, 1));
+  const read = vi.mocked(functions.readStoreViewServerFn);
+  read.mockClear();
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={test.scope.queryClient}>{children}</QueryClientProvider>;
+  const envsQuery = environmentsQuery("shop");
+  const plansQuery = { query: "pr_plans" as const, project: "shop" };
+  const envsKey = storeViewOptions("acme", test.scope, envsQuery).queryKey;
+  const plansKey = storeViewOptions("acme", test.scope, plansQuery).queryKey;
+  test.scope.queryClient.setQueryData<unknown>(envsKey, { ok: true, value: { view: "environments", project: { name: "shop" }, environments: [{ name: "production" }] } });
+  test.scope.queryClient.setQueryData<unknown>(plansKey, { ok: true, value: { view: "pr_plans", project: { name: "shop" }, plans: [] } });
+  renderHook(() => useStoreView("acme", envsQuery), { wrapper });
+  renderHook(() => useStoreView("acme", plansQuery), { wrapper });
+
+  const inFlight = deferred<StoreResult<ConfigWritten>>();
+  test.write.mockImplementationOnce(() => inFlight.promise);
+  const pending = test.edit({ environment: ref, changes: replicas(3) });
+  await waitFor(() => expect(test.write).toHaveBeenCalledTimes(1));
+  // Own-write SSE echo arrives while the scalar edit is in flight.
+  refetchStoreViews("acme", test.scope, ["store_environment"], 400);
+  inFlight.resolve({
+    ...edited(3),
+    changeCursor: 400,
+    answers: [{ query: environmentSettingsQuery(ref), result: { ok: true, value: { view: "environment", ...view(3, 3) } } }],
+  } as never);
+  await pending;
+
+  expect(read).not.toHaveBeenCalled();
+  expect(test.scope.queryClient.getQueryState(envsKey)?.isInvalidated).toBe(false);
+  expect(test.scope.queryClient.getQueryState(plansKey)?.isInvalidated).toBe(false);
+
+  // Structural commands still invalidate environments and pr_plans.
+  read.mockImplementation(async ({ data }) => ({
+    ok: true,
+    value: data.query.query === "environments"
+      ? { view: "environments", project: { name: "shop" }, environments: [{ name: "production" }, { name: "staging" }] }
+      : data.query.query === "pr_plans"
+        ? { view: "pr_plans", project: { name: "shop" }, plans: [] }
+        : { view: "environment", ...test.store.current },
+  }) as never);
+  test.write.mockResolvedValueOnce({ ok: true, value: { written: "environment" } as never, answers: [] });
+  await test.writer.commit({ command: "create_environment", id: "env-2", project: "shop", name: "staging", from: "production" });
+  expect(read.mock.calls.some(([{ data }]) => data.query.query === "environments")).toBe(true);
+
+  read.mockClear();
+  test.write.mockResolvedValueOnce({ ok: true, value: { written: "pr_plans" } as never, answers: [] });
+  await test.writer.commit({ command: "set_pr_plan", project: "shop", repository: "acme/web", start_from: "production" });
+  expect(read.mock.calls.some(([{ data }]) => data.query.query === "pr_plans")).toBe(true);
+});
+
 it("words a command's conflict as the Store does: a taken domain isn't a stale revision", async () => {
   const test = setup(view(2, 1));
   const error = vi.spyOn(toast, "error").mockImplementation(() => "toast");

@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { BaseEdge, EdgeLabelRenderer, useInternalNode, type EdgeProps, type InternalNode } from "@xyflow/react";
-import { elbowPoints, midpoint, svgPath, type Box } from "#/modules/canvas/elbow-edges";
+import { elbowRoute, midpoint, type Box } from "#/modules/canvas/elbow-edges";
 import { SERVICE_EDGE_SHOWN_COLOR } from "./nodes";
 import type { ServiceEdge as ServiceEdgeType } from "./types";
 
@@ -17,12 +17,12 @@ export const ServiceEdge = memo(function ServiceEdge({ id, source, target, data,
   const sourceNode = useInternalNode(source);
   const targetNode = useInternalNode(target);
   if (!sourceNode || !targetNode) return null;
-  const points = elbowPoints(boxOf(sourceNode), boxOf(targetNode));
+  const { points, path } = elbowRoute(boxOf(sourceNode), boxOf(targetNode));
   const shown = data?.shown === true;
   const labelAt = shown && data ? midpoint(points) : null;
   return (
     <>
-      <BaseEdge id={id} path={svgPath(points)} markerEnd={markerEnd} style={shown ? (style ? { ...style, stroke: SERVICE_EDGE_SHOWN_COLOR } : SHOWN_STYLE) : style} />
+      <BaseEdge id={id} path={path} markerEnd={markerEnd} style={shown ? (style ? { ...style, stroke: SERVICE_EDGE_SHOWN_COLOR } : SHOWN_STYLE) : style} />
       {labelAt !== null && data ? (
         <EdgeLabelRenderer>
           <div className="pointer-events-none absolute z-10" style={{ transform: `translate(-50%, -50%) translate(${labelAt.x}px, ${labelAt.y}px)` }}>

@@ -54,18 +54,21 @@ export function CanvasInspectorOverlay({
     if (selectionKey) {
       previousNode.current = selection?.nodeId ?? null;
       const inspector = inspectorRef.current;
-      const exit = [...(inspector?.querySelectorAll<HTMLElement>("[data-canvas-inspector-exit]") ?? [])]
-        .find((element) => element.getBoundingClientRect().width > 0);
       // The ring only for keyboard users: opened by pointer or by a link, focus lands quietly.
       const keyboard = document.activeElement?.matches(":focus-visible") ?? false;
-      (exit ?? inspector)?.focus({ preventScroll: true, focusVisible: keyboard });
+      inspector?.focus({ preventScroll: true, focusVisible: keyboard });
     } else if (previousNode.current && workspace) {
       const nodeId = previousNode.current;
-      // Both canvas links and the mobile list expose the same stable node identity.
-      const node = [...workspace.querySelectorAll<HTMLElement>("[data-canvas-node]")]
-        .find((element) => element.dataset["canvasNode"] === nodeId && element.getBoundingClientRect().width > 0);
-      (node ?? workspace).focus({ preventScroll: true });
       previousNode.current = null;
+      // Both canvas links and the mobile list expose the same stable node identity.
+      let node: HTMLElement | null = null;
+      for (const element of workspace.querySelectorAll<HTMLElement>("[data-canvas-node]")) {
+        if (element.dataset["canvasNode"] === nodeId) {
+          node = element;
+          break;
+        }
+      }
+      (node ?? workspace).focus({ preventScroll: true });
     }
   }, [selectionKey, selection?.nodeId]);
 

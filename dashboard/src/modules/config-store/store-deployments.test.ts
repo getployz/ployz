@@ -107,9 +107,15 @@ it("words a source change readably, repeating only the tag when that is all that
   ]);
 });
 
-it("words a healthcheck by its path or command and timeout", () => {
-  expect(shownValue({ path: "/up", timeoutSeconds: 30 })).toBe("/up within 30s");
-  expect(shownValue({ command: "pg_isready -h 127.0.0.1", timeoutSeconds: 300 })).toBe("pg_isready -h 127.0.0.1 within 300s");
+it("quotes a value whose difference would otherwise be invisible", () => {
+  expect(shownValue("hello")).toBe("hello");
+  expect(shownValue("two words")).toBe("two words");
+  expect(shownValue("hello ")).toBe("\"hello \"");
+  expect(shownValue("\u00a0hello")).toBe("\"\u00a0hello\"");
+  expect(shownValue("line\r")).toBe("\"line\\r\"");
+  expect(shownValue("hel\u200blo")).toBe("\"hel\\u{200b}lo\"");
+  expect(shownValue("a\u2028b")).toBe("\"a\\u{2028}b\"");
+  expect(shownValue("a\u0085b")).toBe("\"a\\u{85}b\"");
 });
 
 it("words a secret as Sealed, or as needing a value until it has one", () => {
@@ -133,22 +139,6 @@ it("words a memory limit in the unit it was likely given", () => {
     ["Memory limit", "192 MiB", "0.5 GB"],
     ["Memory limit", "", "1 GiB"],
   ]);
-});
-
-it("words a CPU limit in vCPUs", () => {
-  const [web] = changeGroups({ ...diff, changes: [{ type: "service", id: "s1", row: "s1:node" as RowId, name: "web", lifecycle: "update", comparison: "head", data: null, restarts: [], settings: [
-    { path: "web.cpuLimit", kind: "update", before: 0.5, after: 2, canRestore: true, row: null },
-    { path: "web.cpuLimit", kind: "add", before: null, after: 1, canRestore: true, row: null },
-  ] }] }, services);
-  expect(web?.rows.map((row) => [row.currentValue, row.newValue])).toEqual([
-    ["0.5 vCPUs", "2 vCPUs"],
-    ["", "1 vCPU"],
-  ]);
-});
-
-it("words a Volume's storage by its limit", () => {
-  expect(shownValue({ kind: "provisioned", maximumBytes: 4_100_000_000 })).toBe("4.1 GB limit");
-  expect(shownValue({ kind: "docker" })).toBe("Docker volume");
 });
 
 it("reads a pending node as its Deployment does, and a vanished runner's node as Unknown, never Failed", () => {

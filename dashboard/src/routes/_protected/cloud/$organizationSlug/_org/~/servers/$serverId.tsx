@@ -11,11 +11,15 @@ import { useServers } from "#/modules/machines/use-servers";
 import { channelReleasesQueryOptions, latestServerUpgradesQueryOptions } from "#/modules/server-upgrade/server-upgrade.queries";
 import { clusterIngressQueryOptions } from "#/modules/ingress/doors.queries";
 import { organizationMembersQueryOptions } from "#/modules/organization/members.queries";
+import { serverMetricsQueryOptions, serverServiceUsageQueryOptions } from "#/modules/metrics/metrics.queries";
 import { runtimeSnapshotQueryOptions } from "#/modules/runtime/runtime-snapshot.queries";
 import { serverDrains } from "#/modules/machines/server-drain.queries";
 import { serverWebTraffic } from "#/modules/machines/server-web-traffic.queries";
+import { serverTrash } from "#/modules/trash/trash.queries";
+import { serverLeftovers } from "#/modules/volume-run/volume-run.leftovers.queries";
 import { volumePlacementsQueryOptions } from "#/modules/volume-placement/volume-placement.queries";
-import { prefetchRemote } from "#/collections/route-data";
+import { prefetchRemote, streamRemote } from "#/collections/route-data";
+import { NOW_RANGE } from "./-components/server-now";
 import { RunningHere } from "./-components/running-here";
 import { ServerLeftoversSection } from "./-components/server-leftovers-section";
 import { ServerRecoveryNote } from "./-components/server-recovery-note";
@@ -37,17 +41,28 @@ export const Route = createFileRoute(
     )),
   })),
   staticData: { crumb: ServerSwitcher, section: "servers" },
-  loader: ({ params, context }) => prefetchRemote(
-    context,
-    runtimeSnapshotQueryOptions(params.organizationSlug),
-    clusterIngressQueryOptions(params.organizationSlug),
-    latestServerUpgradesQueryOptions(params.organizationSlug),
-    channelReleasesQueryOptions(params.organizationSlug),
-    serverDrains.options(params.organizationSlug),
-    serverWebTraffic.options(params.organizationSlug),
-    volumePlacementsQueryOptions(params.organizationSlug),
-    organizationMembersQueryOptions(params.organizationSlug),
-  ),
+  loader: ({ params, context }) => {
+    // Metrics, service usage, trash, and leftovers stream in without blocking SSR HTML.
+    streamRemote(
+      context,
+      serverMetricsQueryOptions({ organizationSlug: params.organizationSlug, machineId: params.serverId, from: "1h", to: "now" }),
+      serverMetricsQueryOptions({ organizationSlug: params.organizationSlug, machineId: params.serverId, ...NOW_RANGE }),
+      serverServiceUsageQueryOptions(params.organizationSlug, params.serverId, NOW_RANGE),
+      serverTrash(params.organizationSlug, params.serverId),
+      serverLeftovers(params.organizationSlug, params.serverId),
+    );
+    return prefetchRemote(
+      context,
+      runtimeSnapshotQueryOptions(params.organizationSlug),
+      clusterIngressQueryOptions(params.organizationSlug),
+      latestServerUpgradesQueryOptions(params.organizationSlug),
+      channelReleasesQueryOptions(params.organizationSlug),
+      serverDrains.options(params.organizationSlug),
+      serverWebTraffic.options(params.organizationSlug),
+      volumePlacementsQueryOptions(params.organizationSlug),
+      organizationMembersQueryOptions(params.organizationSlug),
+    );
+  },
   component: RouteComponent,
 });
 

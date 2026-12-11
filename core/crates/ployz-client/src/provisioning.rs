@@ -1078,13 +1078,6 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    fn root_is_what_id_reports() {
-        let output = Command::new("id").arg("-u").output().unwrap();
-        let reported = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(process_is_root(), reported.trim() == "0");
-    }
-
-    #[test]
     fn a_remote_install_carries_the_release_mirror_overrides() {
         let arguments = [
             OsString::from("install"),

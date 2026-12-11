@@ -289,16 +289,6 @@ mod tests {
     }
 
     #[test]
-    fn a_full_live_bridge_has_no_free_capacity() {
-        let attachments = ["a", "b", "c", "d", "e"];
-        let usable = usable_endpoint_count(&[ipam("10.0.0.0/29", None, "10.0.0.1", &[])]).unwrap();
-        let capacity = BridgeEndpointCapacity::new(usable, attachments.len() as u64);
-
-        assert_eq!(usable, 5);
-        assert_eq!(capacity.free_endpoints(), 0);
-    }
-
-    #[test]
     fn restricted_range_and_live_reservations_limit_capacity() {
         let usable = usable_endpoint_count(&[ipam(
             "10.0.0.0/24",

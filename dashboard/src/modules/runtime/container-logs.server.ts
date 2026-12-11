@@ -50,9 +50,11 @@ export const resolveLogFilter = Effect.fn("Runtime.resolveLogFilter")(function* 
 export const readContainerLogs = Effect.fn("Runtime.readContainerLogs")(function* (connected: ConnectedRuntimeClient, organizationId: string, filter: LogFilter & { namespace: string }, signal: AbortSignal, handle = new SealedNames()) {
   const sealed = yield* sealedFeed(organizationId, filter.namespace, handle);
   const options = { filter, sealed, tail: 200, signal };
-  // Both reads start only when the response pulls them.
-  const tail = yield* connected.logs({ ...options, follow: false });
-  const follow = yield* connected.logs({ ...options, follow: true });
+  // Both reads start only when the response pulls them; open both streams together.
+  const [tail, follow] = yield* Effect.all([
+    connected.logs({ ...options, follow: false }),
+    connected.logs({ ...options, follow: true }),
+  ], { concurrency: "unbounded" });
   return { events: backfillThenFollow(tail, follow) };
 });
 
@@ -61,11 +63,14 @@ export const openContainerLogs = Effect.fn("Runtime.openContainerLogs")(function
   const access = yield* authorizeRequest(request.headers, search.organizationSlug, "logs:read");
   if (access.kind === "support" && !access.shows.logs) return { type: "hidden" as const };
   const organizationId = access.organization.id;
-  const filter = yield* resolveLogFilter(organizationId, search);
   const scope = yield* Scope.make();
   const close = Scope.close(scope, Exit.void);
   const runtime = yield* OrganizationRuntime;
-  const session = yield* runtime.open(organizationId).pipe(Effect.provideService(Scope.Scope, scope), Effect.onError(() => close));
+  // Resolve the Store filter and open the runtime session together instead of serially.
+  const [filter, session] = yield* Effect.all([
+    resolveLogFilter(organizationId, search),
+    runtime.open(organizationId).pipe(Effect.provideService(Scope.Scope, scope)),
+  ], { concurrency: "unbounded" }).pipe(Effect.onError(() => close));
   if (session.status !== "connected") {
     yield* close;
     return { type: "offline" as const };

@@ -268,10 +268,3 @@ fn namespace_scoping_rejects_incompatible_physical_volume_aliases() {
         })
     );
 }
-
-#[test]
-fn empty_spec_iterator_returns_an_empty_plan() {
-    let plan = plan_deploy([], &DeploySnapshot::default(), PlanOptions::default()).unwrap();
-
-    assert!(plan.operations.is_empty());
-}

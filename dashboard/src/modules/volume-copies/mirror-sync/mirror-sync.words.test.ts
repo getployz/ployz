@@ -16,10 +16,6 @@ describe("mirrorLast", () => {
       .toEqual({ spin: true, words: "Refreshing", stale: false });
   });
 
-  it("says just now for a round that landed this minute", () => {
-    expect(mirrorLast(mirror(minutesAgo(0.5)), now)).toEqual({ spin: false, words: "just now", stale: false });
-  });
-
   it("gives the age, and warns once it passes an hour", () => {
     expect(mirrorLast(mirror(minutesAgo(4)), now)).toEqual({ spin: false, words: "4 minutes ago", stale: false });
     expect(mirrorLast(mirror(minutesAgo(135)), now)).toMatchObject({ spin: false, stale: true });

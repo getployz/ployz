@@ -1,10 +1,14 @@
 import { useMutationState, type Mutation, type MutationFilters, type QueryClient } from "@tanstack/react-query";
-import type { BatchCommand, Change, ConfigCommand, ConfigView, DiscardTarget, EnvironmentRef, EnvironmentView } from "@ployz/sdk";
+import type {
+  BatchCommand, CanvasView, Change, ChangeKind, ConfigCommand, ConfigView, DiffView, DiscardTarget,
+  EnvironmentRef, EnvironmentView, JsonValue, NodeChange, ServiceListing, ServiceSettingChange, ServicesView,
+} from "@ployz/sdk";
 import { Schema } from "effect";
 import { storedHostname } from "./store-hostname";
 import { commandEnvironments } from "./store.contract";
-import { sameEnvironmentRef } from "./environment-ref";
-import { attachCompactDefaults, compactSettingDefault, copyCompactDefaults } from "./store-services";
+import { environmentKey, sameEnvironmentRef } from "./environment-ref";
+import { SOURCE_FIELDS } from "./store-branches";
+import { attachCompactDefaults, compactSettingDefault, copyCompactDefaults, settingRowsByService } from "./store-services";
 
 /** The mutation key of an Environment's pending writes; `store-write.ts` files each with its command. */
 export const storeWriteKey = (organizationSlug: string, key: string) => ["store-write", organizationSlug, key] as const;
@@ -39,7 +43,8 @@ export function marksOf(command: ConfigCommand | BatchCommand): Mark[] {
   switch (command.command) {
     case "edit": return changeMarks(command.environment, command.changes);
     case "discard": return [
-      { mark: "leaving", environment: command.environment, scope: { path: command.path, target: command.target ?? "head" } },
+      ...(command.paths?.length ? command.paths : [command.path]).map((path): Mark =>
+        ({ mark: "leaving", environment: command.environment, scope: { path, target: command.target ?? "head" } })),
       { mark: "busy", environment: command.environment, why: "discarding" },
     ];
     case "remove_service": return [{ mark: "leaving", environment: command.environment, scope: { node: "service", name: command.service } }];
@@ -186,12 +191,73 @@ export function writeMark(queryClient: QueryClient): number {
 /**
  * Whether a write that moves the Environment's review is still saving, or was made after `since` (a `writeMark`), read
  * outside React: the review the user read doesn't include it, so a Deploy or Save pressed now would ship a version
- * they haven't read.
+ * they haven't read. Pass `{ includeEdits: false }` to ignore scalar `edit` writes that Deploy awaits instead.
  */
-export function reviewMoving(queryClient: QueryClient, organizationSlug: string, environment: EnvironmentRef, since: number): boolean {
+export function reviewMoving(
+  queryClient: QueryClient,
+  organizationSlug: string,
+  environment: EnvironmentRef,
+  since: number,
+  { includeEdits = true }: { includeEdits?: boolean } = {},
+): boolean {
   return queryClient.getMutationCache().findAll({ mutationKey: ["store-write", organizationSlug] }).some((mutation) => {
     const command = commandOf(mutation);
-    return command !== undefined && movesReview(command, environment) && (mutation.state.status === "pending" || mutation.mutationId > since);
+    if (command === undefined) return false;
+    if (!includeEdits && command.command === "edit") return false;
+    return movesReview(command, environment) && (mutation.state.status === "pending" || mutation.mutationId > since);
+  });
+}
+
+/** Whether any `edit` write in `environment` started after `since` already failed or was refused. */
+export function editFailedSince(
+  queryClient: QueryClient,
+  organizationSlug: string,
+  environment: EnvironmentRef,
+  since: number,
+): boolean {
+  return queryClient.getMutationCache().findAll({ mutationKey: storeWriteKey(organizationSlug, environmentKey(environment)) }).some((mutation) => {
+    const command = commandOf(mutation);
+    return command?.command === "edit" && mutation.mutationId > since && mutation.state.status === "error";
+  });
+}
+
+/**
+ * Waits for currently pending `edit` mutations in `environment` to settle.
+ * Resolves `true` when all tracked edits succeed (or none were pending), `false` if any fail/refuse or time out.
+ */
+export function waitForPendingEdits(
+  queryClient: QueryClient,
+  organizationSlug: string,
+  environment: EnvironmentRef,
+  timeoutMs = 5_000,
+): Promise<boolean> {
+  const tracked = queryClient.getMutationCache()
+    .findAll({ mutationKey: storeWriteKey(organizationSlug, environmentKey(environment)), status: "pending" })
+    .filter((mutation) => commandOf(mutation)?.command === "edit");
+  if (tracked.length === 0) return Promise.resolve(true);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      unsubscribe();
+      resolve(ok);
+    };
+    const check = () => {
+      if (tracked.some((mutation) => mutation.state.status === "error")) {
+        finish(false);
+        return;
+      }
+      if (tracked.every((mutation) => mutation.state.status === "success")) {
+        finish(true);
+      }
+    };
+    const unsubscribe = queryClient.getMutationCache().subscribe(check);
+    timer = setTimeout(() => finish(false), timeoutMs);
+    check();
   });
 }
 
@@ -281,19 +347,227 @@ const changeOf = (mark: Mark): Change[] => {
   }
 };
 
+const SOURCE_SETTING_NAMES = new Set<string>(SOURCE_FIELDS.map(([name]) => name));
+const jsonEqual = (left: JsonValue, right: JsonValue) => left === right || JSON.stringify(left) === JSON.stringify(right);
+const nodeChangeCount = (node: NodeChange) => node.settings.length + (node.lifecycle === "update" ? 0 : 1);
+const isExportedPath = (path: string) => /\.env\.[^.]+\.exported$/.test(path);
+
 /**
- * `view` with the literal edits of `marks` echoed: a set value on its own row and an unset row at its default.
- * Nothing derived: a rename, the review, counts, pink, references and dependents wait for the Store's rows in the
- * write's answer.
+ * Projects pending staged setting edits onto `canvas.diff` and `canvas.services` so pink field indicators,
+ * BottomBar change counts, and service card badges update immediately on Enter/blur and revert cleanly if refused.
+ */
+function projectPendingCanvasDiff(
+  canvas: CanvasView,
+  nextSettings: EnvironmentView,
+  changes: readonly Change[],
+) {
+  const touchedPaths: string[] = [];
+  const seenPaths = new Set<string>();
+  for (const change of changes) {
+    if (change.op === "patch" || change.op === "rename") continue;
+    if (seenPaths.has(change.path)) continue;
+    seenPaths.add(change.path);
+    touchedPaths.push(change.path);
+  }
+  if (touchedPaths.length === 0) return { diff: canvas.diff, services: canvas.services };
+
+  const serviceByName = new Map<string, ServiceListing>();
+  for (const service of canvas.services.services) {
+    if (service.change !== "delete" && !serviceByName.has(service.name)) {
+      serviceByName.set(service.name, service);
+    }
+  }
+  const committedByService = settingRowsByService(canvas.settings);
+  const pendingByService = settingRowsByService(nextSettings);
+
+  let nextDiffNodes: NodeChange[] | null = null;
+  const cloneDiffNodes = () => canvas.diff.changes.map((node) => ({ ...node, settings: [...node.settings] }));
+  const updatedServices = new Map<string, ServiceListing["change"]>();
+  let draftAdded = 0;
+  let draftRemoved = 0;
+
+  for (const path of touchedPaths) {
+    const dot = path.indexOf(".");
+    if (dot < 0) continue;
+    const serviceName = path.slice(0, dot);
+    const setting = path.slice(dot + 1);
+    const service = serviceByName.get(serviceName);
+    if (!service) continue;
+
+    const committedRow = committedByService.get(serviceName)?.get(setting);
+    const pendingRow = pendingByService.get(serviceName)?.get(setting);
+    const compact = !committedRow || !pendingRow ? compactSettingDefault(canvas.settings, path) : null;
+    const apply = pendingRow?.apply ?? committedRow?.apply ?? compact?.apply ?? "staged";
+    if (apply !== "staged") continue;
+
+    const currentNodes: readonly NodeChange[] = nextDiffNodes ?? canvas.diff.changes;
+    const nodeIndex = currentNodes.findIndex((candidate) => candidate.type === "service" && candidate.id === service.id);
+    const existingNode = nodeIndex >= 0 ? currentNodes[nodeIndex] : undefined;
+    if (SOURCE_SETTING_NAMES.has(setting) && existingNode?.settings.some((row) => row.path === `${serviceName}.source`)) {
+      continue;
+    }
+
+    const existingRowIndex = existingNode ? existingNode.settings.findIndex((row) => row.path === path) : -1;
+    const existingRow = existingRowIndex >= 0 ? existingNode?.settings[existingRowIndex] : undefined;
+
+    const defaultVal: JsonValue = pendingRow?.default ?? committedRow?.default ?? compact?.default ?? (isExportedPath(path) ? false : null);
+    const committedVal: JsonValue = committedRow ? (committedRow.value ?? committedRow.default) : defaultVal;
+    const pendingAfter: JsonValue = pendingRow ? (pendingRow.value ?? pendingRow.default) : defaultVal;
+    const deployedBefore: JsonValue = existingRow ? existingRow.before : committedVal;
+    const differedFromCommitted = !jsonEqual(pendingAfter, committedVal);
+
+    if (jsonEqual(pendingAfter, deployedBefore)) {
+      if (existingRow && existingNode) {
+        if (nextDiffNodes === null) nextDiffNodes = cloneDiffNodes();
+        const target = nextDiffNodes[nodeIndex];
+        if (target) {
+          target.settings.splice(existingRowIndex, 1);
+          if (target.settings.length === 0 && target.lifecycle === "update") {
+            nextDiffNodes.splice(nodeIndex, 1);
+            updatedServices.set(service.id, null);
+          }
+        }
+        if (differedFromCommitted) draftRemoved += 1;
+      }
+      continue;
+    }
+
+    const kind: ChangeKind = deployedBefore === null ? "add" : pendingAfter === null ? "remove" : "update";
+    const nextRow: ServiceSettingChange = existingRow
+      ? { ...existingRow, kind, after: pendingAfter }
+      : { path, kind, before: deployedBefore, after: pendingAfter, canRestore: true, row: null };
+
+    if (nextDiffNodes === null) nextDiffNodes = cloneDiffNodes();
+    if (existingNode && nodeIndex >= 0) {
+      const target = nextDiffNodes[nodeIndex];
+      if (target) {
+        if (existingRowIndex >= 0) target.settings[existingRowIndex] = nextRow;
+        else target.settings.push(nextRow);
+      }
+    } else {
+      nextDiffNodes.push({
+        type: "service",
+        id: service.id,
+        name: service.name,
+        row: service.row,
+        lifecycle: service.change ?? "update",
+        comparison: "head",
+        settings: [nextRow],
+        data: null,
+        restarts: [],
+      });
+      if (service.change === null) updatedServices.set(service.id, "update");
+    }
+    if (differedFromCommitted && (existingRow === undefined || canvas.diff.holds_staged)) {
+      draftAdded += 1;
+    }
+  }
+
+  if (nextDiffNodes === null) return { diff: canvas.diff, services: canvas.services };
+
+  const prevCount = canvas.diff.changes.reduce((sum, node) => sum + nodeChangeCount(node), 0);
+  const nextCount = nextDiffNodes.reduce((sum, node) => sum + nodeChangeCount(node), 0);
+  const total_count = Math.max(0, canvas.diff.total_count + (nextCount - prevCount));
+  const prevDraftCount = canvas.diff.draft_count ?? (canvas.diff.holds_staged ? 0 : canvas.diff.total_count);
+  const nextDraftCount = Math.max(0, prevDraftCount + draftAdded - draftRemoved);
+  const keepDraftCount = canvas.diff.draft_count !== undefined || (canvas.diff.holds_staged && canvas.diff.total_count > 0);
+
+  const diff: DiffView = {
+    ...canvas.diff,
+    changes: nextDiffNodes,
+    total_count,
+    holds_staged: nextDraftCount === 0,
+  };
+  if (keepDraftCount) diff.draft_count = nextDraftCount;
+
+  const services: ServicesView = updatedServices.size === 0
+    ? canvas.services
+    : {
+      ...canvas.services,
+      services: canvas.services.services.map((service) =>
+        updatedServices.has(service.id) ? { ...service, change: updatedServices.get(service.id) ?? null } : service),
+    };
+
+  return { diff, services };
+}
+
+function projectPendingServices(view: ServicesView, changes: readonly Change[]): ServicesView {
+  const touched = new Set<string>();
+  for (const change of changes) {
+    if (change.op === "patch" || change.op === "rename") continue;
+    const dot = change.path.indexOf(".");
+    if (dot > 0) touched.add(change.path.slice(0, dot));
+  }
+  if (touched.size === 0) return view;
+  let changed = false;
+  const services = view.services.map((service) => {
+    if (service.change === null && touched.has(service.name)) {
+      changed = true;
+      return { ...service, change: "update" as const };
+    }
+    return service;
+  });
+  return changed ? { ...view, services } : view;
+}
+
+function projectPendingDiff(view: DiffView, changes: readonly Change[]): DiffView {
+  const touched: Extract<Change, { op: "set" | "unset" }>[] = [];
+  for (const change of changes) {
+    if (change.op === "set" || change.op === "unset") touched.push(change);
+  }
+  if (touched.length === 0) return view;
+  const nodes = view.changes.map((node) => ({ ...node, settings: [...node.settings] }));
+  let mutated = false;
+  let added = 0;
+  for (const change of touched) {
+    const dot = change.path.indexOf(".");
+    if (dot < 0) continue;
+    const serviceName = change.path.slice(0, dot);
+    const node = nodes.find((candidate) => candidate.type === "service" && candidate.name === serviceName);
+    if (!node) continue;
+    const after: JsonValue = change.op === "set"
+      ? (isSecret(change.value) ? { secret: true } : change.value)
+      : null;
+    const rowIndex = node.settings.findIndex((row) => row.path === change.path);
+    const existing = rowIndex >= 0 ? node.settings[rowIndex] : undefined;
+    if (existing) {
+      node.settings[rowIndex] = { ...existing, after, kind: after === null ? "remove" : existing.before === null ? "add" : "update" };
+      mutated = true;
+    } else {
+      node.settings.push({ path: change.path, kind: after === null ? "remove" : "update", before: null, after, canRestore: true, row: null });
+      mutated = true;
+      added += 1;
+    }
+  }
+  if (!mutated) return view;
+  const prevDraft = view.draft_count ?? (view.holds_staged ? 0 : view.total_count);
+  const nextDiff: DiffView = {
+    ...view,
+    changes: nodes,
+    total_count: view.total_count + added,
+    holds_staged: false,
+  };
+  if (view.draft_count !== undefined) nextDiff.draft_count = prevDraft + added;
+  return nextDiff;
+}
+
+/**
+ * `view` with the pending edits of `marks` echoed: literal values on `settings`, plus optimistic `diff` and
+ * `services` projection on `CanvasView` (and standalone `ServicesView` / `DiffView`) so pink indicators,
+ * change counts and service badges update immediately and revert cleanly on refusal.
  */
 export function showPending<V extends ConfigView>(view: V, marks: readonly Mark[]): V {
-  if (view.view === "environment") return { ...view, ...withPendingChanges(view, marks.flatMap(changeOf)) };
+  const changes = marks.flatMap(changeOf);
+  if (changes.length === 0) return view;
+  if (view.view === "environment") return { ...view, ...withPendingChanges(view, changes) };
   if (view.view === "canvas") {
-    const changes = marks.flatMap(changeOf);
-    if (changes.length === 0) return view;
     attachCompactDefaults(view.settings, view.service_defaults, view.services.services);
-    return { ...view, settings: withPendingChanges(view.settings, changes) };
+    const settings = withPendingChanges(view.settings, changes);
+    const { diff, services } = projectPendingCanvasDiff(view, settings, changes);
+    return { ...view, settings, diff, services };
   }
+  if (view.view === "services") return { ...view, ...projectPendingServices(view, changes) };
+  if (view.view === "diff") return { ...view, ...projectPendingDiff(view, changes) };
   return view;
 }
 

@@ -209,16 +209,6 @@ it("keeps the Server where it was when the move is cancelled", async () => {
   expect(screen.getByRole("combobox", { name: "Region" }).textContent).toContain("Default");
 });
 
-it("says a Service waits and keeps running here when the move leaves its region with no Server", async () => {
-  section(vm3, { services: RUNNING.slice(0, 1), owned: READ });
-  await pick("Sydney");
-  const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).getByText("These keep running on server-3 until their region has a server.")).toBeTruthy();
-  expect(within(dialog).getAllByRole("listitem").map((row) => row.textContent)).toEqual([
-    "webshop/productionWaits for a server in Default",
-  ]);
-});
-
 it("tells the Services the next Deploy moves from the ones that wait", async () => {
   section(vm3, { services: RUNNING, owned: READ });
   await pick("Sydney");

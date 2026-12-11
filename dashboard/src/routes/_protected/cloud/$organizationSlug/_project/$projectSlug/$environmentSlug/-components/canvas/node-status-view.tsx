@@ -7,7 +7,7 @@ import { Item, ItemActions, ItemGroup, ItemContent, ItemDescription, ItemMedia, 
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "#/components/ui/popover";
 import { RelativeTime, RunningTime } from "#/components/relative-time";
 import { Skeleton } from "#/components/ui/skeleton";
-import { ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO } from "#/lib/environment-routes";
+import { ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO, type EnvironmentRouteParams } from "#/lib/environment-routes";
 import { cn } from "#/lib/utils";
 import { SERVICE_PAGES, type ServicePage } from "../../_canvas/services/$serviceId/-components/service-pages";
 import { issuesLabel, issuesTone, leadIssue, stagedWord, type DeployChipState, type RuntimeLine, type ServiceIssue, type StagedColour, type Tone } from "./node-status";
@@ -80,9 +80,40 @@ const stop = (event: MouseEvent | KeyboardEvent) => {
   event.stopPropagation();
 };
 
-export function IssuesBadge({ issues, serviceId }: { issues: readonly ServiceIssue[]; serviceId: string }) {
+export function IssuesBadge({
+  issues,
+  serviceId,
+  params,
+  navigate,
+}: {
+  issues: readonly ServiceIssue[];
+  serviceId: string;
+  params?: EnvironmentRouteParams;
+  navigate?: ReturnType<typeof useNavigate>;
+}) {
+  if (issues.length === 0) return null;
+  return params && navigate
+    ? <IssuesBadgeView issues={issues} serviceId={serviceId} params={params} navigate={navigate} />
+    : <IssuesBadgeStandalone issues={issues} serviceId={serviceId} />;
+}
+
+function IssuesBadgeStandalone({ issues, serviceId }: { issues: readonly ServiceIssue[]; serviceId: string }) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const navigate = useNavigate();
+  return <IssuesBadgeView issues={issues} serviceId={serviceId} params={params} navigate={navigate} />;
+}
+
+function IssuesBadgeView({
+  issues,
+  serviceId,
+  params,
+  navigate,
+}: {
+  issues: readonly ServiceIssue[];
+  serviceId: string;
+  params: EnvironmentRouteParams;
+  navigate: ReturnType<typeof useNavigate>;
+}) {
   const [open, setOpen] = useState(false);
   // A list that dropped to one issue and grew again would otherwise reopen on its own.
   if (open && issues.length < 2) setOpen(false);
@@ -90,7 +121,12 @@ export function IssuesBadge({ issues, serviceId }: { issues: readonly ServiceIss
   if (first === undefined) return null;
   const badge = { variant: issuesTone(issues) === "bad" ? "destructive" : "warning", className: "nodrag nopan ml-auto cursor-pointer hover:underline", "aria-label": issuesLabel(issues) } satisfies ComponentProps<typeof Badge>;
   const content = <><TriangleAlertIcon data-icon="inline-start" />{issuesText(issues)}</>;
-  const destination = (tab: ServicePage) => ({ to: ENVIRONMENT_SERVICE_ROUTE_TO, params: { ...params, serviceId }, search: { tab } });
+  const destination = (tab: ServicePage) => ({
+    to: ENVIRONMENT_SERVICE_ROUTE_TO,
+    params: { ...params, serviceId },
+    search: { tab },
+    resetScroll: false,
+  });
   if (issues.length === 1) {
     return <Badge {...badge} role="link" tabIndex={0} onClick={(event) => { stop(event); void navigate(destination(first.tab)); }}
       onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { stop(event); void navigate(destination(first.tab)); } }}>{content}</Badge>;

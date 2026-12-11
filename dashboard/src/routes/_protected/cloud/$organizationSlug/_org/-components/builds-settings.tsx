@@ -10,6 +10,7 @@ import { useCommitHold } from "#/components/store-write/use-commit-hold";
 import { Button } from "#/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "#/components/ui/dialog";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
+import { Skeleton } from "#/components/ui/skeleton";
 import type { BuildOrder } from "@ployz/sdk";
 import { buildOrderQuery, requireView, useStoreView } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
@@ -28,13 +29,13 @@ import { volumeSupportText } from "#/modules/machines/server-status";
 import { useServerList, type ServerListItem } from "#/modules/machines/use-servers";
 import { useRoleGate } from "#/modules/organization/members.queries";
 
-/** Where the Organization's Image Builds run: the Build Order, GitHub setup per repository, and which Servers build. */
+/** Where the Organization's Image Builds run: the Build Order, which Servers build, and GitHub setup per repository. */
 export function BuildsSettings({ organizationSlug }: { organizationSlug: string }) {
   return (
     <div className="flex flex-col gap-6">
       <WhereBuildsRun organizationSlug={organizationSlug} />
-      <GithubActions organizationSlug={organizationSlug} />
       <BuildServers organizationSlug={organizationSlug} />
+      <GithubActions organizationSlug={organizationSlug} />
     </div>
   );
 }
@@ -97,12 +98,20 @@ function GithubActions({ organizationSlug }: { organizationSlug: string }) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const [updating, setUpdating] = useState<GithubBuildRepository | null>(null);
   const page = (repository: GithubBuildRepository, defaultBranch: string) => ({ web: githubWeb, fullName: repository.fullName, defaultBranch });
-  const { data: repositories, error } = useGithubBuildRepositories(organizationSlug, opened);
+  const { data: repositories, error, isPending } = useGithubBuildRepositories(organizationSlug, opened);
   const githubWeb = useGithubWebOrigin();
   const waiting = (repository: GithubBuildRepository) =>
     awaitsWorkflowCommit(repository) && opened.has(githubBuildRepositoryKey(repository));
   const open = (repository: GithubBuildRepository) => setOpened((current) => new Set(current).add(githubBuildRepositoryKey(repository)));
 
+  if (isPending && !repositories && !error) {
+    return (
+      <SettingsSection id="github-actions" title="GitHub Actions">
+        <Skeleton aria-hidden="true" className="h-14 w-full rounded-lg" />
+        <Skeleton aria-hidden="true" className="h-14 w-full rounded-lg" />
+      </SettingsSection>
+    );
+  }
   if (!repositories?.length && !error) return null;
   const ready = repositories?.filter((repository) => repository.readiness === "ready").length ?? 0;
 
@@ -220,7 +229,15 @@ function buildSummary({ machine }: ServerListItem) {
 
 /** Which Servers take builds, read-only: each Server's own page holds its switch. */
 function BuildServers({ organizationSlug }: { organizationSlug: string }) {
-  const { servers } = useServerList(organizationSlug);
+  const { state, servers } = useServerList(organizationSlug);
+  if (state === "loading") {
+    return (
+      <SettingsSection id="build-servers" title="Your servers">
+        <Skeleton aria-hidden="true" className="h-14 w-full rounded-lg" />
+        <Skeleton aria-hidden="true" className="h-14 w-full rounded-lg" />
+      </SettingsSection>
+    );
+  }
   if (servers.length === 0) return null;
   const building = servers.filter((server) => server.machine.acceptsBuilds).length;
   return (

@@ -1,6 +1,6 @@
 import { memo, use } from "react";
 import { Handle, Position } from "@xyflow/react";
-import { Link, useLoaderData, useParams } from "@tanstack/react-router";
+import { useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
 import type { Places, VolumeListing } from "@ployz/sdk";
 import { useRestoreProgress, useVolumePlaces, type VolumePlaces } from "#/modules/volumes/volumes.queries";
 import { restoreSource } from "#/modules/volumes/places";
@@ -8,12 +8,18 @@ import { HardDriveIcon } from "lucide-react";
 import { Avatar, AvatarFallback } from "#/components/ui/avatar";
 import { Card, CardContent, CardHeader, CardTitle } from "#/components/ui/card";
 import { cn } from "#/lib/utils";
-import { ENVIRONMENT_RESOURCE_ROUTE_TO, ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
-import { chipWord, NO_MOUNTS_CONFIGURED, nodeLabel, stagedChip, stagedSurface } from "./node-status";
+import { ENVIRONMENT_ROUTE_FROM, type EnvironmentRouteParams } from "#/lib/environment-routes";
+import { chipWord, NO_MOUNTS_CONFIGURED, nodeLabel, stagedChip, stagedSurface, type RuntimeLine } from "./node-status";
 import { DeployChip, STAGED_CLASSES, StatusLine } from "./node-status-view";
 import { useIsCanvasNodeSelected } from "../useCanvasInspectorSelection";
 import { usePendingNode } from "./usePendingNode";
-import { CanvasNodeStoreContext, useCanvasNodePending, useCanvasNodeVolumePlaces, type CanvasNodeStore } from "./canvas-node-store";
+import {
+  CanvasNodeLink,
+  CanvasNodeStoreContext,
+  useCanvasNodePending,
+  useCanvasNodeVolumePlaces,
+  type CanvasNodeStore,
+} from "./canvas-node-store";
 
 const placedLine = (places: Places, deployed: boolean) => {
   const server = places.server ?? places.not_in_use[0]?.server;
@@ -41,38 +47,92 @@ export function StoreVolumeCard(props: StoreVolumeCardProps) {
 function StoreVolumeCardFromStore({ nodeStore, ...props }: StoreVolumeCardProps & { nodeStore: CanvasNodeStore }) {
   const { name, leaving } = useCanvasNodePending(nodeStore, "volume", props.volume.name);
   const places = useCanvasNodeVolumePlaces(nodeStore, props.volume.id);
-  return <StoreVolumeCardView {...props} name={name} leaving={leaving} places={places} />;
+  return (
+    <StoreVolumeCardView
+      {...props}
+      params={nodeStore.params}
+      navigate={nodeStore.navigate}
+      preloadNode={nodeStore.preloadNode}
+      name={name}
+      leaving={leaving}
+      places={places}
+    />
+  );
 }
 
 function StoreVolumeCardStandalone(props: StoreVolumeCardProps) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
+  const navigate = useNavigate();
   const { name, leaving } = usePendingNode("volume", props.volume.name);
   const places = useVolumePlaces(params.organizationSlug, useLoaderData({ from: ENVIRONMENT_ROUTE_FROM }).store, props.volume.id);
-  return <StoreVolumeCardView {...props} name={name} leaving={leaving} places={places} />;
+  return (
+    <StoreVolumeCardView
+      {...props}
+      params={params}
+      navigate={navigate}
+      name={name}
+      leaving={leaving}
+      places={places}
+    />
+  );
 }
 
-function StoreVolumeCardView({ volume, selected, className, name, leaving, places }: StoreVolumeCardProps & {
+function StoreVolumeCardView(props: StoreVolumeCardProps & {
+  params: EnvironmentRouteParams;
+  navigate: ReturnType<typeof useNavigate>;
+  preloadNode?: (kind: "service" | "resource", nodeId: string) => void;
   name: string;
   leaving: boolean;
   places: VolumePlaces;
 }) {
-  const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
+  const pending = props.volume.restore?.state === "pending" && !props.volume.restore.moved ? props.volume.restore : null;
+  if (pending !== null) {
+    return <StoreVolumeCardPendingRestore {...props} pending={pending} />;
+  }
+  const status = (props.places.status === "read" && props.places.places ? placedLine(props.places.places, props.volume.deployed) : null) ?? NO_MOUNTS_CONFIGURED;
+  return <StoreVolumeCardBody {...props} status={status} />;
+}
+
+function StoreVolumeCardPendingRestore({
+  pending,
+  ...props
+}: StoreVolumeCardProps & {
+  params: EnvironmentRouteParams;
+  navigate: ReturnType<typeof useNavigate>;
+  preloadNode?: (kind: "service" | "resource", nodeId: string) => void;
+  name: string;
+  leaving: boolean;
+  places: VolumePlaces;
+  pending: NonNullable<VolumeListing["restore"]>;
+}) {
+  const restoring = useRestoreProgress(props.params.organizationSlug, props.volume.id).running;
+  const status = {
+    word: restoring ? `Restoring from ${restoreSource(pending)}` : `Not restored yet · from ${restoreSource(pending)}`,
+    tone: "idle" as const,
+    since: null,
+  };
+  return <StoreVolumeCardBody {...props} status={status} />;
+}
+
+function StoreVolumeCardBody({ volume, selected, className, params, navigate, preloadNode, name, leaving, status }: StoreVolumeCardProps & {
+  params: EnvironmentRouteParams;
+  navigate: ReturnType<typeof useNavigate>;
+  preloadNode?: (kind: "service" | "resource", nodeId: string) => void;
+  name: string;
+  leaving: boolean;
+  status: Pick<RuntimeLine, "word" | "tone" | "since">;
+}) {
   const surface = stagedSurface(volume.change);
   const chip = volume.change === null ? null : stagedChip(volume.change, 0);
-  const restoring = useRestoreProgress(params.organizationSlug, volume.id).running;
-  const pending = volume.restore?.state === "pending" && !volume.restore.moved ? volume.restore : null;
-  const status = pending !== null
-    ? { word: restoring ? `Restoring from ${restoreSource(pending)}` : `Not restored yet · from ${restoreSource(pending)}`, tone: "idle" as const, since: null }
-    : (places.status === "read" && places.places ? placedLine(places.places, volume.deployed) : null) ?? NO_MOUNTS_CONFIGURED;
   return (
-    <Link
-      to={ENVIRONMENT_RESOURCE_ROUTE_TO}
-      params={{ ...params, resourceId: volume.id }}
-      search={(prev) => ({ ...prev, tab: selected ? prev.tab : undefined })}
-      data-canvas-node={volume.id}
+    <CanvasNodeLink
+      kind="resource"
+      nodeId={volume.id}
+      selected={selected}
+      params={params}
+      navigate={navigate}
+      preloadNode={preloadNode}
       aria-label={nodeLabel(name, chipWord(chip), status.word)}
-      aria-current={selected ? "page" : undefined}
-      draggable={false}
       className={cn("select-none rounded-xl", className)}
     >
       <Card size="node" state={surface}
@@ -86,7 +146,7 @@ function StoreVolumeCardView({ volume, selected, className, name, leaving, place
         </CardHeader>
         <CardContent><StatusLine status={status} /></CardContent>
       </Card>
-    </Link>
+    </CanvasNodeLink>
   );
 }
 

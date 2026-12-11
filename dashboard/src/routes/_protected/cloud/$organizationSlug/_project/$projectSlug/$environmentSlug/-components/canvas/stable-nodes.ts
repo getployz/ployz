@@ -11,8 +11,8 @@ export function keepUnchanged<N extends { id: string }>(previous: N[], next: N[]
 }
 
 export function useUnchangedNodes<N extends { id: string }>(next: N[]): N[] {
-  const last = useRef<N[]>([]);
-  const kept = useMemo(() => keepUnchanged(last.current, next), [next]);
+  const last = useRef<N[] | null>(null);
+  const kept = useMemo(() => (last.current === null ? next : keepUnchanged(last.current, next)), [next]);
   useLayoutEffect(() => { last.current = kept; });
   return kept;
 }

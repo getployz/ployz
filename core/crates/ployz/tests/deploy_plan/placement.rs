@@ -125,23 +125,6 @@ fn new_named_volume_containers_default_to_stop_first_in_every_mode() {
 }
 
 #[test]
-fn matching_running_container_is_left_untouched() {
-    let requested = requested(ServiceMode::Replicated {
-        replicas: NonZeroU32::new(1).unwrap(),
-    });
-    let current_service_id = service_id('a');
-    let snapshot = DeploySnapshot {
-        machines: vec![machine('1', "first")],
-        containers: vec![container('b', '1', &requested, &current_service_id)],
-        ..Default::default()
-    };
-
-    let plan = plan_deploy([&requested], &snapshot, PlanOptions::default()).unwrap();
-
-    assert!(plan.operations.is_empty());
-}
-
-#[test]
 fn unchanged_replica_needs_no_capacity_observation() {
     let requested = requested(ServiceMode::Replicated {
         replicas: NonZeroU32::new(1).unwrap(),

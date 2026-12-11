@@ -112,6 +112,37 @@ fn an_approved_link_hands_back_the_deployment_it_admitted() {
 }
 
 #[test]
+fn a_link_a_person_shipped_in_their_own_deployment_hands_back_that_one() {
+    let (summary, view) = admitted_view();
+    let shipped = summary.id.as_str().to_owned();
+    let asked = DeploymentId::parse(mint()).unwrap();
+    let unshipped = asked.as_str().to_owned();
+    let cloud = fake_cloud(move |route, body| match route {
+        route if route == format!("GET /api/cli/proposals/{PROPOSAL}") => (
+            200,
+            json!({ "proposal": { "status": "approved", "reason": null, "deployment_id": shipped } }),
+        ),
+        "POST /api/config/read" if body.contains(&unshipped) => (
+            404,
+            json!({ "error": { "code": "not_found", "message": "No such Deployment.", "details": null } }),
+        ),
+        "POST /api/config/read" => (200, view.clone()),
+        other => panic!("unexpected {other}"),
+    });
+    let matches = deploy_matches();
+    let store = cloud_store(&cloud, &matches);
+    let deployment = admitted(
+        &crate::ui::Follow::granted(),
+        &store,
+        link_answer(&cloud),
+        &asked,
+        Approval::Waits,
+    )
+    .unwrap();
+    assert_eq!(deployment.id, summary.id);
+}
+
+#[test]
 fn a_denied_link_ends_with_the_denial_and_deploys_nothing() {
     let reads = AtomicUsize::new(0);
     // A second look means the denial read as waiting: it fails at once rather than waiting.

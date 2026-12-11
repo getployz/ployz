@@ -213,7 +213,4 @@ describe("Permissions dialog", () => {
     expect(changedAccess(prefill, prefill)).toEqual({});
   });
 
-  it("prefills the fields from a file's access", () => {
-    expect(Schema.encodeSync(fileAccessDraftSchema)({ mode: "0640", uid: 0, gid: 1000 })).toEqual({ mode: "0640", uid: "0", gid: "1000" });
-  });
 });

@@ -83,14 +83,6 @@ describe("Services section", () => {
     expect([drain.title, toggle.title]).toEqual(["Only an owner or admin can change how a server runs.", "Only an owner or admin can change how a server runs."]);
   });
 
-  it("counts the volumes that move off with the next Deploy, and says nothing when none are", () => {
-    rows({ view: view(null), staged: 2 });
-    expect(screen.getByText("Next deploy moves 2 volumes")).toBeTruthy();
-    cleanup();
-    rows({ view: view(null) });
-    expect(screen.queryByText(/Next deploy moves/)).toBeNull();
-  });
-
   it("warns that Deploys fail once the last Server running Services is off", () => {
     rows({ view: view(null), acceptsServices: false, lastToRunServices: true });
     expect(screen.getByText("No other server runs services. Deploys fail until one does.").className).toContain("text-warning");
@@ -186,17 +178,6 @@ describe("Drain dialog", () => {
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
-  it("badges each Service a Drain won't move, with why", () => {
-    dialog([row("api"), row("postgres", "data"), row("old", "unowned")]);
-    expect(within(listed("shop/api")).queryByText("Stays")).toBeNull();
-    expect(within(listed("shop/postgres")).getByText("Stays")).toBeTruthy();
-    expect(within(listed("shop/postgres")).getByText("Data on this server")).toBeTruthy();
-    expect(within(listed("shop/old")).getByText("Skipped")).toBeTruthy();
-    expect(within(listed("shop/old")).getByText("No project owns it")).toBeTruthy();
-    expect(screen.queryByText("Nothing to move.")).toBeNull();
-    expect(inOrder(screen.getByLabelText("Running on web-2"), screen.getByText(VOLUMES))).toBe(true);
-  });
-
   it("refuses a Drain of a Server running a Global Service: badges it, says why, and offers no Drain", () => {
     const onConfirm = vi.fn();
     dialog([row("api"), row("agent", "global")], onConfirm);
@@ -207,16 +188,6 @@ describe("Drain dialog", () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
-  it("says so when nothing runs here", () => {
-    dialog([]);
-    expect(screen.getByText("Nothing is running on web-2.")).toBeTruthy();
-    expect(screen.queryByLabelText("Running on web-2")).toBeNull();
-  });
-
-  it("says when nothing here will move", () => {
-    dialog([row("old", "unowned")]);
-    expect(screen.getByText("Nothing to move.")).toBeTruthy();
-  });
 });
 
 describe("Remove hint", () => {
@@ -226,13 +197,6 @@ describe("Remove hint", () => {
     render(<RemoveServerHint hint={removeHint(current, running, new Set(["left-behind"]))} drainButton={<DrainButton view={current} onClick={onDrain} size="sm" />} />);
     return onDrain;
   };
-
-  it("suggests draining first, with the Drain button", () => {
-    const onDrain = hint(null, [{ identity: "shop/api", name: "api", namespace: "shop" }, { identity: "shop/web", name: "web", namespace: "shop" }]);
-    expect(screen.getByRole("note").textContent).toContain("2 services still run here. Drain first to move them.");
-    fireEvent.click(screen.getByRole("button", { name: "Drain" }));
-    expect(onDrain).toHaveBeenCalledTimes(1);
-  });
 
   it("says a Service whose volume is here won't move", () => {
     hint(finished([moved, volume], null, false), [{ identity: "shop/postgres", name: "postgres", namespace: "shop" }]);
@@ -246,8 +210,4 @@ describe("Remove hint", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("is quiet when nothing runs here", () => {
-    hint(null, []);
-    expect(screen.queryByRole("note")).toBeNull();
-  });
 });

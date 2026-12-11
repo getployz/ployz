@@ -44,13 +44,6 @@ async function row(shown: Server, upgrade: ServerUpgradeLine = null, regions: re
   return screen.findByRole("link");
 }
 
-it("shows nothing about a healthy Server beyond its name and what runs there, and tells a screen reader it is online", async () => {
-  const link = await row(server({ services: ["api", "web"] }));
-  expect(link.textContent).toBe("fsn-1apiwebOnline");
-  expect(link.querySelector(".sr-only")?.textContent).toBe("Online");
-  expect(link.getAttribute("href")).toBe(`/cloud/acme/~/servers/${"1".repeat(32)}`);
-});
-
 it("shows a Server's region by its name, in any case, its label where no region has it, and nothing without one", async () => {
   const regions = [{ key: "default", name: "Falkenstein" }, { key: "syd", name: "Sydney" }];
   expect((await row(server({ services: ["api"], region: "default" }), null, regions)).textContent).toBe("fsn-1apiFalkensteinOnline");

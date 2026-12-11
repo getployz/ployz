@@ -118,6 +118,7 @@ pub(in crate::handlers) fn sign(
     )
 }
 
+#[derive(Clone, Copy)]
 pub(in crate::handlers) enum Consent<'a> {
     Terminal,
     Form(&'a dyn Fn(&[String]) -> Result<(), Error>),
@@ -130,6 +131,58 @@ pub(in crate::handlers) fn signed(
     (edits, at): (&[ServiceEdit], &BTreeMap<ServiceName, CommitSha>),
     by: Consent<'_>,
 ) -> Result<Option<DeviceApproval>, Error> {
+    let mut asks = Asks::IfNeeded;
+    loop {
+        match sign_asking(
+            matches,
+            store,
+            (environment, services),
+            (edits, at),
+            by,
+            asks,
+        )? {
+            Outcome::Done(approval) => return Ok(*approval),
+            Outcome::AskWithServersEvidence => asks = Asks::Always,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asks {
+    IfNeeded,
+    Always,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reader {
+    Prompt,
+    Form,
+    Unread,
+}
+
+fn reader(form: bool, decided: Option<&Decision>, asks: Asks) -> Reader {
+    match (form, decided) {
+        (false, None) => Reader::Prompt,
+        (false, Some(_)) => Reader::Unread,
+        (true, _) if asks == Asks::Always => Reader::Form,
+        (true, Some(decided)) if decided.effect != Effect::Allow => Reader::Form,
+        (true, _) => Reader::Unread,
+    }
+}
+
+enum Outcome {
+    Done(Box<Option<DeviceApproval>>),
+    AskWithServersEvidence,
+}
+
+fn sign_asking(
+    matches: &ArgMatches,
+    store: &Store,
+    (environment, services): (&EnvironmentRef, &[ServiceName]),
+    (edits, at): (&[ServiceEdit], &BTreeMap<ServiceName, CommitSha>),
+    by: Consent<'_>,
+    asks: Asks,
+) -> Result<Outcome, Error> {
     let plan_query = PlanQuery {
         reapply: Vec::new(),
         environment: environment.clone(),
@@ -146,7 +199,7 @@ pub(in crate::handlers) fn signed(
             ));
         }
         if !crate::agent_login::acting() && store.heard_as_agent()? {
-            return Ok(None);
+            return Ok(Outcome::Done(Box::new(None)));
         }
         silent::refuse_forget(matches)?;
         let view = store
@@ -167,7 +220,8 @@ pub(in crate::handlers) fn signed(
         }
         silent::servers_ready(matches)?;
         let plan = store.read(&plan_query)?;
-        return silent::sign(matches, store, (environment, plan), edits, &key).map(Some);
+        return silent::sign(matches, store, (environment, plan), edits, &key)
+            .map(|approval| Outcome::Done(Box::new(Some(approval))));
     }
     let key = crate::device::key::path(&super::super::config_path(matches)?);
     let Ok(Some(signing)) = DeviceSigning::load(&key) else {
@@ -177,7 +231,7 @@ pub(in crate::handlers) fn signed(
                  Cloud. Nothing deployed.",
             ));
         }
-        return Ok(None);
+        return Ok(Outcome::Done(Box::new(None)));
     };
     let (decide, decided) = std::sync::mpsc::channel();
     let evidence = {
@@ -242,6 +296,8 @@ pub(in crate::handlers) fn signed(
         true => Some(decision(store, &plan.environment, &plan.changes)?),
         false => None,
     };
+    let reader = reader(form.is_some(), decided.as_ref(), asks);
+    let person_answers = reader == Reader::Form;
     if let Some(decided) = &decided
         && (form.is_none() || decided.effect == Effect::Deny)
     {
@@ -278,8 +334,13 @@ pub(in crate::handlers) fn signed(
             .collect(),
     });
     let evidence = (evidence.join().ok().flatten())
-        .filter(|evidence| evidence.entry.cluster == Some(enforcing.cluster))
-        .filter(|evidence| evidence.answers_for_itself || decided.is_none());
+        .filter(|evidence| evidence.entry.cluster == Some(enforcing.cluster));
+    let relayed = evidence
+        .as_ref()
+        .is_some_and(|evidence| !evidence.answers_for_itself);
+    let evidence =
+        evidence.filter(|evidence| evidence.answers_for_itself || reader != Reader::Unread);
+    let unweighed = relayed && evidence.is_none();
     if evidence.is_none() && mounts && decided.is_none() {
         crate::ui::warn(
             "Couldn't reach your servers to compare volumes with the version you approved, \
@@ -287,19 +348,22 @@ pub(in crate::handlers) fn signed(
         );
     }
     let before = bases(parents, &namespace, &evidence, enforcing.cluster);
-    let minted = birth::mint(
+    let minted = match birth::mint(
         &mut target,
         (&namespace, &plan.volumes, Some(&before)),
         now,
         |name| birth::nonce(&seed, name),
-    )
-    .map_err(|error| {
-        Error::caused(
-            RpcErrorCode::InvalidArgument,
-            "Can't sign this deploy",
-            error,
-        )
-    })?;
+    ) {
+        Ok(minted) => minted,
+        Err(_) if unweighed && form.is_some() => return Ok(Outcome::AskWithServersEvidence),
+        Err(error) => {
+            return Err(Error::caused(
+                RpcErrorCode::InvalidArgument,
+                "Can't sign this deploy",
+                error,
+            ));
+        }
+    };
     let held = evidence.as_ref().and_then(|evidence| {
         let listing = evidence.listing.as_ref()?;
         let unheard = (unanswered(&enforcing, evidence, listing).into_iter())
@@ -330,17 +394,20 @@ pub(in crate::handlers) fn signed(
             held: held.as_ref(),
         }),
     };
-    let approved =
-        ApprovedChange::of(&target, &namespace, (&pins, &sources), &mounts).map_err(|error| {
-            match error {
-                ChangeError::Digest(error) => Error::command(error),
-                ChangeError::Mounts(error) => Error::caused(
-                    RpcErrorCode::InvalidArgument,
-                    "Can't sign this deploy",
-                    error,
-                ),
-            }
-        })?;
+    let approved = match ApprovedChange::of(&target, &namespace, (&pins, &sources), &mounts) {
+        Ok(approved) => approved,
+        Err(ChangeError::Mounts(_)) if unweighed && form.is_some() => {
+            return Ok(Outcome::AskWithServersEvidence);
+        }
+        Err(ChangeError::Digest(error)) => return Err(Error::command(error)),
+        Err(ChangeError::Mounts(error)) => {
+            return Err(Error::caused(
+                RpcErrorCode::InvalidArgument,
+                "Can't sign this deploy",
+                error,
+            ));
+        }
+    };
     show(&approved, flag(matches, "show-signed"));
     let moves = birth::moves(&target, &namespace, &before);
     let volumes = match moves.is_empty() {
@@ -400,27 +467,31 @@ pub(in crate::handlers) fn signed(
     }
     if approved.is_empty() && source.is_none() && selecting.is_empty() {
         if let (Some(form), Some(decided)) = (form, &decided)
-            && !signs_unasked(
-                decided,
-                false,
-                (&approved, None, None),
-                store.again().switch("yes"),
-            )
+            && (person_answers
+                || !signs_unasked(
+                    decided,
+                    false,
+                    (&approved, None, None),
+                    store.again().switch("yes"),
+                ))
         {
+            if unweighed {
+                return Ok(Outcome::AskWithServersEvidence);
+            }
             form(&form_lines(
                 (&namespace, &approved, None, &[]),
                 None,
                 (&picks, &plan.changes, &[]),
             ))?;
         }
-        return Ok(Some(DeviceApproval {
+        return Ok(Outcome::Done(Box::new(Some(DeviceApproval {
             versions: Vec::new(),
             version: plan.version,
             approved,
             rule: None,
             selected: Vec::new(),
             replaced: Vec::new(),
-        }));
+        }))));
     }
     let pushes = (source.as_ref())
         .filter(|drafted| on_push(&drafted.summary, &built))
@@ -458,13 +529,17 @@ pub(in crate::handlers) fn signed(
         .map(|drafted| (&drafted.summary, drafted.change));
     let signed_at = match (form, &decided) {
         (Some(form), Some(decided)) => {
-            let unasked = signs_unasked(
-                decided,
-                signs_picks,
-                (&approved, rule, pushes.as_deref()),
-                store.again().switch("yes"),
-            );
+            let unasked = !person_answers
+                && signs_unasked(
+                    decided,
+                    signs_picks,
+                    (&approved, rule, pushes.as_deref()),
+                    store.again().switch("yes"),
+                );
             if !unasked {
+                if unweighed {
+                    return Ok(Outcome::AskWithServersEvidence);
+                }
                 let ruled: Vec<String> = (source.iter())
                     .flat_map(|drafted| {
                         super::super::github_rule::lines(
@@ -608,14 +683,14 @@ pub(in crate::handlers) fn signed(
             })
         })
         .collect::<Result<_, Error>>()?;
-    Ok(Some(DeviceApproval {
+    Ok(Outcome::Done(Box::new(Some(DeviceApproval {
         versions,
         version: plan.version,
         approved,
         rule,
         selected,
         replaced,
-    }))
+    }))))
 }
 
 fn unruled(pick: &Pick) -> Error {
@@ -1357,7 +1432,7 @@ fn refused(decision: &Decision) -> Result<(), Error> {
         Effect::Allow => Ok(()),
         Effect::Ask => Err(Error::detailed(
             RpcErrorCode::ConfirmationRequired,
-            format!("{} A person approves it by link.", decision.reason),
+            format!("{} A person deploys it from a link.", decision.reason),
             json!({ "decision": "ask" }),
         )),
         Effect::Deny => Err(Error::detailed(
@@ -1592,16 +1667,38 @@ fn form_lines(
     (picks, changes, ruled): (&[Pick], &[NodeChange], &[String]),
 ) -> Vec<String> {
     let pushes = pushes.map_or_else(String::new, |pushes| format!(", then {pushes}"));
-    let services = services(approved, rule, picked);
-    let mut lines = vec![match services.is_empty() {
-        true => format!("Deploy to {namespace}{pushes}?"),
-        false => format!("Deploy {} to {namespace}{pushes}?", services.join(", ")),
+    use ployz_core::config::{EnvironmentNodeType, ReviewLifecycleKind};
+    let removed: Vec<String> = (changes.iter())
+        .filter(|change| change.lifecycle == ReviewLifecycleKind::Delete)
+        .map(|change| change.name.to_string())
+        .collect();
+    let mut services: Vec<&str> = (approved.iter())
+        .filter(|change| !change.summary.is_unchanged())
+        .map(|change| change.service.as_str())
+        .collect();
+    if services.is_empty() {
+        services = (changes.iter())
+            .filter(|change| {
+                change.node.node_type == EnvironmentNodeType::Service
+                    && change.lifecycle != ReviewLifecycleKind::Delete
+            })
+            .map(|change| change.name.as_str())
+            .collect();
+    }
+    if services.is_empty() && removed.is_empty() {
+        services = self::services(approved, rule, picked);
+    }
+    let mut lines = vec![match (services.is_empty(), removed.is_empty()) {
+        (true, true) => format!("Deploy to {namespace}{pushes}?"),
+        (false, true) => format!("Deploy {} to {namespace}{pushes}?", services.join(", ")),
+        (true, false) => format!("Remove {} from {namespace}{pushes}?", removed.join(", ")),
+        (false, false) => format!(
+            "Deploy {} and remove {} in {namespace}{pushes}?",
+            services.join(", "),
+            removed.join(", ")
+        ),
     }];
-    lines.extend(
-        (changes.iter())
-            .filter(|change| change.lifecycle == ployz_core::config::ReviewLifecycleKind::Delete)
-            .map(|change| format!("{} (delete)", change.name)),
-    );
+    lines.extend(removed.iter().map(|name| format!("{name} (delete)")));
     lines.extend(rows(approved));
     lines.extend(ruled.iter().cloned());
     lines.extend(self::picked(picks));

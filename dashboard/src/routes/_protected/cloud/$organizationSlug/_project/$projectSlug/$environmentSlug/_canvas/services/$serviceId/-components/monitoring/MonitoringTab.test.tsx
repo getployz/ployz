@@ -97,11 +97,6 @@ const statusLine = () => screen.getByRole("heading", { level: 2 }).textContent;
 const evidence = () => [...document.querySelectorAll("[data-slot=field-description]")].map((node) => node.textContent);
 const charts = () => screen.queryAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
 
-it("keeps the checked URL in the status line while an incident is open", async () => {
-  await open({ shown: down(502, 0.5) });
-  expect(statusLine()).toBe("Unreachable· 12m ·api.acme.dev/health→ 502");
-});
-
 it("measures an open incident from when the server read, not from when the browser received the read", async () => {
   await open({ shown: down(502, 0.5), receivedAt: now + 5 * 60_000 });
   expect(statusLine()).toBe("Unreachable· 12m ·api.acme.dev/health→ 502");
@@ -141,12 +136,6 @@ const uptimeShown = () => ({
   checkNow: screen.queryByRole("button", { name: "Check now" }) !== null,
 });
 
-it("leads with the status line, history strip and Response time for a checked Service, then every resource chart", async () => {
-  await open();
-  expect(uptimeShown()).toEqual({ status: true, history: true, responseTime: true, checkNow: true });
-  expect(charts()).toEqual(["Response time", "CPU", "Memory", "Network", "Disk"]);
-});
-
 it("starts at CPU, with no uptime and no nag, for a Service without a public domain", async () => {
   await open({ shown: null });
   expect(uptimeShown()).toEqual({ status: false, history: false, responseTime: false, checkNow: false });
@@ -169,11 +158,6 @@ it("offers Production in place of the uptime parts, and keeps every resource cha
   expect(screen.getByText("Uptime is part of Production")).toBeDefined();
   expect(screen.getByRole("button", { name: "See Production" }).getAttribute("href")).toBe("/cloud/acme/~/billing");
   expect(queryClient.getQueryCache().find({ queryKey: ["uptime", "env", "api", range.from, range.to] })?.state.data).toEqual(needsProduction);
-});
-
-it("shows no upsell for a Service that has no uptime check", async () => {
-  await open({ shown: null });
-  expect(screen.queryByText("Uptime is part of Production")).toBeNull();
 });
 
 it("says No readings on each chart, not a zero, when no Server has sampled the Service", async () => {

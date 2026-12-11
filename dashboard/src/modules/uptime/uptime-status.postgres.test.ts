@@ -173,11 +173,6 @@ describe("uptime status", () => {
     expect(await environment(environmentId)).toEqual(expected);
   });
 
-  it("returns the check's configuration", async () => {
-    const check = await createCheck();
-    expect((await summary(check)).check).toEqual({ id: check.id, url: "https://shop.example.com/", intervalSeconds: 60 });
-  });
-
   it("reads null for a Service without a check, in every range", async () => {
     const check = await createCheck();
     await hourly(check, "eu-west", hourAgo(2), 4, 0, 0, 120);

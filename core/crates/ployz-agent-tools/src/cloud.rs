@@ -319,6 +319,9 @@ pub struct ActivityEvent {
     pub deployment: Option<u64>,
     /// Who started the Deployment, on its start row, when Cloud knows.
     pub actor: Option<String>,
+    /// Who staged the changes, when someone other than `actor` or an agent did.
+    #[serde(default)]
+    pub staged_by: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

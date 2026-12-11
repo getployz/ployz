@@ -9,6 +9,7 @@ import {
   ReactFlow,
   useReactFlow,
   useStore,
+  useStoreApi,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useHydrated, useLoaderData, useParams, useRouter } from "@tanstack/react-router";
@@ -63,6 +64,7 @@ import { useCanvasCreator } from "./useCanvasCreator";
 import { ConfigCreatorDialog } from "./ConfigCreatorDialog";
 import { useDeployPlanAhead } from "#/modules/deploy-approval/deploy-plan.queries";
 import { useStoreChangeActions } from "./useStoreChangeActions";
+import { useEnvironmentAsks, useStagedAuthors } from "./useStagedAuthors";
 import { canvasQuery, deploymentQuery, useCachedStoreView, useStoreDeployments } from "#/modules/config-store/store-view.queries";
 import { deployWaits } from "#/modules/config-store/deploy-waits";
 import { type ChangeGroup, nodeApplied, reviewGroups, shownNodeStatus } from "#/modules/config-store/store-deployments";
@@ -94,8 +96,41 @@ const SHOWN_ARROW = arrowIn(SERVICE_EDGE_SHOWN_COLOR);
 
 const canvasEdgeTypes = { service: ServiceEdge };
 const PRO_OPTIONS = { hideAttribution: true };
-const WIDE_CANVAS = "(min-width: 861px)";
+const MOBILE_CANVAS = "(max-width: 860px)";
 const KEEP_NODE_POINTER_EVENTS = () => {};
+const EMPTY_FINDABLE_NODES: { id: string; name: string; type: "service" | "volume" | "config" }[] = [];
+const EMPTY_NODES: CanvasResourceNode[] = [];
+const EMPTY_EDGES: ReturnType<typeof buildScopedServiceEdges> = [];
+
+/**
+ * Lightweight SSR / pre-hydration shell matching the canvas toolbar and mobile service rows
+ * without stringifying ReactFlow nodes or SVG edges into SSR HTML. Replaced upon client hydration.
+ */
+export function CanvasSsrShell({ services }: { services: readonly { id: string; name: string }[] }) {
+  const hasSelection = useHasCanvasInspectorSelection();
+  return (
+    <div className="canvas-graph aria-busy:opacity-60" inert={hasSelection} aria-busy={false}>
+      <div className="hidden h-full min-[861px]:block" />
+      <div className="canvas-node-list absolute inset-0 overflow-y-auto px-4 pb-4 pt-16 min-[861px]:hidden">
+        <div className="flex flex-col gap-3">
+          {services.map((service) => (
+            <div key={service.id} data-canvas-node={service.id} className="rounded-xl border bg-card px-4 py-3 text-sm font-medium">
+              {service.name}
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="pointer-events-none absolute top-4 right-4 flex items-center gap-2">
+        <SyncButton />
+        <CanvasFinder nodes={EMPTY_FINDABLE_NODES} />
+        <Button className="pointer-events-auto">
+          <PlusIcon data-icon="inline-start" />
+          Create
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 type CanvasGroupActions = Omit<CanvasGroupsContextValue, "groups" | "groupIdOf" | "editingGroupId" | "setEditingGroupId" | "activeGroupId">;
 
@@ -115,6 +150,8 @@ type CanvasFlowProps = {
   /** The nodes drawn without a stored place, where they are drawn; the canvas keeps those places. */
   placements: readonly CanvasPlacement[];
   store: StoreCanvas;
+  initialNodes?: CanvasResourceNode[];
+  initialEdges?: ReturnType<typeof buildScopedServiceEdges>;
 };
 
 export const CanvasFlow = memo(function CanvasFlow(props: CanvasFlowProps) {
@@ -122,7 +159,7 @@ export const CanvasFlow = memo(function CanvasFlow(props: CanvasFlowProps) {
   const environment = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM }).store;
   return (
     <CanvasNodeStoreProvider
-      organizationSlug={params.organizationSlug}
+      params={params}
       environmentId={props.environmentId}
       environment={environment}
     >
@@ -138,6 +175,8 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
   canvasGroups,
   placements,
   store,
+  initialNodes,
+  initialEdges,
 }: CanvasFlowProps) {
   const [flowReady, setFlowReady] = useState(false);
   // A Service link says why it exists while hovered, and stays saying it once clicked, until the pane is.
@@ -158,31 +197,83 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
     }
   }, [activeGroupId, validGroupIds]);
 
+  const hydrated = useHydrated();
+  const mobile = useMediaQuery(MOBILE_CANVAS);
+  const graphShown = hydrated && !mobile;
+  const listShown = hydrated && mobile;
+
   const flow = useReactFlow<CanvasResourceNode>();
+  const storeApi = useStoreApi<CanvasResourceNode>();
   const flowWidth = useStore((state) => state.width);
   const flowHeight = useStore((state) => state.height);
 
+  const initialMountRef = useRef({
+    store,
+    canvasPositions,
+    environmentId,
+    canvasGroups,
+    nodes: initialNodes,
+    edges: initialEdges,
+  });
+
   const canvasNodes = useUnchangedNodes(useMemo(
-    () => buildStoreNodes(store, canvasPositions, environmentId, {
-      groups: canvasGroups,
-      activeGroupId: effectiveActiveGroupId,
-      editingGroupId,
-    }),
-    [store, canvasPositions, environmentId, canvasGroups, effectiveActiveGroupId, editingGroupId],
+    () => {
+      if (!graphShown) return EMPTY_NODES;
+      const init = initialMountRef.current;
+      if (
+        init.nodes !== undefined &&
+        effectiveActiveGroupId === null &&
+        editingGroupId === null &&
+        store === init.store &&
+        canvasPositions === init.canvasPositions &&
+        environmentId === init.environmentId &&
+        canvasGroups === init.canvasGroups
+      ) {
+        return init.nodes;
+      }
+      return buildStoreNodes(store, canvasPositions, environmentId, {
+        groups: canvasGroups,
+        activeGroupId: effectiveActiveGroupId,
+        editingGroupId,
+      });
+    },
+    [graphShown, store, canvasPositions, environmentId, canvasGroups, effectiveActiveGroupId, editingGroupId],
   ));
 
-  const [initialNodes] = useState(() => canvasNodes);
-  const syncedNodesRef = useRef<CanvasResourceNode[]>(initialNodes);
+  const syncedNodesRef = useRef<CanvasResourceNode[]>(canvasNodes);
   useLayoutEffect(() => {
-    if (syncedNodesRef.current === canvasNodes) return;
+    if (!graphShown) {
+      syncedNodesRef.current = EMPTY_NODES;
+      return;
+    }
     if (dragSessionRef.current !== null) return;
+    const state = storeApi.getState();
+    // Skip redundant setNodes on initial mount when ReactFlowProvider already initialized the same nodes,
+    // while still repopulating after a <ReactFlow> unmount/remount reset (mobile <-> desktop or StrictMode).
+    if (syncedNodesRef.current === canvasNodes && state.hasDefaultNodes && state.nodes.length === canvasNodes.length) {
+      return;
+    }
     syncedNodesRef.current = canvasNodes;
+    if (!state.hasDefaultNodes) storeApi.setState({ hasDefaultNodes: true });
     flow.setNodes(canvasNodes);
-  }, [canvasNodes, flow]);
+  }, [graphShown, canvasNodes, flow, storeApi]);
 
   const scopedEdges = useMemo(
-    () => buildScopedServiceEdges(store.services, canvasGroups, canvasPositions, effectiveActiveGroupId),
-    [store.services, canvasGroups, canvasPositions, effectiveActiveGroupId],
+    () => {
+      if (!graphShown) return EMPTY_EDGES;
+      const init = initialMountRef.current;
+      if (
+        init.edges !== undefined &&
+        effectiveActiveGroupId === null &&
+        store === init.store &&
+        canvasPositions === init.canvasPositions &&
+        canvasGroups === init.canvasGroups
+      ) {
+        return init.edges;
+      }
+      return buildScopedServiceEdges(store.services, canvasGroups, canvasPositions, effectiveActiveGroupId);
+    },
+    [graphShown, store, canvasGroups, canvasPositions, effectiveActiveGroupId],
   );
 
   const edges = useMemo(() => {
@@ -190,6 +281,21 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
     return scopedEdges.map((edge) => edge.type === "service" && (edge.id === hoveredEdge || edge.id === pickedEdge)
       ? { ...edge, markerEnd: SHOWN_ARROW, data: { ...edge.data, shown: true } } : edge);
   }, [scopedEdges, hoveredEdge, pickedEdge]);
+
+  const syncedEdgesRef = useRef(edges);
+  useLayoutEffect(() => {
+    if (!graphShown) {
+      syncedEdgesRef.current = EMPTY_EDGES;
+      return;
+    }
+    const state = storeApi.getState();
+    if (syncedEdgesRef.current === edges && state.hasDefaultEdges && state.edges.length === edges.length) {
+      return;
+    }
+    syncedEdgesRef.current = edges;
+    if (!state.hasDefaultEdges) storeApi.setState({ hasDefaultEdges: true });
+    flow.setEdges(edges);
+  }, [graphShown, edges, flow, storeApi]);
 
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
 
@@ -443,7 +549,7 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
   // Fit viewport whenever the user drills into or out of a group scope.
   const previousScopeRef = useRef<string | null>(effectiveActiveGroupId);
   useEffect(() => {
-    if (!flowReady) return;
+    if (!graphShown || !flowReady) return;
     if (previousScopeRef.current === effectiveActiveGroupId) return;
     previousScopeRef.current = effectiveActiveGroupId;
     if (selectedNodeIdFromMatches(router.state.matches) !== null) return;
@@ -451,7 +557,7 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
     void flow.setViewport(fitViewport(canvasNodes, flowWidth, flowHeight), {
       duration: prefersReducedMotion() ? 0 : 300,
     });
-  }, [effectiveActiveGroupId, router, flowReady, flowWidth, flowHeight, canvasNodes, flow]);
+  }, [effectiveActiveGroupId, router, graphShown, flowReady, flowWidth, flowHeight, canvasNodes, flow]);
 
   const dragHandlersRef = useRef({
     onNodeDragStart: (_event: React.MouseEvent, _node: CanvasResourceNode) => {},
@@ -655,9 +761,6 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
   const createVolume = useVolumeCreator(params.organizationSlug, environmentId, effectiveActiveGroupId);
   const createConfig = useConfigCreator(params, environmentId, effectiveActiveGroupId);
 
-  const wide = useMediaQuery(WIDE_CANVAS);
-  const listShown = !useHydrated() || !wide;
-
   const breadcrumbChain = useMemo(
     () => groupAncestorChain(canvasGroups, effectiveActiveGroupId),
     [canvasGroups, effectiveActiveGroupId],
@@ -672,47 +775,47 @@ const CanvasFlowContent = memo(function CanvasFlowContent({
         canvasGroups={canvasGroups}
         effectiveActiveGroupId={effectiveActiveGroupId}
         setActiveGroupId={setActiveGroupId}
-        flowReady={flowReady}
+        flowReady={graphShown && flowReady}
       />
       <div className="canvas-graph aria-busy:opacity-60" inert={hasSelection || renaming} aria-busy={renaming}>
       <div className="hidden h-full min-[861px]:block">
-        <CanvasContextMenu
-          nodes={store}
-          onCreateFromPanel={(panel) => creator.openAtLastRightClick("service", panel)}
-          onCreateBlank={() => createBlankService(creator.placeAtLastRightClick())}
-          onCreateVolume={() => creator.openAtLastRightClick("volume")}
-          onCreateConfig={() => creator.openAtLastRightClick("config")}
-        >
-          <ReactFlow
-            key={`${params.projectSlug}/${params.environmentSlug}`}
-            defaultNodes={initialNodes}
-            edges={edges}
-            defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
-            edgeTypes={canvasEdgeTypes}
-            nodeTypes={canvasNodeTypes}
-            onlyRenderVisibleElements
-            elementsSelectable={false}
-            nodesFocusable={false}
-            zIndexMode="manual"
-            proOptions={PRO_OPTIONS}
-            snapToGrid
-            snapGrid={SNAP_GRID}
-            minZoom={CANVAS_MIN_ZOOM}
-            maxZoom={CANVAS_MAX_ZOOM}
-            onInit={handleFlowInit}
-            onNodeClick={KEEP_NODE_POINTER_EVENTS}
-            onNodeDragStart={onNodeDragStart}
-            onNodeDrag={onNodeDrag}
-            onNodeDragStop={onNodeDragStop}
-            onPaneContextMenu={creator.onPaneContextMenu}
-            onEdgeMouseEnter={handleEdgeMouseEnter}
-            onEdgeMouseLeave={handleEdgeMouseLeave}
-            onEdgeClick={handleEdgeClick}
-            onPaneClick={handlePaneClick}
+        {graphShown ? (
+          <CanvasContextMenu
+            nodes={store}
+            onCreateFromPanel={(panel) => creator.openAtLastRightClick("service", panel)}
+            onCreateBlank={() => createBlankService(creator.placeAtLastRightClick())}
+            onCreateVolume={() => creator.openAtLastRightClick("volume")}
+            onCreateConfig={() => creator.openAtLastRightClick("config")}
           >
-            <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
-          </ReactFlow>
-        </CanvasContextMenu>
+            <ReactFlow
+              key={`${params.projectSlug}/${params.environmentSlug}`}
+              defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
+              edgeTypes={canvasEdgeTypes}
+              nodeTypes={canvasNodeTypes}
+              onlyRenderVisibleElements
+              elementsSelectable={false}
+              nodesFocusable={false}
+              zIndexMode="manual"
+              proOptions={PRO_OPTIONS}
+              snapToGrid
+              snapGrid={SNAP_GRID}
+              minZoom={CANVAS_MIN_ZOOM}
+              maxZoom={CANVAS_MAX_ZOOM}
+              onInit={handleFlowInit}
+              onNodeClick={KEEP_NODE_POINTER_EVENTS}
+              onNodeDragStart={onNodeDragStart}
+              onNodeDrag={onNodeDrag}
+              onNodeDragStop={onNodeDragStop}
+              onPaneContextMenu={creator.onPaneContextMenu}
+              onEdgeMouseEnter={handleEdgeMouseEnter}
+              onEdgeMouseLeave={handleEdgeMouseLeave}
+              onEdgeClick={handleEdgeClick}
+              onPaneClick={handlePaneClick}
+            >
+              <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
+            </ReactFlow>
+          </CanvasContextMenu>
+        ) : null}
       </div>
       {listShown && <CanvasNodeList store={store} />}
       {breadcrumbChain.length > 0 && (
@@ -893,7 +996,8 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const storeGroups = reviewGroups(diff, store.services.map(({ service }) => service), store.region);
   const removed = (diff.effects ?? []).flatMap((effect) => (effect.kind === "removes_service" || effect.kind === "deletes_volume") && effect.name !== undefined ? [effect.name] : []);
   const [admitted, setAdmitted] = useState<string | null>(null);
-  const actions = useStoreChangeActions(params.organizationSlug, ref, diff.version, setAdmitted, placements.loss, removed);
+  const { asks, waitingUpload } = useEnvironmentAsks(params.organizationSlug, diff.environment.id);
+  const actions = useStoreChangeActions(params.organizationSlug, ref, diff.version, setAdmitted, placements.loss, removed, waitingUpload);
   const deployments = useStoreDeployments(params.organizationSlug, ref).data.pages[0];
   const listed = admitted !== null && [...deployments?.in_flight ?? [], ...deployments?.deployments ?? [], ...deployments?.latest ? [deployments.latest] : []].some(({ id }) => id === admitted);
   useEffect(() => {
@@ -914,12 +1018,16 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const staged = mergeRestoreGroups(storeGroups, placements.groups);
   const deploysAnyway = hasSomethingToSave || staged.some((group) => group.changeCount > 0);
   const notPushedSoon = new Map([...sources].filter(([, state]) => !state.auto_deploy));
-  const groups = withCommitRows(staged, deploysAnyway ? sources : notPushedSoon, images);
+  const { groups, authors } = useStagedAuthors({
+    organizationSlug: params.organizationSlug, environmentId: diff.environment.id,
+    groups: withCommitRows(staged, deploysAnyway ? sources : notPushedSoon, images), staged: diff.staged_by ?? [], asks, discard: (paths) => actions.discardPaths(paths).then(() => undefined),
+  });
+  const uploads = asks.filter((ask) => ask.upload).length;
   const canvas = useCachedStoreView(params.organizationSlug, canvasQuery(ref));
   const pausedServices = canvas?.ok ? [...canvas.value.rule.sources, ...canvas.value.rule.images ?? []].filter((source) => source.paused).map((source) => source.service) : [];
   const discardNode = (group: ChangeGroup) => group.owner === "placement" ? placements.discard(group.nodeId) : actions.discard(group.discardPath, group.discardTarget);
   const writer = useStoreWriter(params.organizationSlug);
-  const stagedCount = placements.groups.reduce((count, group) => count + group.changeCount, draftCount);
+  const stagedCount = placements.groups.reduce((count, group) => count + group.changeCount, draftCount + uploads);
   const undeployedSave = draftCount === 0 && diff.total_count > 0 ? diff.saved : null;
   const moved = groups.filter((group) => group.rows.some((row) => row.row === null && /^(commit|image):/.test(row.changeKey))).map((group) => group.nodeName);
   const busy = useStoreBusy(params.organizationSlug, ref);
@@ -959,7 +1067,8 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         onSave={actions.save}
         // The Store goes first, at the version the user sees: a staged restore's own discard writes the Store too.
         onDiscardAll={() => placements.discardAll(() =>
-          storeGroups.length > 0 || diff.total_count > 0 ? actions.discard(null, "review") : Promise.resolve(undefined))}
+          (storeGroups.length > 0 || diff.total_count > 0 ? actions.discard(null, "review") : Promise.resolve(undefined))
+            .then((discarded) => uploads > 0 ? actions.dismiss(diff.environment.id, asks.filter((ask) => ask.upload).map((ask) => ask.id)).then(() => discarded) : discarded))}
         onDiscardNode={discardNode}
         onDiscardRow={(group, path) => group.owner === "placement" ? placements.undo(group.nodeId, path)
           : actions.discard(path, group.rows.find((row) => row.path === path)?.discardTarget)}
@@ -976,6 +1085,7 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         signing={actions.signing}
         review={actions.review}
         discarding={discarding}
+        authors={authors}
       />
       {actions.dialog}
     </>

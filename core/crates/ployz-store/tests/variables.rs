@@ -1701,6 +1701,7 @@ fn discard_brings_a_reference_back_on_the_removed_service_it_read() {
         .write(
             &who(),
             &ployz_store::Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Saved),
                 path: None,

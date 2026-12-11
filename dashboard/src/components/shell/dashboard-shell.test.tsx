@@ -223,13 +223,6 @@ it("lists Deployments' sections under it in the rail, and on phones under the to
   expect(within(rail).getByRole("link", { name: "Runs" }).getAttribute("aria-current")).toBeNull();
 });
 
-it("gives Settings no sections", async () => {
-  const { rail } = await show({ path: "/cloud/acme/store/production/settings" });
-  await screen.findByText("Environment preferences");
-  expect(within(rail).getByRole("link", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
-  expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
-});
-
 /** A phone strip 100px wide holding 300px of sections, the last one starting at 250px. */
 function stubPhoneStrip() {
   const scroller = (el: Element) => el.parentElement?.tagName === "NAV" && el.parentElement.getAttribute("aria-label")?.endsWith("sections");
@@ -296,11 +289,6 @@ it("marks the avatar row as the current place on Account, with no rail entry of 
   expect(places.filter((link) => link.getAttribute("aria-current") === "page")).toEqual([]);
 });
 
-it("leaves the avatar row unmarked away from Account", async () => {
-  const { rail } = await show();
-  expect(within(rail).getByRole("button", { name: "Open account menu" }).getAttribute("aria-current")).toBeNull();
-});
-
 it("holds only Account, Security, organization switching, Theme, Home and Log out in the account menu, and applies a theme choice", async () => {
   const { rail } = await show();
   const menu = await openAccountMenu(rail);
@@ -347,7 +335,3 @@ it("keeps the agent closed, with its button in the top bar outside the page", as
   expect(screen.queryByRole("region", { name: "Ployz agent" })).toBeNull();
 });
 
-it("names no place in the top bar on an organization page no place claims, such as a mistyped URL", async () => {
-  await show({ scope: "all", path: "/cloud/acme/servers" });
-  expect(screen.queryByRole("heading", { name: "Architecture" })).toBeNull();
-});

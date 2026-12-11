@@ -4,20 +4,17 @@ import { hasApprover } from "#/modules/operations/gate.server";
 import { refusal, type StoreRefusal } from "#/lib/refusal";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import { readStore } from "#/modules/config-store/config-store.server";
+import { volumeLoss } from "#/modules/config-store/store-volumes";
 import { environmentAsks } from "#/modules/config-store/store-lookup.server";
 import { admission, isPending, namesReview, pickedService, versionService } from "#/modules/deploy-approval/deploy-tap";
 import { prepareDeployTap } from "#/modules/deploy-approval/deploy-tap.server";
 import { deviceRuleCovers } from "#/modules/deploy-approval/signed-source.server";
-import { type Caller, callerEnvironment, callerPermissions } from "#/modules/identity/actor";
-import type { DeployReview } from "#/modules/proposals/proposal";
-import { askedDeployProposal, presentDeployProposal, reviewDeploy } from "#/modules/proposals/proposals.server";
-import { approvalUrl } from "#/modules/proposals/proposal-link.server";
-import { AppConfig } from "#/server/config.server";
+import { askDeploy, askedAgain, type DeployLinked } from "#/modules/deploy-asks/deploy-asks.server";
+import type { Caller } from "#/modules/identity/actor";
 import { Forbidden, NotFound } from "#/server/public-error";
 import { decide } from "#/modules/policy/decide";
 
-/** What a Deploy that became a proposal answers: the link a person opens. */
-export type DeployLinked = { readonly proposal_id: string; readonly status: "presented" | "approved"; readonly url: string; readonly message: string };
+export type { DeployLinked };
 
 /** `null`: the Deploy goes on as it always did. A refusal: why it can't ask a person. Linked: it waits for one. */
 export type DeployLink = null | { readonly refused: StoreRefusal } | { readonly linked: DeployLinked };
@@ -26,10 +23,8 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
   if (caller.role === null) return null;
   const inSandbox = !(yield* hasApprover(caller.organization.id));
   if (caller.via === "dashboard") return null;
-  // A retry of a request already asked finds its proposal before anything is planned: once approved, its Deployment
-  // holds this id, and a plan or a probe would read the retry as another Deploy.
-  const again = yield* askedDeployProposal(caller, command);
-  if (again !== null) return again.refused === undefined ? yield* linked(caller, again) : { refused: again.refused };
+  const again = yield* askedAgain(caller, command);
+  if (again !== null) return again;
   const place = yield* readStore(caller.organization.id, { query: "namespace", environment: command.environment }).pipe(
     Effect.catchTag("StoreRefused", () => Effect.succeed(null)),
   );
@@ -70,40 +65,35 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
   const signs = admits.kind === "ask" || admits.source;
   const makes = pending && covered.size === 0;
   if (!asked && !signs && !makes) return null;
-  let version = command.version ?? null;
-  if (plan !== null) {
-    if (version !== null && !namesReview(plan.version, version)) return { refused: refusal("conflict", "Your changes moved since you looked. Check them, then deploy again.") };
-    version ??= plan.version;
-  } else if (version === null) {
-    const diff = yield* readStore(caller.organization.id, { query: "diff", environment: command.environment }).pipe(
-      Effect.catchTag("StoreRefused", () => Effect.succeed(null)),
-    );
-    if (diff === null) return null;
-    version = diff.version;
+  if (plan !== null && command.version != null && !namesReview(plan.version, command.version)) {
+    return { refused: refusal("conflict", "Your changes moved since you looked. Check them, then deploy again.") };
   }
-  const { rule: _rule, selected: _selected, ...withoutRuleOrPicks } = command;
-  let bound: AdmitDeploy = {
-    ...withoutRuleOrPicks, services: [...command.services ?? []], version,
-    environment: { project: place.environment.project, environment: place.environment.name },
-  };
-  // A Pending value has no review yet: the approval page makes it, and the Store's review is read then.
-  let review: DeployReview | undefined;
-  if (plan !== null) {
-    const gate = { permissions: callerPermissions(caller), environment: callerEnvironment(caller) };
-    const reviewed = yield* reviewDeploy(caller.organization.id, caller.userId, gate, bound);
-    if (reviewed === null) return null;
-    if (reviewed.refused !== undefined) return { refused: reviewed.refused };
-    ({ command: bound, review } = reviewed);
-  }
-  const presented = yield* presentDeployProposal(caller, { ...place.environment, namespace: place.namespace }, { asked: command, bound, review });
-  return presented.refused === undefined ? yield* linked(caller, presented) : { refused: presented.refused };
+  const reason = asked ? "ask_first" : caller.credential.kind === "oauth" ? "remote" : "signature";
+  return yield* askDeploy(caller, command, place.environment, reason);
+});
+
+export const askDestructive = Effect.fn("DeployLink.askDestructive")(function* (caller: Caller, command: AdmitDeploy) {
+  const again = yield* askedAgain(caller, command);
+  if (again !== null) return again;
+  const place = yield* readStore(caller.organization.id, { query: "namespace", environment: command.environment }).pipe(
+    Effect.catchTag("StoreRefused", () => Effect.succeed(null)),
+  );
+  return place === null ? null : yield* askDeploy(caller, command, place.environment, "destructive");
+});
+
+export const askOnVolumeLoss = Effect.fn("DeployLink.askOnVolumeLoss")(function* (
+  caller: Caller, command: AdmitDeploy, refused: { readonly code: string; readonly details?: unknown },
+) {
+  if (volumeLoss({ code: refused.code, details: refused.details }) === null || !(yield* hasApprover(caller.organization.id))) return null;
+  const place = yield* readStore(caller.organization.id, { query: "namespace", environment: command.environment }).pipe(
+    Effect.catchTag("StoreRefused", () => Effect.succeed(null)),
+  );
+  if (place === null) return null;
+  const asks = decide(caller, "deploy", {
+    lands: { environment: place.environment.id }, approver: true, destroys: true,
+    asks: (yield* environmentAsks(caller.organization.id, place.environment.project, place.environment.id)) ?? {},
+  });
+  return asks.effect === "ask" ? yield* askDeploy(caller, command, place.environment, "destructive") : null;
 });
 
 const UNSIGNED_IN_SANDBOX = refusal("conflict", "In an Agent sandbox, only the computer that added your servers can approve this deploy. Deploy from there.");
-
-const linked = Effect.fn("DeployLink.linked")(function* (caller: Caller, proposal: { readonly id: string; readonly status: DeployLinked["status"] }, prefix = "Waiting for approval") {
-  const { app } = yield* AppConfig;
-  const url = approvalUrl(app.url, caller.organization.slug, proposal.id);
-  const message = proposal.status === "approved" ? `Approved at ${url}. Follow proposal ${proposal.id} for the deploy.` : `${prefix} at ${url}. Nothing deployed yet.`;
-  return { linked: { proposal_id: proposal.id, status: proposal.status, url, message } } satisfies DeployLink;
-});

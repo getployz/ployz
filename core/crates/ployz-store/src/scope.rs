@@ -829,6 +829,7 @@ fn persist_working(tx: &mut dyn Tx, environment: &mut Environment) -> Result<(),
     environment.removed = removed;
     environment.summary.revision = environment.summary.revision.next();
     ranked::take(Lock::environment(&environment.summary.id));
+    crate::staged::record(tx, &environment.summary.id, (&before, &environment.working))?;
     tx.execute(
         "UPDATE config_environment SET working_revision = ?1, working = ?2, removed = ?3 WHERE id = ?4",
         &[

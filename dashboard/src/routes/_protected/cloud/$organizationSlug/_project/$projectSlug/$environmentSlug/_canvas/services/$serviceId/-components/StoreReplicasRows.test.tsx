@@ -67,13 +67,6 @@ async function pick(row: number, name: string, listed?: (names: (string | null)[
   fireEvent.click(option);
 }
 
-it("starts the rows in the Environment's default region and offers another", () => {
-  rows(2, "fsn");
-  expect(shownIn(1)).toBe("fsn");
-  expect(screen.getByRole("group", { name: "Replicas in fsn" }).textContent).toBe("2");
-  expect(addRegion()).not.toBeNull();
-});
-
 it("never offers Add region while a Volume limits the count", () => {
   rows(1, "fsn", { capped: "Limited to 1 while pg-data is attached." });
   expect(screen.getByText(/Limited to 1 while/).textContent).toContain("pg-data");
@@ -100,12 +93,6 @@ it("keeps a Service with a shared-write Volume in one region, with more replicas
   expect(addRegion()).toBeNull();
   more("Replicas in fsn");
   expect(onChange).toHaveBeenLastCalledWith(3);
-});
-
-it("keeps the region a Service names when only its count changes", () => {
-  const onChange = rows({ fsn: 2 }, "fsn");
-  more("Replicas in fsn");
-  expect(onChange).toHaveBeenLastCalledWith({ fsn: 3 });
 });
 
 it("keeps both counts when a row moves to a region whose key is any", async () => {

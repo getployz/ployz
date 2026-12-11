@@ -14,6 +14,7 @@ import { CONNECT_NOTICES, OFFER_MAX_LENGTH } from "#/modules/github/github-conne
 import { githubOfferQueryOptions, organizationGithubQueryOptions } from "#/modules/github/github-connect.queries";
 import { useServers } from "#/modules/machines/use-servers";
 import { organizationMembersQueryOptions } from "#/modules/organization/members.queries";
+import { runtimeSnapshotQueryOptions } from "#/modules/runtime/runtime-snapshot.queries";
 import { organizationKeys } from "#/modules/organization/organization-state.queries";
 import { finishRefusal, setupProgress, type SetupStep } from "#/modules/organization-setup/organization-setup";
 import { finishSetupServerFn } from "#/modules/organization-setup/organization-setup.functions";
@@ -44,6 +45,7 @@ export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_org/~
   loaderDeps: ({ search }) => ({ offer: search.offer }),
   loader: ({ context, params, deps }) => prefetchRemote(
     context,
+    runtimeSnapshotQueryOptions(params.organizationSlug),
     organizationGithubQueryOptions(params.organizationSlug),
     organizationMembersQueryOptions(params.organizationSlug),
     ...deps.offer === undefined ? [] : [githubOfferQueryOptions(params.organizationSlug, deps.offer)],

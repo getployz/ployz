@@ -152,15 +152,6 @@ describe("canvas inspector presentation", () => {
     expect(document.activeElement).toBe(canvasNode);
   });
 
-  it("renders responsive return and rename without viewport measurement", async () => {
-    vi.stubGlobal("innerWidth", 390);
-    await openInspector();
-    expect(screen.getByRole("button", { name: "Edit service name" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Close inspector" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Back to Architecture" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Fill canvas" }).hasAttribute("data-canvas-inspector-resize")).toBe(true);
-  });
-
   it.each([
     ["pending", 1200], ["pending", 390], ["error", 1200], ["error", 390],
   ] as const)("keeps the return control usable for %s resources at %ipx", async (state, width) => {

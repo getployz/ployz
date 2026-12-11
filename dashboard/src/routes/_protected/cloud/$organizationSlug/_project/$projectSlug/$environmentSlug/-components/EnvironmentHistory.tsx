@@ -14,7 +14,7 @@ import { Skeleton } from "#/components/ui/skeleton";
 import { Spinner } from "#/components/ui/spinner";
 import { listNames, plural } from "#/lib/plural";
 import { cn } from "#/lib/utils";
-import { type ChangeGroup, changeGroups, homesOf } from "#/modules/config-store/store-deployments";
+import { type ChangeGroup, changeGroups, homesOf, stagedByLabel } from "#/modules/config-store/store-deployments";
 import { useStoreBusy } from "#/modules/config-store/store-pending";
 import { StoreRefused } from "#/lib/refusal";
 import { diffQuery, historyPreviewQuery, historyQuery, requireView, storeViewOptions, useStoreViews } from "#/modules/config-store/store-view.queries";
@@ -213,6 +213,7 @@ function EnvironmentHistoryBody({ picked }: { picked?: number }) {
                     </p>
                     <p className="text-xs text-muted-foreground">
                       #{revision.revision}{revision.saved_by ? ` · ${revision.saved_by}` : ""}
+                      {stagedByLabel(revision.staged_by, revision.saved_by) ? ` · ${stagedByLabel(revision.staged_by, revision.saved_by)}` : null}
                       {revision.saved_at !== null ? <> · <RelativeTime date={new Date(revision.saved_at * 1000)} /></> : null}
                     </p>
                   </div>

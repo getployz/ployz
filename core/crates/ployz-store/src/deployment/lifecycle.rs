@@ -236,6 +236,30 @@ pub(crate) fn admitted_by_user(
     .map(drop)
 }
 
+pub(crate) fn staged_by(
+    tx: &mut dyn Tx,
+    id: &DeploymentId,
+    staged: &[crate::Staged],
+    services: &[ployz_core::ServiceName],
+) -> Result<Vec<crate::StagedBy>, RpcError> {
+    let by = crate::staged::authors(staged, |path| {
+        services.is_empty()
+            || services
+                .iter()
+                .any(|service| path.split('.').next() == Some(service.as_str()))
+    });
+    if !by.is_empty() {
+        tx.execute(
+            "UPDATE config_deployment SET staged_by = ?2 WHERE id = ?1",
+            &[
+                id.as_str().into(),
+                crate::storage::json_text(&by).as_str().into(),
+            ],
+        )?;
+    }
+    Ok(by)
+}
+
 /// How a removal of `environment` applies without a runner, if it can: nothing of
 /// it ever ran on a Server, or Cloud counted no Server left to run it. Zero
 /// enrolled Servers isn't runtime absence: that removal completes only in

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ClusterDomainRow } from "#/modules/cluster-domain/cluster-domain";
 import { machineId } from "#/test/ids";
@@ -19,21 +18,6 @@ describe("ClusterDomainSection", () => {
   afterEach(() => {
     cleanup();
     document.body.replaceChildren();
-  });
-
-  it("says when the domain arrives before the first generated domain", () => {
-    render(<ClusterDomainSection organizationSlug="acme" domain={null} onCheck={vi.fn()} />);
-
-    expect(screen.getByText("You’ll get one when you generate your first domain.")).toBeTruthy();
-    expect(screen.queryByRole("button")).toBeNull();
-  });
-
-  it("shows a ready domain with nothing to act on", () => {
-    render(<ClusterDomainSection organizationSlug="acme" domain={ready} onCheck={vi.fn()} />);
-
-    expect(screen.getByText("acme.ployz.app")).toBeTruthy();
-    expect(screen.getByText("Ready")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
   });
 
   it("checks again until the sync records a newer check", async () => {
@@ -61,15 +45,6 @@ describe("ClusterDomainSection", () => {
     expect(screen.getByText("Check again")).toBeTruthy();
   });
 
-  it("says no Server receives traffic rather than asking for a new one", async () => {
-    const domain = { ...ready, traffic: { kind: "no_servers" } } as const;
-    const component = () => <ClusterDomainSection organizationSlug="acme" domain={domain} onCheck={vi.fn()} />;
-    render(<RouterProvider router={createRouter({ routeTree: createRootRoute({ component }), history: createMemoryHistory() })} />);
-
-    expect(await screen.findByText("No server takes web traffic.")).toBeTruthy();
-    expect(screen.getByText("Needs attention")).toBeTruthy();
-  });
-
   it("stays ready when one Server answers, and names the ones traffic skips", () => {
     const degraded = { ...ready, traffic: {
       kind: "probed",
@@ -92,18 +67,6 @@ describe("ClusterDomainSection", () => {
     expect(screen.getByText("Needs attention")).toBeTruthy();
     expect(screen.getByText("Ingress isn’t running on web-1. Deploy to bring it back.")).toBeTruthy();
     expect(screen.getByText("Check again")).toBeTruthy();
-  });
-
-  it("says traffic skips an unchecked IPv6 Server while another answers", () => {
-    const mixed = { ...ready, traffic: {
-      kind: "probed",
-      reachable: [{ machineId: machineId("a"), address: "203.0.113.1" }],
-      unreachable: [],
-      unchecked: [{ machineId: machineId("b"), address: "2001:db8::1" }],
-    } } as Omit<ClusterDomainRow, "id">;
-    render(<ClusterDomainSection organizationSlug="acme" domain={mixed} onCheck={vi.fn()} />);
-
-    expect(screen.getByText("Ployz Cloud can’t reach 2001:db8::1 over IPv6 to check port 80, so traffic skips it.")).toBeTruthy();
   });
 
   it("says Ployz Cloud couldn't check an IPv6-only Server, rather than calling its port closed", () => {

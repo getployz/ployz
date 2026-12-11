@@ -1,8 +1,8 @@
 /** @data-source remote: one Service's or one Server's metrics for the shown range, read from Cloud's ClickHouse, which the Servers' pushes fill. Stale after 30s and polled every minute because a push brings no change to invalidate on. The canvas's OOM kills and exits in the last hour are one read for every card, stale after a minute and polled every 5 */
 import { queryOptions } from "@tanstack/react-query";
 import { DEFAULT_RANGE } from "#/lib/time-range";
-import type { ReadOrganizationServerMetersInput, ReadRuntimeServiceMetricsInput, ReadServerMetricsInput, ReadServiceMetricsInput } from "./metrics";
-import { readEnvironmentCrashesServerFn, readOrganizationServerMetersServerFn, readRuntimeServiceMetricsServerFn, readServerMetricsServerFn, readServiceMetricsServerFn } from "./metrics.functions";
+import type { ReadOrganizationServerMetersInput, ReadRuntimeServiceMetricsInput, ReadServerMetricsInput, ReadServerServiceUsageInput, ReadServiceMetricsInput } from "./metrics";
+import { readEnvironmentCrashesServerFn, readOrganizationServerMetersServerFn, readRuntimeServiceMetricsServerFn, readServerMetricsServerFn, readServerServiceUsageServerFn, readServiceMetricsServerFn } from "./metrics.functions";
 
 /** One Service's metrics over `from`..`to`, summed across its Servers. */
 export function serviceMetricsQueryOptions(input: ReadServiceMetricsInput) {
@@ -55,5 +55,19 @@ export function runtimeServiceMetricsQueryOptions(input: ReadRuntimeServiceMetri
     queryKey: ["metrics", "runtime-service", input.organizationSlug, input.namespace, input.name, input.from, input.to] as const,
     queryFn: () => readRuntimeServiceMetricsServerFn({ data: input }),
     staleTime: 30_000,
+  });
+}
+
+/** Batched CPU and memory usage for all Services running on one Server, for its Running here list. */
+export function serverServiceUsageQueryOptions(
+  organizationSlug: string,
+  machineId: string,
+  range: Pick<typeof ReadServerServiceUsageInput.Encoded, "from" | "to"> = { from: "5m", to: "now" },
+) {
+  return queryOptions({
+    queryKey: ["metrics", "server-service-usage", organizationSlug, machineId, range.from, range.to] as const,
+    queryFn: () => readServerServiceUsageServerFn({ data: { organizationSlug, machineId, ...range } }),
+    staleTime: 30_000,
+    refetchInterval: 30_000,
   });
 }

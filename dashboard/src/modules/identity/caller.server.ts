@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 import { and, eq, exists, gt, isNull, notExists, or, type SQL } from "drizzle-orm";
 import { Cause, Effect, Exit, Option, Schema } from "effect";
-import { AGENT_HEADER } from "@ployz/sdk/cloud-contract";
+import { AGENT_HEADER, SURFACE_HEADER, SURFACE_MCP } from "@ployz/sdk/cloud-contract";
 import { Uuid } from "#/lib/schema";
 import { oauthClient, oauthConsent, oauthConsentSession } from "#/modules/identity/oauth-tables";
 import { organizationToken, session } from "#/modules/identity/tables";
@@ -58,7 +58,7 @@ const waitOf = (seconds: number) => {
 
 const callerOf = Effect.fn("Identity.callerOf")(function* (headers: Headers) {
   const bearer = bearerToken(headers);
-  if (bearer?.startsWith(ORGANIZATION_TOKEN_PREFIX) === true) return yield* tokenCaller(bearer);
+  if (bearer?.startsWith(ORGANIZATION_TOKEN_PREFIX) === true) return withAgent(yield* tokenCaller(bearer), headers);
   const auth = yield* Auth;
   const presented = new Headers(headers);
   presented.delete("cookie");
@@ -71,15 +71,20 @@ const callerOf = Effect.fn("Identity.callerOf")(function* (headers: Headers) {
   if (bound === undefined) {
     return yield* new Forbidden({ message: "The session's active Organization is not one of yours." });
   }
-  return {
+  return withAgent({
     userId: session.user.id,
     organization: { id: bound.id, slug: bound.slug },
     credential: { kind: "session", id: session.session.id },
     role: bound.role,
     support: null,
     via: headers.has(AGENT_HEADER) ? "agent" : "cli",
-  } satisfies Caller;
+  } satisfies Caller, headers);
 });
+
+const withAgent = <C extends Caller>(caller: C, headers: Headers): C => {
+  const name = headers.get(AGENT_HEADER)?.trim().slice(0, 64);
+  return name === undefined || name === "" ? caller : { ...caller, agent: { name, mcp: headers.get(SURFACE_HEADER) === SURFACE_MCP } };
+};
 
 /** A dashboard request's signed-in user, acting in the Organization its URL names as a member or as support. */
 export const dashboardCaller = Effect.fn("Identity.dashboardCaller")(function* (headers: Headers, organizationSlug: string) {

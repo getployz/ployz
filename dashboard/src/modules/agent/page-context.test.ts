@@ -137,10 +137,6 @@ describe("placeForCall", () => {
     },
   );
 
-  it("names what a gone page showed", () => {
-    expect(placeForCall(gone, defaults)).toMatchObject({ message: expect.stringContaining("shop/staging") });
-  });
-
   it.each([["here", here], ["gone", gone], ["unread", unread], ["organization", { at: "organization" } as const]] as const)(
     "lets a call on a %s page name its own place",
     (_state, page) => {

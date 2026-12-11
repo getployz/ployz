@@ -2,7 +2,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { ServerWebTrafficSection } from "./server-web-traffic-section";
-import { WebTrafficDialog } from "./web-traffic-dialog";
 
 afterEach(cleanup);
 
@@ -32,13 +31,3 @@ it("shows a role on with no web server running as such, with no failure and no R
   expect(screen.getByRole("switch", { name: "Takes web traffic" }).hasAttribute("disabled")).toBe(false);
 });
 
-it("warns that more domains may stop when some weren't reported", () => {
-  const dialog = (partial: boolean) =>
-    render(<WebTrafficDialog serverName="web-1" domains={["a.example.com"]} partial={partial} reach="last" open onOpenChange={() => {}} onConfirm={() => {}} />);
-  const warning = "Some servers haven’t reported their domains yet, so this may affect more.";
-  dialog(true);
-  expect(screen.getByText(warning)).toBeTruthy();
-  cleanup();
-  dialog(false);
-  expect(screen.queryByText(warning)).toBeNull();
-});

@@ -83,6 +83,11 @@ pub struct Trusted {
     #[serde(default)]
     #[ts(optional)]
     pub user: Option<String>,
+    /// The agent `user` wrote through, as Cloud identified it: who the changes this write
+    /// stages are staged by. None for a person writing themselves.
+    #[serde(default)]
+    #[ts(optional)]
+    pub agent: Option<crate::StagingAgent>,
     /// Whether a human must approve a publication that destroys something, and what they
     /// approved.
     #[serde(default)]
@@ -286,6 +291,14 @@ impl Trusted {
         } else {
             Cow::Borrowed(self)
         }
+    }
+
+    pub(crate) fn staged_by(&self, who: &crate::Actor) -> Option<crate::StagedBy> {
+        Some(crate::StagedBy {
+            user: self.user.clone()?,
+            name: who.principal.clone()?,
+            agent: self.agent.clone(),
+        })
     }
 
     /// Whether the caller holds `permission`, as [`Self::admit`] checks it.
