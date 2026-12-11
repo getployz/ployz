@@ -18,7 +18,9 @@ use bollard::{
     models::{
         ContainerCreateBody, HostConfig, Mount, MountType, RestartPolicy, RestartPolicyNameEnum,
     },
+    query_parameters::EventsOptionsBuilder,
 };
+use futures_util::{StreamExt as _, stream::BoxStream};
 use rustix::fs::{IFlags, Mode, OFlags};
 use serde::Serialize;
 
@@ -151,12 +153,14 @@ impl CorrosionConfig {
             )
             .await?;
             let kept = service.clone();
+            let (docker, name) = (service.docker.clone(), self.container_name.clone());
             let keeper = tokio::spawn(keep(
                 move || {
                     let (service, files) = (kept.clone(), files.clone());
                     async move { service.start(&files).await }
                 },
                 KEEP_EVERY,
+                move || stops(&docker, &name),
             ));
             Ok(RunningCorrosion {
                 store: ReplicatedStore::new(api),
@@ -263,27 +267,65 @@ impl Drop for RunningCorrosion {
     }
 }
 
-/// How often a running daemon checks that its Corrosion container still runs.
-const KEEP_EVERY: Duration = Duration::from_secs(2);
+/// How often a running daemon checks that its Corrosion container still runs, besides
+/// each time Docker says it stopped.
+const KEEP_EVERY: Duration = Duration::from_secs(30);
+
+/// How often a starting daemon ensures Corrosion while it waits for it to answer.
+const START_ENSURE_EVERY: Duration = Duration::from_secs(2);
 
 /// Docker's `unless-stopped` policy restarts a Corrosion that crashed, not one someone
 /// stopped, and every read and write on this Machine goes through it. So while the
-/// daemon runs, it ensures the container again every `every`: one inspect a tick, and a
-/// start or create when it's gone. Bound: it ends when the daemon drops its
-/// [`RunningCorrosion`] or removes Corrosion.
-async fn keep<F, Fut>(ensure: F, every: Duration)
+/// daemon runs, it ensures the container again each time `stops` says it died or went,
+/// and every `every` in case Docker's events were missed: one inspect, and a start or
+/// create when it's gone. A closed `stops` opens again on the next tick. Bound: it ends
+/// when the daemon drops its [`RunningCorrosion`] or removes Corrosion.
+async fn keep<F, Fut, S>(ensure: F, every: Duration, stops: S)
 where
     F: Fn() -> Fut,
     Fut: Future<Output = Result<Ensure, Error>>,
+    S: Fn() -> BoxStream<'static, ()>,
 {
     let mut ticks = tokio::time::interval(every);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ticks.tick().await;
+    let mut stopped = stops();
+    let mut closed = false;
     let mut failing = false;
     loop {
-        ticks.tick().await;
+        let ticked = tokio::select! {
+            _ = ticks.tick() => true,
+            event = stopped.next() => {
+                if event.is_none() {
+                    stopped = futures_util::stream::pending().boxed();
+                    closed = true;
+                    continue;
+                }
+                false
+            }
+        };
+        if ticked && closed {
+            stopped = stops();
+            closed = false;
+        }
         report(ensure().await, &mut failing, every);
     }
+}
+
+/// Each time Docker says the container `name` died or was removed. Ends when Docker's
+/// event stream fails or closes.
+fn stops(docker: &Docker, name: &str) -> BoxStream<'static, ()> {
+    let filters = std::collections::HashMap::from([
+        ("type", vec!["container"]),
+        ("container", vec![name]),
+        ("event", vec!["die", "destroy"]),
+    ]);
+    let options = EventsOptionsBuilder::default().filters(&filters).build();
+    docker
+        .events(Some(options))
+        .take_while(|event| std::future::ready(event.is_ok()))
+        .map(|_| ())
+        .boxed()
 }
 
 fn report(ensured: Result<Ensure, Error>, failing: &mut bool, every: Duration) {
@@ -509,7 +551,7 @@ impl KeptProcess {
 }
 
 /// Polls until Corrosion answers, or returns false once `until` passes. The keeper only
-/// starts once it answers, so until then this ensures the container every [`KEEP_EVERY`]
+/// starts once it answers, so until then this ensures the container every [`START_ENSURE_EVERY`]
 /// itself: one stopped through Docker would otherwise hold the daemon until
 /// [`START_TIMEOUT`] (#3706). `until` is checked between steps, never cancelling an
 /// ensure, so a slow Docker can't cost a kept Corrosion its last probe.
@@ -525,7 +567,7 @@ where
     EFut: Future<Output = Result<Ensure, Error>>,
 {
     let mut failing = false;
-    let mut next_ensure = tokio::time::Instant::now() + KEEP_EVERY;
+    let mut next_ensure = tokio::time::Instant::now() + START_ENSURE_EVERY;
     loop {
         if ready().await {
             return true;
@@ -534,8 +576,8 @@ where
             return false;
         }
         if tokio::time::Instant::now() >= next_ensure {
-            report(ensure().await, &mut failing, KEEP_EVERY);
-            next_ensure = tokio::time::Instant::now() + KEEP_EVERY;
+            report(ensure().await, &mut failing, START_ENSURE_EVERY);
+            next_ensure = tokio::time::Instant::now() + START_ENSURE_EVERY;
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
@@ -728,6 +770,7 @@ mod tests {
                 async move { Ok(next) }
             },
             KEEP_EVERY,
+            || futures_util::stream::pending().boxed(),
         ));
         tokio::time::sleep(KEEP_EVERY * 3 + Duration::from_millis(1)).await;
         keeper.abort();
@@ -741,6 +784,32 @@ mod tests {
                 .collect::<Vec<_>>(),
             [Ensure::Keep, Ensure::Start, Ensure::Keep]
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn corrosion_stopped_through_docker_is_started_again_without_waiting_for_a_tick() {
+        let ensures = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = ensures.clone();
+        let (stop, stopped) = tokio::sync::mpsc::unbounded_channel::<()>();
+        let stopped = std::sync::Mutex::new(Some(stopped));
+        let keeper = tokio::spawn(keep(
+            move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                async { Ok(Ensure::Start) }
+            },
+            KEEP_EVERY,
+            move || match stopped.lock().unwrap().take() {
+                Some(stopped) => {
+                    tokio_stream::wrappers::UnboundedReceiverStream::new(stopped).boxed()
+                }
+                None => futures_util::stream::pending().boxed(),
+            },
+        ));
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        stop.send(()).unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(ensures.load(Ordering::SeqCst), 1);
+        keeper.abort();
     }
 
     #[test]
@@ -801,7 +870,7 @@ mod tests {
         let (replaced, elapsed) = start_with(true, None, true).await;
         assert!(replaced);
         assert!(
-            elapsed >= KEPT_READY_TIMEOUT && elapsed < KEPT_READY_TIMEOUT + KEEP_EVERY,
+            elapsed >= KEPT_READY_TIMEOUT && elapsed < KEPT_READY_TIMEOUT + START_ENSURE_EVERY,
             "{elapsed:?}"
         );
     }
@@ -857,7 +926,7 @@ mod tests {
         .unwrap();
         assert_eq!(ensures.get(), 1);
         assert!(
-            started.elapsed() <= KEEP_EVERY + Duration::from_secs(1),
+            started.elapsed() <= START_ENSURE_EVERY + Duration::from_secs(1),
             "{:?}",
             started.elapsed()
         );

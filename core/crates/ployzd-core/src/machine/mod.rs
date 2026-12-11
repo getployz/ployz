@@ -448,6 +448,16 @@ impl LocalMachineRecord {
             .collect()
     }
 
+    /// Trusted Members under WireGuard key `public_key`: a deleted one refuses every row
+    /// under that key.
+    pub(crate) fn members_keyed(&self, public_key: WireGuardPublicKey) -> Vec<MachineId> {
+        self.trusted_machines
+            .iter()
+            .filter(|member| member.public_key == public_key)
+            .map(|member| member.id)
+            .collect()
+    }
+
     /// Whether an installed WireGuard peer no accepted row names may stay. `answered` holds
     /// the IDs a complete snapshot has an accepted row or a removal for, and is `None` while
     /// the store can't say who left. A record that doesn't filter peers keeps the peer until

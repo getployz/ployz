@@ -68,6 +68,7 @@ pub struct ReplicatedStore {
     api: ApiClient,
     authority: Option<RecordOwner>,
     machine_publication: Arc<tokio::sync::Mutex<()>>,
+    certificates: Arc<super::certificate::DecodedCertificates>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -354,10 +355,8 @@ fn registration_upsert(row: &RegisterRow) -> Result<Statement, Error> {
     ))
 }
 
-#[cfg(any(test, feature = "test-support"))]
 pub const SEALING_PUBLIC_KEY_CLUSTER_KEY: &str = "sealing_public_key";
 const BACKUP_BUCKET_PREFIX: &str = "backup_bucket/";
-#[cfg(any(test, feature = "test-support"))]
 pub const SEALING_AWAITS_RECOVERY_CLUSTER_KEY: &str = "sealing_awaits_recovery";
 
 pub(super) const CLUSTER_SEALING_QUERY: &str = "SELECT \
@@ -476,6 +475,7 @@ impl ReplicatedStore {
             api,
             authority: None,
             machine_publication: Arc::new(tokio::sync::Mutex::new(())),
+            certificates: Arc::default(),
         }
     }
 
@@ -531,7 +531,12 @@ impl ReplicatedStore {
         Ok(())
     }
 
+    /// Write the Cluster network unless the store already holds it, so a publisher's tick
+    /// costs a read, not a Corrosion transaction.
     pub async fn publish_cluster_network(&self, network: Ipv4Net) -> Result<(), Error> {
+        if matches!(self.cluster_network().await, Ok(Some(held)) if held == network) {
+            return Ok(());
+        }
         self.api
             .execute([Statement::new(
                 "INSERT INTO cluster (key, value) VALUES ('network', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
@@ -568,6 +573,12 @@ impl ReplicatedStore {
     }
 
     pub async fn publish_sealing_public_key(&self, key: SealingPublicKey) -> Result<(), Error> {
+        if self
+            .holds_cluster_key(SEALING_PUBLIC_KEY_CLUSTER_KEY)
+            .await?
+        {
+            return Ok(());
+        }
         self.api
             .execute([Statement::new(
                 "INSERT INTO cluster (key, value) VALUES ('sealing_public_key', ?) ON CONFLICT (key) DO NOTHING",
@@ -633,6 +644,12 @@ impl ReplicatedStore {
         &self,
         key: SealingPublicKey,
     ) -> Result<(), Error> {
+        if self
+            .holds_cluster_key(SEALING_AWAITS_RECOVERY_CLUSTER_KEY)
+            .await?
+        {
+            return Ok(());
+        }
         self.api
             .execute([Statement::new(
                 "INSERT INTO cluster (key, value) VALUES ('sealing_awaits_recovery', ?) ON CONFLICT (key) DO NOTHING",
@@ -691,6 +708,17 @@ impl ReplicatedStore {
             "Sealing public key awaiting recovery",
         )
         .await
+    }
+
+    async fn holds_cluster_key(&self, key: &str) -> Result<bool, Error> {
+        let query = self
+            .api
+            .query(Statement::new(
+                "SELECT value FROM cluster WHERE key = ?",
+                [json!(key)],
+            ))
+            .await?;
+        Ok(!query.rows(["value"])?.is_empty())
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -962,8 +990,11 @@ impl ReplicatedStore {
     /// The Machine `id` as [`Self::machines`] accepts it, reading every row only when this
     /// Machine's record doesn't already trust it as a Member.
     pub async fn peer(&self, id: &MachineId) -> Result<Option<Machine>, Error> {
-        if let Some(member) = self.pinned_row(id).await? {
-            self.refresh_removed_members().await?;
+        if let Some(member) = self.pinned_row(id).await?
+            && let Some(owner) = &self.authority
+        {
+            let sharing = owner.record().members_keyed(member.public_key);
+            self.record_removed_ids(owner, &sharing).await?;
             if self.trusts_member(&member) {
                 return Ok(Some(member));
             }
@@ -1003,8 +1034,17 @@ impl ReplicatedStore {
     async fn record_removed(&self, owner: &RecordOwner, rows: &[Machine]) -> Result<(), Error> {
         let listed = rows.iter().map(|machine| machine.id).collect();
         let unlisted = owner.record().unlisted_members(&listed);
+        self.record_removed_ids(owner, &unlisted).await
+    }
+
+    /// Record as removed each of `ids` whose row this store shows deleted.
+    async fn record_removed_ids(
+        &self,
+        owner: &RecordOwner,
+        ids: &[MachineId],
+    ) -> Result<(), Error> {
         let removed: Vec<_> = self
-            .removed_machines(&unlisted)
+            .removed_machines(ids)
             .await?
             .into_iter()
             .map(|id| crate::machine::RemovedMember {
@@ -1710,6 +1750,8 @@ impl ReplicatedStore {
             };
             rows.push((hostname, encoded.to_owned()));
         }
+        self.certificates
+            .keep_only(&rows.iter().map(|(hostname, _)| hostname).collect());
         decode_observations(
             rows,
             RowPolicy::Skip {
@@ -1719,7 +1761,10 @@ impl ReplicatedStore {
                 if is_incomplete_document(encoded) {
                     return Ok(None);
                 }
-                Ok(Some((hostname.clone(), CertificateRow::decode(encoded)?)))
+                Ok(Some((
+                    hostname.clone(),
+                    self.certificates.decode(hostname, encoded)?,
+                )))
             },
         )
     }

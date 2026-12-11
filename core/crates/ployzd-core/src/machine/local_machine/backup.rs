@@ -123,6 +123,9 @@ struct HeldBucket {
     digest: RecordDigest,
 }
 
+/// The longest a Machine waits between two sweeps of the bucket's Volumes it doesn't hold.
+const SWEEP_CYCLE_HOURS: usize = 24;
+
 impl HeldBucket {
     fn floor(&self) -> Record<RecordDigest> {
         Record {
@@ -587,7 +590,12 @@ impl LocalMachine {
         };
         let keys = key.backup_keys();
         let volumes = self.baton_volumes().await?;
-        for volume in opened.bucket.volumes().await.map_err(BackupError::Bucket)? {
+        let listed = if self.sweep_turn(SystemTime::now()) {
+            opened.bucket.volumes().await.map_err(BackupError::Bucket)?
+        } else {
+            Vec::new()
+        };
+        for volume in listed {
             if volumes.iter().any(|(origin, _)| *origin == volume) {
                 continue;
             }
@@ -605,6 +613,39 @@ impl LocalMachine {
                 .await;
         }
         self.refresh_holds(&opened, &keys, &mut absent, true).await
+    }
+
+    /// Whether this hour is this Machine's turn to tidy the bucket's Volumes it doesn't
+    /// hold. Members take turns in ID order over at most [`SWEEP_CYCLE_HOURS`] hours, so a
+    /// Cluster lists the bucket a few times an hour rather than once per Member, and every
+    /// Machine still sweeps at least once a cycle however many rows outlive their Machines.
+    /// Views that disagree cost at most a skipped or doubled turn. Without a Machines view,
+    /// every hour is its turn.
+    fn sweep_turn(&self, now: SystemTime) -> bool {
+        let Some(viewed) = self
+            .machines
+            .as_ref()
+            .and_then(crate::corrosion::MachineView::current)
+        else {
+            return true;
+        };
+        let mut ids: Vec<_> = viewed
+            .observations
+            .iter()
+            .map(|machine| machine.id)
+            .collect();
+        ids.sort_unstable();
+        let own = self.record().id();
+        let Some(turn) = ids.iter().position(|id| *id == own) else {
+            return true;
+        };
+        let hour = now
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+            / 3600;
+        let cycle = ids.len().min(SWEEP_CYCLE_HOURS) as u64;
+        hour % cycle == turn as u64 % cycle
     }
 
     async fn after_upload(

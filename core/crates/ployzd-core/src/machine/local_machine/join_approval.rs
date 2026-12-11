@@ -10,6 +10,29 @@ use ployz_core::{
 
 use super::{Error, LocalMachine};
 
+/// Peers a join approval names beyond those it must pin. A joiner learns every other Member
+/// from that Member's own approval, so the approval stays small however large the Cluster.
+const BOOTSTRAP_SEEDS: usize = 8;
+
+/// The peers a joiner starts from: this Machine, every peer the joiner could not admit by
+/// that peer's own approval under `keys`, such as a founder, which has none, and up to
+/// [`BOOTSTRAP_SEEDS`] more.
+fn bootstrap(
+    own: MachineId,
+    peers: &[Machine],
+    keys: &ployz_core::authority::TrustedKeys,
+    cluster: ployz_core::SealingPublicKey,
+) -> Vec<join::JoinAllocation> {
+    let (pinned, seeds): (Vec<_>, Vec<_>) = peers
+        .iter()
+        .partition(|peer| peer.id == own || !peer.admitted_by(keys, Some(cluster)));
+    pinned
+        .into_iter()
+        .chain(seeds.into_iter().take(BOOTSTRAP_SEEDS))
+        .map(Into::into)
+        .collect()
+}
+
 /// What entering a join found for one Machine.
 pub(crate) enum Entered {
     /// An earlier entry already answered this request; the answer stands.
@@ -434,6 +457,7 @@ impl LocalMachine {
             .map_err(Error::JoinRecord)?
             .map(|key| key.public_key())
             .ok_or(Error::JoinRefused(AuthorityRefusal::NoClusterIdentity))?;
+        let bootstrap = bootstrap(record.id(), peers, &record.trusted_keys(), cluster);
         let issued_at = Timestamp::now();
         self.approvals
             .draft_join(
@@ -454,7 +478,7 @@ impl LocalMachine {
                         .map(|held| held.grant.clone())
                         .collect(),
                     admitting_machines: vec![record.id()],
-                    bootstrap: peers.iter().map(Into::into).collect(),
+                    bootstrap,
                     issued_at,
                     expires_at: issued_at
                         .plus(ployz_core::authority::validity::MAX_LIFETIME_MILLIS),
@@ -465,5 +489,81 @@ impl LocalMachine {
                 adding_cli_until,
             )
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ployz_core::{
+        MachineName, WireGuardPublicKey,
+        authority::{Signer, TrustedKeys},
+    };
+
+    use super::*;
+    use crate::machine::test_support::ApprovingCluster;
+
+    fn peer(cluster: &ApprovingCluster, octet: u8, signer: Option<&Signer>) -> Machine {
+        let mut machine = Machine {
+            id: MachineId::random(),
+            name: MachineName::parse(format!("peer-{octet}")).unwrap(),
+            subnet: format!("10.210.{octet}.0/24").parse().unwrap(),
+            public_key: WireGuardPublicKey([octet; 32]),
+            ..cluster.admitting.clone()
+        };
+        if let Some(signer) = signer {
+            let issued_at = Timestamp::now();
+            let body = JoinApproval {
+                cluster: cluster.sealing_key.public_key(),
+                machine: (&machine).into(),
+                network: "10.210.0.0/16".parse().unwrap(),
+                sealing_recipient: machine.public_key,
+                devices: vec![signer.public().into()],
+                passkeys: Vec::new(),
+                grants: Vec::new(),
+                admitting_machines: vec![cluster.admitting.id],
+                bootstrap: Vec::new(),
+                issued_at,
+                expires_at: issued_at.plus(60_000),
+                signer: DeviceKey::from(signer.public()).into(),
+                proposal: None,
+            };
+            machine.join_approval = Some(Signed::sign(&body, signer).unwrap());
+        }
+        machine
+    }
+
+    #[test]
+    fn a_join_pins_every_peer_it_cannot_admit_and_caps_the_rest() {
+        let cluster = ApprovingCluster::new(1);
+        let gone = Signer::from_seed(&[9; 32]);
+        let founder = peer(&cluster, 2, None);
+        let under_removed_key = peer(&cluster, 3, Some(&gone));
+        let approved: Vec<_> = (10..30)
+            .map(|octet| peer(&cluster, octet, Some(&cluster.signer)))
+            .collect();
+        let peers: Vec<_> = [
+            cluster.admitting.clone(),
+            founder.clone(),
+            under_removed_key.clone(),
+        ]
+        .into_iter()
+        .chain(approved.iter().cloned())
+        .collect();
+        let keys = TrustedKeys::new([cluster.device()], [], []);
+
+        let named: Vec<_> = bootstrap(
+            cluster.admitting.id,
+            &peers,
+            &keys,
+            cluster.sealing_key.public_key(),
+        )
+        .into_iter()
+        .map(|allocation| allocation.id)
+        .collect();
+
+        for pinned in [&cluster.admitting, &founder, &under_removed_key] {
+            assert!(named.contains(&pinned.id), "{} was left out", pinned.name);
+        }
+        assert_eq!(named.len(), 3 + BOOTSTRAP_SEEDS);
     }
 }

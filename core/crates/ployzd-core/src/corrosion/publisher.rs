@@ -362,5 +362,5 @@ async fn row_is_stale(
     let Some(machine) = publishable_machine(&record, overlay) else {
         return false;
     };
-    !snapshot.observations.contains(&machine)
+    snapshot.get(&machine.id) != Some(&machine)
 }

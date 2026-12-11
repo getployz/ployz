@@ -480,10 +480,7 @@ impl LocalMachine {
             Err(error) => return Answer::Silent(inline(&error)),
         };
         let asked = async {
-            ployz_core::http_client_builder()
-                .connect_timeout(ASK_CONNECT)
-                .timeout(ASK_TIMEOUT)
-                .build()?
+            ask_client()?
                 .post(mirror_url(address, VOLUME_SEND_PORT))
                 .json(&Ask {
                     name: name.clone(),
@@ -541,6 +538,14 @@ impl LocalMachine {
     }
 
     pub(super) async fn machine_address(&self, id: &MachineId) -> Result<ManagementAddress, Error> {
+        if let Some(address) = self
+            .machines
+            .as_ref()
+            .and_then(crate::corrosion::MachineView::current)
+            .and_then(|viewed| viewed.get(id).map(ployz_core::Machine::management_address))
+        {
+            return Ok(address);
+        }
         self.replicated()?
             .machines()
             .await?
@@ -550,6 +555,19 @@ impl LocalMachine {
             .map(|machine| machine.management_address())
             .ok_or_else(|| refused(format!("no Server {id} is in this Cluster")))
     }
+}
+
+/// The one client every Mirror ask goes through, so asks reuse its connections.
+fn ask_client() -> reqwest::Result<&'static reqwest::Client> {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client);
+    }
+    let built = ployz_core::http_client_builder()
+        .connect_timeout(ASK_CONNECT)
+        .timeout(ASK_TIMEOUT)
+        .build()?;
+    Ok(CLIENT.get_or_init(|| built))
 }
 
 fn listed(

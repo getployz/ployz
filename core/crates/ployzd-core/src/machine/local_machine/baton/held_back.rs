@@ -64,17 +64,14 @@ impl LocalMachine {
         else {
             return PeersSay::NoAnswer;
         };
-        let replicated = &replicated;
         let asks = machines
             .observations
             .into_iter()
             .filter(|machine| machine.id != me)
             .map(|machine| async move {
-                let status = async {
-                    let peer = replicated.peer(&machine.id).await.ok()??;
-                    crate::mesh_peer::baton_status(peer.management_address(), PEER_ASK).await
-                };
-                (machine.id, status.await)
+                let status =
+                    crate::mesh_peer::baton_status(machine.management_address(), PEER_ASK).await;
+                (machine.id, status)
             });
         first_skip(asks, birth, (me, own), deadline).await
     }
