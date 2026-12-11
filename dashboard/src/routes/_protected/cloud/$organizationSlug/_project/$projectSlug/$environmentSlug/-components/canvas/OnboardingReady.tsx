@@ -141,7 +141,7 @@ function titleOf(phase: Phase, label: string) {
     case "settling": return `Deploying ${label}`;
     case "failed": return `${label} didn't deploy`;
     case "attention": return `${label} is deployed`;
-    case "live": return `${label} is live`;
+    case "live": return phase.url ? `${label} is live` : `${label} is running`;
   }
 }
 
@@ -219,14 +219,9 @@ function Waiting({ children }: { children: string }) {
 function Live({ label, url, finishing, onFinish }: { label: string; url: string | null; finishing: boolean; onFinish: () => void }) {
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center gap-3">
-        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-full bg-success text-background animate-in zoom-in-50 duration-500">
-          <CheckIcon className="size-4" />
-        </span>
-        <p className="text-sm text-muted-foreground">{url ? "Deployed and serving HTTPS." : `${label} is running.`}</p>
-      </div>
       {url ? (
-        <div className="flex items-center gap-2 rounded-md border bg-muted p-2 pl-3">
+        <div className="flex items-center gap-2 rounded-md border bg-muted p-2 pl-3 animate-in fade-in-0 zoom-in-95 duration-500">
+          <CheckIcon aria-hidden className="size-4 shrink-0 text-success" />
           <span className="min-w-0 flex-1 truncate font-mono text-sm">{url.replace(/^https:\/\//u, "")}</span>
           <CopyButton value={url} variant="ghost" />
         </div>
