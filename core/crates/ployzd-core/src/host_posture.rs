@@ -204,15 +204,11 @@ enum AptToken {
 fn apt_tokens(text: &str) -> Option<Vec<AptToken>> {
     let mut tokens = Vec::new();
     let mut chars = text.chars().peekable();
-    let mut line_start = true;
     while let Some(char) = chars.next() {
         match char {
-            '\n' => {
-                line_start = true;
-                continue;
-            }
-            char if char.is_whitespace() => continue,
-            '#' if line_start => {
+            char if char.is_whitespace() => {}
+            // apt reads `#` anywhere outside a string as a comment, or as a directive.
+            '#' => {
                 let line: String =
                     std::iter::from_fn(|| chars.next_if(|char| *char != '\n')).collect();
                 if line.starts_with("clear") || line.starts_with("include") {
@@ -256,7 +252,6 @@ fn apt_tokens(text: &str) -> Option<Vec<AptToken>> {
                 tokens.push(AptToken::Word(word));
             }
         }
-        line_start = false;
     }
     Some(tokens)
 }
@@ -342,6 +337,7 @@ fn timer_enabled(root: &Path, timer: &str) -> Option<bool> {
         "etc/systemd/system",
         "usr/lib/systemd/system",
         "lib/systemd/system",
+        "run/systemd/system",
     ] {
         wanted |= exists(root.join(dir).join("timers.target.wants").join(timer))?;
     }

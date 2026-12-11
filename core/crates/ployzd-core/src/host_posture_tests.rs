@@ -142,6 +142,28 @@ fn apt_upgrades_need_the_setting_the_program_and_the_timer() {
     );
 
     let host = ubuntu_with_unattended_upgrades();
+    host.file(
+        "etc/apt/apt.conf.d/99clear",
+        "APT::Periodic::Unattended-Upgrade \"1\"; #clear APT::Periodic;\n",
+    );
+    assert_eq!(
+        host.posture().automatic_updates,
+        None,
+        "a #clear after a setting"
+    );
+
+    let host = ubuntu_with_unattended_upgrades();
+    host.file(
+        "etc/apt/apt.conf.d/99note",
+        "APT::Periodic::Verbose \"1\"; # a comment\n",
+    );
+    assert_eq!(
+        host.posture().automatic_updates,
+        Some(true),
+        "a trailing # comment"
+    );
+
+    let host = ubuntu_with_unattended_upgrades();
     host.file("etc/apt/apt.conf", "APT { Periodic { Enable \"0\"; }; };\n");
     assert_eq!(
         host.posture().automatic_updates,
@@ -187,6 +209,17 @@ fn dnf_automatic_installs_only_through_its_install_timer_or_apply_updates() {
         "[commands]\napply_updates = yes\n",
     );
     assert_eq!(host.posture().automatic_updates, Some(true));
+
+    let host = Host::new();
+    host.file("etc/dnf/dnf.conf", "").file(
+        "run/systemd/system/timers.target.wants/dnf-automatic-install.timer",
+        "",
+    );
+    assert_eq!(
+        host.posture().automatic_updates,
+        Some(true),
+        "enabled for this boot only"
+    );
 
     let host = Host::new();
     host.file("etc/dnf/dnf.conf", "").file(
