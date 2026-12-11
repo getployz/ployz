@@ -331,6 +331,7 @@ impl Fleet {
                     publishes.push(receiver);
                     sender
                 },
+                ployzd_core::ingress::RouteHints::default(),
                 self.shutdown.clone(),
             ));
         }

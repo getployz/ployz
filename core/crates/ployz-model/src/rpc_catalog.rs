@@ -126,6 +126,7 @@ macro_rules! rpc_catalog {
                 ReadLiveRoutes: (read_live_routes, ReadLiveRoutesRequest, LiveRoutesRead, READ_LIVE_ROUTES_CAPABILITY, "ployz.serving.routes.live.v1", Cluster, Operator),
                 ReadRoutedAddresses: (read_routed_addresses, ReadRoutedAddressesRequest, RoutedAddresses, READ_ROUTED_ADDRESSES_CAPABILITY, "ployz.serving.routed-addresses.v1", Cluster, Operator),
                 ReadRoutedCopies: (read_routed_copies, ReadRoutedCopiesRequest, RoutedCopies, READ_ROUTED_COPIES_CAPABILITY, "ployz.serving.routed.v1", Cluster, Operator),
+                PushRouteHint: (push_route_hint, PushRouteHintRequest, PushRouteHintResponse, PUSH_ROUTE_HINT_CAPABILITY, "ployz.serving.routes.hint.v1", Cluster, Operator),
                 SetIngressDoors: (set_ingress_doors, SetIngressDoorsRequest, IngressDoorsSet, SET_INGRESS_DOORS_CAPABILITY, "ployz.ingress.doors.v1", Cluster, Operator),
                 SetPrivateAccess: (set_private_access, SetPrivateAccessRequest, PrivateAccessSet, SET_PRIVATE_ACCESS_CAPABILITY, "ployz.private-access.v1", Cluster, Operator),
                 SetBackupBucket: (set_backup_bucket, SetBackupBucketRequest, BackupBucketSet, SET_BACKUP_BUCKET_CAPABILITY, "ployz.backup.bucket.v1", Cluster, Operator),

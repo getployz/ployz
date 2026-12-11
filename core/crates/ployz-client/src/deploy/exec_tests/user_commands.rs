@@ -109,6 +109,10 @@ impl CopyLifecycle for Recording {
             .read_live_routes(observer, questions, within)
             .await
     }
+
+    async fn push_route_hints(&self, proxies: &[MachineId], observations: &[ContainerObservation]) {
+        self.fake.push_route_hints(proxies, observations).await;
+    }
 }
 
 impl DeployOperations for Recording {

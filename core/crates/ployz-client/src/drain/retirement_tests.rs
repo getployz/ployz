@@ -283,6 +283,13 @@ impl CopyLifecycle for Cluster {
             },
         ))
     }
+
+    async fn push_route_hints(
+        &self,
+        _proxies: &[MachineId],
+        _observations: &[ContainerObservation],
+    ) {
+    }
 }
 
 fn copy_on(machine: &Machine, hex: char, rotation: CopyRotation) -> ContainerObservation {

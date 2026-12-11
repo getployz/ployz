@@ -467,6 +467,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
     // later rotation change, so the group does not publish.
     let mut unconfirmed = None;
     let mut unlisting = Vec::new();
+    let mut out_observations = Vec::new();
     let mut fenced = Vec::new();
     let proxy_wait = shared
         .plan
@@ -474,10 +475,15 @@ pub(super) async fn publish_group<C: MachineOperations>(
         .await;
     for (copy, sent) in outs.into_iter().zip(sent) {
         match sent {
-            Ok(Ok(sent)) if proxy_wait.skips(&copy, EmptyPolicy::RequireOtherIn, sent) => {
+            Ok(Ok(sent)) if proxy_wait.skips(&copy, EmptyPolicy::RequireOtherIn, sent.sent) => {
                 fenced.push(copy);
             }
-            Ok(Ok(_)) => unlisting.push(copy),
+            Ok(Ok(sent)) => {
+                if let Some(observation) = sent.observation {
+                    out_observations.push(*observation);
+                }
+                unlisting.push(copy);
+            }
             Ok(Err(refusal)) => {
                 shared.report.unfinished_removal(
                     progress,
@@ -509,6 +515,14 @@ pub(super) async fn publish_group<C: MachineOperations>(
         }
     }
     if !unlisting.is_empty() {
+        let proxies = shared.plan.ingress_proxies();
+        if !proxies.is_empty() && !out_observations.is_empty() {
+            tokio::select! {
+                biased;
+                () = cancellation.cancelled() => {}
+                () = client.push_route_hints(proxies, &out_observations) => {}
+            }
+        }
         let unlisted = cleanup::Listed {
             ids: unlisting.iter().map(|copy| copy.container_id).collect(),
             publishes_hostname: unlisting.iter().any(|copy| copy.publishes_hostname),
@@ -743,8 +757,8 @@ pub(super) async fn route_new<C: MachineOperations>(
                 let run = shared.plan.run();
                 let error =
                     match cleanup::bring_in(client, &copy, Some(run.clone()), Some(run)).await {
-                        Ok(brought) => match brought.not_in() {
-                            Ok(()) => return Ok(()),
+                        Ok(brought) => match brought.into_observation() {
+                            Ok(observation) => return Ok(observation),
                             Err(NotIn::Health(health)) => health_error(*container_id, health, spec),
                             Err(NotIn::OlderThanIn(_)) => ExecutionError::NewerServing {
                                 service: service.clone(),
@@ -759,7 +773,17 @@ pub(super) async fn route_new<C: MachineOperations>(
             }),
     )
     .await;
-    brought.into_iter().collect::<Result<Vec<()>, _>>()?;
+    let observations = brought
+        .into_iter()
+        .collect::<Result<Vec<ployz_core::ContainerObservation>, _>>()?;
+    let proxies = shared.plan.ingress_proxies();
+    if !proxies.is_empty() && !observations.is_empty() {
+        tokio::select! {
+            biased;
+            () = cancellation.cancelled() => return Err(Published::Cancelled),
+            () = client.push_route_hints(proxies, &observations) => {}
+        }
+    }
     let ids = cleanup::Listed {
         ids: new.iter().map(|(_, _, id)| *id).collect(),
         publishes_hostname: any_publishes_hostname(operations, new),

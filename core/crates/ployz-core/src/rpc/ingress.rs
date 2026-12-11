@@ -250,6 +250,18 @@ pub enum Routed {
     PossiblyIn,
 }
 
+/// Push fresher Container observations to an Ingress Proxy so it can reload Caddy
+/// without waiting for Corrosion gossip.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PushRouteHintRequest {
+    #[serde(default)]
+    pub containers: Vec<ContainerObservation>,
+}
+
+/// The proxy accepted the hint batch.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PushRouteHintResponse {}
+
 /// One way into a Machine's Ingress Proxy. An unknown Door from a newer client
 /// reads as `Unrecognized`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize, TS)]

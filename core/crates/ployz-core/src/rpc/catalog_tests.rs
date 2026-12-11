@@ -519,6 +519,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "PushRouteHint",
+        "push_route_hint",
+        "ployz.serving.routes.hint.v1",
+        "Cluster",
+        "Operator",
+        "Unary",
+    ),
+    (
         "SetIngressDoors",
         "set_ingress_doors",
         "ployz.ingress.doors.v1",

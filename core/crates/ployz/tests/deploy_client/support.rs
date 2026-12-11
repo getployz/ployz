@@ -1687,6 +1687,12 @@ impl FakeMachine for DeployService {
     ) -> Result<Response<OpaquePayload>, Status> {
         unused()
     }
+    async fn push_route_hint(
+        &self,
+        _request: Request<OpaquePayload>,
+    ) -> Result<Response<OpaquePayload>, Status> {
+        reply(ployz_core::PushRouteHintResponse {})
+    }
     async fn prune_images(
         &self,
         _request: Request<OpaquePayload>,

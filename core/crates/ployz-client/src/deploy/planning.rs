@@ -133,6 +133,8 @@ pub struct DeployPlan {
 pub(super) struct Facts {
     /// Every snapshot Machine's name, so a report names a Machine the plan places nothing on.
     pub(super) machine_names: BTreeMap<MachineId, ployz_core::MachineName>,
+    /// Live Ingress Proxy Machines from the snapshot to receive best-effort route hints.
+    pub(super) ingress_proxies: Vec<MachineId>,
     /// The Services this Deploy takes out wherever they run: each named removal the
     /// snapshot observed, and each Service it prunes.
     pub(super) retiring: BTreeSet<QualifiedService>,
@@ -1093,6 +1095,16 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
         registry_logins: std::collections::BTreeMap::new(),
         facts: Facts {
             machine_names: super::progress::machine_names(snapshot),
+            ingress_proxies: snapshot
+                .machines
+                .iter()
+                .filter(|machine| {
+                    machine.machine.accepts_ingress
+                        && machine.membership == MembershipObservation::Up
+                        && machine.invites_rpc()
+                })
+                .map(|machine| machine.machine.id)
+                .collect(),
             retiring: planned.retiring.into_iter().collect(),
             unobserved_containers: snapshot.listing_gaps().map(|gap| gap.machine).collect(),
             serving: snapshot

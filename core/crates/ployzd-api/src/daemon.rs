@@ -320,6 +320,7 @@ impl Daemon {
         };
         let (route_publishes, published_routes) =
             tokio::sync::watch::channel(ployzd_core::ingress::PublishedRoutes::default());
+        let route_hints = ployzd_core::ingress::RouteHints::default();
         let serving_local = planes::serving_local(
             local.clone(),
             containers.clone(),
@@ -369,7 +370,8 @@ impl Daemon {
             .with_builds(builds)
             .with_local(serving_local.clone())
             .with_image_ingest(Arc::clone(&ingest))
-            .with_published_routes(published_routes.clone());
+            .with_published_routes(published_routes.clone())
+            .with_route_hints(route_hints.clone());
         if let Some(link) = &link {
             machine_api = machine_api.with_machines(link.view.clone());
         }
@@ -552,6 +554,7 @@ impl Daemon {
                                 (ContainerMode::Auto, None) => CaddyHost::DockerUnavailable,
                             },
                             route_publishes,
+                            route_hints,
                             shutdown.clone(),
                         )
                     },
