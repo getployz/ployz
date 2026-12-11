@@ -18,7 +18,7 @@ const RESTART: &str = "then `systemctl restart docker` and `systemctl restart pl
 
 /// Why Ployz reads the running dockerd as not filtering IPv6 with ip6tables, as it
 /// saw it. Each one fails closed and names the step that clears it.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Ipv6Off {
     /// `/proc` couldn't be read to look for dockerd.
     UnreadableProc,
@@ -58,14 +58,14 @@ pub(super) enum Ipv6Off {
     NoDockerUserChain,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Setting {
     Iptables,
     Ip6tables,
     Backend(String),
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Source {
     Flag,
     File(PathBuf),
@@ -180,11 +180,29 @@ impl Setting {
     }
 }
 
-/// The setting that keeps the running dockerd's forwarded IPv4 out of iptables, as the
-/// operator finds it, or `None` when none does or Ployz can't read dockerd's settings.
-pub(super) fn ipv4_off() -> Option<String> {
-    let (_, args) = dockerd().ok()?;
-    ipv4_off_in(&args, &Host)
+/// The one dockerd running as root in this PID namespace, found once per firewall pass.
+pub(super) struct Dockerd {
+    pid: String,
+    args: Vec<String>,
+}
+
+impl Dockerd {
+    pub(super) fn find() -> Result<Self, Ipv6Off> {
+        let (pid, args) = dockerd()?;
+        Ok(Self { pid, args })
+    }
+
+    /// The setting that keeps this dockerd's forwarded IPv4 out of iptables, as the
+    /// operator finds it, or `None` when none does.
+    pub(super) fn ipv4_off(&self) -> Option<String> {
+        ipv4_off_in(&self.args, &Host)
+    }
+
+    /// Fail-closed: an unreadable config, a config changed since dockerd started or a
+    /// value Docker would reject all count as off, each with the cause Ployz saw.
+    pub(super) fn filters_ipv6(&self) -> Result<(), Ipv6Off> {
+        filters_ipv6(&self.pid, &self.args, &Host)
+    }
 }
 
 fn ipv4_off_in(args: &[String], files: &impl Files) -> Option<String> {
@@ -217,14 +235,6 @@ fn when(nanos: i128) -> String {
             || "an unknown time".to_owned(),
             |at| at.format("%Y-%m-%d %H:%M:%S UTC").to_string(),
         )
-}
-
-/// Fail-closed: no single root dockerd, an unreadable config, a config changed
-/// since dockerd started or a value Docker would reject all count as off, each
-/// with the cause Ployz saw.
-pub(super) fn docker_filters_ipv6() -> Result<(), Ipv6Off> {
-    let (pid, args) = dockerd()?;
-    filters_ipv6(&pid, &args, &Host)
 }
 
 /// The files `filters_ipv6` looks at, so tests can stand in for the host.

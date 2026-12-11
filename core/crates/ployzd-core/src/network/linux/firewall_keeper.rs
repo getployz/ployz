@@ -9,8 +9,8 @@ use crate::network::{
 };
 
 /// How long another tool's firewall change may shadow the mesh before the
-/// rules are applied again.
-pub(super) const FIREWALL_INTERVAL: Duration = Duration::from_secs(60);
+/// rules are applied again. A pass that finds them in place costs two listings.
+pub(super) const FIREWALL_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 /// Why the bridge stays IPv4-only when Docker doesn't filter IPv6, told before the
 /// fence would need it, since without the fence no later check runs (#3377). It

@@ -814,8 +814,9 @@ that routed this call`, or `target Machine RPC timed out` if it gives up first; 
 still names the cause.
 
 Something between your servers, often a provider's network or a VPN with a smaller packet size,
-drops packets above a size. From 0.3.7, each server checks every minute that a full-size packet
-reaches each other server. When it doesn't, the server finds the largest size that does and sends
+drops packets above a size. From 0.3.7, each server checks every 5 minutes, and at once for a
+server that just joined, that a full-size packet reaches each other server. When it doesn't, the
+server finds the largest size that does and sends
 to that server in packets of that size, so nothing fails. `ployz server show` on that server then
 lists the peer with its smaller size, as in `peer = web-2 0.4 ms, mtu 1310`; a peer at full size
 shows no size. The server tries full
@@ -825,7 +826,7 @@ size again every 10 minutes and goes back to it once the path carries it, loggin
 The warning above means even 1280-byte packets, the smallest IPv6 allows, are lost, so Ployz can't
 work around it. Ask your provider why UDP packets on port 51820 above that size are dropped between
 the two servers, or move one of them. Once full-size packets cross again, the warning goes away
-within a minute. A server on 0.3.6 or earlier doesn't check, so it can't name the cause; a call
+within 5 minutes. A server on 0.3.6 or earlier doesn't check, so it can't name the cause; a call
 routed through it says `target Machine RPC timed out` instead.
 
 ## The server a command entered by can't reach another
@@ -864,19 +865,21 @@ Before 0.4.0 these commands said only that `web-3` didn't answer.
 
 Ployz keeps its own iptables rules first in `INPUT` and Docker's `DOCKER-USER` chain. A tool that
 later inserts rules above them or flushes them, such as ufw-docker, `firewall-cmd --reload` or a
-security agent, can cut services off from other servers. Ployz applies its rules again every
-minute, so traffic returns within a minute with no restart.
+security agent, can cut services off from other servers. Ployz checks its rules every 5 minutes
+and puts back whatever is missing or out of place, so traffic returns within 5 minutes with no
+restart. A check that finds everything in place changes nothing.
 
 When a rule Ployz keeps first was missing or no longer first, `journalctl -u ployz` names it, as in
 `restored firewall rules that were missing or no longer first: filter DOCKER-USER: -i ployz-wg -o ployz -j ACCEPT`.
 The line also names the TCP clamp on `ployz-wg` when it was missing. It doesn't name rules inside
-Ployz's own `PLOYZ-` chains, which Ployz rewrites whole each minute, or its NAT rule, which Docker
-moves down every time it creates a network or restarts. When the line repeats every minute,
-something keeps rewriting the firewall. Find it and have it add its rules below Ployz's.
+Ployz's own `PLOYZ-` chains, which Ployz rewrites whole whenever another tool changed them, or its
+NAT rule, which Docker moves down every time it creates a network or restarts. When the line
+repeats at every check, something keeps rewriting the firewall. Find it and have it add its
+rules below Ployz's.
 
 If iptables fails, for example because another program holds its lock for more than 10 seconds,
-the log says `failed to reapply firewall rules` with iptables' reason, and Ployz tries again a
-minute later. Ployz 0.3.16 and earlier put the rules back only when the server restarts.
+the log says `failed to reapply firewall rules` with iptables' reason, and Ployz tries again 5
+minutes later. Ployz 0.3.16 and earlier put the rules back only when the server restarts.
 
 ## A server that runs firewalld doesn't answer your other servers
 
@@ -908,7 +911,7 @@ sudo firewall-cmd --reload
 `ployz-wg` only carries traffic from your own servers and the apps on them. Trusting it lets them
 reach anything listening on this server's private address, as they could without firewalld, while
 Ployz keeps its own ports closed to everything else. On some older systems the reload also clears
-Ployz's own iptables rules; Ployz puts them back within a minute, as
+Ployz's own iptables rules; Ployz puts them back within 5 minutes, as
 [Services on other servers stop answering after a firewall change](#services-on-other-servers-stop-answering-after-a-firewall-change)
 describes. On Ployz 0.3.16 and earlier, run `sudo systemctl restart ployz` after the reload
 instead.

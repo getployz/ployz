@@ -39,6 +39,8 @@ pub const WIREGUARD_INTERFACE_NAME: &str = "ployz-wg";
 pub const WIREGUARD_KEEPALIVE_SECONDS: u16 = 25;
 pub const ENDPOINT_CONNECTION_TIMEOUT: Duration = Duration::from_secs(15);
 pub const PEER_DOWN_INTERVAL: Duration = Duration::from_secs(180 + 5 + 90);
+/// Longest a down peer holds one endpoint before trying the next.
+const ROTATION_CAP: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -276,6 +278,8 @@ enum EndpointState {
     Testing {
         endpoint: SelectedEndpoint,
         since: SystemTime,
+        /// Endpoints tried before this one since the peer last read up.
+        tries: u32,
     },
     Established(SelectedEndpoint),
     /// An operator's endpoint, which may lie outside the peer's stale advertised set.
@@ -389,16 +393,36 @@ impl EndpointSelection {
         }
 
         let status = self.status(now, last_handshake);
-        let changed = (status == PeerStatus::Down)
-            .then(|| self.next_endpoint())
-            .flatten();
-        if let Some(endpoint) = changed {
-            self.state = EndpointState::Testing {
-                endpoint,
-                since: now,
-            };
+        if status == PeerStatus::Up
+            && let EndpointState::Testing { tries, .. } = &mut self.state
+        {
+            *tries = 0;
         }
-        changed
+        if status != PeerStatus::Down {
+            return None;
+        }
+        let tries = match self.state {
+            EndpointState::Testing { since, tries, .. } => {
+                let held = now.duration_since(since).unwrap_or_default();
+                let hold = ENDPOINT_CONNECTION_TIMEOUT
+                    .saturating_mul(1 << tries.min(16))
+                    .min(ROTATION_CAP);
+                if held < hold {
+                    return None;
+                }
+                tries + 1
+            }
+            EndpointState::Unselected
+            | EndpointState::Established(_)
+            | EndpointState::Chosen { .. } => 0,
+        };
+        let endpoint = self.next_endpoint()?;
+        self.state = EndpointState::Testing {
+            endpoint,
+            since: now,
+            tries,
+        };
+        Some(endpoint)
     }
 
     fn choose(&mut self, endpoint: SelectedEndpoint, now: SystemTime) {
@@ -437,6 +461,7 @@ fn initial_endpoint_state(
                     EndpointState::Testing {
                         endpoint: SelectedEndpoint(endpoint.0),
                         since: now,
+                        tries: 0,
                     }
                 })
         },
@@ -779,9 +804,40 @@ mod tests {
         );
 
         assert_eq!(
-            paths.wireguard_at(&peer_machine.id, unproven + Duration::from_secs(11)),
+            paths.wireguard_at(&peer_machine.id, unproven + Duration::from_secs(16)),
             None,
             "no poll has confirmed it since"
+        );
+    }
+
+    #[test]
+    fn a_peer_that_stays_down_is_redialed_less_and_less_often() {
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let observer = machine(1, vec![endpoint(1)]);
+        let lone = machine(2, vec![endpoint(2)]);
+        let mut peers = attach_peer_selections(
+            peers_for(&observer.id, &[observer.clone(), lone]),
+            Vec::new(),
+            &BTreeMap::new(),
+            start,
+        );
+        let peer = peers.first_mut().unwrap();
+        let paths = PathBook::default();
+        let redials: Vec<u64> = (0..=1800)
+            .step_by(5)
+            .filter(|secs| {
+                peer.poll(&paths, start + Duration::from_secs(*secs), None, None)
+                    .is_some()
+            })
+            .collect();
+        assert_eq!(redials, [15, 45, 105, 225, 465, 765, 1065, 1365, 1665]);
+
+        let handshake = start + Duration::from_secs(1700);
+        assert_eq!(peer.poll(&paths, handshake, Some(handshake), None), None);
+        let down = handshake + PEER_DOWN_INTERVAL;
+        assert!(
+            peer.poll(&paths, down, Some(handshake), None).is_some(),
+            "a peer that came back and went down again is dialed at once"
         );
     }
 

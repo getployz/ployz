@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     io,
     net::{IpAddr, Ipv4Addr},
     path::Path,
@@ -24,7 +24,7 @@ use crate::network::{
     WIREGUARD_KEEPALIVE_SECONDS, WIREGUARD_PORT, WireGuardPrivateKey, attach_peer_selections,
     checked_command, choose_endpoint,
     endpoint_memory::{self, EndpointMemory},
-    path::{MIN_MTU, PathReport, ProbedPeer},
+    path::{MIN_MTU, PathBook, PathReport, ProbedPeer},
     peers_for, port_held_elsewhere,
 };
 use crate::{
@@ -70,10 +70,13 @@ pub(super) fn owns_routes(
     routes.iter().all(|route| owners.get(route) == Some(&owner))
 }
 
+/// A lowered peer that lost its routes loses its place in `paths` too, so the prober offers
+/// its path again and the lowered MTU returns with the routes.
 pub(super) fn desired_routes<'a>(
     device: impl IntoIterator<Item = &'a Peer>,
     departing: &[&Key],
     lowered: &mut BTreeMap<MachineId, Lowered>,
+    paths: &PathBook,
     gateway: Ipv4Addr,
 ) -> BTreeMap<IpNet, RouteSpec> {
     let owners = route_owners(
@@ -81,7 +84,13 @@ pub(super) fn desired_routes<'a>(
             .into_iter()
             .filter(|peer| !departing.contains(&&peer.public_key)),
     );
-    lowered.retain(|_, lowered| owns_routes(&owners, lowered.owner, &lowered.routes));
+    lowered.retain(|machine_id, lowered| {
+        let owned = owns_routes(&owners, lowered.owner, &lowered.routes);
+        if !owned {
+            paths.unplace(machine_id);
+        }
+        owned
+    });
     owners
         .into_iter()
         .map(|(prefix, owner)| {
@@ -321,9 +330,10 @@ pub(super) fn peer_changes<'peers>(
                     || current.persistent_keepalive_interval != peer.persistent_keepalive_interval)
         })
         .collect::<Vec<_>>();
+    let listed: HashSet<&Key> = planned.iter().map(|peer| &peer.public_key).collect();
     let (kept, removals): (Vec<_>, Vec<_>) = installed
         .keys()
-        .filter(|key| !planned.iter().any(|peer| &peer.public_key == *key))
+        .filter(|key| !listed.contains(key))
         .partition(|key| keeps_unlisted(key));
     let settled = kept.is_empty() && (set.replaces() || installed.is_empty() && planned.is_empty());
     PeerChanges {
@@ -432,6 +442,7 @@ impl NetworkPlane {
             device.peers.values(),
             &[],
             &mut self.lowered,
+            &self.paths,
             self.machine.subnet.gateway().0,
         );
         if let Err(error) = self.routes.install(&desired, &mut IpRoute) {
@@ -442,7 +453,7 @@ impl NetworkPlane {
             return;
         }
         self.paths.set(peer.machine_id, path, report.rtt);
-        // The prober reports every known path each round; log only a change.
+        // The prober offers a path again until it is placed; log only a change.
         if before == Some(path) {
             return;
         }
@@ -653,6 +664,7 @@ impl NetworkPlane {
             written.peers.values(),
             &changes.removals,
             &mut self.lowered,
+            &self.paths,
             self.machine.subnet.gateway().0,
         );
         self.paths.retain(|machine_id| {
@@ -742,6 +754,7 @@ impl NetworkPlane {
             device.peers.values(),
             &[],
             &mut self.lowered,
+            &self.paths,
             self.machine.subnet.gateway().0,
         );
         if let Err(error) = self.routes.install(&desired, &mut IpRoute) {
@@ -753,7 +766,8 @@ impl NetworkPlane {
         self.routes.prune(&desired, &mut IpRoute);
     }
 
-    pub(super) fn audit_routes(&mut self) {
+    /// The `ip` listings run off the runtime; a repair writes inline, as rarely as drift.
+    pub(super) async fn audit_routes(&mut self) {
         let device = match self.wireguard.read_interface_data() {
             Ok(device) => device,
             Err(error) => {
@@ -768,10 +782,18 @@ impl NetworkPlane {
             device.peers.values(),
             &[],
             &mut self.lowered,
+            &self.paths,
             self.machine.subnet.gateway().0,
         );
-        for family in [Family::V4, Family::V6] {
-            let table = kernel_routes(family)
+        let Ok(tables) = tokio::task::spawn_blocking(|| {
+            [Family::V4, Family::V6].map(|family| (family, kernel_routes(family)))
+        })
+        .await
+        else {
+            return;
+        };
+        for (family, table) in tables {
+            let table = table
                 .inspect_err(|error| {
                     eprintln!(
                         "failed to read the {family} routes on {WIREGUARD_INTERFACE_NAME}, so each is written again: {error}",
