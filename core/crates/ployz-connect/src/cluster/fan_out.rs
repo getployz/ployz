@@ -7,8 +7,12 @@
 
 use std::future::Future;
 
-use futures_util::{StreamExt, stream::FuturesUnordered};
+use futures_util::StreamExt;
 use ployz_core::{Machine, MachineId, MachineObservation, PartialResult};
+
+/// Maximum concurrent RPCs in flight per fan-out, so a 100–250 Server cluster
+/// does not flood a single HTTP/2 Entry connection with hundreds of streams at once.
+const MAX_IN_FLIGHT: usize = 64;
 
 /// What a fan-out needs to know of a target before it calls it.
 pub trait Target {
@@ -52,8 +56,9 @@ impl<T: Target + ?Sized> Target for &T {
     }
 }
 
-/// Call every target that invites an RPC at once. `call` gives each target its own
-/// future; clone the `Client` inside it, since a call on `&mut Client` redials its own fork.
+/// Call every target that invites an RPC, with at most `MAX_IN_FLIGHT` calls in flight at a time.
+/// `call` gives each target its own future; clone the `Client` inside it, since a call on
+/// `&mut Client` redials its own fork.
 pub async fn fan_out<Each, T, E, Fut>(
     targets: impl IntoIterator<Item = Each>,
     call: impl Fn(Each) -> Fut,
@@ -97,7 +102,7 @@ where
         }
     }
     // Recorded as each answers, so failures and omissions keep the order they happened in.
-    let mut answering: FuturesUnordered<_> = others.into_iter().collect();
+    let mut answering = futures_util::stream::iter(others).buffer_unordered(MAX_IN_FLIGHT);
     while let Some((machine_id, outcome)) = answering.next().await {
         result.record(machine_id, outcome);
     }
@@ -223,5 +228,31 @@ mod tests {
             .collect();
         assert_eq!(answered, [id('1'), id('2')]);
         assert_eq!(result.failures.len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fan_out_bounds_in_flight_calls_and_preserves_order() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let targets: Vec<_> = (0..100u32)
+            .map(|i| MachineId::parse(format!("{i:032x}")).unwrap())
+            .collect();
+        let active = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        let result = fan_out(targets.iter().copied(), |target| {
+            let active = &active;
+            let peak = &peak;
+            async move {
+                let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                active.fetch_sub(1, Ordering::SeqCst);
+                Ok::<Option<MachineId>, ()>(Some(target))
+            }
+        })
+        .await;
+        assert_eq!(peak.load(Ordering::SeqCst), MAX_IN_FLIGHT);
+        let answered: Vec<_> = result.successes.into_iter().map(|s| s.value).collect();
+        assert_eq!(answered, targets);
     }
 }

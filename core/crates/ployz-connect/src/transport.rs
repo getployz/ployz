@@ -288,18 +288,22 @@ pub fn closed_session_error() -> RpcError {
     .to_rpc_error()
 }
 
-async fn connect_stream(
-    stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
-    timeout: Duration,
-) -> Result<Channel, ConnectError> {
-    let mut stream = Some(stream);
-    Endpoint::from_static("http://[::]:50051")
+fn configure_endpoint(endpoint: Endpoint, timeout: Duration) -> Result<Endpoint, ConnectError> {
+    Ok(endpoint
         .user_agent(ployz_core::CLIENT_USER_AGENT)?
         .connect_timeout(timeout)
         .http2_keep_alive_interval(KEEP_ALIVE_INTERVAL)
         .keep_alive_timeout(KEEP_ALIVE_TIMEOUT)
         .initial_stream_window_size(ployz_core::RPC_STREAM_WINDOW_BYTES)
-        .initial_connection_window_size(ployz_core::RPC_CONNECTION_WINDOW_BYTES)
+        .initial_connection_window_size(ployz_core::RPC_CONNECTION_WINDOW_BYTES))
+}
+
+async fn connect_stream(
+    stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    timeout: Duration,
+) -> Result<Channel, ConnectError> {
+    let mut stream = Some(stream);
+    configure_endpoint(Endpoint::from_static("http://[::]:50051"), timeout)?
         .connect_with_connector(tower::service_fn(move |_| {
             // A redial must pass shared Machine confirmation before another RPC.
             // Let Client decide whether the failed operation may be retried.
@@ -315,9 +319,8 @@ async fn connect_stream(
 }
 
 async fn connect_endpoint(target: String) -> Result<Channel, ConnectError> {
-    Endpoint::from_shared(target)?
-        .user_agent(ployz_core::CLIENT_USER_AGENT)?
-        .connect_timeout(Duration::from_secs(5))
+    configure_endpoint(Endpoint::from_shared(target)?, Duration::from_secs(5))?
+        .tcp_nodelay(true)
         .connect()
         .await
         .map_err(ConnectError::from)
@@ -325,24 +328,25 @@ async fn connect_endpoint(target: String) -> Result<Channel, ConnectError> {
 
 async fn connect_local(path: &Path) -> Result<Channel, ConnectError> {
     let path = path.to_owned();
-    Endpoint::from_static("http://[::]:50051")
-        .user_agent(ployz_core::CLIENT_USER_AGENT)?
-        .connect_timeout(Duration::from_secs(5))
-        .connect_with_connector(tower::service_fn(move |_| {
-            let path = path.clone();
-            async move {
-                let refusal = path.parent().map(StartupRefusal::new);
-                match UnixStream::connect(&path).await {
-                    Ok(stream) => Ok(TokioIo::new(LocalDaemon { stream, refusal })),
-                    Err(error) => Err(match &refusal {
-                        Some(refusal) => refusal.naming(error),
-                        None => error,
-                    }),
-                }
+    configure_endpoint(
+        Endpoint::from_static("http://[::]:50051"),
+        Duration::from_secs(5),
+    )?
+    .connect_with_connector(tower::service_fn(move |_| {
+        let path = path.clone();
+        async move {
+            let refusal = path.parent().map(StartupRefusal::new);
+            match UnixStream::connect(&path).await {
+                Ok(stream) => Ok(TokioIo::new(LocalDaemon { stream, refusal })),
+                Err(error) => Err(match &refusal {
+                    Some(refusal) => refusal.naming(error),
+                    None => error,
+                }),
             }
-        }))
-        .await
-        .map_err(ConnectError::from)
+        }
+    }))
+    .await
+    .map_err(ConnectError::from)
 }
 
 /// A local daemon's socket. A start that refuses closes the connection that
