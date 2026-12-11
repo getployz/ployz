@@ -618,13 +618,6 @@ impl PoolStorage {
         }
     }
 
-    /// Gives the root-backed Pool's disk back to the host: exports it, then deletes its
-    /// backing file, so the next Volume starts a new Pool. The Volume mount root goes
-    /// first and must hold only empty directories, or the Pool stays.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the mount root holds anything, or the export or deletion fails.
     pub(super) async fn release(&self, _gate: crate::mutation::MutationGuard) -> Result<()> {
         remove_empty_tree(&self.volume_root).map_err(|error| {
             format!(

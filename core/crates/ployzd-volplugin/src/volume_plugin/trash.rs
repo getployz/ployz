@@ -1607,8 +1607,6 @@ impl VolumeStorage {
         Ok(swept)
     }
 
-    /// Releases the root-backed Pool once it holds no Volume, Mirror or Trash entry,
-    /// since its backing file never shrinks.
     pub(super) async fn release_when_empty(&self, pool: &MachinePool) {
         if pool.name() != ROOT_BACKED_POOL_NAME {
             return;
