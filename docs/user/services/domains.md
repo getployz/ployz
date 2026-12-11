@@ -33,8 +33,10 @@ Click **Generate Domain** again, edit **Subdomain**, which suggests a free one, 
 and click **Generate Domain**. The pencil on each domain changes only that one.
 
 From the CLI, name the subdomain: `ployz domain add web --prefix shop`. Without `--prefix`, a
-service that has a generated domain keeps it, and the CLI suggests a free subdomain. To change
-one of several, name it: `ployz domain set web store --domain shop`.
+service that has a generated domain keeps it, and the CLI suggests a free subdomain.
+`ployz domain add` only adds: when its `--port` or `--login` would change a domain the service
+already has, it refuses and names the `ployz domain set` command that does. To change one of
+several, name it: `ployz domain set web store --domain shop`.
 A full hostname can be at most 253 characters, so under a long cluster domain Ployz refuses a
 subdomain that would make it longer, when you add or change it. A copy adds its name to each
 subdomain it copies, such as `web-fix`, so Ployz also refuses a copy, or a sync into one, whose
@@ -178,9 +180,9 @@ A new domain on a service that already has a domain behind the login starts with
 `ployz domain add web app.example.com` copies it too and says from which domain; add
 `--login=off` for a public one.
 
-A new public domain on such a service shows **Public, without Ployz login** in **Details** and
-when you approve the deploy, and `ployz deploy --plan` prints
-`! app.example.com will be public, without Ployz login`.
+A new public domain on such a service, or a domain whose login you turn off, shows
+**Public, without Ployz login** in **Details** and when you approve the deploy, and
+`ployz deploy --plan` prints `! app.example.com will be public, without Ployz login`.
 
 To sign in from a computer you approved with `ployz login`, without a browser session, on a
 domain with no user header:

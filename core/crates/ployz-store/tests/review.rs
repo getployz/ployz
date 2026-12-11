@@ -2302,6 +2302,7 @@ fn route(store: &ConfigStore, who: &Actor, at: EnvironmentRef, service: &str, ho
                 prefix: None,
                 port: None,
                 login: None,
+                only_add: false,
             },
             &Trusted::default(),
         )
@@ -2448,6 +2449,7 @@ fn history_refuses_a_generated_domain_another_service_took_since() {
                     prefix: Some(ployz_core::DomainPrefix::parse("shop").unwrap()),
                     port: None,
                     login: None,
+                    only_add: false,
                 },
                 &Trusted::default(),
             )
@@ -3040,6 +3042,7 @@ fn history_undo_custom_and_generated_domains_uses_typed_settings() {
                     prefix: None,
                     port: None,
                     login: None,
+                    only_add: false,
                 },
                 &Trusted::default(),
             )
@@ -3116,6 +3119,7 @@ fn undo_domain_revision_preserves_later_unrelated_route_without_confirmation() {
                     prefix: None,
                     port: None,
                     login: None,
+                    only_add: false,
                 },
                 &Trusted::default(),
             )
@@ -3178,6 +3182,7 @@ fn review_discard_restores_custom_and_generated_domain_changes() {
                     prefix: None,
                     port: None,
                     login: None,
+                    only_add: false,
                 },
                 &Trusted::default(),
             )
@@ -3994,6 +3999,7 @@ fn add_domain(store: &ConfigStore, who: &Actor, hostname: &str) {
                 prefix: None,
                 port: None,
                 login: None,
+                only_add: false,
             },
             &Trusted::default(),
         )
@@ -4378,6 +4384,7 @@ fn removing_a_deployed_domain_is_destructive() {
                 prefix: None,
                 port: None,
                 login: None,
+                only_add: false,
             },
             &Trusted::default(),
         )

@@ -204,6 +204,10 @@ pub struct AddDomain {
     )]
     #[ts(optional)]
     pub login: Option<Option<ServiceRouteLogin>>,
+    /// Refuse rather than change the port or login of a domain the Service already has.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub only_add: bool,
 }
 
 /// Take a public domain off its Service.
@@ -612,13 +616,33 @@ pub(crate) fn add_domain(
                     (prefix, add.port.flatten(), login, true, true)
                 }
             };
-            if add.prefix.is_none() && !added {
+            if !added && (add.prefix.is_none() || (add.only_add && changed)) {
                 taken.extend(own_prefixes.iter().map(String::as_str));
                 free = DomainPrefix::parse(free_prefix(&base, &taken)).ok();
             }
             (generated(prefix, trusted), port, login, added, changed)
         }
     };
+    if add.only_add && changed && !added {
+        let existing = Domain {
+            service: add.service.clone(),
+            name,
+            port,
+            login,
+        };
+        let shown = existing.shown();
+        let another = match add.hostname {
+            Some(_) => "",
+            None => ", or name a new prefix to add another",
+        };
+        return Err(error::conflict(
+            format!(
+                "{shown} is already on {}: change it with domain set{another}",
+                add.service
+            ),
+            json!({ "already_added": shown, "free_prefix": free }),
+        ));
+    }
     if changed {
         scope::save_working(tx, &mut environment, trusted)?;
     }

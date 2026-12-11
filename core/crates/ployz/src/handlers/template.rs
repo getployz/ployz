@@ -578,6 +578,7 @@ mod tests {
             prefix: None,
             port: Some(Some(3000)),
             login: None,
+            only_add: false,
         };
         for login in [Some(login), None] {
             let add = AddDomain {

@@ -7412,6 +7412,7 @@ fn add_web_domain(store: &ConfigStore, who: &Actor, hostname: &str) {
                 prefix: None,
                 port: None,
                 login: None,
+                only_add: false,
             },
         )
         .unwrap();
@@ -7518,6 +7519,7 @@ fn a_deploy_tokens_named_deploy_is_refused_when_a_service_it_references_destroys
                 prefix: None,
                 port: None,
                 login: None,
+                only_add: false,
             },
         )
         .unwrap();
