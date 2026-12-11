@@ -517,7 +517,6 @@ async fn read_pass(
     }))
 }
 
-/// The Machines as the view last read them.
 fn viewed(machines: &MachineView) -> Result<std::sync::Arc<ViewedMachines>, Error> {
     machines.current().ok_or_else(|| {
         Error::Io(io::Error::new(

@@ -138,8 +138,6 @@ enum ProxyRow {
     Disabled,
 }
 
-/// What a pass reads from the Machines table: whether this Machine takes ingress, and each
-/// Machine's Region.
 #[derive(Clone, Eq, PartialEq)]
 struct MachineFacts {
     takes_ingress: bool,
@@ -578,8 +576,6 @@ where
                         reach: &mut reach,
                         load_down: &mut load_down,
                     };
-                    // Caddy is closed and stays so until a row changes, so a quiet tick
-                    // reads nothing.
                     if !wakes.next(Closed::Yes, &shutdown).await {
                         return Ok(());
                     }
