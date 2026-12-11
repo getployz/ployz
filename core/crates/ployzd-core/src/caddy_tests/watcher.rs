@@ -3,11 +3,11 @@
 use super::{ingress, observation, reserved};
 use crate::{
     corrosion::{
-        ApiClient, CertificateMaterial, CertificateRow, Error as CorrosionError, ReplicatedStore,
-        fake_cluster::events,
+        ApiClient, CertificateMaterial, CertificateRow, Error as CorrosionError, MachineView,
+        ReplicatedStore, fake_cluster::events,
     },
     ingress::caddy::{CONFIG_FILE, CaddyAdmin, CaddyHost, Error as CaddyError, Marker, run},
-    ingress::{PublishedRoutes, WATCH_DEBOUNCE, watch_caddy},
+    ingress::{PublishedRoutes, WATCH_DEBOUNCE, WATCH_RESNAPSHOT, watch_caddy},
 };
 use axum::{
     Router,
@@ -59,6 +59,10 @@ async fn reconciles_resnapshots_and_retries_protocol_failures() {
     let watcher = tokio::spawn(run(
         machine.clone(),
         ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        MachineView::start(
+            ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+            CancellationToken::new(),
+        ),
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
@@ -637,7 +641,7 @@ async fn periodic_resnapshot_recovers_a_missed_change_notification() {
         Some([10, 210, 1, 3]),
         vec![ingress("example.com", 80, HttpProtocol::Http)],
     ));
-    advance(Duration::from_secs(5)).await;
+    advance(WATCH_RESNAPSHOT).await;
     settle().await;
     resume();
 
@@ -674,7 +678,7 @@ async fn periodic_resnapshot_recovers_a_missed_change_notification() {
         load_rx.try_recv().is_err(),
         "an incomplete subscription snapshot was applied after debounce"
     );
-    advance(Duration::from_secs(4)).await;
+    advance(WATCH_RESNAPSHOT - Duration::from_secs(1)).await;
     settle().await;
     assert!(
         load_rx.try_recv().is_err(),
@@ -727,6 +731,10 @@ async fn rotation_flips_reload_caddy_with_in_upstreams() {
     let watcher = tokio::spawn(run(
         machine.clone(),
         ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        MachineView::start(
+            ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+            CancellationToken::new(),
+        ),
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
@@ -778,6 +786,10 @@ async fn a_down_machine_leaves_caddy_while_another_copy_serves() {
     let watcher = tokio::spawn(run(
         machine.clone(),
         ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        MachineView::start(
+            ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+            CancellationToken::new(),
+        ),
         load_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
@@ -1036,6 +1048,10 @@ async fn routes_settle_without_a_caddy_admin() {
     let watcher = tokio::spawn(run(
         machine.clone(),
         ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        MachineView::start(
+            ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+            CancellationToken::new(),
+        ),
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
@@ -1069,6 +1085,10 @@ async fn a_silent_admin_settles_nothing_while_docker_is_unavailable() {
     let watcher = tokio::spawn(run(
         machine.clone(),
         ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        MachineView::start(
+            ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+            CancellationToken::new(),
+        ),
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
@@ -1689,6 +1709,7 @@ async fn routed_addresses_are_empty_once_ingress_is_turned_off_and_its_caddy_rem
         .accepts_ingress = false;
     state.containers.lock().unwrap().remove(1);
     state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.send_machines(b"{\"change\":[\"update\",1,[],1]}\n");
     timeout(
         Duration::from_secs(5),
         published.wait_for(|published| published.addresses == Some(BTreeMap::new())),
