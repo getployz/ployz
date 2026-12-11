@@ -52,7 +52,7 @@ export function useDeployTap(organizationSlug: string) {
     const planned = readAhead ?? await read(command);
     const filled = await fillPending(command, planned, sealing.sealer, async (changes) => {
       const written = await writer.edit({ environment: command.environment, changes });
-      void scope.queryClient.invalidateQueries({ queryKey: deployPlansOf(organizationSlug) });
+      scope.queryClient.removeQueries({ queryKey: deployPlansOf(organizationSlug) });
       return written.written === "edited" ? written.environment.revision : null;
     });
     const prepared = filled === null ? await prepareDeploy(command, async () => planned, ownerOf) : await prepareDeploy(filled, read, ownerOf);

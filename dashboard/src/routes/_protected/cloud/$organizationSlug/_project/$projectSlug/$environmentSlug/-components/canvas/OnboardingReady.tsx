@@ -59,10 +59,11 @@ export function OnboardingReady({ environment, services, empty, undeployed, admi
   const phase = phaseOf({ empty, undeployed, noServers, admitting, inFlight, latest, progress, domain });
   const host = domain ? hostnameOf(domain) : null;
   const scope = useCollectionScope();
-  const planned = useQuery({
+  const plan = useQuery({
     ...deployPlanQueryOptions(params.organizationSlug, scope, { environment, services: [] }),
     enabled: phase.kind === "ready",
-  }).data;
+  });
+  const planned = plan.status === "success" && plan.fetchStatus === "idle" ? plan.data : undefined;
   const pending = planned?.kind === "refused" && isPending(planned.details) ? planned.details : null;
   const awaiting = pending === null ? []
     : pending.pending.flatMap((item) => "input" in item && typedSecrets.get(pending.environment, item.service, item.key) === undefined ? [item] : []);
@@ -107,7 +108,7 @@ export function OnboardingReady({ environment, services, empty, undeployed, admi
                 <ConnectServer organizationSlug={params.organizationSlug} />
               </OnboardingStep>
               <OnboardingStep n={4} state={noServers || phase.kind === "empty" ? "waiting" : "active"} label={host ? <>Live at <span className="font-mono">{host}</span></> : "Go live"}>
-                <GoLive phase={phase} label={label} admitting={admitting} review={review} environment={pending?.environment ?? ""} awaiting={awaiting} onDeploy={onDeploy} />
+                <GoLive phase={phase} label={label} admitting={admitting || plan.fetchStatus === "fetching"} review={review} environment={pending?.environment ?? ""} awaiting={awaiting} onDeploy={onDeploy} />
               </OnboardingStep>
             </OnboardingSteps>
           )}
