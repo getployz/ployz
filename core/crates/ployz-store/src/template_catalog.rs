@@ -116,6 +116,21 @@ impl TemplateIndexEntry {
 /// # Errors
 /// Returns `invalid_argument` when `bytes` is not an index at all.
 pub fn parse_index(bytes: &[u8]) -> Result<TemplateIndex, RpcError> {
+    let mut index = parse_published_index(bytes)?;
+    index.templates = index
+        .templates
+        .into_iter()
+        .filter_map(installable)
+        .collect();
+    Ok(index)
+}
+
+/// Every template in `index.json` that parses, whether or not this release can install its
+/// latest version.
+///
+/// # Errors
+/// Returns `invalid_argument` when `bytes` is not an index at all.
+pub fn parse_published_index(bytes: &[u8]) -> Result<TemplateIndex, RpcError> {
     #[derive(Deserialize)]
     struct Raw {
         templates: Vec<Value>,
@@ -130,7 +145,6 @@ pub fn parse_index(bytes: &[u8]) -> Result<TemplateIndex, RpcError> {
         .templates
         .into_iter()
         .filter_map(|entry| serde_json::from_value::<TemplateIndexEntry>(entry).ok())
-        .filter_map(installable)
         .collect();
     Ok(TemplateIndex { templates })
 }

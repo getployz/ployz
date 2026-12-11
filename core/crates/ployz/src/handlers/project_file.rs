@@ -27,6 +27,7 @@ const KEYS: &[(&str, usize, usize)] = &[
     ("rk_live_", 1, usize::MAX),
     ("rk_test_", 1, usize::MAX),
     ("whsec_", 20, usize::MAX),
+    ("sk-", 48, 48),
     ("sk-proj-", 20, usize::MAX),
     ("sk-svcacct-", 20, usize::MAX),
     ("sk-admin-", 20, usize::MAX),
@@ -570,7 +571,6 @@ fn refuse_keys(spec: &TemplateSpec, file: &str) -> Result<(), Error> {
 
 fn looks_like_key(value: &str) -> bool {
     value.contains("-----BEGIN")
-        || value.contains("T3BlbkFJ")
         || KEYS.iter().any(|&(prefix, shortest, longest)| {
             value.match_indices(prefix).any(|(at, _)| {
                 let before = value
@@ -869,6 +869,7 @@ mod tests {
             "us-east-1",
             "ghcr.io/acme/web:sha-3f2a91c",
             "3f2a91c8e4b7d6a5c9f0e1d2b3a4c5d6e7f8a9b0",
+            "T3BlbkFJ",
         ] {
             assert!(!looks_like_key(plain), "{plain}");
         }

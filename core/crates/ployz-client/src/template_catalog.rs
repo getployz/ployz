@@ -75,7 +75,9 @@ impl Catalog {
     /// Returns `not_found` for an ID or version the catalog never had, and `unavailable` when
     /// the catalog can't be reached or the spec can't be read.
     pub async fn spec_at(&self, id: &str, version: NonZeroU32) -> Result<TemplateSpec, RpcError> {
-        let index = self.index().await?;
+        let bytes = self.get(&self.url).await?;
+        let index =
+            template_catalog::parse_published_index(&bytes).map_err(|_| self.unreadable())?;
         let entry = template_catalog::find(&index, id)?;
         let never = || {
             RpcError::new(

@@ -150,6 +150,7 @@ fn a_template_pinned_to_an_older_version_plans_that_version() {
     for entry in index["templates"].as_array_mut().unwrap() {
         if entry["id"] == "postgres" {
             entry["version"] = serde_json::json!(3);
+            entry["requires"] = serde_json::json!(["a-future-feature"]);
             entry["variants"] = serde_json::json!([
                 { "id": "18", "name": "PostgreSQL 18", "description": "Newest." },
                 { "id": "17", "name": "PostgreSQL 17", "description": "Older." },
