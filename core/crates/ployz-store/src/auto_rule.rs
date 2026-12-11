@@ -973,8 +973,7 @@ pub fn revoked_reason(rule: &AutoDeployRule) -> String {
     )
 }
 
-/// Why a push waits for the next deploy, which signs the rule again.
-pub(crate) fn reapprove(changed: &[ServiceName]) -> String {
+pub(crate) fn waits_for_deploy_reason(changed: &[ServiceName]) -> String {
     let names: Vec<&str> = changed.iter().map(ServiceName::as_str).collect();
     format!(
         "{} changed. Pushes wait for your next deploy.",
