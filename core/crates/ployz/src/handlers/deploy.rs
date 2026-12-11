@@ -518,9 +518,6 @@ pub(super) fn upload_and_ship(
         .transpose()?;
     let id = DeploymentId::parse(mint())?;
     let at = approve::at(matches, store, (&environment, &services))?;
-    if listing.is_none() && services.is_empty() {
-        approve::removals_need_yes(matches, store, &environment, ui::unattended())?;
-    }
     let staged = stage_typed(matches, store, (&environment, &services))?;
     let edits = &staged.edits;
     let link = crate::cli::approves_by_link(matches);
@@ -549,6 +546,14 @@ pub(super) fn upload_and_ship(
             signed => (signed.map_err(|error| staged.unstage(store, error))?, None),
         },
     };
+    if listing.is_none()
+        && services.is_empty()
+        && device.is_none()
+        && let Err(error) =
+            approve::removals_need_yes(matches, store, &environment, ui::unattended())
+    {
+        return Err(staged.unstage(store, error));
+    }
     // Under `--forget-older` every version this Device signed is marked to forget.
     let forgets: Vec<_> = if approve::flag(matches, "forget-older") {
         let forgets: Vec<_> = device

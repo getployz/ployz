@@ -1461,6 +1461,7 @@ pub(super) fn removals_need_yes(
         || crate::ui::unasked().is_none()
         || flag(matches, "yes")
         || crate::ci_key::from_env().is_some()
+        || store.local().is_some() && no_servers(matches)
     {
         return Ok(());
     }
@@ -1486,6 +1487,23 @@ pub(super) fn removals_need_yes(
         json!({ "decision": "allow", "removes": removed }),
     )
     .hint(Hint::from(store.again().switch("yes"))))
+}
+
+fn no_servers(matches: &ArgMatches) -> bool {
+    let Ok(config) = crate::handlers::config_path(matches) else {
+        return false;
+    };
+    crate::connect::resolve_connections(
+        &config,
+        crate::cli::connection(matches),
+        matches
+            .try_get_one::<String>("context")
+            .ok()
+            .flatten()
+            .map(String::as_str),
+        &ployz_core::MachineLayout::production().socket(),
+    )
+    .is_err()
 }
 
 /// `agent` when a coding agent or the agent login runs this, whose words differ from a person's.
