@@ -19,6 +19,15 @@ pub(crate) const PROBE_INTERVAL: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Probes in a row a peer must miss before it is named.
 const MISSES: u32 = 2;
+/// How long a new prober waits before its first round, so a stream that closes as soon
+/// as it has its snapshot asks no peer.
+const FIRST_ROUND_DELAY: Duration = Duration::from_millis(500);
+/// How long a round spreads its probes' starts over, so a large Cluster's probes don't
+/// leave at once. Every probe still runs beside the others, so a round of silent peers
+/// ends within this plus one probe timeout.
+const STAGGER: Duration = Duration::from_millis(250);
+/// How long the dialer keeps a channel no probe asks for, as when its peer left the list.
+const CHANNEL_IDLE: Duration = Duration::from_secs(60);
 
 /// Each probed peer's address and its run of counted misses.
 #[derive(Default)]
@@ -102,6 +111,7 @@ pub(crate) async fn probe_peers<P, F>(
     F: Future<Output = bool>,
 {
     let mut misses = Misses::default();
+    tokio::time::sleep(FIRST_ROUND_DELAY).await;
     let mut ticks = tokio::time::interval(interval);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -115,10 +125,17 @@ pub(crate) async fn probe_peers<P, F>(
             }
         };
         let round = peers.borrow_and_update().clone();
-        let replies = futures_util::future::join_all(round.iter().map(|(machine, address)| {
-            let reply = answers(*address);
-            async move { (*machine, *address, reply.await) }
-        }))
+        let peers_in_round = u32::try_from(round.len()).unwrap_or(u32::MAX);
+        let replies = futures_util::future::join_all(round.iter().zip(0_u32..).map(
+            |((machine, address), place)| {
+                let start = STAGGER * place / peers_in_round;
+                let reply = answers(*address);
+                async move {
+                    tokio::time::sleep(start).await;
+                    (*machine, *address, reply.await)
+                }
+            },
+        ))
         .await;
         let now = misses.round(&replies, at, interval);
         heard.send_if_modified(|current| {
@@ -132,11 +149,16 @@ pub(crate) async fn probe_peers<P, F>(
 }
 
 /// Dials peers' Machine APIs over the mesh, keeping one lazy channel per address until a
-/// probe on it misses.
+/// probe on it misses or no probe asks for it for [`CHANNEL_IDLE`].
 pub(crate) struct Dialer {
     port: u16,
     timeout: Duration,
-    channels: std::sync::Mutex<BTreeMap<ManagementAddress, Channel>>,
+    channels: std::sync::Mutex<BTreeMap<ManagementAddress, Dialed>>,
+}
+
+struct Dialed {
+    channel: Channel,
+    asked: Instant,
 }
 
 impl Dialer {
@@ -199,14 +221,23 @@ impl Dialer {
 
     fn channel(&self, address: ManagementAddress) -> Option<Channel> {
         let mut channels = self.channels.lock().ok()?;
-        if let Some(channel) = channels.get(&address) {
-            return Some(channel.clone());
+        let now = Instant::now();
+        channels.retain(|_, dialed| now.duration_since(dialed.asked) < CHANNEL_IDLE);
+        if let Some(dialed) = channels.get_mut(&address) {
+            dialed.asked = now;
+            return Some(dialed.channel.clone());
         }
         let channel = Endpoint::from_shared(format!("http://[{}]:{}", address.0, self.port))
             .ok()?
             .connect_timeout(self.timeout)
             .connect_lazy();
-        channels.insert(address, channel.clone());
+        channels.insert(
+            address,
+            Dialed {
+                channel: channel.clone(),
+                asked: now,
+            },
+        );
         Some(channel)
     }
 }

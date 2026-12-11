@@ -132,7 +132,7 @@ async fn one_to_one_forwards_unknown_bytes_unchanged() {
         remote_port,
         None,
     );
-    proxy.remote_backends.lock().unwrap().insert(
+    proxy.insert_backend(
         remote.management_address(),
         tonic::transport::Endpoint::from_shared(format!("http://[::1]:{remote_port}"))
             .unwrap()
@@ -181,7 +181,7 @@ async fn forwarding_keeps_the_cloud_routed_and_operator_marks() {
         remote_port,
         None,
     );
-    proxy.remote_backends.lock().unwrap().insert(
+    proxy.insert_backend(
         remote.management_address(),
         tonic::transport::Endpoint::from_shared(format!("http://[::1]:{remote_port}"))
             .unwrap()
@@ -304,7 +304,7 @@ async fn a_target_s_own_router_marks_never_reach_the_caller() {
     let local = machine('1', "local", 1);
     let remote = machine('2', "remote", 2);
     let proxy = MachineProxy::new(Routes::new(EchoService::default()), local.id, port, None);
-    proxy.remote_backends.lock().unwrap().insert(
+    proxy.insert_backend(
         remote.management_address(),
         tonic::transport::Endpoint::from_shared(format!("http://[::1]:{port}"))
             .unwrap()
@@ -387,7 +387,7 @@ async fn routed_failure(port: u16, grpc_timeout: Option<&str>) -> tonic::Status 
     let local = machine('1', "local", 1);
     let remote = machine('2', "remote", 2);
     let proxy = MachineProxy::new(Routes::new(EchoService::default()), local.id, port, None);
-    proxy.remote_backends.lock().unwrap().insert(
+    proxy.insert_backend(
         remote.management_address(),
         tonic::transport::Endpoint::from_shared(format!("http://[::1]:{port}"))
             .unwrap()
@@ -455,7 +455,7 @@ async fn fanout_keeps_successes_and_target_failures_as_valid_frames() {
         remote_port,
         None,
     );
-    proxy.remote_backends.lock().unwrap().insert(
+    proxy.insert_backend(
         reachable.management_address(),
         tonic::transport::Endpoint::from_shared(format!("http://[::1]:{remote_port}"))
             .unwrap()

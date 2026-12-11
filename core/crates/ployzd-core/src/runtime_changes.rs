@@ -358,7 +358,11 @@ async fn produce<S, SFut, T, P, PFut>(
             biased;
             () = &mut prober => return,
             Some(()) = ticks.next() => {
-                telemetry = sample().await;
+                let sampled = sample().await;
+                if sampled == telemetry {
+                    continue;
+                }
+                telemetry = sampled;
                 kind = Some(RowKind::Machine);
             }
             Ok(()) = heard.changed() => kind = Some(RowKind::Machine),

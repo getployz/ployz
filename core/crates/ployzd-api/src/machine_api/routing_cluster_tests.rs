@@ -97,7 +97,7 @@ async fn replicated_entry_routes_and_returns_partial_fanout() {
         (&duplicate_b, "127.0.0.4"),
         (&id_collision, "127.0.0.5"),
     ] {
-        entry.remote_backends.lock().unwrap().insert(
+        entry.insert_backend(
             machine.management_address(),
             tonic::transport::Endpoint::from_shared(format!("http://{address}:{remote_port}"))
                 .unwrap()

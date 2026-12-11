@@ -17,7 +17,10 @@ use tokio::{
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Status;
 
-const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(200);
+/// How long a quiet followed stream goes before it sends a heartbeat. A client merging
+/// several Servers' logs holds each line until every stream's heartbeat passes it, so this
+/// bounds that delay.
+const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Error)]
 pub enum JournalError {
