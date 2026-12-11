@@ -211,7 +211,7 @@ function GoLive({ phase, label, admitting, review, environment, awaiting, onDepl
   };
   if (review !== null) {
     return (
-      <div className="flex flex-col gap-3">
+      <div className="flex min-w-0 flex-col gap-3 overflow-x-auto">
         <RiskyLines draft={review.ask?.draft ?? null} names={review.ask?.names ?? new Map()} picks={review.ask?.picks ?? []} extra={review.extra} />
         <div className="flex flex-wrap gap-2">
           <Button autoFocus onClick={review.confirm}>Deploy {label}</Button>

@@ -16,7 +16,6 @@ export const typedSecrets = {
   forget(environment: string, service: string, key: string) {
     typed.delete(keyOf(environment, service, key));
   },
-  /** One entry per template input, each with every variable it sets. */
   byInput(awaiting: readonly Awaiting[]) {
     const inputs = new Map<string, Awaiting[]>();
     for (const item of awaiting) inputs.set(item.input, [...inputs.get(item.input) ?? [], item]);

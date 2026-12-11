@@ -2,7 +2,6 @@ import { Field, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { type Awaiting, typedSecrets } from "./typed-secrets";
 
-/** One password field per template input, keyed in `values` by input. */
 export function TypedSecretFields({ awaiting, values, onChange }: {
   awaiting: readonly Awaiting[];
   values: ReadonlyMap<string, string>;
