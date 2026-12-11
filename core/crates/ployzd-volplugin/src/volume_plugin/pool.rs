@@ -618,6 +618,32 @@ impl PoolStorage {
         }
     }
 
+    /// Gives the root-backed Pool's disk back to the host: exports it, then deletes its
+    /// backing file, so the next Volume starts a new Pool. The Volume mount root goes
+    /// first and must hold only empty directories, or the Pool stays.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the mount root holds anything, or the export or deletion fails.
+    pub(super) async fn release(&self, _gate: crate::mutation::MutationGuard) -> Result<()> {
+        remove_empty_tree(&self.volume_root).map_err(|error| {
+            format!(
+                "Volume mount root {} is not empty: {error}",
+                self.volume_root.display(),
+                error = ployz_core::error_chain::inline(&error),
+            )
+        })?;
+        checked_command(&self.zpool, &["export", POOL_NAME]).await?;
+        self.remove_backing().map_err(|error| {
+            format!(
+                "exported Machine Pool {POOL_NAME}, but could not delete its backing file {}: {error}",
+                self.backing().display(),
+                error = ployz_core::error_chain::inline(&error),
+            )
+            .into()
+        })
+    }
+
     /// The size [`Self::ensure_capacity`] would grow `pool` to for `commitment` beside
     /// `unmanaged_used_bytes`, read without growing anything: its own size when that holds
     /// them or it can't grow.
@@ -1005,6 +1031,20 @@ fn canonical(path: &Path, what: &str) -> Result<PathBuf> {
         )
         .into()
     })
+}
+
+fn remove_empty_tree(path: &Path) -> io::Result<()> {
+    let entries = match fs::read_dir(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            remove_empty_tree(&entry.path())?;
+        }
+    }
+    fs::remove_dir(path)
 }
 
 fn path_exists(path: &Path, what: &str) -> Result<bool> {

@@ -56,6 +56,8 @@ volumes in the same deploy. To make room, remove the new volumes, deploy, then a
 A deleted volume's data waits in its server's trash for 7 days and keeps its space until then.
 Ployz never grows a server's storage to hold its trash: when a volume fits only once the trash
 is emptied, the deploy fails and says how much the trash holds, until when, and how to empty it.
+A server's storage keeps the space its volumes once needed. Once its last volume is deleted and
+its trash is empty, Ployz gives that space back to the disk within the hour.
 A server whose own disk has no room left to grow its storage says only that.
 `--size` refuses a limit under 0.1 GB, whether you add a volume or change one.
 

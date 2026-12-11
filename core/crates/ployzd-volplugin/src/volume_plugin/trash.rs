@@ -59,7 +59,7 @@ use super::{
 };
 use crate::{
     dataset_layout::{DatasetLayout, Place, SlotAt},
-    machine_pool::{MachinePool, Read},
+    machine_pool::{MachinePool, ROOT_BACKED_POOL_NAME, Read},
     volume_copy::{RestoreTrashIntoPluginRequest, TrashSwept},
 };
 
@@ -1531,6 +1531,7 @@ impl VolumeStorage {
                 }),
             }
         }
+        self.release_when_empty(&pool).await;
         Ok(emptied)
     }
 
@@ -1602,7 +1603,45 @@ impl VolumeStorage {
             }
         }
         self.reap_unlanded_restores(&pool, &datasets).await;
+        self.release_when_empty(&pool).await;
         Ok(swept)
+    }
+
+    /// Releases the root-backed Pool once it holds no Volume, Mirror or Trash entry,
+    /// since its backing file never shrinks.
+    pub(super) async fn release_when_empty(&self, pool: &MachinePool) {
+        if pool.name() != ROOT_BACKED_POOL_NAME {
+            return;
+        }
+        let datasets = match self.complete_datasets(pool).await {
+            Ok(datasets) => datasets,
+            Err(error) => {
+                tracing::debug!(%error, "could not read whether the Machine Pool is empty");
+                return;
+            }
+        };
+        let layout = DatasetLayout::of(pool);
+        let empty = [
+            pool.name().to_owned(),
+            layout.root_parent(),
+            layout.mirror_root(),
+            layout.trash_parent(),
+        ];
+        if datasets
+            .iter()
+            .any(|dataset| !empty.contains(&dataset.name))
+        {
+            return;
+        }
+        let Ok(gate) = self.creation_gate() else {
+            return;
+        };
+        match self.pool.release(gate).await {
+            Ok(()) => tracing::info!("released the empty Machine Pool and its backing file"),
+            Err(error) => {
+                tracing::warn!(%error, "could not release the empty Machine Pool; it tries again next hour");
+            }
+        }
     }
 
     async fn reap_unlanded_restores(&self, pool: &MachinePool, datasets: &[Dataset]) {
