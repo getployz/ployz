@@ -64,7 +64,9 @@ template has variants.
 
 A template's service can build from a GitHub repository instead of pulling an image. Installing
 it needs that repository [connected](../deploy/github.md) or public. A template can also set CPU
-and memory limits and name custom domains, which are attached once the batch commits.
+and memory limits and name custom domains, which are attached once the batch commits. A custom
+domain gets its service's `public.login` unless it sets its own `login`: `true`, its options, or
+`false` for a public one.
 
 ## Umami's first sign-in
 

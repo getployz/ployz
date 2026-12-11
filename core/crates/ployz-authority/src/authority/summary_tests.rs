@@ -475,6 +475,25 @@ fn a_domain_turning_its_login_on_or_off_reads_as_its_own_change() {
 }
 
 #[test]
+fn a_new_public_domain_beside_a_gated_one_is_a_warning() {
+    let mut shell = grafana();
+    shell["hostname"] = json!("shell.acme.com");
+    let gate = gated(json!({}));
+    let both = with_ports(json!([&gate, &shell]));
+    for before in [as_approved(with_ports(json!([&gate]))), Before::New] {
+        let summary = summary_against(both.clone(), before);
+        let public = (summary.rows.iter())
+            .find(|row| {
+                row.label == "Ployz login" && row.subject.as_deref() == Some("shell.acme.com")
+            })
+            .expect("a row for the public domain");
+        assert_eq!(public.risk, RowRisk::Warning);
+        reads_as_words(&summary);
+    }
+    assert!(summary_against(both.clone(), as_approved(both)).is_unchanged());
+}
+
+#[test]
 fn a_login_held_to_fewer_paths_or_opened_wider_is_a_warning() {
     let everywhere = with_ports(json!([gated(json!({}))]));
     let admin = with_ports(json!([gated(json!({"only": ["/admin/*"]}))]));

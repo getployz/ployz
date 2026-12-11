@@ -211,6 +211,11 @@ pub struct NodeChange {
     /// to take its new files.
     #[serde(default)]
     pub restarts: Vec<ployz_core::ServiceName>,
+    /// Domains it adds that anyone can open, while another domain of its Service asks
+    /// for Ployz login.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub public_domains: Vec<String>,
 }
 
 impl NodeChange {
@@ -622,10 +627,12 @@ fn compare(
                     settings,
                     data,
                     restarts,
+                    public_domains: Vec::new(),
                 })
             })
             .collect::<Result<_, RpcError>>()?,
     };
+    public_domains(&mut view, &environment.working);
     sources(&mut view, &environment.working);
     renames(&mut view, &environment.working, &head.intent);
     Ok(view)
@@ -797,6 +804,41 @@ pub(crate) fn consent(saved: Option<&Saved>) -> &[crate::VolumeLoss] {
 /// Core compares a new Service with its introduction, which holds the source it was
 /// added with, so its create gets [`introduced_source`]. One changed since already has
 /// its row.
+/// Marks each domain a Service change adds without Ployz login while another of the
+/// Service's domains asks for it.
+fn public_domains(view: &mut DiffView, working: &SavedEnvironmentIntent) {
+    for change in &mut view.changes {
+        let gated = (working.services.iter())
+            .find(|service| service.id == change.node.id)
+            .is_some_and(|service| {
+                service
+                    .config
+                    .routes
+                    .iter()
+                    .any(|route| route.login.is_some())
+                    || (service.config.managed_hostnames.iter())
+                        .any(|managed| managed.login.is_some())
+            });
+        if change.node.node_type != EnvironmentNodeType::Service || !gated {
+            continue;
+        }
+        let edits: Vec<crate::DomainChange> = (change.settings.iter())
+            .filter_map(crate::DomainChange::of)
+            .flatten()
+            .collect();
+        change.public_domains = (edits.iter())
+            .filter(|added| matches!(added.edit, crate::DomainEdit::Added { .. }))
+            .filter(|added| {
+                !edits.iter().any(|login| {
+                    login.domain == added.domain
+                        && matches!(login.edit, crate::DomainEdit::LoginRequired(_))
+                })
+            })
+            .map(|added| added.domain.clone())
+            .collect();
+    }
+}
+
 fn sources(view: &mut DiffView, working: &SavedEnvironmentIntent) {
     for change in &mut view.changes {
         if change.lifecycle != ReviewLifecycleKind::Create
@@ -913,6 +955,7 @@ fn renames(view: &mut DiffView, working: &SavedEnvironmentIntent, head: &SavedEn
                 settings: vec![row],
                 data: None,
                 restarts: Vec::new(),
+                public_domains: Vec::new(),
             }),
         }
     }

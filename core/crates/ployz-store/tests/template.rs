@@ -200,6 +200,7 @@ fn a_repository_service_installs_with_its_build_limits_and_domains_only_when_req
     web.domains = vec![TemplateDomain {
         hostname: Hostname::parse("shop.acme.com").unwrap(),
         port: Some(3000),
+        login: None,
     }];
     let mut spec = base_spec(vec![web]);
 
@@ -624,6 +625,50 @@ fn custom_domain_override_goes_to_post_batch_domains_and_none_omits() {
         })
         .collect::<Vec<_>>();
     assert_eq!(logins, [Some(Some(Default::default()))]);
+    let with_domains = |requires: &[&str], public: Option<Value>| {
+        let mut spec = catalog::spec("n8n");
+        spec.requires = requires.iter().map(ToString::to_string).collect();
+        for service in &mut spec.services {
+            if let Some(slot) = &mut service.public {
+                slot.login = public
+                    .clone()
+                    .map(|login| serde_json::from_value(login).unwrap());
+                service.domains = serde_json::from_value(json!([
+                    { "hostname": "admin.acme.com" },
+                    { "hostname": "hooks.acme.com", "login": false },
+                    { "hostname": "blog.acme.com", "login": { "only": ["/ghost/*"] } },
+                ]))
+                .unwrap();
+            }
+        }
+        store.read(&who, &TemplatePlanQuery::of(spec))
+    };
+    let extra = with_domains(&["login", "domains"], Some(json!(true))).unwrap();
+    let extra = (extra.post_batch_domains.iter())
+        .map(|add| {
+            (
+                add.hostname.as_ref().map(Hostname::as_str),
+                add.login.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        extra,
+        [
+            (Some("admin.acme.com"), Some(Some(Default::default()))),
+            (Some("hooks.acme.com"), Some(None)),
+            (
+                Some("blog.acme.com"),
+                Some(Some(
+                    serde_json::from_value(json!({ "only": ["/ghost/*"] })).unwrap()
+                ))
+            ),
+        ]
+    );
+    assert_eq!(
+        with_domains(&["domains"], None).unwrap_err().code,
+        RpcErrorCode::InvalidArgument
+    );
     let refused = gated(json!({ "open": ["/a"], "only": ["/b"] })).unwrap_err();
     assert_eq!(refused.code, RpcErrorCode::InvalidArgument);
     assert!(

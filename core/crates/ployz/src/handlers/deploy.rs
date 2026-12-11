@@ -1999,6 +1999,9 @@ fn plan(
                     crate::ui::stream(format_args!("  {line}"));
                 }
             }
+            for domain in &change.public_domains {
+                crate::ui::warn(format!("{domain} will be public, without Ployz login"));
+            }
             super::review::restarts(change);
         }
         for (service, region) in &plan.regions {

@@ -236,6 +236,16 @@ pub(super) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
             say_dns(row);
         }
     }
+    if let Some(gate) = &added.gated_by {
+        let domain = added.written.domain.shown();
+        match (&added.written.domain.login, &add.login) {
+            (Some(_), None) => ui::note(format_args!(
+                "{domain} requires Ployz login, like {gate}. Add --login=off to make it public."
+            )),
+            (None, _) => ui::warn(format!("{domain} is public. {gate} requires Ployz login.")),
+            (Some(_), Some(_)) => {}
+        }
+    }
     followed.say();
     if let Some(free) = &added.free_prefix {
         let service = add.service.as_str();

@@ -36,6 +36,8 @@ export type ChangeRow = {
   detail?: string;
   /** What the change loses, which Details shows in red. */
   loss?: string;
+  /** Domains it adds that anyone can open beside one that asks for Ployz login, which Details shows in amber. */
+  publicDomains?: readonly string[];
   /** A placement change's steps, in the order the Deploy runs them. */
   steps?: readonly string[];
 };
@@ -116,6 +118,7 @@ export function changeGroups(diff: Pick<DiffView, "changes">, services: readonly
       const file = (value: JsonValue) => value === null ? null : Option.getOrThrowWith(decodeFile(value),
         () => new Error(`Could not read Config file comparison for ${row.path}.`));
       const configFile = node.type === "config" && setting.startsWith("files.") ? { before: file(row.before), after: file(row.after) } : undefined;
+      const publicDomains = (node.public_domains ?? []).filter((domain) => rowDomains(row).includes(domain));
       return {
         changeKey: `${node.id}:${row.path}`,
         path: row.path,
@@ -129,9 +132,17 @@ export function changeGroups(diff: Pick<DiffView, "changes">, services: readonly
         configFile,
         // Whether Discard takes this path alone is the Store's to say.
         canDiscard: row.canRestore,
+        publicDomains,
       };
     }),
   }));
+}
+
+/** The hostnames a domain row stores: a custom domain's, or each generated one's as the Store names it. */
+function rowDomains(row: NodeChange["settings"][number]): string[] {
+  const route = Schema.decodeUnknownOption(Schema.Struct({ hostname: Schema.String }))(row.after);
+  if (Option.isSome(route)) return [route.value.hostname];
+  return Object.values(row.hostnames ?? {});
 }
 
 export const regionName = (region: string | null) => region ?? DEFAULT_REGION;

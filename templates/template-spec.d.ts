@@ -82,7 +82,14 @@ export type TemplateConfig = { key: string, files: Array<TemplateConfigFile>, mo
 
 export type TemplateConfigFile = { name: ConfigFileName, content: string, mode?: FileMode, uid?: number, gid?: number, };
 
-export type TemplateDomain = { hostname: Hostname, port?: number, };
+export type TemplateDomain = { hostname: Hostname, port?: number,
+/**
+ * Its Ployz login: `true` or its options, `false` for none. Omitted, the Service's
+ * `public.login`.
+ */
+login?: TemplateDomainLogin, };
+
+export type TemplateDomainLogin = false | TemplateLogin;
 
 export type TemplateEnvEntry = {
 /**

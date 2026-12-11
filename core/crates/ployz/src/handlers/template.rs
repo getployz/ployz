@@ -491,6 +491,9 @@ fn domain_add_command(
     if let Some(port) = domain.port.flatten() {
         words.extend(["--port".to_owned(), port.to_string()]);
     }
+    if let Some(None) = &domain.login {
+        words.push("--login=off".to_owned());
+    }
     if let Some(Some(login)) = &domain.login {
         words.push("--login".to_owned());
         for path in &login.open {
@@ -574,18 +577,24 @@ mod tests {
             hostname: None,
             prefix: None,
             port: Some(Some(3000)),
-            login: Some(Some(login.clone())),
+            login: None,
         };
-        let command = super::domain_add_command(&add, "app.example.com", "acme", "prod");
-        let words = shell_words::split(&command).unwrap();
-        let matches = domain::add_command(Command::new("add"))
-            .try_get_matches_from(words.iter().skip(2))
-            .unwrap();
-        assert_eq!(
-            domain::login_arg(&matches)
-                .ok()
-                .and_then(domain::LoginEdit::field),
-            Some(Some(login))
-        );
+        for login in [Some(login), None] {
+            let add = AddDomain {
+                login: Some(login.clone()),
+                ..add.clone()
+            };
+            let command = super::domain_add_command(&add, "app.example.com", "acme", "prod");
+            let words = shell_words::split(&command).unwrap();
+            let matches = domain::add_command(Command::new("add"))
+                .try_get_matches_from(words.iter().skip(2))
+                .unwrap();
+            assert_eq!(
+                domain::login_arg(&matches)
+                    .ok()
+                    .and_then(domain::LoginEdit::field),
+                Some(login)
+            );
+        }
     }
 }
