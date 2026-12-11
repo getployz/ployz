@@ -191,12 +191,14 @@ fn env_value(variable: &SavedVariableIntent, slugs: &BTreeMap<String, String>) -
             interpolated: None,
         },
         // A review shows it as a secret; a Deployment leaves it out, or waits for it.
-        VariableValue::Pending { .. } | VariableValue::NotSet => ServiceEnvValue::Secret {
-            variable_id: Some(variable.id.clone()),
-            encrypted_value: None,
-            fingerprint: String::new(),
-            interpolated: None,
-        },
+        VariableValue::Pending { .. } | VariableValue::AwaitsInput | VariableValue::NotSet => {
+            ServiceEnvValue::Secret {
+                variable_id: Some(variable.id.clone()),
+                encrypted_value: None,
+                fingerprint: String::new(),
+                interpolated: None,
+            }
+        }
     }
 }
 

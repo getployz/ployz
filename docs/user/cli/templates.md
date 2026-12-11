@@ -43,8 +43,11 @@ The passwords and [keypairs](../services/variables.md#generate-a-keypair) a temp
 are made and sealed on your computer, so Ployz Cloud never sees them.
 
 You can install a template before you have a server. Its generated passwords and keypairs wait
-until your first deploy, which makes and seals them once a server has joined. A template that asks
-you for a secret input still needs a server first.
+until your first deploy, which makes and seals them once a server has joined. A secret input it
+asks for, such as an admin password, waits too: `ployz template install` skips its prompt and shows
+`set at deploy`, and `ployz deploy` asks for it with echo off, then seals it. Without a terminal,
+set it first with `ployz set SERVICE.env.KEY --secret`. Until it has a value, every deploy of the
+environment is refused.
 
 ### Options
 

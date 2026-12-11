@@ -17,10 +17,16 @@ import { LOSS_MARK } from "#/modules/volume-placement/volume-placement.review";
 import type { DeployPlan, DeploySource, DeployTap } from "./deploy-tap.server";
 import { draftSource, type OwnerOf, priorFor, type VersionsAsked, withdrawalsOf } from "./source-step";
 
-/** What the Store refuses a plan with while a copied sealed value, such as a Database Preset's password, has no value yet. */
+/**
+ * What the Store refuses a plan with while a sealed value has no value yet: one this browser makes (`generated`), such as
+ * a Database Preset's password, or one a person types at Deploy (`input`).
+ */
 export const Pending = Schema.Struct({
   environment: Schema.String,
-  pending: Schema.NonEmptyArray(Schema.Struct({ service: Schema.String, id: Schema.String, key: Schema.String, generated: Schema.String })),
+  pending: Schema.NonEmptyArray(Schema.Union([
+    Schema.Struct({ service: Schema.String, id: Schema.String, key: Schema.String, generated: Schema.String }),
+    Schema.Struct({ service: Schema.String, id: Schema.String, key: Schema.String, input: Schema.Literal(true) }),
+  ])),
 });
 export const isPending = Schema.is(Pending);
 

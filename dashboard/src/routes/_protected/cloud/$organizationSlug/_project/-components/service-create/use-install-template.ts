@@ -23,8 +23,8 @@ import { canvasPositionKey } from "#/modules/canvas/canvas-positions";
 import { fetchStoreView, templatePlanQuery } from "#/modules/config-store/store-view.queries";
 import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
 import { besidePublic, madeSecret } from "#/modules/sealing/made-secret";
-import { SealError } from "#/modules/sealing/seal-error";
-import { NO_SERVER, useSealing } from "#/modules/sealing/use-sealing";
+import { useSealing } from "#/modules/sealing/use-sealing";
+import { typedSecrets } from "#/modules/sealing/typed-secrets";
 import {
   GROUP_PAD_TOP,
   GROUP_PAD_X,
@@ -347,9 +347,13 @@ export function useInstallTemplate(organizationSlug: string) {
       const sealStart = performance.now();
       const sealer = await sealing.sealerOnceServer();
       if (sealer === null) {
-        if (plan.secretSlots.some((slot) => slot.kind.kind !== "generated")) throw new SealError(NO_SERVER);
         timing.sealMs = 0;
-        return { command: "batch", ...plan.batch };
+        const typed = plan.secretSlots.filter((slot) => slot.kind.kind !== "generated");
+        return applyTemplateSecrets(plan.batch, typed, new Map(typed.map((slot): [string, JsonValue] => {
+          const plaintext = slot.kind.kind === "generated" ? undefined : secretInputs[slot.kind.inputKey];
+          if (plaintext !== undefined) typedSecrets.keep(plan.environment.id, slot.serviceName, slot.envKey, plaintext);
+          return [secretSlotKey(slot), { awaitInput: true }];
+        })));
       }
       const entries = await Promise.all(plan.secretSlots.map(async (slot): Promise<[string, JsonValue]> => {
         if (slot.kind.kind === "generated") {

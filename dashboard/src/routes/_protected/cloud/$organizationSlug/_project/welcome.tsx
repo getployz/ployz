@@ -11,9 +11,7 @@ import { useDefaultTraffic, useFinishOnboarding } from "#/modules/onboarding/onb
 import { type Intent, intentOf, IntentSearch } from "#/modules/onboarding/intent";
 import { templateLabel } from "#/modules/template-catalog/template-catalog";
 import { useQuery } from "@tanstack/react-query";
-import type { TemplateSpec } from "@ployz/sdk";
 import { useServers } from "#/modules/machines/use-servers";
-import { ConnectServer } from "#/modules/onboarding/connect-server";
 import { templateSpecOptions, useCatalogTemplates } from "#/modules/template-catalog/template-catalog.queries";
 import { ServiceCreateCommand } from "./-components/service-create/service-create-command";
 
@@ -42,7 +40,6 @@ function WelcomePage() {
   const name = intentName(intent, catalog);
   const { servers } = useServers(organizationSlug);
   const spec = useQuery({ ...templateSpecOptions(intent.kind === "template" ? intent.template : ""), enabled: intent.kind === "template" }).data;
-  const needsSealingKeyFirst = servers.length === 0 && spec?.ok === true && asksForSecret(spec.value);
   const stage = intent.kind === "template" && spec === undefined ? (
     <p role="status" className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
       <Spinner className="shrink-0" />
@@ -71,14 +68,7 @@ function WelcomePage() {
         >
           <OnboardingSteps>
             <OnboardingStep n={1} state="done" label="Signed in" />
-            {needsSealingKeyFirst ? (
-              <>
-                <OnboardingStep n={2} state="active" label="Connect a server">
-                  <ConnectServer organizationSlug={organizationSlug} hint={`Run this on any Linux server as root. ${name} asks for a password next, sealed to it.`} />
-                </OnboardingStep>
-                <OnboardingStep n={3} state="waiting" label={`Set up ${name}`} />
-              </>
-            ) : servers.length > 0 ? (
+            {servers.length > 0 ? (
               <>
                 <OnboardingStep n={2} state="done" label={<><span className="font-mono">{servers[0]?.machine.name}</span> connected</>} />
                 <OnboardingStep n={3} state="active" label={name === null ? "Pick what to deploy" : `Set up ${name}`}>{stage}</OnboardingStep>
@@ -95,10 +85,6 @@ function WelcomePage() {
       </div>
     </div>
   );
-}
-
-function asksForSecret(spec: TemplateSpec) {
-  return (spec.inputs ?? []).some((input) => input.kind === "secret" && input.required && input.default == null);
 }
 
 function intentName(intent: Intent, catalog: Parameters<typeof templateLabel>[1]) {

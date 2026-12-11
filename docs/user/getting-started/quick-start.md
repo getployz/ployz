@@ -25,8 +25,9 @@ ports 80 and 443 unless you pick a Cloudflare Tunnel under **Options** on the in
 [Cloudflare Tunnel](../services/cloudflare-tunnel.md).
 
 A **Deploy** link for a template, such as one on [ployz.dev/templates](https://ployz.dev/templates),
-skips this question: the template is already on the canvas when you arrive. A template that asks
-for a password asks once your server has joined, since the password is sealed to it. A Docker
+skips this question: the template is already on the canvas when you arrive. A password the
+template asks for stays in your browser tab until you deploy, then is sealed to your server. If you
+reload or switch devices first, **Go live** asks for it again above **Deploy**. A Docker
 image link does the same, and an image that says which port it serves gets a generated domain
 on it. People you invite to an organization skip all of this and open its projects directly.
 

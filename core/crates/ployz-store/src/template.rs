@@ -1130,6 +1130,17 @@ pub(crate) fn plan_named(
                                 exported: *exported,
                             });
                         } else {
+                            if *required {
+                                let awaiting = SecretInput::AwaitInput.to_value();
+                                env_map.insert(
+                                    env_key.clone(),
+                                    if *exported {
+                                        json!({ "value": awaiting, "exported": true })
+                                    } else {
+                                        awaiting
+                                    },
+                                );
+                            }
                             missing_secrets.push(MissingTemplateSecret {
                                 service_name: service_name.clone(),
                                 env_key: env_key.clone(),

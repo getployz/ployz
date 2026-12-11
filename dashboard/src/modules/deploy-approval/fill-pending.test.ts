@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { admitDeploy } from "#/modules/config-store/admit-deploy";
 import type { SealItem, Sealer } from "#/modules/sealing/use-sealing";
 import type { DeployPlan } from "./deploy-tap.server";
+import { typedSecrets } from "#/modules/sealing/typed-secrets";
 import { fillPending } from "./fill-pending";
 
 const GENERATED = '${{ secret(32, "a-zA-Z") }}';
@@ -50,4 +51,22 @@ it("leaves a Deploy alone when nothing is pending", async () => {
   const command = admitDeploy({ project: "shop", environment: "pr-7" }, "deploy-1");
   const refused: DeployPlan = { kind: "refused", message: "No.", details: null };
   expect(await fillPending(command, refused, () => Promise.reject(new Error("sealed")), () => Promise.reject(new Error("wrote")))).toBeNull();
+});
+
+it("seals a secret typed before the first Server from this tab's memory, and forgets it once written", async () => {
+  typedSecrets.keep("env-1", "gitea", "ADMIN_PASSWORD", "typed-before-join");
+  const awaiting: DeployPlan = { kind: "refused", message: "gitea.ADMIN_PASSWORD needs a value. Set it at Deploy.",
+    details: { environment: "env-1", pending: [{ service: "gitea", id: "svc-2", key: "ADMIN_PASSWORD", input: true }] } };
+  const plaintexts: SealItem[] = [];
+  const sealer = Object.assign(async (item: SealItem): Promise<ClientSealedValue> => {
+    plaintexts.push(item);
+    return { sealedFor: item.target.environment, value: { sealed: "CIPHERTEXT", scope: { service: item.target.service }, key: item.key } };
+  }, { publicKey: "key" }) satisfies Sealer;
+  const sent: Change[][] = [];
+  const command = admitDeploy({ project: "shop", environment: "main" }, "deploy-1", { version: "3:1:1" });
+  await fillPending(command, awaiting, async () => sealer, async (changes) => { sent.push(changes); return 4; });
+  expect(plaintexts.map((item) => item.value)).toEqual(["typed-before-join"]);
+  expect(JSON.stringify(sent)).not.toContain("typed-before-join");
+  expect(typedSecrets.get("env-1", "gitea", "ADMIN_PASSWORD")).toBeUndefined();
+  expect(await fillPending(command, awaiting, () => Promise.reject(new Error("sealed")), () => Promise.reject(new Error("wrote")))).toBeNull();
 });

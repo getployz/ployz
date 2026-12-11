@@ -1062,7 +1062,9 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
       <>
         <OnboardingReady
           environment={ref}
+          environmentId={diff.environment.id}
           services={store.services.map(({ service }) => service)}
+          awaiting={store.services.flatMap(({ service, notSet }) => notSet.map((key) => ({ service: service.name, key })))}
           empty={store.services.length === 0}
           undeployed={deployable}
           admitting={busy.has("saving") || busy.has("deploying") || actions.preparingDeploy || actions.signing || actions.review !== null}

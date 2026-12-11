@@ -221,7 +221,7 @@ impl Tool for TemplateInstall {
             })
             .collect();
 
-        Ok(json!({
+        let mut answer = json!({
             "at": planned.environment.to_string(),
             "template": self.template,
             "variant": variant,
@@ -230,6 +230,16 @@ impl Tool for TemplateInstall {
             "configs": planned.configs,
             "missing_secrets": missing_secrets,
             "staged": true,
-        }))
+        });
+        if planned
+            .missing_secrets
+            .iter()
+            .any(|missing| missing.required)
+        {
+            answer["next"] = json!(
+                "The person sets each required secret when they deploy: Ployz Cloud's Deploy and the deploy approval ask for it. A deploy is refused until it is set."
+            );
+        }
+        Ok(answer)
     }
 }

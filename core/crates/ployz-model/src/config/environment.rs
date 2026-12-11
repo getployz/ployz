@@ -792,6 +792,10 @@ pub enum VariableValue {
     /// person's browser makes and seals this Environment's own at their next
     /// dashboard Deploy; until then a Deploy that needs it is refused.
     Pending { generator: Generator },
+    /// A secret a person types, such as an admin password a template asks for, staged
+    /// before the Cluster had a key to seal it to. A Deploy that needs it is refused
+    /// until it is set.
+    AwaitsInput,
     /// A secret that arrived without its value: Sync never carries one up or across.
     /// A Deployment leaves it out until a value is set.
     NotSet,
@@ -835,7 +839,7 @@ impl VariableValue {
                 generator: Some(generator),
                 ..
             } => Some(generator),
-            Self::Plain { .. } | Self::Sealed { .. } | Self::NotSet => None,
+            Self::Plain { .. } | Self::Sealed { .. } | Self::AwaitsInput | Self::NotSet => None,
         }
     }
 
@@ -846,7 +850,11 @@ impl VariableValue {
         match self {
             Self::Arriving { .. } => true,
             Self::Generated { value, .. } => value.is_empty(),
-            Self::Plain { .. } | Self::Sealed { .. } | Self::Pending { .. } | Self::NotSet => false,
+            Self::Plain { .. }
+            | Self::Sealed { .. }
+            | Self::Pending { .. }
+            | Self::AwaitsInput
+            | Self::NotSet => false,
         }
     }
 
@@ -857,7 +865,7 @@ impl VariableValue {
             Self::Plain { fingerprint, .. }
             | Self::Generated { fingerprint, .. }
             | Self::Sealed { fingerprint, .. } => Some(fingerprint),
-            Self::Arriving { .. } | Self::Pending { .. } | Self::NotSet => None,
+            Self::Arriving { .. } | Self::Pending { .. } | Self::AwaitsInput | Self::NotSet => None,
         }
     }
 
@@ -878,6 +886,7 @@ impl VariableValue {
             }
             | Self::Sealed { .. }
             | Self::Pending { .. }
+            | Self::AwaitsInput
             | Self::NotSet => None,
         }
     }
@@ -887,7 +896,7 @@ impl VariableValue {
     pub const fn is_secret(&self) -> bool {
         matches!(
             self,
-            Self::Sealed { .. } | Self::Pending { .. } | Self::NotSet
+            Self::Sealed { .. } | Self::Pending { .. } | Self::AwaitsInput | Self::NotSet
         )
     }
 
@@ -907,6 +916,7 @@ impl VariableValue {
             | Self::Arriving { .. }
             | Self::Sealed { .. }
             | Self::Pending { .. }
+            | Self::AwaitsInput
             | Self::NotSet => &[],
         }
     }
@@ -950,6 +960,7 @@ impl VariableValue {
             | Self::Generated { .. }
             | Self::Sealed { .. }
             | Self::Pending { .. }
+            | Self::AwaitsInput
             | Self::NotSet => self.fingerprint().map_or("", ValueFingerprint::as_str),
         }
     }
@@ -968,7 +979,9 @@ impl VariableValue {
             Self::Sealed { ciphertext, .. } => StoredValue::Secret {
                 encrypted_value: ciphertext.as_ref(),
             },
-            Self::Pending { .. } | Self::NotSet => StoredValue::SecretWithoutValue,
+            Self::Pending { .. } | Self::AwaitsInput | Self::NotSet => {
+                StoredValue::SecretWithoutValue
+            }
         }
     }
 }
@@ -1040,6 +1053,10 @@ pub(crate) struct StoredVariable {
     #[serde(default)]
     #[ts(optional)]
     generated: Option<Generator>,
+    /// Written only when true, so other documents keep their bytes and fingerprints.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    awaits_input: bool,
 }
 
 impl TryFrom<StoredVariable> for SavedVariableIntent {
@@ -1068,7 +1085,11 @@ impl TryFrom<StoredVariable> for SavedVariableIntent {
                 VariableValue::Pending { generator }
             }
             (SavedVariableValue::SecretWithoutValue, None) if fingerprint.is_empty() => {
-                VariableValue::NotSet
+                if stored.awaits_input {
+                    VariableValue::AwaitsInput
+                } else {
+                    VariableValue::NotSet
+                }
             }
             (SavedVariableValue::SecretWithoutValue, _) => return Err(VariableError::Fingerprint),
         };
@@ -1092,6 +1113,7 @@ impl Serialize for SavedVariableIntent {
             value_fingerprint: self.value.stored_fingerprint(),
             value: self.value.stored(),
             generated: self.value.generator(),
+            awaits_input: matches!(self.value, VariableValue::AwaitsInput),
         }
         .serialize(serializer)
     }
@@ -1109,6 +1131,8 @@ struct StoredVariableRef<'a> {
     value: StoredValue<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     generated: Option<&'a Generator>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    awaits_input: bool,
 }
 
 /// [`SavedVariableValue`], borrowed to write.

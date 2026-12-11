@@ -4,6 +4,8 @@ import { Link, useParams } from "@tanstack/react-router";
 import type { DeploymentSummary, DomainRow, EnvironmentRef } from "@ployz/sdk";
 import { CheckIcon, ExternalLinkIcon } from "lucide-react";
 import { Button } from "#/components/ui/button";
+import { Input } from "#/components/ui/input";
+import { Label } from "#/components/ui/label";
 import { CopyButton } from "#/components/copy-button";
 import { Spinner } from "#/components/ui/spinner";
 import { DEPLOYMENT_ROUTE_TO, ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
@@ -12,6 +14,7 @@ import { useServers } from "#/modules/machines/use-servers";
 import { OnboardingCard, OnboardingStep, OnboardingSteps } from "#/modules/onboarding/onboarding-card";
 import { ConnectServer } from "#/modules/onboarding/connect-server";
 import { useFinishOnboarding } from "#/modules/onboarding/onboarding.hooks";
+import { typedSecrets } from "#/modules/sealing/typed-secrets";
 import { templateLabel } from "#/modules/template-catalog/template-catalog";
 import { useCatalogTemplates } from "#/modules/template-catalog/template-catalog.queries";
 import { BottomBarSlot } from "./BottomBar";
@@ -26,8 +29,11 @@ type Phase =
   | { kind: "attention"; reason: string | null }
   | { kind: "live"; url: string | null };
 
-export function OnboardingReady({ environment, services, empty, undeployed, admitting, inFlight, latest, progress, noServers, onDeploy }: {
+export function OnboardingReady({ environment, environmentId, services, awaiting, empty, undeployed, admitting, inFlight, latest, progress, noServers, onDeploy }: {
   environment: EnvironmentRef;
+  environmentId: string;
+  /** Secrets that still need a value, by Service name: the ones this tab doesn't hold are asked for above Deploy. */
+  awaiting: readonly { readonly service: string; readonly key: string }[];
   services: readonly { readonly name: string; readonly template: { readonly id: string } | null }[];
   empty: boolean;
   undeployed: boolean;
@@ -89,7 +95,7 @@ export function OnboardingReady({ environment, services, empty, undeployed, admi
                 <ConnectServer organizationSlug={params.organizationSlug} />
               </OnboardingStep>
               <OnboardingStep n={4} state={noServers || phase.kind === "empty" ? "waiting" : "active"} label={host ? <>Live at <span className="font-mono">{host}</span></> : "Go live"}>
-                <GoLive phase={phase} label={label} admitting={admitting} onDeploy={onDeploy} />
+                <GoLive phase={phase} label={label} admitting={admitting} environmentId={environmentId} awaiting={awaiting} onDeploy={onDeploy} />
               </OnboardingStep>
             </OnboardingSteps>
           )}
@@ -175,14 +181,38 @@ function ServerConnected() {
   return name ? <><span className="font-mono">{name}</span> connected</> : "Server connected";
 }
 
-function GoLive({ phase, label, admitting, onDeploy }: { phase: Phase; label: string; admitting: boolean; onDeploy: () => void }) {
+function GoLive({ phase, label, admitting, environmentId, awaiting, onDeploy }: {
+  phase: Phase;
+  label: string;
+  admitting: boolean;
+  environmentId: string;
+  awaiting: readonly { readonly service: string; readonly key: string }[];
+  onDeploy: () => void;
+}) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
+  const asked = awaiting.filter(({ service, key }) => typedSecrets.get(environmentId, service, key) === undefined);
+  const [typed, setTyped] = useState<Record<string, string>>({});
+  const nameOf = ({ service, key }: { service: string; key: string }) => `${service}.${key}`;
+  const deploy = () => {
+    for (const secret of asked) typedSecrets.keep(environmentId, secret.service, secret.key, typed[nameOf(secret)] ?? "");
+    setTyped({});
+    onDeploy();
+  };
   switch (phase.kind) {
     case "ready":
       return (
-        <Button className="w-fit" disabled={admitting} onClick={onDeploy}>
-          Deploy {label}
-        </Button>
+        <form className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); deploy(); }}>
+          {asked.map((secret) => (
+            <div key={nameOf(secret)} className="flex flex-col gap-1.5">
+              <Label htmlFor={`awaiting-${nameOf(secret)}`} className="font-mono">{secret.key}</Label>
+              <Input id={`awaiting-${nameOf(secret)}`} type="password" autoComplete="new-password" value={typed[nameOf(secret)] ?? ""}
+                onChange={(event) => setTyped((prev) => ({ ...prev, [nameOf(secret)]: event.target.value }))} />
+            </div>
+          ))}
+          <Button type="submit" className="w-fit" disabled={admitting || asked.some((secret) => !typed[nameOf(secret)])}>
+            Deploy {label}
+          </Button>
+        </form>
       );
     case "deploying":
       return <Waiting>{phase.progress ?? "Starting…"}</Waiting>;

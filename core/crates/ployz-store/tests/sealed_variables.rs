@@ -645,6 +645,48 @@ fn a_generated_secret_staged_before_any_server_waits_for_the_deploy_to_make_it()
 }
 
 #[test]
+fn a_typed_secret_staged_before_any_server_refuses_every_deploy_until_set() {
+    let store = backend::open();
+    shop(&store);
+    edit(
+        &store,
+        "web.env.ADMIN_PASSWORD",
+        json!({ "secret": { "awaitInput": true } }),
+    )
+    .unwrap();
+    assert_eq!(
+        value(&store, "web.env.ADMIN_PASSWORD"),
+        json!({ "secret": false })
+    );
+
+    let error = try_deploy(&store).unwrap_err();
+    assert_eq!(error.code, RpcErrorCode::InvalidArgument, "{error:?}");
+    assert!(
+        error.message.contains("web.ADMIN_PASSWORD needs a value"),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.details["pending"],
+        json!([{ "service": "web", "id": uuid(3), "key": "ADMIN_PASSWORD", "input": true }])
+    );
+
+    let typed =
+        json!({ "secret": backend::client_sealed(&uuid(2), &uuid(3), "ADMIN_PASSWORD", 1) });
+    edit(&store, "web.env.ADMIN_PASSWORD", typed).unwrap();
+    let claimed = claim(&store);
+    let web = claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    assert_eq!(
+        json!(web.container.environment["ADMIN_PASSWORD"]),
+        backend::client_sealed(&uuid(2), &uuid(3), "ADMIN_PASSWORD", 1)["value"]
+    );
+}
+
+#[test]
 fn a_generated_secret_honors_a_custom_generator_and_refuses_an_invalid_one() {
     let store = backend::open();
     shop(&store);

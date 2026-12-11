@@ -1118,14 +1118,17 @@ fn refuse_pending(
     let mut pending = Vec::new();
     for service in &saved.services {
         for variable in &service.variables {
-            if let ployz_core::config::VariableValue::Pending { generator } = &variable.value {
-                pending.push((
-                    format!("{}.{}", service.slug, variable.key),
-                    service,
-                    variable,
-                    generator,
-                ));
-            }
+            let generator = match &variable.value {
+                ployz_core::config::VariableValue::Pending { generator } => Some(generator),
+                ployz_core::config::VariableValue::AwaitsInput => None,
+                _ => continue,
+            };
+            pending.push((
+                format!("{}.{}", service.slug, variable.key),
+                service,
+                variable,
+                generator,
+            ));
         }
     }
     let left_out = |warning: &DeploymentWarning| match warning {
@@ -1169,7 +1172,7 @@ fn refuse_pending(
             .filter_map(ployz_core::config::ValuePart::service_ref)
             .find_map(|(lineage, key)| {
                 pending.iter().find_map(|(name, owner, _, generator)| {
-                    let ployz_core::config::Generator::Keypair(keypair) = generator else {
+                    let Some(ployz_core::config::Generator::Keypair(keypair)) = generator else {
                         return None;
                     };
                     (owner.lineage_id == lineage
@@ -1186,19 +1189,33 @@ fn refuse_pending(
     else {
         return Ok(());
     };
+    let typed = pending
+        .iter()
+        .any(|(name, .., generator)| *name == needed && generator.is_none());
     let pending: Vec<Value> = pending
         .into_iter()
-        .map(|(_, service, variable, generator)| {
-            json!({
+        .map(|(_, service, variable, generator)| match generator {
+            Some(generator) => json!({
                 "service": service.slug,
                 "id": service.id,
                 "key": variable.key,
                 "generated": generator.to_string(),
-            })
+            }),
+            None => json!({
+                "service": service.slug,
+                "id": service.id,
+                "key": variable.key,
+                "input": true,
+            }),
         })
         .collect();
+    let message = if typed {
+        crate::variables::awaiting_input(&needed)
+    } else {
+        crate::variables::awaiting_dashboard(&needed)
+    };
     Err(error::invalid(
-        crate::variables::awaiting_dashboard(&needed),
+        message,
         json!({ "variable": needed, "environment": environment.as_str(), "pending": pending }),
     ))
 }

@@ -2,8 +2,10 @@ use ployz_core::RpcErrorCode;
 use ployz_store::{Change, Edit, EnvironmentRef, SettingPath};
 use serde_json::{Value, json};
 
-use super::{Backend, Store};
+use super::{Backend, Error, Store};
 use crate::cloud::account::StoreCallError;
+use crate::ui;
+use ployz_core::Hint;
 
 impl Store<'_> {
     pub(crate) fn retry_after_making_pending<T>(
@@ -15,7 +17,7 @@ impl Store<'_> {
             Err(StoreCallError::Refused(refused)) => refused,
             answered => return answered,
         };
-        let Some(changes) = pending(&refused) else {
+        let Some(changes) = pending(&refused).map_err(StoreCallError::Stopped)? else {
             return Err(StoreCallError::Refused(refused));
         };
         if matches!(self.backend, Backend::Local(..)) {
@@ -41,22 +43,45 @@ impl Store<'_> {
     }
 }
 
-fn pending(refused: &ployz_core::RpcError) -> Option<Vec<Change>> {
+fn pending(refused: &ployz_core::RpcError) -> Result<Option<Vec<Change>>, Error> {
     if refused.code != RpcErrorCode::InvalidArgument {
-        return None;
+        return Ok(None);
     }
-    let listed = refused.details.get("pending")?.as_array()?;
-    listed
-        .iter()
-        .map(|item| {
-            let field = |name: &str| item.get(name).and_then(Value::as_str);
-            let path =
-                SettingPath::parse(&format!("{}.env.{}", field("service")?, field("key")?)).ok()?;
-            Some(Change::Set {
-                path,
-                value: json!({ "secret": { "generate": field("generated")? } }),
-            })
-        })
-        .collect::<Option<Vec<_>>>()
-        .filter(|changes| !changes.is_empty())
+    let Some(listed) = refused.details.get("pending").and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    let mut changes = Vec::new();
+    for item in listed {
+        let field = |name: &str| item.get(name).and_then(Value::as_str);
+        let (Some(service), Some(key)) = (field("service"), field("key")) else {
+            return Ok(None);
+        };
+        let Ok(path) = SettingPath::parse(&format!("{service}.env.{key}")) else {
+            return Ok(None);
+        };
+        let value = match field("generated") {
+            Some(generated) => json!({ "secret": { "generate": generated } }),
+            None if item.get("input") == Some(&Value::Bool(true)) => {
+                json!({ "secret": typed(service, key)? })
+            }
+            None => return Ok(None),
+        };
+        changes.push(Change::Set { path, value });
+    }
+    Ok((!changes.is_empty()).then_some(changes))
+}
+
+fn typed(service: &str, key: &str) -> Result<String, Error> {
+    ui::secret(
+        &format!("{service}.{key}"),
+        |why| {
+            Error::secret_required(format!(
+                "{service}.{key} needs a value, and Ployz can't ask for it, as {why}."
+            ))
+            .hint(Hint::Next(format!(
+                "ployz set {service}.env.{key} --secret"
+            )))
+        },
+        "Cancelled. Nothing deployed.",
+    )
 }
