@@ -192,8 +192,8 @@ function GoLive({ phase, label, admitting, onDeploy }: { phase: Phase; label: st
         <div className="flex flex-col gap-3">
           <p role="alert" className="text-sm text-destructive">The deploy stopped before {label} started.</p>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" disabled={admitting} onClick={onDeploy}>Try again</Button>
-            <Button size="sm" variant="outline" nativeButton={false}
+            <Button disabled={admitting} onClick={onDeploy}>Try again</Button>
+            <Button variant="outline" nativeButton={false}
               render={<Link to={DEPLOYMENT_ROUTE_TO} params={{ ...params, deploymentId: phase.deployment.id }} />}>
               See what happened
             </Button>
