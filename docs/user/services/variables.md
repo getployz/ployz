@@ -126,6 +126,10 @@ service still gets the real value when it deploys.
   database before your app needs it. A sealed variable added after the version you roll back
   to stays, with its value, on a service that stays. A service added after that version goes,
   with its variables. Delete a sealed variable yourself if you don't want it.
+- A password a template asks for, installed before your first server or by an agent, waits for
+  you: every deploy of the environment is refused until it has a value. **Deploy** in the
+  dashboard asks for it, and so does `ployz deploy` in a terminal. It's sealed in your browser or
+  on your computer before Ployz Cloud gets it.
 - A sealed value is stored exactly as typed, so it can't hold a
   [reference](#reference-another-services-variable) or [generate a value](#generate-a-value).
   The dashboard and `ployz set ... --secret` refuse a value containing `${{`. Leave the variable

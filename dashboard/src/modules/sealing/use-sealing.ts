@@ -12,7 +12,7 @@ export type SealItem = {
 };
 
 const UNREAD = "Couldn't save this sealed value, so nothing was saved. Try again.";
-export const NO_SERVER = "Add a server to set sealed values.";
+const NO_SERVER = "Add a server to set sealed values.";
 
 /**
  * Whether the Organization's Sealed controls show as ready (`state`, cached, for display only; undefined while it

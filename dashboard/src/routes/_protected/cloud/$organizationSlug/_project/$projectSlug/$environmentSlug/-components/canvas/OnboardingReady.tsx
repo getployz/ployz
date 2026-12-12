@@ -1,4 +1,5 @@
 import { useContext, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { createPortal } from "react-dom";
 import { Link, useParams } from "@tanstack/react-router";
 import type { DeploymentSummary, DomainRow, EnvironmentRef } from "@ployz/sdk";
@@ -12,9 +13,17 @@ import { useServers } from "#/modules/machines/use-servers";
 import { OnboardingCard, OnboardingStep, OnboardingSteps } from "#/modules/onboarding/onboarding-card";
 import { ConnectServer } from "#/modules/onboarding/connect-server";
 import { useFinishOnboarding } from "#/modules/onboarding/onboarding.hooks";
+import { useCollectionScope } from "#/collections/use-collection-scope";
+import { RiskyLines } from "#/modules/deploy-approval/change-rows";
+import { isPending } from "#/modules/deploy-approval/deploy-tap";
+import { deployPlanQueryOptions } from "#/modules/deploy-approval/deploy-plan.queries";
+import { FieldGroup } from "#/components/ui/field";
+import { type Awaiting, typedSecrets } from "#/modules/sealing/typed-secrets";
+import { TypedSecretFields } from "#/modules/sealing/typed-secret-fields";
 import { templateLabel } from "#/modules/template-catalog/template-catalog";
 import { useCatalogTemplates } from "#/modules/template-catalog/template-catalog.queries";
 import { BottomBarSlot } from "./BottomBar";
+import type { DeployReview } from "./useStoreChangeActions";
 
 type Phase =
   | { kind: "empty" }
@@ -26,8 +35,9 @@ type Phase =
   | { kind: "attention"; reason: string | null }
   | { kind: "live"; url: string | null };
 
-export function OnboardingReady({ environment, services, empty, undeployed, admitting, inFlight, latest, progress, noServers, onDeploy }: {
+export function OnboardingReady({ environment, services, empty, undeployed, admitting, review, inFlight, latest, progress, noServers, onDeploy }: {
   environment: EnvironmentRef;
+  review: DeployReview | null;
   services: readonly { readonly name: string; readonly template: { readonly id: string } | null }[];
   empty: boolean;
   undeployed: boolean;
@@ -48,6 +58,15 @@ export function OnboardingReady({ environment, services, empty, undeployed, admi
   const label = appLabel(services, domain ?? null, catalog) ?? environment.project ?? "Your app";
   const phase = phaseOf({ empty, undeployed, noServers, admitting, inFlight, latest, progress, domain });
   const host = domain ? hostnameOf(domain) : null;
+  const scope = useCollectionScope();
+  const plan = useQuery({
+    ...deployPlanQueryOptions(params.organizationSlug, scope, { environment, services: [] }),
+    enabled: phase.kind === "ready",
+  });
+  const planned = plan.status === "success" && plan.fetchStatus === "idle" ? plan.data : undefined;
+  const pending = planned?.kind === "refused" && isPending(planned.details) ? planned.details : null;
+  const awaiting = pending === null ? []
+    : pending.pending.flatMap((item) => "input" in item && typedSecrets.get(pending.environment, item.service, item.key) === undefined ? [item] : []);
   if (slot === null) return null;
 
   if (!open) {
@@ -89,7 +108,7 @@ export function OnboardingReady({ environment, services, empty, undeployed, admi
                 <ConnectServer organizationSlug={params.organizationSlug} />
               </OnboardingStep>
               <OnboardingStep n={4} state={noServers || phase.kind === "empty" ? "waiting" : "active"} label={host ? <>Live at <span className="font-mono">{host}</span></> : "Go live"}>
-                <GoLive phase={phase} label={label} admitting={admitting} onDeploy={onDeploy} />
+                <GoLive phase={phase} label={label} admitting={admitting || plan.fetchStatus === "fetching"} review={review} environment={pending?.environment ?? ""} awaiting={awaiting} onDeploy={onDeploy} />
               </OnboardingStep>
             </OnboardingSteps>
           )}
@@ -175,14 +194,44 @@ function ServerConnected() {
   return name ? <><span className="font-mono">{name}</span> connected</> : "Server connected";
 }
 
-function GoLive({ phase, label, admitting, onDeploy }: { phase: Phase; label: string; admitting: boolean; onDeploy: () => void }) {
+function GoLive({ phase, label, admitting, review, environment, awaiting, onDeploy }: {
+  phase: Phase;
+  label: string;
+  admitting: boolean;
+  review: DeployReview | null;
+  environment: string;
+  awaiting: readonly Awaiting[];
+  onDeploy: () => void;
+}) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
+  const [typed, setTyped] = useState<ReadonlyMap<string, string>>(new Map());
+  const deploy = () => {
+    for (const item of awaiting) typedSecrets.keep(environment, item.service, item.key, typed.get(item.input) ?? "");
+    setTyped(new Map());
+    onDeploy();
+  };
+  if (review !== null) {
+    return (
+      <div className="flex min-w-0 flex-col gap-3 overflow-x-auto">
+        <RiskyLines draft={review.ask?.draft ?? null} names={review.ask?.names ?? new Map()} picks={review.ask?.picks ?? []} extra={review.extra} />
+        <div className="flex flex-wrap gap-2">
+          <Button autoFocus onClick={review.confirm}>Deploy {label}</Button>
+          <Button variant="outline" onClick={review.cancel}>Cancel</Button>
+        </div>
+      </div>
+    );
+  }
   switch (phase.kind) {
     case "ready":
       return (
-        <Button className="w-fit" disabled={admitting} onClick={onDeploy}>
-          Deploy {label}
-        </Button>
+        <form className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); deploy(); }}>
+          {awaiting.length > 0 ? (
+            <FieldGroup><TypedSecretFields awaiting={awaiting} values={typed} onChange={setTyped} /></FieldGroup>
+          ) : null}
+          <Button type="submit" className="w-fit" disabled={admitting || awaiting.some((item) => !typed.get(item.input))}>
+            Deploy {label}
+          </Button>
+        </form>
       );
     case "deploying":
       return <Waiting>{phase.progress ?? "Starting…"}</Waiting>;

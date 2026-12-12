@@ -429,6 +429,49 @@ fn refuses_variable_cycle() {
 }
 
 #[test]
+fn a_secret_input_two_services_read_awaits_one_answer_per_install() {
+    let (store, who) = shop();
+    let env = || {
+        let mut env = BTreeMap::new();
+        env.insert("API_KEY".to_owned(), env_val("${{ inputs.API_KEY }}"));
+        env
+    };
+    let mut spec = base_spec(vec![
+        image_service("app", env()),
+        image_service("worker", env()),
+    ]);
+    spec.inputs.push(TemplateInput {
+        key: "API_KEY".to_owned(),
+        label: "API key".to_owned(),
+        hint: None,
+        kind: TemplateInputKind::Secret,
+        required: true,
+        default: None,
+        min: None,
+        max: None,
+        options: Vec::new(),
+    });
+    let awaiting = |spec| {
+        let plan = store.read(&who, &TemplatePlanQuery::of(spec)).unwrap();
+        let batch = serde_json::to_string(&plan.batch).unwrap();
+        batch
+            .match_indices(r#""awaitInput":""#)
+            .map(|(at, found)| {
+                let rest = &batch[at + found.len()..];
+                rest[..rest.find('"').unwrap()].to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = awaiting(spec.clone());
+    let [app, worker] = first.as_slice() else {
+        panic!("{first:?}");
+    };
+    assert_eq!(app, worker);
+    assert!(app.ends_with(":API_KEY"), "{first:?}");
+    assert_ne!(awaiting(spec).first(), Some(app));
+}
+
+#[test]
 fn refuses_plaintext_secret_in_plan_query_and_supports_client_slots() {
     let (store, who) = shop();
     let mut env = BTreeMap::new();

@@ -60,6 +60,7 @@ pub enum SecretInput {
     Keep,
     Seal(String),
     Generate(Option<Generator>),
+    AwaitInput(String),
 }
 
 impl SecretInput {
@@ -76,7 +77,10 @@ impl SecretInput {
                     .ok()
                     .flatten()
                     .map(|generator| Self::Generate(Some(generator))),
-                _ => None,
+                _ => match asked.get("awaitInput") {
+                    Some(Value::String(input)) => Some(Self::AwaitInput(input.clone())),
+                    _ => None,
+                },
             },
             Value::Null
             | Value::Bool(false)
@@ -120,7 +124,7 @@ impl SecretInput {
     pub fn seal(&self) -> Option<&str> {
         match self {
             Self::Seal(text) => Some(text),
-            Self::Keep | Self::Generate(_) => None,
+            Self::Keep | Self::Generate(_) | Self::AwaitInput(_) => None,
         }
     }
 
@@ -135,6 +139,7 @@ impl SecretInput {
             Self::Generate(Some(generator)) => {
                 json!({ "secret": { "generate": generator.to_string() } })
             }
+            Self::AwaitInput(input) => json!({ "secret": { "awaitInput": input } }),
         }
     }
 }
@@ -148,6 +153,7 @@ impl fmt::Debug for SecretInput {
             Self::Generate(Some(generator)) => {
                 formatter.debug_tuple("Generate").field(generator).finish()
             }
+            Self::AwaitInput(input) => write!(formatter, "AwaitInput({input})"),
         }
     }
 }

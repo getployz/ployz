@@ -13,8 +13,8 @@ use ployz_core::{
     image_registry, is_image_reference, login_host, seal_login, seal_value,
 };
 use ployz_store::{
-    Ask as _, Batch, BatchCommand, Edit, EnvironmentSummary, SealingService, SealingTargetsQuery,
-    SealingTargetsView, SecretValue, SyncChanges, View,
+    Ask as _, Batch, BatchCommand, Edit, EnvironmentRef, EnvironmentSummary, SealingService,
+    SealingTargetsQuery, SealingTargetsView, SecretValue, SyncChanges, View,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -78,6 +78,22 @@ impl Backend {
 }
 
 impl Store<'_> {
+    pub(crate) fn awaits_server(&self, environment: &EnvironmentRef) -> Result<bool, Error> {
+        let query = SealingTargetsQuery::Edit {
+            environment: environment.clone(),
+        };
+        let sealing = self
+            .backend
+            .sealing(&query)
+            .map_err(|error| self.fail(error))?;
+        Ok(matches!(
+            sealing,
+            Some(Sealing::NoServer {
+                awaits_recovery: false
+            })
+        ))
+    }
+
     /// `edit` with each new secret's plain text sealed for the Service it sets, when it
     /// goes through Cloud. `fail` maps what Cloud or the Store
     /// refuses, as it maps the write's own refusal.

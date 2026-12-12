@@ -19,9 +19,11 @@ export const readDeployPlan = (organizationSlug: string, command: Planned): Prom
   data: { organizationSlug, environment: command.environment, services: [...command.services ?? []], rule: true, ...pickedAt(command) },
 });
 
+export const deployPlansOf = (organizationSlug: string) => ["deploy-plan", organizationSlug] as const;
+
 export function deployPlanQueryOptions(organizationSlug: string, scope: CollectionScope, command: Planned) {
   return queryOptions({
-    queryKey: ["deploy-plan", organizationSlug, scope.sessionId, scope.userId, environmentKey(command.environment), [...command.services ?? []], pickedAt(command).at ?? null] as const,
+    queryKey: [...deployPlansOf(organizationSlug), scope.sessionId, scope.userId, environmentKey(command.environment), [...command.services ?? []], pickedAt(command).at ?? null] as const,
     queryFn: () => readDeployPlan(organizationSlug, command),
     staleTime: FRESH_MS,
     retry: false,

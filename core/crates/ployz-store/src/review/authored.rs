@@ -80,7 +80,7 @@ impl VersionedValue {
             VariableValue::Sealed { .. } | VariableValue::Pending { .. } => {
                 json!({ "secret": true })
             }
-            VariableValue::NotSet => json!({ "secret": false }),
+            VariableValue::AwaitsInput { .. } | VariableValue::NotSet => json!({ "secret": false }),
         }
     }
 }
@@ -2298,6 +2298,9 @@ fn keep_sealed(
                         }
                         | VariableValue::Pending { generator } => VariableValue::Pending {
                             generator: generator.clone(),
+                        },
+                        VariableValue::AwaitsInput { input } => VariableValue::AwaitsInput {
+                            input: input.clone(),
                         },
                         VariableValue::Plain { .. }
                         | VariableValue::Generated { .. }

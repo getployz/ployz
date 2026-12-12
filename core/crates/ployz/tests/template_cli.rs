@@ -38,7 +38,7 @@ struct RecordedWire {
 }
 
 fn start_fake_cloud(
-    public_key: ployz_core::SealingPublicKey,
+    public_key: Option<ployz_core::SealingPublicKey>,
     recorded: Arc<Mutex<RecordedWire>>,
 ) -> (String, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -56,7 +56,7 @@ fn start_fake_cloud(
             }),
             ..DomainEvidence::default()
         },
-        sealing: Some(SealingRecipient { public_key }),
+        sealing: public_key.map(|public_key| SealingRecipient { public_key }),
         permissions: Some(Permission::ALL.iter().copied().collect()),
         ..Trusted::default()
     };
@@ -78,7 +78,14 @@ fn start_fake_cloud(
 
     let handle = std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            handle_connection(stream, &store, &who, &trusted, &public_key, &recorded);
+            handle_connection(
+                stream,
+                &store,
+                &who,
+                &trusted,
+                public_key.as_ref(),
+                &recorded,
+            );
         }
     });
     (format!("http://{addr}"), handle)
@@ -89,7 +96,7 @@ fn handle_connection(
     store: &ConfigStore,
     who: &Actor,
     trusted: &Trusted,
-    public_key: &ployz_core::SealingPublicKey,
+    public_key: Option<&ployz_core::SealingPublicKey>,
     recorded: &Arc<Mutex<RecordedWire>>,
 ) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -140,6 +147,17 @@ fn handle_connection(
         "/api/config/sealing" => {
             recorded.lock().unwrap().sealing_calls += 1;
             let query: ployz_store::SealingTargetsQuery = serde_json::from_slice(&body).unwrap();
+            let Some(public_key) = public_key else {
+                let payload = json!({ "state": "no_server" });
+                let bytes = serde_json::to_vec(&payload).unwrap();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    bytes.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.write_all(&bytes);
+                return;
+            };
             match store.read_trusted(who, &query, trusted) {
                 Ok(targets) => (
                     200,
@@ -325,7 +343,7 @@ fn template_install_from_stdin_refuses_argv_secret_and_seals_secret_file_with_cu
     let home = tempfile::tempdir().unwrap();
     let keypair = Keypair::generate();
     let recorded = Arc::new(Mutex::new(RecordedWire::default()));
-    let (url, _server) = start_fake_cloud(keypair.public(), Arc::clone(&recorded));
+    let (url, _server) = start_fake_cloud(Some(keypair.public()), Arc::clone(&recorded));
     pin_sealing_key(home.path(), &keypair);
     let test_key = "0123456789abcdef".repeat(4);
 
@@ -446,7 +464,7 @@ fn template_install_file_validates_locally_before_any_cloud_request() {
     let home = tempfile::tempdir().unwrap();
     let keypair = Keypair::generate();
     let recorded = Arc::new(Mutex::new(RecordedWire::default()));
-    let (url, _server) = start_fake_cloud(keypair.public(), Arc::clone(&recorded));
+    let (url, _server) = start_fake_cloud(Some(keypair.public()), Arc::clone(&recorded));
     let test_key = "0123456789abcdef".repeat(4);
 
     let secret_with_default = json!({
@@ -560,7 +578,7 @@ fn template_install_prints_domain_retry_guidance_when_post_batch_domain_fails() 
     let home = tempfile::tempdir().unwrap();
     let keypair = Keypair::generate();
     let recorded = Arc::new(Mutex::new(RecordedWire::default()));
-    let (url, _server) = start_fake_cloud(keypair.public(), Arc::clone(&recorded));
+    let (url, _server) = start_fake_cloud(Some(keypair.public()), Arc::clone(&recorded));
     pin_sealing_key(home.path(), &keypair);
     let test_key = "0123456789abcdef".repeat(4);
 
@@ -605,4 +623,80 @@ fn template_install_prints_domain_retry_guidance_when_post_batch_domain_fails() 
         stdout.contains("umami-2") && stdout.contains("ployz domain add umami-2 taken.example.com"),
         "expected staged services and domain retry command in: {stdout}"
     );
+}
+
+#[test]
+fn a_template_installed_before_any_server_waits_for_its_typed_secret_and_refuses_one_now() {
+    let home = tempfile::tempdir().unwrap();
+    let recorded = Arc::new(Mutex::new(RecordedWire::default()));
+    let (url, _server) = start_fake_cloud(None, Arc::clone(&recorded));
+    let test_key = "0123456789abcdef".repeat(4);
+    let spec = json!({
+        "id": "demo",
+        "version": 1,
+        "name": "Demo",
+        "description": "Demo stack with user secret",
+        "category": "test",
+        "icon": "box",
+        "inputs": [{ "key": "API_KEY", "label": "API Key", "kind": "secret", "required": true }],
+        "services": [{
+            "key": "web",
+            "source": { "kind": "image", "image": "alpine:3.21" },
+            "env": { "API_KEY": { "value": "${{ inputs.API_KEY }}" } }
+        }]
+    });
+    let spec_bytes = serde_json::to_vec(&spec).unwrap();
+    let install = |extra: &[&str]| {
+        let mut child = isolated(home.path())
+            .env("PLOYZ_CLOUD_URL", &url)
+            .env("PLOYZ_KEY", &test_key)
+            .args(["template", "install", "--file", "-"])
+            .args(extra)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(&spec_bytes)
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    let secret_path = home.path().join("api-key.txt");
+    std::fs::write(&secret_path, "typed-too-early\n").unwrap();
+    let refused = install(&[
+        "--secret-file",
+        &format!("API_KEY={}", secret_path.display()),
+    ]);
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stdout).contains("need a server")
+            || String::from_utf8_lossy(&refused.stderr).contains("need a server"),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&refused.stdout),
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(recorded.lock().unwrap().writes.is_empty());
+
+    let staged = install(&[]);
+    assert!(
+        staged.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&staged.stdout),
+        String::from_utf8_lossy(&staged.stderr)
+    );
+    assert!(String::from_utf8_lossy(&staged.stdout).contains("set at deploy"));
+    let wire = recorded.lock().unwrap();
+    let [write] = wire.writes.as_slice() else {
+        panic!("writes: {:?}", wire.writes);
+    };
+    assert!(
+        write.contains(r#":API_KEY"}"#) && write.contains("awaitInput"),
+        "write: {write}"
+    );
+    assert!(!write.contains("typed-too-early"));
 }

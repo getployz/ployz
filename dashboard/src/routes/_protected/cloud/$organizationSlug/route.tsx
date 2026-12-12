@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { TypedSecretsDialog } from "#/modules/sealing/typed-secrets-dialog";
 import { createFileRoute, Outlet, retainSearchParams, useMatches, useNavigate, useParams } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { useOrganizationChanges } from "#/collections/org-changes.stream";
@@ -73,6 +74,7 @@ function OrganizationLayout() {
       ) : null}
       onChat={(thread) => void navigate({ to: ".", search: (prev) => ({ ...prev, chat: thread }), replace: true })}>
       <Outlet />
+      <TypedSecretsDialog />
     </DashboardShell>
   );
 }

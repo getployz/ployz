@@ -1031,6 +1031,11 @@ pub(crate) fn plan_named(
         }
     }
 
+    let install = spec
+        .services
+        .first()
+        .and_then(|service| service_ids.get(&service.key))
+        .map_or_else(String::new, ToString::to_string);
     let mut edit_changes = Vec::new();
     for service in &spec.services {
         let service_id = service_ids
@@ -1178,6 +1183,19 @@ pub(crate) fn plan_named(
                                 exported: *exported,
                             });
                         } else {
+                            if *required {
+                                let awaiting =
+                                    SecretInput::AwaitInput(format!("{install}:{input_key}"))
+                                        .to_value();
+                                env_map.insert(
+                                    env_key.clone(),
+                                    if *exported {
+                                        json!({ "value": awaiting, "exported": true })
+                                    } else {
+                                        awaiting
+                                    },
+                                );
+                            }
                             missing_secrets.push(MissingTemplateSecret {
                                 service_name: service_name.clone(),
                                 env_key: env_key.clone(),

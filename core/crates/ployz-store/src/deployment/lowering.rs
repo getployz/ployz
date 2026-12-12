@@ -1118,14 +1118,21 @@ fn refuse_pending(
     let mut pending = Vec::new();
     for service in &saved.services {
         for variable in &service.variables {
-            if let ployz_core::config::VariableValue::Pending { generator } = &variable.value {
-                pending.push((
-                    format!("{}.{}", service.slug, variable.key),
-                    service,
-                    variable,
-                    generator,
-                ));
-            }
+            let made = match &variable.value {
+                ployz_core::config::VariableValue::Pending { generator } => Ok(generator),
+                ployz_core::config::VariableValue::AwaitsInput { input } => Err(input),
+                ployz_core::config::VariableValue::Plain { .. }
+                | ployz_core::config::VariableValue::Generated { .. }
+                | ployz_core::config::VariableValue::Arriving { .. }
+                | ployz_core::config::VariableValue::Sealed { .. }
+                | ployz_core::config::VariableValue::NotSet => continue,
+            };
+            pending.push((
+                format!("{}.{}", service.slug, variable.key),
+                service,
+                variable,
+                made,
+            ));
         }
     }
     let left_out = |warning: &DeploymentWarning| match warning {
@@ -1168,8 +1175,8 @@ fn refuse_pending(
             })
             .filter_map(ployz_core::config::ValuePart::service_ref)
             .find_map(|(lineage, key)| {
-                pending.iter().find_map(|(name, owner, _, generator)| {
-                    let ployz_core::config::Generator::Keypair(keypair) = generator else {
+                pending.iter().find_map(|(name, owner, _, made)| {
+                    let Ok(ployz_core::config::Generator::Keypair(keypair)) = made else {
                         return None;
                     };
                     (owner.lineage_id == lineage
@@ -1186,19 +1193,33 @@ fn refuse_pending(
     else {
         return Ok(());
     };
+    let typed = pending
+        .iter()
+        .any(|(name, .., made)| *name == needed && made.is_err());
     let pending: Vec<Value> = pending
         .into_iter()
-        .map(|(_, service, variable, generator)| {
-            json!({
+        .map(|(_, service, variable, made)| match made {
+            Ok(generator) => json!({
                 "service": service.slug,
                 "id": service.id,
                 "key": variable.key,
                 "generated": generator.to_string(),
-            })
+            }),
+            Err(input) => json!({
+                "service": service.slug,
+                "id": service.id,
+                "key": variable.key,
+                "input": input,
+            }),
         })
         .collect();
+    let message = if typed {
+        crate::variables::awaiting_input(&needed)
+    } else {
+        crate::variables::awaiting_dashboard(&needed)
+    };
     Err(error::invalid(
-        crate::variables::awaiting_dashboard(&needed),
+        message,
         json!({ "variable": needed, "environment": environment.as_str(), "pending": pending }),
     ))
 }

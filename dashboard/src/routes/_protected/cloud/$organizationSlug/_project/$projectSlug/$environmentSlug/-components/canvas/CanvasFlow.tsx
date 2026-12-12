@@ -1063,6 +1063,7 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         <OnboardingReady
           environment={ref}
           services={store.services.map(({ service }) => service)}
+          review={actions.review}
           empty={store.services.length === 0}
           undeployed={deployable}
           admitting={busy.has("saving") || busy.has("deploying") || actions.preparingDeploy || actions.signing || actions.review !== null}

@@ -257,8 +257,31 @@ pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
         user_secrets.insert(key.to_owned(), text);
     }
 
+    let store = store::store(root)?;
+    let missing: Vec<String> = spec
+        .inputs
+        .iter()
+        .filter(|def| {
+            def.kind == TemplateInputKind::Secret
+                && def.required
+                && !user_secrets.contains_key(&def.key)
+        })
+        .map(|def| def.key.clone())
+        .collect();
+    let awaiting = if !missing.is_empty() && store.awaits_server(&environment)? {
+        if let Some(key) = user_secrets.keys().next() {
+            return Err(Error::usage(format!(
+                "{key}: set at deploy. Your organization has no server yet to seal it to."
+            ))
+            .hint(Hint::Next("Run it again without --secret-file".into())));
+        }
+        missing
+    } else {
+        Vec::new()
+    };
     for def in &spec.inputs {
-        if def.kind == TemplateInputKind::Secret
+        if awaiting.is_empty()
+            && def.kind == TemplateInputKind::Secret
             && def.required
             && !user_secrets.contains_key(&def.key)
         {
@@ -291,7 +314,6 @@ pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
     }
 
     let secret_inputs_provided: BTreeSet<String> = user_secrets.keys().cloned().collect();
-    let store = store::store(root)?;
     let mut plan = store.read(&TemplatePlanQuery {
         environment,
         spec: Box::new(spec.clone()),
@@ -385,6 +407,9 @@ pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
     }
     if !view.domains.is_empty() {
         fields = fields.field("Custom domains", view.domains.join(", "));
+    }
+    for key in &awaiting {
+        fields = fields.field(key.clone(), "set at deploy");
     }
     let done = out.fields(&view, &fields)?;
     ui::hint(&Hint::Next(store::next(matches, &["deploy"])));

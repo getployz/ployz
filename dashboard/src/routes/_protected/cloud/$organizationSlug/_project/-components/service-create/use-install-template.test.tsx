@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { typedSecrets } from "#/modules/sealing/typed-secrets";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -203,7 +204,7 @@ describe("useInstallTemplate", () => {
 
   it.each([
     { name: "generated secrets go unsealed for the Store to keep Pending", typed: false },
-    { name: "a typed secret input is refused, since it can't wait", typed: true },
+    { name: "a typed secret input waits for its value in this tab, never in the Store", typed: true },
   ])("with no Server yet: $name", async ({ typed }) => {
     const queryClient = new QueryClient();
     vi.spyOn(scopes, "useCollectionScope").mockReturnValue({ queryClient, sessionId: "session", userId: "user" });
@@ -242,13 +243,15 @@ describe("useInstallTemplate", () => {
         target: { store: { project: "shop", environment: "production" }, environmentId: ENV_ID, position: { x: 0, y: 0 } },
         secretInputs: { API_TOKEN: "my-top-secret" },
       });
-      if (typed) await expect(created.persisted).rejects.toThrow("Add a server to set sealed values.");
-      else await created.persisted;
+      await created.persisted;
     });
 
     expect(made).not.toHaveBeenCalled();
-    if (typed) expect(written).toEqual([]);
-    else expect(written).toMatchObject([{ command: "batch", commands: plan.batch.commands }]);
+    expect(JSON.stringify(written)).not.toContain("my-top-secret");
+    if (typed) {
+      expect(JSON.stringify(written)).toMatch(/"secret":\{"awaitInput":"[0-9a-f-]{36}:API_TOKEN"\}/u);
+      expect(typedSecrets.get(ENV_ID, "n8n", "API_TOKEN")).toBe("my-top-secret");
+    } else expect(written).toMatchObject([{ command: "batch", commands: plan.batch.commands }]);
   });
 
   it("rolls back the created CanvasGroupNode and local collections when Batch is refused, honoring showRefusalInline", async () => {
