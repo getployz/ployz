@@ -4576,12 +4576,12 @@ describe("volume runs", () => {
 
     it("a takeover is refused while the writer's Server is silent, and promotes nothing", async () => {
       await moving();
-      named("fsn-1").silent = true;
       machines[1] = { name: "fsn-2", pool: true, copy: slotCopy(base) };
       containers = [{ machine: "fsn-2", id: "web-fsn-2", running: false }];
       const [placed] = await place();
+      failNext.set("inspect@fsn-1", new RawFault({ code: "unavailable", message: "target Machine RPC timed out", details: null }));
 
-      await expect(fence(placed)).rejects.toThrow(/fsn-1/);
+      await expect(fence(placed)).rejects.toThrow(/fsn-1 didn.t answer, so it can.t show whether it holds a copy of data/);
       expect(verbs).toEqual([]);
       expect(named("fsn-2").copy).toMatchObject({ kind: "slot" });
     });

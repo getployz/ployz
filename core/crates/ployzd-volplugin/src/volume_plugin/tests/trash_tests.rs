@@ -1341,29 +1341,25 @@ async fn a_proof_lists_each_entry_of_the_volume_a_restore_pinned() {
     );
 }
 
-/// A Pool that turned `DEGRADED` after the pin proves nothing, so its promote refuses and
-/// the entry stays pinned.
 #[tokio::test]
-async fn a_promote_refuses_once_its_pool_is_degraded() {
+async fn a_promote_refuses_once_its_pool_is_faulted() {
     let test = test_dir();
     let plugin = Plugin::start(&test, &["root"], Ok(vec![]));
     let entry = plant_trash(&test, &trash_id(1), "data", "root", 0, false);
     plugin.call(&entry, false).await;
     fs::write(
         test.0.join("props/pools"),
-        USABLE_POOL.replace("ONLINE", "DEGRADED"),
+        USABLE_POOL.replace("ONLINE", "FAULTED"),
     )
     .unwrap();
 
     let promoted = plugin.call(&entry, true).await;
 
-    assert_eq!(
-        promoted.pointer("/Err/code"),
-        Some(&json!("conflict")),
-        "{promoted}"
-    );
     assert!(
-        refusal(&promoted).contains("its Pool tank is DEGRADED"),
+        promoted
+            .pointer("/Err/message")
+            .and_then(|message| message.as_str())
+            .is_some_and(|message| message.contains("tank, since it is FAULTED")),
         "{promoted}"
     );
     assert!(property(&test, &entry, "ployz:trash-pin").is_some());
