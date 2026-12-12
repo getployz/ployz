@@ -42,6 +42,10 @@ atomic batch. Nothing runs until you run `ployz deploy`.
 The passwords and [keypairs](../services/variables.md#generate-a-keypair) a template generates
 are made and sealed on your computer, so Ployz Cloud never sees them.
 
+You can install a template before you have a server. Its generated passwords and keypairs wait
+until your first deploy, which makes and seals them once a server has joined. A template that asks
+you for a secret input still needs a server first.
+
 ### Options
 
 - `--name PREFIX`: prefix staged Service, Volume, and Config names (for example `--name analytics`).

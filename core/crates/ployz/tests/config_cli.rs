@@ -695,6 +695,21 @@ fn sealing_cloud(state: Option<SealingState>) -> Target {
     }
 }
 
+fn awaiting_cloud() -> Target {
+    Target::Cloud {
+        url: cloud(
+            dispatch,
+            std::sync::Arc::default(),
+            |_| Trusted {
+                awaits_server: true,
+                ..evidence()
+            },
+            Some(SealingState::NoServer),
+        ),
+        who: "alice",
+    }
+}
+
 /// The bodies of every request to `path` that `cloud` took so far.
 fn requests_to(cloud: &Target, path: &str) -> Vec<Value> {
     REQUESTS
@@ -8657,6 +8672,19 @@ fn set_refuses_a_new_secret_until_a_server_holds_the_sealing_key_and_writes_noth
     assert_eq!(missing["code"], json!("not_found"), "{missing}");
     // A plain variable still goes through: nothing to seal.
     ok(&cloud, &["set", "web.env.LOG_LEVEL=info"]);
+
+    let awaiting = &awaiting_cloud();
+    ok(awaiting, &["project", "new", "shop"]);
+    ok(awaiting, &["volume", "add", "db-data"]);
+    ok(
+        awaiting,
+        &["service", "add", "db", "--template", "postgres"],
+    );
+    assert!(sealed_in_writes(awaiting).is_empty());
+    assert_eq!(
+        ok(awaiting, &["get", "db.env.POSTGRES_PASSWORD"]).pointer("/settings/0/value"),
+        Some(&json!({ "secret": true }))
+    );
 }
 
 #[test]

@@ -155,7 +155,7 @@ describe("useInstallTemplate", () => {
       { publicKey: "pk" },
     );
     const sealerSpy = vi.fn(async () => sealerInstance);
-    vi.spyOn(sealingMod, "useSealing").mockReturnValue({ state: "ready", prepare: vi.fn(), sealer: sealerSpy });
+    vi.spyOn(sealingMod, "useSealing").mockReturnValue({ state: "ready", prepare: vi.fn(), sealer: sealerSpy, sealerOnceServer: sealerSpy });
     vi.spyOn(madeSecretMod, "madeSecret").mockResolvedValue({ value: "generated-random-value" });
 
     const wrapper = ({ children }: { children: ReactNode }) => (
@@ -201,6 +201,56 @@ describe("useInstallTemplate", () => {
     expect(serializedBatch).toContain(`"ciphertext":"cipher:${N8N_ID}:API_TOKEN"`);
   });
 
+  it.each([
+    { name: "generated secrets go unsealed for the Store to keep Pending", typed: false },
+    { name: "a typed secret input is refused, since it can't wait", typed: true },
+  ])("with no Server yet: $name", async ({ typed }) => {
+    const queryClient = new QueryClient();
+    vi.spyOn(scopes, "useCollectionScope").mockReturnValue({ queryClient, sessionId: "session", userId: "user" });
+    vi.spyOn(placementMod, "usePlaceNewNode").mockReturnValue(vi.fn());
+    mockCanvasCollections();
+    vi.spyOn(toast, "error").mockImplementation(() => "");
+    const all = makePlan().secretSlots;
+    const plan = makePlan({ secretSlots: typed ? all : all.filter((slot) => slot.kind.kind === "generated") });
+    vi.spyOn(functions, "readStoreViewServerFn").mockResolvedValue({ ok: true, value: { view: "template_plan", ...plan } });
+    const written: ConfigCommand[] = [];
+    vi.spyOn(functions, "writeStoreServerFn").mockImplementation(async ({ data }) => {
+      written.push(data.command);
+      return { ok: true, value: { written: "batch", results: [] } as ConfigWritten };
+    });
+    const now = new Date();
+    vi.spyOn(canvasGroupFns, "createCanvasGroupServerFn").mockImplementation((async ({ data }: { data: { id: string } }) => ({
+      data: {
+        group: { id: data.id, organizationId: "org", environmentId: ENV_ID, name: "n8n", parentGroupId: null, color: "slate", collapsed: false, createdAt: now, updatedAt: now },
+        position: null, members: [], childGroups: [],
+      },
+      txid: 1,
+    })) as never);
+    vi.spyOn(canvasGroupFns, "removeCanvasGroupServerFn").mockResolvedValue({ data: { removed: true, childGroups: [], positions: [] }, txid: 2 } as never);
+    const made = vi.spyOn(madeSecretMod, "madeSecret");
+    vi.spyOn(sealingMod, "useSealing").mockReturnValue({
+      state: "no_server", prepare: vi.fn(), sealer: vi.fn(), sealerOnceServer: vi.fn(async () => null),
+    });
+
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useInstallTemplate("acme"), { wrapper });
+    await act(async () => {
+      const created = await result.current({
+        template: N8N_SPEC,
+        target: { store: { project: "shop", environment: "production" }, environmentId: ENV_ID, position: { x: 0, y: 0 } },
+        secretInputs: { API_TOKEN: "my-top-secret" },
+      });
+      if (typed) await expect(created.persisted).rejects.toThrow("Add a server to set sealed values.");
+      else await created.persisted;
+    });
+
+    expect(made).not.toHaveBeenCalled();
+    if (typed) expect(written).toEqual([]);
+    else expect(written).toMatchObject([{ command: "batch", commands: plan.batch.commands }]);
+  });
+
   it("rolls back the created CanvasGroupNode and local collections when Batch is refused, honoring showRefusalInline", async () => {
     const queryClient = new QueryClient();
     const scope = { queryClient, sessionId: "session", userId: "user" };
@@ -229,7 +279,7 @@ describe("useInstallTemplate", () => {
     const removeGroupSpy = vi.fn().mockResolvedValue({ data: { removed: true, childGroups: [], positions: [] }, txid: 2 });
     vi.spyOn(canvasGroupFns, "createCanvasGroupServerFn").mockImplementation(createGroupSpy as never);
     vi.spyOn(canvasGroupFns, "removeCanvasGroupServerFn").mockImplementation(removeGroupSpy as never);
-    vi.spyOn(sealingMod, "useSealing").mockReturnValue({ state: "ready", prepare: vi.fn(), sealer: vi.fn() });
+    vi.spyOn(sealingMod, "useSealing").mockReturnValue({ state: "ready", prepare: vi.fn(), sealer: vi.fn(), sealerOnceServer: vi.fn() });
 
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
@@ -300,7 +350,7 @@ describe("useInstallTemplate", () => {
     const removeGroupSpy = vi.fn();
     vi.spyOn(canvasGroupFns, "createCanvasGroupServerFn").mockImplementation(createGroupSpy as never);
     vi.spyOn(canvasGroupFns, "removeCanvasGroupServerFn").mockImplementation(removeGroupSpy as never);
-    vi.spyOn(sealingMod, "useSealing").mockReturnValue({ state: "ready", prepare: vi.fn(), sealer: vi.fn() });
+    vi.spyOn(sealingMod, "useSealing").mockReturnValue({ state: "ready", prepare: vi.fn(), sealer: vi.fn(), sealerOnceServer: vi.fn() });
 
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>

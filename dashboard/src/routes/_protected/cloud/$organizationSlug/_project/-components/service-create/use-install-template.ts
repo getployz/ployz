@@ -23,7 +23,8 @@ import { canvasPositionKey } from "#/modules/canvas/canvas-positions";
 import { fetchStoreView, templatePlanQuery } from "#/modules/config-store/store-view.queries";
 import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
 import { besidePublic, madeSecret } from "#/modules/sealing/made-secret";
-import { useSealing } from "#/modules/sealing/use-sealing";
+import { SealError } from "#/modules/sealing/seal-error";
+import { NO_SERVER, useSealing } from "#/modules/sealing/use-sealing";
 import {
   GROUP_PAD_TOP,
   GROUP_PAD_X,
@@ -344,7 +345,12 @@ export function useInstallTemplate(organizationSlug: string) {
         return { command: "batch", ...plan.batch };
       }
       const sealStart = performance.now();
-      const sealer = await sealing.sealer();
+      const sealer = await sealing.sealerOnceServer();
+      if (sealer === null) {
+        if (plan.secretSlots.some((slot) => slot.kind.kind !== "generated")) throw new SealError(NO_SERVER);
+        timing.sealMs = 0;
+        return { command: "batch", ...plan.batch };
+      }
       const entries = await Promise.all(plan.secretSlots.map(async (slot): Promise<[string, JsonValue]> => {
         if (slot.kind.kind === "generated") {
           const made = await madeSecret(slot.kind.generator);

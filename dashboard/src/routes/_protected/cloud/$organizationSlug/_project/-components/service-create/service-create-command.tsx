@@ -9,8 +9,7 @@ import { sealingQueryOptions } from "#/modules/sealing/sealing.queries";
 import { BlocksIcon, ChevronRightIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "#/components/ui/alert";
-import { AddServerDialog } from "#/modules/machines/add-server/add-server-dialog";
+import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert";
 import { Button } from "#/components/ui/button";
 import { InputGroupInput } from "#/components/ui/input-group";
 import { SourcePickerInput, SourcePickerLayout } from "./source-picker-layout";
@@ -164,20 +163,16 @@ function RootPanel({ mode, organizationSlug, onSelectItem, isPending }: RootPane
   );
 }
 
-type SealingBlock = { message: string; needsServer: boolean } | null;
+type SealingBlock = { message: string } | null;
 
-/** Why a template can't be added yet: its secrets are sealed to the Cluster's key, which a Server holds. */
 function useSealingBlock(organizationSlug: string): SealingBlock {
   const { data, isError } = useQuery({
     ...sealingQueryOptions(organizationSlug),
     refetchInterval: (query) => (query.state.data?.sealing.state === "ready" ? false : 5_000),
   });
-  if (isError) return { message: "Couldn't check your servers. Try again.", needsServer: false };
-  if (data === undefined) return { message: "Checking your servers…", needsServer: false };
-  if (data.sealing.state === "ready") return null;
-  return "awaitsRecovery" in data.sealing
-    ? { message: "Run ployz recover on a server first.", needsServer: false }
-    : { message: "Add a server first.", needsServer: true };
+  if (isError) return { message: "Couldn't check your servers. Try again." };
+  if (data === undefined) return { message: "Checking your servers…" };
+  return "awaitsRecovery" in data.sealing ? { message: "Run ployz recover on a server first." } : null;
 }
 
 function TemplateOption({
@@ -289,7 +284,7 @@ function TemplatePanel({
 
   return (
     <>
-      {blocked && !blocked.needsServer ? (
+      {blocked ? (
         <p className="px-2 py-1 text-xs text-muted-foreground">{blocked.message}</p>
       ) : null}
       <CommandEmpty>No matching templates.</CommandEmpty>
@@ -606,14 +601,6 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
         />
       ) : (
       <SourcePickerLayout title={presentation.title}>
-      {panel.kind === "template" && sealingBlocked?.needsServer ? (
-        <Alert>
-          <AlertTitle>You need a server to deploy a template</AlertTitle>
-          <AlertAction>
-            <AddServerDialog organizationSlug={props.organizationSlug} size="sm" firstServer />
-          </AlertAction>
-        </Alert>
-      ) : null}
       <Command key={panel.kind} shouldFilter={panel.kind === "root" || panel.kind === "template"} className="gap-3 p-0">
         <SourcePickerInput
             onBack={

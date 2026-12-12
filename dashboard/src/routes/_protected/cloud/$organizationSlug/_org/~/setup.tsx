@@ -22,6 +22,8 @@ import { type TrafficPlanControl, useTrafficPlan } from "#/modules/organization-
 import { TrafficPlanPicker } from "#/modules/organization-setup/traffic-plan-picker";
 import { useClusterName } from "#/modules/cluster-name/cluster-name.hooks";
 import { InstallCommand } from "#/modules/machines/add-server/install-command";
+import { templateLabel } from "#/modules/template-catalog/template-catalog";
+import { useCatalogTemplates } from "#/modules/template-catalog/template-catalog.queries";
 import { GithubSettings } from "../-components/github-settings";
 
 const STEPS = ["traffic", "server", "github", "app"] as const;
@@ -37,6 +39,7 @@ const SetupSearch = Schema.Struct({
   skip: lenient(Schema.Array(Schema.Literals(SKIPPABLE))),
   connect: lenient(Schema.Literals(CONNECT_NOTICES)),
   offer: lenient(Schema.String.check(Schema.isMaxLength(OFFER_MAX_LENGTH))),
+  template: lenient(Schema.String),
 });
 
 export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_org/~/setup")({
@@ -58,8 +61,10 @@ export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_org/~
  * app, each of which can wait. Every page of the Organization opens here until it finishes.
  */
 function SetupPage() {
+  const { template } = Route.useSearch();
+  const catalog = useCatalogTemplates();
   return (
-    <DashboardPage width="content" title="Set up your organization" className="max-w-2xl">
+    <DashboardPage width="content" title={template === undefined ? "Set up your organization" : `Deploy ${templateLabel({ id: template }, catalog)}`} className="max-w-2xl">
       <Suspense fallback={<SetupStepsPending />}>
         <SetupSteps />
       </Suspense>
@@ -89,13 +94,15 @@ function SetupSteps() {
   const github = useSuspenseQuery(organizationGithubQueryOptions(organizationSlug)).data;
   const skipped = new Set<SetupStep>(search.skip ?? []);
   const hasServer = servers.length > 0;
-  const progress = setupProgress({ cluster: hasServer, plan: traffic.plan, servers: servers.length, githubAccounts: github.accounts.length }, skipped);
+  const template = search.template;
+  const progress = setupProgress({ cluster: hasServer, plan: traffic.plan, servers: servers.length, githubAccounts: github.accounts.length },
+    template === undefined ? skipped : new Set([...skipped, "github"]));
   // Coming back from GitHub opens its step to show how the connect went.
   const open: SetupStep = search.step ?? (search.connect !== undefined || search.offer !== undefined ? "github" : progress.next);
   const go = (next: { step?: SetupStep; skip?: readonly (typeof SKIPPABLE)[number][] }) =>
     void navigate({ search: (prev) => ({ ...prev, connect: undefined, offer: undefined, ...next }), replace: true });
   const skip = (step: (typeof SKIPPABLE)[number]) => go({ step: undefined, skip: [...new Set([...(search.skip ?? []), step])] });
-  const finish = useFinishSetup(organizationSlug);
+  const finish = useFinishSetup(organizationSlug, template);
   const refusal = finishRefusal({ cluster: hasServer, plan: traffic.plan });
   const stepProps = (step: SetupStep) => ({
     open: open === step,
@@ -134,13 +141,15 @@ function SetupSteps() {
         </Step>
         <Step n={4} title="Finish" {...stepProps("app")} done={false} summary={null}>
           <div className="flex flex-col gap-3">
-            <p className="text-sm text-muted-foreground">
-              {refusal ?? "You can add servers, GitHub accounts and apps any time after this."}
-            </p>
+            {refusal === null && template !== undefined ? null : (
+              <p className="text-sm text-muted-foreground">
+                {refusal ?? "You can add servers, GitHub accounts and apps any time after this."}
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
               <Button disabled={refusal !== null || finish.isPending} onClick={() => finish.mutate("app")}>
                 {finish.isPending && finish.variables === "app" ? <Spinner data-icon="inline-start" /> : null}
-                Finish and add an app
+                {template === undefined ? "Finish and add an app" : "Continue"}
               </Button>
               <Button variant="outline" disabled={refusal !== null || finish.isPending} onClick={() => finish.mutate("dashboard")}>
                 {finish.isPending && finish.variables === "dashboard" ? <Spinner data-icon="inline-start" /> : null}
@@ -155,7 +164,7 @@ function SetupSteps() {
 }
 
 /** Ends Setup, then reads the Organization again so its gate lets every page open, and goes on. */
-function useFinishSetup(organizationSlug: string) {
+function useFinishSetup(organizationSlug: string, template: string | undefined) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   return useMutation({
@@ -163,7 +172,7 @@ function useFinishSetup(organizationSlug: string) {
       await finishSetupServerFn({ data: { organizationSlug } });
       await queryClient.invalidateQueries({ queryKey: organizationKeys.all, refetchType: "all" });
       await (to === "app"
-        ? navigate({ to: "/cloud/$organizationSlug/new", params: { organizationSlug }, replace: true })
+        ? navigate({ to: "/cloud/$organizationSlug/new", params: { organizationSlug }, search: { template }, replace: true })
         : navigate({ to: "/cloud/$organizationSlug/~", params: { organizationSlug }, replace: true }));
     },
   });

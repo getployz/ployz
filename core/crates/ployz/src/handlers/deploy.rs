@@ -579,31 +579,32 @@ pub(super) fn upload_and_ship(
         .map_err(|error| staged.unstage(store, error))?;
     let admitted = store
         .confirming(version, |accept_volume_loss, version| {
+            let admit = Admit::Deploy(Deploy {
+                copies: Vec::new(),
+                id: id.clone(),
+                environment: environment.clone(),
+                services: services.clone(),
+                version,
+                upload: upload.clone().map(Box::new),
+                accept_volume_loss,
+                message: message.clone(),
+                prune: false,
+                no_prune,
+                versions: device
+                    .as_ref()
+                    .map(|device| device.versions.clone())
+                    .unwrap_or_default(),
+                recreate: recreate.clone(),
+                rule: (device.as_ref())
+                    .and_then(|device| device.rule.clone())
+                    .map(Box::new),
+                at: at.clone(),
+                selected: (device.as_ref())
+                    .map(|device| device.selected.clone())
+                    .unwrap_or_default(),
+            });
             store
-                .admit(&Admit::Deploy(Deploy {
-                    copies: Vec::new(),
-                    id: id.clone(),
-                    environment: environment.clone(),
-                    services: services.clone(),
-                    version,
-                    upload: upload.clone().map(Box::new),
-                    accept_volume_loss,
-                    message: message.clone(),
-                    prune: false,
-                    no_prune,
-                    versions: device
-                        .as_ref()
-                        .map(|device| device.versions.clone())
-                        .unwrap_or_default(),
-                    recreate: recreate.clone(),
-                    rule: (device.as_ref())
-                        .and_then(|device| device.rule.clone())
-                        .map(Box::new),
-                    at: at.clone(),
-                    selected: (device.as_ref())
-                        .map(|device| device.selected.clone())
-                        .unwrap_or_default(),
-                }))
+                .retry_after_making_pending(&environment, || store.admit(&admit))
                 .or_else(|refused| {
                     if linked::links(&refused) {
                         staged.warn_while_awaiting_link();

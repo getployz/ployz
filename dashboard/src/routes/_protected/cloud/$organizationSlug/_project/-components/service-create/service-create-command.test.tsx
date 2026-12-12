@@ -281,15 +281,13 @@ it("holds the picker until the Servers are read, so a new project isn't made wit
   expect(sent).toEqual([]);
 });
 
-it("blocks template installs when the Organization has 0 enrolled Servers", async () => {
-  const { sent } = setup({ project: saved, database: saved, sealingState: "no_server" });
+it("stages a template before the Organization has a Server", async () => {
+  const { router, toastError } = setup({ project: saved, database: saved, sealingState: "no_server" });
 
-  expect(await screen.findByText("You need a server to deploy a template")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Add server" })).toBeTruthy();
-  const n8n = await screen.findByRole("option", { name: /n8n/ });
-  expect(n8n.getAttribute("aria-disabled")).toBe("true");
-  await act(async () => fireEvent.click(n8n));
-  expect(sent).toEqual([]);
+  await act(async () => fireEvent.click(await screen.findByRole("option", { name: /n8n/ })));
+
+  await waitFor(() => expect(router.state.location.pathname).toBe("/cloud/acme/brave-otter/production"));
+  expect(toastError).not.toHaveBeenCalled();
 });
 
 it("opens the Configure form when clicking Customize or selecting a template with a required un-defaulted input", async () => {

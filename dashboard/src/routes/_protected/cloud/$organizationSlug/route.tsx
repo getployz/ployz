@@ -14,13 +14,18 @@ import { setPostHogOrganization } from "#/modules/analytics/posthog";
  * `chat` names the open agent thread; it rides along every Organization page so the sidebar stays put.
  * `inbox=needs-you` opens the Inbox, the page an agent's approval link sends a person to.
  */
-const OrganizationSearch = Schema.Struct({ chat: Schema.optional(Schema.String), inbox: Schema.optional(Schema.String) });
+const OrganizationSearch = Schema.Struct({
+  chat: Schema.optional(Schema.String),
+  inbox: Schema.optional(Schema.String),
+  template: Schema.optional(Schema.String),
+});
 
 export const Route = createFileRoute("/_protected/cloud/$organizationSlug")({
   validateSearch: Schema.toStandardSchemaV1(OrganizationSearch),
   search: { middlewares: [retainSearchParams(["chat"])] },
-  loader: async ({ params, context, location }) => {
-    const organization = await requireOrganizationWithOrgStore(context, params.organizationSlug, location.pathname);
+  loaderDeps: ({ search }) => ({ template: search.template }),
+  loader: async ({ params, context, location, deps }) => {
+    const organization = await requireOrganizationWithOrgStore(context, params.organizationSlug, location.pathname, deps.template);
     return { organizationId: organization.id, access: organization.access };
   },
   component: RouteComponent,

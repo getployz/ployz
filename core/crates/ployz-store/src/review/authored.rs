@@ -77,8 +77,10 @@ impl VersionedValue {
                 }],
                 names
             )),
-            VariableValue::Sealed { .. } => json!({ "secret": true }),
-            VariableValue::Pending { .. } | VariableValue::NotSet => json!({ "secret": false }),
+            VariableValue::Sealed { .. } | VariableValue::Pending { .. } => {
+                json!({ "secret": true })
+            }
+            VariableValue::NotSet => json!({ "secret": false }),
         }
     }
 }
@@ -2688,7 +2690,22 @@ fn lifecycle_rows(
                     | Place::Mount { .. }
                     | Place::ConfigMount { .. } => true,
                 })
-                .map(|row| super::service_row(row, name, lineage, &lookup))
+                .map(|(mut change, place)| {
+                    if let Place::Variable(key) = &place
+                        && record.variables.iter().any(|variable| {
+                            &variable.key == key
+                                && matches!(variable.value, VariableValue::Pending { .. })
+                        })
+                    {
+                        let side = if removed {
+                            &mut change.before
+                        } else {
+                            &mut change.after
+                        };
+                        *side = json!({ "kind": "secret", "valued": true });
+                    }
+                    super::service_row((change, place), name, lineage, &lookup)
+                })
                 .collect()
         }
         Effect::ConfigLifecycle(change) => change

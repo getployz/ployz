@@ -49,6 +49,7 @@ pub(crate) const NO_SERVER: &str = "Add a server to set sealed values.";
 pub(crate) struct Sealer<'a> {
     pub(crate) organization: &'a OrganizationId,
     pub(crate) recipient: Option<&'a SealingRecipient>,
+    pub(crate) awaits_server: bool,
     pub(crate) from_cli: bool,
 }
 

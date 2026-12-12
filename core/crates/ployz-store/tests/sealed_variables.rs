@@ -538,7 +538,7 @@ fn a_keypair_the_store_is_asked_to_generate_waits_for_the_browser() {
     .unwrap();
     assert_eq!(
         value(&store, "web.env.SIGNING_KEY"),
-        json!({ "secret": false })
+        json!({ "secret": true })
     );
     let error = try_deploy(&store).unwrap_err();
     assert!(
@@ -600,6 +600,48 @@ fn a_keypair_the_store_is_asked_to_generate_waits_for_the_browser() {
     );
     edit(&store, "web.env.SIGNING_KEY", late).unwrap();
     assert_eq!(value(&store, "web.env.SIGNING_PUBLIC"), json!(public));
+}
+
+#[test]
+fn a_generated_secret_staged_before_any_server_waits_for_the_deploy_to_make_it() {
+    let store = backend::open();
+    shop(&store);
+    let awaiting = Trusted {
+        awaits_server: true,
+        ..Trusted::default()
+    };
+    let generated = r#"${{ secret(32, "a-zA-Z") }}"#;
+    let edited = edit_trusted(
+        &store,
+        "web.env.PASSWORD",
+        json!({ "secret": { "generate": generated } }),
+        &awaiting,
+    )
+    .unwrap();
+    assert_eq!(staged(&edited), ["web.env.PASSWORD"]);
+    assert_eq!(value(&store, "web.env.PASSWORD"), json!({ "secret": true }));
+
+    let error = try_deploy(&store).unwrap_err();
+    assert_eq!(error.code, RpcErrorCode::InvalidArgument, "{error:?}");
+    assert_eq!(
+        error.details["pending"],
+        json!([{ "service": "web", "id": uuid(3), "key": "PASSWORD", "generated": generated }])
+    );
+
+    let mut fill = password(1);
+    fill["secret"]["generated"] = json!(generated);
+    edit(&store, "web.env.PASSWORD", fill).unwrap();
+    let claimed = claim(&store);
+    let web = claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    assert_eq!(
+        json!(web.container.environment["PASSWORD"]),
+        backend::client_sealed(&uuid(2), &uuid(3), "PASSWORD", 1)["value"]
+    );
 }
 
 #[test]

@@ -4,6 +4,7 @@
 use crate::cluster::ClientExt as _;
 mod args;
 mod hints;
+mod pending;
 mod refusal;
 mod render;
 mod sealing;
