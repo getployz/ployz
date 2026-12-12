@@ -887,3 +887,57 @@ fn every_other_setting_reads_in_words() {
     assert_eq!(summary.rows[0].risk, RowRisk::Warning);
     reads_as_words(&summary);
 }
+
+#[test]
+fn a_hook_reads_as_host_access_only_when_it_reaches_the_host() {
+    let hooked = |privileged: bool| {
+        let mut spec = no_volume("18");
+        spec["pre_deploy"] = json!({"command": ["migrate"], "privileged": privileged});
+        approved(spec)
+    };
+    let contained = summary_against(hooked(false), Before::New);
+    assert!(
+        !labels(&contained).contains(&"Host access"),
+        "{:#?}",
+        contained.rows
+    );
+    assert!(
+        contained.rows.iter().all(|row| row.risk == RowRisk::None),
+        "{:#?}",
+        contained.rows
+    );
+    assert_eq!(value(&contained, "Pre-deploy command").1, "migrate");
+
+    let privileged = summary_against(hooked(true), Before::New);
+    assert_eq!(
+        chips(&privileged, "Host access"),
+        ["hook migrate", "privileged hook"]
+    );
+    assert_eq!(row(&privileged, "Host access").risk, RowRisk::Warning);
+
+    let widened = summary_against(hooked(true), as_approved(hooked(false)));
+    assert_eq!(row(&widened, "Host access").risk, RowRisk::Warning);
+
+    let inheriting = |command: &str| {
+        let mut spec = no_volume("18");
+        spec["container"]["privileged"] = json!(true);
+        spec["pre_deploy"] = json!({"command": [command]});
+        approved(spec)
+    };
+    let rehooked = summary_against(inheriting("seed"), as_approved(inheriting("migrate")));
+    assert_eq!(
+        chips(&rehooked, "Host access"),
+        ["+hook seed", "-hook migrate"]
+    );
+    assert_eq!(row(&rehooked, "Host access").risk, RowRisk::Warning);
+
+    let capable = |privileged: bool| {
+        let mut spec = no_volume("18");
+        spec["container"]["cap_add"] = json!(["NET_ADMIN"]);
+        spec["pre_deploy"] = json!({"command": ["migrate"], "privileged": privileged});
+        approved(spec)
+    };
+    let escalated = summary_against(capable(true), as_approved(capable(false)));
+    assert!(chips(&escalated, "Host access").contains(&"+privileged hook".to_owned()));
+    assert_eq!(row(&escalated, "Host access").risk, RowRisk::Warning);
+}
