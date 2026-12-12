@@ -889,7 +889,7 @@ fn every_other_setting_reads_in_words() {
 }
 
 #[test]
-fn an_unprivileged_hook_reads_as_its_command_and_a_privileged_one_as_host_access() {
+fn a_hook_reads_as_host_access_only_when_it_reaches_the_host() {
     let hooked = |privileged: bool| {
         let mut spec = no_volume("18");
         spec["pre_deploy"] = json!({"command": ["migrate"], "privileged": privileged});
@@ -917,4 +917,17 @@ fn an_unprivileged_hook_reads_as_its_command_and_a_privileged_one_as_host_access
 
     let widened = summary_against(hooked(true), as_approved(hooked(false)));
     assert_eq!(row(&widened, "Host access").risk, RowRisk::Warning);
+
+    let inheriting = |command: &str| {
+        let mut spec = no_volume("18");
+        spec["container"]["privileged"] = json!(true);
+        spec["pre_deploy"] = json!({"command": [command]});
+        approved(spec)
+    };
+    let rehooked = summary_against(inheriting("seed"), as_approved(inheriting("migrate")));
+    assert_eq!(
+        chips(&rehooked, "Host access"),
+        ["+hook seed", "-hook migrate"]
+    );
+    assert_eq!(row(&rehooked, "Host access").risk, RowRisk::Warning);
 }

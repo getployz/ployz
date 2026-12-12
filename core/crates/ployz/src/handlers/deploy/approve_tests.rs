@@ -75,7 +75,7 @@ fn a_pinned_tag_prints_its_tag_and_the_digest_it_resolved_to() {
     assert_eq!(
         pinned("nginx:1.29-alpine").line(),
         "Approved web: nginx:1.29-alpine → @sha256:0123456789ab… (privileged, device \
-         /dev/fuse:/dev/fuse, adds NET_ADMIN, host port 8080, binds /srv)"
+         /dev/fuse:/dev/fuse, adds NET_ADMIN, host port 8080, binds /srv, hook migrate --up)"
     );
     let value = serde_json::to_value(pinned("nginx:1.29-alpine")).unwrap();
     assert_eq!(value.get("tag"), Some(&json!("nginx:1.29-alpine")));
@@ -88,7 +88,8 @@ fn the_approved_lines_name_the_whole_digest_what_the_host_gives_and_every_settin
         approved(&spec(PINNED)).lines(),
         [
             "Approved web: nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
-             (privileged, device /dev/fuse:/dev/fuse, adds NET_ADMIN, host port 8080, binds /srv)",
+             (privileged, device /dev/fuse:/dev/fuse, adds NET_ADMIN, host port 8080, binds /srv, \
+             hook migrate --up)",
             r#"  pre-deploy ["migrate","--up"]"#,
             r#"  mounts [{"no_copy":false,"read_only":false,"target":"/srv","volume":"root"}]"#,
             r#"  ports [{"bind":{"kind":"all"},"container_port":80,"mode":"host","published_port":8080,"transport_protocol":"tcp"}]"#,
@@ -111,7 +112,8 @@ fn json_carries_what_was_approved() {
             "service": "web",
             "image": PINNED,
             "digest": digest.to_string(),
-            "host": ["privileged", "device /dev/fuse:/dev/fuse", "adds NET_ADMIN", "host port 8080", "binds /srv"],
+            "host": ["privileged", "device /dev/fuse:/dev/fuse", "adds NET_ADMIN", "host port 8080", "binds /srv",
+                     "hook migrate --up"],
             "settings": approved(&spec).settings,
         })
     );

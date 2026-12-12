@@ -171,7 +171,7 @@ pub(super) fn placement_signed(spec: &RequestedServiceSpec) -> bool {
     spec.volume_graph()
         .mounted_volumes()
         .any(|volume| !matches!(volume.source.kind(), RawVolumeSource::Tmpfs { .. }))
-        || !reach(spec, &[]).is_empty()
+        || !reach(spec, &[], false).is_empty()
 }
 
 impl PayloadDigest {
@@ -394,23 +394,8 @@ impl ApprovedChange {
     }
 }
 
-/// What `spec` asks of the host beyond an ordinary Container: its [`host_reach`], with a
-/// privileged hook's command before it. An unprivileged hook runs as the Service's own
-/// Container does, so it asks nothing of the host.
 pub(super) fn host_sensitive(spec: &RequestedServiceSpec) -> Vec<Shown> {
-    let mut host = host_reach(spec);
-    if let Some(hook) = privileged_hook(spec) {
-        host.insert(
-            host.len().saturating_sub(1),
-            hook.command
-                .as_slice()
-                .iter()
-                .fold(Shown::words("hook"), |shown, word| {
-                    shown.and_words(" ").and_text(word)
-                }),
-        );
-    }
-    host
+    reach(spec, spec.volume_graph().volumes(), true)
 }
 
 pub(super) fn host_fields(spec: &RequestedServiceSpec) -> Value {
@@ -431,14 +416,10 @@ pub(super) fn host_fields(spec: &RequestedServiceSpec) -> Value {
         ports,
         volumes,
         container.network,
-        privileged_hook(spec).map(|hook| &hook.command),
+        (spec.pre_deploy.as_ref())
+            .filter(|_| !host_reach(spec).is_empty())
+            .map(|hook| &hook.command),
     ])
-}
-
-fn privileged_hook(spec: &RequestedServiceSpec) -> Option<&PreDeployHook> {
-    spec.pre_deploy
-        .as_ref()
-        .filter(|hook| hook.privileged == Some(true))
 }
 
 /// What `spec` reaches on its Machine beyond its own Environment: privileges, devices and
@@ -447,11 +428,12 @@ fn privileged_hook(spec: &RequestedServiceSpec) -> Option<&PreDeployHook> {
 /// holder's network, and a privileged hook. Only a Device or a passkey's own prompt
 /// approves any of it.
 pub(crate) fn host_reach(spec: &RequestedServiceSpec) -> Vec<Shown> {
-    reach(spec, spec.volume_graph().volumes())
+    reach(spec, spec.volume_graph().volumes(), false)
 }
 
-/// [`host_reach`], naming only what `volumes` of `spec` reach.
-fn reach(spec: &RequestedServiceSpec, volumes: &[ServiceVolume]) -> Vec<Shown> {
+/// [`host_reach`], naming only what `volumes` of `spec` reach, and with `hook_command` the
+/// command of a pre-deploy hook that runs with that reach.
+fn reach(spec: &RequestedServiceSpec, volumes: &[ServiceVolume], hook_command: bool) -> Vec<Shown> {
     let container = &spec.container;
     let mut host = Vec::new();
     if container.privileged {
@@ -505,12 +487,21 @@ fn reach(spec: &RequestedServiceSpec, volumes: &[ServiceVolume]) -> Vec<Shown> {
         Some(ServiceNetwork::Unrecognized) => host.push(Shown::words("joins an unknown network")),
         None => {}
     }
-    if spec
-        .pre_deploy
-        .as_ref()
-        .is_some_and(|hook| hook.privileged == Some(true))
-    {
-        host.push(Shown::words("privileged hook"));
+    if let Some(hook) = &spec.pre_deploy {
+        let privileged = hook.privileged == Some(true);
+        if hook_command && (privileged || !host.is_empty()) {
+            host.push(
+                hook.command
+                    .as_slice()
+                    .iter()
+                    .fold(Shown::words("hook"), |shown, word| {
+                        shown.and_words(" ").and_text(word)
+                    }),
+            );
+        }
+        if privileged {
+            host.push(Shown::words("privileged hook"));
+        }
     }
     host
 }

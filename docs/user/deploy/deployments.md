@@ -183,8 +183,8 @@ value. Since the approval shows a sealed value's name and not its contents, Ploy
 replace a sealed value before a deploy you approve. `Host` lists anything the service asks of the
 server: privileged mode, devices and GPUs, added capabilities, PID mode, sysctls, host ports, bind
 mounts, Docker volumes it names itself or gives a driver or options beyond a plain or tmpfs volume,
-the ingress network and a privileged pre-deploy hook. An unprivileged pre-deploy hook runs like the
-service's own container, so it shows under its settings as `Pre-deploy command`, not under `Host`. Labels Ployz Cloud sets for itself and the default stop
+the ingress network and its pre-deploy hook when that hook runs privileged or the service reaches the
+host anyway. A plain hook on a contained service shows only as `Pre-deploy command`. Labels Ployz Cloud sets for itself and the default stop
 timeout don't show.
 
 `--show-signed` also prints the exact text your key signs: every setting the signature covers that
