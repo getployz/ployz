@@ -930,4 +930,14 @@ fn a_hook_reads_as_host_access_only_when_it_reaches_the_host() {
         ["+hook seed", "-hook migrate"]
     );
     assert_eq!(row(&rehooked, "Host access").risk, RowRisk::Warning);
+
+    let capable = |privileged: bool| {
+        let mut spec = no_volume("18");
+        spec["container"]["cap_add"] = json!(["NET_ADMIN"]);
+        spec["pre_deploy"] = json!({"command": ["migrate"], "privileged": privileged});
+        approved(spec)
+    };
+    let escalated = summary_against(capable(true), as_approved(capable(false)));
+    assert!(chips(&escalated, "Host access").contains(&"+privileged hook".to_owned()));
+    assert_eq!(row(&escalated, "Host access").risk, RowRisk::Warning);
 }

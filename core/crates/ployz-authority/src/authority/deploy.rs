@@ -26,9 +26,9 @@ use super::{
 };
 use crate::value::hex_newtype;
 use crate::{
-    ContainerKind, ContainerResources, Namespace, Placement, PortPublication, PreDeployHook,
-    PullPolicy, RawVolumeSource, RequestedServiceSpec, ResolvedServiceSpec, ServiceContainerSpec,
-    ServiceMode, ServiceName, ServiceNetwork, ServiceVolume, UpdateConfig, VolumeDriver,
+    ContainerKind, ContainerResources, Namespace, Placement, PortPublication, PullPolicy,
+    RawVolumeSource, RequestedServiceSpec, ResolvedServiceSpec, ServiceContainerSpec, ServiceMode,
+    ServiceName, ServiceNetwork, ServiceVolume, UpdateConfig, VolumeDriver,
 };
 
 hex_newtype!(
@@ -171,7 +171,7 @@ pub(super) fn placement_signed(spec: &RequestedServiceSpec) -> bool {
     spec.volume_graph()
         .mounted_volumes()
         .any(|volume| !matches!(volume.source.kind(), RawVolumeSource::Tmpfs { .. }))
-        || !reach(spec, &[], false).is_empty()
+        || !reach(spec, &[], HookCommand::Unnamed).is_empty()
 }
 
 impl PayloadDigest {
@@ -395,7 +395,7 @@ impl ApprovedChange {
 }
 
 pub(super) fn host_sensitive(spec: &RequestedServiceSpec) -> Vec<Shown> {
-    reach(spec, spec.volume_graph().volumes(), true)
+    reach(spec, spec.volume_graph().volumes(), HookCommand::Named)
 }
 
 pub(super) fn host_fields(spec: &RequestedServiceSpec) -> Value {
@@ -418,7 +418,7 @@ pub(super) fn host_fields(spec: &RequestedServiceSpec) -> Value {
         container.network,
         (spec.pre_deploy.as_ref())
             .filter(|_| !host_reach(spec).is_empty())
-            .map(|hook| &hook.command),
+            .map(|hook| (&hook.command, hook.privileged)),
     ])
 }
 
@@ -428,12 +428,20 @@ pub(super) fn host_fields(spec: &RequestedServiceSpec) -> Value {
 /// holder's network, and a privileged hook. Only a Device or a passkey's own prompt
 /// approves any of it.
 pub(crate) fn host_reach(spec: &RequestedServiceSpec) -> Vec<Shown> {
-    reach(spec, spec.volume_graph().volumes(), false)
+    reach(spec, spec.volume_graph().volumes(), HookCommand::Unnamed)
 }
 
-/// [`host_reach`], naming only what `volumes` of `spec` reach, and with `hook_command` the
-/// command of a pre-deploy hook that runs with that reach.
-fn reach(spec: &RequestedServiceSpec, volumes: &[ServiceVolume], hook_command: bool) -> Vec<Shown> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HookCommand {
+    Named,
+    Unnamed,
+}
+
+fn reach(
+    spec: &RequestedServiceSpec,
+    volumes: &[ServiceVolume],
+    hook_command: HookCommand,
+) -> Vec<Shown> {
     let container = &spec.container;
     let mut host = Vec::new();
     if container.privileged {
@@ -489,7 +497,7 @@ fn reach(spec: &RequestedServiceSpec, volumes: &[ServiceVolume], hook_command: b
     }
     if let Some(hook) = &spec.pre_deploy {
         let privileged = hook.privileged == Some(true);
-        if hook_command && (privileged || !host.is_empty()) {
+        if hook_command == HookCommand::Named && (privileged || !host.is_empty()) {
             host.push(
                 hook.command
                     .as_slice()
