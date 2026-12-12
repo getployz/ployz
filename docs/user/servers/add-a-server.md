@@ -353,15 +353,15 @@ get an install command. For a member, **Add server** and the card say so instead
 
 ### Choose a name and Cloudflare Tunnel first
 
-Your organization's **Setup** asks how visitors reach your apps before your first server, and
-the **Add your first server** card shows the same choice under **Options**.
+Before your first server, the install line on the onboarding card and on **Add your first
+server** shows how visitors reach your apps under **Options**.
 Ployz remembers it, and your first server starts with it.
 
 - **Cluster name** is the name your services' private addresses end in, like
   `.acme.ployz.internal`. It starts as your organization's slug. Change it here, or later in
   **Servers → Private networking**.
 - **Public ports** opens ports 80 and 443 on your servers, and your apps get addresses under your
-  organization's free domain. Copying the line picks it when you chose nothing.
+  organization's free domain. A new organization starts with it.
 - **Cloudflare Tunnel** serves your apps through your own Cloudflare zone, so your servers never
   open ports 80 and 443. It opens the **Cloudflare Tunnel** dialog: paste a Cloudflare API token
   with **Zone Read**, **DNS Edit** and **Cloudflare Tunnel Edit**, click **Find zones**, pick the

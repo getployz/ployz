@@ -147,7 +147,7 @@ function setup({
     createRoute({ getParentRoute: () => root, path, component });
   const router = createRouter({
     routeTree: root.addChildren([
-      page("/cloud/$organizationSlug/new", () => <ServiceCreateCommand organizationSlug="acme" initialPanel="template" templateId={templateId} />),
+      page("/cloud/$organizationSlug/new", () => <ServiceCreateCommand organizationSlug="acme" initialPanel="template" intent={templateId === undefined ? undefined : { kind: "template", template: templateId }} />),
       page("/cloud/$organizationSlug/~/servers"),
       page("/cloud/$organizationSlug/$projectSlug/$environmentSlug"),
       page("/cloud/$organizationSlug/$projectSlug/$environmentSlug/services/$serviceId"),

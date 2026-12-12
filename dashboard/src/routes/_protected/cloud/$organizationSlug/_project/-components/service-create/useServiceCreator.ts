@@ -14,7 +14,7 @@ import { ENVIRONMENT_INDEX_ROUTE_TO, ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE
 export type NewServicePlacement = { store: EnvironmentRef; environmentId: string; position: FlowPosition; groupId?: string | null };
 
 /** A Service created on the canvas: its id at once, and the write that saves it. */
-export type CreatedService = { service: { id: string }; persisted: Promise<unknown>; grouped?: boolean };
+export type CreatedService = { service: { id: string; name?: string }; persisted: Promise<unknown>; grouped?: boolean };
 
 /** What creating a Service needs: the writer, canvas placement, and the names this tab has seen taken. */
 function useStoreCreate(organizationSlug: string) {
@@ -43,7 +43,7 @@ export function useCreateStoreService(organizationSlug: string) {
     const id = crypto.randomUUID();
     place({ environmentId: target.environmentId, resourceType: "service", resourceId: id, ...target.position, groupId: target.groupId ?? null });
     const name = newServiceName(source, services(target.store));
-    return { service: { id }, persisted: writer.commit(createServiceCommand(id, target.store, name, source)) };
+    return { service: { id, name }, persisted: writer.commit(createServiceCommand(id, target.store, name, source)) };
   };
 }
 

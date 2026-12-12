@@ -31,6 +31,8 @@ const ROUTE_DATA_MODULE = /(^|[./])route-data$/;
 const SPINNER = /<Spinner\b|Loader2Icon|animate-spin/;
 /** Spinners mean a write is in flight or a runtime process is running, never a read. */
 const SPINNER_FILES = {
+  "routes/_protected/cloud/$organizationSlug/_project/welcome.tsx": "staging what the Deploy link asked for",
+  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/OnboardingReady.tsx": "a Deploy running, and its domain getting a certificate",
   "routes/_protected/cloud/$organizationSlug/_org/-components/key-removals-section.tsx": "a former member's key removal waiting on the passkey prompt and the Servers",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/store-automatic-deploys.tsx": "a rule's passkey prompt and its save in flight",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/StoreVolumeCopies.tsx": "a Volume run under way or a requested Refresh now",
@@ -112,7 +114,6 @@ const SPINNER_FILES = {
   "modules/ingress/cloudflare-tunnel-dialog.tsx": "Find zones and the zone's own step in flight",
   "routes/_protected/cloud/passkey.tsx": "the browser's passkey prompt and its filing in flight",
   "routes/_protected/login-gate.tsx": "the sign-in signature and its post to the domain in flight",
-  "routes/_protected/cloud/$organizationSlug/_org/~/setup.tsx": "token mint and finishing in flight, then listening for the first server",
   "routes/connect.tsx": "consent answer in flight",
 };
 
@@ -123,6 +124,7 @@ const COMMAND_READ_FILES = {
   "modules/ingress/cloudflare-tunnel-dialog.tsx": "find the zones a pasted Cloudflare token reaches; the token stays in the tab and is never stored",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/switch-flow.tsx": "find the zones a pasted Cloudflare token reaches on the Connect step; the token stays in the tab and is never stored",
   "routes/_protected/cloud/$organizationSlug/_project/-components/service-create/service-source-selector.tsx": "resolve a pasted public repository before connecting it",
+  "routes/_protected/cloud/$organizationSlug/_project/-components/service-create/service-create-command.tsx": "resolve the public repository a Deploy link names before staging it",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreGitFields.tsx": "resolve a pasted commit SHA before deploying it",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/remove-server-section.tsx": "gather data-loss evidence, then wait for the confirmed removal",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/stray-namespaces.tsx": "gather a Namespace's data-loss evidence before the user confirms its removal",
@@ -189,7 +191,7 @@ const COMMAND_FILES = {
   "modules/ingress/cloudflare-tunnel-dialog.tsx": "a zone's step reaches Cloudflare with a token used once, and the dialog stays open to show a refusal and try again with it",
   "modules/organization-setup/organization-setup.hooks.ts": "an install line founds with the saved traffic plan, so saving it is awaited before the line is minted",
   "modules/passkeys/use-add-passkey.ts": "adding a passkey waits on the browser's authenticator and on the server, which assigns its code",
-  "routes/_protected/cloud/$organizationSlug/_org/~/setup.tsx": "finishing setup waits on the server's check that the traffic plan is chosen, then on the Organization's gate opening",
+  "modules/onboarding/onboarding.hooks.ts": "finishing onboarding waits on the server's check that the traffic plan is chosen, then on the Organization's gate opening",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/store-automatic-deploys.tsx": "a rule is signed by its own passkey prompt before it can be saved, so nothing shows before it is; the dialog stays open to show a refusal, such as a newer rule another tab approved",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/EnvironmentHistory.tsx": "the Store derives a sealed History inverse and exact overwrite review before staging; it cannot be guessed optimistically",
   "routes/_protected/cloud/$organizationSlug/_project/-components/service-create/service-create-command.tsx": "the server assigns a new project's id and slug, and its canvas can't show the new Service before the Store has it",
