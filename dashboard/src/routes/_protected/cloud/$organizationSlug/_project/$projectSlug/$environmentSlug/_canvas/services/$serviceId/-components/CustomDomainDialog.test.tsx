@@ -187,6 +187,27 @@ describe("CustomDomainDialog", () => {
     );
   });
 
+  it.each([
+    ["starts behind it", false, { kind: "set", login: { userHeader: "X-Other" } }],
+    ["keeps it public when turned off", true, { kind: "remove" }],
+  ])("given a login another domain gained while it was open, a new domain %s", async (_, turnOff, login) => {
+    const onSubmit = vi.fn();
+    const dialog = (loginFrom: { hostname: string; login: { userHeader: string } } | null) => (
+      <CustomDomainDialog defaultTargetPort={8080} loginFrom={loginFrom} onClose={vi.fn()} onSubmit={onSubmit} />
+    );
+    const { rerender } = render(dialog(null));
+    fireEvent.change(screen.getByLabelText("Domain"), { target: { value: "hooks.example.com" } });
+    rerender(dialog({ hostname: "acme.com", login: { userHeader: "X-User" } }));
+    if (turnOff) fireEvent.click(screen.getByRole("switch", { name: "Require Ployz login" }));
+    rerender(dialog({ hostname: "acme.com", login: { userHeader: "X-Other" } }));
+    const save = screen.getByRole("button", { name: "Save route" });
+    await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ hostname: "hooks.example.com", login })),
+    );
+  });
+
   it("closes as soon as the route is submitted", async () => {
     const onClose = vi.fn();
     const onSubmit = vi.fn();

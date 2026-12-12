@@ -35,3 +35,23 @@ it("says a blank port uses the Service's PORT and what it is", async () => {
   fireEvent.blur(port);
   await waitFor(() => expect(screen.getByText("Enter a port between 1 and 65535, or leave it blank.")).toBeTruthy());
 });
+
+it.each([
+  ["starts behind it", false, { kind: "set", login: { userHeader: "X-Other" } }],
+  ["stays public when turned off", true, { kind: "remove" }],
+])("given a login another domain gained while it was open, a generated domain %s", async (_, turnOff, login) => {
+  const onSubmit = vi.fn();
+  const dialog = (loginFrom: { hostname: string; login: { userHeader: string } } | null) => (
+    <ManagedDomainDialog mode="generate" choosePrefix loginFrom={loginFrom} managed={{ prefix: "web-2", targetPort: null }}
+      clusterDomain="example.ployz.app" takenPrefixes={["web"]} defaultTargetPort={null} onClose={vi.fn()} onSubmit={onSubmit} />
+  );
+  const { rerender } = render(dialog(null));
+  fireEvent.change(screen.getByLabelText("Subdomain"), { target: { value: "shop" } });
+  rerender(dialog({ hostname: "acme.com", login: { userHeader: "X-User" } }));
+  if (turnOff) fireEvent.click(screen.getByRole("switch", { name: "Require Ployz login" }));
+  rerender(dialog({ hostname: "acme.com", login: { userHeader: "X-Other" } }));
+  const save = screen.getByRole("button", { name: "Generate Domain" });
+  await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(save);
+  await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ prefix: "shop" }), login));
+});
