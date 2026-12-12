@@ -301,6 +301,9 @@ struct Host {
     /// Which slot holds the copy: another slot at the same snapshot replaced it once
     /// this is 1 (`Replace`).
     slot: u8,
+    /// Its storage reads `stateless` while its Pool stays imported, as once `zpool` can't
+    /// run (`host_facts.rs`): its copy and Containers carry on, but it proves nothing.
+    stateless: bool,
     /// The plugin marked the slot written here, as a cut or a promote does, without
     /// changing its snapshot (`Mark`).
     marked: bool,
@@ -774,6 +777,8 @@ struct State {
     ends: u8,
     /// Away stretches left to start.
     aways: u8,
+    /// Machines left whose storage may start reading `stateless`.
+    hides: u8,
     /// Each Machine has held no copy at some moment: a view lagging far enough reads it
     /// so.
     emptied: [bool; 3],
@@ -1118,20 +1123,26 @@ impl State {
     }
 
     /// The Machines Cloud lists, each answering, or `None` while one doesn't.
-    fn members(&self) -> Option<Vec<Machine>> {
+    /// The members Cloud's census counts, or `None` while one can't answer or prove what
+    /// it holds (`judge`). With `skips_stateless`, a member reading `stateless` is left out
+    /// instead, as `observeVolumeMembers` did.
+    fn members(&self, skips_stateless: bool) -> Option<Vec<Machine>> {
         let members: Vec<Machine> = Machine::ALL
             .into_iter()
-            .filter(|machine| self.host(*machine).member)
+            .filter(|machine| {
+                let host = self.host(*machine);
+                host.member && !(skips_stateless && host.stateless)
+            })
             .collect();
         members
             .iter()
-            .all(|machine| self.host(*machine).here())
+            .all(|machine| self.host(*machine).here() && !self.host(*machine).stateless)
             .then_some(members)
     }
 
     /// The one writable root Cloud sees, where a Deploy places the Service.
     fn writer_seen(&self) -> Option<Machine> {
-        let members = self.members()?;
+        let members = self.members(false)?;
         let roots: Vec<Machine> = members
             .into_iter()
             .filter(|machine| matches!(self.host(*machine).copy, Held::Root { .. }))
@@ -1193,6 +1204,9 @@ struct Broken {
     pull_replaces_written: bool,
     /// `planMove` plans a Move from a lone slot while no Machine holds a root.
     move_from_slots: bool,
+    /// Cloud's census leaves out a member whose storage reads `stateless`, as
+    /// `observeVolumeMembers` did, rather than refuse it as one that proves nothing.
+    census_skips_unproven: bool,
     /// The plugin reports no slot `written_here`, so a full sync's Forget destroys a copy
     /// a departure parked.
     forget_ignores_written: bool,
@@ -1344,6 +1358,8 @@ struct VolumeRuns {
     /// On three Machines: Deploys Cloud may start, and stretches a Machine may be away.
     deploys: u8,
     aways: u8,
+    /// On `Restore`: Writers whose storage may start reading `stateless`.
+    hides: u8,
     /// On three Machines: rows Cloud may end before their run ends them.
     ends: u8,
     skew: Skew,
@@ -1362,6 +1378,7 @@ impl Default for VolumeRuns {
             exempt: true,
             deploys: 1,
             aways: 1,
+            hides: 1,
             ends: 1,
             skew: Skew::None,
             broken: Broken::default(),
@@ -1410,6 +1427,8 @@ enum Action {
     EndDeploy,
     Away(Machine),
     Back(Machine),
+    /// A Writer's storage starts reading `stateless`: `zpool` can't run there.
+    Hide(Machine),
     /// `ployz server forget` of a Machine that is away.
     Forget(Machine),
     /// A forgotten Machine is added back, and its enroll seals its roots as it leaves.
@@ -3259,7 +3278,7 @@ impl VolumeRuns {
         if !self.scenario.three() || !state.row_free() {
             return None;
         }
-        let members = state.members()?;
+        let members = state.members(self.broken.census_skips_unproven)?;
         let mut next = state.clone();
         let roots: Vec<Machine> = members
             .iter()
@@ -3394,10 +3413,8 @@ impl VolumeRuns {
                     on: *on,
                     expect: expect_of(copy),
                     at,
-                    epoch: match copy {
-                        Held::Root { epoch, .. } => epoch,
-                        Held::Slot { .. } | Held::None => RESTORE_EPOCH,
-                    },
+                    // `planRestore` grants an epoch above every copy the census saw.
+                    epoch: RESTORE_EPOCH,
                 });
                 next.stage = Stage::Second;
             }
@@ -3582,6 +3599,7 @@ impl VolumeRuns {
             member,
             slot: 0,
             marked: false,
+            stateless: false,
         }
     }
 
@@ -3653,6 +3671,11 @@ impl VolumeRuns {
             crashes: 0,
             deploys: if three { self.deploys } else { 0 },
             aways: if three { self.aways } else { 0 },
+            hides: if self.scenario == Scenario::Restore {
+                self.hides
+            } else {
+                0
+            },
             ends: self.ends,
             emptied: [false; 3],
             restored: false,
@@ -3850,6 +3873,9 @@ impl Model for VolumeRuns {
         }
         for machine in Machine::ALL {
             let host = state.host(machine);
+            if state.hides > 0 && host.here() && host.member && host.copy.is_writer() {
+                actions.push(Action::Hide(machine));
+            }
             match host.presence {
                 Presence::Here if state.aways > 0 && host.copy != Held::None => {
                     actions.push(Action::Away(machine));
@@ -3975,6 +4001,10 @@ impl Model for VolumeRuns {
                 state.host_mut(machine).presence = Presence::Away;
             }
             Action::Back(machine) => state.host_mut(machine).presence = Presence::Here,
+            Action::Hide(machine) => {
+                state.hides -= 1;
+                state.host_mut(machine).stateless = true;
+            }
             Action::Forget(machine) => state.host_mut(machine).member = false,
             // `departure.rs` snapshots every root and seals it into a slot; the Machine
             // leaves the Cluster.
@@ -5183,6 +5213,26 @@ mod tests {
             },
             "with an orphan sweep onto an older daemon",
         );
+    }
+
+    /// A Writer whose storage reads `stateless` keeps writing. A Restore that counts only
+    /// the members that answered promotes the copy left beside it: two Writers, neither
+    /// one a forgotten Machine's, unless the census refuses a member that proves nothing.
+    #[test]
+    fn a_restore_counts_every_member_or_none() {
+        let checker = discoveries(
+            VolumeRuns {
+                aways: 0,
+                broken: Broken {
+                    census_skips_unproven: true,
+                    ..Broken::default()
+                },
+                ..three(Scenario::Restore)
+            },
+            &[NEVER_TWO_WRITERS],
+        );
+        let path = checker.assert_any_discovery(NEVER_TWO_WRITERS);
+        println!("{NEVER_TWO_WRITERS} breaks with the census skipping a stateless member:\n{path}");
     }
 
     /// The old Writer Cloud forgot while it was away comes back writable beside the copy

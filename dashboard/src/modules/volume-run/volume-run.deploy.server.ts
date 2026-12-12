@@ -9,8 +9,8 @@ import { volumeRun } from "#/modules/volume-run/tables";
 import { ACTIVE_VOLUME_RUN_STATES, type AnsweredMember, copyName, type MachineRef, type Member, type VolumeRunArgs } from "#/modules/volume-run/volume-run";
 import { dockerVolumeName } from "#/modules/runtime/naming";
 import { type VolumeRunKind } from "#/modules/volume-run/volume-run-states";
-import { admitRun, commitment, contextOf, ended, holdDeployLane, laneInputOf, laneTarget, nameRefusal, owedCommitments, pastReturn, readRow, refusedAsSettled, requeueTakenMoves, type RunContext, takeDeployLane, takeEpoch } from "#/modules/volume-run/volume-run.rows.server";
-import { askCopy, type CopyAnswer, keptOn, observeMembers, observeVolumeMembers, setVolumeCopy, SwitchAttemptError } from "#/modules/volume-run/volume-run.cluster.server";
+import { admitRun, commitment, contextOf, ended, holdDeployLane, laneInputOf, laneTarget, nameRefusal, owedCommitments, pastReturn, readRow, refusedAsSettled, requeueTakenMoves, requireOwner, type RunContext, takeDeployLane, takeEpoch } from "#/modules/volume-run/volume-run.rows.server";
+import { census, type CopyAnswer, grantWriter, keptOn, observeVolumeMembers, promote, promoteOwned, setVolumeCopy, SwitchAttemptError } from "#/modules/volume-run/volume-run.cluster.server";
 import { Database } from "#/server/database.server";
 import { uuidFrom } from "#/server/uuid-from";
 
@@ -200,8 +200,9 @@ const floorMembers = Effect.fn("VolumeRun.floorMembers")(function* (run: RunCont
  */
 export const fenceTaken = Effect.fn("VolumeRun.fenceTaken")(function* (run: RunContext, inngestRunId: string) {
   for (let round = 1; ; round++) {
-    const members = yield* observeMembers(run, inngestRunId);
-    for (const member of members) if (!member.answered && member.lack !== undefined) return yield* Effect.fail(new NonRetriableError(member.lack));
+    yield* requireOwner(run.id, inngestRunId);
+    const members = yield* observeVolumeMembers(run.organizationId, run.dockerVolume, run, true);
+    yield* census(run.volumeName, members);
     const floored = yield* floorMembers(run, inngestRunId, answered(members));
     if (!floored.ok) {
       if (floored.reason === "mismatch" && round < FENCE_ROUNDS) continue;
@@ -220,7 +221,8 @@ export const fenceTaken = Effect.fn("VolumeRun.fenceTaken")(function* (run: RunC
     // nothing else would.
     const { epoch } = yield* takeEpoch(run, inngestRunId, observedEpoch(floored.members));
     const start = { kind: "kept", container_id: kept.containerId } as const;
-    const promoted = yield* setVolumeCopy(run, inngestRunId, writer.machine, expectOf(copy), { kind: "writer", at: copy.newest.guid, epoch, start });
+    const grant = yield* grantWriter(run.volumeName, yield* census(run.volumeName, floored.members), writer.machine, { expect: expectOf(copy), at: copy.newest.guid, epoch });
+    const promoted = yield* promoteOwned(run, inngestRunId, grant, start);
     if (!promoted.ok) return yield* Effect.fail(retriable(promoted.reason) ? new Error(promoted.message) : new NonRetriableError(promoted.message));
     return { on: writer.machine.name };
   }
@@ -242,7 +244,7 @@ const tookOver = Effect.fn("VolumeRun.tookOver")(function* ({ run, epoch }: Foll
 const fenceFollowed = Effect.fn("VolumeRun.fenceFollowed")(function* (lane: FollowLane) {
   const { run, to } = lane;
   const successor = yield* tookOver(lane);
-  const members = yield* observeVolumeMembers(run.organizationId, run.dockerVolume);
+  const members = yield* observeVolumeMembers(run.organizationId, run.dockerVolume, run, true);
   const isB = (member: Member) => (lane.machine === null ? member.machine.name === to : member.machine.id === lane.machine);
   const owedEpoch = lane.epoch;
   const writes = (copy: VolumeCopy | null) => copy?.kind === "root" && !copy.readonly && copy.epoch === owedEpoch;
@@ -262,7 +264,8 @@ const fenceFollowed = Effect.fn("VolumeRun.fenceFollowed")(function* (lane: Foll
   // B becomes the writer at the committed snapshot and stays stopped: the Deploy's own Create starts the Service from
   // the spec it carries, so a start B refused after the commit is repaired by a newly approved Deploy.
   const { at, epoch } = committedWriter(run, { ...copy, newest: copy.newest }, owedEpoch ?? 0);
-  const started = yield* askCopy(run, machine, expectOf(copy), { kind: "writer", at, epoch, start: null });
+  const grant = yield* grantWriter(run.volumeName, yield* census(run.volumeName, members), machine, { expect: expectOf(copy), at, epoch });
+  const started = yield* promote(run, grant, null);
   if (started.ok) return { on: machine.name };
   if (started.reason === "stale" && successor) {
     // The successor floored B above this Deploy's gen, so only B's copy says whether it started the writer.

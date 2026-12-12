@@ -27,8 +27,11 @@ const BUSY_PATIENCE: Duration = Duration::from_secs(60);
 /// How long between two sends to a Machine that answered `busy`.
 const BUSY_POLL: Duration = Duration::from_secs(5);
 #[cfg(test)]
+pub(crate) use crate::volume::restore::Seen;
+#[cfg(test)]
 pub(crate) use crate::volume::restore::Unseen;
-pub(crate) use crate::volume::restore::{Seen, answered, copies};
+pub(crate) use crate::volume::restore::{census, copies};
+use ployz_decide::volume_census::{Census, Counted};
 
 #[derive(Debug)]
 #[expect(
@@ -46,35 +49,36 @@ pub(super) enum Planned {
     AlreadyWriter,
 }
 
-/// Cloud's `planRestore`: the source must hold the only copy and a snapshot to restore. A slot
-/// becomes the writer in an epoch above every one the Servers show; a read-only root keeps its
-/// own.
+/// Cloud's `planRestore`: the source must hold the only copy in a census every member
+/// proved, and a snapshot to restore. It becomes the writer in an epoch above every one the
+/// Servers show, so a copy no member could see outranks it nowhere.
 pub(super) fn plan(
     volume: &VolumeName,
     docker: &DockerVolumeName,
     from: &MachineName,
-    seen: &[Seen],
+    census: &Census,
 ) -> Result<Planned, Error> {
-    answered(volume, seen)?;
-    let copies: Vec<(&Seen, &VolumeCopy)> = seen
+    let members = census.members();
+    let copies: Vec<(&Counted, &VolumeCopy)> = members
         .iter()
-        .filter_map(|seen| Some((seen, seen.copy.as_ref().ok()?.as_ref()?)))
+        .filter_map(|member| Some((member, member.copy.as_ref()?)))
         .collect();
-    let Some(source) = seen.iter().find(|seen| seen.name == from.as_str()) else {
+    let Some(source) = members.iter().find(|member| member.server == from.as_str()) else {
         return Err(
-            Error::not_found(format!("{from} is not a Server of this Cluster"))
-                .hint(Hint::valid(seen.iter().map(|seen| seen.name.clone()))),
+            Error::not_found(format!("{from} is not a Server of this Cluster")).hint(Hint::valid(
+                members.iter().map(|member| member.server.clone()),
+            )),
         );
     };
-    let Some(copy) = source.copy.as_ref().ok().and_then(Option::as_ref) else {
+    let Some(copy) = source.copy.as_ref() else {
         return Err(Error::not_found(format!(
             "{from} holds no copy of {volume}"
         )));
     };
     let others: Vec<&str> = copies
         .iter()
-        .filter(|(seen, _)| seen.id != source.id)
-        .map(|(seen, _)| seen.name.as_str())
+        .filter(|(member, _)| member.id != source.id)
+        .map(|(member, _)| member.server.as_str())
         .collect();
     if !others.is_empty() {
         let (a_copy, them) = match others.as_slice() {
@@ -101,25 +105,22 @@ pub(super) fn plan(
             "{from}'s copy of {volume} holds no snapshot to restore"
         )));
     };
-    let (expect, epoch, lost_after) = match copy {
-        VolumeCopy::Root { epoch, .. } => (ExpectedCopy::Writer { epoch: *epoch }, *epoch, None),
-        VolumeCopy::Slot { slot, .. } => {
-            let above = copies
-                .iter()
-                .map(|(_, copy)| observed_epoch(copy))
-                .max()
-                .unwrap_or(0);
-            (
-                ExpectedCopy::Mirror {
-                    newest: newest.guid,
-                    slot: *slot,
-                    role: None,
-                    written_here: None,
-                },
-                WriterEpoch::new(above.saturating_add(1)),
-                Some(newest.clone()),
-            )
-        }
+    let above = copies
+        .iter()
+        .map(|(_, copy)| observed_epoch(copy))
+        .max()
+        .unwrap_or(0);
+    let (expect, lost_after) = match copy {
+        VolumeCopy::Root { epoch, .. } => (ExpectedCopy::Writer { epoch: *epoch }, None),
+        VolumeCopy::Slot { slot, .. } => (
+            ExpectedCopy::Mirror {
+                newest: newest.guid,
+                slot: *slot,
+                role: None,
+                written_here: None,
+            },
+            Some(newest.clone()),
+        ),
     };
     Ok(Planned::Restore {
         machine: source.id,
@@ -128,7 +129,7 @@ pub(super) fn plan(
             expect,
             want: WantedCopy::Writer {
                 at: newest.guid,
-                epoch,
+                epoch: WriterEpoch::new(above.saturating_add(1)),
                 start: None,
             },
             r#gen: VolumeGen::default(),
@@ -214,10 +215,10 @@ pub(super) fn standalone(
     let planned = runtime.block_on(async {
         let client = super::super::route::connect(matches, context).await?;
         let view = client.runtime_rows().await?;
-        let seen = copies(&client, &view, &docker, false).await;
+        let seen = copies(&client, &view, &docker, true).await;
         let docker = &docker;
         let client = &client;
-        let planned = plan(volume, docker, from, &seen)?;
+        let planned = plan(volume, docker, from, &census(volume, &seen)?)?;
         if let Planned::Restore {
             machine, request, ..
         } = &planned

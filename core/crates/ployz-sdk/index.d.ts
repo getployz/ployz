@@ -47,6 +47,7 @@ export {
   agentStart,
   agentTools,
   allocateEnrollment,
+  judgeVolumeCensus,
   machineUpgradeAttemptId,
   observeCopies,
   observePreviewHomes,

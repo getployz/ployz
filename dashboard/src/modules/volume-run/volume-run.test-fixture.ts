@@ -1,4 +1,4 @@
-import type { MachineId, VolumeCopy } from "@ployz/sdk";
+import type { MachineId, VolumeCopy, VolumeCopyView } from "@ployz/sdk";
 import { Effect } from "effect";
 import { asTestDouble } from "#/lib/test-double";
 import { requirements } from "#/modules/runtime/daemon-compat";
@@ -11,6 +11,9 @@ const snapshot = { name: "w-1-4", guid: "11", created_unix_seconds: 1_790_000_00
 const older = { ...snapshot, name: "w-1-3", guid: "10" };
 
 /** Each copy a Machine can answer with. */
+/** What a Server with a healthy Pool and no pinned Trash adds to every copy it shows. */
+export const PROVEN: Required<Pick<VolumeCopyView, "read" | "pinned">> = { read: { kind: "pool", name: "ployz", health: "ONLINE", by: "file" }, pinned: [] };
+
 export const COPIES = {
   writer: { kind: "root", readonly: false, newest: snapshot, epoch: 1, seed: false },
   cut: { kind: "root", readonly: true, newest: snapshot, epoch: 1, seed: false },
@@ -41,6 +44,7 @@ export function member(server: string, copy: Copy, options: { epoch?: number; id
     copy: answer?.kind === "root" && options.epoch !== undefined ? { ...answer, epoch: options.epoch }
       : answer?.kind === "slot" && options.slot !== undefined ? { ...answer, slot: options.slot }
       : answer,
+    ...PROVEN,
   };
   const answered: Member = { machine, address: "fdcc::1", answered: true, view, keepsWritten: true };
   return options.bound === undefined ? answered : { ...answered, boundBytes: options.bound };
