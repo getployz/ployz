@@ -53,15 +53,17 @@ function problems(draft: LoginDraft) {
   };
 }
 
+const draftOf = (login: ServiceRouteLogin | null): LoginDraft => ({
+  on: login !== null,
+  paths: (login?.only ?? login?.open ?? []).join("\n"),
+  only: (login?.only?.length ?? 0) > 0,
+  header: login?.userHeader ?? "",
+});
+
 export function useDomainLogin(current: ServiceRouteLogin | null, loginFrom: LoginSource | null = null) {
   const [initial] = useState(current);
-  const start = loginFrom?.login ?? initial;
-  const [draft, setDraft] = useState<LoginDraft>({
-    on: start !== null,
-    paths: (start?.only ?? start?.open ?? []).join("\n"),
-    only: (start?.only?.length ?? 0) > 0,
-    header: start?.userHeader ?? "",
-  });
+  const [edited, setEdited] = useState<LoginDraft | null>(null);
+  const draft = edited ?? draftOf(loginFrom?.login ?? initial);
   const [checked, setChecked] = useState(false);
   const found = problems(draft);
   const valid = found.paths === undefined && found.header === undefined;
@@ -70,7 +72,7 @@ export function useDomainLogin(current: ServiceRouteLogin | null, loginFrom: Log
     draft,
     loginFrom,
     shown: checked ? found : { paths: undefined, header: undefined },
-    change: (next: Partial<LoginDraft>) => setDraft({ ...draft, ...next }),
+    change: (next: Partial<LoginDraft>) => setEdited({ ...draft, ...next }),
     check: () => setChecked(true),
     login: !valid ? null : loginFrom === null ? changed(initial, chosen)
       : chosen === null ? { kind: "remove" } as const : { kind: "set", login: chosen } as const,
