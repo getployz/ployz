@@ -123,7 +123,6 @@ type FakeMachine = {
   switching?: number;
   /** Its Server Policy turned services off. */
   closed?: true;
-  /** What it can show of its Pool; the default is a healthy Pool, or none on a stateless Server. */
   read?: PoolRead;
 };
 
@@ -171,7 +170,6 @@ const GB = 1_000_000_000;
 const snap = (guid: string, name = `dep-${guid}`): Snapshot => ({ name, guid, created_unix_seconds: at });
 const base = snap("10");
 const seedCopy: VolumeCopy = { kind: "root", readonly: false, newest: null, epoch: 0, seed: true };
-/** Leave for `to` to become the Writer at epoch 1, from a census of no other copy. */
 const granted = (to: MachineRef, expect: ExpectedCopy, at: SnapshotGuid) => {
   const counted = takeCensus("data", []);
   if (!counted.ok) throw new Error(counted.refusal.message);

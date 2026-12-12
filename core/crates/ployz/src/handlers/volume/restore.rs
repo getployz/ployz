@@ -49,9 +49,6 @@ pub(super) enum Planned {
     AlreadyWriter,
 }
 
-/// Cloud's `planRestore`: the source must hold the only copy in a census every member
-/// proved, and a snapshot to restore. It becomes the writer in an epoch above every one the
-/// Servers show, so a copy no member could see outranks it nowhere.
 pub(super) fn plan(
     volume: &VolumeName,
     docker: &DockerVolumeName,

@@ -16,7 +16,7 @@ import { alreadyOn, committedWriter, epochOf, expectOf, forgetExpect, type Forwa
 import { type AnsweredMember, copyName, type MachineRef, type Member, type ReleasePlan } from "#/modules/volume-run/volume-run";
 import { claimVolumeRun, closeStaleVolumeRuns, closeVolumeRun, endRun, failAndRelease, failRun, laneTarget, noteRun, pinDestination, recordRestarted, refuseRun, releaseChangedMessage, runDeploymentsSeen, type RunContext, takeEpoch } from "#/modules/volume-run/volume-run.rows.server";
 import { cleanOrphans, organizationsWithMachines } from "#/modules/volume-run/volume-run.orphans.server";
-import { type Census, commitAndStart, type CopyAnswer, copyImage, DRAIN_MS, findHolder, findKept, grantWriter, inspectCopy, observeMembers, observeReachable, promoteOwned, proves, removeContainer, removeKept, seedFailureMessage, sendSwitch, setVolumeCopy, startRefusal, SwitchAttemptError, takeCensus, type Unpromoting } from "#/modules/volume-run/volume-run.cluster.server";
+import { type Census, commitAndStart, type CopyAnswer, copyImage, DRAIN_MS, findHolder, findKept, grantWriter, inspectCopy, observeMembers, observeReachable, makesWriter, promoteOwned, removeContainer, removeKept, seedFailureMessage, sendSwitch, setVolumeCopy, startRefusal, SwitchAttemptError, takeCensus, type Unpromoting } from "#/modules/volume-run/volume-run.cluster.server";
 import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.server";
 import { formatDuration } from "#/utils/relative-time";
 import type { AppServices } from "#/server/runtime.server";
@@ -66,7 +66,7 @@ export async function runVolume(
     await step.run("02-refuse", () => runEffect(refuseRun(run, runId, unconfirmed)));
     return { runId: run.id, refused: unconfirmed };
   }
-  const counted = proves(run) ? takeCensus(run.volumeName, members) : null;
+  const counted = makesWriter(run) ? takeCensus(run.volumeName, members) : null;
   if (counted !== null && !counted.ok) {
     await step.run("02-refuse", () => runEffect(refuseRun(run, runId, counted.refusal)));
     return { runId: run.id, refused: counted.refusal };
@@ -108,7 +108,6 @@ export async function runVolume(
   }
 }
 
-/** The census a run that may make a Writer took before it planned; only such a run plans a phase that promotes. */
 function proven(counted: ReturnType<typeof takeCensus> | null): Census {
   if (counted === null || !counted.ok) throw new NonRetriableError("a run that makes a Writer planned without a census");
   return counted.census;

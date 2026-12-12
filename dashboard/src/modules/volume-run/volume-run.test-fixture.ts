@@ -11,7 +11,6 @@ const snapshot = { name: "w-1-4", guid: "11", created_unix_seconds: 1_790_000_00
 const older = { ...snapshot, name: "w-1-3", guid: "10" };
 
 /** Each copy a Machine can answer with. */
-/** What a Server with a healthy Pool and no pinned Trash adds to every copy it shows. */
 export const PROVEN: Required<Pick<VolumeCopyView, "read" | "pinned">> = { read: { kind: "pool", name: "ployz", health: "ONLINE", by: "file" }, pinned: [] };
 
 export const COPIES = {

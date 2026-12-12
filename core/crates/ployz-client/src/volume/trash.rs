@@ -69,8 +69,6 @@ pub fn proven(
             )));
         }
     }
-    // This Server must still show the pin it just took, in the Pool it proves from: an
-    // answer from another Pool, or none, says nothing about the one the promote lands in.
     let pinned_here = seen.iter().any(|seen| {
         seen.id == here
             && matches!(seen.read, Some(PoolRead::Pool { .. }))

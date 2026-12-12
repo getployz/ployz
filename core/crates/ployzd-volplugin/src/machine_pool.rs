@@ -1257,8 +1257,6 @@ mod tests {
         assert!(matches!(read(&scanned, Need::Proof), Read::Unproven(_)));
     }
 
-    /// A `DEGRADED` Pool still lists every dataset, so it takes writes, a seal and a proof.
-    /// A `FAULTED` one proves nothing.
     #[test]
     fn a_degraded_pool_proves_and_a_faulted_one_does_not() {
         let degraded = [pool("ployz", "DEGRADED", "off")];

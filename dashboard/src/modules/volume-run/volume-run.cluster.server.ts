@@ -85,7 +85,7 @@ export const planOnCluster = Effect.fn("VolumeRun.planOnCluster")(function* (
   const deployments = input.kind === "resize" ? Option.getOrUndefined(yield* answered(deploymentsSeen(organizationId, input.environment))) : undefined;
   const members = yield* answered(observeVolumeMembers(organizationId, volume.dockerVolume, input.kind === "resize" ? { ...input, recordedBytes: volume.recordedBytes } : input));
   if (Option.isNone(members)) return { ok: false, refusal: unanswered } satisfies ClusterPlan;
-  if (proves(input)) {
+  if (makesWriter(input)) {
     const counted = takeCensus(volume.volumeName, members.value);
     if (!counted.ok) return { ok: false, refusal: storeRefusal(counted.refusal) } satisfies ClusterPlan;
   }
@@ -415,7 +415,6 @@ export type CopyAsker = Pick<RunContext, "organizationId" | "dockerVolume" | "vo
 export const askCopy = (asker: CopyAsker, machine: MachineRef, expect: ExpectedCopy, want: Unpromoting, adds?: SnapshotGuid) =>
   sendCopy(asker, machine, expect, want, adds);
 
-/** Every want but a Writer's, which only `promote` sends. */
 export type Unpromoting = Exclude<WantedCopy, { kind: "writer" }>;
 
 const sendCopy = Effect.fn("VolumeRun.askCopy")(function* (
@@ -478,17 +477,11 @@ export const setVolumeCopy = Effect.fn("VolumeRun.setVolumeCopy")(function* (
 
 declare const counted: unique symbol;
 
-/** Every member's copy, each proven from the Pool its Server knows is its own. Only `takeCensus` makes one. */
 export type Census = { readonly members: readonly AnsweredMember[]; readonly [counted]: true };
 
-/** The runs that may make a Writer. Each asks every Server, Docker-only ones too, to prove what it holds. */
-export const proves = (run: { readonly kind: VolumeLaneInput["kind"] } | undefined) =>
+export const makesWriter = (run: { readonly kind: VolumeLaneInput["kind"] } | undefined) =>
   run?.kind === "restore" || run?.kind === "release" || run?.kind === "move" || run?.kind === "deploy";
 
-/**
- * The census of `members`, or the refusal naming the first Server that can't prove what it holds: one that lacks a
- * verb, didn't answer, runs a Ployz that can't prove, or reads a Pool it can't vouch for.
- */
 export function takeCensus(volumeName: string, members: readonly Member[]): { ok: true; census: Census } | { ok: false; refusal: Refusal } {
   for (const member of members) {
     if (!member.answered && member.lack !== undefined) return { ok: false, refusal: { code: "server_lacks", message: member.lack } };
@@ -507,7 +500,6 @@ export function takeCensus(volumeName: string, members: readonly Member[]): { ok
   return { ok: true, census };
 }
 
-/** `takeCensus` for a step that can only fail: a refusal ends the run. */
 export const census = (volumeName: string, members: readonly Member[]): Effect.Effect<Census, NonRetriableError> => {
   const counted = takeCensus(volumeName, members);
   return counted.ok ? Effect.succeed(counted.census) : Effect.fail(new NonRetriableError(counted.refusal.message));
@@ -515,7 +507,6 @@ export const census = (volumeName: string, members: readonly Member[]): Effect.E
 
 declare const granted: unique symbol;
 
-/** Leave for `to` to become the Writer, taken from a census. Only `grantWriter` makes one, and only `promote` sends it. */
 export type WriterGrant = {
   readonly to: MachineRef;
   readonly expect: ExpectedCopy;
@@ -524,19 +515,15 @@ export type WriterGrant = {
   readonly [granted]: true;
 };
 
-/**
- * Leave for `to` to become the Writer, refused while the census shows a writable root anywhere else but on `movingOff`,
- * the Writer this run cuts before it promotes.
- */
 export const grantWriter = (
   volumeName: string,
   census: Census,
   to: MachineRef,
   write: { readonly expect: ExpectedCopy; readonly at: SnapshotGuid; readonly epoch: number },
-  movingOff: MachineRef | null = null,
+  cutFrom: MachineRef | null = null,
 ): Effect.Effect<WriterGrant, NonRetriableError> => {
   const other = census.members.find((member) =>
-    member.machine.id !== to.id && member.machine.id !== movingOff?.id && roleOf(member) === "writer");
+    member.machine.id !== to.id && member.machine.id !== cutFrom?.id && roleOf(member) === "writer");
   if (other !== undefined) {
     return Effect.fail(new NonRetriableError(
       `${copyName(volumeName, other.machine.name)} is still a writer copy, so ${to.name} can't become one too; ployz volume restore ${volumeName} --from ${other.machine.name} keeps ${other.machine.name}'s data`,
@@ -546,11 +533,9 @@ export const grantWriter = (
   return Effect.succeed({ to, ...write } as WriterGrant);
 };
 
-/** The only send of a Writer want: `grant.to` becomes the Writer, starting `start` if any. */
 export const promote = (asker: CopyAsker, grant: WriterGrant, start: CopyStart | null) =>
   sendCopy(asker, grant.to, grant.expect, { kind: "writer", at: grant.at, epoch: grant.epoch, start });
 
-/** `promote` for a run that still owns its row. */
 export const promoteOwned = Effect.fn("VolumeRun.promote")(function* (ctx: RunContext, inngestRunId: string, grant: WriterGrant, start: CopyStart | null) {
   yield* requireOwner(ctx.id, inngestRunId);
   return yield* promote(ctx, grant, start);
@@ -966,9 +951,7 @@ const lastRoot = (volumes: readonly DockerVolume[], machineId: MachineId, docker
 export const observeVolumeMembers = Effect.fn("VolumeRun.observeMembers")(function* (organizationId: string, dockerVolume: string, run?: ObservedRun, prove?: true) {
   const session = yield* openSession(organizationId);
   const frame = yield* session.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS).pipe(clusterRead);
-  // A run that may make a Writer asks every Server to prove what it holds: one that reads stateless may still hold a
-  // Pool it can't list. Any other run leaves a Docker-only Machine out, so it doesn't block a run it can't serve.
-  const proving = prove ?? proves(run);
+  const proving = prove ?? makesWriter(run);
   const managed = frame.machines.filter((observed) => proving || machineStorage(observed) !== "stateless");
   // A resize names them, so its record of a Volume no Server holds can't miss a copy a stateless report hides.
   const stateless = run?.kind === "resize"

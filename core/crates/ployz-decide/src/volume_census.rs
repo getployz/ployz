@@ -1,15 +1,8 @@
-//! Who holds a Volume, as every member Server proves it before any one becomes its Writer.
-//!
-//! A Server that holds nothing must show it from the Pool it knows is its own. Silence, an
-//! answer without that proof, or a Pool it can't vouch for is a refusal that names the
-//! Server, so no promote ever reads "didn't say" as "holds nothing".
-
 use std::fmt;
 
 use ployz_core::{MachineId, PoolRead, TrashId, VolumeCopy, VolumeCopyView};
 use serde::{Deserialize, Serialize};
 
-/// What one member Server answered when asked with proof, or why it didn't.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Asked<Id = MachineId> {
     pub id: Id,
@@ -24,7 +17,6 @@ pub enum Answer {
     Silent { why: String },
 }
 
-/// One member as the census counts it: the copy it holds, if any, read from its own Pool.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Counted<Id = MachineId> {
     pub id: Id,
@@ -33,7 +25,6 @@ pub struct Counted<Id = MachineId> {
     pub pinned: Vec<TrashId>,
 }
 
-/// Every member's copy, each proven. Only [`judge`] makes one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Census<Id = MachineId> {
     members: Vec<Counted<Id>>,
@@ -46,7 +37,6 @@ impl<Id> Census<Id> {
     }
 }
 
-/// Why a member's answer proves nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Unproven {
@@ -79,7 +69,6 @@ impl Unproven {
         }
     }
 
-    /// The sentence a refusal says, naming the Server and the way forward.
     #[must_use]
     pub fn message(&self, volume: &str) -> String {
         match self {
