@@ -10,7 +10,7 @@ import { ACTIVE_VOLUME_RUN_STATES, type AnsweredMember, copyName, type MachineRe
 import { dockerVolumeName } from "#/modules/runtime/naming";
 import { type VolumeRunKind } from "#/modules/volume-run/volume-run-states";
 import { admitRun, commitment, contextOf, ended, holdDeployLane, laneInputOf, laneTarget, nameRefusal, owedCommitments, pastReturn, readRow, refusedAsSettled, requeueTakenMoves, requireOwner, type RunContext, takeDeployLane, takeEpoch } from "#/modules/volume-run/volume-run.rows.server";
-import { census, type CopyAnswer, grantWriter, keptOn, observeVolumeMembers, promote, promoteOwned, setVolumeCopy, SwitchAttemptError } from "#/modules/volume-run/volume-run.cluster.server";
+import { census, type CopyAnswer, grantWriter, keptOn, observeVolumeMembers, promote, promoteOwned, setVolumeCopy, SwitchAttemptError, takeCensus } from "#/modules/volume-run/volume-run.cluster.server";
 import { Database } from "#/server/database.server";
 import { uuidFrom } from "#/server/uuid-from";
 
@@ -202,7 +202,7 @@ export const fenceTaken = Effect.fn("VolumeRun.fenceTaken")(function* (run: RunC
   for (let round = 1; ; round++) {
     yield* requireOwner(run.id, inngestRunId);
     const members = yield* observeVolumeMembers(run.organizationId, run.dockerVolume, run, true);
-    yield* census(run.volumeName, members);
+    for (const member of members) if (!member.answered && member.lack !== undefined) return yield* Effect.fail(new NonRetriableError(member.lack));
     const floored = yield* floorMembers(run, inngestRunId, answered(members));
     if (!floored.ok) {
       if (floored.reason === "mismatch" && round < FENCE_ROUNDS) continue;
@@ -221,7 +221,8 @@ export const fenceTaken = Effect.fn("VolumeRun.fenceTaken")(function* (run: RunC
     // nothing else would.
     const { epoch } = yield* takeEpoch(run, inngestRunId, observedEpoch(floored.members));
     const start = { kind: "kept", container_id: kept.containerId } as const;
-    const grant = yield* grantWriter(run.volumeName, yield* census(run.volumeName, floored.members), writer.machine, { expect: expectOf(copy), at: copy.newest.guid, epoch });
+    const counted = yield* census(run.volumeName, [...floored.members, ...members.filter((member) => !member.answered)]);
+    const grant = yield* grantWriter(run.volumeName, counted, writer.machine, { expect: expectOf(copy), at: copy.newest.guid, epoch });
     const promoted = yield* promoteOwned(run, inngestRunId, grant, start);
     if (!promoted.ok) return yield* Effect.fail(retriable(promoted.reason) ? new Error(promoted.message) : new NonRetriableError(promoted.message));
     return { on: writer.machine.name };
@@ -255,6 +256,8 @@ const fenceFollowed = Effect.fn("VolumeRun.fenceFollowed")(function* (lane: Foll
   }
   const machine: MachineRef = b.machine;
   const copy = b.view.copy;
+  const proof = takeCensus(run.volumeName, [b]);
+  if (!proof.ok) return yield* Effect.fail(new NonRetriableError(proof.refusal.message));
   if (copy?.kind === "root" && run.kind === "restore") return { on: machine.name };
   if (copy === null || copy.newest === null) {
     return yield* Effect.fail(new NonRetriableError(`${run.volumeName} finishes on ${machine.name}, which holds no copy to start. Remove it with ployz server rm ${machine.name}` + restore()));

@@ -697,7 +697,10 @@ async function finishRelease(steps: RunSteps, current: MachineId, plan: ReleaseP
     const to = members?.find((member) => member.machine.id === current)?.machine
       ?? { id: current, name: (await step.run(check === 0 ? "02-target" : `02-target-${check}`, () => runEffect(laneTarget(run)))) ?? current };
     const forward = members === null ? null : planForwardRelease(run.volumeName, to, members);
-    if (forward?.kind === "blocked") return fail(steps, "02-failed", forward.message);
+    if (forward?.kind === "blocked") {
+      const proof = takeCensus(run.volumeName, members ?? []);
+      return fail(steps, "02-failed", proof.ok ? forward.message : proof.refusal.message);
+    }
     if (members === null || forward === null || forward.kind === "waiting") {
       const silent = forward?.kind === "waiting" ? forward.servers.map((machine) => machine.name).join(" and ") : "the Servers";
       const wait = FORWARD_WAITS[check];

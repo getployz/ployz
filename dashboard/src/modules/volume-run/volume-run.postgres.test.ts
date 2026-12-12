@@ -4582,8 +4582,28 @@ describe("volume runs", () => {
       failNext.set("inspect@fsn-1", new RawFault({ code: "unavailable", message: "target Machine RPC timed out", details: null }));
 
       await expect(fence(placed)).rejects.toThrow(/fsn-1 didn.t answer, so it can.t show whether it holds a copy of data/);
-      expect(verbs).toEqual([]);
+      expect(verbs).toEqual(["floor@fsn-2"]);
       expect(named("fsn-2").copy).toMatchObject({ kind: "slot" });
+    });
+
+    it("a takeover still floors and keeps the writer on A while another Server is silent", async () => {
+      await moving();
+      machines.push({ name: "fsn-3", pool: true, copy: null });
+      const [placed] = await place();
+      failNext.set("inspect@fsn-3", new RawFault({ code: "unavailable", message: "target Machine RPC timed out", details: null }));
+
+      expect(await fence(placed)).toEqual({ on: "fsn-1" });
+      expect(verbs).toEqual(["floor@fsn-1", "floor@fsn-2"]);
+    });
+
+    it("on a committed lane whose B can't show its Pool: it names the Pool, not a removal, and promotes nothing", async () => {
+      afterCut();
+      await moving("committed");
+      machines[1] = { name: "fsn-2", pool: true, copy: null, read: { kind: "unproven", why: "zpool is missing" } };
+      const [placed] = await place();
+
+      await expect(fence(placed)).rejects.toThrow("fsn-2 can't show whether it holds a copy of data, since zpool is missing");
+      expect(verbs).toEqual([]);
     });
 
     it("a dead move after the takeover is stale on A and its commit is refused, so B never starts the app", async () => {
