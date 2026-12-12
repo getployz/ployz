@@ -37,24 +37,27 @@ pub(super) fn put_sealed(
     Ok(())
 }
 
-/// Make Pending the secret `env` holds Not set at `row` when `from`'s secret there
-/// was made with a generator: the receiver makes its own value, never Not set.
 pub(super) fn pend(env: &mut Intent, from: &Intent, row: &RowId) {
     let At::Variable(key) = &row.at else {
         return;
     };
-    let generator = service(from, &row.lineage)
+    let source = service(from, &row.lineage)
         .and_then(|service| service.variables.iter().find(|v| v.key == *key))
-        .filter(|variable| variable.value.is_secret())
-        .and_then(SavedVariableIntent::generator);
-    if let Some(generator) = generator
+        .filter(|variable| variable.value.is_secret());
+    if let Some(source) = source
         && let Some(variable) = service_mut(env, &row.lineage)
             .and_then(|service| service.variables.iter_mut().find(|v| v.key == *key))
         && variable.value == VariableValue::NotSet
     {
-        variable.value = VariableValue::Pending {
-            generator: generator.clone(),
-        };
+        if let VariableValue::AwaitsInput { input } = &source.value {
+            variable.value = VariableValue::AwaitsInput {
+                input: input.clone(),
+            };
+        } else if let Some(generator) = source.generator() {
+            variable.value = VariableValue::Pending {
+                generator: generator.clone(),
+            };
+        }
     }
 }
 

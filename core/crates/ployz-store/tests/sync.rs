@@ -409,6 +409,42 @@ fn a_sync_stays_within_its_project() {
 }
 
 #[test]
+fn a_copy_and_a_sync_still_need_one_answer_for_a_shared_template_input() {
+    let (store, who) = shop(false);
+    let input = "install-1:ADMIN_PASSWORD";
+    let awaiting = json!({ "secret": { "awaitInput": input } });
+    set(
+        &store,
+        &who,
+        "production",
+        &[
+            ("web.env.ADMIN", awaiting.clone()),
+            ("db.env.PASSWORD", awaiting),
+        ],
+    );
+    copy(&store, &who, 10, "production", "staging");
+    sync_into(&store, &who, ("production", "fix-web"), None);
+
+    for (n, name) in [(11, "staging"), (12, "fix-web")] {
+        let deploy =
+            serde_json::from_value(json!({ "id": uuid(n), "environment": at(name) })).unwrap();
+        let error = store
+            .write_trusted(
+                &who,
+                &ployz_store::Admit::Deploy(deploy),
+                &Trusted::default(),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, RpcErrorCode::InvalidArgument);
+        let pending = error.details["pending"].as_array().unwrap();
+        assert_eq!(pending.len(), 2);
+        for item in pending {
+            assert_eq!(item["input"], input);
+        }
+    }
+}
+
+#[test]
 fn a_secret_the_receiver_lacks_syncs_with_the_value_given_or_without_one() {
     let (store, who) = shop(false);
     let copy = service_id(&store, &who, "fix-web", "web");

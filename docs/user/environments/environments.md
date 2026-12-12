@@ -38,7 +38,8 @@ Nor does Ployz copy secrets: by design, a copy never gets the other environment'
 Each sealed variable in staging starts **Not set**, and deploys leave it out until you set it. Each
 service's card says how many, like `1 not set`: open its **Variables** and choose **Set value** on
 each. A [generated value](../services/variables.md#generate-a-value), like a database password
-Ployz made for you, gets a new one in staging.
+Ployz made for you, gets a new one in staging. If a template is still waiting for a required
+password in production, you must supply one for staging before it can deploy.
 
 A variable that points at another service, like `${{ postgres.PLOYZ_PRIVATE_DOMAIN }}`, points at
 staging's own copy. To have staging use a service that runs in another environment, set its
@@ -98,7 +99,8 @@ sync, type production's value in the secret's row of the dialog. For a service t
 production, set its sealed values after it arrives. A secret production already has stays as it
 is. A [generated value](../services/variables.md#generate-a-value) never syncs either: each
 environment keeps its own, and a new one arrives as `${{ secret(…) }}` for production to make its
-own.
+own. If you sync a template input that's still waiting for a required secret, production
+can't deploy that service until you supply the secret there.
 
 If staging or production changes a setting while the dialog is open, that one change isn't synced:
 the dialog shows it again as it is now, and the rest sync. Check it and sync again.
