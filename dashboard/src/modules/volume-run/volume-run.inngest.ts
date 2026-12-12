@@ -16,7 +16,7 @@ import { alreadyOn, committedWriter, epochOf, expectOf, forgetExpect, type Forwa
 import { type AnsweredMember, copyName, type MachineRef, type Member, type ReleasePlan } from "#/modules/volume-run/volume-run";
 import { claimVolumeRun, closeStaleVolumeRuns, closeVolumeRun, endRun, failAndRelease, failRun, laneTarget, noteRun, pinDestination, recordRestarted, refuseRun, releaseChangedMessage, runDeploymentsSeen, type RunContext, takeEpoch } from "#/modules/volume-run/volume-run.rows.server";
 import { cleanOrphans, organizationsWithMachines } from "#/modules/volume-run/volume-run.orphans.server";
-import { commitAndStart, type CopyAnswer, copyImage, DRAIN_MS, findHolder, findKept, inspectCopy, observeMembers, observeReachable, removeContainer, removeKept, seedFailureMessage, sendSwitch, setVolumeCopy, startRefusal, SwitchAttemptError } from "#/modules/volume-run/volume-run.cluster.server";
+import { type Census, commitAndStart, type CopyAnswer, copyImage, DRAIN_MS, findHolder, findKept, grantWriter, inspectCopy, observeMembers, observeReachable, makesWriter, promoteOwned, removeContainer, removeKept, seedFailureMessage, sendSwitch, setVolumeCopy, startRefusal, SwitchAttemptError, takeCensus, type Unpromoting } from "#/modules/volume-run/volume-run.cluster.server";
 import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.server";
 import { formatDuration } from "#/utils/relative-time";
 import type { AppServices } from "#/server/runtime.server";
@@ -66,6 +66,11 @@ export async function runVolume(
     await step.run("02-refuse", () => runEffect(refuseRun(run, runId, unconfirmed)));
     return { runId: run.id, refused: unconfirmed };
   }
+  const counted = makesWriter(run) ? takeCensus(run.volumeName, members) : null;
+  if (counted !== null && !counted.ok) {
+    await step.run("02-refuse", () => runEffect(refuseRun(run, runId, counted.refusal)));
+    return { runId: run.id, refused: counted.refusal };
+  }
   const plan = planFromCopies(run.kind === "resize" && deployments !== null ? { ...run, deployments } : run, members);
   if (!plan.ok) {
     await step.run("02-refuse", () => runEffect(refuseRun(run, runId, plan.refusal)));
@@ -80,7 +85,7 @@ export async function runVolume(
   if (phase.kind === "resize" && phase.unheld !== undefined) return resizeUnheld(steps, deployments);
   if (phase.kind === "seed") return seedVolume(steps, phase);
   if (phase.kind === "delete_mirror") return deleteMirror(steps, phase);
-  if (phase.kind === "landed") return landVolume(steps, phase);
+  if (phase.kind === "landed") return landVolume(steps, phase, proven(counted));
   if (phase.kind === "resize") return resizeVolume(steps, phase);
   // A plain sync row only demotes a primary that came back; with one primary, the rowless mirror sync refreshes the mirror.
   if (phase.kind === "sync" && !phase.full) {
@@ -90,17 +95,22 @@ export async function runVolume(
   const { epoch } = await step.run("02-epoch", () => runEffect(takeEpoch(run, runId, observedEpoch(members))));
   switch (phase.kind) {
     case "restore":
-      return restoreVolume(steps, phase, epoch);
+      return restoreVolume(steps, phase, epoch, proven(counted));
     case "demote":
       return demoteVolume(steps, phase, epoch);
     case "release":
-      return releaseVolume(steps, phase, epoch, unasked);
+      return releaseVolume(steps, phase, epoch, unasked, proven(counted));
     case "move":
-      return moveVolume(steps, phase, epoch);
+      return moveVolume(steps, phase, epoch, proven(counted));
     case "mirror":
     case "sync":
       return mirrorVolume(steps, phase, epoch);
   }
+}
+
+function proven(counted: ReturnType<typeof takeCensus> | null): Census {
+  if (counted === null || !counted.ok) throw new NonRetriableError("a run that makes a Writer planned without a census");
+  return counted.census;
 }
 
 /**
@@ -199,11 +209,11 @@ async function settle({ step, runEffect, run, runId, attempt }: RunSteps, id: st
   throw new NonRetriableError(`${still} after ${BUSY_CHECKS} checks`);
 }
 
-const setCopy = (steps: RunSteps, id: string, machine: MachineRef, expect: ExpectedCopy, want: WantedCopy, still: string, adds?: SnapshotGuid) =>
+const setCopy = (steps: RunSteps, id: string, machine: MachineRef, expect: ExpectedCopy, want: Unpromoting, still: string, adds?: SnapshotGuid) =>
   settle(steps, id, setVolumeCopy(steps.run, steps.runId, machine, expect, want, adds), still);
 
 /** A step whose refusal ends what the run is doing; the caller decides whether that fails the run or releases it. */
-async function mustSet(steps: RunSteps, id: string, machine: MachineRef, expect: ExpectedCopy, want: WantedCopy, still: string) {
+async function mustSet(steps: RunSteps, id: string, machine: MachineRef, expect: ExpectedCopy, want: Unpromoting, still: string) {
   const answer = await setCopy(steps, id, machine, expect, want, still);
   if (!answer.ok) throw new NonRetriableError(answer.message);
   return answer.copy;
@@ -221,7 +231,7 @@ const pulled = (copy: VolumeCopy | null, target: Snapshot) =>
 
 const MAX_DRIFTS = 3;
 
-async function askPullFollowingDrift(steps: RunSteps, id: string, B: MachineRef, copy: VolumeCopy | null, want: WantedCopy, still: string, adds: SnapshotGuid | undefined) {
+async function askPullFollowingDrift(steps: RunSteps, id: string, B: MachineRef, copy: VolumeCopy | null, want: Unpromoting, still: string, adds: SnapshotGuid | undefined) {
   let expect = expectOf(copy);
   for (let drift = 0; ; drift += 1) {
     const answer = await setCopy(steps, drift === 0 ? id : `${id}-drift-${drift}`, B, expect, want, still, adds);
@@ -242,7 +252,7 @@ async function pull(steps: RunSteps, prefix: string, ctx: {
   const { step, run } = steps;
   const { B, target, adds } = ctx;
   const slot = copyName(run.volumeName, B.name);
-  const want: WantedCopy = { kind: "mirror", from: ctx.from, target: target.name, drain: DRAIN_MS };
+  const want: Unpromoting = { kind: "mirror", from: ctx.from, target: target.name, drain: DRAIN_MS };
   const still = `${slot} is still busy`;
   let copy = await askPullFollowingDrift(steps, `${prefix}-pull`, B, ctx.copy, want, still, adds);
   for (let check = 0; ; check += 1) {
@@ -498,18 +508,21 @@ function refusedMessage(
 }
 
 /** Restore makes the one copy left the writer; it starts no Container, so the next Deploy runs the Service on it. */
-async function restoreVolume(steps: RunSteps, phase: PhaseOf<"restore">, epoch: number) {
+async function restoreVolume(steps: RunSteps, phase: PhaseOf<"restore">, epoch: number, counted: Census) {
   const { run } = steps;
   const source = phase.from;
   const from = source.machine;
   const copy = source.view.copy;
   const at = copy?.newest ?? null;
   if (copy === null || at === null) return fail(steps, "03-failed", `${copyName(run.volumeName, from.name)} holds no snapshot to restore`);
-  const keep = copy.kind === "root" ? copy.epoch : epoch;
   const origin = copy.origin ?? null;
   if (origin !== null) await steps.step.run("03-record", () => steps.runEffect(recordRestoredOrigin(run, steps.runId, origin)));
   try {
-    await mustSet(steps, "03-restore", from, expectOf(copy), { kind: "writer", at: at.guid, epoch: keep, start: null }, `${from.name} is still busy with ${run.volumeName}`);
+    const promote = grantWriter(run.volumeName, counted, from, { expect: expectOf(copy), at: at.guid, epoch }).pipe(
+      Effect.flatMap((grant) => promoteOwned(run, steps.runId, grant, null)),
+    );
+    const answer = await settle(steps, "03-restore", promote, `${from.name} is still busy with ${run.volumeName}`);
+    if (!answer.ok) throw new NonRetriableError(answer.message);
   } catch (error) {
     return stopped(steps, "03-failed", error instanceof Error ? error : new Error(String(error)));
   }
@@ -547,7 +560,7 @@ async function demoteVolume(steps: RunSteps, phase: PhaseOf<"demote">, epoch: nu
  * cut's Container becomes the writer again once every other copy at its snapshot is gone, so a start B was sent earlier
  * refuses on its expect.
  */
-async function releaseVolume(steps: RunSteps, phase: PhaseOf<"release">, epoch: number, unasked: readonly MachineRef[]) {
+async function releaseVolume(steps: RunSteps, phase: PhaseOf<"release">, epoch: number, unasked: readonly MachineRef[], counted: Census) {
   const { run } = steps;
   const { from } = phase;
   const silent = unasked.map((machine) => releaseUnasked(run.volumeName, machine.name, undefined, `${machine.name} didn't answer`));
@@ -556,8 +569,9 @@ async function releaseVolume(steps: RunSteps, phase: PhaseOf<"release">, epoch: 
   // A refusal leaves the copy as it was. An error the Server answered past its planner is a start that failed after
   // the promote, so the Server holds the writer and starts the Service only from a Deploy someone approves again, as
   // when its approval was revoked. A request no answer came back for may never have reached it, so A is read first.
-  const restart = async (id: string, machine: MachineRef, expect: ExpectedCopy, want: WantedCopy) => {
-    const ask = setVolumeCopy(run, steps.runId, machine, expect, want).pipe(
+  const restart = async (id: string, machine: MachineRef, expect: ExpectedCopy, at: SnapshotGuid, start: { kind: "kept"; container_id: ContainerId } | null) => {
+    const ask = grantWriter(run.volumeName, counted, machine, { expect, at, epoch }).pipe(
+      Effect.flatMap((grant) => promoteOwned(run, steps.runId, grant, start)),
       Effect.catchIf((error) => error instanceof SwitchAttemptError && error.reach === "answered" && error.reason === null, (error) =>
         Effect.succeed<CopyAnswer>({ ok: false, reason: "refused", copy: null, message: error.message })),
     );
@@ -581,12 +595,7 @@ async function releaseVolume(steps: RunSteps, phase: PhaseOf<"release">, epoch: 
     const copy = member.view.copy;
     const at = copy?.newest ?? null;
     if (copy?.kind !== "root" || at === null) return;
-    const answer = await restart(id, member.machine, expectOf(copy), {
-      kind: "writer",
-      at: at.guid,
-      epoch,
-      start: containerId === null ? null : { kind: "kept", container_id: containerId },
-    });
+    const answer = await restart(id, member.machine, expectOf(copy), at.guid, containerId === null ? null : { kind: "kept", container_id: containerId });
     if (!answer.ok) throw new NonRetriableError(answer.message);
     if (containerId !== null) await steps.step.run(`${id}-restarted`, () => steps.runEffect(recordRestarted(run, steps.runId, member.machine.id)));
   };
@@ -620,12 +629,7 @@ async function releaseVolume(steps: RunSteps, phase: PhaseOf<"release">, epoch: 
         + `Run ployz volume release ${run.volumeName} again`,
     );
     if (plan !== undefined && !plan.sources.includes(A.id)) throw changed();
-    const resumeA = (id: string) => restart(id, A, expectOf(cut), {
-      kind: "writer",
-      at: at.guid,
-      epoch,
-      start: { kind: "kept", container_id: source.containerId },
-    });
+    const resumeA = (id: string) => restart(id, A, expectOf(cut), at.guid, { kind: "kept", container_id: source.containerId });
     const doomed: Array<{ machine: MachineRef; expect: ExpectedCopy; role: SlotRole | undefined }> = [];
     for (const { machine } of from.slots.filter((slot) => slot !== owner)) {
       const now = await steps.step.run(`04-inspect-${machine.name}`, () => steps.runEffect(inspectCopy(run, steps.runId, machine)));
@@ -709,23 +713,21 @@ async function finishRelease(steps: RunSteps, current: MachineId, plan: ReleaseP
     if (plan !== undefined && (pinned?.to !== current || pinned.removeOn.length !== removeOn.length || removeOn.some((machine) => !pinned.removeOn.includes(machine)))) {
       return fail(steps, "02-failed", releaseChangedMessage(run.volumeName));
     }
+    const counted = takeCensus(run.volumeName, members);
+    if (!counted.ok) return fail(steps, "02-failed", counted.refusal.message);
     const { epoch } = await step.run("02-epoch", () => runEffect(takeEpoch(run, runId, observedEpoch(members))));
-    return startForward(steps, forward, epoch);
+    return startForward(steps, forward, epoch, counted.census);
   }
 }
 
 /** Once every Server answered: B starts the Service under the release's epoch, then the stopped Containers go. */
-async function startForward(steps: RunSteps, forward: Extract<ForwardRelease, { kind: "ready" }>, epoch: number) {
+async function startForward(steps: RunSteps, forward: Extract<ForwardRelease, { kind: "ready" }>, epoch: number, counted: Census) {
   const { step, runEffect, run, runId } = steps;
   const { target, copy } = forward;
   let stays: readonly string[] | null;
   try {
-    const started = await settle(steps, "03-start", commitAndStart(run, runId, {
-      to: target.machine,
-      from: null,
-      expect: expectOf(copy),
-      ...committedWriter(run, copy, epoch),
-    }), `${target.machine.name} is still starting ${run.volumeName}'s Service`);
+    const grant = grantWriter(run.volumeName, counted, target.machine, { expect: expectOf(copy), ...committedWriter(run, copy, epoch) });
+    const started = await settle(steps, "03-start", grant.pipe(Effect.flatMap((grant) => commitAndStart(run, runId, { grant, from: null }))), `${target.machine.name} is still starting ${run.volumeName}'s Service`);
     if (!started.ok) throw new NonRetriableError(started.message);
     stays = await step.run("04-remove", () => runEffect(removeKept(run, runId, forward.removeOn)));
   } catch (error) {
@@ -736,7 +738,7 @@ async function startForward(steps: RunSteps, forward: Extract<ForwardRelease, { 
 }
 
 /** B already writes at G, so the Move lacks only B's Service and A's kept Container gone; A is the slot keeping it. */
-async function landVolume(steps: RunSteps, phase: PhaseOf<"landed">) {
+async function landVolume(steps: RunSteps, phase: PhaseOf<"landed">, counted: Census) {
   const { step, runEffect, run, runId } = steps;
   const source = await step.run("02-source", () => runEffect(findKept(run, runId, phase.behind.map((member) => member.machine))));
   const writer = source === null ? undefined : phase.behind.find((member) => member.machine.id === source.machine.id);
@@ -745,7 +747,7 @@ async function landVolume(steps: RunSteps, phase: PhaseOf<"landed">) {
     await step.run("02-refuse", () => runEffect(refuseRun(run, runId, refusal)));
     return { runId: run.id, refused: refusal };
   }
-  return moveVolume(steps, { kind: "move", writer, target: phase.target, start: "start" }, epochOf(phase.target));
+  return moveVolume(steps, { kind: "move", writer, target: phase.target, start: "start" }, epochOf(phase.target), counted);
 }
 
 const untouchedCut = (answer: Awaited<ReturnType<typeof settle>>) =>
@@ -755,7 +757,7 @@ const untouchedCut = (answer: Awaited<ReturnType<typeof settle>>) =>
  * A Move: warm rounds, the image, the cut on A, B's pull of the cut's snapshot G, then the commit that starts B, and
  * A's stopped Container removed. Past the rounds a failure releases: back to A before the commit, forward to B after.
  */
-async function moveVolume(steps: RunSteps, phase: PhaseOf<"move">, epoch: number) {
+async function moveVolume(steps: RunSteps, phase: PhaseOf<"move">, epoch: number, counted: Census) {
   const { step, runEffect, run, runId } = steps;
   const A = phase.writer.machine;
   const B = phase.target.machine;
@@ -825,14 +827,8 @@ async function moveVolume(steps: RunSteps, phase: PhaseOf<"move">, epoch: number
     if (phase.start !== "start") copy = await pull(steps, "06-final", { B, copy, from: phase.writer.address, target: cut.newest, adds });
     const writerEpoch = copy?.kind === "root" ? copy.epoch : epoch;
     await note("07-starting", `Starting ${service} on ${B.name}`);
-    const started = await settle(steps, "07-start", commitAndStart(run, runId, {
-      to: B,
-      from: A,
-      holder,
-      expect: expectOf(copy),
-      at: cut.newest.guid,
-      epoch: writerEpoch,
-    }), `${B.name} is still starting ${name}'s Service`);
+    const grant = grantWriter(name, counted, B, { expect: expectOf(copy), at: cut.newest.guid, epoch: writerEpoch }, A);
+    const started = await settle(steps, "07-start", grant.pipe(Effect.flatMap((grant) => commitAndStart(run, runId, { grant, from: A, holder }))), `${B.name} is still starting ${name}'s Service`);
     if (!started.ok) throw new NonRetriableError(started.message);
     stays = await step.run("08-remove", () => runEffect(removeKept(run, runId, [A])));
     // A late start may have been made before its answer, and the cut's answer follows the stop, so the time is

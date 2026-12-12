@@ -820,7 +820,7 @@ describe("follow every next step a refusal names", () => {
 
 describe("follow every release a refusal names on its own", () => {
   const stops = "data is mid-run; ployz volume release data stops it";
-  const short = "data has no writer; ployz volume release data ends a move cut short";
+  const short = (on: string) => `Every Server answered and none writes data. ployz volume release data makes its newest copy, on ${on}, the writer`;
   const cut = member("fsn-2", "cut", { epoch: 9 });
   const slots = [member("fsn-4", "behind"), member("fsn-3", "mirror")];
   const fourth = member("fsn-9", "empty");
@@ -832,8 +832,8 @@ describe("follow every release a refusal names on its own", () => {
     ["sync on a cut", sync(), [cut, member("fsn-3", "mirror")], stops, "release cut fsn-2"],
     ["mirror from a cut", mirror("fsn-9"), [cut, fourth], stops, "release cut fsn-2"],
     ["move onto the cut's own Server", move("fsn-2"), [cut, member("fsn-3", "mirror")], stops, "release cut fsn-2"],
-    ["sync with no writer beside a slot", sync(), [member("fsn-3", "mirror")], short, "release slots fsn-3"],
-    ["mirror with no writer beside two slots", mirror("fsn-9"), [...slots, fourth], short, "release slots fsn-4,fsn-3"],
+    ["sync with no writer beside a slot", sync(), [member("fsn-3", "mirror")], short("fsn-3"), "release slots fsn-3"],
+    ["mirror with no writer beside two slots", mirror("fsn-9"), [...slots, fourth], short("fsn-4 and fsn-3"), "release slots fsn-4,fsn-3"],
     ["move with no writer beside two slots", move("fsn-9"), [...slots, fourth], "data has copies on data-fsn-4 and data-fsn-3; ployz volume release data first", "release slots fsn-4,fsn-3"],
   ])("%s", (_, input, members, message, released) => {
     const planned = planFromCopies(input, members);

@@ -15,12 +15,14 @@ import type {
   SetVolumeSizeRequest,
   SlotRole,
   Snapshot,
+  SnapshotGuid,
   SystemEvent,
   VolumeCopy,
   VolumeCopyView,
   VolumeStartProof,
   VolumeStartQuery,
   VolumeSwitchRequest,
+  PoolRead,
   WantedCopy,
 } from "@ployz/sdk";
 import { RpcError, type RuntimeChange } from "@ployz/sdk";
@@ -41,13 +43,13 @@ import type { InngestRunStatus } from "#/modules/inngest/client";
 import { configDeploymentAdmitted } from "#/modules/config-store/config-store.events";
 import { createCloseFinishedVolumeRun, createCloseStaleVolumeRuns, createRunVolume } from "#/modules/volume-run/volume-run.inngest";
 import { operationsOn } from "#/modules/operations/operation-history.server";
-import { askCopy, commitAndStart, commitMove, type CopyAnswer, observeVolumeMembers, planVolumeRun, releaseLanesOff, sendSwitch, setVolumeCopy, SwitchAttemptError } from "#/modules/volume-run/volume-run.cluster.server";
+import { askCopy, commitAndStart, commitMove, type CopyAnswer, grantWriter, observeVolumeMembers, planVolumeRun, promoteOwned, releaseLanesOff, sendSwitch, setVolumeCopy, SwitchAttemptError, takeCensus } from "#/modules/volume-run/volume-run.cluster.server";
 import { type Caller as RunCaller, closeStaleVolumeRuns, closeVolumeRun, failAndRelease, insertRun, isVolumeOwed, listVolumeRuns, requestVolumeRun, requireOwner, resolveVolume, type RunContext, volumeBusyMessage } from "#/modules/volume-run/volume-run.rows.server";
 import { observeOrganization, observeOrganizationCopies, orphanSlotNames, startOrphanDeletes } from "#/modules/volume-run/volume-run.orphans.server";
 import { deleteLeftover, listLeftovers } from "#/modules/volume-run/volume-run.leftovers.server";
 import { PATIENCE_WAITS } from "#/modules/volume-run/patience";
-import type { ConfirmedCopy, Discard, Member, VolumeRunInput } from "#/modules/volume-run/volume-run";
-import { member } from "#/modules/volume-run/volume-run.test-fixture";
+import type { ConfirmedCopy, Discard, MachineRef, Member, VolumeRunInput } from "#/modules/volume-run/volume-run";
+import { member, PROVEN } from "#/modules/volume-run/volume-run.test-fixture";
 import { appliedMirrors, observePlacement } from "#/modules/volume-placement/volume-placement";
 import { stampPlacements, writePlacement } from "#/modules/volume-placement/volume-placement.server";
 import { advancePlacement } from "#/modules/volume-placement/volume-placement.deploy.server";
@@ -121,6 +123,7 @@ type FakeMachine = {
   switching?: number;
   /** Its Server Policy turned services off. */
   closed?: true;
+  read?: PoolRead;
 };
 
 type FakeContainer = {
@@ -167,6 +170,11 @@ const GB = 1_000_000_000;
 const snap = (guid: string, name = `dep-${guid}`): Snapshot => ({ name, guid, created_unix_seconds: at });
 const base = snap("10");
 const seedCopy: VolumeCopy = { kind: "root", readonly: false, newest: null, epoch: 0, seed: true };
+const granted = (to: MachineRef, expect: ExpectedCopy, at: SnapshotGuid) => {
+  const counted = takeCensus("data", []);
+  if (!counted.ok) throw new Error(counted.refusal.message);
+  return Effect.runSync(grantWriter("data", counted.census, to, { expect, at, epoch: 1 }));
+};
 const writerCopy = (newest: Snapshot | null = base, epoch = 0, readonly = false): VolumeCopy =>
   ({ kind: "root", readonly, newest, epoch, seed: false });
 const slotCopy = (newest: Snapshot | null, pull: { target: string; failure: string | null } | null = null, slot = "1", role: SlotRole = "mirror"): VolumeCopy =>
@@ -400,7 +408,8 @@ describe("volume runs", () => {
 
   const inspect = (fake: FakeMachine): VolumeCopyView => {
     receive(fake);
-    return { copy: fake.copy };
+    const read = fake.read ?? (fake.stateless === true ? { kind: "unheld" } : { kind: "pool", name: "ployz", health: "ONLINE", by: "file" });
+    return { copy: fake.copy, read, pinned: [] };
   };
 
   const framedContainers = () => containers.filter((container) => container.unframed !== true).map((container) => ({
@@ -823,7 +832,7 @@ describe("volume runs", () => {
       expect(await rows()).toMatchObject([{ state: "done" }]);
       expect(named("fsn-2").copy).toMatchObject({ kind: "slot", newest: base, role: "mirror" });
       const members = machines.map((fake): Member =>
-        ({ machine: { id: idOf(fake.name), name: fake.name }, address: "fdcc::1", answered: true, view: { copy: fake.copy } }));
+        ({ machine: { id: idOf(fake.name), name: fake.name }, address: "fdcc::1", answered: true, view: { copy: fake.copy, ...PROVEN } }));
       const row = { volumeId, environmentId: "env-1", mirrors: [], staged: null, unreached: false, deploymentId: null };
       expect(appliedMirrors(observePlacement(members), row)).toEqual([idOf("fsn-2")]);
     });
@@ -1829,7 +1838,7 @@ describe("volume runs", () => {
       expect(release).toMatchObject({ kind: "release", phase: "warm" });
       const left = named("fsn-2").copy;
       const silentB = (): Member[] => [
-        { machine: { id: idOf("fsn-1"), name: "fsn-1" }, address: "fdcc::1", answered: true, view: { copy: named("fsn-1").copy }, floorless: false },
+        { machine: { id: idOf("fsn-1"), name: "fsn-1" }, address: "fdcc::1", answered: true, view: { copy: named("fsn-1").copy, ...PROVEN }, floorless: false },
         { machine: { id: idOf("fsn-2"), name: "fsn-2" }, answered: false },
       ];
       verbs = [];
@@ -2021,7 +2030,7 @@ describe("volume runs", () => {
       await harness.pool.query("update volume_run set inngest_run_id = 'run-taker' where id = $1", [ctx.id]);
 
       expect(await runEffect(commitMove(ctx, "run-1", B, "7", 1))).toBe(false);
-      const answer = await runEffect(commitAndStart(ctx, "run-1", { to: { id: B, name: "fsn-2" }, from: null, expect: { kind: "none" }, at: base.guid, epoch: 1 }));
+      const answer = await runEffect(commitAndStart(ctx, "run-1", { grant: granted({ id: B, name: "fsn-2" }, { kind: "none" }, base.guid), from: null }));
 
       expect(answer).toMatchObject({ ok: false, reason: "stale" });
       expect(verbs).toEqual([]);
@@ -2033,7 +2042,7 @@ describe("volume runs", () => {
       containers = [{ machine: "fsn-1", id: "web-fsn-1", running: false }];
       beforeStart = async () => { await harness.pool.query("update volume_run set inngest_run_id = 'run-taker' where id = $1", [ctx.id]); };
 
-      await expect(runEffect(commitAndStart(ctx, "run-1", { to: { id: B, name: "fsn-2" }, from: null, expect: { kind: "none" }, at: base.guid, epoch: 1 })))
+      await expect(runEffect(commitAndStart(ctx, "run-1", { grant: granted({ id: B, name: "fsn-2" }, { kind: "none" }, base.guid), from: null })))
         .rejects.toThrow(/no longer owns/);
       expect(verbs).toEqual([]);
       expect(await rows()).toMatchObject([{ phase: "committed", current: B, inngest_run_id: "run-taker" }]);
@@ -2045,7 +2054,7 @@ describe("volume runs", () => {
       containers = [{ machine: "fsn-1", id: "web-fsn-1", running: false, created: 1 }, { machine: "fsn-3", id: "web-fsn-3", running: false, created: 2 }];
       const A = { id: idOf("fsn-1"), name: "fsn-1" };
 
-      await runEffect(commitAndStart(ctx, "run-1", { to: { id: B, name: "fsn-2" }, from: A, expect: { kind: "none" }, at: base.guid, epoch: 1 }));
+      await runEffect(commitAndStart(ctx, "run-1", { grant: granted({ id: B, name: "fsn-2" }, { kind: "none" }, base.guid), from: A }));
 
       expect(sent.at(-1)?.want).toMatchObject({ kind: "writer", start: { kind: "create", resolved_spec: { container: { environment: { POSTGRES_PASSWORD: "secret-fsn-1" } } } } });
     });
@@ -2057,7 +2066,7 @@ describe("volume runs", () => {
       const ctx = await owned();
       containers = [{ machine: "fsn-1", id: "web-fsn-1", running: false }];
 
-      await runEffect(commitAndStart(ctx, "run-1", { to: { id: B, name: "fsn-2" }, from, expect: { kind: "none" }, at: base.guid, epoch: 1 }));
+      await runEffect(commitAndStart(ctx, "run-1", { grant: granted({ id: B, name: "fsn-2" }, { kind: "none" }, base.guid), from }));
 
       expect(sent.at(-1)?.want).toMatchObject({ kind: "writer", start: { kind: "create", resolved_spec: { container: { pull_policy: pullPolicy } } } });
     });
@@ -2069,7 +2078,7 @@ describe("volume runs", () => {
       const ctx = { ...(await owned()), recordedBytes };
       containers = [{ machine: "fsn-1", id: "web-fsn-1", running: false }];
 
-      await runEffect(commitAndStart(ctx, "run-1", { to: { id: B, name: "fsn-2" }, from: { id: idOf("fsn-1"), name: "fsn-1" }, expect: { kind: "none" }, at: base.guid, epoch: 1 }));
+      await runEffect(commitAndStart(ctx, "run-1", { grant: granted({ id: B, name: "fsn-2" }, { kind: "none" }, base.guid), from: { id: idOf("fsn-1"), name: "fsn-1" } }));
 
       expect(sent.at(-1)?.want).toMatchObject({
         kind: "writer",
@@ -2085,7 +2094,7 @@ describe("volume runs", () => {
       const ctx = await owned();
       containers = [{ machine: "fsn-1", id: "web-fsn-1", running: false, rotation, gen: 3 }];
 
-      await runEffect(commitAndStart(ctx, "run-1", { to: { id: B, name: "fsn-2" }, from: { id: idOf("fsn-1"), name: "fsn-1" }, expect: { kind: "none" }, at: base.guid, epoch: 1 }));
+      await runEffect(commitAndStart(ctx, "run-1", { grant: granted({ id: B, name: "fsn-2" }, { kind: "none" }, base.guid), from: { id: idOf("fsn-1"), name: "fsn-1" } }));
 
       expect(sent.at(-1)?.want).toMatchObject({ kind: "writer", start: { kind: "create", gen: 3, rotation: wanted } });
     });
@@ -2095,7 +2104,7 @@ describe("volume runs", () => {
       machines.push({ name: "fsn-3", pool: true, copy: null });
       containers = [{ machine: "fsn-1", id: "web-fsn-1", running: false, created: 1 }, { machine: "fsn-3", id: "web-fsn-3", running: false, created: 2 }];
 
-      await expect(runEffect(commitAndStart(ctx, "run-1", { to: { id: B, name: "fsn-2" }, from: null, expect: { kind: "none" }, at: base.guid, epoch: 1 })))
+      await expect(runEffect(commitAndStart(ctx, "run-1", { grant: granted({ id: B, name: "fsn-2" }, { kind: "none" }, base.guid), from: null })))
         .rejects.toThrow("data has 2 stopped Service containers on fsn-1 and fsn-3; starting it on fsn-2 needs exactly one");
       expect(verbs).toEqual([]);
     });
@@ -2113,8 +2122,8 @@ describe("volume runs", () => {
     };
 
     const silentThird = (G: Snapshot): Member[] => [
-      { machine: { id: idOf("fsn-1"), name: "fsn-1" }, address: "fdcc::1", answered: true, view: { copy: slotCopy(G) }, floorless: false },
-      { machine: { id: B, name: "fsn-2" }, address: "fdcc::2", answered: true, view: { copy: slotCopy(G, null, "2") }, floorless: false },
+      { machine: { id: idOf("fsn-1"), name: "fsn-1" }, address: "fdcc::1", answered: true, view: { copy: slotCopy(G), ...PROVEN }, floorless: false },
+      { machine: { id: B, name: "fsn-2" }, address: "fdcc::2", answered: true, view: { copy: slotCopy(G, null, "2"), ...PROVEN }, floorless: false },
       { machine: { id: idOf("fsn-3"), name: "fsn-3" }, answered: false },
     ];
 
@@ -2289,7 +2298,7 @@ describe("volume runs", () => {
       expect(output.result).toMatchObject({ refused: { code: "unanswered" } });
       expect(verbs.filter((verb) => !verb.startsWith("floor@"))).toEqual([]);
       expect(containers).toEqual([{ machine: "fsn-1", id: "web-fsn-1", running: false }]);
-      expect((await rows()).at(-1)).toMatchObject({ id, state: "failed", message: "fsn-3 did not answer; data's copies are unknown" });
+      expect((await rows()).at(-1)).toMatchObject({ id, state: "failed", message: "fsn-3 didn't answer, so it can't show whether it holds a copy of data that would become a second writer. Bring fsn-3 back, or run ployz server forget fsn-3 if it's gone for good." });
     });
 
     it("a committed Move that fails names no unstarted Server on its release, since B may have started the Service", async () => {
@@ -2478,7 +2487,7 @@ describe("volume runs", () => {
       const forwardPlan = (after: string, removeOn = [A]) => ({ plan: { sources: [], forgets: [], forward: { after, to: B, removeOn } } });
       const silentA = (): Member[] => [
         { machine: { id: A, name: "fsn-1" }, answered: false },
-        { machine: { id: B, name: "fsn-2" }, address: "fdcc::2", answered: true, view: { copy: slotCopy(G, null, "2") }, floorless: false },
+        { machine: { id: B, name: "fsn-2" }, address: "fdcc::2", answered: true, view: { copy: slotCopy(G, null, "2"), ...PROVEN }, floorless: false },
       ];
 
       it("names a Volume renamed since it resolved by its new name, so the release it prints runs", async () => {
@@ -3340,12 +3349,12 @@ describe("volume runs", () => {
       await running(move.id);
       const { rows: [row] } = await harness.pool.query("select gen from volume_run where id = $1", [move.id]) as { rows: Array<{ gen: string }> };
 
-      const late = await runEffect(setVolumeCopy({ ...context(move.id), kind: "move", args: { to: "fsn-2" }, gen: Number(row?.gen) }, "run-1", { id: idOf("fsn-2"), name: "fsn-2" }, { kind: "mirror", newest: at.guid, slot: "1" }, {
-        kind: "writer",
-        at: at.guid,
-        epoch: 1,
-        start: { kind: "kept", container_id: "web-fsn-1" as ContainerId },
-      }));
+      const late = await runEffect(promoteOwned(
+        { ...context(move.id), kind: "move", args: { to: "fsn-2" }, gen: Number(row?.gen) },
+        "run-1",
+        granted({ id: idOf("fsn-2"), name: "fsn-2" }, { kind: "mirror", newest: at.guid, slot: "1" }, at.guid),
+        { kind: "kept", container_id: "web-fsn-1" as ContainerId },
+      ));
 
       expect(late).toMatchObject({ ok: false, reason: "mismatch", copy: null });
       expect(machines.filter((fake) => fake.copy?.kind === "root" && !fake.copy.readonly).map((fake) => fake.name)).toEqual(["fsn-1"]);
@@ -3414,6 +3423,24 @@ describe("volume runs", () => {
       } });
       expect(await rows()).toEqual([]);
       expect(await restore("cli")).toMatchObject({ ok: true });
+    });
+
+    it.each<[string, VolumeRunInput]>([
+      ["a restore", { kind: "restore", args: { from: "fsn-2" } }],
+      ["a release", { kind: "release", args: {} }],
+    ])("%s is refused while the writer's Server can't show its Pool, and names it", async (_, input) => {
+      machines = [
+        { name: "fsn-1", pool: false, stateless: true, copy: writerCopy(base, 1), read: { kind: "unproven", why: "zpool is missing" } },
+        { name: "fsn-2", pool: true, copy: slotCopy(base) },
+      ];
+      containers = [];
+      const run = await requested(input);
+
+      const output = await execute(run.id);
+
+      expect(output.result).toMatchObject({ refused: { code: "unanswered", message: expect.stringContaining("fsn-1") } });
+      expect(verbs.filter((verb) => !verb.startsWith("floor@"))).toEqual([]);
+      expect(named("fsn-2").copy).toMatchObject({ kind: "slot" });
     });
 
     it("an old root beside a newer writer is cut read-only and the run asks to be run again", async () => {
@@ -4547,6 +4574,18 @@ describe("volume runs", () => {
       expect((await lanes()).filter((lane) => lane.kind === "move")).toHaveLength(2);
     });
 
+    it("a takeover is refused while the writer's Server is silent, and promotes nothing", async () => {
+      await moving();
+      machines[1] = { name: "fsn-2", pool: true, copy: slotCopy(base) };
+      containers = [{ machine: "fsn-2", id: "web-fsn-2", running: false }];
+      const [placed] = await place();
+      failNext.set("inspect@fsn-1", new RawFault({ code: "unavailable", message: "target Machine RPC timed out", details: null }));
+
+      await expect(fence(placed)).rejects.toThrow(/fsn-1 didn.t answer, so it can.t show whether it holds a copy of data/);
+      expect(verbs).toEqual([]);
+      expect(named("fsn-2").copy).toMatchObject({ kind: "slot" });
+    });
+
     it("a dead move after the takeover is stale on A and its commit is refused, so B never starts the app", async () => {
       const taken = await moving();
       const [placed] = await place();
@@ -4558,7 +4597,7 @@ describe("volume runs", () => {
 
       expect(cut).toMatchObject({ ok: false, reason: "stale" });
       expect(await runEffect(commitMove(dead, "run-move", idOf("fsn-2"), "7", 1))).toBe(false);
-      expect(await runEffect(commitAndStart(dead, "run-move", { to: { id: idOf("fsn-2"), name: "fsn-2" }, from: null, expect: { kind: "none" }, at: base.guid, epoch: 1 })))
+      expect(await runEffect(commitAndStart(dead, "run-move", { grant: granted({ id: idOf("fsn-2"), name: "fsn-2" }, { kind: "none" }, base.guid), from: null })))
         .toMatchObject({ ok: false, reason: "stale" });
       expect(verbs).toEqual(["floor@fsn-1", "floor@fsn-2", "snapshot@fsn-1(f-1)"]);
       expect(containers).toEqual([{ machine: "fsn-1", id: "web-fsn-1", running: true }]);

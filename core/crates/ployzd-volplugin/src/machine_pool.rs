@@ -733,7 +733,9 @@ pub fn read(inventory: &Inventory, need: Need) -> Read {
         Choice::Pool { imported: own, by } => {
             let name = &own.pool.name;
             let healthy = match need {
-                Need::Proof => !own.readonly && own.health == "ONLINE",
+                Need::Proof => {
+                    !own.readonly && matches!(own.health.as_str(), "ONLINE" | "DEGRADED")
+                }
                 Need::Seal => own.usable(),
             };
             if !healthy {
@@ -1255,17 +1257,19 @@ mod tests {
         assert!(matches!(read(&scanned, Need::Proof), Read::Unproven(_)));
     }
 
-    /// A `DEGRADED` Pool takes writes and a seal, and proves nothing.
     #[test]
-    fn a_degraded_pool_proves_nothing() {
+    fn a_degraded_pool_proves_and_a_faulted_one_does_not() {
         let degraded = [pool("ployz", "DEGRADED", "off")];
         let file = inventory(BACKING, &degraded, Some("ployz"), &[]);
         assert_eq!(writable(&file).unwrap().unwrap().name(), "ployz");
+        assert_eq!(owned(&read(&file, Need::Proof)), Some(("ployz", By::File)));
+        assert_eq!(owned(&read(&file, Need::Seal)), Some(("ployz", By::File)));
+        let faulted = [pool("ployz", "FAULTED", "off")];
+        let file = inventory(BACKING, &faulted, Some("ployz"), &[]);
         assert_eq!(
             read(&file, Need::Proof),
-            Read::Unproven("its Pool ployz is DEGRADED".to_owned())
+            Read::Unproven("its Pool ployz is FAULTED".to_owned())
         );
-        assert_eq!(owned(&read(&file, Need::Seal)), Some(("ployz", By::File)));
     }
 
     /// The imported Pool on the backing file's path proves nothing when the file there now

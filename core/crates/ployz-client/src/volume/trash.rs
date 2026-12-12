@@ -2,7 +2,7 @@
 
 use ployz_core::{DockerVolumeName, MachineId, PoolRead, RuntimeView, TrashId};
 
-use super::restore::{Seen, answered};
+use super::restore::{Seen, answered, census};
 use crate::failure::Failure as Error;
 
 /// Refuses unless every member of `view` answered, the view lists this Server `here`, and
@@ -54,54 +54,34 @@ pub fn proven(
             holding.join(", ")
         )));
     }
-    for seen in seen {
-        let unproven = |why: &str| {
-            Err(Error::unavailable(format!(
-                "{} can't show that it holds no copy of {name}, since {why}.",
-                seen.name
-            )))
-        };
-        let older = || {
-            Err(Error::unavailable(format!(
-                "{} runs a Ployz too old to show that it holds no copy of {name}. Upgrade Ployz \
-                 there first.",
-                seen.name
-            )))
-        };
-        match &seen.read {
-            None | Some(PoolRead::Unknown) => return older(),
-            Some(PoolRead::Unproven { why }) => return unproven(why),
-            Some(PoolRead::Pool {
-                name: pool, health, ..
-            }) if health != "ONLINE" => {
-                return unproven(&format!("its Pool {pool} is {health}"));
-            }
-            Some(PoolRead::Pool { .. } | PoolRead::Unheld) => {}
-        }
-        let Some(pinned) = &seen.pinned else {
-            return older();
-        };
-        if let Some(other) = pinned
+    let census = census(name, seen)?;
+    for member in census.members() {
+        if let Some(other) = member
+            .pinned
             .iter()
-            .find(|pinned| !(seen.id == here && **pinned == id))
+            .find(|pinned| !(member.id == here && **pinned == id))
         {
             return Err(Error::conflict(format!(
                 "Volume {name} is also being restored on {} from Trash entry {other}. Pick the \
                  one to keep, and delete the other with `sudo ployz volume trash empty ID` on \
                  its Server.",
-                seen.name
+                member.server
             )));
         }
-        // This Server must still show the pin it just took, in the Pool it proves from: an
-        // answer from another Pool, or none, says nothing about the one the promote lands in.
-        if seen.id == here
-            && (!matches!(seen.read, Some(PoolRead::Pool { .. })) || pinned.as_slice() != [id])
-        {
-            return Err(Error::unavailable(format!(
-                "{} no longer shows {id} pinned in its own Pool. Run the restore again.",
-                seen.name
-            )));
-        }
+    }
+    let pinned_here = seen.iter().any(|seen| {
+        seen.id == here
+            && matches!(seen.read, Some(PoolRead::Pool { .. }))
+            && seen.pinned.as_deref() == Some(&[id][..])
+    });
+    if !pinned_here {
+        let server = seen
+            .iter()
+            .find(|seen| seen.id == here)
+            .map_or_else(|| here.to_string(), |seen| seen.name.clone());
+        return Err(Error::unavailable(format!(
+            "{server} no longer shows {id} pinned in its own Pool. Run the restore again."
+        )));
     }
     Ok(())
 }

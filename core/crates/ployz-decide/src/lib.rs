@@ -30,6 +30,7 @@ pub mod session_version;
 pub mod snapshots;
 pub mod standing;
 pub mod volume_admit;
+pub mod volume_census;
 pub mod volume_delete;
 pub mod volume_floor;
 pub mod volume_root;
