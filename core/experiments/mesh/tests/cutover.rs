@@ -685,13 +685,22 @@ async fn a_refused_inventory_does_not_prevent_later_valid_publications() -> Resu
             Ok(())
         })
     };
-    update(&mut db, &"x".repeat(4 << 20))?;
-    assert!(
-        catalog::publish(owner, &node)
-            .unwrap_err()
-            .to_string()
-            .contains("oversize")
-    );
+    let revision = catalog::revision(&db)?;
+    let large = "x".repeat(4 << 20);
+    for edit in [
+        update(&mut db, &large),
+        catalog::edit(&mut db, |tx| {
+            tx.execute(
+                "UPDATE machines SET info=json_set(info,'$.labels.inventory',?1) WHERE id=?2",
+                (&large, &owner.id),
+            )?;
+            Ok(())
+        }),
+    ] {
+        assert!(edit.unwrap_err().to_string().contains("oversize"));
+    }
+    assert_eq!(catalog::revision(&db)?, revision);
+    assert_eq!(catalog::publish(owner, &node)?, revision);
     assert_eq!(node.get(&owner.id, catalog::TOPIC, "summary")?, before);
     update(&mut db, "small")?;
     catalog::publish(owner, &node)?;

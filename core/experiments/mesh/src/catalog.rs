@@ -260,20 +260,29 @@ fn validate_import(db: &Connection, plan: &Plan) -> Result<()> {
             local.runtime.management_identity.is_some() && !local.runtime.leaving,
             "every Machine needs a stable management identity"
         );
-        for (key, value) in inventory(db, &peer.member)? {
-            waypost::Change {
-                owner: owner.clone(),
-                topic: TOPIC.to_owned(),
-                key,
-                value,
-                version: u64::MAX,
-                deleted: false,
-            }
-            .check_size()
-            .with_context(|| format!("oversize inventory entry on Machine {owner}"))?;
-        }
+        check_inventory(db, &peer.member)?;
     }
     Ok(())
+}
+
+fn check_inventory(db: &Connection, member: &Member) -> Result<()> {
+    for (key, value) in inventory(db, member)? {
+        check_frame(&member.id, key, value)?;
+    }
+    Ok(())
+}
+
+fn check_frame(owner: &str, key: String, value: String) -> Result<()> {
+    waypost::Change {
+        owner: owner.to_owned(),
+        topic: TOPIC.to_owned(),
+        key,
+        value,
+        version: u64::MAX,
+        deleted: false,
+    }
+    .check_size()
+    .with_context(|| format!("oversize publication on Machine {owner}"))
 }
 
 fn require_guard(db: &Connection, name: &str) -> Result<()> {
@@ -356,6 +365,7 @@ pub fn edit<T>(db: &mut Connection, f: impl FnOnce(&Transaction<'_>) -> Result<T
             }
             save(&tx, &key.0, &key.1, &reg)?;
         }
+        check_inventory(&tx, &serde_json::from_str(&machine(&tx, &owner)?)?)?;
         bump(&tx)?;
     }
     tx.commit()?;
@@ -416,6 +426,11 @@ fn check_declaration(db: &Connection, kind: &str, name: &str, reg: &Register) ->
 }
 
 fn save(db: &Connection, kind: &str, name: &str, reg: &Register) -> Result<()> {
+    check_frame(
+        &identity(db)?,
+        format!("f/{kind}/{name}"),
+        serde_json::to_string(reg)?,
+    )?;
     db.execute(
         "INSERT OR REPLACE INTO facts VALUES(?1,?2,?3,?4,?5)",
         params![kind, name, reg.writer, reg.revision, reg.value],
