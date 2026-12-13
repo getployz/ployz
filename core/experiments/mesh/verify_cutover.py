@@ -373,7 +373,7 @@ def main():
     run = json.loads(manifest.read_text())
     if not (manifest.is_relative_to(CORE / ".verify") and run["state"] == "ready"
             and Path(run["manifest"]).resolve() == manifest and run["provider"] == "incus"
-            and len(run["machines"]) in [2, 4] and "cloud" not in run and not run["powered_off"]
+            and len(run["machines"]) in [2, 4] and "cloud" not in run and not run.get("powered_off")
             and all(m["daemon"]["source"] == "checkout" for m in run["machines"])
             and 0 <= args.stop_after < len(run["machines"])):
         raise ValueError("use a disposable local 2- or 4-Machine Incus checkout fixture")
