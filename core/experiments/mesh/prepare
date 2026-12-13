@@ -6,3 +6,4 @@ cd "$(dirname "$0")"
 rev=aa365ad93f077b2bcd3f71f7bbd42b13715c9d84
 mkdir -p target/waypost
 git -C "$repo" archive "$rev" Cargo.toml src | tar -xf - -C target/waypost
+printf '\n[workspace]\n' >> target/waypost/Cargo.toml
