@@ -8218,6 +8218,19 @@ mod cluster_doors {
 }
 
 #[test]
+fn a_catalog_timeout_never_reports_a_docker_outage() {
+    let timeout = ployzd_core::corrosion::Error::Io(std::io::ErrorKind::TimedOut.into());
+    let failure = super::cluster_store_error(timeout);
+    assert_eq!(failure.code, RpcErrorCode::Unavailable);
+    assert!(!failure.is_docker_down(), "{failure:?}");
+
+    let unavailable = ployzd_core::machine::LocalMachineError::ClusterStoreUnavailable;
+    let failure = local_failure(unavailable).unwrap();
+    assert_eq!(failure.code, RpcErrorCode::Unavailable);
+    assert!(!failure.is_docker_down(), "{failure:?}");
+}
+
+#[test]
 fn a_machine_database_out_of_room_answers_as_the_full_disk() {
     let full =
         rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);

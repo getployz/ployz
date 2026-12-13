@@ -425,7 +425,6 @@ impl MachineRpc for MachineService {
                 };
                 rtt.path = self.paths.get(&machine.id);
                 rtt.wireguard = self.paths.wireguard(&machine.id);
-                // The mesh echo's round trip, when there is one, over Corrosion's (#3502).
                 if let Some(statistics) = self.paths.rtt(&machine.id) {
                     rtt.statistics = statistics;
                 }
@@ -1305,19 +1304,6 @@ fn local_status(error: LocalMachineError) -> Status {
     }
 }
 
-fn docker_explains(error: &LocalMachineError) -> bool {
-    matches!(error, LocalMachineError::DockerUnavailable) || corrosion_in_docker_explains(error)
-}
-
-fn corrosion_in_docker_explains(error: &LocalMachineError) -> bool {
-    matches!(
-        error,
-        LocalMachineError::Cluster(_)
-            | LocalMachineError::ClusterStoreUnavailable
-            | LocalMachineError::ClusterUnavailable
-    )
-}
-
 /// The directories a write that ran out of room may have gone to.
 fn full_dirs(error: &LocalMachineError) -> Option<Vec<std::path::PathBuf>> {
     let data = ployz_core::MachineLayout::production()
@@ -1352,7 +1338,7 @@ fn full_dirs(error: &LocalMachineError) -> Option<Vec<std::path::PathBuf>> {
     None
 }
 
-fn corrosion_out_of_room(error: &ployzd_core::corrosion::Error) -> Option<ployz_core::DiskFull> {
+fn catalog_out_of_room(error: &ployzd_core::corrosion::Error) -> Option<ployz_core::DiskFull> {
     if !error.out_of_room() {
         return None;
     }
@@ -1367,8 +1353,8 @@ fn corrosion_out_of_room(error: &ployzd_core::corrosion::Error) -> Option<ployz_
 }
 
 fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
-    if let LocalMachineError::Cluster(corrosion) = error
-        && let Some(full) = corrosion_out_of_room(corrosion)
+    if let LocalMachineError::Cluster(catalog) = error
+        && let Some(full) = catalog_out_of_room(catalog)
     {
         return Some(RpcError::caused(RpcErrorCode::Unavailable, error).with_evidence(&full));
     }
@@ -1400,9 +1386,6 @@ fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
 
 /// `error` as the [`RpcError`] it answers, or the [`Status`] it fails the call with.
 fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
-    if docker_explains(&error) && ployzd_core::docker::unix_socket_down() {
-        return Ok(RpcError::docker_down());
-    }
     if let Some(full) = disk_full(&error) {
         return Ok(full);
     }
@@ -1590,6 +1573,9 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         }
         LocalMachineError::WorkNotStopped(_) => {
             Ok(RpcError::caused(RpcErrorCode::Internal, &error))
+        }
+        LocalMachineError::DockerUnavailable if ployzd_core::docker::unix_socket_down() => {
+            Ok(RpcError::docker_down())
         }
         LocalMachineError::DockerUnavailable => {
             Ok(RpcError::unavailable("Docker is not available"))
@@ -1900,10 +1886,7 @@ fn store_error(error: StoreError) -> RpcError {
 }
 
 fn cluster_store_error(error: ployzd_core::corrosion::Error) -> RpcError {
-    if error.transient() && ployzd_core::docker::unix_socket_down() {
-        return RpcError::docker_down();
-    }
-    if let Some(full) = corrosion_out_of_room(&error) {
+    if let Some(full) = catalog_out_of_room(&error) {
         return RpcError::caused(RpcErrorCode::Unavailable, &error).with_evidence(&full);
     }
     let code = if error.transient() {
