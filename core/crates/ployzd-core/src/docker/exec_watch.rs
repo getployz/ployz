@@ -29,9 +29,6 @@ const DOCKER_ANSWER: Duration = Duration::from_secs(5);
 const START_WITHIN: Duration = Duration::from_secs(5);
 /// How often a stop looks again for a command Docker has yet to start.
 const START_POLL: Duration = Duration::from_millis(100);
-/// How long an attached exec's client waits, once the command's process is gone, for
-/// Docker to report its exit code.
-const EXIT_CODE_WITHIN: Duration = Duration::from_secs(1);
 
 /// One exec's command, which every clone follows together.
 #[derive(Clone)]
@@ -58,7 +55,7 @@ enum Looked {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Ended {
     pub(super) seen: Seen,
-    pub(super) exit_code: Option<i64>,
+    exit_code: Option<i64>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -160,10 +157,11 @@ impl ExecWatch {
         }
     }
 
-    /// The exit code Docker reports once it handled the end of the command's process, or
-    /// `None` when it doesn't within [`EXIT_CODE_WITHIN`]. Only the command's client sees it.
-    pub(super) async fn exit_code(&self) -> Option<i64> {
-        tokio::time::timeout(EXIT_CODE_WITHIN, async {
+    pub(super) async fn exit_code(&self, ended: Ended) -> Option<i64> {
+        if ended.exit_code.is_some() {
+            return ended.exit_code;
+        }
+        tokio::time::timeout(DOCKER_ANSWER, async {
             loop {
                 match self.inspect().await {
                     Ok(Some(inspected)) if inspected.running != Some(true) => {
@@ -290,6 +288,12 @@ impl ExecWatch {
         let process = match rustix::process::pidfd_open(raw, rustix::process::PidfdFlags::empty()) {
             Ok(process) => process,
             Err(rustix::io::Errno::SRCH) => return Looked::Ended(Seen::Reaped, exit_code),
+            // A reaped group leader can leave its PID in use as a process group ID.
+            Err(rustix::io::Errno::INVAL)
+                if rustix::process::test_kill_process(raw) == Err(rustix::io::Errno::SRCH) =>
+            {
+                return Looked::Ended(Seen::Reaped, exit_code);
+            }
             Err(error) => {
                 return Looked::Unseen(Seen::Unchecked, self.unread_process(error.into()));
             }

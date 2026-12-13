@@ -384,11 +384,7 @@ async fn forward_attached_exec(
     }
     match completion {
         Completion::ProcessExited(Ok(ended)) => {
-            let exit_code = match ended.exit_code {
-                Some(code) => Some(code),
-                None => watch.exit_code().await,
-            };
-            let _ = finish_exec_output(output, reading, tty, sender, exit_code).await;
+            let _ = finish_exec_output(output, reading, tty, sender, watch.exit_code(ended)).await;
             Ok(ended.seen)
         }
         // The command may run on, so the client learns that, not an exit.
@@ -408,7 +404,7 @@ async fn finish_exec_output(
     reading: bool,
     tty: bool,
     sender: &mpsc::Sender<Result<OpaquePayload, Status>>,
-    exit_code: Option<i64>,
+    exit_code: impl Future<Output = Option<i64>>,
 ) -> Result<(), Status> {
     // ponytail: 100 ms idle ends a held hijack; use a Docker output-complete signal if added.
     // Forwarding buffered output may take longer under downstream backpressure.
@@ -421,7 +417,7 @@ async fn finish_exec_output(
             }
         }
     }
-    send_exec_exit(sender, exit_code).await
+    send_exec_exit(sender, exit_code.await).await
 }
 
 fn exec_output(output: LogOutput, tty: bool) -> ExecResponseFrame {
@@ -571,7 +567,7 @@ mod tests {
                 })
             }))
             .chain(futures_util::stream::pending());
-            finish_exec_output(&mut output, true, false, &sender, Some(0)).await
+            finish_exec_output(&mut output, true, false, &sender, async { Some(0) }).await
         });
         let mut bytes = Vec::new();
         let mut exit = None;
