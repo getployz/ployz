@@ -1405,43 +1405,55 @@ fn retiring_services(intent: &DeployIntent, snapshot: &DeploySnapshot) -> Vec<Qu
     retiring
 }
 
-pub(super) fn can_finish_before_every_listing(
+pub(super) enum MissingListings {
+    InPlace,
+    FirstPlacement,
+    Replan,
+}
+
+pub(super) fn missing_listings(
     plan: &DeployPlan,
     snapshot: &DeploySnapshot,
     intent: &DeployIntent,
     view: &ployz_core::RuntimeView,
-) -> bool {
+) -> MissingListings {
     let preview = plan.preview();
-    preview.waiting.is_empty()
-        && preview.blocked.is_empty()
-        && preview.volumes_to_create.is_empty()
-        && plan.operations().iter().all(|op| {
-            if claims_a_hostname_anew(op, snapshot, intent) {
-                return false;
+    if !preview.waiting.is_empty()
+        || !preview.blocked.is_empty()
+        || !preview.volumes_to_create.is_empty()
+    {
+        return MissingListings::Replan;
+    }
+    let mut need = MissingListings::InPlace;
+    for op in plan.operations() {
+        if claims_a_hostname_anew(op, snapshot, intent) {
+            return MissingListings::Replan;
+        }
+        match op {
+            DeployOperation::ReplaceContainer(replacement)
+                if replaces_a_serving_copy_there(replacement, snapshot) => {}
+            DeployOperation::UpdateContainer(_) | DeployOperation::WaitHealthy { .. } => {}
+            DeployOperation::RunContainer {
+                machine_id, spec, ..
+            } if !snapshot.prune_unread.contains_key(machine_id)
+                && spec.preferences.is_none()
+                && !view.containers().chain(&snapshot.containers).any(|copy| {
+                    copy.namespace == intent.namespace && copy.resolved_spec.name == spec.name
+                }) =>
+            {
+                need = MissingListings::FirstPlacement
             }
-            match op {
-                DeployOperation::ReplaceContainer(replacement) => {
-                    replaces_a_serving_copy_there(replacement, snapshot)
-                }
-                DeployOperation::UpdateContainer(_) | DeployOperation::WaitHealthy { .. } => true,
-                DeployOperation::RunContainer {
-                    machine_id, spec, ..
-                } => {
-                    !snapshot.prune_unread.contains_key(machine_id)
-                        && spec.preferences.is_none()
-                        && !view.containers().chain(&snapshot.containers).any(|copy| {
-                            copy.namespace == intent.namespace
-                                && copy.resolved_spec.name == spec.name
-                        })
-                }
-                DeployOperation::PrepareVolumes { .. }
-                | DeployOperation::StopContainer { .. }
-                | DeployOperation::RemoveContainer { .. }
-                | DeployOperation::StopHook { .. }
-                | DeployOperation::RunHook { .. }
-                | DeployOperation::RemoveVolume { .. } => false,
-            }
-        })
+            DeployOperation::PrepareVolumes { .. }
+            | DeployOperation::RunContainer { .. }
+            | DeployOperation::StopContainer { .. }
+            | DeployOperation::RemoveContainer { .. }
+            | DeployOperation::ReplaceContainer(_)
+            | DeployOperation::StopHook { .. }
+            | DeployOperation::RunHook { .. }
+            | DeployOperation::RemoveVolume { .. } => return MissingListings::Replan,
+        }
+    }
+    need
 }
 
 fn replaces_a_serving_copy_there(

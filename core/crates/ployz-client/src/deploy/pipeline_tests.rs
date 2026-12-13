@@ -481,6 +481,23 @@ mod fleet_plans {
             Some(PruneRefusal::IncompleteSnapshot)
         );
 
+        let mut hidden = fleet(8, &homes);
+        let slow = hidden
+            .machines
+            .iter_mut()
+            .find(|machine| machine.name.as_str() == "m7")
+            .unwrap();
+        slow.containers.push(
+            serde_json::from_value(json!({
+                "id": "m7-cart", "namespace": "shop", "service": "cart", "image": "cart:1",
+                "state": "running", "rotation": "in", "unrowed": true,
+            }))
+            .unwrap(),
+        );
+        let (plan, _) = plan_on(hidden, delayed_once(), &adding(&specs)).await;
+        assert!(started(&plan).is_empty(), "{:?}", plan.operations());
+        assert!(retired(&plan).is_empty());
+
         let scaled = adding(&[
             kept("web", 2, None),
             kept("api", 1, None),
@@ -559,6 +576,28 @@ mod fleet_plans {
 
         assert!(runs_a_hook(&plan), "{:?}", plan.operations());
         assert!(names(&plan, &silent), "{:?}", plan.preview().warnings);
+        assert!(
+            took < crate::connect::TARGET_RPC_TIMEOUT * 3 / 2,
+            "{took:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn two_silent_servers_share_one_listing_deadline() {
+        let homes = homes(8).await;
+        let stalled = json!({"faults": [
+            {"fault": "stall", "machine": "m1", "command": "list_containers"},
+            {"fault": "stall", "machine": "m7", "command": "list_containers"},
+        ]});
+        let grown = adding(&[
+            kept("web", 2, None),
+            kept("api", 1, None),
+            kept("worker", 1, None),
+        ]);
+        let (plan, took) = plan_on(fleet(8, &homes), stalled, &grown).await;
+        assert_eq!(started(&plan).len(), 1);
+        assert!(retired(&plan).is_empty());
+        assert!(names(&plan, "m1") && names(&plan, "m7"));
         assert!(
             took < crate::connect::TARGET_RPC_TIMEOUT * 3 / 2,
             "{took:?}"

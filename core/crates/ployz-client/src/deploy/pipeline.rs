@@ -724,7 +724,7 @@ async fn plan_listed(
     intent: &DeployIntent,
     snapshot: &mut DeploySnapshot,
     reads: Reads,
-    roster: BTreeMap<MachineId, RpcError>,
+    mut roster: BTreeMap<MachineId, RpcError>,
     rows: Option<&Rows>,
 ) -> Result<DeployPlan, DeployError> {
     if !snapshot.prune_unread.is_empty() {
@@ -737,10 +737,19 @@ async fn plan_listed(
         snapshot.prune_unread.extend(roster.clone());
         if let Some(Rows::Read(view)) = rows
             && let Ok(mut plan) = plan_deploy(intent, snapshot)
-            && planning::can_finish_before_every_listing(&plan, snapshot, intent, view)
         {
-            plan.watch_gaps(late_gaps(reads, snapshot));
-            return Ok(plan);
+            match planning::missing_listings(&plan, snapshot, intent, view) {
+                planning::MissingListings::InPlace => {
+                    plan.watch_gaps(late_gaps(reads, snapshot));
+                    return Ok(plan);
+                }
+                // A missing listing can hide an entire Service. Check before
+                // starting it without widening the prune the first plan declined.
+                planning::MissingListings::FirstPlacement => {
+                    roster = std::mem::take(&mut snapshot.prune_unread)
+                }
+                planning::MissingListings::Replan => {}
+            }
         }
         // A fresh listing can find a running hook or a copy the first call never reported.
         snapshot.extend(client.deploy_snapshot(missing).await?);
@@ -859,7 +868,7 @@ async fn read_live(
     let grace = SETTLE.saturating_mul(batches);
     let deadline = tokio::time::Instant::now() + crate::connect::target_read_timeout();
     loop {
-        let answer = if remaining > 0 {
+        let answer = if remaining > 0 || tokio::time::Instant::now() >= deadline {
             reads.next().await
         } else {
             let until = deadline.min(tokio::time::Instant::now() + grace);
@@ -872,7 +881,9 @@ async fn read_live(
         let mut read = read?;
         if pending.remove(&id).is_none() {
             remaining -= 1;
-        } else if let Some(failure) = read.container_failures.pop() {
+        } else if tokio::time::Instant::now() < deadline
+            && let Some(failure) = read.container_failures.pop()
+        {
             pending.insert(id, failure.error);
             continue;
         }
