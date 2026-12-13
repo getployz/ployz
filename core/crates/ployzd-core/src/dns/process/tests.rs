@@ -495,6 +495,49 @@ async fn a_reconnected_peer_returns_without_changing_the_roster() {
 }
 
 #[tokio::test]
+async fn membership_changes_still_filter_cached_answers_when_the_catalog_fails() {
+    use ployz_core::MembershipEvidence::{Down, Up};
+
+    let harness = Harness::new();
+    let peer = machine(1);
+    let local = Machine {
+        id: harness.spec.machine,
+        ..machine(2)
+    };
+    for row in [&peer, &local] {
+        harness
+            .cluster
+            .store()
+            .publish_local_machine(row)
+            .await
+            .unwrap();
+    }
+    let (copies, [on_peer, on_local]) = copies_on([&peer, &local]);
+    harness.publish(&copies).await;
+    harness.report(&peer, Up);
+    let shutdown = CancellationToken::new();
+    let process = harness.spawn(&shutdown);
+    harness.wait_for_answers(&[on_peer, on_local]).await;
+
+    harness.cluster.fail_snapshots(true);
+    harness.publish(&[sent_out(copies[1].clone())]).await;
+    harness.report(&peer, Down);
+    harness.wait_for_answers(&[on_local]).await;
+
+    let expired = std::time::SystemTime::now() - Duration::from_secs(10);
+    fs::File::open(&harness.spec.mesh.sample)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(expired))
+        .unwrap();
+    harness.wait_for_answers(&[on_peer, on_local]).await;
+
+    harness.cluster.fail_snapshots(false);
+    harness.wait_for_answers(&[on_peer]).await;
+    shutdown.cancel();
+    assert_eq!(process.await.unwrap().unwrap(), DnsExit::Stopped);
+}
+
+#[tokio::test]
 async fn a_machine_row_naming_another_machine_keeps_a_down_copy_out_while_withdrawals_land() {
     let harness = Harness::new();
     let (peer, other) = (machine(1), machine(2));

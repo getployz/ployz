@@ -60,6 +60,10 @@ impl Reach {
         true
     }
 
+    pub(crate) fn down(&self) -> &BTreeSet<MachineId> {
+        &self.down
+    }
+
     pub(crate) fn is_down(&self, machine: &MachineId) -> bool {
         self.down.contains(machine)
     }

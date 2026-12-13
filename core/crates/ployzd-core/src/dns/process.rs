@@ -239,10 +239,20 @@ impl Session {
 
     async fn reload_paths(&mut self) -> Result<bool, CorrosionError> {
         let local = self.inputs.reach.local_id();
-        let down = self.admin.sample_membership().await.map(|states| {
+        let mut down = self.admin.sample_membership().await.map(|states| {
             crate::route_acks::reported_down_at(self.addresses.iter().copied(), &local, &states)
         });
-        let changed = self.reload().await?;
+        let changed = match self.reload().await {
+            Ok(changed) => changed,
+            Err(error) if self.version.is_none() => return Err(error),
+            Err(error) => {
+                eprintln!("Internal DNS kept its last inventory. {error}");
+                if let Ok(down) = &mut down {
+                    down.extend(self.inputs.reach.down());
+                }
+                false
+            }
+        };
         Ok(self.inputs.reach.update_down(down) || changed)
     }
 
