@@ -109,3 +109,45 @@ slot, adopts an unmanaged copy or changes any data. It assumes every pool
 is imported and the topology stays frozen during the scan. Verify the last
 successful point and confirm a fresh pull independently before retiring a
 scheduler. This check cannot prove the contents agree.
+
+## Catalog for a fixed group of Machines
+
+The same rehearsal also calls `provision` twice on each copy. It imports the
+frozen inventory into a separate live SQLite catalog. Repeating the operation
+checks the binding to the operator decision. It cannot replace later writes.
+Only the shadow DNS code above runs a network service on this branch.
+
+`replication::serve` is the adapter for an independent DNS process on a
+converted Machine. It binds a separate mesh key to UDP port 7570 on each
+Machine's WireGuard address. An approved peer receives that owner's changed
+entries. The receiver waits for a complete inventory by checking its digest
+and revision, then replaces one owner's rows in a single transaction. Losing
+contact ages out the path sample. It cannot delete a Machine, a signed-service
+protection or a retained declaration.
+
+The live catalog starts with identical declarations on every participant.
+Later changes carry a writer and a logical counter. Each recipient keeps and
+republishes the winning value or deletion. Signed names can only be added.
+Session witnesses retain the earliest admission. The daemon still checks
+signatures and clocks. The approved Machine group is trusted with the same
+replicated certificate material as before. No CLI visitor subscribes to this
+topic. Never give these peer keys to a reader or to Cloud.
+
+The experiment fixes the group at migration. It refuses to reorder membership,
+change identity, or replace a missing provisioned catalog. It detects a
+publication counter falling behind the other local store. Restoring both stores
+together can rewind both counters. In that case stop replication, reconcile
+against the other Machines and use a new mesh identity under supervision.
+There is no automatic recovery for such a restore, change of membership,
+or rotation of recovery keys in this experiment.
+
+Check the model and the real SQLite transactions from `core/`.
+
+```sh
+cargo test --manifest-path experiments/mesh/Cargo.toml --locked --lib --test cutover --test cutover_model -- --nocapture
+```
+
+The publication model reorders owner changes, disconnects, withdraws a copy,
+and restarts with a partial view. Its controls disable the hash, forget the last
+version or drop a protection on disconnection. Tests also reopen old catalogs,
+redeliver withdrawals, race two declarations and resume after process death.

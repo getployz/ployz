@@ -25,6 +25,7 @@ fn main() -> Result<()> {
         "commit" => plan.decide(dir, true),
         "abort" => plan.decide(dir, false),
         "install" => plan.install(dir),
+        "provision" => ployz_mesh_lab::catalog::provision(dir, &plan),
         "check" => plan.verify_active(dir),
         "serve" => tokio::runtime::Builder::new_current_thread()
             .enable_all()

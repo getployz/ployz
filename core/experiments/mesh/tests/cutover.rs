@@ -1,5 +1,6 @@
 use anyhow::{Result, ensure};
 use ployz_mesh_lab::{
+    catalog::{self, Applied},
     cutover::{Peer, Plan},
     source::{Member, hash},
 };
@@ -127,7 +128,12 @@ impl Lab {
             )?;
             for (id, peer) in &plan.peers {
                 let mut info = serde_json::to_value(&peer.member)?;
-                info["runtime"] = index.into();
+                info["name"] = format!("server-{}", peer.member.public_key[0]).into();
+                info["labels"] = serde_json::json!({});
+                for key in ["accepts_ingress", "accepts_builds", "accepts_services"] {
+                    info[key] = true.into();
+                }
+                info["runtime"] = serde_json::json!({"management_identity":hex::encode(peer.member.public_key),"building":index != 0});
                 db.execute(
                     "INSERT INTO machines (id, info) VALUES (?1,?2)",
                     (id, info.to_string()),
@@ -277,5 +283,279 @@ fn changed_roster_authority_or_staging_fails_closed() -> Result<()> {
     fs::remove_file(two.join("identity"))?;
     refused(two, "init", "lost identity")?;
     assert!(lab.servers.iter().all(|d| !d.join("current.db").exists()));
+    Ok(())
+}
+
+fn active() -> Result<Lab> {
+    let lab = Lab::new()?;
+    lab.collect()?;
+    run(lab.cli.path(), "commit")?;
+    lab.deliver()?;
+    lab.verify()?;
+    Ok(lab)
+}
+
+#[test]
+fn provisioning_restarts_without_reimporting_over_new_writes() -> Result<()> {
+    for edge in ["temp-synced", "published"] {
+        let lab = active()?;
+        let [one, two] = &lab.servers;
+        fs::write(two.join("authority.digest"), hash(b"new authority"))?;
+        refused(two, "provision", "frozen source changed")?;
+        interrupt(one, "provision", edge)?;
+        run(one, "provision")?;
+        let path = one.join(catalog::DATABASE);
+        let mut db = catalog::connect(&path)?;
+        catalog::edit(&mut db, |tx| {
+            tx.execute("INSERT INTO cluster VALUES('name','preserved')", [])?;
+            Ok(())
+        })?;
+        drop(db);
+        run(one, "provision")?;
+        let db = catalog::connect(&path)?;
+        let saved: String =
+            db.query_row("SELECT value FROM cluster WHERE key='name'", [], |r| {
+                r.get(0)
+            })?;
+        assert_eq!(saved, "preserved");
+        drop(db);
+        fs::rename(&path, one.join("lost"))?;
+        refused(one, "provision", "lost catalog")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn half_a_publication_cannot_move_a_route_or_forget_its_protection() -> Result<()> {
+    let lab = active()?;
+    let [one, two] = &lab.servers;
+    let plan = Plan::load(one)?;
+    let owner = &plan.own(one)?.member;
+    let peer = &plan.own(two)?.member;
+    for dir in [one, two] {
+        run(dir, "provision")?;
+    }
+    let mut a = catalog::connect(&one.join(catalog::DATABASE))?;
+    let mut b = catalog::connect(&two.join(catalog::DATABASE))?;
+    let original = catalog::publication(&a, owner)?.1;
+    let guard = "signed-service:lab-production/api";
+    let name = |db: &Connection| {
+        db.query_row("SELECT name FROM machines WHERE id=?1", [&owner.id], |r| {
+            r.get::<_, String>(0)
+        })
+    };
+    let before = name(&b)?;
+    let change = |db: &mut Connection, new: &str| {
+        catalog::edit(db, |tx| {
+            tx.execute(
+                "UPDATE machines SET info=json_set(info,'$.name',?2) WHERE id=?1",
+                (&owner.id, new),
+            )?;
+            tx.execute("INSERT OR IGNORE INTO cluster VALUES(?1,1)", [guard])?;
+            Ok(())
+        })
+    };
+    change(&mut a, "renamed")?;
+    let valid = catalog::publication(&a, owner)?.1;
+    assert!(!serde_json::to_string(&valid)?.contains(SECRET));
+    assert!(!serde_json::to_string(&valid)?.contains(SEALED));
+    let mut partial = valid.clone();
+    partial.remove("machine");
+    assert_eq!(catalog::project(&mut b, owner, partial)?, Applied::Pending);
+    assert_eq!(name(&b)?, before);
+    assert_eq!(
+        catalog::project(&mut b, owner, valid.clone())?,
+        Applied::Published
+    );
+    assert_eq!(name(&b)?, "renamed");
+    assert_eq!(catalog::project(&mut b, owner, valid)?, Applied::Same);
+    assert!(catalog::project(&mut b, owner, original).is_err());
+    let retained = catalog::publication(&b, peer)?.1;
+    assert!(serde_json::to_string(&retained)?.contains(guard));
+    assert!(
+        catalog::edit(&mut a, |tx| {
+            tx.execute("DELETE FROM cluster WHERE key=?1", [guard])?;
+            Ok(())
+        })
+        .is_err()
+    );
+    assert!(
+        catalog::edit(&mut b, |tx| {
+            tx.execute("DELETE FROM machines WHERE id=?1", [&owner.id])?;
+            Ok(())
+        })
+        .is_err()
+    );
+    assert_eq!(name(&b)?, "renamed");
+    Ok(())
+}
+
+#[test]
+fn concurrent_names_converge_and_a_later_delete_survives_redelivery() -> Result<()> {
+    let lab = active()?;
+    let plan = Plan::load(&lab.servers[0])?;
+    let [one, two] = &lab.servers;
+    let left = &plan.own(one)?.member;
+    let right = &plan.own(two)?.member;
+    for dir in [one, two] {
+        run(dir, "provision")?;
+    }
+    let mut a = catalog::connect(&one.join(catalog::DATABASE))?;
+    let mut b = catalog::connect(&two.join(catalog::DATABASE))?;
+    for (db, name) in [(&mut a, "first"), (&mut b, "second")] {
+        catalog::edit(db, |tx| {
+            tx.execute("INSERT INTO cluster VALUES('name',?1)", [name])?;
+            tx.execute(
+                "INSERT OR REPLACE INTO certificates VALUES('contested.test',json_object('v',?1))",
+                [name],
+            )?;
+            Ok(())
+        })?;
+    }
+    let one = catalog::publication(&a, left)?.1;
+    let two = catalog::publication(&b, right)?.1;
+    catalog::project(&mut b, left, one.clone())?;
+    catalog::project(&mut a, right, two)?;
+    let current = |db: &Connection| {
+        db.query_row("SELECT value FROM cluster WHERE key='name'", [], |r| {
+            r.get::<_, String>(0)
+        })
+    };
+    assert_eq!(current(&a)?, current(&b)?);
+    let next = catalog::publication(&a, left)?.1;
+    catalog::edit(&mut b, |tx| {
+        tx.execute(
+            "DELETE FROM certificates WHERE hostname='contested.test'",
+            [],
+        )?;
+        Ok(())
+    })?;
+    catalog::project(&mut a, right, catalog::publication(&b, right)?.1)?;
+    catalog::project(&mut b, left, next)?;
+    for db in [&a, &b] {
+        assert!(!db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM certificates WHERE hostname='contested.test')",
+            [],
+            |r| r.get::<_, bool>(0)
+        )?);
+    }
+    Ok(())
+}
+
+#[test]
+fn the_local_daemon_cannot_change_a_binding_or_publish_someone_elses_rows() -> Result<()> {
+    let lab = active()?;
+    let [one, _] = &lab.servers;
+    run(one, "provision")?;
+    let mut db = catalog::connect(&one.join(catalog::DATABASE))?;
+    catalog::only_local_writes(&db)?;
+    let v = catalog::revision(&db)?;
+    for (id, statement) in [
+        (
+            IDS[0],
+            "UPDATE machines SET info=json_remove(info,'$.runtime.management_identity') WHERE id=?1",
+        ),
+        (
+            IDS[1],
+            "UPDATE machines SET info=json_set(info,'$.name','unbound') WHERE id=?1",
+        ),
+        (IDS[1], "INSERT INTO volumes VALUES(?1,'db','{}')"),
+        (
+            IDS[1],
+            "INSERT INTO containers(id,container,machine_id) VALUES('unknown','{}',?1)",
+        ),
+        (
+            IDS[0],
+            "INSERT INTO cluster(key,value) VALUES('sealing_public_key',?1)",
+        ),
+    ] {
+        assert!(
+            catalog::edit(&mut db, |tx| {
+                tx.execute("INSERT INTO cluster VALUES('name','partial')", [])?;
+                tx.execute(statement, [id])?;
+                Ok(())
+            })
+            .is_err()
+        );
+    }
+    assert_eq!(catalog::revision(&db)?, v);
+    assert!(!db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM cluster WHERE key='name')",
+        [],
+        |r| r.get::<_, bool>(0)
+    )?);
+    Ok(())
+}
+
+#[test]
+fn receipts_keep_the_first_admission_even_after_a_later_republication() -> Result<()> {
+    let lab = active()?;
+    let plan = Plan::load(&lab.servers[0])?;
+    let [one, two] = &lab.servers;
+    let left = &plan.own(one)?.member;
+    let right = &plan.own(two)?.member;
+    for dir in [one, two] {
+        run(dir, "provision")?;
+    }
+    let mut a = catalog::connect(&one.join(catalog::DATABASE))?;
+    let mut b = catalog::connect(&two.join(catalog::DATABASE))?;
+    let receipt = "session-version/test/proof";
+    for (db, at) in [(&mut a, 100), (&mut b, 150)] {
+        catalog::edit(db, |tx| {
+            tx.execute("INSERT INTO cluster VALUES(?1,?2)", (receipt, at))?;
+            Ok(())
+        })?;
+    }
+    let one = catalog::publication(&a, left)?.1;
+    let two = catalog::publication(&b, right)?.1;
+    catalog::project(&mut b, left, one)?;
+    catalog::project(&mut a, right, two)?;
+    for db in [&a, &b] {
+        assert_eq!(
+            db.query_row("SELECT value FROM cluster WHERE key=?1", [receipt], |r| r
+                .get::<_, i64>(
+                0
+            ))?,
+            100
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn neither_half_of_an_owners_store_can_be_rewound_on_its_own() -> Result<()> {
+    let lab = active()?;
+    let [one, _] = &lab.servers;
+    let plan = Plan::load(one)?;
+    let owner = &plan.own(one)?.member;
+    run(one, "provision")?;
+    let node = waypost::Node::bind(
+        &one.join("replicas"),
+        &owner.id,
+        ployz_mesh_lab::cutover::key(one)?,
+        "127.0.0.1:0".parse()?,
+    )
+    .await?;
+    let mut db = catalog::connect(&one.join(catalog::DATABASE))?;
+    let old = catalog::publication(&db, owner)?.1;
+    let recovered = one.join("earlier.db");
+    catalog::publish(&db, owner, &node)?;
+    db.execute("VACUUM INTO ?1", [recovered.to_str().unwrap()])?;
+    catalog::edit(&mut db, |tx| {
+        tx.execute("INSERT INTO cluster VALUES('name','current')", [])?;
+        Ok(())
+    })?;
+    let newer = catalog::publish(&db, owner, &node)?;
+    assert_eq!(catalog::publish(&db, owner, &node)?, newer);
+    let earlier = catalog::connect(&recovered)?;
+    assert!(
+        catalog::publish(&earlier, owner, &node).is_err(),
+        "an old catalog replaced the latest publication"
+    );
+    node.replace(catalog::TOPIC, &old)?;
+    assert!(
+        catalog::publish(&db, owner, &node).is_err(),
+        "an old replica database reused sequence numbers"
+    );
     Ok(())
 }

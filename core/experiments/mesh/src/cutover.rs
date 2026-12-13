@@ -306,6 +306,20 @@ impl Plan {
         Ok(())
     }
 
+    pub fn verify_frozen(&self, dir: &Path) -> Result<()> {
+        self.verify_active(dir)?;
+        let signed: Signed<Decision> = read(&dir.join("decision.json"))?;
+        let Decision::Commit(receipts) = signed.body else {
+            anyhow::bail!("cancelled")
+        };
+        let ready = self.inspect(dir, &dir.join("current.db"))?;
+        ensure!(
+            receipts[&ready.machine].body == ready,
+            "frozen source changed"
+        );
+        Ok(())
+    }
+
     pub fn verify_active(&self, dir: &Path) -> Result<()> {
         let signed: Signed<Decision> = read(&dir.join("decision.json"))?;
         signed.verify(self.customer, SWITCH)?;

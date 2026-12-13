@@ -197,7 +197,9 @@ def rehearse(servers, operator):
         server.command("install")
         server.command("install")
         server.command("check")
-        print(server.node["name"], "active copy verified")
+        server.command("provision")
+        server.command("provision")
+        print(server.node["name"], "active copy verified and catalog provisioned twice")
 
 
 def main():

@@ -1,4 +1,4 @@
-//! Translate a frozen replica locally. Only public service addresses may enter Waypost.
+//! Translate a frozen replica locally and derive the address-only shadow inventory.
 use anyhow::{Context, Result, ensure};
 use ployz_core::{
     ContainerObservation, KeptNames, service_containers, serving_containers, signed_view,
@@ -84,7 +84,7 @@ pub fn shared(path: &Path) -> Result<String> {
     for sql in [
         "SELECT json_array(key,typeof(value),hex(value)) FROM cluster ORDER BY key",
         "SELECT json_array(hostname,hex(body)) FROM certificates ORDER BY hostname",
-        "SELECT json_remove(info,'$.runtime') FROM machines ORDER BY id",
+        "SELECT json_array(json_remove(info,'$.runtime'),json_extract(info,'$.runtime.management_identity')) FROM machines ORDER BY id",
         &withdrawals,
     ] {
         state.push(strings(&db, sql)?);
