@@ -161,3 +161,59 @@ redeliver withdrawals, race two declarations and resume after process death.
 The restart model interleaves four edits with one rollback of either store.
 It checks that a sequence never names different data. Rebuilding an interrupted
 batch from current rows or checking only the counters breaks that property.
+
+## Live Incus switch
+
+Use a fresh, disposable checkout fixture. Start it with the original 0.x
+build before switching the checkout to this branch. `run` is the absolute
+manifest path printed by the project tool. Keep that file and the private
+operator directory beside it on the supervisor's machine. Run from `core/`.
+
+```sh
+run=$(scripts/verify-cluster up --provider incus --machines 2 --daemon checkout)
+test_cli() { scripts/verify-cluster cli "$run" -- --why "Exercise the disposable upgrade fixture" "$@"; }
+test_cli project new lab
+test_cli service add web --image nginx:1.29-alpine --project lab
+test_cli set web.replicas=2 --project lab
+test_cli domain add web mesh.ployz.test --port 80 --project lab
+test_cli deploy --yes --project lab
+```
+
+A four-Machine fixture uses project `recover` with three web replicas. Leave
+the hostname as shown. The probe goes directly to the tunnel origin socket
+on each guest. This tests the real Caddy and nginx responses and the cluster's
+private DNS. It does not involve public certificates or a hosted tunnel.
+
+Build the pilot with the matching Waypost revision. The original CLI keeps
+its own binary and test context inside the fixture.
+
+```sh
+experiments/mesh/prepare "$HOME/waypost"
+cargo build --locked --manifest-path experiments/mesh/Cargo.toml
+cargo build --locked -p ployzd
+rehearse() { python3 -Bu experiments/mesh/verify_cutover.py "$run" "$@"; }
+rehearse stage   --attempt 1
+rehearse prepare --attempt 1
+rehearse abort   --attempt 1
+rehearse resume  --attempt 1
+rehearse switch  --attempt 2 --stop-after 1
+rehearse resume  --attempt 2
+rehearse check   --attempt 2
+```
+
+Use a quiet fixture. Finish deployments and transfers before preparing.
+The supervisor gates socket activation and the old daemon through systemd,
+stops Corrosion with restart disabled and checks the frozen files again
+before every activation. The first attempt proves cancellation, including
+retry. The second stops immediately after installing the first participant.
+Once the commit is durable, use `resume`. Reverting that decision could let
+the old authority and the new authority diverge. Keep the legacy database
+and original binary through the rehearsal. Use `rehearse check` to check the
+active digest. A new `verify-cluster update` would install a different daemon.
+
+This experiment requires a pinned group of existing servers. It refuses to
+change membership, version, backup destination or sealing keys. The local
+verification operator controls the guests out of band. The pilot has no
+customer installer, rollback of both stores, automated recovery of the
+operator identity, or enrollment path for a new server. Run
+`scripts/verify-cluster down "$run"` when the disposable fixture is finished.

@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 CORE = HERE.parents[1]
 BINARY = HERE / "target/debug/ployz-mesh-lab"
 VERIFY = runpy.run_path(str(CORE / "scripts/verify-cluster"))
-COPY = """
+PUBLIC = """
 import hashlib, json, sqlite3, sys
 from pathlib import Path
 
@@ -21,6 +21,9 @@ state = Path("/var/lib/ployz")
 record = (state / "machine.json").read_bytes()
 machine = json.loads(record)["body"]["machine"]
 public = {k:machine[k] for k in ("id", "public_key", "subnet")}
+"""
+
+COPY = PUBLIC + """
 (target/"local.json").write_text(json.dumps(public))
 (target/"authority.digest").write_text(hashlib.sha256(record).hexdigest())
 src = sqlite3.connect("file:/var/lib/ployz/corrosion/store.db?mode=ro", uri=True)
