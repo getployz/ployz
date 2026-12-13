@@ -12,8 +12,7 @@ static PLACE: LazyLock<Place> = LazyLock::new(|| Place {
 
 fn cx<'run>(rounds: &'run [Round], tool: &str) -> Cx<'run> {
     Cx {
-        rounds,
-        cursor: 0,
+        rounds: rounds.iter(),
         steps: 0,
         waited_ms: 0,
         slot: Some(WriteSlot::new()),

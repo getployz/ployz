@@ -241,8 +241,7 @@ pub struct ToolDef {
 
 /// What one run of a plan sees: the recorded rounds and what it has used.
 pub(crate) struct Cx<'run> {
-    rounds: &'run [Round],
-    cursor: usize,
+    rounds: std::slice::Iter<'run, Round>,
     steps: u8,
     waited_ms: u32,
     slot: Option<WriteSlot>,
@@ -309,7 +308,6 @@ impl Cx<'_> {
         if self.is_local() && asks.iter().any(|ask| matches!(ask, Ask::Cloud(_))) {
             return Err(Refusal::not_here(self.local_next()).into());
         }
-        self.steps += 1;
         let kind = Kind::Read { count: asks.len() };
         match self.recorded(kind)? {
             Some(answers) => Ok(answers),
@@ -405,6 +403,23 @@ impl Cx<'_> {
             .map_err(|_| Refusal::internal("Ployz Cloud answered in an unknown shape").into())
     }
 
+    fn write_once(
+        &mut self,
+        issue: impl FnOnce(&Self) -> Result<Write, Stop>,
+    ) -> Result<Result<Value, RpcError>, Stop> {
+        let slot = self
+            .slot
+            .take()
+            .ok_or_else(|| Refusal::internal("A call writes at most once"))?;
+        let Some(answers) = self.recorded(Kind::Write)? else {
+            return self.next_step(slot.spend(issue(self)?), Kind::Write);
+        };
+        answers
+            .into_iter()
+            .next()
+            .ok_or_else(|| Refusal::internal("A write came back without an answer").into())
+    }
+
     /// The call's one write: a Store command.
     pub(crate) fn write<C: Tell>(&mut self, command: &C) -> Result<C::Written, Stop> {
         self.write_with(command, from_store)
@@ -417,19 +432,11 @@ impl Cx<'_> {
         command: &C,
         refuse: impl FnOnce(RpcError, &Call, Writes) -> Refusal,
     ) -> Result<C::Written, Stop> {
-        let Some(slot) = self.slot.take() else {
-            return Err(Refusal::internal("A call writes at most once").into());
-        };
-        self.steps += 1;
-        let Some(answers) = self.recorded(Kind::Write)? else {
+        let answer = self.write_once(|_| {
             let command = serde_json::from_value::<Command>(command.to_command())
                 .map_err(|_| Refusal::internal("A command did not encode"))?;
-            return self.next_step(slot.spend(Write::Store(command)), Kind::Write);
-        };
-        let answer = answers
-            .into_iter()
-            .next()
-            .ok_or_else(|| Refusal::internal("A write came back without an answer"))?;
+            Ok(Write::Store(command))
+        })?;
         let value = answer.map_err(|error| {
             let writes = writes_of(&error);
             refuse(error, &self.call, writes)
@@ -455,18 +462,7 @@ impl Cx<'_> {
         if self.is_local() {
             return Err(Refusal::not_here(self.local_next()).into());
         }
-        let Some(slot) = self.slot.take() else {
-            return Err(Refusal::internal("A call writes at most once").into());
-        };
-        self.steps += 1;
-        let Some(answers) = self.recorded(Kind::Write)? else {
-            let run = self.command_run(command, input);
-            return self.next_step(slot.spend(Write::Command(run)), Kind::Write);
-        };
-        let answer = answers
-            .into_iter()
-            .next()
-            .ok_or_else(|| Refusal::internal("A write came back without an answer"))?;
+        let answer = self.write_once(|cx| Ok(Write::Command(cx.command_run(command, input))))?;
         answer.map_err(|error| {
             let writes = writes_of(&error);
             from_store(error, &self.call, writes).into()
@@ -486,24 +482,15 @@ impl Cx<'_> {
         if self.is_local() {
             return Err(Refusal::not_here(self.local_next()).into());
         }
-        let Some(slot) = self.slot.take() else {
-            return Err(Refusal::internal("A call writes at most once").into());
-        };
-        self.steps += 1;
-        let Some(answers) = self.recorded(Kind::Write)? else {
-            let key = self.request_key(given);
-            let act = Act {
-                attempt: AttemptId::derive(&self.call.tool, &key),
-                digest: BodyDigest::of(&self.call.tool, &self.call.input),
+        let answer = self.write_once(|cx| {
+            let key = cx.request_key(given);
+            Ok(Write::Act(Act {
+                attempt: AttemptId::derive(&cx.call.tool, &key),
+                digest: BodyDigest::of(&cx.call.tool, &cx.call.input),
                 action,
                 approved,
-            };
-            return self.next_step(slot.spend(Write::Act(act)), Kind::Write);
-        };
-        let answer = answers
-            .into_iter()
-            .next()
-            .ok_or_else(|| Refusal::internal("A write came back without an answer"))?;
+            }))
+        })?;
         let value = answer.map_err(|error| refused_act(error, &self.call, subject))?;
         serde_json::from_value(value)
             .map_err(|_| Refusal::internal("Ployz Cloud answered in an unknown shape").into())
@@ -664,13 +651,15 @@ impl Cx<'_> {
     }
 
     fn recorded(&mut self, kind: Kind) -> Result<Option<Vec<Result<Value, RpcError>>>, Stop> {
-        if usize::from(self.steps) > usize::from(STEP_BUDGET) {
+        if !matches!(kind, Kind::Wait { .. }) {
+            self.steps += 1;
+        }
+        if self.steps > STEP_BUDGET {
             return Err(Refusal::internal("A call takes at most three reads and writes").into());
         }
-        let Some(round) = self.rounds.get(self.cursor) else {
+        let Some(round) = self.rounds.next() else {
             return Ok(None);
         };
-        self.cursor += 1;
         if round.kind != kind {
             return Err(Refusal::internal("A resumed call took another path").into());
         }
@@ -976,8 +965,7 @@ fn advance(mut state: State) -> (Step, State) {
         return unknown(state, tools.iter().map(|entry| entry.name));
     };
     let mut cx = Cx {
-        rounds: &state.rounds,
-        cursor: 0,
+        rounds: state.rounds.iter(),
         steps: 0,
         waited_ms: 0,
         slot: Some(WriteSlot::new()),

@@ -587,7 +587,8 @@ pub struct BodyDigest([u8; 32]);
 impl BodyDigest {
     #[must_use]
     pub fn of(tool: &str, input: &Value) -> Self {
-        let mut input = canonical(input);
+        let mut input = input.clone();
+        input.sort_all_objects();
         if let Value::Object(fields) = &mut input {
             fields.remove("wait_seconds");
             fields.remove("request_key");
@@ -616,24 +617,6 @@ impl TryFrom<String> for BodyDigest {
 impl From<BodyDigest> for String {
     fn from(digest: BodyDigest) -> Self {
         hex::encode(digest.0)
-    }
-}
-
-/// `value` with every object's keys sorted.
-fn canonical(value: &Value) -> Value {
-    match value {
-        Value::Object(fields) => {
-            let mut sorted = fields.iter().collect::<Vec<_>>();
-            sorted.sort_by(|a, b| a.0.cmp(b.0));
-            Value::Object(
-                sorted
-                    .into_iter()
-                    .map(|(key, value)| (key.clone(), canonical(value)))
-                    .collect(),
-            )
-        }
-        Value::Array(items) => Value::Array(items.iter().map(canonical).collect()),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => value.clone(),
     }
 }
 
