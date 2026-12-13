@@ -17,7 +17,7 @@ use super::{
 };
 
 use crate::{
-    corrosion::{ClusterContext, ClusterSealing, ReplicatedStore},
+    corrosion::{ClusterLink, ClusterSealing, ReplicatedStore},
     docker::ContainerRuntime,
     host_capacity, host_facts,
     network::{NetworkError, discover_network},
@@ -34,9 +34,7 @@ pub struct LocalMachine {
     /// The call this handle serves. An Operator's starts are checked against who admitted
     /// each Container.
     call: Call,
-    cluster: Option<ClusterContext>,
-    /// The daemon's shared Machines view, which route reads use instead of the store.
-    machines: Option<crate::corrosion::MachineView>,
+    cluster: Option<ClusterLink>,
     containers: Option<ContainerRuntime>,
     without_docker_or_volume_plugin: bool,
     plugin: crate::storage::Plugin,
@@ -375,7 +373,6 @@ impl LocalMachine {
             owner,
             call: Call::daemon(),
             cluster: None,
-            machines: None,
             containers: None,
             without_docker_or_volume_plugin: false,
             plugin: crate::storage::Plugin::default(),
@@ -476,14 +473,29 @@ impl LocalMachine {
     }
 
     #[must_use]
-    pub fn with_cluster_context(mut self, cluster: Option<ClusterContext>) -> Self {
+    pub fn with_cluster_link(mut self, cluster: Option<ClusterLink>) -> Self {
         self.cluster = cluster;
         self
     }
 
+    /// # Errors
+    ///
+    /// Returns an error until the daemon has opened the local Cluster store.
+    pub fn cluster_link(&self) -> Result<&ClusterLink, Error> {
+        self.cluster.as_ref().ok_or(Error::ClusterStoreUnavailable)
+    }
+
+    fn viewed_machines(&self) -> crate::corrosion::MachinesSnapshot {
+        self.cluster.as_ref()?.view.current()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
-    pub fn with_machine_view(mut self, machines: Option<crate::corrosion::MachineView>) -> Self {
-        self.machines = machines;
+    pub fn with_machine_view(mut self, view: crate::corrosion::MachineView) -> Self {
+        self.cluster
+            .as_mut()
+            .expect("a Cluster for the test view")
+            .view = view;
         self
     }
 
@@ -495,9 +507,11 @@ impl LocalMachine {
         cluster: Option<(ReplicatedStore, crate::corrosion::AdminClient)>,
     ) -> Self {
         let owner = self.owner.clone();
-        self.with_cluster_context(
-            cluster.map(|(replicated, admin)| ClusterContext::new(replicated, admin, owner)),
-        )
+        self.with_cluster_link(cluster.map(|(replicated, admin)| ClusterLink {
+            replicated: replicated.with_authority(owner),
+            admin,
+            view: crate::corrosion::MachineView::fixed(None),
+        }))
     }
 
     #[must_use]
@@ -620,10 +634,7 @@ impl LocalMachine {
     /// Returns [`Error::ClusterStoreUnavailable`] without a Cluster store, and
     /// [`Error::Cluster`] when the Machine list cannot be read.
     pub(crate) async fn route_membership(&self) -> Result<crate::route_acks::Membership, Error> {
-        let cluster = self
-            .cluster
-            .as_ref()
-            .ok_or(Error::ClusterStoreUnavailable)?;
+        let cluster = self.cluster_link()?;
         let (machines, disabled) = tokio::try_join!(
             cluster.replicated.machines(),
             cluster.replicated.disabled_proxies()
@@ -644,17 +655,10 @@ impl LocalMachine {
     ///
     /// As [`Self::route_membership`].
     pub async fn viewed_route_membership(&self) -> Result<crate::route_acks::Membership, Error> {
-        let Some(viewed) = self
-            .machines
-            .as_ref()
-            .and_then(crate::corrosion::MachineView::current)
-        else {
+        let Some(viewed) = self.viewed_machines() else {
             return self.route_membership().await;
         };
-        let cluster = self
-            .cluster
-            .as_ref()
-            .ok_or(Error::ClusterStoreUnavailable)?;
+        let cluster = self.cluster_link()?;
         let disabled = cluster.replicated.disabled_proxies().await?;
         Ok(crate::route_acks::sample_ackers(
             &viewed,
@@ -708,10 +712,7 @@ impl LocalMachine {
     }
 
     pub fn replicated(&self) -> Result<&ReplicatedStore, Error> {
-        self.cluster
-            .as_ref()
-            .map(|cluster| &cluster.replicated)
-            .ok_or(Error::ClusterStoreUnavailable)
+        Ok(&self.cluster_link()?.replicated)
     }
 
     /// The Doors the Cluster declares on this Machine's own replica. `None` when it

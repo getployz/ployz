@@ -1865,10 +1865,12 @@ async fn each_listing_projection_answers_its_part_of_the_full_listing_without_ap
     let lister = entry
         .clone()
         .with_cluster(Some((raw.clone(), AdminClient::new(&socket))));
-    let viewed = Some(std::sync::Arc::new(
+    let view = ployzd_core::corrosion::MachineView::fixed(Some(std::sync::Arc::new(
         ployzd_core::corrosion::ViewedMachines::new(raw.machines().await.unwrap()),
-    ));
-    let list = |request| lister.list_machines(viewed.clone(), request);
+    )));
+    let lister = lister.with_machine_view(view.clone());
+    let entry = entry.with_machine_view(view);
+    let list = |request| lister.list_machines(request);
     let unapproved = |observed: &[MachineObservation]| {
         let mut observed = observed.to_vec();
         for row in &mut observed {
@@ -1897,10 +1899,7 @@ async fn each_listing_projection_answers_its_part_of_the_full_listing_without_ap
     assert_eq!(doors.enrollment.unwrap().doors, snapshot.doors);
 
     let allocation = entry
-        .list_machines(
-            viewed.clone(),
-            ListMachinesRequest::projected(ListedProjection::Allocation),
-        )
+        .list_machines(ListMachinesRequest::projected(ListedProjection::Allocation))
         .await
         .unwrap();
     let allocated = allocation.enrollment.unwrap();
@@ -1916,10 +1915,7 @@ async fn each_listing_projection_answers_its_part_of_the_full_listing_without_ap
     );
 
     let versions = entry
-        .list_machines(
-            viewed.clone(),
-            ListMachinesRequest::projected(ListedProjection::Versions),
-        )
+        .list_machines(ListMachinesRequest::projected(ListedProjection::Versions))
         .await
         .unwrap()
         .enrollment

@@ -23,7 +23,7 @@ use tonic::{Request, Response, Status};
 
 use super::provenance::Provenance;
 use ployzd_core::{
-    corrosion::{CertificateMaterial, ReplicatedStore},
+    corrosion::{CertificateMaterial, ClusterLink},
     docker::{ContainerRuntime, ImageIngest},
     live_routes::Heard,
     logs::{RpcStream, open_journal_logs, serve_logs},
@@ -51,8 +51,6 @@ pub struct MachineService {
         tokio::sync::watch::Receiver<ployzd_core::ingress::PublishedRoutes>,
     pub(crate) route_hints: ployzd_core::ingress::RouteHints,
     pub(crate) paths: ployzd_core::network::PathBook,
-    /// The daemon's shared Machines view, which ListMachines answers from.
-    pub(crate) machines: Option<ployzd_core::corrosion::MachineView>,
     /// GitHub as a test fixes it, in place of `api.github.com` and its issuer.
     #[cfg(test)]
     pub(crate) github: Option<Arc<ployzd_core::machine::local_machine::rule_grant::FixedGithub>>,
@@ -90,7 +88,10 @@ impl MachineService {
     #[must_use]
     pub fn with_cluster(
         owner: ployzd_core::machine::RecordOwner,
-        cluster: Option<(ReplicatedStore, ployzd_core::corrosion::AdminClient)>,
+        cluster: Option<(
+            ployzd_core::corrosion::ReplicatedStore,
+            ployzd_core::corrosion::AdminClient,
+        )>,
     ) -> Self {
         Self::over(LocalMachine::new(owner).with_cluster(cluster))
     }
@@ -108,7 +109,6 @@ impl MachineService {
             grants: Arc::default(),
             endpoint_chooser: None,
             paths: ployzd_core::network::PathBook::default(),
-            machines: None,
             #[cfg(test)]
             github: None,
             published_routes: tokio::sync::watch::channel(
@@ -196,20 +196,13 @@ impl MachineService {
         self.local.record()
     }
 
-    /// An Operator's request to write an image tag here, refused before anything is
-    /// pulled: a Full creation runs whatever a tag names, with the Service's Sealed
-    /// values and Volumes, so only a caller with Full access here writes one.
-    fn replicated(&self) -> Result<&ReplicatedStore, RpcError> {
-        self.local
-            .replicated()
-            .map_err(|_| RpcError::unavailable("Cluster store is not available"))
-    }
-
-    fn ready_replicated(&self) -> Result<&ReplicatedStore, RpcError> {
+    fn ready_cluster(&self) -> Result<&ClusterLink, RpcError> {
         if self.local_record().phase() != LocalMachinePhase::Participating {
             return Err(RpcError::unavailable("Machine is not participating"));
         }
-        self.replicated()
+        self.local
+            .cluster_link()
+            .map_err(|_| RpcError::unavailable("Cluster store is not available"))
     }
 
     /// Hand an operator's endpoint for a peer to this Machine's WireGuard. Only this
@@ -463,11 +456,7 @@ impl MachineRpc for MachineService {
     async fn list_machines(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
         let request = expect::<op::ListMachines>(request)?;
-        let viewed = self
-            .machines
-            .as_ref()
-            .and_then(ployzd_core::corrosion::MachineView::current);
-        finish(local.list_machines(viewed, request).await.map(|mut list| {
+        finish(local.list_machines(request).await.map(|mut list| {
             for machine in &mut list.machines {
                 machine.path = self.paths.get(&machine.machine.id);
                 machine.wireguard = self.paths.wireguard(&machine.machine.id);
@@ -870,20 +859,12 @@ impl MachineRpc for MachineService {
     ) -> Result<Response<Self::RuntimeChangesStream>, Status> {
         let request = op::RuntimeChanges::from_request_body(request_body(request)?)
             .map_err(invalid_request)?;
-        let store = self
-            .ready_replicated()
-            .map_err(|error| Status::unavailable(error.message))?
-            .clone();
-        let entry_id = self.local_record().id();
+        let cluster = self
+            .ready_cluster()
+            .map_err(|error| Status::unavailable(error.message))?;
         let stream = self
             .runtime_changes
-            .subscribe(
-                store,
-                self.machines.clone(),
-                self.local.clone(),
-                entry_id,
-                request,
-            )
+            .subscribe(cluster, self.local_record().id(), request)
             .await
             .map_err(|error| ployz_core::caused_status(tonic::Code::Unavailable, &error))?;
         Ok(Response::new(stream))
@@ -1020,8 +1001,8 @@ impl MachineRpc for MachineService {
 
     async fn publish_certificate_material(&self, request: Request<OpaquePayload>) -> Answer {
         let request = expect::<op::PublishCertificateMaterial>(request)?;
-        let replicated = match self.ready_replicated() {
-            Ok(replicated) => replicated,
+        let replicated = match self.ready_cluster() {
+            Ok(link) => &link.replicated,
             Err(error) => return respond(error),
         };
         let hostname = request.hostname;
@@ -1153,8 +1134,8 @@ impl MachineRpc for MachineService {
 
     async fn read_cluster_name(&self, request: Request<OpaquePayload>) -> Answer {
         expect::<op::ReadClusterName>(request)?;
-        let replicated = match self.ready_replicated() {
-            Ok(replicated) => replicated,
+        let replicated = match self.ready_cluster() {
+            Ok(link) => &link.replicated,
             Err(error) => return respond(error),
         };
         match replicated.cluster_name().await {
@@ -1165,8 +1146,8 @@ impl MachineRpc for MachineService {
 
     async fn set_cluster_name(&self, request: Request<OpaquePayload>) -> Answer {
         let request = expect::<op::SetClusterName>(request)?;
-        let replicated = match self.ready_replicated() {
-            Ok(replicated) => replicated,
+        let replicated = match self.ready_cluster() {
+            Ok(link) => &link.replicated,
             Err(error) => return respond(error),
         };
         match replicated.publish_cluster_name(&request.name).await {
@@ -1189,8 +1170,8 @@ impl MachineRpc for MachineService {
                 })),
             );
         }
-        let replicated = match self.ready_replicated() {
-            Ok(replicated) => replicated,
+        let replicated = match self.ready_cluster() {
+            Ok(link) => &link.replicated,
             Err(error) => return respond(error),
         };
         match replicated.publish_cluster_doors(&request.doors).await {

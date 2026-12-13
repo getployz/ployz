@@ -622,11 +622,7 @@ impl LocalMachine {
     /// Views that disagree cost at most a skipped or doubled turn. Without a Machines view,
     /// every hour is its turn.
     fn sweep_turn(&self, now: SystemTime) -> bool {
-        let Some(viewed) = self
-            .machines
-            .as_ref()
-            .and_then(crate::corrosion::MachineView::current)
-        else {
+        let Some(viewed) = self.viewed_machines() else {
             return true;
         };
         let mut ids: Vec<_> = viewed

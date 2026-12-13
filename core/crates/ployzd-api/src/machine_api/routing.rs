@@ -113,8 +113,7 @@ pub struct MachineProxy {
     local: Routes,
     local_id: MachineId,
     remote_port: u16,
-    replicated: Option<ReplicatedStore>,
-    machines: Option<MachineView>,
+    observed: Option<(ReplicatedStore, MachineView)>,
     remote_backends: Arc<Mutex<HashMap<ManagementAddress, Backend>>>,
     paths: ployzd_core::network::PathBook,
 }
@@ -125,14 +124,13 @@ impl MachineProxy {
         local: Routes,
         local_id: MachineId,
         remote_port: u16,
-        replicated: Option<ReplicatedStore>,
+        observed: Option<(ReplicatedStore, MachineView)>,
     ) -> Self {
         Self {
             local,
             local_id,
             remote_port,
-            replicated,
-            machines: None,
+            observed,
             remote_backends: Arc::new(Mutex::new(HashMap::new())),
             paths: ployzd_core::network::PathBook::default(),
         }
@@ -145,14 +143,6 @@ impl MachineProxy {
         self
     }
 
-    /// Where the router finds its targets: the daemon's shared Machines view, so a
-    /// forwarded call costs no store read.
-    #[must_use]
-    pub(crate) fn with_machines(mut self, machines: MachineView) -> Self {
-        self.machines = Some(machines);
-        self
-    }
-
     /// Where `routing` goes, resolved among the shared view when it names every target,
     /// else among a fresh read of the store, so a Machine that joined since the view's
     /// last read is still found.
@@ -160,10 +150,10 @@ impl MachineProxy {
         if routing == &RoutingRequest::Local {
             return Ok(ProxyRoute::Local);
         }
-        let visible = match &self.replicated {
+        let visible = match &self.observed {
             None => Vec::new(),
-            Some(store) => {
-                if let Some(viewed) = self.machines.as_ref().and_then(MachineView::current) {
+            Some((store, machines)) => {
+                if let Some(viewed) = machines.current() {
                     if let RoutingRequest::One(target) = routing
                         && let Ok(id) = MachineId::parse(target.as_str())
                         && let Some(machine) = viewed.get(&id)

@@ -317,10 +317,7 @@ impl LocalMachine {
             return unread.map_or(Ok(()), Err);
         }
         let volumes = self.replicated()?.named_volumes(&names).await?.observations;
-        let viewed = self
-            .machines
-            .as_ref()
-            .and_then(crate::corrosion::MachineView::current);
+        let viewed = self.viewed_machines();
         let machine_name =
             |id: &ployz_core::MachineId| match viewed.as_ref().and_then(|viewed| viewed.get(id)) {
                 Some(machine) => Some(machine.name.clone()),

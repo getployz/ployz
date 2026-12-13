@@ -602,14 +602,16 @@ async fn routing_reads_the_store_only_for_a_target_the_machines_view_lacks() {
         Routes::new(EchoService::default()),
         local.id,
         1,
-        Some(silent_store),
-    )
-    .with_machines(MachineView::fixed(Some(Arc::new(ViewedMachines::new(
-        ReplicatedObservations {
-            observations: vec![local.clone(), named_as_local_id.clone(), hex_named.clone()],
-            incomplete_ids: Vec::new(),
-        },
-    )))));
+        Some((
+            silent_store,
+            MachineView::fixed(Some(Arc::new(ViewedMachines::new(
+                ReplicatedObservations {
+                    observations: vec![local.clone(), named_as_local_id.clone(), hex_named.clone()],
+                    incomplete_ids: Vec::new(),
+                },
+            )))),
+        )),
+    );
     let call = |target: &str| {
         let framed = encode_grpc_frame(b"{}");
         let request = http::Request::builder()

@@ -308,11 +308,7 @@ impl Daemon {
         let containers = match (containers, link.as_ref()) {
             (Some(runtime), Some(link)) => Some(
                 runtime
-                    .replicating(
-                        link.context.replicated.clone(),
-                        local.clone(),
-                        plugin.clone(),
-                    )
+                    .replicating(link.replicated.clone(), local.clone(), plugin.clone())
                     .with_build_policy(build_policy.clone()),
             ),
             (runtime, _) => runtime,
@@ -362,7 +358,7 @@ impl Daemon {
             .as_ref()
             .map(NetworkPlane::paths)
             .unwrap_or_default();
-        let mut machine_api = MachineApi::builder(local.clone())
+        let machine_api = MachineApi::builder(local.clone())
             .with_endpoint_chooser(endpoint_chooser)
             .with_paths(paths)
             .with_build_grants(Arc::clone(&grants))
@@ -371,9 +367,6 @@ impl Daemon {
             .with_image_ingest(Arc::clone(&ingest))
             .with_published_routes(published_routes.clone())
             .with_route_hints(route_hints.clone());
-        if let Some(link) = &link {
-            machine_api = machine_api.with_machines(link.view.clone());
-        }
         let machine_api = machine_api.build();
         let tcp_machine_api =
             EndsOnShutdown::new(machine_api.clone().on_listener(listener), shutdown.clone());
@@ -412,7 +405,7 @@ impl Daemon {
             tokio::spawn(ployzd_core::corrosion::rejoin_unknown_peers(
                 local_id,
                 link.view.clone(),
-                link.context.admin.clone(),
+                link.admin.clone(),
                 shutdown.clone(),
             ));
         }
@@ -582,7 +575,7 @@ impl Daemon {
                 }
                 optional_plane(link.clone(), &shutdown, |link| async {
                     certificates::run(
-                        link.context.replicated,
+                        link.replicated,
                         link.view,
                         certificate_data_dir,
                         acme_directory,
@@ -609,9 +602,9 @@ impl Daemon {
                     let boot = ployzd_core::boot_pass::DaemonHost {
                         machine_id: local_id,
                         machine,
-                        replicated: link.context.replicated,
+                        replicated: link.replicated,
                         machines: link.view,
-                        admin: link.context.admin,
+                        admin: link.admin,
                     };
                     let restores = serving_local.resume_restores();
                     tokio::select! {

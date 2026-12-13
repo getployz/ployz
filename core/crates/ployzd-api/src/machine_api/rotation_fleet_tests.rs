@@ -489,7 +489,7 @@ impl Fleet {
         let mut reader = self.node(index).service.clone();
         let (published, answering) = match ingress {
             Some((machines, publishes)) => {
-                reader.machines = Some(machines.clone());
+                reader.local = reader.local.with_machine_view(machines.clone());
                 let answering = self
                     .nodes
                     .iter()

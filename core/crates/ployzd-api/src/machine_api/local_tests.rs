@@ -7777,7 +7777,7 @@ mod read_live_routes {
             })
             .await
             .unwrap();
-        service.machines = Some(machines);
+        service.local = service.local.with_machine_view(machines);
         let web = QualifiedService::parse("app/web").unwrap();
         let (routed, other) = (
             ContainerId::parse("a".repeat(64)).unwrap(),
