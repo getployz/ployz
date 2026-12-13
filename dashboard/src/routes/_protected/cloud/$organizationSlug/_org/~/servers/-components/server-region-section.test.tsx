@@ -10,6 +10,7 @@ import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection"
 import { storeViewOptions } from "#/modules/config-store/store-view.queries";
 import type { OwnedNamespaces } from "#/modules/config-store/store-namespaces.hooks";
 import * as policyFunctions from "#/modules/machines/server-policy.functions";
+import { regionLabels } from "#/modules/machines/server-region-rules";
 import { ServerRegionSection } from "./server-region-section";
 
 let requestChange: ReturnType<typeof vi.spyOn>;
@@ -87,6 +88,7 @@ function section(shown: RuntimeMachineRecord, { allowed = true, machines = fleet
         machine={shown}
         machines={machines}
         services={services}
+        labels={regionLabels(machines)}
         regions={regions}
         organizationSlug="acme"
         gate={allowed ? { allowed: true, reason: undefined } : { allowed: false, reason: "Only an owner or admin can change how a server runs." }}

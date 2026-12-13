@@ -1,4 +1,4 @@
-import { Suspense, useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { ZapIcon } from "lucide-react";
 import type { ConfigCommand, DomainRow, JsonValue, ServiceSettingChange } from "@ployz/sdk";
 import { useQueryErrorResetBoundary } from "@tanstack/react-query";
@@ -18,10 +18,12 @@ import { envSetting } from "#/modules/config-store/setting-paths";
 import { domainsQuery, requireView, useStoreView } from "#/modules/config-store/store-view.queries";
 import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
 import { failureReason } from "#/components/store-write/use-commit-hold";
-import { CustomDomainDialog, type CustomDomain } from "./CustomDomainDialog";
+import type { CustomDomain } from "./CustomDomainDialog";
 import { DomainTitle, PendingActions, PublicDomainRow, storeStatusView } from "./domain-row";
-import { ManagedDomainDialog } from "./ManagedDomain";
 import type { LoginChange, LoginSource } from "./domain-login";
+
+const ManagedDomainDialog = lazy(() => import("./ManagedDomain").then(({ ManagedDomainDialog }) => ({ default: ManagedDomainDialog })));
+const CustomDomainDialog = lazy(() => import("./CustomDomainDialog").then(({ CustomDomainDialog }) => ({ default: CustomDomainDialog })));
 
 type Editor =
   | { kind: "generate" }

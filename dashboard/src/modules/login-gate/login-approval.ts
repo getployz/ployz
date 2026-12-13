@@ -1,11 +1,11 @@
 import type { Signed } from "@ployz/sdk";
-import { loginApprovalBody } from "@ployz/sdk/authority";
 import { hex } from "#/lib/bytes";
 import { type Approval, approve, liveSession, type SessionPlace } from "#/modules/passkeys/browser-session";
 
 export const loginSession = (place: SessionPlace) => liveSession(place);
 
-export function approveLogin(place: SessionPlace, hostname: string): Promise<Approval<Signed>> {
+export async function approveLogin(place: SessionPlace, hostname: string): Promise<Approval<Signed>> {
+  const { loginApprovalBody } = await import("@ployz/sdk/authority");
   const { cluster, ...owner } = place;
   return approve({
     owner, cluster, purpose: "workflow",

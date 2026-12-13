@@ -1,4 +1,4 @@
-import { useState, useTransition, type FormEvent } from "react";
+import { lazy, Suspense, useState, useTransition, type FormEvent } from "react";
 import { createFileRoute, useLocation } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { authClient } from "#/auth/auth-client";
@@ -6,8 +6,9 @@ import { useAuth } from "#/auth/auth.hooks";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Spinner } from "#/components/ui/spinner";
-import { DeviceTrust } from "#/modules/devices/device-trust";
 import { LoginPanel } from "#/routes/_public/-components/LoginPanel";
+
+const DeviceTrust = lazy(() => import("#/modules/devices/device-trust").then(({ DeviceTrust }) => ({ default: DeviceTrust })));
 
 const DeviceSearch = Schema.Struct({
   user_code: Schema.optional(Schema.String),
@@ -54,7 +55,13 @@ function DeviceApproval({ email, organization }: { email: string; organization: 
   const device = search.device?.trim().toLowerCase();
   const [signedIn, setSignedIn] = useState(search.user_code === undefined);
   const slug = search.organization || organization?.slug;
-  if (signedIn && device && slug) return <DeviceTrust organizationSlug={slug} code={device} />;
+  if (signedIn && device && slug) {
+    return (
+      <Suspense fallback={<p role="status">Checking this computer…</p>}>
+        <DeviceTrust organizationSlug={slug} code={device} />
+      </Suspense>
+    );
+  }
   return <SignInApproval email={email} organization={organization} onApproved={() => setSignedIn(true)} />;
 }
 

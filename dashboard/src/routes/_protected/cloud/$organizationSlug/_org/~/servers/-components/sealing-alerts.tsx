@@ -25,7 +25,7 @@ import { useRoleGate } from "#/modules/organization/members.queries";
 import { awaitedSealingKey } from "#/modules/sealing/awaited-key";
 import { readStartFreshFn, startFreshFn } from "#/modules/sealing/start-fresh.functions";
 import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
-import { CopyUnopenable } from "#/modules/sealing/passkey-copy-crypto";
+import { CopyUnopenable } from "#/modules/sealing/seal-error";
 import { recoveryQueryOptions, type Recovery } from "#/modules/sealing/recovery-copy.queries";
 import { recoveryAwaitedQueryOptions } from "#/modules/sealing/start-fresh.queries";
 import { recoverWithPasskeyCopy } from "#/modules/sealing/use-passkey-copy";

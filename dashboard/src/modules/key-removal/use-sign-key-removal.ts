@@ -1,4 +1,3 @@
-import { passkeyRemovalSteps } from "@ployz/sdk/authority";
 import { useQueryClient } from "@tanstack/react-query";
 import { signKeyRemovalServerFn } from "#/modules/key-removal/key-removal.functions";
 import { type KeyRemoval, keyRemovalsQueryOptions } from "#/modules/key-removal/key-removal.queries";
@@ -11,6 +10,7 @@ export function useSignKeyRemoval(organizationSlug: string) {
   const queryClient = useQueryClient();
   const options = keyRemovalsQueryOptions(organizationSlug);
   return async (removal: KeyRemoval, cluster: string) => {
+    const { passkeyRemovalSteps } = await import("@ployz/sdk/authority");
     const now = Date.now();
     const draft = passkeyRemovalSteps({
       cluster, keys: removal.keys, operation: crypto.randomUUID().replaceAll("-", ""), issued_at: now, expires_at: now + WINDOW_MS,

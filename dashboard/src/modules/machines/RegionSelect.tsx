@@ -19,7 +19,7 @@ export function RegionSelect({ options, value, onChange, label, taken = [], disa
 }) {
   const shown = options.find((option) => option.key === value);
   return (
-    <Select disabled={disabled} value={value} onValueChange={(next) => {
+    <Select disabled={disabled || options.length === 0} value={value} onValueChange={(next) => {
       const picked = options.find((option) => option.key === next);
       if (picked !== undefined && picked.key !== value) onChange(picked.key);
     }}>

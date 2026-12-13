@@ -70,7 +70,7 @@ function deferred() {
 function setup({
   project,
   database,
-  servers = { settled: true, region: null },
+  servers = { settled: true, resolveRegion: async () => null },
   sealingState = "ready",
   templates = [N8N_TEMPLATE, POSTGRES_TEMPLATE, REQUIRED_SECRET_TEMPLATE],
   templateId,
@@ -256,7 +256,7 @@ it("a new project whose own write fails stays put and says the project wasn't cr
 });
 
 it("starts a new project's Environment in the region of the Cluster's first Server", async () => {
-  const { commands, choosePostgres } = setup({ project: saved, database: saved, servers: { settled: true, region: "fsn" } });
+  const { commands, choosePostgres } = setup({ project: saved, database: saved, servers: { settled: true, resolveRegion: async () => "fsn" } });
 
   await choosePostgres();
 
@@ -273,7 +273,7 @@ it("sends no region for a Cluster that pins none, rather than guess one", async 
 });
 
 it("holds the picker until the Servers are read, so a new project isn't made without its region", async () => {
-  const { sent } = setup({ project: saved, database: saved, servers: { settled: false, region: null } });
+  const { sent } = setup({ project: saved, database: saved, servers: { settled: false, resolveRegion: async () => null } });
 
   const postgres = await screen.findByRole("option", { name: /^PostgreSQL/ });
   expect(postgres.getAttribute("aria-disabled")).toBe("true");

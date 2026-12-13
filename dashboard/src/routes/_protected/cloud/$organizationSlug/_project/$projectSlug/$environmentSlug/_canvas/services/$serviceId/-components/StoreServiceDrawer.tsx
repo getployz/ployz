@@ -1,11 +1,10 @@
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { StoreRefused } from "#/lib/refusal";
-import { Suspense, useState, type ComponentProps, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ComponentProps, type ReactNode } from "react";
 import { useLoaderData, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { EllipsisIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
 import type { Change, EnvironmentRef, EnvironmentView, JsonValue, SealedLogin, ServiceListing, ServiceSettingChange, SettingRow, TemplateIndexEntry, VolumeListing } from "@ployz/sdk";
-import { sealLogin } from "@ployz/sdk/authority";
 import { replicaRows } from "#/modules/config-store/replica-rows";
 import { effectiveVolumes } from "#/modules/config-store/store-volumes";
 import { useRegionOptions } from "#/modules/machines/server-regions.hooks";
@@ -57,7 +56,6 @@ import { deploymentDestination } from "#/modules/config-store/deployments/run-se
 import { SERVICE_SETTINGS_SECTIONS, type ServiceSettingsSectionId } from "./service-settings-sections";
 import { useRemoveStoreService } from "./useRemoveStoreService";
 import { ConfirmDialog } from "#/components/confirm-dialog";
-import { StoreServiceVariablesTab } from "./StoreServiceVariablesTab";
 import { StoreNetworkingSection } from "./StoreNetworkingSection";
 import { CappedHint, StoreReplicasRows } from "./StoreReplicasRows";
 import { deployedServiceIdentity, useServiceRuntime } from "./useServiceRuntime";
@@ -75,6 +73,8 @@ import { usePrefetchServiceUptime, useUptimeEnabled } from "#/modules/uptime/upt
 import { MonitoringTab } from "./monitoring/MonitoringTab";
 import { StoreAutoDeploy } from "./StoreAutoDeploy";
 import { useGithubWebOrigin } from "#/modules/github/github.queries";
+
+const StoreServiceVariablesTab = lazy(() => import("./StoreServiceVariablesTab").then(({ StoreServiceVariablesTab }) => ({ default: StoreServiceVariablesTab })));
 
 export type StoreService = {
   organizationSlug: string;
@@ -256,7 +256,9 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
           </TabsContent>
           <TabsContent value="variables" className="mt-4 overflow-y-auto">
             {activeTab === "variables" ? (
-              <StoreServiceVariablesTab key={service.id} organizationSlug={organizationSlug} environment={store} service={service} services={services} settings={settings} changes={state.changes} broken={diff.broken ?? []} domains={domains} />
+              <Suspense fallback={<Skeleton className="h-16 w-full" />}>
+                <StoreServiceVariablesTab key={service.id} organizationSlug={organizationSlug} environment={store} service={service} services={services} settings={settings} changes={state.changes} broken={diff.broken ?? []} domains={domains} />
+              </Suspense>
             ) : null}
           </TabsContent>
         </Tabs>
@@ -919,6 +921,7 @@ function StoreRegistryCredentials({ state, image, opened, onClose }: { state: St
           const { publicKey } = await sealer();
           let login: SealedLogin;
           try {
+            const { sealLogin } = await import("@ployz/sdk/authority");
             login = sealLogin(publicKey, getRegistryHostFromImageReference(image), username === null ? { password: secret } : { username, password: secret });
           } catch {
             throw new SealError(UNSEALED_LOGIN);

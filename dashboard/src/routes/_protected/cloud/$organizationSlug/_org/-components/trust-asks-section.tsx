@@ -1,5 +1,4 @@
 import type { Signed } from "@ployz/sdk";
-import { passkeyPasskeyStep } from "@ployz/sdk/authority";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRoundIcon } from "lucide-react";
 import { useRef, useState } from "react";
@@ -25,6 +24,7 @@ const APPROVAL_WINDOW_MS = 10 * 60_000;
 type Terms = NonNullable<TrustAsksView["terms"]>;
 
 async function approvePasskey(ask: TrustAsk, terms: Terms, approvers: readonly OnlyPasskey[]): Promise<Signed> {
+  const { passkeyPasskeyStep } = await import("@ployz/sdk/authority");
   const now = Date.now();
   const draft = passkeyPasskeyStep({
     cluster: terms.cluster, passkey: ask.passkey, members: terms.members,

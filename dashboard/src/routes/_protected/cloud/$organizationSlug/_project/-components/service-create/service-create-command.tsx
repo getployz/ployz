@@ -347,7 +347,7 @@ function useServiceCreateActions({
   const createdProjectRef = useRef<CreationTarget | null>(null);
   const storeWriter = useStoreWriter(props.organizationSlug);
   // A new Project's Environment starts where the Cluster's first Server is, so a new Project waits for the Servers.
-  const { settled, region } = useNewEnvironmentRegion(props.organizationSlug);
+  const { settled, resolveRegion } = useNewEnvironmentRegion(props.organizationSlug);
   // The ref guards re-entry (two clicks in one tick); the state only renders it.
   const creatingRef = useRef(false);
   const [creating, setCreating] = useState(false);
@@ -406,6 +406,7 @@ function useServiceCreateActions({
         ? newProjectName(source, (await fetchStoreView(props.organizationSlug, collectionScope, projectsQuery())).projects)
         : randomName();
       const create = { command: "create_project", id, name, default_environment: environment } as const;
+      const region = await resolveRegion();
       const written = await storeWriter.commit(region === null ? create : { ...create, region });
       if (written.written !== "project") throw new Error("The Store didn't create the project.");
       return { projectSlug: written.project.name, environmentSlug: written.environment.name,

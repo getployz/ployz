@@ -14,7 +14,6 @@ import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert";
 import { Button } from "#/components/ui/button";
 import { InputGroupAddon, InputGroupButton, InputGroupInput } from "#/components/ui/input-group";
 import { Item, ItemContent, ItemMedia, ItemTitle } from "#/components/ui/item";
-import { imageRegistryLink, isValidImageReference } from "./image-registry-link";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "#/components/ui/empty";
 import { Command, CommandDialog, CommandGroup, CommandItem, CommandList, CommandSeparator, CommandShortcut } from "#/components/ui/command";
 import { Skeleton } from "#/components/ui/skeleton";
@@ -562,10 +561,13 @@ export function ImageSelector({
   onSelectImage,
 }: ImageSelectorProps) {
   const [value, setValue] = useState(initialImage);
+  const [registry, setRegistry] = useState<typeof import("./image-registry-link") | null>();
+  useEffect(() => {
+    void import("./image-registry-link").then(setRegistry, () => setRegistry(null));
+  }, []);
   const trimmedValue = value.trim();
-  const validImage = isValidImageReference(trimmedValue);
-  const invalidImage = trimmedValue.length > 0 && !validImage;
-  const registryLink = imageRegistryLink(trimmedValue);
+  const registryLink = registry?.imageRegistryLink(trimmedValue) ?? null;
+  const invalidImage = registry != null && trimmedValue.length > 0 && registryLink === null;
 
   return (
     <SourcePickerLayout title="Docker image">
@@ -573,14 +575,14 @@ export function ImageSelector({
         className="flex min-w-0 flex-col gap-3"
         onSubmit={(event) => {
           event.preventDefault();
-          if (validImage && !disabled) void onSelectImage(trimmedValue);
+          if (registryLink && !disabled) void onSelectImage(trimmedValue);
         }}
       >
         <SourcePickerInput onBack={onBack} disabled={disabled}>
           <InputGroupInput
             aria-label="Container image"
             aria-invalid={invalidImage || undefined}
-            aria-describedby={invalidImage ? "invalid-docker-image" : undefined}
+            aria-describedby={registry === null || invalidImage ? "docker-image-problem" : undefined}
             autoFocus
             onFocus={(event) => event.currentTarget.setSelectionRange(value.length, value.length)}
             autoComplete="off"
@@ -591,16 +593,16 @@ export function ImageSelector({
             placeholder="nginx:latest"
           />
           <InputGroupAddon align="inline-end">
-            <InputGroupButton type="submit" disabled={disabled || !validImage}>
+            <InputGroupButton type="submit" disabled={disabled || !registryLink}>
               {disabled ? <Spinner data-icon="inline-start" /> : null}
               Continue
             </InputGroupButton>
           </InputGroupAddon>
         </SourcePickerInput>
-        {invalidImage ? (
-          <Item state="warning" role="status" id="invalid-docker-image">
+        {registry === null || invalidImage ? (
+          <Item state="warning" role="status" id="docker-image-problem">
             <ItemMedia variant="icon"><TriangleAlertIcon /></ItemMedia>
-            <ItemContent>Invalid Docker image</ItemContent>
+            <ItemContent>{invalidImage ? "Invalid Docker image" : "Couldn’t load image validation. Reload to try again."}</ItemContent>
           </Item>
         ) : trimmedValue ? (
           <Item variant="muted">
@@ -609,7 +611,7 @@ export function ImageSelector({
                 <a href={registryLink} target="_blank" rel="noopener noreferrer" className="break-all underline underline-offset-4">
                   {registryLink.replace(/^https:\/\//, "")}
                 </a>
-              ) : <span>Enter a Docker image reference.</span>}
+              ) : <span role="status">Checking image…</span>}
             </ItemContent>
           </Item>
         ) : (

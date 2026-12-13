@@ -41,7 +41,7 @@ const empty = () => fireEvent.click(screen.getByRole("radio", { name: /^Empty/u 
 
 it("copies the Environment it opened from, which takes its source's region, and says what came Not set", async () => {
   const success = vi.spyOn(toast, "success").mockImplementation(() => "toast");
-  const commands = await open({ settled: false, region: "fsn" }, {
+  const commands = await open({ settled: false, resolveRegion: async () => "fsn" }, {
     copied_from: "dev", staged: ["api"],
     not_set: [{ service: "api", key: "SECRET_KEY" }, { service: "worker", key: "SECRET_KEY" }, { service: "api", key: "STRIPE_KEY" }],
   });
@@ -59,14 +59,14 @@ it("copies the Environment it opened from, which takes its source's region, and 
 });
 
 it("starts an Empty Environment in the region of the Cluster's first Server", async () => {
-  const commands = await open({ settled: true, region: "fsn" });
+  const commands = await open({ settled: true, resolveRegion: async () => "fsn" });
   empty();
   fireEvent.click(add());
   await waitFor(() => expect(commands[0]).toMatchObject({ command: "create_environment", project: "shop", name: "staging", region: "fsn" }));
 });
 
 it("sends no region for a Cluster that pins none", async () => {
-  const commands = await open({ settled: true, region: null });
+  const commands = await open({ settled: true, resolveRegion: async () => null });
   empty();
   fireEvent.click(add());
   await waitFor(() => expect(commands).toHaveLength(1));
@@ -75,7 +75,7 @@ it("sends no region for a Cluster that pins none", async () => {
 });
 
 it("waits for the Servers to be read rather than make an Empty Environment that could be anywhere", async () => {
-  const commands = await open({ settled: false, region: null });
+  const commands = await open({ settled: false, resolveRegion: async () => null });
   empty();
   expect(add().disabled).toBe(true);
   fireEvent.submit(add().closest("form") as HTMLFormElement);
