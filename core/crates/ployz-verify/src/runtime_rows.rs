@@ -1,37 +1,5 @@
-//! `ployz.runtime.changes.v1` end to end: one replicated table, the Corrosion
-//! subscription on the entry, the entry's producer folding that subscription into its
-//! rows and one outbox per subscriber, and a reader (the Cloud hub) that connects,
-//! lags, drops and reconnects while keeping its fold, with a mirror that applies only
-//! the ops its fold returns.
-//!
-//! The model holds the real reducer from `ployz-core` (domain/runtime_rows.rs) and
-//! calls it: `RuntimeRows::apply`, `ready` and `view` for the entry and the reader,
-//! `RuntimeView::snapshot_ops` for a new subscriber's snapshot, `RuntimeView::unlisted`
-//! for the sweep after a re-snapshot, and `RuntimeOutbox::push`, `take` and `is_empty`
-//! for the subscriber's outbox. The producer and the reader around them are a hand
-//! copy of the design (PLOY-96, "Each reader, end to end"), and drift unless you keep
-//! them in step with ployzd's changes producer and the Cloud hub.
-//!
-//! Actors:
-//!
-//! - the table: certificate rows under a few keys, each absent, one of two decodable
-//!   rows, or a row that exists but does not decode. A write inserts, updates,
-//!   deletes, or makes a row undecodable, within a budget of writes;
-//! - the subscription: on subscribe it captures the table, delivers those rows one by
-//!   one, then end-of-snapshot, then every change since the capture, in order. It can
-//!   drop at any point, mid-snapshot included, and the entry subscribes again;
-//! - the producer: one `RuntimeRows` fed by the subscription. Its first snapshot is
-//!   `Snapshot`, the rows, `Ready`. Once ready, a change is `Rows`, and a re-snapshot
-//!   is the new snapshot's rows as `Rows` followed by the sweep, `view.unlisted` of
-//!   every key the snapshot listed, decodable or not. Each op the fold returns goes to
-//!   the connected subscriber's `RuntimeOutbox`;
-//! - the reader: connects only to a ready entry and, in one step under the producer's
-//!   lock, registers an empty outbox and reads `snapshot_ops` of the entry's view. It
-//!   receives `Snapshot`, each op of that snapshot as its own `Rows`, `Ready`, then
-//!   whatever its outbox holds, one `take` per message. It lags by not receiving, so
-//!   its outbox coalesces; it drops at any point and reconnects with the same fold.
-//!
-//! The properties, judged on every state:
+//! The model delivers a snapshot one row at a time so a subscriber can
+//! reconnect during any part of a refresh.
 //!
 //! - [`CONVERGED`]: once the subscription is live with no change waiting and the
 //!   reader is connected and ready with nothing waiting, the reader's view equals the
@@ -45,7 +13,7 @@
 //!   may replay an empty table it missed but no reconnect shows an empty one;
 //! - [`NO_WRONG_DELETE`]: no fold returns a delete for a key the table holds and has
 //!   never deleted, so an undecodable row is never delivered as a delete;
-//! - [`NOT_REFUSED`]: neither fold refuses its stream with a `RowsError`;
+//! - [`NOT_REFUSED`]: the reader accepts the stream with a `RowsError`;
 //! - [`DRAINS`]: a state with nothing left to do is drained.
 //!
 //! Bounds: one table kind (certificates), `keys` keys, two decodable rows per key, at
@@ -63,7 +31,7 @@ use std::{
 
 use ployz_core::{
     CertificateAvailability, CertificateHost, CertificateObservation, MachineId, Row, RowKind,
-    RowOp, RuntimeChange, RuntimeOutbox, RuntimeRows,
+    RowOp, RuntimeChange, RuntimeOutbox, RuntimeRows, RuntimeView,
 };
 use stateright::{Model, Property};
 
@@ -276,7 +244,7 @@ enum Action {
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct State {
     table: Vec<Cell>,
-    /// The entry's last good row per key: the last put its fold took, cleared by a
+    /// The entry's last good row per key: its last applied put, cleared by a
     /// delete or a new snapshot.
     good: Vec<Option<Value>>,
     /// Each key the table has deleted at least once.
@@ -286,7 +254,8 @@ struct State {
     /// Change events since the subscription's capture, oldest first.
     changes: Vec<(u8, Cell)>,
     subscription_drops: u8,
-    entry: Real<RuntimeRows>,
+    entry: Real<RuntimeView>,
+    entry_ready: bool,
     connection: Connection,
     reader: Real<RuntimeRows>,
     /// Each key the reader's mirror holds: its row and whether it is incomplete.
@@ -297,9 +266,9 @@ struct State {
     emptied: bool,
     /// A ready, non-empty reader view turned empty with the table never emptied.
     flashed: bool,
-    /// A fold returned a delete for a key the table holds and never deleted.
+    /// An update produced a delete for a key the table holds and never deleted.
     wrong_delete: Option<u8>,
-    /// A fold refused its stream.
+    /// The reader refused a message.
     refused: bool,
     last: Option<Action>,
 }
@@ -307,8 +276,7 @@ struct State {
 /// What a `RuntimeView` holds per key: its row and whether it is incomplete.
 type Held = BTreeMap<u8, (Option<Value>, bool)>;
 
-fn held(rows: &RuntimeRows) -> Held {
-    let view = rows.view();
+fn held(view: &RuntimeView) -> Held {
     let mut held: Held = view
         .keys(KIND)
         .map(|key| (key_of(key), (None, false)))
@@ -339,7 +307,6 @@ impl State {
             && self.reader.0.ready()
     }
 
-    /// Pushes what the entry's fold returned to the connected subscriber.
     fn publish(&mut self, ops: Vec<RowOp>) {
         self.judge_deletes(&ops);
         if let Connection::On { outbox, pushed, .. } = &mut self.connection {
@@ -364,27 +331,20 @@ impl State {
         }
     }
 
-    /// The entry's fold takes `change`; what it returns goes to the subscriber.
-    fn entry_applies(&mut self, change: RuntimeChange) {
-        match &change {
-            RuntimeChange::Snapshot { .. } => self.good.iter_mut().for_each(|good| *good = None),
-            RuntimeChange::Rows { ops, .. } => {
-                for op in ops {
-                    let (key, good) = match Op::of(op) {
-                        Op::Put(key, value) => (key, Some(value)),
-                        Op::Del(key) => (key, None),
-                        Op::Incomplete(_) => continue,
-                    };
-                    if let Some(slot) = self.good.get_mut(usize::from(key)) {
-                        *slot = good;
-                    }
-                }
+    fn update(&mut self, ops: Vec<RowOp>) {
+        for op in &ops {
+            let (key, good) = match Op::of(op) {
+                Op::Put(key, value) => (key, Some(value)),
+                Op::Del(key) => (key, None),
+                Op::Incomplete(_) => continue,
+            };
+            if let Some(slot) = self.good.get_mut(usize::from(key)) {
+                *slot = good;
             }
-            RuntimeChange::Ready | RuntimeChange::Unrecognized => {}
         }
-        match self.entry.0.apply(change) {
-            Ok(ops) => self.publish(ops),
-            Err(_) => self.refused = true,
+        let changed = self.entry.0.update(ops);
+        if self.entry_ready {
+            self.publish(changed);
         }
     }
 
@@ -471,7 +431,7 @@ impl RuntimeChanges {
     /// undecodable key marked incomplete and holding the entry's last good row.
     fn converged(state: &State) -> bool {
         let entry = held(&state.entry.0);
-        held(&state.reader.0) == entry
+        held(state.reader.0.view()) == entry
             && state
                 .table
                 .iter()
@@ -521,10 +481,9 @@ impl RuntimeChanges {
                     listed: Vec::new(),
                 };
                 state.changes.clear();
-                if !state.entry.0.ready() {
-                    state.entry_applies(RuntimeChange::Snapshot {
-                        entry: Self::entry(),
-                    });
+                if !state.entry_ready {
+                    state.entry.0 = RuntimeView::default();
+                    state.good.fill(None);
                 }
             }
             Action::DropSubscription { .. } => {
@@ -540,10 +499,7 @@ impl RuntimeChanges {
                 if !(self.broken.sweep_lists_only_decoded && cell == Cell::Undecodable) {
                     listed.push(key);
                 }
-                state.entry_applies(RuntimeChange::Rows {
-                    ops: vec![Op::decoded(key, cell).real()],
-                    at: AT.to_owned(),
-                });
+                state.update(vec![Op::decoded(key, cell).real()]);
             }
             Action::SnapshotEnd { .. } => {
                 let Subscription::Snapshot { listed, .. } =
@@ -551,22 +507,16 @@ impl RuntimeChanges {
                 else {
                     return;
                 };
-                if !state.entry.0.ready() {
-                    state.entry_applies(RuntimeChange::Ready);
+                if !state.entry_ready {
+                    state.entry_ready = true;
                 } else if !self.broken.no_sweep {
-                    let ops = state.entry.0.view().unlisted(KIND, &listed_hosts(&listed));
-                    state.entry_applies(RuntimeChange::Rows {
-                        ops,
-                        at: AT.to_owned(),
-                    });
+                    let ops = state.entry.0.unlisted(KIND, &listed_hosts(&listed));
+                    state.update(ops);
                 }
             }
             Action::Change(key, cell) => {
                 state.changes.remove(0);
-                state.entry_applies(RuntimeChange::Rows {
-                    ops: vec![Op::decoded(key, cell).real()],
-                    at: AT.to_owned(),
-                });
+                state.update(vec![Op::decoded(key, cell).real()]);
             }
             Action::Connect => {
                 if self.broken.fresh_fold_on_connect {
@@ -581,7 +531,6 @@ impl RuntimeChanges {
                     state
                         .entry
                         .0
-                        .view()
                         .snapshot_ops()
                         .iter()
                         .map(|op| Message::Row(Op::of(op))),
@@ -613,7 +562,7 @@ impl RuntimeChanges {
                     return;
                 };
                 *pushed = 0;
-                let ops = outbox.0.take(state.entry.0.view());
+                let ops = outbox.0.take(&state.entry.0);
                 state.reader_applies(RuntimeChange::Rows {
                     ops,
                     at: AT.to_owned(),
@@ -653,7 +602,8 @@ impl Model for RuntimeChanges {
                     subscription: Subscription::Down,
                     changes: Vec::new(),
                     subscription_drops: self.subscription_drops,
-                    entry: Real(RuntimeRows::new()),
+                    entry: Real(RuntimeView::default()),
+                    entry_ready: false,
                     connection: Connection::Off,
                     reader: Real(RuntimeRows::new()),
                     mirror: BTreeMap::new(),
@@ -690,12 +640,11 @@ impl Model for RuntimeChanges {
                 match rows.first() {
                     Some((key, cell)) => actions.push(Action::SnapshotRow(*key, *cell)),
                     None => {
-                        let swept = state.entry.0.ready()
+                        let swept = state.entry_ready
                             && !self.broken.no_sweep
                             && !state
                                 .entry
                                 .0
-                                .view()
                                 .unlisted(KIND, &listed_hosts(listed))
                                 .is_empty();
                         actions.push(Action::SnapshotEnd { swept });
@@ -718,7 +667,7 @@ impl Model for RuntimeChanges {
         }
         match &state.connection {
             Connection::Off => {
-                if state.entry.0.ready() {
+                if state.entry_ready {
                     actions.push(Action::Connect);
                 }
             }
@@ -730,7 +679,7 @@ impl Model for RuntimeChanges {
                 match snapshot.first() {
                     Some(message) => actions.push(Action::Receive(*message)),
                     None if !outbox.0.is_empty() => {
-                        let waiting = outbox.0.clone().take(state.entry.0.view()).len();
+                        let waiting = outbox.0.clone().take(&state.entry.0).len();
                         actions.push(Action::TakeOutbox {
                             coalesced: waiting < usize::from(*pushed),
                         });
@@ -762,7 +711,7 @@ impl Model for RuntimeChanges {
                 !state.drained() || Self::converged(state)
             }),
             Property::always(MIRRORED, |_, state: &State| {
-                state.mirror == held(&state.reader.0)
+                state.mirror == held(state.reader.0.view())
             }),
             Property::always(NO_EMPTY_FLASH, |_, state: &State| !state.flashed),
             Property::always(NO_WRONG_DELETE, |_, state: &State| {
@@ -804,7 +753,7 @@ impl Model for RuntimeChanges {
                 "the reader drains holding an undecodable key's last good row",
                 |_, state: &State| {
                     state.drained()
-                        && held(&state.reader.0)
+                        && held(state.reader.0.view())
                             .values()
                             .any(|(row, incomplete)| *incomplete && row.is_some())
                 },
@@ -825,7 +774,7 @@ const CONVERGED: &str = "once everything drains, the reader's view is the table"
 const MIRRORED: &str = "the mirror of the returned ops equals the reader's view";
 const NO_EMPTY_FLASH: &str = "a ready reader's rows never vanish unless the table emptied";
 const NO_WRONG_DELETE: &str = "no fold deletes a key the table holds and never deleted";
-const NOT_REFUSED: &str = "neither fold refuses its stream";
+const NOT_REFUSED: &str = "the reader accepts the stream";
 const DRAINS: &str = "a state with nothing left to do is drained";
 
 fn cells(table: &[Cell]) -> String {
@@ -869,22 +818,22 @@ fn reads_as(action: Action) -> String {
             format!("table: k{key} written with a document that does not decode")
         }
         Action::Subscribe => {
-            "corrosion: the entry subscribes; the subscription captures the table (Snapshot on the entry's first)".to_owned()
+            "corrosion: the subscription captures the table".to_owned()
         }
         Action::DropSubscription { mid_snapshot } => format!(
             "corrosion: the subscription drops{}",
             if mid_snapshot { " mid-snapshot" } else { "" }
         ),
         Action::SnapshotRow(key, cell) => format!(
-            "producer: snapshot row k{key}={cell:?} -> RuntimeRows::apply(Rows[{:?}])",
+            "producer: snapshot row k{key}={cell:?} -> RuntimeView::update([{:?}])",
             Op::decoded(key, cell)
         ),
         Action::SnapshotEnd { swept } => format!(
-            "producer: end-of-snapshot -> Ready on the first snapshot, else Rows(view.unlisted(listed)){}",
+            "producer: first snapshot ready, or sweep unlisted keys on refresh{}",
             if swept { ", which deletes a key" } else { "" }
         ),
         Action::Change(key, cell) => format!(
-            "producer: change k{key}={cell:?} -> RuntimeRows::apply(Rows[{:?}])",
+            "producer: change k{key}={cell:?} -> RuntimeView::update([{:?}])",
             Op::decoded(key, cell)
         ),
         Action::Connect => {
@@ -927,7 +876,7 @@ fn story(path: &[(State, Option<Action>)]) -> String {
                 outbox
                     .0
                     .clone()
-                    .take(state.entry.0.view())
+                    .take(&state.entry.0)
                     .iter()
                     .map(Op::of)
                     .collect::<Vec<_>>()
@@ -938,12 +887,12 @@ fn story(path: &[(State, Option<Action>)]) -> String {
             "{n:2}. {what}\n    table {} | subscription {subscription} | entry {}{} | reader {connection} {}{} mirror {}",
             cells(&state.table),
             shown(&held(&state.entry.0)),
-            if state.entry.0.ready() {
+            if state.entry_ready {
                 ""
             } else {
                 " (not ready)"
             },
-            shown(&held(&state.reader.0)),
+            shown(&held(state.reader.0.view())),
             if state.reader.0.ready() {
                 ""
             } else {

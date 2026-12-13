@@ -1,10 +1,3 @@
-//! One SQLite read supplies every table of the runtime view. Live telemetry
-//! overlays Machine rows between catalog updates.
-//!
-//! One producer serves every open stream and keeps one [`RuntimeRows`]. It runs while at
-//! least one stream is open. Each stream has a [`RuntimeOutbox`] that tracks keys changed
-//! while the stream is busy sending.
-
 use std::{
     collections::BTreeMap,
     future::Future,
@@ -15,10 +8,9 @@ use std::{
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::{Stream, StreamExt};
-use ployz_core::authority::{Signed, Timestamp, join::JoinApproval};
 use ployz_core::{
     Heard, Machine, MachineId, MachineRow, ManagementAddress, OpaquePayload, Row, RowKind, RowOp,
-    RuntimeChange, RuntimeChangesRequest, RuntimeOutbox, RuntimeRows, synthesize_membership,
+    RuntimeChange, RuntimeChangesRequest, RuntimeOutbox, RuntimeView, synthesize_membership,
 };
 use tokio::sync::{Notify, mpsc, watch};
 use tokio_stream::wrappers::ReceiverStream;
@@ -34,7 +26,6 @@ use crate::{
     runtime_probe,
 };
 
-/// How often the producer reads the local mesh sample.
 const TELEMETRY_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 const REOPEN_RETRY: Duration = Duration::from_secs(1);
 const REOPEN_PATIENCE: Duration = Duration::from_secs(30);
@@ -78,7 +69,7 @@ impl RuntimeChanges {
                 store,
                 sample: move || {
                     let local = local.clone();
-                    async move { local.membership_states().await.ok() }
+                    async move { local.membership_states().await.unwrap_or_default() }
                 },
                 ticks: telemetry_ticks(),
                 probe_interval: runtime_probe::PROBE_INTERVAL,
@@ -108,51 +99,32 @@ fn telemetry_ticks() -> impl Stream<Item = ()> + Send + 'static {
     })
 }
 
-/// Where the producer reads its rows from.
 pub(crate) struct Sources<S, T, P> {
     pub(crate) entry: MachineId,
     pub(crate) store: ReplicatedStore,
-    /// Membership from the mesh; `None` when it cannot be read.
     pub(crate) sample: S,
-    /// When to sample again.
     pub(crate) ticks: T,
     pub(crate) probe_interval: Duration,
-    /// How long to retry a catalog read before every stream ends Unavailable.
     pub(crate) reopen_patience: Duration,
     /// Whether the daemon at an address answers a probe.
     pub(crate) answers: P,
 }
 
-/// The rows every open stream shares, and each stream's outbox.
 struct Shared {
     entry: MachineId,
-    rows: RuntimeRows,
+    rows: RuntimeView,
     /// When the producer applied the newest op that changed a row.
     at: String,
     outboxes: Vec<Weak<Outbox>>,
 }
 
 impl Shared {
-    /// Apply `ops` and hand the ones that changed a row to every open stream.
     fn publish(&mut self, ops: Vec<RowOp>) {
-        if ops.is_empty() {
-            return;
-        }
-        let at = now();
-        let changed = match self.rows.apply(RuntimeChange::Rows {
-            ops,
-            at: at.clone(),
-        }) {
-            Ok(changed) => changed,
-            Err(error) => {
-                tracing::error!(%error, "runtime rows refused the producer's own ops");
-                return;
-            }
-        };
+        let changed = self.rows.update(ops);
         if changed.is_empty() {
             return;
         }
-        self.at = at;
+        self.at = now();
         self.outboxes.retain(|outbox| {
             let Some(outbox) = outbox.upgrade() else {
                 return false;
@@ -183,50 +155,34 @@ impl Drop for Producer {
 }
 
 impl Producer {
-    /// Arm the watch before reading. A concurrent commit causes at most one extra read.
     async fn start<S, SFut, T, P, PFut>(
         sources: Sources<S, T, P>,
         stop: CancellationToken,
     ) -> Result<Arc<Self>, Error>
     where
         S: Fn() -> SFut + Send + 'static,
-        SFut: Future<Output = Option<MembershipStates>> + Send + 'static,
+        SFut: Future<Output = MembershipStates> + Send + 'static,
         T: Stream<Item = ()> + Send + 'static,
         P: Fn(ManagementAddress) -> PFut + Send + 'static,
         PFut: Future<Output = bool> + Send + 'static,
     {
-        let mut updates = sources.store.subscribe();
-        updates.changed().await?;
-        let RuntimeSnapshot {
-            mut machines,
-            tables,
-        } = sources.store.runtime_snapshot().await?;
+        let (
+            updates,
+            RuntimeSnapshot {
+                mut machines,
+                tables,
+            },
+        ) = sources.store.watch_runtime().await?;
         let mut telemetry = (sources.sample)().await;
         let (peers_tx, peers) = watch::channel(Vec::new());
         let (heard_tx, mut heard) = watch::channel(runtime_probe::Heard::default());
-        let mut rows = RuntimeRows::new();
-        for change in [
-            RuntimeChange::Snapshot {
-                entry: sources.entry,
-            },
-            RuntimeChange::Ready,
-        ] {
-            rows.apply(change)
-                .map_err(|error| Error::Protocol(error.to_string()))?;
-        }
         let mut shared = Shared {
             entry: sources.entry,
-            rows,
+            rows: RuntimeView::default(),
             at: now(),
             outboxes: Vec::new(),
         };
-        shared.refresh(
-            &machines,
-            tables,
-            telemetry.as_ref(),
-            &heard.borrow(),
-            &peers_tx,
-        );
+        shared.refresh(&machines, tables, &telemetry, &heard.borrow(), &peers_tx);
         let shared = Arc::new(Mutex::new(shared));
         let (failed, failure) = watch::channel(None);
         let producer = Arc::new(Self {
@@ -285,7 +241,7 @@ impl Producer {
                 shared.lock().expect("runtime rows lock").refresh(
                     &machines,
                     tables,
-                    telemetry.as_ref(),
+                    &telemetry,
                     &heard.borrow_and_update(),
                     &peers_tx,
                 );
@@ -321,12 +277,12 @@ impl Shared {
         &mut self,
         machines: &ReplicatedObservations<Machine, MachineId>,
         mut tables: BTreeMap<RowKind, Vec<RowOp>>,
-        telemetry: Option<&MembershipStates>,
+        telemetry: &MembershipStates,
         heard: &runtime_probe::Heard,
         peers: &watch::Sender<Vec<(MachineId, ManagementAddress)>>,
     ) {
-        let opened = opened_approvals(self.rows.view().machines());
-        let (observations, probed) = machine_rows(machines, &self.entry, telemetry, heard, &opened);
+        let (observations, probed) =
+            machine_rows(machines, &self.entry, telemetry, heard, &self.rows);
         peers.send_if_modified(|current| {
             if *current == probed {
                 return false;
@@ -346,44 +302,20 @@ impl Shared {
                 })
                 .collect();
             ops.extend(rows);
-            ops.extend(self.rows.view().unlisted(kind, &listed));
+            ops.extend(self.rows.unlisted(kind, &listed));
         }
         self.publish(ops);
     }
 }
 
-struct OpenedApproval {
-    approval: Option<Signed<JoinApproval>>,
-    joined_at: Option<Timestamp>,
-}
-
-fn opened_approvals<'a>(
-    rows: impl Iterator<Item = &'a MachineRow>,
-) -> BTreeMap<MachineId, OpenedApproval> {
-    rows.map(|row| {
-        let opened = OpenedApproval {
-            approval: row.machine.join_approval.clone(),
-            joined_at: row.joined_at,
-        };
-        (row.machine.id, opened)
-    })
-    .collect()
-}
-
-/// Each Machine's row, an incomplete mark for each Machine whose row won't decode, and the
-/// peers the entry would call, which the prober asks.
 fn machine_rows(
     snapshot: &ReplicatedObservations<Machine, MachineId>,
     entry: &MachineId,
-    telemetry: Option<&MembershipStates>,
+    telemetry: &MembershipStates,
     heard: &runtime_probe::Heard,
-    opened: &BTreeMap<MachineId, OpenedApproval>,
+    previous: &RuntimeView,
 ) -> (Vec<RowOp>, Vec<(MachineId, ManagementAddress)>) {
-    let observed = synthesize_membership(
-        snapshot.observations.clone(),
-        entry,
-        telemetry.unwrap_or(&MembershipStates::new()),
-    );
+    let observed = synthesize_membership(snapshot.observations.clone(), entry, telemetry);
     let mut ops = Vec::with_capacity(observed.len() + snapshot.incomplete_ids.len());
     let mut probed = Vec::new();
     for observation in observed {
@@ -403,9 +335,9 @@ fn machine_rows(
         } else {
             None
         };
-        let joined_at = match opened.get(&id) {
-            Some(opened) if opened.approval == observation.machine.join_approval => {
-                opened.joined_at
+        let joined_at = match previous.machine(&id) {
+            Some(row) if row.machine.join_approval == observation.machine.join_approval => {
+                row.joined_at
             }
             _ => observation.machine.joined_at(),
         };
@@ -447,11 +379,7 @@ async fn feed(
     let (entry, ops, at) = {
         let mut shared = producer.shared.lock().expect("runtime rows lock");
         shared.outboxes.push(Arc::downgrade(&outbox));
-        (
-            shared.entry,
-            shared.rows.view().snapshot_ops(),
-            shared.at.clone(),
-        )
+        (shared.entry, shared.rows.snapshot_ops(), shared.at.clone())
     };
     let mut messages = vec![RuntimeChange::Snapshot { entry }];
     messages.extend(rows_messages(projected(ops, request), &at));
@@ -478,7 +406,7 @@ async fn feed(
                 .waiting
                 .lock()
                 .expect("outbox lock")
-                .take(shared.rows.view());
+                .take(&shared.rows);
             (ops, shared.at.clone())
         };
         for message in rows_messages(projected(ops, request), &at) {
@@ -550,7 +478,7 @@ pub(crate) async fn open_fixed(
         Sources {
             entry,
             store,
-            sample: || async { None },
+            sample: || async { MembershipStates::new() },
             ticks: futures_util::stream::pending(),
             probe_interval: Duration::from_secs(3600),
             reopen_patience: REOPEN_PATIENCE,

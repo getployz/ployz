@@ -1,9 +1,5 @@
-//! Runtime rows: one snapshot, then keyed row changes, and the fold every reader shares.
-//!
-//! `ployz.runtime.changes.v1` sends `Snapshot`, the rows in batches, `Ready`, then
-//! batches of row ops. [`RuntimeRows`] folds that stream for ployzd, Cloud, the SDK and
-//! the CLI alike, so the snapshot cut, the diff after a reconnect and the rule that an
-//! incomplete row is never a delete live in one place.
+//! A `ployz.runtime.changes.v1` snapshot becomes visible at `Ready`.
+//! An incomplete observation preserves the last good value.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -232,6 +228,20 @@ impl RuntimeView {
             .filter_map(|(_, slot)| slot.row.as_ref())
     }
 
+    /// The last Machine record held for `id`, including a row later marked incomplete.
+    #[must_use]
+    pub fn machine(&self, id: &MachineId) -> Option<&MachineRow> {
+        match self
+            .slots
+            .get(&(RowKind::Machine, id.to_string()))?
+            .row
+            .as_ref()?
+        {
+            Row::Machine(row) => Some(row),
+            Row::Container(_) | Row::Volume(_) | Row::Certificate(_) => None,
+        }
+    }
+
     pub fn machines(&self) -> impl Iterator<Item = &MachineRow> {
         self.rows(RowKind::Machine).filter_map(|row| match row {
             Row::Machine(machine) => Some(machine),
@@ -318,6 +328,12 @@ impl RuntimeView {
     #[must_use]
     pub fn snapshot_ops(&self) -> Vec<RowOp> {
         Self::default().diff(self)
+    }
+
+    /// Apply local observations and return the changes to send to subscribers.
+    /// Readers of a stream use [`RuntimeRows::apply`] to stage reconnects.
+    pub fn update(&mut self, ops: Vec<RowOp>) -> Vec<RowOp> {
+        ops.into_iter().filter_map(|op| self.apply(op)).collect()
     }
 
     /// Apply one op; the op itself when it changed the view.
@@ -427,10 +443,7 @@ impl RuntimeRows {
                     return Err(RowsError::RowsBeforeSnapshot);
                 }
                 self.current.at = Some(at);
-                Ok(ops
-                    .into_iter()
-                    .filter_map(|op| self.current.apply(op))
-                    .collect())
+                Ok(self.current.update(ops))
             }
             RuntimeChange::Unrecognized => Ok(Vec::new()),
             RuntimeChange::Ready => {

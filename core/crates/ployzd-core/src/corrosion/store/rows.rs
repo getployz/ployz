@@ -112,6 +112,14 @@ pub(crate) struct RuntimeSnapshot {
 }
 
 impl ReplicatedStore {
+    pub(crate) async fn watch_runtime(
+        &self,
+    ) -> Result<(crate::corrosion::Subscription, RuntimeSnapshot), Error> {
+        let mut updates = self.subscribe();
+        updates.changed().await?;
+        Ok((updates, self.runtime_snapshot().await?))
+    }
+
     pub(crate) async fn runtime_snapshot(&self) -> Result<RuntimeSnapshot, Error> {
         let (machines, containers, volumes, certificates) = self
             .api
