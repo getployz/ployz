@@ -129,10 +129,7 @@ async fn servers(
             let unanswered = unanswered_live(&machines, &live);
             let mut namespaces = BTreeMap::<MachineId, BTreeSet<Namespace>>::new();
             for container in live
-                .containers
-                .successes
-                .iter()
-                .flat_map(|s| &s.value)
+                .observations()
                 .filter(|container| readable.admits(&container.namespace))
             {
                 namespaces
@@ -253,15 +250,9 @@ pub fn containers_answer<E>(
     service: Option<&ServiceName>,
 ) -> ContainersAnswer {
     let unanswered = unanswered_live(machines, live);
-    let names: BTreeMap<MachineId, &ServerName> = machines
-        .iter()
-        .map(|machine| (machine.machine.id, &machine.machine.name))
-        .collect();
+    let names = server_names(machines);
     let containers = live
-        .containers
-        .successes
-        .iter()
-        .flat_map(|success| &success.value)
+        .observations()
         .filter(|container| {
             container.kind == ContainerKind::ServiceContainer
                 && &container.namespace == namespace
@@ -436,41 +427,16 @@ pub async fn observe_service(
     namespace: &Namespace,
     service: &ServiceName,
 ) -> Result<ServiceCopies, RpcError> {
-    let mut client = session.client()?;
-    session
-        .until_closed(async {
-            let machines = client.machines().await.map_err(RpcError::from)?;
-            let live = client
-                .live_services_from(&machines, EnvironmentValues::Redacted)
-                .await
-                .map_err(RpcError::from)?;
-            let unanswered = unanswered_live(&machines, &live);
-            let names: BTreeMap<MachineId, &ServerName> = machines
-                .iter()
-                .map(|machine| (machine.machine.id, &machine.machine.name))
-                .collect();
-            let copies = copies_of(
-                live.containers
-                    .successes
-                    .iter()
-                    .flat_map(|success| &success.value),
-                &names,
-                namespace,
-                service,
-            );
-            Ok(ServiceCopies {
-                copies,
-                unanswered: machines
-                    .iter()
-                    .filter(|machine| unanswered.contains(&machine.machine.id))
-                    .map(|machine| ServerRef {
-                        machine: machine.machine.id,
-                        name: machine.machine.name.clone(),
-                    })
-                    .collect(),
-            })
-        })
-        .await
+    let (machines, live) = listings(session).await?;
+    Ok(ServiceCopies {
+        copies: copies_of(
+            live.observations(),
+            &server_names(&machines),
+            namespace,
+            service,
+        ),
+        unanswered: unanswered_servers(&machines, &live),
+    })
 }
 
 /// The mounts of one Namespace's Service Containers as each Server lists them now, and
@@ -492,6 +458,22 @@ pub async fn observe_namespace(
     session: &Session,
     namespace: &Namespace,
 ) -> Result<NamespaceContainers, RpcError> {
+    let (machines, live) = listings(session).await?;
+    Ok(NamespaceContainers {
+        answered: live
+            .containers
+            .successes
+            .iter()
+            .map(|success| success.machine_id)
+            .collect(),
+        containers: HeldContainer::listed(namespace, live.observations()),
+        unanswered: unanswered_servers(&machines, &live),
+    })
+}
+
+async fn listings(
+    session: &Session,
+) -> Result<(Vec<MachineObservation>, LiveServices<RpcError>), RpcError> {
     let mut client = session.client()?;
     session
         .until_closed(async {
@@ -500,25 +482,31 @@ pub async fn observe_namespace(
                 .live_services_from(&machines, EnvironmentValues::Redacted)
                 .await
                 .map_err(RpcError::from)?;
-            let unanswered = unanswered_live(&machines, &live);
-            let successes = live.containers.successes;
-            Ok(NamespaceContainers {
-                answered: successes.iter().map(|success| success.machine_id).collect(),
-                containers: HeldContainer::listed(
-                    namespace,
-                    successes.iter().flat_map(|success| &success.value),
-                ),
-                unanswered: machines
-                    .iter()
-                    .filter(|machine| unanswered.contains(&machine.machine.id))
-                    .map(|machine| ServerRef {
-                        machine: machine.machine.id,
-                        name: machine.machine.name.clone(),
-                    })
-                    .collect(),
-            })
+            Ok((machines, live))
         })
         .await
+}
+
+fn server_names(machines: &[MachineObservation]) -> BTreeMap<MachineId, &ServerName> {
+    machines
+        .iter()
+        .map(|machine| (machine.machine.id, &machine.machine.name))
+        .collect()
+}
+
+fn unanswered_servers(
+    machines: &[MachineObservation],
+    live: &LiveServices<RpcError>,
+) -> Vec<ServerRef> {
+    let unanswered = unanswered_live(machines, live);
+    machines
+        .iter()
+        .filter(|machine| unanswered.contains(&machine.machine.id))
+        .map(|machine| ServerRef {
+            machine: machine.machine.id,
+            name: machine.machine.name.clone(),
+        })
+        .collect()
 }
 
 fn copies_of<'a>(

@@ -176,10 +176,7 @@ impl ClientExt for Client {
             .await
             .map_err(RpcError::from)?;
         let services: BTreeSet<_> = live
-            .containers
-            .successes
-            .iter()
-            .flat_map(|success| &success.value)
+            .observations()
             .map(ContainerObservation::identity)
             .collect();
         // A Machine already marked down is left out, as the Deploy's prune leaves it.
