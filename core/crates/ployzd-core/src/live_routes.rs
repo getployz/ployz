@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, HashMap},
     future::Future,
     net::SocketAddr,
     pin::Pin,
@@ -333,19 +333,18 @@ impl Watch {
             .collect()
     }
 
-    fn settled(&self, (asked, since): &(Instant, BTreeMap<MachineId, u64>)) -> bool {
-        let fresh = self.lanes.iter().all(|(proxy, lane)| {
+    fn settled(&self, asked: Instant, since: &BTreeMap<MachineId, u64>) -> bool {
+        self.lanes.iter().all(|(proxy, lane)| {
             let state = lock(&lane.state);
             let refreshed = state
                 .newest
                 .as_ref()
-                .is_some_and(|read| read.sent + REFRESH > *asked);
+                .is_some_and(|read| read.sent + REFRESH > asked);
             state.readers.get(&self.id).is_none_or(|reader| {
                 reader.satisfied && refreshed
                     || since.get(proxy).is_none_or(|was| reader.delivered > *was)
             })
-        });
-        fresh && self.heard().values().all(|heard| *heard != Heard::Waiting)
+        })
     }
 
     pub(crate) fn satisfied(&self, proxy: &MachineId, satisfied: bool) {
@@ -651,55 +650,46 @@ pub struct Waits {
 #[derive(Default)]
 struct Kept {
     waits: HashMap<u64, KeptWait>,
-    next: u64,
     sweeping: bool,
     swept: Arc<Notify>,
 }
 
 struct KeptWait {
     watch: Watch,
-    service: QualifiedService,
-    asked: Asked,
-    until: Instant,
     idle_since: Option<Instant>,
 }
 
 impl KeptWait {
     fn ends(&self) -> Instant {
-        self.idle_since
-            .map_or(self.until, |idle| self.until.min(idle + READER_TTL))
+        self.idle_since.map_or(self.watch.deadline, |idle| {
+            self.watch.deadline.min(idle + READER_TTL)
+        })
     }
 }
 
 /// A poll in flight. A poll that returns leaves its readers idle for the next one;
 /// one dropped before it returns, or that ran into its deadline, ends them.
-struct Polling {
-    kept: Arc<Mutex<Kept>>,
-    readers: Vec<u64>,
+struct Polling<'a> {
+    waits: &'a Waits,
+    readers: Vec<(u64, BTreeMap<MachineId, u64>)>,
     returned: bool,
 }
 
-impl Drop for Polling {
+impl Drop for Polling<'_> {
     fn drop(&mut self) {
-        let mut kept = lock(&self.kept);
+        let mut kept = lock(&self.waits.kept);
         let now = Instant::now();
-        for reader in &self.readers {
-            let ended = match kept.waits.get_mut(reader) {
-                Some(wait) if self.returned && now < wait.until => {
-                    wait.watch.polled(false);
-                    if wait.watch.polls == 0 {
-                        wait.idle_since = Some(now);
-                    }
-                    false
-                }
-                Some(wait) => {
-                    wait.watch.polled(false);
-                    wait.watch.polls == 0
-                }
-                None => false,
+        for (reader, _) in &self.readers {
+            let Some(wait) = kept.waits.get_mut(reader) else {
+                continue;
             };
-            if ended {
-                kept.waits.remove(reader);
+            wait.watch.polled(false);
+            if wait.watch.polls == 0 {
+                if self.returned && now < wait.watch.deadline {
+                    wait.idle_since = Some(now);
+                } else {
+                    kept.waits.remove(reader);
+                }
             }
         }
         kept.swept.notify_one();
@@ -722,32 +712,60 @@ impl Waits {
         proxies: &[Proxy],
         within: Duration,
     ) -> Vec<(RouteToken, BTreeMap<MachineId, Heard>)> {
-        let readers = self.start(questions, proxies);
         let asked = Instant::now();
-        let since: Vec<_> = {
-            let kept = lock(&self.kept);
+        let mut end = asked;
+        let readers = {
+            let mut kept = lock(&self.kept);
+            let mut readers = Vec::with_capacity(questions.len());
+            for question in questions {
+                let watch = self.keep(&mut kept, question, proxies, asked);
+                watch.polled(true);
+                end = end.max(watch.deadline);
+                readers.push((watch.id, watch.delivered()));
+            }
+            if !kept.sweeping {
+                kept.sweeping = true;
+                tokio::spawn(self.clone().sweep());
+            }
+            kept.swept.notify_one();
             readers
-                .iter()
-                .map(|reader| {
-                    let delivered = kept
-                        .waits
-                        .get(reader)
-                        .map(|wait| wait.watch.delivered())
-                        .unwrap_or_default();
-                    (asked, delivered)
-                })
-                .collect()
         };
-        let kept = Arc::clone(&self.kept);
-        self.read_until(readers, within, move |readers| {
-            let kept = lock(&kept);
-            readers.iter().zip(&since).all(|(reader, since)| {
-                kept.waits
-                    .get(reader)
-                    .is_none_or(|wait| wait.watch.settled(since))
-            })
-        })
-        .await
+        let mut polling = Polling {
+            waits: self,
+            readers,
+            returned: false,
+        };
+        let end = end.min(asked + within.min(READ_BOUND));
+        loop {
+            let mut changed = Vec::new();
+            let mut answers = Vec::with_capacity(polling.readers.len());
+            {
+                let kept = lock(&self.kept);
+                for (reader, since) in &polling.readers {
+                    let token = RouteToken {
+                        observer: self.observer,
+                        reader: *reader,
+                    };
+                    let heard = kept.waits.get(reader).map_or_else(BTreeMap::new, |wait| {
+                        let delivered = wait.watch.settled(asked, since);
+                        let heard = wait.watch.heard();
+                        if !delivered || heard.values().any(|answer| *answer == Heard::Waiting) {
+                            changed.push(Box::pin(wait.watch.changed()));
+                        }
+                        heard
+                    });
+                    answers.push((token, heard));
+                }
+            }
+            if changed.is_empty() || Instant::now() >= end {
+                polling.returned = true;
+                return answers;
+            }
+            tokio::select! {
+                _ = futures_util::future::select_all(changed) => {}
+                () = tokio::time::sleep_until(end) => {}
+            }
+        }
     }
 
     pub(crate) async fn read_out(
@@ -758,31 +776,20 @@ impl Waits {
         confirms: impl Fn(&Heard) -> bool,
         done: impl Fn(&BTreeMap<MachineId, Heard>) -> bool,
     ) -> BTreeMap<MachineId, Heard> {
-        let question = RouteQuestion {
-            token: None,
-            service,
-            asked,
-            satisfied: BTreeSet::new(),
-            budget_ms: millis(OUT_BUDGET),
-            proxies: BTreeSet::new(),
-        };
-        let readers = self.start(vec![question], proxies);
-        let _polling = self.polling(&readers);
         let cap = Instant::now() + OUT_BUDGET;
+        let mut watch = self.live.watch(
+            proxies.iter().copied(),
+            BTreeMap::from([(service, asked)]),
+            cap,
+        );
+        watch.polled(true);
         loop {
-            let (heard, changed, end) = {
-                let kept = lock(&self.kept);
-                let Some(wait) = readers.first().and_then(|reader| kept.waits.get(reader)) else {
-                    return BTreeMap::new();
-                };
-                let changed = wait.watch.changed();
-                let heard = wait.watch.heard();
-                for (proxy, heard) in &heard {
-                    wait.watch.satisfied(proxy, confirms(heard));
-                }
-                let end = wait.watch.counted_until().map_or(cap, |end| end.min(cap));
-                (heard, changed, end)
-            };
+            let changed = watch.changed();
+            let heard = watch.heard();
+            for (proxy, heard) in &heard {
+                watch.satisfied(proxy, confirms(heard));
+            }
+            let end = watch.counted_until().map_or(cap, |end| end.min(cap));
             if done(&heard) || Instant::now() >= end {
                 return heard;
             }
@@ -793,97 +800,13 @@ impl Waits {
         }
     }
 
-    fn start(&self, questions: Vec<RouteQuestion>, proxies: &[Proxy]) -> Vec<u64> {
-        let mut kept = lock(&self.kept);
-        let now = Instant::now();
-        let readers = questions
-            .into_iter()
-            .map(|question| self.keep(&mut kept, question, proxies, now))
-            .collect();
-        if !kept.sweeping {
-            kept.sweeping = true;
-            tokio::spawn(self.clone().sweep());
-        }
-        readers
-    }
-
-    fn polling(&self, readers: &[u64]) -> Polling {
-        let mut kept = lock(&self.kept);
-        for reader in readers {
-            if let Some(wait) = kept.waits.get_mut(reader) {
-                wait.watch.polled(true);
-                wait.idle_since = None;
-            }
-        }
-        Polling {
-            kept: Arc::clone(&self.kept),
-            readers: readers.to_vec(),
-            returned: false,
-        }
-    }
-
-    async fn read_until(
+    fn keep<'a>(
         &self,
-        readers: Vec<u64>,
-        within: Duration,
-        done: impl Fn(&[u64]) -> bool,
-    ) -> Vec<(RouteToken, BTreeMap<MachineId, Heard>)> {
-        let mut polling = self.polling(&readers);
-        let until = {
-            let kept = lock(&self.kept);
-            readers
-                .iter()
-                .filter_map(|reader| kept.waits.get(reader).map(|wait| wait.until))
-                .max()
-        };
-        let now = Instant::now();
-        let end = until.map_or(now, |until| until.min(now + within.min(READ_BOUND)));
-        loop {
-            let (heard, changed): (Vec<_>, Vec<_>) = {
-                let kept = lock(&self.kept);
-                readers
-                    .iter()
-                    .map(|reader| {
-                        kept.waits.get(reader).map_or_else(
-                            || (BTreeMap::new(), None),
-                            |wait| (wait.watch.heard(), Some(Box::pin(wait.watch.changed()))),
-                        )
-                    })
-                    .unzip()
-            };
-            if done(&readers) || Instant::now() >= end {
-                polling.returned = true;
-                return readers
-                    .iter()
-                    .zip(heard)
-                    .map(|(reader, heard)| {
-                        let token = RouteToken {
-                            observer: self.observer,
-                            reader: *reader,
-                        };
-                        (token, heard)
-                    })
-                    .collect();
-            }
-            let changed: Vec<_> = changed.into_iter().flatten().collect();
-            if changed.is_empty() {
-                tokio::time::sleep_until(end).await;
-                continue;
-            }
-            tokio::select! {
-                _ = futures_util::future::select_all(changed) => {}
-                () = tokio::time::sleep_until(end) => {}
-            }
-        }
-    }
-
-    fn keep(
-        &self,
-        kept: &mut Kept,
+        kept: &'a mut Kept,
         question: RouteQuestion,
         roster: &[Proxy],
         now: Instant,
-    ) -> u64 {
+    ) -> &'a mut Watch {
         let RouteQuestion {
             token,
             service,
@@ -898,46 +821,36 @@ impl Waits {
             .copied()
             .collect();
         let until = now + Duration::from_millis(u64::from(budget_ms)).min(BUDGET);
+        let question = BTreeMap::from([(service, asked)]);
         let reused = token
             .filter(|token| token.observer == self.observer)
             .map(|token| token.reader)
             .filter(|reader| {
-                kept.waits.get(reader).is_some_and(|wait| {
-                    now < wait.ends() && wait.service == service && wait.asked == asked
-                })
+                kept.waits
+                    .get(reader)
+                    .is_some_and(|wait| now < wait.ends() && wait.watch.question == question)
             });
-        let reader = reused.unwrap_or_else(|| {
-            let reader = kept.next;
-            kept.next += 1;
-            let watch = self.live.watch(
-                proxies.iter().copied(),
-                BTreeMap::from([(service.clone(), asked.clone())]),
-                until,
-            );
-            kept.waits.insert(
-                reader,
-                KeptWait {
-                    watch,
-                    service,
-                    asked,
-                    until,
-                    idle_since: None,
-                },
-            );
-            reader
-        });
-        if let Some(wait) = kept.waits.get_mut(&reader) {
-            let until = until.min(wait.until);
+        let wait = if let Some(reader) = reused {
+            let wait = kept
+                .waits
+                .get_mut(&reader)
+                .expect("matched an active reader");
+            wait.watch.end_at(until.min(wait.watch.deadline));
             wait.watch.proxies(proxies.iter().copied());
-            wait.watch.end_at(until);
-            wait.until = until;
-            for proxy in proxies {
-                wait.watch
-                    .satisfied(&proxy.id, satisfied.contains(&proxy.id));
-            }
+            wait.idle_since = None;
+            wait
+        } else {
+            let watch = self.live.watch(proxies.iter().copied(), question, until);
+            kept.waits.entry(watch.id).or_insert(KeptWait {
+                watch,
+                idle_since: None,
+            })
+        };
+        for proxy in proxies {
+            wait.watch
+                .satisfied(&proxy.id, satisfied.contains(&proxy.id));
         }
-        kept.swept.notify_one();
-        reader
+        &mut wait.watch
     }
 
     async fn sweep(self) {

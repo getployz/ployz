@@ -885,8 +885,21 @@ async fn a_reused_token_keeps_its_earlier_expiry() {
         .unwrap();
 
     assert_eq!(again, token);
-    let until = waits.kept.lock().unwrap().waits[&token.reader].until;
-    assert_eq!(until, start + Duration::from_secs(10));
+    // Keep polling inside the idle limit with a longer budget. The original
+    // expiry still ends the wait, so a later poll must start a fresh read.
+    for second in [4, 8, 10] {
+        tokio::time::sleep_until(start + Duration::from_secs(second)).await;
+        let [(next, _)] = waits
+            .read(
+                vec![asking(Some(token), 60_000)],
+                &[proxy],
+                Duration::from_secs(1),
+            )
+            .await
+            .try_into()
+            .unwrap();
+        assert_eq!(next == token, second < 10);
+    }
 }
 
 #[tokio::test(start_paused = true)]
