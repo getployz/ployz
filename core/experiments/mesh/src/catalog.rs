@@ -7,7 +7,9 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use ployz_core::{
     CADDY_ADMIN_ENV, ContainerKind, ContainerObservation, DockerVolume, DockerVolumeName, Machine,
-    MachineSubnet, QualifiedService, SIGNED_SERVICE_KEY_PREFIX, signed_service_key,
+    MachineSubnet, QualifiedService, SIGNED_SERVICE_KEY_PREFIX, SealingPublicKey,
+    authority::{RecordDigest, bucket},
+    signed_service_key,
 };
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -376,6 +378,34 @@ fn receipt(name: &str) -> bool {
     name.starts_with("session-signed/") || name.starts_with("session-version/")
 }
 
+const BUCKET: &str = "backup_bucket/";
+
+pub fn backup_key(generation: u64, digest: RecordDigest) -> String {
+    format!("{BUCKET}{generation:020}/{digest}")
+}
+
+// Admission stays with the Machine that took the signed offer. Its signer
+// may have been removed since. Bind its accepted record to this Cluster.
+fn check_bucket(db: &Connection, name: &str, reg: &Register) -> Result<()> {
+    let Some(Cell::Text(text)) = &reg.value else {
+        bail!("an installed backup record cannot be withdrawn")
+    };
+    let cluster: String = db.query_row(
+        "SELECT value FROM cluster WHERE key='sealing_public_key'",
+        [],
+        |r| r.get(0),
+    )?;
+    let installed = bucket::installed(
+        &serde_json::from_str(text)?,
+        SealingPublicKey::try_from(cluster)?,
+    )?;
+    ensure!(
+        name == backup_key(installed.record.generation, installed.digest),
+        "backup destination differs from its approval"
+    );
+    Ok(())
+}
+
 fn check_declaration(db: &Connection, kind: &str, name: &str, reg: &Register) -> Result<()> {
     ensure!(
         reg.revision > 0
@@ -403,6 +433,8 @@ fn check_declaration(db: &Connection, kind: &str, name: &str, reg: &Register) ->
                     reg.value == Some(Cell::Integer(1)),
                     "cannot withdraw a signed service"
                 );
+            } else if name.starts_with(BUCKET) {
+                check_bucket(db, name, reg)?;
             } else if receipt(name) {
                 ensure!(
                     matches!(reg.value,Some(Cell::Integer(time)) if time>0),

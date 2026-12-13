@@ -309,7 +309,6 @@ fn registration_upsert(row: &RegisterRow) -> Result<Statement, Error> {
 }
 
 pub const SEALING_PUBLIC_KEY_CLUSTER_KEY: &str = "sealing_public_key";
-const BACKUP_BUCKET_PREFIX: &str = "backup_bucket/";
 #[cfg(any(test, feature = "test-support"))]
 pub(super) const SEALING_AWAITS_RECOVERY_CLUSTER_KEY: &str = "sealing_awaits_recovery";
 
@@ -554,7 +553,7 @@ impl ReplicatedStore {
             .execute([Statement::new(
                 "INSERT INTO cluster (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
                 [
-                    json!(format!("{BACKUP_BUCKET_PREFIX}{generation:020}/{digest}")),
+                    json!(ployz_mesh_lab::catalog::backup_key(generation, digest)),
                     json!(stored),
                 ],
             )])

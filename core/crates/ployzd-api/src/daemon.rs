@@ -954,15 +954,10 @@ mod tests {
             .request_machine_upgrade(ployz_core::OpaquePayload::default())
             .await
             .unwrap_err();
-        let bucket = client
-            .set_backup_bucket(ployz_core::OpaquePayload::default())
-            .await
-            .unwrap_err();
         for (refusal, path) in [
             (roster, op::Leave::PATH),
             (key, op::GenerateSealingKey::PATH),
             (upgrade, op::RequestMachineUpgrade::PATH),
-            (bucket, op::SetBackupBucket::PATH),
         ] {
             assert_eq!(refusal.code(), tonic::Code::FailedPrecondition, "{refusal}");
             let details = ployz_core::status_details(refusal.details()).unwrap();
@@ -1292,11 +1287,15 @@ exit 0
         let daemon = start(config).await.unwrap();
         assert_eq!(describe(&socket).await.machine_id, first.machine_id);
         let reported = ployzd_core::host_facts::local_runtime(&data_dir).await;
+        for path in [op::SetBackupBucket::PATH, op::KeepKeyCopy::PATH] {
+            let capability = ployz_core::capability_of(path).unwrap();
+            assert!(reported.capabilities.contains(capability));
+            assert!(first.supports(capability));
+        }
         for path in [
             op::Leave::PATH,
             op::GenerateSealingKey::PATH,
             op::RequestMachineUpgrade::PATH,
-            op::SetBackupBucket::PATH,
         ] {
             assert!(
                 !reported

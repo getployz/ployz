@@ -33,8 +33,6 @@ pub fn advertised(capability: &str) -> bool {
             | ployz_core::SHARE_SEALING_KEY_CAPABILITY
             | ployz_core::RECOVER_SEALING_KEY_CAPABILITY
             | ployz_core::RECOVER_WITH_COPY_CAPABILITY
-            | ployz_core::SET_BACKUP_BUCKET_CAPABILITY
-            | ployz_core::KEEP_KEY_COPY_CAPABILITY
     )
 }
 

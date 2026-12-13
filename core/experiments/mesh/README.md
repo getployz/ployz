@@ -237,7 +237,10 @@ the gap in measurements afterward. A new `verify-cluster update` would
 install a different daemon.
 
 This experiment requires a pinned group of existing servers. It refuses to
-change membership, version, backup destination or sealing keys. The staged
+change membership, version or sealing keys. A Machine can still accept a
+signed backup destination. It shares the approved record with the fixed
+group. Each holder keeps its own generation floor. Removing a signer does
+not revoke an already accepted destination. The staged
 daemon checks every Machine's local record against its own read-only copy
 before it signs. Finish any enrollment or reset, settle the same trusted
 roster everywhere and complete any outstanding key distribution first.

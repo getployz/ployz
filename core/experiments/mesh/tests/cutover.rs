@@ -487,6 +487,22 @@ fn the_local_daemon_cannot_change_a_binding_or_publish_someone_elses_rows() -> R
     Ok(())
 }
 
+fn install_pair(lab: &Lab) -> Result<[Connection; 2]> {
+    lab.collect()?;
+    run(lab.cli.path(), "commit")?;
+    lab.deliver()?;
+    for dir in &lab.servers {
+        run(dir, "install")?;
+    }
+    let [one, two] = &lab.servers;
+    for dir in [one, two] {
+        run(dir, "provision")?;
+    }
+    let a = catalog::connect(&one.join(catalog::DATABASE))?;
+    let b = catalog::connect(&two.join(catalog::DATABASE))?;
+    Ok([a, b])
+}
+
 #[test]
 fn receipts_keep_the_first_admission_even_after_a_later_republication() -> Result<()> {
     let lab = Lab::new()?;
@@ -495,21 +511,11 @@ fn receipts_keep_the_first_admission_even_after_a_later_republication() -> Resul
         Connection::open(dir.join("legacy.db"))?
             .execute("INSERT INTO cluster VALUES(?1,100)", [imported])?;
     }
-    lab.collect()?;
-    run(lab.cli.path(), "commit")?;
-    lab.deliver()?;
-    for dir in &lab.servers {
-        run(dir, "install")?;
-    }
+    let [mut a, mut b] = install_pair(&lab)?;
     let plan = Plan::load(&lab.servers[0])?;
     let [one, two] = &lab.servers;
     let left = &plan.own(one)?.member;
     let right = &plan.own(two)?.member;
-    for dir in [one, two] {
-        run(dir, "provision")?;
-    }
-    let mut a = catalog::connect(&one.join(catalog::DATABASE))?;
-    let mut b = catalog::connect(&two.join(catalog::DATABASE))?;
     catalog::edit(&mut a, |tx| {
         tx.execute("UPDATE cluster SET value=150 WHERE key=?1", [imported])?;
         Ok(())
@@ -722,5 +728,90 @@ fn preparation_refuses_an_inventory_that_would_never_reach_peers() -> Result<()>
     drop(db);
     refused(owner, "prepare", "oversize")?;
     assert!(!owner.join("ready.json").exists());
+    Ok(())
+}
+
+#[test]
+fn an_installed_backup_destination_survives_its_owner_and_cannot_change_generation() -> Result<()> {
+    use ployz_core::{
+        PlatformPurpose, SealingPublicKey,
+        authority::{BucketApproval, BucketRecord, Signed, Signer, SignerKey, Timestamp, bucket},
+    };
+    let lab = Lab::new()?;
+    let cluster = SealingPublicKey::from_bytes([7; 32]);
+    for dir in &lab.servers {
+        Connection::open(dir.join("legacy.db"))?.execute(
+            "INSERT INTO cluster VALUES('sealing_public_key',?1)",
+            [cluster.to_string()],
+        )?;
+    }
+    let [mut a, mut b] = install_pair(&lab)?;
+    let [one, two] = &lab.servers;
+    let plan = Plan::load(one)?;
+    let left = &plan.own(one)?.member;
+    let right = &plan.own(two)?.member;
+    let signer = Signer::from_seed(&[5; 32]);
+    let record = BucketRecord {
+        cluster,
+        generation: 7,
+        endpoint: "https://bucket.test".parse()?,
+        bucket: "backups".into(),
+        region: "auto".into(),
+        credentials: ployz_core::seal_platform(
+            &cluster,
+            PlatformPurpose::BackupBucket,
+            b"fixture",
+        )?,
+        issued_at: Timestamp::now(),
+        signer: SignerKey::Device(signer.public().into()),
+    };
+    let approval = BucketApproval::Signed(Signed::sign(&record, &signer)?);
+    let digest = bucket::installed(&approval, cluster)?.digest;
+    let key = format!("backup_bucket/{:020}/{digest}", record.generation);
+    let value = serde_json::to_string(&approval)?;
+    let install = |db: &mut Connection, key: &str, body: &str| {
+        catalog::edit(db, |tx| {
+            tx.execute("INSERT INTO cluster VALUES(?1,?2)", (key, body))?;
+            Ok(())
+        })
+    };
+    let other = BucketRecord {
+        cluster: SealingPublicKey::from_bytes([6; 32]),
+        ..record
+    };
+    let foreign = BucketApproval::Signed(Signed::sign(&other, &signer)?);
+    let digest_elsewhere = bucket::installed(&foreign, other.cluster)?.digest;
+    assert!(
+        install(
+            &mut a,
+            &catalog::backup_key(other.generation, digest_elsewhere),
+            &serde_json::to_string(&foreign)?,
+        )
+        .is_err()
+    );
+    install(&mut a, &key, &value)?;
+    let published = catalog::snapshot(&a, left)?.1;
+    drop(a);
+    catalog::project(&mut b, left, published.clone())?;
+    drop(b);
+    let mut b = catalog::connect(&two.join(catalog::DATABASE))?;
+    assert_eq!(catalog::project(&mut b, left, published)?, Applied::Same);
+    assert!(install(&mut b, &format!("backup_bucket/{:020}/{digest}", 8), &value).is_err());
+    assert!(
+        catalog::edit(&mut b, |tx| {
+            tx.execute("DELETE FROM cluster WHERE key=?1", [&key])?;
+            Ok(())
+        })
+        .is_err()
+    );
+    let stored: String = b.query_row("SELECT value FROM cluster WHERE key=?1", [&key], |r| {
+        r.get(0)
+    })?;
+    assert_eq!(stored, value);
+    assert!(
+        catalog::snapshot(&b, right)?
+            .1
+            .contains_key(&format!("f/cluster/{key}"))
+    );
     Ok(())
 }
