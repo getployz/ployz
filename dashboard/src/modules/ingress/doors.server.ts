@@ -249,16 +249,6 @@ export const switchAsked = Effect.fn("IngressDoors.asked")(function* (organizati
 });
 
 /**
- * The review before a human confirms: the moves the Servers showed, the custom domains that stay and need their DNS
- * repointed, and why the lists may be short when the Servers didn't all answer.
- */
-export const reviewSwitch = Effect.fn("IngressDoors.review")(function* (organizationId: string, to: DoorsWant) {
-  const looked = yield* switchSeen(organizationId, to);
-  const { setup, hosted, moving, kept } = looked;
-  return { moves: moving.map(({ from, to: next }) => ({ from, to: next })), kept, zone: setup?.zone ?? null, hostedName: hosted, gap: switchGap(looked) };
-});
-
-/**
  * The full review page's plan: every address the Store holds, deployed or not, with its new name or DNS record, the
  * servers whose ports change, and what redeploys. The gap is the one the switch itself stops on.
  */

@@ -174,19 +174,6 @@ export const closeStaleServiceMoves = Effect.fn("ServiceMove.closeStale")(functi
   return { failed: pending, unknown: running };
 });
 
-export const latestServiceMove = Effect.fn("ServiceMove.latest")(function* (
-  organizationId: string,
-  subject: { readonly environment: string; readonly service: string },
-) {
-  const { drizzle } = yield* Database;
-  const [row] = yield* drizzle.select().from(serviceMove).where(and(
-    eq(serviceMove.organizationId, organizationId),
-    eq(serviceMove.environmentId, subject.environment),
-    eq(serviceMove.service, subject.service),
-  )).orderBy(desc(serviceMove.requestedAt), desc(serviceMove.id)).limit(1);
-  return row === undefined ? null : progressOf(row);
-});
-
 export const latestEnvironmentServiceMoves = Effect.fn("ServiceMove.latestByEnvironment")(function* (
   organizationId: string,
   environmentId: string,

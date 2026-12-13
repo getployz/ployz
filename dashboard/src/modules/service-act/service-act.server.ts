@@ -311,14 +311,6 @@ export const serviceOperations = Effect.fn("ServiceAct.operations")(function* (
   return (yield* actsOf(organizationId, subject, attempt, limit)).map(operationOf);
 });
 
-export const latestServiceAct = Effect.fn("ServiceAct.latest")(function* (
-  organizationId: string,
-  subject: { readonly environment: string; readonly service: string },
-) {
-  const [row] = yield* actsOf(organizationId, subject, null, 1);
-  return row === undefined ? null : progressOf(row);
-});
-
 export const latestEnvironmentServiceActs = Effect.fn("ServiceAct.latestByEnvironment")(function* (
   organizationId: string,
   environmentId: string,

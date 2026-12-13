@@ -4,7 +4,7 @@ import { findService } from "#/modules/config-store/store-lookup.server";
 import { moveService } from "#/modules/operations/operations.server";
 import { requireAccess } from "#/modules/organization/access.server";
 import { EnvironmentMoveSubject, MoveServiceInput } from "#/modules/service-move/service-move";
-import { latestEnvironmentServiceMoves, latestServiceMove, moveChoices } from "#/modules/service-move/service-move.server";
+import { latestEnvironmentServiceMoves, moveChoices } from "#/modules/service-move/service-move.server";
 import { Conflict, NotFound } from "#/server/public-error";
 import { authenticated, callerMiddleware, runActor, strictValidator } from "#/server/tanstack";
 
@@ -13,14 +13,6 @@ const ServiceSubject = Schema.Struct({
   environmentId: Schema.NonEmptyString,
   service: Schema.NonEmptyString,
 });
-
-export const latestServiceMoveServerFn = createServerFn({ method: "GET" })
-  .middleware(authenticated)
-  .validator(strictValidator(ServiceSubject))
-  .handler(({ context, data }) => runActor(context, Effect.gen(function* () {
-    const { organization } = yield* requireAccess(context.actor, data.organizationSlug, "project:read");
-    return yield* latestServiceMove(organization.id, { environment: data.environmentId, service: data.service });
-  })));
 
 export const latestEnvironmentServiceMovesServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)

@@ -5,7 +5,7 @@ import { asTestDouble } from "#/lib/test-double";
 import type { ConfigStore } from "@ployz/sdk";
 import { CloudStore } from "#/modules/config-store/store-sdk.server";
 import { endClusterIngress } from "#/modules/ingress/cloudflare.cluster-gone.server";
-import { closeDoorsRun, closedFounding, closeStaleDoors, bindDoorsRun, executeDoorsOnce, requestDoorsSwitch, reviewSwitch } from "#/modules/ingress/doors.server";
+import { closeDoorsRun, closedFounding, closeStaleDoors, bindDoorsRun, executeDoorsOnce, requestDoorsSwitch, switchAsked } from "#/modules/ingress/doors.server";
 import { OrganizationRuntime, type ScopedRuntimeClientSession } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import { GithubAuthority } from "#/modules/github/github-authority.server";
@@ -227,12 +227,18 @@ const owning = (routes: Route[], domains: Route[] = routes): typeof storeViews =
   ? { domains: domains.map((route) => ({ ...route, service: "shop" })) }
   : noOwners({ query });
 
+/** What the switch asks a person to confirm: the generated names it moves and the custom domains that stay. */
+const review = async (to: "public" | "tunnel") => {
+  const { preview } = await run(switchAsked(ORG, to));
+  return { moves: preview.hostnames, kept: preview.kept, zone: preview.zone, hostedName: preview.hostedName };
+};
+
 it("leaves a custom domain spelled like a generated name where it is on the way back, and names it in the review", async () => {
   await setup("active");
   await hosted();
   session = answering((doors) => doors, Effect.succeed({ ...EMPTY_FRAME, containers: [serving("shop.example.com")] }));
   storeViews = owning([{ kind: "custom", hostname: "shop.example.com" }]);
-  expect(await run(reviewSwitch(ORG, "public"))).toEqual({ moves: [], kept: ["shop.example.com"], zone: "example.com", hostedName: "acme.ployz.test", gap: null });
+  expect(await review("public")).toEqual({ moves: [], kept: ["shop.example.com"], zone: "example.com", hostedName: "acme.ployz.test" });
   const request = await asked("public");
   expect(await run(executeDoorsOnce(request, RUN))).toMatchObject({ state: "finished" });
   expect(sets).toEqual([["public", "tunnel"], ["public"]]);
@@ -244,20 +250,20 @@ it("classifies a published name by the Deployment that put it there, not by Work
   await hosted();
   session = answering((doors) => doors, Effect.succeed({ ...EMPTY_FRAME, containers: [serving("shop.example.com"), serving("shop.example.org")] }));
   storeViews = owning([{ kind: "custom", hostname: "shop.example.com" }, { kind: "custom", hostname: "shop.example.org" }], []);
-  expect(await run(reviewSwitch(ORG, "public"))).toEqual({ moves: [], kept: ["shop.example.com", "shop.example.org"], zone: "example.com", hostedName: "acme.ployz.test", gap: null });
+  expect(await review("public")).toEqual({ moves: [], kept: ["shop.example.com", "shop.example.org"], zone: "example.com", hostedName: "acme.ployz.test" });
   const request = await asked("public");
   expect(await run(executeDoorsOnce(request, RUN))).toMatchObject({ state: "finished" });
   expect(sets).toEqual([["public", "tunnel"], ["public"]]);
   expect(await stateNow()).toBe("left");
 });
 
-it("stops before the source moves on a name under the zone that no Deployment accounts for, and says so in the review", async () => {
+it("stops before the source moves on a name under the zone that no Deployment accounts for, and says why", async () => {
   await setup("active");
   await hosted();
   session = answering((doors) => doors, Effect.succeed({ ...EMPTY_FRAME, containers: [serving("stray.example.com")] }));
   storeViews = owning([]);
   const gap = "stray.example.com is served by shop-prod/shop, which Ployz Cloud can't match to a deployment. Deploy it again or remove it, then switch again.";
-  expect(await run(reviewSwitch(ORG, "public"))).toEqual({ moves: [], kept: [], zone: "example.com", hostedName: "acme.ployz.test", gap });
+  expect(await review("public")).toEqual({ moves: [], kept: [], zone: "example.com", hostedName: "acme.ployz.test" });
   const request = await asked("public");
   expect(await run(executeDoorsOnce(request, RUN))).toMatchObject({ state: "failed" });
   expect(sets).toEqual([["public", "tunnel"]]);
@@ -265,14 +271,14 @@ it("stops before the source moves on a name under the zone that no Deployment ac
   expect(await attempts()).toMatchObject([{ state: "failed", stage: "moving", failure: gap }]);
 });
 
-it("stops before any Door opens when a generated name would spell a custom domain under the zone, and says so in the review", async () => {
+it("stops before any Door opens when a generated name would spell a custom domain under the zone, and says why", async () => {
   await setup("set_up");
   await hosted();
   session = answering((doors) => doors, Effect.succeed({ ...EMPTY_FRAME, containers: [serving("wk.acme.ployz.test"), serving("wk.example.com")] }));
   storeViews = owning([{ kind: "generated", hostname: "wk.acme.ployz.test" }, { kind: "custom", hostname: "wk.example.com" }]);
   const gap = "wk.example.com would be the generated domain of shop-prod/shop, and a custom domain already holds it. Remove the generated domain or the custom domain, deploy, then switch again.";
-  expect(await run(reviewSwitch(ORG, "tunnel"))).toEqual({
-    moves: [{ from: "wk.acme.ployz.test", to: "wk.example.com" }], kept: ["wk.example.com"], zone: "example.com", hostedName: "acme.ployz.test", gap,
+  expect(await review("tunnel")).toEqual({
+    moves: [{ from: "wk.acme.ployz.test", to: "wk.example.com" }], kept: ["wk.example.com"], zone: "example.com", hostedName: "acme.ployz.test",
   });
   const request = await asked("tunnel");
   expect(await run(executeDoorsOnce(request, RUN))).toMatchObject({ state: "failed" });
@@ -287,7 +293,6 @@ it("opens no Door when a switch to public ports would spell a generated name lik
   session = answering((doors) => doors, Effect.succeed({ ...EMPTY_FRAME, containers: [serving("wk.example.com"), serving("wk.acme.ployz.test")] }));
   storeViews = owning([{ kind: "generated", hostname: "wk.example.com" }, { kind: "custom", hostname: "wk.acme.ployz.test" }]);
   const gap = "wk.acme.ployz.test would be the generated domain of shop-prod/shop, and a custom domain already holds it. Remove the generated domain or the custom domain, deploy, then switch again.";
-  expect((await run(reviewSwitch(ORG, "public"))).gap).toBe(gap);
   const request = await asked("public");
   expect(await run(executeDoorsOnce(request, RUN))).toMatchObject({ state: "failed" });
   expect(sets).toEqual([]);

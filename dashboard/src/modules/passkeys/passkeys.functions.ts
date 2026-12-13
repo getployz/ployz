@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { Schema } from "effect";
-import { askTrust, beginPasskeyRegistration, endBrowserSession, witnessBrowserSession, finishPasskeyRegistration, listPasskeys, ownPasskeys, readInstallKey, trustAsks, trustMemberPasskey } from "#/modules/passkeys/passkeys.server";
+import { askTrust, beginPasskeyRegistration, endBrowserSession, witnessBrowserSession, finishPasskeyRegistration, listPasskeys, ownPasskeys, trustAsks, trustMemberPasskey } from "#/modules/passkeys/passkeys.server";
 import { Effect } from "effect";
 import { SignedJson } from "#/modules/volumes/volume-inputs";
 import { authenticated, runActor, strictValidator } from "#/server/tanstack";
@@ -29,11 +29,6 @@ export const finishPasskeyServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
   .validator(strictValidator(Schema.Struct({ response: Schema.String.check(Schema.isMaxLength(64_000)) })))
   .handler(({ context, data }) => runActor(context, finishPasskeyRegistration(context.actor, data.response)));
-
-export const installKeyServerFn = createServerFn({ method: "GET" })
-  .middleware(authenticated)
-  .validator(strictValidator(InOrganization))
-  .handler(({ context, data }) => runActor(context, readInstallKey(context.actor, data.organizationSlug)));
 
 const PasskeyCode = Schema.String.check(Schema.isPattern(/^[a-z2-7]{10}$/));
 

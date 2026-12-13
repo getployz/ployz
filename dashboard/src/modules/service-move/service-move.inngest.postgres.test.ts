@@ -11,7 +11,7 @@ import { moveService } from "#/modules/operations/operations.server";
 import { requestServiceAct } from "#/modules/service-act/service-act.server";
 import { createCancelServiceMove, createMoveService } from "#/modules/service-move/service-move.inngest";
 import { SERVICE_MOVE_RUNNING_LIMIT_MS } from "#/modules/service-move/service-move";
-import { bindServiceMoveRun, closeStaleServiceMoves, executeServiceMoveOnce, latestEnvironmentServiceMoves, latestServiceMove, requestServiceMove } from "#/modules/service-move/service-move.server";
+import { bindServiceMoveRun, closeStaleServiceMoves, executeServiceMoveOnce, latestEnvironmentServiceMoves, requestServiceMove } from "#/modules/service-move/service-move.server";
 import { Database } from "#/server/database.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 
@@ -66,7 +66,7 @@ describe("move-service", () => {
       data: { function_id: "test-move-service", run_id: runId, event: { name: "service/move.requested", data: { attemptId, organizationId } } },
     }],
   }).execute();
-  const latest = () => runEffect(latestServiceMove(organizationId, { environment: "env-1", service: "web" }));
+  const latest = async () => (await runEffect(latestEnvironmentServiceMoves(organizationId, "env-1")))["web"] ?? null;
 
   beforeAll(async () => { harness = await startPostgresTestHarness(); }, 60_000);
   afterAll(async () => { await harness?.stop(); });

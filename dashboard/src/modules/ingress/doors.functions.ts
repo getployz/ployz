@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { Effect, Redacted } from "effect";
 import { checkCloudflareSetup, listCloudflareZoneNames, openPublicPorts, setUpCloudflare } from "#/modules/ingress/cloudflare.setup.server";
 import { CheckCloudflareInput, ListCloudflareZonesInput, RequestSwitchInput, SetUpCloudflareInput, SwitchDoorsInput } from "#/modules/ingress/doors";
-import { observeClusterIngress, planDoorsSwitch, prepareSwitchTap, readClusterIngress, requestDoorsSwitch, reviewSwitch } from "#/modules/ingress/doors.server";
+import { observeClusterIngress, planDoorsSwitch, prepareSwitchTap, readClusterIngress, requestDoorsSwitch } from "#/modules/ingress/doors.server";
 import { listPublicAddresses } from "#/modules/ingress/addresses.server";
 import { requireOperator } from "#/modules/ingress/doors.access.server";
 import { requireAccess } from "#/modules/organization/access.server";
@@ -41,15 +41,6 @@ export const planDoorsSwitchServerFn = createServerFn({ method: "GET" })
   .handler(({ context, data }) => runActor(context, Effect.gen(function* () {
     const { organization } = yield* requireOperator(context.actor, data.organizationSlug);
     return yield* planDoorsSwitch(organization.id, data.to);
-  })));
-
-/** The hostnames a switch would move, for the review before the human confirms, and why the list may be short. */
-export const reviewDoorsSwitchServerFn = createServerFn({ method: "GET" })
-  .middleware(authenticated)
-  .validator(strictValidator(SwitchDoorsInput))
-  .handler(({ context, data }) => runActor(context, Effect.gen(function* () {
-    const { organization } = yield* requireOperator(context.actor, data.organizationSlug);
-    return yield* reviewSwitch(organization.id, data.to);
   })));
 
 /** The zones the pasted token can see. The token is used for this call and not kept. */
