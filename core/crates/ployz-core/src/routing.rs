@@ -60,25 +60,6 @@ pub fn apply_one_target(metadata: &mut MetadataMap, target: &MachineTarget) {
     }
 }
 
-pub fn apply_many_targets(
-    metadata: &mut MetadataMap,
-    targets: &[FanoutSelector],
-) -> Result<(), RoutingMetadataError> {
-    if targets
-        .iter()
-        .any(|target| !is_ascii_graphic(target.as_str()))
-    {
-        return Err(RoutingMetadataError::InvalidTarget);
-    }
-    for target in targets {
-        metadata.append(
-            MANY_TARGETS_HEADER,
-            target.as_str().parse().expect("visible ASCII metadata"),
-        );
-    }
-    Ok(())
-}
-
 pub fn clear_routing_headers(headers: &mut tonic::codegen::http::HeaderMap) {
     headers.remove(ONE_TARGET_HEADER);
     headers.remove(ONE_TARGET_BINARY_HEADER);
@@ -212,14 +193,25 @@ mod tests {
         );
     }
 
+    /// What a 0.x client sends to fan one call out: the header once per selector.
+    fn many_targets(selectors: &[&str]) -> MetadataMap {
+        let mut metadata = MetadataMap::new();
+        for selector in selectors {
+            metadata.append(
+                MANY_TARGETS_HEADER,
+                selector.parse().expect("visible ASCII metadata"),
+            );
+        }
+        metadata
+    }
+
     #[test]
     fn many_targets_preserve_order() {
         let targets = vec![
             FanoutSelector::parse("edge-1").unwrap(),
             FanoutSelector::All,
         ];
-        let mut metadata = MetadataMap::new();
-        apply_many_targets(&mut metadata, &targets).unwrap();
+        let metadata = many_targets(&["edge-1", "*"]);
 
         assert_eq!(
             routing_from_metadata(&metadata).unwrap(),
@@ -250,28 +242,12 @@ mod tests {
     #[test]
     fn many_targets_accept_star_and_keep_all_as_identity() {
         let targets = vec![FanoutSelector::All, FanoutSelector::parse("all").unwrap()];
-        let mut metadata = MetadataMap::new();
-        apply_many_targets(&mut metadata, &targets).unwrap();
+        let metadata = many_targets(&["*", "all"]);
 
         assert_eq!(
             routing_from_metadata(&metadata).unwrap(),
             RoutingRequest::Many(targets)
         );
-    }
-
-    #[test]
-    fn many_targets_reject_non_ascii() {
-        let mut metadata = MetadataMap::new();
-
-        assert_eq!(
-            apply_many_targets(
-                &mut metadata,
-                &[FanoutSelector::parse("München edge").unwrap()]
-            )
-            .unwrap_err(),
-            RoutingMetadataError::InvalidTarget
-        );
-        assert!(metadata.get(MANY_TARGETS_HEADER).is_none());
     }
 
     #[test]
@@ -285,7 +261,10 @@ mod tests {
             ONE_TARGET_HEADER,
             "edge-1".parse().expect("visible ASCII metadata"),
         );
-        apply_many_targets(&mut metadata, &[FanoutSelector::parse("edge-2").unwrap()]).unwrap();
+        metadata.insert(
+            MANY_TARGETS_HEADER,
+            "edge-2".parse().expect("visible ASCII metadata"),
+        );
         let mut headers = metadata.into_headers();
 
         clear_routing_headers(&mut headers);
