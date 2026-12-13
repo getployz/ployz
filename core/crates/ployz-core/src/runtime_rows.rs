@@ -178,6 +178,32 @@ struct Slot {
     incomplete: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Pending {
+    Value,
+    MarkOnly,
+}
+
+impl Slot {
+    fn emit(&self, (kind, key): &(RowKind, String), pending: Pending, ops: &mut Vec<RowOp>) {
+        if let Pending::Value = pending {
+            ops.push(match &self.row {
+                Some(row) => RowOp::Put(row.clone()),
+                None => RowOp::Del {
+                    kind: *kind,
+                    key: key.clone(),
+                },
+            });
+        }
+        if self.incomplete {
+            ops.push(RowOp::Incomplete {
+                kind: *kind,
+                key: key.clone(),
+            });
+        }
+    }
+}
+
 /// The rows a reader holds.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RuntimeView {
@@ -291,19 +317,7 @@ impl RuntimeView {
     /// The ops that rebuild this view from nothing: each row, then each incomplete mark.
     #[must_use]
     pub fn snapshot_ops(&self) -> Vec<RowOp> {
-        let mut ops = Vec::with_capacity(self.slots.len());
-        for ((kind, key), slot) in &self.slots {
-            if let Some(row) = &slot.row {
-                ops.push(RowOp::Put(row.clone()));
-            }
-            if slot.incomplete {
-                ops.push(RowOp::Incomplete {
-                    kind: *kind,
-                    key: key.clone(),
-                });
-            }
-        }
-        ops
+        Self::default().diff(self)
     }
 
     /// Apply one op; the op itself when it changed the view.
@@ -337,46 +351,26 @@ impl RuntimeView {
     /// The ops that turn `self` into `next`.
     fn diff(&self, next: &Self) -> Vec<RowOp> {
         let mut ops = Vec::new();
-        for (kind, key) in self.slots.keys() {
-            if !next.slots.contains_key(&(*kind, key.clone())) {
+        for id in self.slots.keys() {
+            if !next.slots.contains_key(id) {
                 ops.push(RowOp::Del {
-                    kind: *kind,
-                    key: key.clone(),
+                    kind: id.0,
+                    key: id.1.clone(),
                 });
             }
         }
-        for ((kind, key), slot) in &next.slots {
-            let current = self.slots.get(&(*kind, key.clone()));
-            let current_row = current.and_then(|current| current.row.as_ref());
-            if current_row != slot.row.as_ref() {
-                match &slot.row {
-                    Some(row) => ops.push(RowOp::Put(row.clone())),
-                    None => ops.push(RowOp::Del {
-                        kind: *kind,
-                        key: key.clone(),
-                    }),
-                }
-                if slot.incomplete {
-                    ops.push(RowOp::Incomplete {
-                        kind: *kind,
-                        key: key.clone(),
-                    });
-                }
+        for (id, slot) in &next.slots {
+            let current = self.slots.get(id);
+            if current == Some(slot) {
                 continue;
             }
-            let was_incomplete = current.is_some_and(|current| current.incomplete);
-            match (was_incomplete, slot.incomplete) {
-                (false, true) => ops.push(RowOp::Incomplete {
-                    kind: *kind,
-                    key: key.clone(),
-                }),
-                (true, false) => {
-                    if let Some(row) = &slot.row {
-                        ops.push(RowOp::Put(row.clone()));
-                    }
-                }
-                _ => {}
-            }
+            let pending =
+                if slot.incomplete && current.and_then(|s| s.row.as_ref()) == slot.row.as_ref() {
+                    Pending::MarkOnly
+                } else {
+                    Pending::Value
+                };
+            slot.emit(id, pending, &mut ops);
         }
         ops
     }
@@ -465,33 +459,29 @@ impl RuntimeRows {
     }
 }
 
-/// The ops one slow reader still has to receive, at most two per key.
-///
-/// A put or a delete replaces whatever the key had waiting; an incomplete mark follows
-/// the row it marks. Memory is bounded by the number of rows, not the rate of change,
-/// and a reader that falls behind gets each key's newest state, never a skipped change.
+/// A slow reader queues keys. The producer holds the only copy of their values.
+/// A mark alone preserves the reader's row. After a put or delete the reader
+/// must also see that value, even when the latest observation was incomplete.
 #[derive(Clone, Debug, Default)]
 pub struct RuntimeOutbox {
-    waiting: BTreeMap<(RowKind, String), Vec<RowOp>>,
+    waiting: BTreeMap<(RowKind, String), Pending>,
 }
 
 impl RuntimeOutbox {
-    pub fn push(&mut self, ops: impl IntoIterator<Item = RowOp>) {
+    pub fn push(&mut self, ops: &[RowOp]) {
         for op in ops {
-            let key = match &op {
+            let id = match op {
                 RowOp::Put(row) => (row.kind(), row.key()),
-                RowOp::Del { kind, key } | RowOp::Incomplete { kind, key } => (*kind, key.clone()),
+                RowOp::Del { kind, key } => (*kind, key.clone()),
+                RowOp::Incomplete { kind, key } => {
+                    self.waiting
+                        .entry((*kind, key.clone()))
+                        .or_insert(Pending::MarkOnly);
+                    continue;
+                }
                 RowOp::Unrecognized => continue,
             };
-            let waiting = self.waiting.entry(key).or_default();
-            match op {
-                RowOp::Incomplete { .. } => {
-                    if !matches!(waiting.last(), Some(RowOp::Incomplete { .. })) {
-                        waiting.push(op);
-                    }
-                }
-                RowOp::Put(_) | RowOp::Del { .. } | RowOp::Unrecognized => *waiting = vec![op],
-            }
+            self.waiting.insert(id, Pending::Value);
         }
     }
 
@@ -500,12 +490,16 @@ impl RuntimeOutbox {
         self.waiting.is_empty()
     }
 
-    /// Everything waiting, oldest key first, leaving the outbox empty.
-    pub fn take(&mut self) -> Vec<RowOp> {
-        std::mem::take(&mut self.waiting)
-            .into_values()
-            .flatten()
-            .collect()
+    /// Drain under the same lock as publication, from the view that produced the ops.
+    pub fn take(&mut self, view: &RuntimeView) -> Vec<RowOp> {
+        let mut ops = Vec::with_capacity(self.waiting.len());
+        for (id, pending) in std::mem::take(&mut self.waiting) {
+            view.slots
+                .get(&id)
+                .unwrap_or(&Slot::default())
+                .emit(&id, pending, &mut ops);
+        }
+        ops
     }
 }
 

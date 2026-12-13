@@ -3,8 +3,8 @@
 //! telemetry sample and the prober.
 //!
 //! One producer serves every open stream and keeps one [`RuntimeRows`]. It runs while at
-//! least one stream is open. Each stream has a [`RuntimeOutbox`] that holds the newest op
-//! per key while the stream is busy sending, so a slow reader skips no change.
+//! least one stream is open. Each stream has a [`RuntimeOutbox`] that tracks keys changed
+//! while the stream is busy sending.
 
 use std::{
     collections::BTreeMap,
@@ -191,11 +191,7 @@ impl Shared {
             let Some(outbox) = outbox.upgrade() else {
                 return false;
             };
-            outbox
-                .waiting
-                .lock()
-                .expect("outbox lock")
-                .push(changed.iter().cloned());
+            outbox.waiting.lock().expect("outbox lock").push(&changed);
             outbox.wake.notify_one();
             true
         });
@@ -656,16 +652,15 @@ async fn feed(
             }
             () = outbox.wake.notified() => {}
         }
-        let ops = outbox.waiting.lock().expect("outbox lock").take();
-        if ops.is_empty() {
-            continue;
-        }
-        let at = producer
-            .shared
-            .lock()
-            .expect("runtime rows lock")
-            .at
-            .clone();
+        let (ops, at) = {
+            let shared = producer.shared.lock().expect("runtime rows lock");
+            let ops = outbox
+                .waiting
+                .lock()
+                .expect("outbox lock")
+                .take(shared.rows.view());
+            (ops, shared.at.clone())
+        };
         for message in rows_messages(projected(ops, request), &at) {
             if !send(sender, &message).await {
                 return;

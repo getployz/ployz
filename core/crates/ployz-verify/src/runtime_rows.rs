@@ -344,7 +344,7 @@ impl State {
         self.judge_deletes(&ops);
         if let Connection::On { outbox, pushed, .. } = &mut self.connection {
             *pushed = pushed.saturating_add(u8::try_from(ops.len()).unwrap_or(u8::MAX));
-            outbox.0.push(ops);
+            outbox.0.push(&ops);
         }
     }
 
@@ -613,7 +613,7 @@ impl RuntimeChanges {
                     return;
                 };
                 *pushed = 0;
-                let ops = outbox.0.take();
+                let ops = outbox.0.take(state.entry.0.view());
                 state.reader_applies(RuntimeChange::Rows {
                     ops,
                     at: AT.to_owned(),
@@ -730,7 +730,7 @@ impl Model for RuntimeChanges {
                 match snapshot.first() {
                     Some(message) => actions.push(Action::Receive(*message)),
                     None if !outbox.0.is_empty() => {
-                        let waiting = outbox.0.clone().take().len();
+                        let waiting = outbox.0.clone().take(state.entry.0.view()).len();
                         actions.push(Action::TakeOutbox {
                             coalesced: waiting < usize::from(*pushed),
                         });
@@ -927,7 +927,7 @@ fn story(path: &[(State, Option<Action>)]) -> String {
                 outbox
                     .0
                     .clone()
-                    .take()
+                    .take(state.entry.0.view())
                     .iter()
                     .map(Op::of)
                     .collect::<Vec<_>>()

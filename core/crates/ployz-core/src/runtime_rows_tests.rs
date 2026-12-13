@@ -247,9 +247,9 @@ fn a_reader_converges_on_the_entry_through_any_walk() {
                     }
                 });
             }
-            outbox.push(entry_rows.apply(rows(changed)).unwrap());
+            outbox.push(&entry_rows.apply(rows(changed)).unwrap());
             let emitted = match (live, walk.next(6)) {
-                (true, 0..=2) => reader.apply(rows(outbox.take())).unwrap(),
+                (true, 0..=2) => reader.apply(rows(outbox.take(entry_rows.view()))).unwrap(),
                 (true, 3) => Vec::new(),
                 (_, 4) if reader.ready() => {
                     // A snapshot cut short by a reconnect.
@@ -305,20 +305,42 @@ fn a_slow_reader_gets_each_keys_newest_state() {
     let mut outbox = RuntimeOutbox::default();
     let first = certificate("a.example.com", CertificateAvailability::Pending);
     let second = certificate("a.example.com", CertificateAvailability::Available);
-    outbox.push([
-        RowOp::Put(first),
-        RowOp::Put(second.clone()),
-        incomplete("a.example.com"),
-        incomplete("a.example.com"),
-    ]);
-    outbox.push([del("b.example.com"), incomplete("b.example.com")]);
+    let mut entry_rows = RuntimeRows::new();
+    entry_rows
+        .apply(RuntimeChange::Snapshot { entry: entry() })
+        .unwrap();
+    entry_rows
+        .apply(rows(vec![
+            RowOp::Put(certificate(
+                "b.example.com",
+                CertificateAvailability::Available,
+            )),
+            RowOp::Put(certificate(
+                "c.example.com",
+                CertificateAvailability::Pending,
+            )),
+        ]))
+        .unwrap();
+    entry_rows.apply(RuntimeChange::Ready).unwrap();
+    for ops in [
+        vec![RowOp::Put(first), RowOp::Put(second.clone())],
+        vec![incomplete("a.example.com"), incomplete("a.example.com")],
+        vec![
+            del("b.example.com"),
+            incomplete("b.example.com"),
+            incomplete("c.example.com"),
+        ],
+    ] {
+        outbox.push(&entry_rows.apply(rows(ops)).unwrap());
+    }
     assert_eq!(
-        outbox.take(),
+        outbox.take(entry_rows.view()),
         vec![
             RowOp::Put(second),
             incomplete("a.example.com"),
             del("b.example.com"),
-            incomplete("b.example.com")
+            incomplete("b.example.com"),
+            incomplete("c.example.com")
         ]
     );
     assert!(outbox.is_empty());
