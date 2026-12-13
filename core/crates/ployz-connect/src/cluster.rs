@@ -1871,14 +1871,10 @@ pub async fn list_on_machine(
                 .budget(budget),
         )
         .await
-        .map(|list| MachineSuccess {
-            machine_id,
-            value: list.containers,
-        })
-        .map_err(|error| MachineFailure {
-            machine_id,
-            error: unanswered_kept(error),
-        })
+        .map_err(unanswered_kept)
+        .and_then(|list| listed_by(machine_id, list.containers))
+        .map(|value| MachineSuccess { machine_id, value })
+        .map_err(|error| MachineFailure { machine_id, error })
 }
 
 pub async fn list_namespace_on(
@@ -1896,12 +1892,14 @@ pub async fn list_namespace_on(
         )
         .await
         .map_err(unanswered_kept)?;
-    only_this_namespace_from(machine_id, &namespace, listed.containers)
+    Ok(listed_by(machine_id, listed.containers)?
+        .into_iter()
+        .filter(|container| container.namespace == namespace)
+        .collect())
 }
 
-fn only_this_namespace_from(
+fn listed_by(
     machine_id: MachineId,
-    namespace: &ployz_core::Namespace,
     listed: Vec<ployz_core::ContainerObservation>,
 ) -> Result<Vec<ployz_core::ContainerObservation>, RpcError> {
     if let Some(stray) = listed
@@ -1913,10 +1911,7 @@ fn only_this_namespace_from(
             stray.container_id, stray.machine_id
         )));
     }
-    Ok(listed
-        .into_iter()
-        .filter(|container| container.namespace == *namespace)
-        .collect())
+    Ok(listed)
 }
 
 /// [`rpc_error`] in its own words, marked unanswered when the router or this client's

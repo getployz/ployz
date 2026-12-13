@@ -100,6 +100,7 @@ async fn deploy_snapshot_waits_out_a_silent_machine_once_not_per_phase() {
 
     let live = machine('a');
     let silent = machine('b');
+    let misdirected = machine('c');
     let answering = live.machine.clone();
     let (client, server) =
         crate::connect::test_support::rpc_client(move |rpc: tonic::Request<OpaquePayload>| {
@@ -107,7 +108,10 @@ async fn deploy_snapshot_waits_out_a_silent_machine_once_not_per_phase() {
             async move {
                 let target = rpc.metadata().get(ployz_core::ONE_TARGET_HEADER).cloned();
                 let body = rpc.into_inner().decode_request().unwrap().body;
-                if target.is_some_and(|target| target != answering.id.as_str()) {
+                if target
+                    .as_ref()
+                    .is_some_and(|target| target == machine_id('b').as_str())
+                {
                     std::future::pending::<()>().await;
                 }
                 #[expect(
@@ -126,7 +130,13 @@ async fn deploy_snapshot_waits_out_a_silent_machine_once_not_per_phase() {
                         })
                     }
                     RpcRequestBody::ListContainers(_) => RpcResponse::from(ContainerList {
-                        containers: Vec::new(),
+                        containers: if target
+                            .is_some_and(|target| target == machine_id('c').as_str())
+                        {
+                            vec![observation('1', 'a')]
+                        } else {
+                            Vec::new()
+                        },
                     }),
                     RpcRequestBody::ListVolumes(_) => RpcResponse::from(VolumeInventory {
                         volumes: Vec::new(),
@@ -168,7 +178,7 @@ async fn deploy_snapshot_waits_out_a_silent_machine_once_not_per_phase() {
 
     let started = tokio::time::Instant::now();
     let snapshot = client
-        .deploy_snapshot(vec![live.clone(), silent.clone()])
+        .deploy_snapshot(vec![live.clone(), silent.clone(), misdirected.clone()])
         .await
         .unwrap();
     let elapsed = started.elapsed();
@@ -178,17 +188,21 @@ async fn deploy_snapshot_waits_out_a_silent_machine_once_not_per_phase() {
         elapsed >= TARGET_RPC_TIMEOUT && elapsed < 2 * TARGET_RPC_TIMEOUT,
         "one silent Machine costs one read deadline, not one per phase: {elapsed:?}"
     );
+    assert!(
+        snapshot.containers.is_empty(),
+        "a listing supplied a different Server's copy"
+    );
     assert_eq!(
         snapshot
             .container_failures
             .iter()
             .map(|failure| failure.machine_id)
-            .collect::<Vec<_>>(),
-        vec![silent.machine.id]
+            .collect::<std::collections::BTreeSet<_>>(),
+        [silent.machine.id, misdirected.machine.id].into()
     );
     assert_eq!(
         snapshot.capacity.unwrap().into_keys().collect::<Vec<_>>(),
-        vec![live.machine.id]
+        vec![live.machine.id, misdirected.machine.id]
     );
 }
 
