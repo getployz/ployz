@@ -18,14 +18,6 @@ const blockersIn = (frame: RuntimeView | null) => frame === null || incompleteKe
   name: entry.machine.name, storage: machineStorage(entry), capabilities: entry.machine.runtime.capabilities ?? [],
 })));
 
-/** The names of the Servers with storage that lack the volume verbs. Fails unless every Server answers, since a silent one may run anything. */
-export const readPlacementBlockers = (organizationId: string) => firstRuntimeRows(organizationId).pipe(
-  Effect.flatMap((frame) => {
-    const blockers = blockersIn(frame);
-    return blockers === null ? Effect.fail("not every Server answered") : Effect.succeed(blockers);
-  }),
-);
-
 /** Why the organization `frame` shows can't stage a placement or restore yet, or null when it can. */
 export const placementRefusalIn = (frame: RuntimeView | null): StoreRefusal | null => {
   const blockers = blockersIn(frame);

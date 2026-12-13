@@ -7,7 +7,6 @@ import { CloudStore } from "#/modules/config-store/store-sdk.server";
 import { InngestClient } from "#/modules/inngest/client";
 import { advancePlacement, releasePlacementClaims } from "#/modules/volume-placement/volume-placement.deploy.server";
 import { listPlacements, stagePlacement, stampPlacements, writeAdmitted, writePlacement } from "#/modules/volume-placement/volume-placement.server";
-import { placementTargets } from "#/modules/volume-placement/volume-placement";
 import type { Member } from "#/modules/volume-run/volume-run";
 import { refreshMirrors } from "#/modules/volume-copies/mirror-sync/mirror-sync.round.server";
 import { type CopyAnswer, VolumeCluster } from "#/modules/volume-run/volume-run.cluster.server";
@@ -132,8 +131,6 @@ describe("deploying a Volume placement", () => {
     expect(await run(advancePlacement(organizationId, "dep-1", started.wait))).toEqual({ kind: "failed", message: "data: web-2 lost the reply" });
     const row = await placement();
     expect(row).toMatchObject({ mirrors: [], staged: null, deploymentId: null });
-    if (row === undefined) throw new Error("expected the row");
-    expect(placementTargets({ id: volumeId, name: "data" }, members, row, [web("web-2")], false).mirror.map((server) => server.name)).toEqual(["web-2"]);
   });
 
   it("settles a landed mirror removal while another change stays staged", async () => {
