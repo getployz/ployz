@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import { type ConfigStore, openConfigStore, RpcError } from "@ployz/sdk";
-import { type SQL, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/effect-postgres/migrator";
 import { Context, Data, Effect, Layer, Redacted, Semaphore } from "effect";
 import { clusterExpectation, loadOrganizationConnections, logForeignServers } from "#/modules/runtime/connections.server";
@@ -48,10 +48,16 @@ export const withDeployDial = <A extends { readonly foreign: readonly string[] }
   organizationId: string, call: (dial: Effect.Success<ReturnType<typeof deployDialOf>>) => Promise<A>,
 ) => Effect.tap(dialedStore(organizationId, call), ({ foreign }) => logForeignServers(organizationId, foreign));
 
-/** Each module's trigger that forgets what it keeps for a Store row once that row is deleted. */
-const FORGET_TRIGGERS: readonly {
-  readonly table: string; readonly name: string; readonly ifMissing: boolean; readonly create: SQL;
-}[] = [uptimeForgetServicesTrigger, analyticsForgetEnvironmentsTrigger];
+const storeTriggers = [
+  ...Object.entries(storeChangeSources).map(([table, { key }]) => ({
+    table,
+    name: "organization_change_insert",
+    create: sql`select organization_change_attach(${table}::regclass, 'organization_id',
+      variadic array[${sql.join(key.map(column => sql`${column}::text`), sql`, `)}])`,
+  })),
+  uptimeForgetServicesTrigger,
+  analyticsForgetEnvironmentsTrigger,
+];
 
 /**
  * Check the Store before changing Cloud tables. Serialize the Cloud migration and the triggers
@@ -63,20 +69,12 @@ const attachChangeLog = (mode: "open" | "migrate") => Effect.gen(function* () {
     const { drizzle } = yield* Database;
     yield* drizzle.execute(sql`select pg_advisory_xact_lock(${ADVISORY_LOCK.storeChangeLog})`);
     if (mode === "migrate") yield* migrate(drizzle, { migrationsFolder: "drizzle" });
-    for (const [table, { key }] of Object.entries(storeChangeSources)) {
-      const keys = sql.join(key.map((column) => sql`${column}::text`), sql`, `);
-      yield* drizzle.execute(sql`
-        select organization_change_attach(${table}::regclass, 'organization_id', variadic array[${keys}])
-        where not exists (select from pg_trigger where tgrelid = ${table}::regclass and tgname = 'organization_change_insert')
-      `);
-    }
-    for (const trigger of FORGET_TRIGGERS) {
-      if (trigger.ifMissing) {
-        const [existing] = yield* drizzle.execute<{ exists: boolean }>(sql`
-          select exists (select from pg_trigger where tgrelid = ${trigger.table}::regclass and tgname = ${trigger.name}) as exists
-        `, "objects");
-        if (existing?.exists === true) continue;
-      }
+    const attached = yield* drizzle.execute<{ relname: string; tgname: string }>(sql`
+      select relname, tgname from pg_trigger join pg_class on pg_class.oid = tgrelid
+      where not tgisinternal and pg_table_is_visible(tgrelid)
+    `, "objects");
+    for (const trigger of storeTriggers) {
+      if (attached.some(row => row.relname === trigger.table && row.tgname === trigger.name)) continue;
       yield* drizzle.execute(trigger.create);
     }
   }));

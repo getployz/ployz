@@ -1,6 +1,8 @@
+import { sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openCloudStore } from "#/modules/config-store/store-sdk.server";
+import { Database } from "#/server/database.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 
 let harness: PostgresTestHarness;
@@ -20,7 +22,19 @@ it("migrates once when db:migrate and the worker open a new Store at once, and a
   const applied = await migrations();
   expect(applied.length).toBeGreaterThan(0);
   expect(new Set(applied.map(({ name }) => name)).size).toBe(applied.length);
-  await open();
+  const writer = await harness.pool.connect();
+  try {
+    await writer.query("begin; lock table config_applied in row exclusive mode");
+    await Effect.runPromise(harness.database.transaction(Effect.gen(function* () {
+      const database = yield* Database;
+      yield* database.drizzle.execute(sql`set local lock_timeout = '250ms'`);
+      yield* database.drizzle.execute(sql`set local quote_all_identifiers = on`);
+      yield* openCloudStore(harness.databaseUrl, database, "test-encryption-secret");
+    })));
+  } finally {
+    await writer.query("rollback");
+    writer.release();
+  }
   expect(await migrations()).toEqual(applied);
 }, 60_000);
 
