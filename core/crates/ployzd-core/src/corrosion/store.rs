@@ -26,7 +26,6 @@ use ployz_core::{
     signed_service_key,
 };
 use rusqlite::types::Value;
-use serde_json::json;
 
 use super::{
     ApiClient, CertificateChallenge, CertificateMaterial, CertificateRow, Error, Statement,
@@ -128,7 +127,7 @@ impl MachinePublicationGuard<'_> {
         };
         self.store
             .api
-            .execute([Statement::new(statement, [json!(machine_id)])])
+            .execute([Statement::new(statement, [machine_id.to_string()])])
             .await
     }
 
@@ -157,7 +156,7 @@ impl MachinePublicationGuard<'_> {
             .collect::<Vec<_>>();
         let mut batch = vec![Statement::new(
             "DELETE FROM containers WHERE machine_id = ? AND id NOT IN (SELECT value FROM json_each(?))",
-            [json!(machine_id), json!(serde_json::to_string(&ids)?)],
+            [machine_id.to_string(), serde_json::to_string(&ids)?],
         )];
         for observation in observations {
             if &observation.machine_id != machine_id {
@@ -195,7 +194,7 @@ impl MachinePublicationGuard<'_> {
         let names = listed.keys().collect::<Vec<_>>();
         let mut batch = vec![Statement::new(
             "DELETE FROM volumes WHERE machine_id = ? AND name NOT IN (SELECT value FROM json_each(?))",
-            [json!(machine_id), json!(serde_json::to_string(&names)?)],
+            [machine_id.to_string(), serde_json::to_string(&names)?],
         )];
         for (name, volume) in listed {
             batch.push(match volume {
@@ -262,7 +261,7 @@ fn machine_upsert(machine: &Machine) -> Result<Statement, Error> {
              ON CONFLICT (id) DO UPDATE SET info = excluded.info",
             Tombstone::not_forgotten_sql("?1"),
         ),
-        [json!(machine.id), json!(serde_json::to_string(machine)?)],
+        [machine.id.to_string(), serde_json::to_string(machine)?],
     ))
 }
 
@@ -304,7 +303,7 @@ fn registration_upsert(row: &RegisterRow) -> Result<Statement, Error> {
             Tombstone::not_forgotten_sql("?1"),
             versions::never_held_sql("?1"),
         ),
-        [json!(machine.id), json!(serde_json::to_string(machine)?)],
+        [machine.id.to_string(), serde_json::to_string(machine)?],
     ))
 }
 
@@ -475,7 +474,7 @@ impl ReplicatedStore {
 
     #[cfg(any(test, feature = "test-support"))]
     /// Write the Cluster network unless the store already holds it, so a publisher's tick
-    /// costs a read, not a Corrosion transaction.
+    /// costs a read, not a catalog write.
     pub async fn publish_cluster_network(&self, network: Ipv4Net) -> Result<(), Error> {
         if matches!(self.cluster_network().await, Ok(Some(held)) if held == network) {
             return Ok(());
@@ -483,7 +482,7 @@ impl ReplicatedStore {
         self.api
             .execute([Statement::new(
                 "INSERT INTO cluster (key, value) VALUES ('network', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                [json!(network.to_string())],
+                [network.to_string()],
             )])
             .await?;
         Ok(())
@@ -494,7 +493,7 @@ impl ReplicatedStore {
         self.api
             .execute([Statement::new(
                 "INSERT INTO cluster (key, value) VALUES ('name', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                [json!(name.as_str())],
+                [name.as_str().to_owned()],
             )])
             .await?;
         Ok(())
@@ -503,13 +502,13 @@ impl ReplicatedStore {
     /// Declare the Cluster's Doors. The last write wins, here and across replicas.
     ///
     /// # Errors
-    /// Returns an error when the Corrosion write fails.
+    /// Returns an error when the catalog write fails.
     pub async fn publish_cluster_doors(&self, doors: &IngressDoors) -> Result<(), Error> {
         let stored = serde_json::to_string(doors).expect("a set of Doors serializes");
         self.api
             .execute([Statement::new(
                 "INSERT INTO cluster (key, value) VALUES ('doors', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                [json!(stored)],
+                [stored],
             )])
             .await?;
         Ok(())
@@ -525,7 +524,7 @@ impl ReplicatedStore {
         self.api
             .execute([Statement::new(
                 "INSERT INTO cluster (key, value) VALUES ('sealing_public_key', ?) ON CONFLICT (key) DO NOTHING",
-                [json!(key.to_string())],
+                [key.to_string()],
             )])
             .await?;
         Ok(())
@@ -553,8 +552,8 @@ impl ReplicatedStore {
             .execute([Statement::new(
                 "INSERT INTO cluster (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
                 [
-                    json!(ployz_mesh_lab::catalog::backup_key(generation, digest)),
-                    json!(stored),
+                    ployz_mesh_lab::catalog::backup_key(generation, digest),
+                    stored,
                 ],
             )])
             .await?;
@@ -596,7 +595,7 @@ impl ReplicatedStore {
         self.api
             .execute([Statement::new(
                 "INSERT INTO cluster (key, value) VALUES ('sealing_awaits_recovery', ?) ON CONFLICT (key) DO NOTHING",
-                [json!(key.to_string())],
+                [key.to_string()],
             )])
             .await?;
         Ok(())
@@ -607,7 +606,7 @@ impl ReplicatedStore {
     /// [`ClusterSealing::decide`].
     ///
     /// # Errors
-    /// Returns an error when the Corrosion query fails or answers no row, or
+    /// Returns an error when the catalog query fails or answers no row, or
     /// the deciding stored value is not a Sealing public key.
     pub async fn cluster_sealing(
         &self,
@@ -629,7 +628,7 @@ impl ReplicatedStore {
     /// founded before Sealing Keys existed and not yet backfilled.
     ///
     /// # Errors
-    /// Returns an error when the Corrosion query fails, or the stored value
+    /// Returns an error when the catalog query fails, or the stored value
     /// is not a Sealing public key.
     #[cfg(any(test, feature = "test-support"))]
     pub async fn sealing_public_key(&self) -> Result<Option<SealingPublicKey>, Error> {
@@ -641,7 +640,7 @@ impl ReplicatedStore {
     /// Cluster lost its key.
     ///
     /// # Errors
-    /// Returns an error when the Corrosion query fails, or the stored value
+    /// Returns an error when the catalog query fails, or the stored value
     /// is not a Sealing public key.
     #[cfg(any(test, feature = "test-support"))]
     pub async fn sealing_awaits_recovery(&self) -> Result<Option<SealingPublicKey>, Error> {
@@ -655,9 +654,9 @@ impl ReplicatedStore {
     async fn holds_cluster_key(&self, key: &str) -> Result<bool, Error> {
         let query = self
             .api
-            .query::<(Value,)>(Statement::new(
-                "SELECT value FROM cluster WHERE key = ?",
-                [json!(key)],
+            .query::<(i64,)>(Statement::new(
+                "SELECT 1 FROM cluster WHERE key = ?",
+                [key.to_string()],
             ))
             .await?;
         Ok(!query.is_empty())
@@ -673,7 +672,7 @@ impl ReplicatedStore {
             .api
             .query(Statement::new(
                 "SELECT value FROM cluster WHERE key = ?",
-                [json!(key)],
+                [key.to_string()],
             ))
             .await?;
         let Some((value,)) = query.first() else {
@@ -686,7 +685,7 @@ impl ReplicatedStore {
     /// publisher has written it.
     ///
     /// # Errors
-    /// Returns an error when the Corrosion query fails, or the stored value
+    /// Returns an error when the catalog query fails, or the stored value
     /// is not a valid Cluster network.
     pub async fn cluster_network(&self) -> Result<Option<Ipv4Net>, Error> {
         let query = self
@@ -722,19 +721,12 @@ impl ReplicatedStore {
     /// Whether this replica holds `service` signed.
     ///
     /// # Errors
-    /// Returns an error when the Corrosion query fails.
+    /// Returns an error when the catalog query fails.
     pub(crate) async fn signed_service_kept(
         &self,
         service: &QualifiedService,
     ) -> Result<bool, Error> {
-        let query = self
-            .api
-            .query::<(i64,)>(Statement::new(
-                "SELECT 1 AS kept FROM cluster WHERE key = ?",
-                [json!(signed_service_key(service))],
-            ))
-            .await?;
-        Ok(!query.is_empty())
+        self.holds_cluster_key(&signed_service_key(service)).await
     }
 
     pub(crate) async fn keep_session_admission(
@@ -772,9 +764,9 @@ impl ReplicatedStore {
 
     async fn keep_receipt(&self, key: String, at: Timestamp) -> Result<(), Error> {
         self.api
-            .execute([Statement::new(
+            .execute([Statement::bind(
                 "INSERT INTO cluster (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
-                [json!(key), json!(at.as_millis())],
+                [key.into(), at.as_millis().cast_signed().into()],
             )])
             .await
     }
@@ -784,7 +776,7 @@ impl ReplicatedStore {
             .api
             .query(Statement::new(
                 "SELECT value AS at FROM cluster WHERE key = ?",
-                [json!(key)],
+                [key.to_string()],
             ))
             .await?;
         let Some((Value::Integer(at),)) = rows.first() else {
@@ -798,7 +790,7 @@ impl ReplicatedStore {
     fn signed_keys() -> Statement {
         Statement::new(
             "SELECT key AS name FROM cluster WHERE key LIKE ?",
-            [json!(format!("{SIGNED_SERVICE_KEY_PREFIX}%"))],
+            [format!("{SIGNED_SERVICE_KEY_PREFIX}%")],
         )
     }
 
@@ -812,7 +804,7 @@ impl ReplicatedStore {
     /// its row has not replicated here yet.
     ///
     /// # Errors
-    /// Returns an error when the Corrosion query fails, or the stored value is
+    /// Returns an error when the catalog query fails, or the stored value is
     /// not a Cluster Name.
     pub async fn cluster_name(&self) -> Result<Option<ClusterName>, Error> {
         Self::read_name(
@@ -841,7 +833,7 @@ impl ReplicatedStore {
     /// The Cluster's declared Doors on this replica.
     ///
     /// # Errors
-    /// Only when the Corrosion query fails. A stored value that isn't a set of known
+    /// Only when the catalog query fails. A stored value that isn't a set of known
     /// Doors is [`DeclaredDoors::Unreadable`], not an error.
     pub(crate) async fn cluster_doors(&self) -> Result<DeclaredDoors, Error> {
         let query = self
@@ -863,7 +855,7 @@ impl ReplicatedStore {
             .api
             .query::<(String,)>(Statement::new(
                 "SELECT info FROM machines WHERE id = ?",
-                [json!(id)],
+                [id.to_string()],
             ))
             .await?;
         let Some((info,)) = query.first() else {
@@ -1004,7 +996,7 @@ impl ReplicatedStore {
             .api
             .query::<(String, String)>(Statement::new(
                 "SELECT machine_id, container FROM containers WHERE id = ?",
-                [json!(id)],
+                [id.to_string()],
             ))
             .await?;
         let Some((machine_id, encoded)) = query.first() else {
@@ -1019,7 +1011,7 @@ impl ReplicatedStore {
             .api
             .query(Statement::new(
                 "SELECT container FROM containers WHERE id = ?",
-                [json!(id)],
+                [id.to_string()],
             ))
             .await?;
         Ok(query.into_iter().next().map(|(encoded,)| encoded))
@@ -1101,7 +1093,7 @@ impl ReplicatedStore {
             .api
             .query(Statement::new(
                 format!("{CONTAINERS_QUERY} WHERE namespace = ? AND service_name = ? ORDER BY id"),
-                [json!(service.namespace), json!(service.name)],
+                [service.namespace.to_string(), service.name.to_string()],
             ))
             .await?;
         Self::read_containers(query)
@@ -1160,7 +1152,7 @@ impl ReplicatedStore {
             .api
             .query::<(String,)>(Statement::new(
                 "SELECT volume FROM volumes WHERE machine_id = ? AND name = ?",
-                [json!(id.machine_id), json!(id.name)],
+                [id.machine_id.to_string(), id.name.to_string()],
             ))
             .await?;
         let Some((encoded,)) = query.first() else {
@@ -1190,7 +1182,7 @@ impl ReplicatedStore {
         &self,
         names: &[&DockerVolumeName],
     ) -> Result<ReplicatedObservations<DockerVolume, DockerVolumeId>, Error> {
-        let names = json!(serde_json::to_string(names)?);
+        let names = serde_json::to_string(names)?;
         self.volume_rows(Statement::new(
             format!(
                 "{VOLUMES_QUERY} WHERE name IN (SELECT value FROM json_each(?)) \
@@ -1282,7 +1274,7 @@ impl ReplicatedStore {
         self.api
             .execute([Statement::new(
                 "DELETE FROM certificates WHERE hostname = ?",
-                [json!(hostname.as_str())],
+                [hostname.as_str().to_owned()],
             )])
             .await
     }
@@ -1335,7 +1327,7 @@ impl ReplicatedStore {
             .api
             .query::<(String,)>(Statement::new(
                 "SELECT body FROM certificates WHERE hostname = ?",
-                [json!(hostname.as_str())],
+                [hostname.as_str().to_owned()],
             ))
             .await?;
         let Some((stored,)) = query.into_iter().next() else {
@@ -1375,8 +1367,8 @@ impl ReplicatedStore {
         read: &AcmeRowRead,
         next: &CertificateRow,
     ) -> Result<AcmeWrite, Error> {
-        let key = json!(read.key.as_str());
-        let body = json!(next.encode()?);
+        let key = read.key.as_str().to_owned();
+        let body = next.encode()?;
         let statement = match &read.stored {
             None => Statement::new(
                 "INSERT INTO certificates (hostname, body) VALUES (?, ?) ON CONFLICT (hostname) DO NOTHING",
@@ -1386,7 +1378,7 @@ impl ReplicatedStore {
             // already holds `published` false.
             Some(stored) => Statement::new(
                 "UPDATE certificates SET body = ? WHERE hostname = ? AND body = ?",
-                [body, key, json!(stored)],
+                [body, key, stored.clone()],
             ),
         };
         acme_written(self.api.execute_counted([statement]).await?)
@@ -1401,7 +1393,7 @@ impl ReplicatedStore {
         self.api
             .execute([Statement::new(
                 "INSERT INTO certificates (hostname, body) VALUES (?, ?) ON CONFLICT (hostname) DO UPDATE SET body = excluded.body",
-                [json!(hostname.as_str()), json!(row.encode()?)],
+                [hostname.as_str().to_owned(), row.encode()?],
             )])
             .await
     }
@@ -1473,24 +1465,14 @@ impl ReplicatedStore {
         // failure fields change, and only over the ACME material that failed, so a renewal, a
         // publication or another Machine's challenge landing after the read survives.
         let patch = latest.with_backoff(last_error, clock).failure_patch();
-        let set = patch
-            .iter()
-            .map(|(path, _)| format!("'{path}', ?"))
-            .collect::<Vec<_>>()
-            .join(", ");
         let counts = self
             .api
             .execute_counted([Statement::new(
-                format!(
-                    "UPDATE certificates SET body = json_set(body, {set}) \
-                     WHERE hostname = ? \
-                     AND json_extract(body, '$.certificate') = ? \
-                     AND NOT coalesce(json_extract(body, '$.published'), 0)"
-                ),
-                patch
-                    .into_iter()
-                    .map(|(_, value)| value)
-                    .chain([json!(key.as_str()), json!(tried.certificate())]),
+                "UPDATE certificates SET body = json_patch(body, ?) \
+                 WHERE hostname = ? \
+                 AND json_extract(body, '$.certificate') = ? \
+                 AND NOT coalesce(json_extract(body, '$.published'), 0)",
+                [patch, key.to_string(), tried.certificate().to_owned()],
             )])
             .await?;
         acme_written(counts)
@@ -1523,7 +1505,7 @@ impl ReplicatedStore {
             .api
             .query::<(String,)>(Statement::new(
                 "SELECT value FROM cluster WHERE key = ?",
-                [json!(CERTIFICATE_POLICY_CLUSTER_KEY)],
+                [CERTIFICATE_POLICY_CLUSTER_KEY.to_string()],
             ))
             .await?;
         let Some((value,)) = query.first() else {
@@ -1537,7 +1519,7 @@ impl ReplicatedStore {
             .api
             .query::<(String, Value)>(Statement::new(
                 "SELECT key AS name, value FROM cluster WHERE key LIKE ?",
-                [json!(format!("{PROXY_KEY_PREFIX}%"))],
+                [format!("{PROXY_KEY_PREFIX}%")],
             ))
             .await?;
         Ok(query
@@ -1554,7 +1536,7 @@ impl ReplicatedStore {
             .api
             .query(Statement::new(
                 "SELECT value FROM cluster WHERE key = ?",
-                [json!(proxy_key(machine_id))],
+                [proxy_key(machine_id)],
             ))
             .await?;
         Ok(query
@@ -1573,8 +1555,8 @@ impl ReplicatedStore {
             .execute(vec![Statement::new(
                 "INSERT INTO cluster (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 [
-                    json!(proxy_key(machine_id)),
-                    json!(serde_json::to_string(&ProxyRow { v: 1, disabled })?),
+                    proxy_key(machine_id),
+                    serde_json::to_string(&ProxyRow { v: 1, disabled })?,
                 ],
             )])
             .await
@@ -1674,7 +1656,7 @@ fn session_witness_key(witness: &SessionWitness) -> String {
 fn signed_service_insert(service: &QualifiedService) -> Statement {
     Statement::new(
         "INSERT INTO cluster (key, value) VALUES (?, 1) ON CONFLICT (key) DO NOTHING",
-        [json!(signed_service_key(service))],
+        [signed_service_key(service)],
     )
 }
 
@@ -1682,9 +1664,9 @@ fn container_upsert(observation: &ContainerObservation) -> Result<Statement, Err
     Ok(Statement::new(
         "INSERT INTO containers (id, container, machine_id) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET container = excluded.container, machine_id = excluded.machine_id WHERE containers.container <> excluded.container OR containers.machine_id <> excluded.machine_id",
         [
-            json!(observation.container_id),
-            json!(serde_json::to_string(observation)?),
-            json!(observation.machine_id),
+            observation.container_id.to_string(),
+            serde_json::to_string(observation)?,
+            observation.machine_id.to_string(),
         ],
     ))
 }
@@ -1695,9 +1677,9 @@ fn volume_upsert(volume: &DockerVolume) -> Result<Statement, Error> {
     Ok(Statement::new(
         VOLUME_UPSERT,
         [
-            json!(volume.id.machine_id),
-            json!(volume.id.name),
-            json!(serde_json::to_string(volume)?),
+            volume.id.machine_id.to_string(),
+            volume.id.name.to_string(),
+            serde_json::to_string(volume)?,
         ],
     ))
 }
@@ -1706,9 +1688,9 @@ fn volume_incomplete(machine_id: &MachineId, name: &DockerVolumeName) -> Stateme
     Statement::new(
         VOLUME_UPSERT,
         [
-            json!(machine_id),
-            json!(name),
-            json!(INCOMPLETE_JSON_DOCUMENT),
+            machine_id.to_string(),
+            name.to_string(),
+            INCOMPLETE_JSON_DOCUMENT.to_string(),
         ],
     )
 }
@@ -1818,18 +1800,18 @@ impl ProxyRow {
 /// The deletes that take a Machine and everything it published out of the Cluster.
 fn removal(machine_id: &MachineId) -> [Statement; 4] {
     [
-        Statement::new(
-            "DELETE FROM cluster WHERE key = ?",
-            [json!(proxy_key(machine_id))],
-        ),
+        Statement::new("DELETE FROM cluster WHERE key = ?", [proxy_key(machine_id)]),
         Statement::new(
             "DELETE FROM volumes WHERE machine_id = ?",
-            [json!(machine_id)],
+            [machine_id.to_string()],
         ),
         Statement::new(
             "DELETE FROM containers WHERE machine_id = ?",
-            [json!(machine_id)],
+            [machine_id.to_string()],
         ),
-        Statement::new("DELETE FROM machines WHERE id = ?", [json!(machine_id)]),
+        Statement::new(
+            "DELETE FROM machines WHERE id = ?",
+            [machine_id.to_string()],
+        ),
     ]
 }

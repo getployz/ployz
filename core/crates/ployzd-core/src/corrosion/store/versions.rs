@@ -2,7 +2,6 @@
 use super::ReplicatedStore;
 use crate::corrosion::{Error, Statement};
 use ployz_core::MachineId;
-use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn never_held_sql(id: &str) -> String {
@@ -28,7 +27,7 @@ impl ReplicatedStore {
             .query::<(String,)>(Statement::new(
                 "SELECT id FROM (SELECT id FROM machines UNION ALL SELECT id FROM removed)
              WHERE id != ? LIMIT 1",
-                [json!(own)],
+                [own.to_string()],
             ))
             .await?;
         Ok(!query.is_empty())

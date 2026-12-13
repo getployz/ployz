@@ -40,7 +40,7 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
         .api()
         .execute([Statement::new(
             "INSERT INTO machines (id) VALUES (?)",
-            [json!(&incomplete_machine_id)],
+            [incomplete_machine_id.to_string()],
         )])
         .await
         .unwrap();
@@ -71,7 +71,7 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
         .api()
         .execute([Statement::new(
             "INSERT INTO containers (id) VALUES (?)",
-            [json!(&incomplete_id)],
+            [incomplete_id.to_string()],
         )])
         .await
         .unwrap();
@@ -87,9 +87,9 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
     let arrives = async {
         store
             .api()
-            .execute([Statement::new(
+            .execute([Statement::bind(
                 "INSERT INTO versions(owner,revision) VALUES (?,?)",
-                [json!(local.id), json!(2)],
+                [local.id.to_string().into(), 2.into()],
             )])
             .await
             .unwrap();
@@ -311,9 +311,9 @@ async fn replicated_volumes_round_trip_incomplete_additive_and_machine_removal()
         .execute([Statement::new(
             "UPDATE volumes SET volume = ? WHERE machine_id = ? AND name = ?",
             [
-                json!(encoded.to_string()),
-                json!(&kept_volume.id.machine_id),
-                json!(&kept_volume.id.name),
+                encoded.to_string(),
+                kept_volume.id.machine_id.to_string(),
+                kept_volume.id.name.to_string(),
             ],
         )])
         .await
@@ -423,58 +423,48 @@ async fn runtime_rows_match_the_catalog() {
                 "INSERT INTO containers (id, machine_id, container) VALUES (?, ?, ?) \
                  ON CONFLICT (id) DO UPDATE SET container = excluded.container",
                 [
-                    json!(observation.container_id),
-                    json!(entry.id),
-                    json!(updated.to_string()),
+                    observation.container_id.to_string(),
+                    entry.id.to_string(),
+                    updated.to_string(),
                 ],
             ),
             2 => Statement::new(
                 "INSERT INTO containers (id, machine_id, container) VALUES (?, ?, '{}') \
                  ON CONFLICT (id) DO UPDATE SET container = excluded.container",
-                [json!(observation.container_id), json!(entry.id)],
+                [observation.container_id.to_string(), entry.id.to_string()],
             ),
             3 => Statement::new(
                 "DELETE FROM containers WHERE id = ?",
-                [json!(observation.container_id)],
+                [observation.container_id.to_string()],
             ),
             4 => Statement::new(
                 "INSERT INTO volumes (machine_id, name, volume) VALUES (?, ?, ?) \
                  ON CONFLICT (machine_id, name) DO UPDATE SET volume = excluded.volume",
-                [
-                    json!(entry.id),
-                    json!(volume_name),
-                    json!(docker_volume.to_string()),
-                ],
+                [entry.id.to_string(), volume_name, docker_volume.to_string()],
             ),
             5 => Statement::new(
                 "INSERT INTO volumes (machine_id, name, volume) VALUES (?, ?, '{}') \
                  ON CONFLICT (machine_id, name) DO UPDATE SET volume = excluded.volume",
-                [json!(entry.id), json!(volume_name)],
+                [entry.id.to_string(), volume_name],
             ),
             6 => Statement::new(
                 "DELETE FROM volumes WHERE machine_id = ? AND name = ?",
-                [json!(entry.id), json!(volume_name)],
+                [entry.id.to_string(), volume_name],
             ),
             7 => Statement::new(
                 "INSERT INTO certificates (hostname, body) VALUES (?, ?) \
                  ON CONFLICT (hostname) DO UPDATE SET body = excluded.body",
                 [
-                    json!(hostname),
-                    json!(json!({ "last_error": format!("refused {version}") }).to_string()),
+                    hostname,
+                    json!({ "last_error": format!("refused {version}") }).to_string(),
                 ],
             ),
             8 => Statement::new(
                 "INSERT INTO certificates (hostname, body) VALUES (?, ?) \
                  ON CONFLICT (hostname) DO UPDATE SET body = excluded.body",
-                [
-                    json!(hostname),
-                    json!(if next(2) == 0 { "{}" } else { "[1]" }),
-                ],
+                [hostname, if next(2) == 0 { "{}" } else { "[1]" }.to_owned()],
             ),
-            _ => Statement::new(
-                "DELETE FROM certificates WHERE hostname = ?",
-                [json!(hostname)],
-            ),
+            _ => Statement::new("DELETE FROM certificates WHERE hostname = ?", [hostname]),
         }
     };
 

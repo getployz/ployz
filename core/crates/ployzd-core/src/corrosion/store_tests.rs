@@ -538,7 +538,7 @@ async fn the_cluster_sealing_reads_both_rows_in_one_query() {
         async move {
             api.execute([Statement::new(
                 "INSERT INTO cluster (key, value) VALUES (?, 'not a key')",
-                [json!(key)],
+                [key.to_string()],
             )])
             .await
             .unwrap();
@@ -643,7 +643,7 @@ async fn the_sealing_readers_report_the_clusters_key_and_its_recovery_marker() {
         .api()
         .execute([Statement::new(
             "INSERT INTO cluster (key, value) VALUES ('sealing_awaits_recovery', ?)",
-            [json!(awaited.to_string())],
+            [awaited.to_string()],
         )])
         .await
         .unwrap();
@@ -856,7 +856,7 @@ async fn a_store_has_held_another_machine_once_its_key_arrived() {
         .api()
         .execute([Statement::new(
             "INSERT INTO removed (id) VALUES (?)",
-            [json!(other)],
+            [other.to_string()],
         )])
         .await
         .unwrap();
@@ -899,9 +899,9 @@ async fn catch_up_waits_for_a_complete_publication_from_each_owner() {
         assert!(!store.has_reached_version(&target).await.unwrap());
         store
             .api()
-            .execute([Statement::new(
+            .execute([Statement::bind(
                 "INSERT OR REPLACE INTO versions(owner,revision) VALUES (?,?)",
-                [json!(id), json!(version)],
+                [id.to_owned().into(), version.into()],
             )])
             .await
             .unwrap();
@@ -1039,8 +1039,8 @@ async fn an_older_entry_still_lists_a_forgotten_registered_row() {
         .execute([Statement::new(
             OLDER_GUARDED_UPSERT,
             [
-                json!(machine.id),
-                json!(serde_json::to_string(&machine).unwrap()),
+                machine.id.to_string(),
+                serde_json::to_string(&machine).unwrap(),
             ],
         )])
         .await
@@ -2122,7 +2122,7 @@ async fn a_late_certificate_failure_leaves_newly_issued_material() {
 async fn stored_certificate_body(store: &ReplicatedStore, hostname: &IngressHost) -> String {
     let rows = store
         .api()
-        .query::<(String,)>(Statement::new(CERTIFICATE_READ, [json!(hostname.as_str())]))
+        .query::<(String,)>(Statement::new(CERTIFICATE_READ, [hostname.to_string()]))
         .await
         .unwrap();
     let [(body,)] = rows.as_slice() else {
@@ -2411,6 +2411,14 @@ async fn a_certificate_renewal_failure_lands_over_its_tried_material_and_moves_a
         .await
         .unwrap();
     let clock = IssuanceClock::new(1, SystemTime::UNIX_EPOCH, IssuanceFailure::Authority);
+    store
+        .api()
+        .execute([Statement::new(
+            "UPDATE certificates SET body = json_set(body, '$.future', json('[1,2]'))",
+            [],
+        )])
+        .await
+        .unwrap();
     assert_eq!(
         store
             .record_renewal_failure(&hostname, &tried, "ACME request failed", clock)
@@ -2418,6 +2426,17 @@ async fn a_certificate_renewal_failure_lands_over_its_tried_material_and_moves_a
             .unwrap(),
         super::AcmeWrite::Changed
     );
+    let encoded = stored_certificate_body(&store, &hostname).await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&encoded)
+            .unwrap()
+            .get("future"),
+        Some(&json!([1, 2]))
+    );
+    let held = super::CertificateRow::decode(&encoded).unwrap();
+    assert_eq!(held.clock(), Some(clock));
+    assert_eq!(held.last_error(), Some("ACME request failed"));
+    assert_eq!(held.material(), Some(&tried));
     store
         .publish_certificate(
             &hostname,
@@ -2532,7 +2551,7 @@ async fn a_tombstone_key_of_any_letter_case_under_the_identity_prefix_keeps_an_i
         .api()
         .execute([Statement::new(
             "INSERT INTO cluster (key, value) VALUES ('FORGOTTEN:abc', ?)",
-            [json!(machine.id)],
+            [machine.id.to_string()],
         )])
         .await
         .unwrap();

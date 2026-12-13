@@ -3,7 +3,6 @@ use super::{
     ApiClient, Error, ReplicatedStore, api::Statement, store::SEALING_AWAITS_RECOVERY_CLUSTER_KEY,
 };
 use rusqlite::Connection;
-use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 const NETWORK_KEY: &str = "network";
@@ -297,8 +296,8 @@ pub async fn store_as_an_older_daemon(store: &ReplicatedStore, machine: &ployz_c
         .execute([super::api::Statement::new(
             OLDER_GUARDED_UPSERT,
             [
-                json!(machine.id),
-                json!(serde_json::to_string(machine).unwrap()),
+                machine.id.to_string(),
+                serde_json::to_string(machine).unwrap(),
             ],
         )])
         .await

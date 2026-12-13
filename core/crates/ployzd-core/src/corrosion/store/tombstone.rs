@@ -4,7 +4,6 @@
 //! are only ever added to.
 
 use ployz_core::MachineId;
-use serde_json::json;
 
 use crate::corrosion::Statement;
 
@@ -45,7 +44,7 @@ impl Tombstone {
                      WHERE id = ? AND {IDENTITY_OF_ROW} {condition} \
                      ON CONFLICT (key) DO UPDATE SET value = excluded.value"
                 ),
-                [json!(machine_id)],
+                [machine_id.to_string()],
             )
         };
         [

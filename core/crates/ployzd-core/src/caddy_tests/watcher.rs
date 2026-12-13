@@ -2580,11 +2580,11 @@ impl WatchState {
             }),
             Arc::new(move |_, s| {
                 if s.query.starts_with("INSERT INTO cluster")
-                    && s.params
-                        .first()
-                        .and_then(Value::as_str)
-                        .is_some_and(|k| k.starts_with("proxy:"))
-                    && let Some(row) = s.params.get(1).and_then(Value::as_str)
+                    && let [
+                        rusqlite::types::Value::Text(key),
+                        rusqlite::types::Value::Text(row),
+                    ] = s.params.as_slice()
+                    && key.starts_with("proxy:")
                 {
                     if row.contains("\"disabled\":true")
                         && let Some(path) = file.lock().unwrap().as_ref()

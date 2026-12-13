@@ -2,8 +2,7 @@
 //! any accepted declarations commit together.
 use super::Error;
 use ployz_mesh_lab::catalog;
-use rusqlite::{Connection, params_from_iter, types::Value as Parameter};
-use serde_json::Value;
+use rusqlite::{Connection, params_from_iter, types::Value};
 use std::{path::Path, sync::Arc};
 use tokio::sync::Mutex;
 
@@ -13,29 +12,19 @@ pub(crate) struct Statement {
     pub(crate) params: Vec<Value>,
 }
 impl Statement {
-    pub(crate) fn new(query: impl Into<String>, params: impl IntoIterator<Item = Value>) -> Self {
+    pub(crate) fn new(query: impl Into<String>, params: impl IntoIterator<Item = String>) -> Self {
+        Self::bind(query, params.into_iter().map(Value::Text))
+    }
+
+    pub(crate) fn bind(query: impl Into<String>, params: impl IntoIterator<Item = Value>) -> Self {
         Self {
             query: query.into(),
             params: params.into_iter().collect(),
         }
     }
-    fn parameters(&self) -> rusqlite::Result<Vec<Parameter>> {
-        self.params
-            .iter()
-            .map(|p| match p {
-                Value::Null => Ok(Parameter::Null),
-                Value::Bool(v) => Ok(Parameter::Integer(i64::from(*v))),
-                Value::String(v) => Ok(Parameter::Text(v.clone())),
-                Value::Number(v) => v
-                    .as_i64()
-                    .map(Parameter::Integer)
-                    .ok_or(rusqlite::Error::InvalidQuery),
-                Value::Array(_) | Value::Object(_) => Err(rusqlite::Error::InvalidQuery),
-            })
-            .collect()
-    }
+
     pub(super) fn write(&self, db: &Connection) -> rusqlite::Result<usize> {
-        db.execute(&self.query, params_from_iter(self.parameters()?))
+        db.execute(&self.query, params_from_iter(&self.params))
     }
 
     pub(super) fn read<T>(&self, db: &Connection) -> rusqlite::Result<Vec<T>>
@@ -43,7 +32,7 @@ impl Statement {
         T: for<'a> TryFrom<&'a rusqlite::Row<'a>, Error = rusqlite::Error>,
     {
         db.prepare_cached(&self.query)?
-            .query_map(params_from_iter(self.parameters()?), |row| row.try_into())?
+            .query_map(params_from_iter(&self.params), |row| row.try_into())?
             .collect()
     }
 }
