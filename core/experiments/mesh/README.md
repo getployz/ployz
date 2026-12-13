@@ -1,7 +1,10 @@
 # Supervised Ployz 1.0 lab
 
-Run this experiment on disposable data only. It has a separate Cargo workspace.
-The production daemon has no dependency on this experiment.
+Use disposable data only. This branch builds a **fixed-roster pilot**.
+It uses the same binary for the command daemon and a separately supervised
+DNS process. Only the latter runs the Waypost router. Run `prepare` before
+any Cargo command in this checkout. Other branches build the 0.x daemon
+without this lab.
 
 From `core/`, stage the local Waypost revision and run the visitor tests.
 
@@ -56,12 +59,10 @@ only forward recovery. Repeating installation checks the same content and
 survives a lost reply. The original DB remains available after either outcome.
 
 The model assumes an exclusive customer journal and a durable write freeze
-from preparation. The rehearsal simulates that freeze with private snapshots.
-It does not fence live 0.x writers, revoke old binaries, import an actual
-customer, or handle restoring a lost journal. A real switch needs an enforced
-freeze through reboot, supervised reconciliation of any disagreement and a
-recovery procedure if an identity or the decision journal is lost. No
-production process opens the lab database.
+from preparation. The copy-only rehearsal simulates that freeze. The live
+fixture below gates activation on the actual test Machines. Neither can
+recover a lost operator journal. Reconcile any disagreement under supervision
+before deciding.
 
 ## Shadow DNS
 
@@ -118,7 +119,7 @@ scheduler. This check cannot prove the contents agree.
 The same rehearsal also calls `provision` twice on each copy. It imports the
 frozen inventory into a separate live SQLite catalog. Repeating the operation
 checks the binding to the operator decision. It cannot replace later writes.
-Only the shadow DNS code above runs a network service on this branch.
+The converted DNS process reads the catalog while the daemon is stopped.
 
 `replication::serve` is the adapter for an independent DNS process on a
 converted Machine. It binds a separate mesh key to UDP port 7570 on each

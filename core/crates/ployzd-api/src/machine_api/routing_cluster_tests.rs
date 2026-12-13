@@ -1,8 +1,4 @@
-use std::{
-    collections::BTreeSet,
-    net::{Ipv4Addr, TcpListener},
-    time::Duration,
-};
+use std::{collections::BTreeSet, net::Ipv4Addr};
 
 use crate::machine_api::MachineProxy;
 use bytes::Bytes;
@@ -11,7 +7,7 @@ use ployz_core::{
     FanoutOutcome, FanoutResponse, Machine, MachineId, MachineName, WireGuardPublicKey,
     encode_grpc_frame, grpc_frames,
 };
-use ployzd_core::corrosion::{CorrosionConfig, ReplicatedStore};
+use ployzd_core::corrosion::fake_cluster;
 use tokio::{net::TcpListener as TokioTcpListener, sync::oneshot, task::JoinHandle};
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{
@@ -22,37 +18,10 @@ use tonic::{
 };
 
 use super::echo_service::EchoService;
-use crate::test_dir::TestDir;
 
 #[tokio::test]
-#[ignore = "requires Docker and the pinned Corrosion image"]
-async fn replicated_entry_routes_and_returns_partial_fanout() {
-    let root = TestDir::new("ployzd-proxy");
-    let entry_gossip = unused_address();
-    let mut entry_corrosion = CorrosionConfig::new(
-        root.0.join("entry/data"),
-        root.0.join("entry/run"),
-        unused_address(),
-        entry_gossip,
-        format!("ployz-proxy-entry-{}", MachineId::random()),
-    )
-    .start()
-    .await
-    .unwrap();
-    let mut target_corrosion = CorrosionConfig::new(
-        root.0.join("target/data"),
-        root.0.join("target/run"),
-        unused_address(),
-        unused_address(),
-        format!("ployz-proxy-target-{}", MachineId::random()),
-    )
-    .with_bootstrap([entry_gossip])
-    .start()
-    .await
-    .unwrap();
-    let entry_store = entry_corrosion.store().clone();
-    let target_store = target_corrosion.store().clone();
-
+async fn catalog_entry_routes_and_returns_partial_fanout() {
+    let entry_store = fake_cluster::store();
     let local = machine('1', "entry", "::1");
     let remote = machine('2', "remote", "::ffff:127.0.0.2");
     let duplicate_a = machine('3', "duplicate", "::ffff:127.0.0.3");
@@ -60,14 +29,8 @@ async fn replicated_entry_routes_and_returns_partial_fanout() {
     let id_collision = machine('5', remote.id.as_str(), "::ffff:127.0.0.5");
     entry_store.publish_local_machine(&local).await.unwrap();
     for machine in [&remote, &duplicate_a, &duplicate_b, &id_collision] {
-        target_store.publish_local_machine(machine).await.unwrap();
+        entry_store.publish_local_machine(machine).await.unwrap();
     }
-    wait_for_machines(
-        &entry_store,
-        [&local, &remote, &duplicate_a, &duplicate_b, &id_collision],
-    )
-    .await;
-
     let listener = TokioTcpListener::bind((Ipv4Addr::new(127, 0, 0, 2), 0))
         .await
         .unwrap();
@@ -192,8 +155,6 @@ async fn replicated_entry_routes_and_returns_partial_fanout() {
         let _ = shutdown.send(());
         server.await.unwrap().unwrap();
     }
-    target_corrosion.cleanup().await.unwrap();
-    entry_corrosion.cleanup().await.unwrap();
 }
 
 fn start_target(
@@ -233,31 +194,6 @@ async fn decode_outcomes(response: http::Response<Body>) -> Vec<FanoutResponse> 
         .collect()
 }
 
-async fn wait_for_machines<'a>(
-    store: &ReplicatedStore,
-    expected: impl IntoIterator<Item = &'a Machine>,
-) {
-    let expected = expected
-        .into_iter()
-        .map(|machine| machine.id)
-        .collect::<Vec<_>>();
-    tokio::time::timeout(Duration::from_secs(15), async {
-        loop {
-            let visible = store.machines().await.unwrap().observations;
-            if expected
-                .iter()
-                .all(|id| visible.iter().any(|machine| &machine.id == id))
-            {
-                return;
-            }
-            // real-wait: polls the Docker Corrosion's API; gossip from its peer emits no event here
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .expect("both Corrosion peers should replicate every Machine observation");
-}
-
 fn request(header: &str, target: &str, body: Vec<u8>) -> http::Request<Body> {
     http::Request::builder()
         .uri("/ployz.rpc.v1.MachineRpc/Inspect")
@@ -285,11 +221,4 @@ fn machine(id: char, name: &str, _address: &str) -> Machine {
         join_approval: None,
         build_concurrency: None,
     }
-}
-
-fn unused_address() -> std::net::SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
 }

@@ -3712,6 +3712,7 @@ dependencies = [
  "ployz-build",
  "ployz-core",
  "ployz-decide",
+ "ployz-mesh-lab",
  "ployzd-volplugin",
  "prost 0.13.5",
  "rand_core 0.9.5",

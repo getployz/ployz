@@ -27,7 +27,6 @@ struct Fixture {
     shutdown: tokio_util::sync::CancellationToken,
     root: PathBuf,
     policy: HostPolicy,
-    cluster: tokio::task::JoinHandle<()>,
     local: ployzd_core::machine::LocalMachine,
     service: MachineService,
     machine: ployz_core::Machine,
@@ -78,7 +77,7 @@ impl Fixture {
             Some(dir) => runtime.with_sealing_key(dir),
             None => runtime,
         };
-        let (replicated, cluster) = ployzd_core::corrosion::fake_cluster::store().await;
+        let replicated = ployzd_core::corrosion::fake_cluster::store();
         replicated.publish_local_machine(&machine).await.unwrap();
         let store = RecordOwner::spawn(store).unwrap();
         let records = store.watch();
@@ -116,7 +115,6 @@ impl Fixture {
             shutdown,
             root,
             policy,
-            cluster,
             local,
             service,
             machine,
@@ -306,7 +304,6 @@ impl tower_service::Service<http::Uri> for LocalSocket {
 impl Drop for Fixture {
     fn drop(&mut self) {
         self.server.abort();
-        self.cluster.abort();
         let _ = fs::remove_dir_all(&self.root);
     }
 }

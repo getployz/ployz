@@ -41,6 +41,7 @@ use ployzd_core::{
 
 #[derive(Clone)]
 pub struct MachineService {
+    pub(super) installed: bool,
     local: LocalMachine,
     ingest: Arc<ImageIngest>,
     machine_api_port: u16,
@@ -101,6 +102,7 @@ impl MachineService {
     pub fn over(local: LocalMachine) -> Self {
         Self {
             local,
+            installed: false,
             ingest: ImageIngest::new(None, None),
             machine_api_port: MACHINE_API_PORT,
             runtime_changes: Arc::default(),
@@ -390,6 +392,9 @@ impl MachineRpc for MachineService {
         }
         if self.local.has_cluster() {
             capabilities.extend(CapabilityAdvertisement::Cluster.capabilities());
+        }
+        if self.installed {
+            capabilities.retain(|name| ployzd_core::host_facts::advertised(name.as_str()));
         }
         respond(ContractDescription {
             machine_id,
@@ -846,13 +851,11 @@ impl MachineRpc for MachineService {
                     MachineLogService::Ployz | MachineLogService::Docker => {
                         open_journal_logs(service.as_str(), &request.options).await?
                     }
-                    MachineLogService::Corrosion => self
-                        .containers()
-                        .map_err(|error| Status::unavailable(error.message))?
-                        .raw_logs(
-                            ployzd_core::corrosion::DEFAULT_CONTAINER_NAME,
-                            &request.options,
-                        )?,
+                    MachineLogService::Corrosion => {
+                        return Err(Status::failed_precondition(
+                            "Corrosion is retired on this Server",
+                        ));
+                    }
                 };
                 let metadata = LogMetadata {
                     origin: LogOrigin::Machine { service },
@@ -878,13 +881,7 @@ impl MachineRpc for MachineService {
         let entry_id = self.local_record().id();
         let stream = self
             .runtime_changes
-            .subscribe(
-                store,
-                self.machines.clone(),
-                self.local.clone(),
-                entry_id,
-                request,
-            )
+            .subscribe(store, self.local.clone(), entry_id, request)
             .await
             .map_err(|error| ployz_core::caused_status(tonic::Code::Unavailable, &error))?;
         Ok(Response::new(stream))
@@ -1386,7 +1383,7 @@ fn full_dirs(error: &LocalMachineError) -> Option<Vec<std::path::PathBuf>> {
 }
 
 fn corrosion_out_of_room(error: &ployzd_core::corrosion::Error) -> Option<ployz_core::DiskFull> {
-    if !matches!(error, ployzd_core::corrosion::Error::Http(http) if http.is_connect()) {
+    if !error.out_of_room() {
         return None;
     }
     let data = ployz_core::MachineLayout::production()

@@ -46,7 +46,7 @@ fn initialize_request() -> EnrollRequest {
 /// A Machine over a fake plugin that demotes `data`, a fake Docker, a fake Cluster, and
 /// ZFS ready.
 async fn harness(initialized: bool) -> Harness {
-    let (replicated, _cluster) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     harness_over(initialized, replicated).await
 }
 

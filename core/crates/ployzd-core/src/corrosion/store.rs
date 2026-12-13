@@ -1,15 +1,14 @@
 //! Replicated publication, subscriptions, and observer-relative reads.
 
-pub(super) mod crsql;
 mod decode;
 mod rows;
 pub(super) mod tombstone;
-pub(crate) use decode::decode_machine_row;
+mod versions;
 use decode::{
-    INCOMPLETE_JSON_DOCUMENT, RowPolicy, actor_id, decode_container, decode_machine,
-    decode_observations, decode_volume, id_and_json, is_incomplete_document, text,
+    INCOMPLETE_JSON_DOCUMENT, RowPolicy, decode_container, decode_machine, decode_observations,
+    decode_volume, id_and_json, is_incomplete_document, text,
 };
-pub(crate) use rows::{RowTable, TableChange, TableRows};
+pub(crate) use rows::RuntimeSnapshot;
 use tombstone::Tombstone;
 
 use std::{
@@ -30,7 +29,7 @@ use serde_json::json;
 
 use super::{
     ApiClient, CertificateChallenge, CertificateMaterial, CertificateRow, Error, Statement,
-    Subscription,
+    api::QueryResult,
 };
 use crate::machine::{LocalMachineBody, LocalMachineError, LocalMachineRecord, RecordOwner};
 
@@ -65,7 +64,7 @@ impl DeclaredDoors {
 
 #[derive(Clone)]
 pub struct ReplicatedStore {
-    api: ApiClient,
+    pub(super) api: ApiClient,
     authority: Option<RecordOwner>,
     machine_publication: Arc<tokio::sync::Mutex<()>>,
     certificates: Arc<super::certificate::DecodedCertificates>,
@@ -349,7 +348,7 @@ fn registration_upsert(row: &RegisterRow) -> Result<Statement, Error> {
                 OR json_extract(machines.info, '$.public_key') \
                    IS NOT json_extract(excluded.info, '$.public_key')",
             Tombstone::not_forgotten_sql("?1"),
-            crsql::never_held_sql("?1"),
+            versions::never_held_sql("?1"),
         ),
         [json!(machine.id), json!(serde_json::to_string(machine)?)],
     ))
@@ -469,6 +468,10 @@ fn sealing_key_value(
 }
 
 impl ReplicatedStore {
+    pub(crate) async fn stamp(&self) -> Result<(u64, i64), Error> {
+        self.api.stamp().await
+    }
+
     #[must_use]
     pub fn new(api: ApiClient) -> Self {
         Self {
@@ -867,18 +870,14 @@ impl ReplicatedStore {
             .and_then(|at| Timestamp::from_millis(at).ok()))
     }
 
-    /// Every name this replica holds signed.
-    ///
-    /// # Errors
-    /// Returns an error when the Corrosion query fails.
-    pub(crate) async fn signed_services(&self) -> Result<KeptNames, Error> {
-        let query = self
-            .api
-            .query(Statement::new(
-                "SELECT key AS name FROM cluster WHERE key LIKE ?",
-                [json!(format!("{SIGNED_SERVICE_KEY_PREFIX}%"))],
-            ))
-            .await?;
+    fn signed_keys() -> Statement {
+        Statement::new(
+            "SELECT key AS name FROM cluster WHERE key LIKE ?",
+            [json!(format!("{SIGNED_SERVICE_KEY_PREFIX}%"))],
+        )
+    }
+
+    fn kept_names(query: QueryResult) -> Result<KeptNames, Error> {
         let rows = query.rows(["name"])?;
         let mut kept = KeptNames::default();
         kept.keep_keys(rows.iter().filter_map(|[name]| name.as_str()));
@@ -892,13 +891,14 @@ impl ReplicatedStore {
     /// Returns an error when the Corrosion query fails, or the stored value is
     /// not a Cluster Name.
     pub async fn cluster_name(&self) -> Result<Option<ClusterName>, Error> {
-        let query = self
-            .api
-            .query(Statement::new(
-                "SELECT value FROM cluster WHERE key = 'name'",
-                [],
-            ))
-            .await?;
+        Self::read_name(
+            self.api
+                .query(Statement::new(CLUSTER_NAME_QUERY, []))
+                .await?,
+        )
+    }
+
+    fn read_name(query: QueryResult) -> Result<Option<ClusterName>, Error> {
         let rows = query.rows(["value"])?;
         let Some([value]) = rows.first() else {
             return Ok(None);
@@ -950,13 +950,14 @@ impl ReplicatedStore {
     }
 
     pub async fn machines(&self) -> Result<ReplicatedObservations<Machine, MachineId>, Error> {
-        let query = self
-            .api
-            .query(Statement::new(
-                "SELECT id, info FROM machines ORDER BY name",
-                [],
-            ))
-            .await?;
+        self.read_machines(self.api.query(Statement::new(MACHINES_QUERY, [])).await?)
+            .await
+    }
+
+    async fn read_machines(
+        &self,
+        query: QueryResult,
+    ) -> Result<ReplicatedObservations<Machine, MachineId>, Error> {
         let mut snapshot = decode_observations(
             id_and_json(query.rows(["id", "info"])?, |id| Ok(MachineId::parse(id)?))?,
             RowPolicy::FailRead,
@@ -1137,11 +1138,58 @@ impl ReplicatedStore {
     pub async fn containers(
         &self,
     ) -> Result<ReplicatedObservations<ContainerObservation, ContainerId>, Error> {
-        self.container_rows(Statement::new(
-            format!("{CONTAINERS_QUERY} ORDER BY id"),
-            [],
+        Self::read_containers(self.api.query(Self::all_containers()).await?)
+    }
+
+    fn all_containers() -> Statement {
+        Statement::new(format!("{CONTAINERS_QUERY} ORDER BY id"), [])
+    }
+
+    pub(crate) async fn dns_snapshot(
+        &self,
+    ) -> Result<(KeptNames, ContainerRows, Option<ClusterName>), Error> {
+        let [keys, containers, name] = self
+            .api
+            .snapshot([
+                Self::signed_keys(),
+                Self::all_containers(),
+                Statement::new(CLUSTER_NAME_QUERY, []),
+            ])
+            .await?;
+        let cluster = Self::read_name(name).unwrap_or_else(|error| {
+            tracing::warn!(%error,"Internal DNS has no Cluster alias");
+            None
+        });
+        Ok((
+            Self::kept_names(keys)?,
+            Self::read_containers(containers)?,
+            cluster,
         ))
-        .await
+    }
+
+    pub(crate) async fn ingress_snapshot(
+        &self,
+    ) -> Result<
+        (
+            KeptNames,
+            ContainerRows,
+            BTreeMap<CertificateHost, CertificateRow>,
+        ),
+        Error,
+    > {
+        let [keys, containers, certificates] = self
+            .api
+            .snapshot([
+                Self::signed_keys(),
+                Self::all_containers(),
+                Self::all_certificates(),
+            ])
+            .await?;
+        Ok((
+            Self::kept_names(keys)?,
+            Self::read_containers(containers)?,
+            Self::certificate_map(self.read_certificates(certificates)?),
+        ))
     }
 
     /// [`Self::containers`] of the rows whose document names `service`.
@@ -1149,18 +1197,17 @@ impl ReplicatedStore {
         &self,
         service: &QualifiedService,
     ) -> Result<ReplicatedObservations<ContainerObservation, ContainerId>, Error> {
-        self.container_rows(Statement::new(
-            format!("{CONTAINERS_QUERY} WHERE namespace = ? AND service_name = ? ORDER BY id"),
-            [json!(service.namespace), json!(service.name)],
-        ))
-        .await
+        let query = self
+            .api
+            .query(Statement::new(
+                format!("{CONTAINERS_QUERY} WHERE namespace = ? AND service_name = ? ORDER BY id"),
+                [json!(service.namespace), json!(service.name)],
+            ))
+            .await?;
+        Self::read_containers(query)
     }
 
-    async fn container_rows(
-        &self,
-        statement: Statement,
-    ) -> Result<ReplicatedObservations<ContainerObservation, ContainerId>, Error> {
-        let query = self.api.query(statement).await?;
+    fn read_containers(query: QueryResult) -> Result<ContainerRows, Error> {
         let mut observations = Vec::new();
         let mut incomplete_ids = Vec::new();
         for [id, machine_id, encoded] in query.rows(["id", "machine_id", "container"])? {
@@ -1191,44 +1238,6 @@ impl ReplicatedStore {
             .into_iter()
             .map(|[name]| text(&name, "container Service name").map(str::to_owned))
             .collect()
-    }
-
-    /// Wake when any Machine row changes. The payload is discarded; callers re-read.
-    ///
-    /// # Errors
-    ///
-    /// Returns if the subscription cannot be opened.
-    pub(crate) async fn subscribe_machine_changes(&self) -> Result<Subscription, Error> {
-        self.api.subscribe(Statement::new(MACHINES_QUERY, [])).await
-    }
-
-    pub(crate) async fn subscribe_machine_rows(&self) -> Result<Subscription, Error> {
-        self.api
-            .subscribe_rows(Statement::new(MACHINES_QUERY, []))
-            .await
-    }
-
-    /// Wake when this replica gains a name kept signed. The payload is discarded;
-    /// callers re-read with [`Self::signed_services`].
-    ///
-    /// # Errors
-    ///
-    /// Returns if the subscription cannot be opened.
-    pub(crate) async fn subscribe_signed_service_changes(&self) -> Result<Subscription, Error> {
-        self.api
-            .subscribe(Statement::new(
-                format!(
-                    "SELECT key AS name FROM cluster WHERE key LIKE '{SIGNED_SERVICE_KEY_PREFIX}%'"
-                ),
-                [],
-            ))
-            .await
-    }
-
-    pub async fn subscribe_container_changes(&self) -> Result<Subscription, Error> {
-        self.api
-            .subscribe(Statement::new(CONTAINERS_QUERY, []))
-            .await
     }
 
     /// Publish a Docker Volume observation. Unchanged documents are not rewritten.
@@ -1735,13 +1744,14 @@ impl ReplicatedStore {
         &self,
     ) -> Result<ReplicatedObservations<(CertificateHost, CertificateRow), CertificateHost>, Error>
     {
-        let query = self
-            .api
-            .query(Statement::new(
-                format!("{CERTIFICATES_QUERY} ORDER BY hostname"),
-                [],
-            ))
-            .await?;
+        self.read_certificates(self.api.query(Self::all_certificates()).await?)
+    }
+
+    fn all_certificates() -> Statement {
+        Statement::new(format!("{CERTIFICATES_QUERY} ORDER BY hostname"), [])
+    }
+
+    fn read_certificates(&self, query: QueryResult) -> Result<CertificateRows, Error> {
         let mut rows = Vec::new();
         for [hostname, encoded] in query.rows(["hostname", "body"])? {
             let encoded = text(&encoded, "certificate body")?;
@@ -1773,7 +1783,10 @@ impl ReplicatedStore {
     pub async fn certificate_state(
         &self,
     ) -> Result<BTreeMap<CertificateHost, CertificateRow>, Error> {
-        let rows = self.certificate_rows().await?;
+        Ok(Self::certificate_map(self.certificate_rows().await?))
+    }
+
+    fn certificate_map(rows: CertificateRows) -> BTreeMap<CertificateHost, CertificateRow> {
         let incomplete = rows.incomplete_ids.into_iter().filter_map(|hostname| {
             CertificateRow::decode(INCOMPLETE_JSON_DOCUMENT)
                 .inspect_err(|error| {
@@ -1786,13 +1799,7 @@ impl ReplicatedStore {
                 .ok()
                 .map(|row| (hostname, row))
         });
-        Ok(rows.observations.into_iter().chain(incomplete).collect())
-    }
-
-    pub(crate) async fn subscribe_certificate_changes(&self) -> Result<Subscription, Error> {
-        self.api
-            .subscribe(Statement::new(CERTIFICATES_QUERY, []))
-            .await
+        rows.observations.into_iter().chain(incomplete).collect()
     }
 }
 
@@ -1900,8 +1907,11 @@ fn volume_incomplete(machine_id: &MachineId, name: &DockerVolumeName) -> Stateme
 }
 
 /// Every row of an observation table, as its base read and its subscriptions select it.
+type ContainerRows = ReplicatedObservations<ContainerObservation, ContainerId>;
+type CertificateRows = ReplicatedObservations<(CertificateHost, CertificateRow), CertificateHost>;
+const MACHINES_QUERY: &str = "SELECT id, info FROM machines ORDER BY name";
+const CLUSTER_NAME_QUERY: &str = "SELECT value FROM cluster WHERE key = 'name'";
 const CONTAINERS_QUERY: &str = "SELECT id, machine_id, container FROM containers";
-const MACHINES_QUERY: &str = "SELECT id, info FROM machines";
 const VOLUMES_QUERY: &str = "SELECT machine_id, name, volume FROM volumes";
 const CERTIFICATES_QUERY: &str = "SELECT hostname, body FROM certificates";
 

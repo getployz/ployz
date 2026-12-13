@@ -90,7 +90,7 @@ fn refusal(error: LocalMachineError) -> SealingError {
 
 #[tokio::test]
 async fn generate_makes_one_key_and_then_repeats_it() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let peer = Peer::needing_access("ployzd-backfill-generate", &replicated).await;
     assert_eq!(peer.key(), None);
 
@@ -117,12 +117,11 @@ async fn generate_makes_one_key_and_then_repeats_it() {
             public_key: first.public_key
         })
     );
-    server.abort();
 }
 
 #[tokio::test]
 async fn generate_refuses_when_the_cluster_already_names_a_key() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let peer = Peer::needing_access("ployzd-backfill-published", &replicated).await;
     let elsewhere = SealingKey::generate().public_key();
     replicated
@@ -138,7 +137,6 @@ async fn generate_refuses_when_the_cluster_already_names_a_key() {
 
     assert!(matches!(refusal(refused), SealingError::Published(key) if key == elsewhere));
     assert_eq!(peer.key(), None, "a refused Generate writes no key");
-    server.abort();
 }
 
 #[tokio::test]
@@ -383,7 +381,7 @@ async fn inspect_reports_the_awaited_key_until_the_cluster_publishes_one() {
 
 #[tokio::test]
 async fn share_and_install_carry_the_key_to_a_machine_needing_access() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let holder = Peer::participating("ployzd-backfill-holder", &replicated).await;
     let joiner = Peer::needing_access("ployzd-backfill-joiner", &replicated).await;
     assert_eq!(
@@ -412,12 +410,11 @@ async fn share_and_install_carry_the_key_to_a_machine_needing_access() {
         replicated.sealing_public_key().await.unwrap(),
         Some(holder.held())
     );
-    server.abort();
 }
 
 #[tokio::test]
 async fn install_refuses_a_key_sealed_by_someone_other_than_the_named_sender() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let holder = Peer::participating("ployzd-backfill-sender", &replicated).await;
     let other = Peer::participating("ployzd-backfill-other-sender", &replicated).await;
     let joiner = Peer::needing_access("ployzd-backfill-sender-joiner", &replicated).await;
@@ -455,12 +452,11 @@ async fn install_refuses_a_key_sealed_by_someone_other_than_the_named_sender() {
         SealingError::UnknownMachine(id) if id == unknown
     ));
     assert_eq!(joiner.key(), None);
-    server.abort();
 }
 
 #[tokio::test]
 async fn install_refuses_a_key_that_is_not_the_one_named() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let holder = Peer::participating("ployzd-backfill-named", &replicated).await;
     let joiner = Peer::needing_access("ployzd-backfill-named-joiner", &replicated).await;
     let sealed = holder.share_to(&joiner).await;
@@ -483,12 +479,11 @@ async fn install_refuses_a_key_that_is_not_the_one_named() {
             if opened == holder.held() && requested == named
     ));
     assert_eq!(joiner.key(), None);
-    server.abort();
 }
 
 #[tokio::test]
 async fn install_refuses_to_replace_a_key_this_machine_or_the_cluster_holds() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let holder = Peer::participating("ployzd-backfill-replace", &replicated).await;
     let other_holder = Peer::participating("ployzd-backfill-replace-held", &replicated).await;
     let joiner = Peer::needing_access("ployzd-backfill-replace-joiner", &replicated).await;
@@ -527,12 +522,11 @@ async fn install_refuses_to_replace_a_key_this_machine_or_the_cluster_holds() {
         SealingError::Published(key) if key == own
     ));
     assert_eq!(joiner.key(), None);
-    server.abort();
 }
 
 #[tokio::test]
 async fn share_refuses_a_recipient_the_cluster_does_not_publish_that_way() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let holder = Peer::participating("ployzd-backfill-share", &replicated).await;
     let joiner = Peer::needing_access("ployzd-backfill-share-joiner", &replicated).await;
     holder.trust(&[&joiner]).await;
@@ -576,14 +570,13 @@ async fn share_refuses_a_recipient_the_cluster_does_not_publish_that_way() {
         LocalMachineError::JoinRefused(AuthorityRefusal::Unsigned { .. })
     ));
     assert!(matches!(refusal(not_held), SealingError::NotHeld));
-    server.abort();
 }
 
 /// A Member that lost its Sealing Key gets it back from a holder with no join approval: the
 /// approval that admitted it already named its WireGuard key as a recipient of the key.
 #[tokio::test]
 async fn share_without_approval_gives_a_member_back_its_lost_key() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let holder = Peer::participating("ployzd-backfill-member-holder", &replicated).await;
     let member = Peer::needing_access("ployzd-backfill-member", &replicated).await;
     replicated
@@ -614,7 +607,6 @@ async fn share_without_approval_gives_a_member_back_its_lost_key() {
         .unwrap();
 
     assert_eq!(member.held(), holder.held());
-    server.abort();
 }
 
 /// Without a join approval a holder seals only to a Member its own record trusts, with the
@@ -622,7 +614,7 @@ async fn share_without_approval_gives_a_member_back_its_lost_key() {
 /// is a Member's row republished with another key.
 #[tokio::test]
 async fn share_without_approval_refuses_a_machine_that_is_no_member() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let holder = Peer::participating("ployzd-backfill-stranger-holder", &replicated).await;
     let member = Peer::needing_access("ployzd-backfill-stranger-member", &replicated).await;
     let stranger = Peer::needing_access("ployzd-backfill-stranger", &replicated).await;
@@ -658,7 +650,6 @@ async fn share_without_approval_refuses_a_machine_that_is_no_member() {
             "{refused}"
         );
     }
-    server.abort();
 }
 
 fn recovery_refusal(error: LocalMachineError) -> RecoveryError {
@@ -680,7 +671,7 @@ fn key_file(peer: &Peer) -> Vec<u8> {
 
 #[tokio::test]
 async fn install_replaces_an_unusable_key_file() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let holder = Peer::participating("ployzd-backfill-unusable-install-holder", &replicated).await;
     let peer = Peer::needing_access("ployzd-backfill-unusable-install", &replicated).await;
     replicated
@@ -715,12 +706,11 @@ async fn install_replaces_an_unusable_key_file() {
             public_key: holder.held()
         })
     );
-    server.abort();
 }
 
 #[tokio::test]
 async fn recover_replaces_an_unusable_key_file() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let holder = Peer::participating("ployzd-backfill-unusable-recover-holder", &replicated).await;
     let peer = Peer::needing_access("ployzd-backfill-unusable-recover", &replicated).await;
     let code = RecoveryCode::generate();
@@ -757,12 +747,11 @@ async fn recover_replaces_an_unusable_key_file() {
         "Recover over a key file that is not 32 bytes answered {recovered:?}"
     );
     assert_eq!(peer.key(), holder.key());
-    server.abort();
 }
 
 #[tokio::test]
 async fn generate_replaces_an_unusable_key_file_while_the_cluster_names_no_key() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let peer = Peer::needing_access("ployzd-backfill-unusable-generate", &replicated).await;
     make_unusable(&peer);
     assert_eq!(
@@ -790,12 +779,11 @@ async fn generate_replaces_an_unusable_key_file_while_the_cluster_names_no_key()
             public_key: generated.public_key
         })
     );
-    server.abort();
 }
 
 #[tokio::test]
 async fn generate_refuses_over_an_unusable_key_file_when_the_cluster_names_another_key() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let peer =
         Peer::needing_access("ployzd-backfill-unusable-generate-published", &replicated).await;
     let elsewhere = SealingKey::generate().public_key();
@@ -828,12 +816,11 @@ async fn generate_refuses_over_an_unusable_key_file_when_the_cluster_names_anoth
         b"not a key",
         "a refused Generate leaves the file"
     );
-    server.abort();
 }
 
 #[tokio::test]
 async fn install_refuses_over_an_unusable_key_file_when_the_cluster_names_another_key() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let holder = Peer::participating(
         "ployzd-backfill-unusable-install-published-holder",
         &replicated,
@@ -876,12 +863,11 @@ async fn install_refuses_over_an_unusable_key_file_when_the_cluster_names_anothe
         b"not a key",
         "a refused Install leaves the file"
     );
-    server.abort();
 }
 
 #[tokio::test]
 async fn routes_refuse_a_key_file_they_cannot_read_and_leave_it() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let holder = Peer::participating("ployzd-backfill-unreadable-holder", &replicated).await;
     let peer = Peer::needing_access("ployzd-backfill-unreadable", &replicated).await;
     let code = RecoveryCode::generate();
@@ -950,7 +936,6 @@ async fn routes_refuse_a_key_file_they_cannot_read_and_leave_it() {
         "Recover over an unreadable key file refused {recovered:?}"
     );
     assert!(file.is_dir(), "no route replaces a key file it cannot read");
-    server.abort();
 }
 
 #[tokio::test]
@@ -980,7 +965,7 @@ async fn a_machine_holding_its_key_answers_inspect_and_generate_without_reading_
 
 #[tokio::test]
 async fn a_confirmation_names_no_key_for_an_unusable_key_file() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let peer = Peer::needing_access("ployzd-backfill-unusable-confirmation", &replicated).await;
     make_unusable(&peer);
 
@@ -988,7 +973,6 @@ async fn a_confirmation_names_no_key_for_an_unusable_key_file() {
         peer.local.held_sealing(LocalMachinePhase::Participating),
         None
     );
-    server.abort();
 }
 
 #[tokio::test]
@@ -1082,7 +1066,7 @@ async fn install_publishes_a_held_key_over_a_malformed_marker() {
 
 #[tokio::test]
 async fn install_answers_a_held_key_beside_another_published_key() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let peer = Peer::participating("ployzd-backfill-held-beside-another", &replicated).await;
     let held = peer.held();
     let elsewhere = SealingKey::generate().public_key();
@@ -1110,7 +1094,6 @@ async fn install_answers_a_held_key_beside_another_published_key() {
         replicated.sealing_public_key().await.unwrap(),
         Some(elsewhere)
     );
-    server.abort();
 }
 
 #[tokio::test]
@@ -1168,7 +1151,7 @@ async fn a_member_given_the_key_takes_its_floors_and_refuses_a_version_below_the
     use ployz_core::authority::{
         AuthorityRefusal, PayloadDigest, ServiceVersion, Signed, SignerKey, Timestamp,
     };
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let holder = Peer::participating("ployzd-floors-holder", &replicated).await;
     let mut joiner = Peer::needing_access("ployzd-floors-joiner", &replicated).await;
     joiner
@@ -1271,14 +1254,13 @@ async fn a_member_given_the_key_takes_its_floors_and_refuses_a_version_below_the
         "{:?}",
         refused.err()
     );
-    server.abort();
 }
 
 /// A recipient whose row doesn't claim the floors may run an older ployzd, which takes only
 /// the 32-byte key over Share, so it gets the key alone.
 #[tokio::test]
 async fn a_member_that_does_not_claim_the_floors_is_shared_a_key_an_older_ployzd_opens() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let holder = Peer::participating("ployzd-older-holder", &replicated).await;
     let mut recipient = Peer::needing_access("ployzd-older-recipient", &replicated).await;
     recipient
@@ -1297,7 +1279,6 @@ async fn a_member_that_does_not_claim_the_floors_is_shared_a_key_an_older_ployzd
     let opened =
         SealingKey::open_from_before_floors(&sealed, &private, &holder.machine.public_key).unwrap();
     assert!(Some(opened) == holder.key());
-    server.abort();
 }
 
 /// A recovery founder already participates when a holder shares it the Sealing Key, so it
@@ -1306,7 +1287,7 @@ async fn a_member_that_does_not_claim_the_floors_is_shared_a_key_an_older_ployzd
 #[tokio::test]
 async fn a_member_given_the_key_takes_the_holders_removals() {
     use ployz_core::authority::{KeyRef, Signer};
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let holder = Peer::participating("ployzd-removals-holder", &replicated).await;
     let mut founder = Peer::needing_access("ployzd-removals-founder", &replicated).await;
     founder
@@ -1365,7 +1346,6 @@ async fn a_member_given_the_key_takes_the_holders_removals() {
     );
     assert_eq!(record.removed_keys(), [removed_key]);
     assert_eq!(record.removed_members(), [gone]);
-    server.abort();
 }
 
 /// A Device's Volume step holds the switch, mid-destroy, when a holder shares the Sealing
@@ -1374,7 +1354,7 @@ async fn a_member_given_the_key_takes_the_holders_removals() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sealing_key_install_that_removes_a_device_waits_out_its_volume_step() {
     use ployz_core::authority::{KeyRef, Signer};
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let holder = Peer::participating("ployzd-install-waits-holder", &replicated).await;
     let mut founder = Peer::needing_access("ployzd-install-waits-founder", &replicated).await;
     founder
@@ -1453,5 +1433,4 @@ async fn a_sealing_key_install_that_removes_a_device_waits_out_its_volume_step()
             .record()
             .accepts_management_client(&device.into())
     );
-    server.abort();
 }

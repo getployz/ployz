@@ -188,7 +188,7 @@ async fn forwarding_keeps_the_cloud_routed_and_operator_marks() {
             .connect_lazy(),
     );
     let request = http::Request::builder()
-        .uri("/ployz.rpc.v1.MachineRpc/RequestMachineUpgrade")
+        .uri("/ployz.rpc.v1.MachineRpc/Inspect")
         .header("content-type", "application/grpc")
         .header("machine", remote.name.as_str())
         .header(ployz_core::CLOUD_ROUTED_HEADER, "1")
@@ -679,22 +679,13 @@ async fn routing_reads_the_store_only_for_a_target_the_machines_view_lacks() {
     use tonic::codegen::Service;
 
     use ployzd_core::corrosion::{
-        ApiClient, MachineView, ReplicatedObservations, ReplicatedStore, ViewedMachines,
+        MachineView, ReplicatedObservations, ViewedMachines, fake_cluster,
     };
 
     let local = machine('1', "local", 1);
     let named_as_local_id = machine('2', local.id.as_str(), 2);
     let hex_named = machine('3', &"a".repeat(32), 3);
-    let silent_store = ReplicatedStore::new(
-        ApiClient::new(
-            std::net::TcpListener::bind("127.0.0.1:0")
-                .unwrap()
-                .local_addr()
-                .unwrap(),
-            &"a".repeat(64),
-        )
-        .unwrap(),
-    );
+    let silent_store = fake_cluster::unavailable();
     let mut proxy = MachineProxy::new(
         Routes::new(EchoService::default()),
         local.id,

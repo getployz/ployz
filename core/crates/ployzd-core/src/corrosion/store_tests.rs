@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, net::TcpListener, sync::Arc, time::SystemTime};
+use std::{collections::BTreeMap, sync::Arc, time::SystemTime};
 
 use ployz_core::{
     CertificateHost, ContainerId, DockerVolume, DockerVolumeId, DockerVolumeName, IngressHost,
@@ -6,14 +6,12 @@ use ployz_core::{
 };
 use serde_json::json;
 
-use super::fake_cluster::{
-    QueryHold, corrosion_db, crsql_stand_ins, held_identity_store, identity_store,
-};
+use super::fake_cluster::{QueryHold, corrosion_db, held_identity_store, identity_store};
 use super::{
     ReplicatedStore,
     store::{RuntimeOverlay, publishable_machine},
 };
-use crate::corrosion::{ApiClient, Statement};
+use crate::corrosion::Statement;
 use crate::machine::{
     LocalMachineBody, LocalMachinePrior, LocalMachineRecord, LocalMachineStore,
     ParticipationOrigin, RecordOwner,
@@ -21,10 +19,7 @@ use crate::machine::{
 
 #[tokio::test]
 async fn catch_up_waits_for_removal_and_rechecks_phase() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let store = ReplicatedStore::new(
-        ApiClient::new(listener.local_addr().unwrap(), &"a".repeat(64)).unwrap(),
-    );
+    let store = super::fake_cluster::store();
     let data_dir = std::env::temp_dir().join(format!(
         "ployzd-catch-up-reset-{}",
         ployz_core::MachineId::random()
@@ -66,10 +61,7 @@ async fn catch_up_waits_for_removal_and_rechecks_phase() {
 
 #[tokio::test]
 async fn volume_publication_waits_for_removal() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let store = ReplicatedStore::new(
-        ApiClient::new(listener.local_addr().unwrap(), &"a".repeat(64)).unwrap(),
-    );
+    let store = super::fake_cluster::store();
     let (machine, _local) = participating_record();
     let machine_id = machine.id;
     let first = store.machine_publication().await;
@@ -96,10 +88,7 @@ async fn volume_publication_waits_for_removal() {
 
 #[tokio::test]
 async fn volume_store_is_an_error_when_the_store_is_unreachable() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    drop(listener);
-    let store = ReplicatedStore::new(ApiClient::new(address, &"a".repeat(64)).unwrap());
+    let store = super::fake_cluster::unavailable();
     let id = DockerVolumeId {
         machine_id: MachineId::random(),
         name: DockerVolumeName::parse("data").unwrap(),
@@ -119,22 +108,14 @@ async fn volume_store_is_an_error_when_the_store_is_unreachable() {
 
 #[tokio::test]
 async fn runtime_rows_are_an_error_when_the_store_is_unreachable() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    drop(listener);
-    let store = ReplicatedStore::new(ApiClient::new(address, &"a".repeat(64)).unwrap());
+    let store = super::fake_cluster::unavailable();
     assert!(store.certificate_rows().await.is_err());
-    for table in crate::corrosion::RowTable::ALL {
-        assert!(store.subscribe_rows(table).await.is_err(), "{table:?}");
-    }
+    assert!(store.runtime_snapshot().await.is_err());
 }
 
 #[tokio::test]
 async fn record_order_failure_is_an_error_when_the_store_is_unreachable() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    drop(listener);
-    let store = ReplicatedStore::new(ApiClient::new(address, &"a".repeat(64)).unwrap());
+    let store = super::fake_cluster::unavailable();
     let hostname = IngressHost::parse("app.example.com").unwrap();
     assert!(
         store
@@ -241,7 +222,7 @@ fn a_machine_that_stops_taking_builds_is_never_published_under_its_build_floor()
 async fn publisher_republishes_when_a_build_starts() {
     use std::time::Duration;
 
-    let (replicated, server) = crate::corrosion::fake_cluster::store_with_subscriptions().await;
+    let replicated = crate::corrosion::fake_cluster::store();
     let data_dir = std::env::temp_dir().join(format!("ployzd-building-{}", MachineId::random()));
     let mut store = LocalMachineStore::open(&data_dir).unwrap();
     store
@@ -300,7 +281,6 @@ async fn publisher_republishes_when_a_build_starts() {
 
     shutdown.cancel();
     publisher.await.unwrap().unwrap();
-    server.abort();
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
@@ -461,7 +441,7 @@ fn only_a_founder_recovers_a_sealing_key() {
 
 #[tokio::test]
 async fn the_first_sealing_key_awaiting_recovery_stays() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     assert_eq!(store.sealing_awaits_recovery().await.unwrap(), None);
     let first = ployz_core::SealingPublicKey::from_bytes([1; 32]);
     store.publish_sealing_awaits_recovery(first).await.unwrap();
@@ -471,12 +451,11 @@ async fn the_first_sealing_key_awaiting_recovery_stays() {
         .unwrap();
 
     assert_eq!(store.sealing_awaits_recovery().await.unwrap(), Some(first));
-    task.abort();
 }
 
 #[tokio::test]
 async fn the_last_cluster_name_written_is_the_one_read() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     assert_eq!(store.cluster_name().await.unwrap(), None);
     for name in ["acme", "beta"] {
         let name = ployz_core::ClusterName::parse(name).unwrap();
@@ -492,7 +471,6 @@ async fn the_last_cluster_name_written_is_the_one_read() {
         .await
         .unwrap();
     assert!(store.cluster_name().await.is_err());
-    task.abort();
 }
 
 #[tokio::test]
@@ -500,7 +478,7 @@ async fn the_declared_doors_read_back_as_written_and_a_bad_value_reads_unreadabl
     use super::DeclaredDoors;
     use ployz_core::IngressDoors;
 
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     assert_eq!(
         store.cluster_doors().await.unwrap(),
         DeclaredDoors::Undeclared
@@ -530,12 +508,11 @@ async fn the_declared_doors_read_back_as_written_and_a_bad_value_reads_unreadabl
         assert_eq!(read, DeclaredDoors::Unreadable, "{stored}");
         assert_eq!(read.followed(), None);
     }
-    task.abort();
 }
 
 #[tokio::test]
 async fn publishing_a_sealing_public_key_never_replaces_the_clusters() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let first = ployz_core::SealingPublicKey::from_bytes([1; 32]);
     store.publish_sealing_public_key(first).await.unwrap();
     store
@@ -554,7 +531,6 @@ async fn publishing_a_sealing_public_key_never_replaces_the_clusters() {
         .rows(["value"])
         .unwrap();
     assert_eq!(rows, [[json!(first.to_string())]]);
-    task.abort();
 }
 
 #[tokio::test]
@@ -562,7 +538,7 @@ async fn every_published_backup_bucket_stays_readable_newest_first() {
     use ployz_core::authority::{
         BucketApproval, BucketRecord, RecordDigest, Signed, Signer, Timestamp,
     };
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let signer = Signer::from_seed(&[7; 32]);
     let approval = |generation| {
         let record = BucketRecord {
@@ -592,7 +568,6 @@ async fn every_published_backup_bucket_stays_readable_newest_first() {
         store.unverified_backup_buckets().await.unwrap(),
         vec![third, second]
     );
-    task.abort();
 }
 
 #[test]
@@ -730,7 +705,7 @@ async fn the_cluster_sealing_reads_both_rows_in_one_query() {
         );
     };
 
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     assert_eq!(store.cluster_sealing(None).await.unwrap(), Unsealed);
     assert_eq!(
         store.cluster_sealing(Some(&seed)).await.unwrap(),
@@ -760,11 +735,10 @@ async fn the_cluster_sealing_reads_both_rows_in_one_query() {
             superseded: Some(m)
         }
     );
-    task.abort();
 
     // A published key decides, so a malformed marker beside it is no error
     // and names no superseded key.
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     store.publish_sealing_public_key(p).await.unwrap();
     assert_eq!(
         store.cluster_sealing(None).await.unwrap(),
@@ -788,18 +762,16 @@ async fn the_cluster_sealing_reads_both_rows_in_one_query() {
             superseded: None
         }
     );
-    task.abort();
 
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     write_malformed(&store, "sealing_awaits_recovery").await;
     refused(store.cluster_sealing(None).await, "a malformed marker");
     refused(
         store.cluster_sealing(Some(&seed)).await,
         "a malformed marker beside a seed",
     );
-    task.abort();
 
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     write_malformed(&store, "sealing_public_key").await;
     refused(
         store.cluster_sealing(None).await,
@@ -810,12 +782,11 @@ async fn the_cluster_sealing_reads_both_rows_in_one_query() {
         store.cluster_sealing(Some(&seed)).await,
         "a malformed published key beside a marker and a seed",
     );
-    task.abort();
 }
 
 #[tokio::test]
 async fn the_sealing_readers_report_the_clusters_key_and_its_recovery_marker() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     assert_eq!(store.sealing_public_key().await.unwrap(), None);
     assert_eq!(store.sealing_awaits_recovery().await.unwrap(), None);
 
@@ -836,7 +807,6 @@ async fn the_sealing_readers_report_the_clusters_key_and_its_recovery_marker() {
         store.sealing_awaits_recovery().await.unwrap(),
         Some(awaited)
     );
-    task.abort();
 }
 
 #[test]
@@ -1050,10 +1020,7 @@ async fn catch_up_rejects_invalid_targets_without_retrying() {
     use super::wait_for_catch_up;
     use std::time::Duration;
 
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let store = ReplicatedStore::new(
-        ApiClient::new(listener.local_addr().unwrap(), &"a".repeat(64)).unwrap(),
-    );
+    let store = super::fake_cluster::store();
     for (actor, version) in [
         ("a".repeat(32), -1),
         ("invalid".into(), 0),
@@ -1069,58 +1036,43 @@ async fn catch_up_rejects_invalid_targets_without_retrying() {
     }
 }
 
-/// #2930: a recreated `store.db` holds only this Machine's row until gossip reaches it,
-/// while a removed Machine leaves its key behind.
 #[tokio::test]
 async fn a_store_has_held_another_machine_once_its_key_arrived() {
     let own = MachineId::random();
     let other = MachineId::random();
-    let db = rusqlite::Connection::open_in_memory().unwrap();
-    crsql_stand_ins(&db);
-    db.execute(
-        "INSERT INTO machines__crsql_pks (id) VALUES (?)",
-        [own.to_string()],
-    )
-    .unwrap();
-    let (store, server) = identity_store(db).await;
+    let db = corrosion_db();
+    db.execute("INSERT INTO removed (id) VALUES (?)", [own.to_string()])
+        .unwrap();
+    let store = identity_store(db);
     assert!(!store.held_another_machine(&own).await.unwrap());
     store
         .api()
         .execute([Statement::new(
-            "INSERT INTO machines__crsql_pks (id) VALUES (?)",
+            "INSERT INTO removed (id) VALUES (?)",
             [json!(other)],
         )])
         .await
         .unwrap();
     assert!(store.held_another_machine(&own).await.unwrap());
-    server.abort();
 }
 
-/// `server rm` deletes the row and leaves its cr-sqlite key, while a row that has not
-/// arrived leaves neither. Only the IDs asked about are answered.
 #[tokio::test]
 async fn a_deleted_machine_row_reads_as_removed() {
     let present = MachineId::random();
     let deleted = MachineId::random();
     let unasked = MachineId::random();
     let never_held = MachineId::random();
-    let db = rusqlite::Connection::open_in_memory().unwrap();
-    crsql_stand_ins(&db);
-    db.execute_batch("CREATE TABLE machines (id PRIMARY KEY, info);")
-        .unwrap();
-    for id in [present, deleted, unasked] {
-        db.execute(
-            "INSERT INTO machines__crsql_pks (id) VALUES (?)",
-            [id.to_string()],
-        )
-        .unwrap();
+    let db = corrosion_db();
+    for id in [deleted, unasked] {
+        db.execute("INSERT INTO removed (id) VALUES (?)", [id.to_string()])
+            .unwrap();
     }
     db.execute(
         "INSERT INTO machines (id, info) VALUES (?, '{}')",
         [present.to_string()],
     )
     .unwrap();
-    let (store, server) = identity_store(db).await;
+    let store = identity_store(db);
     assert_eq!(
         store
             .removed_machines(&[present, deleted, never_held])
@@ -1128,132 +1080,26 @@ async fn a_deleted_machine_row_reads_as_removed() {
             .unwrap(),
         std::collections::BTreeSet::from([deleted])
     );
-    server.abort();
 }
 
 #[tokio::test]
-async fn catch_up_waits_for_pending_target_transactions() {
-    use super::{Statement, wait_for_catch_up};
-    use std::time::Duration;
-
-    let db = rusqlite::Connection::open_in_memory().unwrap();
-    crsql_stand_ins(&db);
-    db.execute_batch(
-        "INSERT INTO crsql_db_versions VALUES (X'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 5);
-         INSERT INTO __corro_seq_bookkeeping VALUES (X'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 5);",
-    )
-    .unwrap();
-    let (store, server) = identity_store(db).await;
-    let target = BTreeMap::from([("a".repeat(32), 5)]);
-    assert!(!store.has_reached_version(&target).await.unwrap());
-    assert!(
-        tokio::time::timeout(
-            Duration::from_millis(50),
-            wait_for_catch_up(&store, &target)
-        )
-        .await
-        .is_err()
-    );
-
-    store
-        .api()
-        .execute([
-            Statement::new("DELETE FROM __corro_seq_bookkeeping", []),
-            Statement::new(
-                "INSERT INTO __corro_bookkeeping_gaps VALUES (?, 5, 5)",
-                [json!(vec![0xaa; 16])],
-            ),
-        ])
-        .await
-        .unwrap();
-    assert!(!store.has_reached_version(&target).await.unwrap());
-
-    // Later gaps and pending transactions, including other actors, do not block this target.
-    store
-        .api()
-        .execute([
-            Statement::new("UPDATE __corro_bookkeeping_gaps SET start = 6, end = 6", []),
-            Statement::new(
-                "INSERT INTO __corro_seq_bookkeeping VALUES (?, 6)",
-                [json!(vec![0xaa; 16])],
-            ),
-            Statement::new(
-                "INSERT INTO __corro_bookkeeping_gaps VALUES (?, 1, 1)",
-                [json!(vec![0xbb; 16])],
-            ),
-            Statement::new(
-                "INSERT INTO __corro_seq_bookkeeping VALUES (?, 1)",
-                [json!(vec![0xbb; 16])],
-            ),
-        ])
-        .await
-        .unwrap();
-    tokio::time::timeout(Duration::from_secs(1), wait_for_catch_up(&store, &target))
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(
-        !store
-            .has_reached_version(&BTreeMap::from([("a".repeat(32), 6)]))
-            .await
-            .unwrap()
-    );
-    assert!(
-        !store
-            .has_reached_version(&BTreeMap::from([("c".repeat(32), 1)]))
-            .await
-            .unwrap()
-    );
-    assert!(
+async fn catch_up_waits_for_a_complete_publication_from_each_owner() {
+    let store = super::fake_cluster::store();
+    let a = MachineId::random().to_string();
+    let b = MachineId::random().to_string();
+    let target = BTreeMap::from([(a.clone(), 2), (b.clone(), 4)]);
+    for (id, version) in [(&a, 2), (&b, 3), (&b, 5)] {
+        assert!(!store.has_reached_version(&target).await.unwrap());
         store
-            .has_reached_version(&BTreeMap::from([("c".repeat(32), 0)]))
+            .api()
+            .execute([Statement::new(
+                "INSERT OR REPLACE INTO versions(owner,revision) VALUES (?,?)",
+                [json!(id), json!(version)],
+            )])
             .await
-            .unwrap()
-    );
-    assert!(store.has_reached_version(&BTreeMap::new()).await.unwrap());
-    assert!(
-        store
-            .has_reached_version(&BTreeMap::from([("invalid".into(), 1)]))
-            .await
-            .is_err()
-    );
-    assert!(
-        store
-            .has_reached_version(&BTreeMap::from([("a".repeat(32), -1)]))
-            .await
-            .is_err()
-    );
-    server.abort();
-}
-
-#[tokio::test]
-async fn store_version_stops_below_each_actors_first_hole() {
-    let db = rusqlite::Connection::open_in_memory().unwrap();
-    crsql_stand_ins(&db);
-    db.execute_batch(
-        "INSERT INTO crsql_db_versions VALUES (X'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 14);
-         INSERT INTO __corro_bookkeeping_gaps VALUES (X'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 10, 13);
-         INSERT INTO crsql_db_versions VALUES (X'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 5);
-         INSERT INTO __corro_seq_bookkeeping VALUES (X'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 4);
-         INSERT INTO crsql_db_versions VALUES (X'cccccccccccccccccccccccccccccccc', 7);
-         INSERT INTO crsql_db_versions VALUES (X'dddddddddddddddddddddddddddddddd', 3);
-         INSERT INTO __corro_bookkeeping_gaps VALUES (X'dddddddddddddddddddddddddddddddd', 1, 2);",
-    )
-    .unwrap();
-    let (store, server) = identity_store(db).await;
-    let version = store.version().await.unwrap();
-    assert_eq!(
-        version,
-        BTreeMap::from([
-            ("a".repeat(32), 9),
-            ("b".repeat(32), 3),
-            ("c".repeat(32), 7)
-        ])
-    );
-    // A joiner given this map as its target can finish while every live store keeps the
-    // hole, as one does when the actor that wrote the missing versions is gone (#3611).
-    assert!(store.has_reached_version(&version).await.unwrap());
-    server.abort();
+            .unwrap();
+    }
+    assert!(store.has_reached_version(&target).await.unwrap());
 }
 
 #[tokio::test]
@@ -1267,15 +1113,14 @@ async fn machine_reads_reject_document_identity_different_from_row_key() {
         rusqlite::params![key.as_str(), document],
     )
     .unwrap();
-    let (store, task) = identity_store(db).await;
+    let store = identity_store(db);
     assert!(store.machine(key.as_str()).await.is_err());
     assert!(store.machines().await.is_err());
-    task.abort();
 }
 
 #[tokio::test]
 async fn a_forgotten_machine_still_running_cannot_publish_itself_back() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let (machine, local) = participating_record();
     let publication = store.machine_publication().await;
     let published = publishable_machine(&local, RuntimeOverlay::default()).unwrap();
@@ -1298,12 +1143,11 @@ async fn a_forgotten_machine_still_running_cannot_publish_itself_back() {
         .unwrap();
 
     assert_eq!(store.machine(machine.id.as_str()).await.unwrap(), None);
-    task.abort();
 }
 
 #[tokio::test]
 async fn a_forgotten_id_stays_gone_when_published_without_an_identity() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let (machine, local) = participating_record();
     let publication = store.machine_publication().await;
     let published = publishable_machine(&local, RuntimeOverlay::default()).unwrap();
@@ -1316,7 +1160,6 @@ async fn a_forgotten_id_stays_gone_when_published_without_an_identity() {
     store.publish_local_machine(&registered).await.unwrap();
 
     assert_eq!(store.machine(machine.id.as_str()).await.unwrap(), None);
-    task.abort();
 }
 
 /// `machine` as its own daemon publishes it once joined, with its Management Identity.
@@ -1347,7 +1190,7 @@ fn cli_registered() -> (Machine, LocalMachineRecord) {
 async fn forget_of_a_registered_row_keeps_its_id_gone() {
     // with no peers, or a peer advertising nothing
     for peers in [vec![], vec![joined_peer()]] {
-        let (store, task) = identity_store(corrosion_db()).await;
+        let store = identity_store(corrosion_db());
         // A Registered row as Cloud writes it, advertising nothing.
         let (machine, local) = participating_record();
         for peer in &peers {
@@ -1365,7 +1208,6 @@ async fn forget_of_a_registered_row_keeps_its_id_gone() {
         publication.publish(&caught_up).await.unwrap();
         drop(publication);
         assert_eq!(store.machine(machine.id.as_str()).await.unwrap(), None);
-        task.abort();
     }
 }
 
@@ -1380,7 +1222,7 @@ pub(crate) use super::fake_cluster::store_as_an_older_daemon;
 
 #[tokio::test]
 async fn an_older_entry_still_lists_a_forgotten_registered_row() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let (machine, local) = cli_registered();
     store.publish_local_machine(&machine).await.unwrap();
     store.forget_machine(&machine.id).await.unwrap();
@@ -1409,12 +1251,11 @@ async fn an_older_entry_still_lists_a_forgotten_registered_row() {
         store.machine(machine.id.as_str()).await.unwrap(),
         Some(caught_up)
     );
-    task.abort();
 }
 
 #[tokio::test]
 async fn a_forgotten_registered_id_keeps_only_itself_off_the_list() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let (mut forgotten, _) = cli_registered();
     forgotten.id = MachineId::parse("12345678901234567890123456789012").unwrap();
     let mut other = forgotten.clone();
@@ -1439,12 +1280,11 @@ async fn a_forgotten_registered_id_keeps_only_itself_off_the_list() {
     let republished = joined(forgotten);
     store.publish_local_machine(&republished).await.unwrap();
     assert_eq!(store.machine(republished.id.as_str()).await.unwrap(), None);
-    task.abort();
 }
 
 #[tokio::test]
 async fn a_register_does_not_take_back_the_forget_of_a_joined_row() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let (machine, local) = participating_record();
     let publication = store.machine_publication().await;
     let published = publishable_machine(&local, RuntimeOverlay::default()).unwrap();
@@ -1460,12 +1300,11 @@ async fn a_register_does_not_take_back_the_forget_of_a_joined_row() {
         .unwrap();
 
     assert_eq!(store.machine(machine.id.as_str()).await.unwrap(), None);
-    task.abort();
 }
 
 #[tokio::test]
 async fn leave_writes_no_tombstone() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let (machine, local) = participating_record();
     let publication = store.machine_publication().await;
     let published = publishable_machine(&local, RuntimeOverlay::default()).unwrap();
@@ -1485,7 +1324,6 @@ async fn leave_writes_no_tombstone() {
         store.machine(machine.id.as_str()).await.unwrap(),
         Some(published)
     );
-    task.abort();
 }
 
 fn identity_container(machine_id: MachineId) -> ployz_core::ContainerObservation {
@@ -1521,7 +1359,7 @@ async fn container_reads_reject_row_identity_and_owner_mismatches() {
             rusqlite::params![id, owner, serde_json::to_string(&container).unwrap()],
         )
         .unwrap();
-        let (store, task) = identity_store(db).await;
+        let store = identity_store(db);
         let id = ployz_core::ContainerId::parse(id).unwrap();
         assert!(
             store.container(&id).await.is_err(),
@@ -1542,7 +1380,6 @@ async fn container_reads_reject_row_identity_and_owner_mismatches() {
                 "local inventory accepted {id}/{owner}"
             );
         }
-        task.abort();
     }
 }
 
@@ -1574,7 +1411,7 @@ async fn volume_reads_reject_machine_qualified_identity_mismatches() {
             ],
         )
         .unwrap();
-        let (store, task) = identity_store(db).await;
+        let store = identity_store(db);
         let id = DockerVolumeId {
             machine_id: owner,
             name: DockerVolumeName::parse(name).unwrap(),
@@ -1596,7 +1433,6 @@ async fn volume_reads_reject_machine_qualified_identity_mismatches() {
                 .is_err(),
             "local inventory accepted {owner}/{name}"
         );
-        task.abort();
     }
 }
 
@@ -1659,7 +1495,7 @@ async fn store_preserves_published_identities_and_keyed_incomplete_rows() {
         rusqlite::params![machine.id.as_str(), incomplete_volume.name.as_str()],
     )
     .unwrap();
-    let (store, task) = identity_store(db).await;
+    let store = identity_store(db);
     store.publish_local_machine(&machine).await.unwrap();
     store.publish_container(&container).await.unwrap();
     store.publish_volume(&volume).await.unwrap();
@@ -1729,7 +1565,6 @@ async fn store_preserves_published_identities_and_keyed_incomplete_rows() {
         index.rows(["service_id", "service_name"]).unwrap(),
         vec![[json!("d".repeat(32)), json!("service")]]
     );
-    task.abort();
 }
 
 #[tokio::test]
@@ -1768,7 +1603,7 @@ async fn a_service_read_lists_only_the_rows_of_that_qualified_service() {
         machine.as_str(),
         row('7', "other", 'd').to_string(),
     );
-    let (store, task) = identity_store(db).await;
+    let store = identity_store(db);
     let read = store.service_containers(&service).await.unwrap();
     let id = |id: char| ContainerId::parse(id.to_string().repeat(64)).unwrap();
     assert_eq!(
@@ -1780,7 +1615,6 @@ async fn a_service_read_lists_only_the_rows_of_that_qualified_service() {
     );
     assert_eq!(read.incomplete_ids, vec![id('4')]);
     assert!(store.containers().await.is_err());
-    task.abort();
 
     let mut undecodable = row('8', "app", 'd');
     undecodable.as_object_mut().unwrap().remove("kind");
@@ -1790,9 +1624,8 @@ async fn a_service_read_lists_only_the_rows_of_that_qualified_service() {
     ] {
         let db = corrosion_db();
         insert(&db, id, &owner, document.to_string());
-        let (store, task) = identity_store(db).await;
+        let store = identity_store(db);
         assert!(store.service_containers(&service).await.is_err(), "{id}");
-        task.abort();
     }
 }
 
@@ -1809,7 +1642,7 @@ async fn a_named_volume_read_lists_only_those_names() {
             driver: "local".into(),
         },
     };
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     for published in [
         volume('a', "data"),
         volume('b', "data"),
@@ -1839,7 +1672,6 @@ async fn a_named_volume_read_lists_only_those_names() {
             .observations
             .is_empty()
     );
-    task.abort();
 
     let db = corrosion_db();
     db.execute(
@@ -1851,9 +1683,8 @@ async fn a_named_volume_read_lists_only_those_names() {
         ],
     )
     .unwrap();
-    let (store, task) = identity_store(db).await;
+    let store = identity_store(db);
     assert!(store.named_volumes(&[&names[0]]).await.is_err());
-    task.abort();
 }
 
 /// A newer Machine may add optional fields to any replicated body; this reader
@@ -1926,7 +1757,7 @@ async fn replicated_bodies_ignore_fields_from_newer_machines() {
         ],
     )
     .unwrap();
-    let (store, task) = identity_store(db).await;
+    let store = identity_store(db);
     assert_eq!(
         store.machine(machine.id.as_str()).await.unwrap(),
         Some(machine)
@@ -1940,13 +1771,12 @@ async fn replicated_bodies_ignore_fields_from_newer_machines() {
         store.certificate_row(&hostname).await.unwrap().last_error(),
         Some("refused")
     );
-    task.abort();
 }
 
 #[tokio::test]
 async fn certificate_rows_round_trip_material_and_refusal_through_the_store() {
     let db = corrosion_db();
-    let (store, task) = identity_store(db).await;
+    let store = identity_store(db);
     let hostname = IngressHost::parse("app.example.com").unwrap();
     let pair = rcgen::generate_simple_self_signed([hostname.as_str().to_owned()]).unwrap();
     let material =
@@ -1967,13 +1797,12 @@ async fn certificate_rows_round_trip_material_and_refusal_through_the_store() {
         store.certificates().await.unwrap(),
         BTreeMap::from([(CertificateHost::from(hostname), material)])
     );
-    task.abort();
 }
 
 #[tokio::test]
 async fn a_failed_renewal_keeps_its_material_and_backs_off() {
     let db = corrosion_db();
-    let (store, task) = identity_store(db).await;
+    let store = identity_store(db);
     let hostname = IngressHost::parse("app.example.com").unwrap();
     let pair = rcgen::generate_simple_self_signed([hostname.as_str().to_owned()]).unwrap();
     let material =
@@ -2020,13 +1849,12 @@ async fn a_failed_renewal_keeps_its_material_and_backs_off() {
     let row = store.certificate_row(&hostname).await.unwrap();
     assert_eq!(row.material(), Some(&renewed));
     assert_eq!(row.last_error(), None);
-    task.abort();
 }
 
 #[tokio::test]
 async fn published_material_is_left_alone_by_acme_and_clear_hands_it_back() {
     let db = corrosion_db();
-    let (store, task) = identity_store(db).await;
+    let store = identity_store(db);
     let hostname = IngressHost::parse("app.example.com").unwrap();
     let published_name = CertificateHost::from(hostname.clone());
     let material = |name: &str| {
@@ -2094,12 +1922,11 @@ async fn published_material_is_left_alone_by_acme_and_clear_hands_it_back() {
         .await
         .unwrap();
     assert_eq!(store.certificate(&hostname).await.unwrap(), Some(issued));
-    task.abort();
 }
 
 #[tokio::test]
 async fn container_rows_expose_rotation_and_gen_against_the_schema() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let machine = MachineId::parse("a".repeat(32)).unwrap();
     let observation = |id: &str, extra: serde_json::Value| -> ployz_core::ContainerObservation {
         let mut parts = json!({
@@ -2148,14 +1975,13 @@ async fn container_rows_expose_rotation_and_gen_against_the_schema() {
             [serde_json::Value::Null, serde_json::Value::Null]
         ]
     );
-    task.abort();
 }
 
 /// A signed copy's name outlives the copy: removing every row of it keeps the name, and an
 /// unsigned copy keeps none.
 #[tokio::test]
 async fn a_published_signed_copy_keeps_its_name_after_it_is_removed() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let machine = MachineId::parse("a".repeat(32)).unwrap();
     let observation = |id: &str, name: &str, admission: &str| -> ployz_core::ContainerObservation {
         let mut spec = crate::docker::test_support::spec_with_sources(vec![]);
@@ -2186,17 +2012,16 @@ async fn a_published_signed_copy_keeps_its_name_after_it_is_removed() {
         .await
         .unwrap();
 
-    let kept = store.signed_services().await.unwrap();
+    let (kept, _, _) = store.dns_snapshot().await.unwrap();
     assert!(kept.contains(&db.identity()));
     assert!(!kept.contains(&web.identity()));
-    task.abort();
 }
 
 /// A Server forgotten before it finished joining stays gone: a resent Register writes no
 /// row, and neither does the Server's own publish once it catches up.
 #[tokio::test]
 async fn a_server_forgotten_while_joining_stays_gone_through_a_resent_register() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let (machine, local) = participating_record();
     let claimed = joined(machine.clone());
     store
@@ -2220,14 +2045,13 @@ async fn a_server_forgotten_while_joining_stays_gone_through_a_resent_register()
     let caught_up = publishable_machine(&local, RuntimeOverlay::default()).unwrap();
     store.publish_local_machine(&caught_up).await.unwrap();
     assert_eq!(store.machine(machine.id.as_str()).await.unwrap(), None);
-    task.abort();
 }
 
 /// A leaving Machine marks its own row in place, so the row is still its own publish,
 /// and a Register for it under its key leaves it, `leaving` included.
 #[tokio::test]
 async fn a_register_keeps_the_leaving_mark_of_a_row_its_machine_published() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let (machine, local) = participating_record();
     let publication = store.machine_publication().await;
     let mut published = publishable_machine(&local, RuntimeOverlay::default()).unwrap();
@@ -2240,7 +2064,6 @@ async fn a_register_keeps_the_leaving_mark_of_a_row_its_machine_published() {
         store.machine(machine.id.as_str()).await.unwrap(),
         Some(published)
     );
-    task.abort();
 }
 
 /// `id`'s row as this store reads it back: whether it names no daemon version and
@@ -2263,7 +2086,7 @@ async fn read_back(store: &ReplicatedStore, id: &MachineId) -> Option<((bool, bo
 async fn each_written_machine_row_decodes_to_its_standing() {
     use RowStanding::{Leaving, Registered, Versioned};
 
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     // Cloud's Register writes an empty runtime.
     let (cloud_shaped, local) = participating_record();
     let id = cloud_shaped.id;
@@ -2386,7 +2209,6 @@ async fn each_written_machine_row_decodes_to_its_standing() {
         None,
         "row 13: Cloud's Register leaves the forget standing"
     );
-    task.abort();
 }
 
 /// `row`'s read, the one an ACME writer makes before it writes.
@@ -2427,7 +2249,7 @@ async fn certificate_race<Late, Landing>(
 
 #[tokio::test]
 async fn a_late_acme_certificate_write_leaves_a_newer_publish() {
-    let (store, hold, task) = held_identity_store(corrosion_db()).await;
+    let (store, hold) = held_identity_store(corrosion_db());
     let hostname = IngressHost::parse("app.example.com").unwrap();
     let acme = certificate_material(&hostname);
     let published = certificate_material(&hostname);
@@ -2459,12 +2281,11 @@ async fn a_late_acme_certificate_write_leaves_a_newer_publish() {
         super::CertificateRow::Published(published),
         "the late ACME write replaced the newer Publish"
     );
-    task.abort();
 }
 
 #[tokio::test]
 async fn a_late_certificate_challenge_leaves_a_newer_publish() {
-    let (store, hold, task) = held_identity_store(corrosion_db()).await;
+    let (store, hold) = held_identity_store(corrosion_db());
     let hostname = IngressHost::parse("app.example.com").unwrap();
     store
         .publish_certificate(
@@ -2503,12 +2324,11 @@ async fn a_late_certificate_challenge_leaves_a_newer_publish() {
         super::CertificateRow::Published(published),
         "the late challenge replaced the newer Publish"
     );
-    task.abort();
 }
 
 #[tokio::test]
 async fn a_late_certificate_error_leaves_a_newer_publish() {
-    let (store, hold, task) = held_identity_store(corrosion_db()).await;
+    let (store, hold) = held_identity_store(corrosion_db());
     let hostname = IngressHost::parse("app.example.com").unwrap();
     store
         .publish_certificate(
@@ -2547,7 +2367,6 @@ async fn a_late_certificate_error_leaves_a_newer_publish() {
         super::CertificateRow::Published(published),
         "the late policy refusal replaced the newer Publish"
     );
-    task.abort();
 }
 
 // In this test and the next, this Machine's `publish_certificate` stands in for material another
@@ -2555,7 +2374,7 @@ async fn a_late_certificate_error_leaves_a_newer_publish() {
 // challenge against its own issue for one hostname.
 #[tokio::test]
 async fn a_late_certificate_failure_leaves_newly_issued_material() {
-    let (store, hold, task) = held_identity_store(corrosion_db()).await;
+    let (store, hold) = held_identity_store(corrosion_db());
     let hostname = IngressHost::parse("app.example.com").unwrap();
     let clock = IssuanceClock::new(1, SystemTime::UNIX_EPOCH, IssuanceFailure::Authority);
     store
@@ -2588,7 +2407,6 @@ async fn a_late_certificate_failure_leaves_newly_issued_material() {
         Some(&issued),
         "the late failure record dropped the newly issued material"
     );
-    task.abort();
 }
 
 /// The body text this store's replica holds for `hostname`.
@@ -2608,7 +2426,7 @@ async fn stored_certificate_body(store: &ReplicatedStore, hostname: &IngressHost
 
 #[tokio::test]
 async fn an_acme_certificate_write_over_no_row_inserts_it() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let hostname = IngressHost::parse("app.example.com").unwrap();
     assert_eq!(
         store
@@ -2621,7 +2439,6 @@ async fn an_acme_certificate_write_over_no_row_inserts_it() {
         store.certificate_row(&hostname).await.unwrap().challenge(),
         Some(&certificate_challenge())
     );
-    task.abort();
 }
 
 #[tokio::test]
@@ -2632,7 +2449,7 @@ async fn an_acme_certificate_write_lands_over_the_schema_default_body() {
         ["app.example.com"],
     )
     .unwrap();
-    let (store, task) = identity_store(db).await;
+    let store = identity_store(db);
     let hostname = IngressHost::parse("app.example.com").unwrap();
     assert_eq!(stored_certificate_body(&store, &hostname).await, "{}");
     assert_eq!(
@@ -2646,7 +2463,6 @@ async fn an_acme_certificate_write_lands_over_the_schema_default_body() {
         store.certificate_row(&hostname).await.unwrap(),
         super::CertificateRow::default().with_error("policy refused")
     );
-    task.abort();
 }
 
 #[tokio::test]
@@ -2661,7 +2477,7 @@ async fn an_acme_certificate_write_lands_over_a_newer_daemons_body() {
         ],
     )
     .unwrap();
-    let (store, task) = identity_store(db).await;
+    let store = identity_store(db);
     let hostname = IngressHost::parse("app.example.com").unwrap();
     let issued = certificate_material(&hostname);
     assert_eq!(
@@ -2675,12 +2491,11 @@ async fn an_acme_certificate_write_lands_over_a_newer_daemons_body() {
         store.certificate_row(&hostname).await.unwrap(),
         super::CertificateRow::issued(issued, ployz_core::ClusterRoute::Direct)
     );
-    task.abort();
 }
 
 #[tokio::test]
 async fn issued_certificate_material_already_on_the_row_is_kept() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let hostname = IngressHost::parse("app.example.com").unwrap();
     let issued = certificate_material(&hostname);
     store
@@ -2696,12 +2511,11 @@ async fn issued_certificate_material_already_on_the_row_is_kept() {
         super::AcmeWrite::Kept
     );
     assert_eq!(stored_certificate_body(&store, &hostname).await, before);
-    task.abort();
 }
 
 #[tokio::test]
 async fn a_certificate_challenge_already_on_the_row_is_kept() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let hostname = IngressHost::parse("app.example.com").unwrap();
     store
         .publish_certificate_challenge(&hostname, &certificate_challenge())
@@ -2716,12 +2530,11 @@ async fn a_certificate_challenge_already_on_the_row_is_kept() {
         super::AcmeWrite::Kept
     );
     assert_eq!(stored_certificate_body(&store, &hostname).await, before);
-    task.abort();
 }
 
 #[tokio::test]
 async fn a_certificate_failure_without_tried_material_keeps_a_row_with_material() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let hostname = IngressHost::parse("app.example.com").unwrap();
     store
         .publish_certificate(
@@ -2741,12 +2554,11 @@ async fn a_certificate_failure_without_tried_material_keeps_a_row_with_material(
         super::AcmeWrite::Kept
     );
     assert_eq!(stored_certificate_body(&store, &hostname).await, before);
-    task.abort();
 }
 
 #[tokio::test]
 async fn a_certificate_policy_refusal_with_the_same_reason_keeps_its_clock() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let hostname = IngressHost::parse("app.example.com").unwrap();
     let clock = IssuanceClock::new(1, SystemTime::UNIX_EPOCH, IssuanceFailure::Authority);
     store
@@ -2766,12 +2578,11 @@ async fn a_certificate_policy_refusal_with_the_same_reason_keeps_its_clock() {
         store.certificate_row(&hostname).await.unwrap().clock(),
         Some(clock)
     );
-    task.abort();
 }
 
 #[tokio::test]
 async fn every_acme_certificate_writer_keeps_a_published_row() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let hostname = IngressHost::parse("app.example.com").unwrap();
     let published = certificate_material(&hostname);
     store
@@ -2805,12 +2616,11 @@ async fn every_acme_certificate_writer_keeps_a_published_row() {
     ];
     assert_eq!(outcomes, [super::AcmeWrite::Kept; 5]);
     assert_eq!(stored_certificate_body(&store, &hostname).await, before);
-    task.abort();
 }
 
 #[tokio::test]
 async fn a_moved_certificate_challenge_reads_its_row_again_and_lands() {
-    let (store, hold, task) = held_identity_store(corrosion_db()).await;
+    let (store, hold) = held_identity_store(corrosion_db());
     let hostname = IngressHost::parse("app.example.com").unwrap();
     let issued = certificate_material(&hostname);
     let gate = hold.hold(CERTIFICATE_READ, 1);
@@ -2840,12 +2650,11 @@ async fn a_moved_certificate_challenge_reads_its_row_again_and_lands() {
     let row = store.certificate_row(&hostname).await.unwrap();
     assert_eq!(row.material(), Some(&issued));
     assert_eq!(row.challenge(), Some(&certificate_challenge()));
-    task.abort();
 }
 
 #[tokio::test]
 async fn a_certificate_challenge_whose_row_moves_on_every_read_gives_up_as_moved() {
-    let (store, hold, task) = held_identity_store(corrosion_db()).await;
+    let (store, hold) = held_identity_store(corrosion_db());
     let hostname = IngressHost::parse("app.example.com").unwrap();
     let mut gate = hold.hold(CERTIFICATE_READ, 1);
     let mut late = tokio::spawn({
@@ -2883,12 +2692,11 @@ async fn a_certificate_challenge_whose_row_moves_on_every_read_gives_up_as_moved
         super::CertificateRow::default()
             .with_error(format!("refused {}", super::store::ACME_WRITE_ATTEMPTS))
     );
-    task.abort();
 }
 
 #[tokio::test]
 async fn a_certificate_renewal_failure_lands_over_its_tried_material_and_moves_after_a_renewal() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let hostname = IngressHost::parse("app.example.com").unwrap();
     let tried = certificate_material(&hostname);
     store
@@ -2920,7 +2728,6 @@ async fn a_certificate_renewal_failure_lands_over_its_tried_material_and_moves_a
         super::AcmeWrite::Moved
     );
     assert_eq!(stored_certificate_body(&store, &hostname).await, renewed);
-    task.abort();
 }
 
 async fn cluster_rows(store: &ReplicatedStore) -> Vec<(String, String)> {
@@ -2950,7 +2757,7 @@ async fn a_forget_writes_the_tombstone_rows_the_fence_and_the_guards_read() {
     let identity = local.management_secret().public_key();
     let id = machine.id.to_string();
 
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let publication = store.machine_publication().await;
     let published = publishable_machine(&local, RuntimeOverlay::default()).unwrap();
     publication.publish(&published).await.unwrap();
@@ -2971,9 +2778,8 @@ async fn a_forget_writes_the_tombstone_rows_the_fence_and_the_guards_read() {
         vec![(format!("forgotten:{}", identity.to_hex()), id.clone())],
         "a Register keeps a tombstone keyed by a Management Identity"
     );
-    task.abort();
 
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     store.publish_local_machine(&machine).await.unwrap();
     store.forget_machine(&machine.id).await.unwrap();
     assert_eq!(
@@ -2992,19 +2798,17 @@ async fn a_forget_writes_the_tombstone_rows_the_fence_and_the_guards_read() {
         "a Register never takes back a forget"
     );
     assert_eq!(store.machine(machine.id.as_str()).await.unwrap(), None);
-    task.abort();
 
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     store.forget_machine(&machine.id).await.unwrap();
     assert_eq!(cluster_rows(&store).await, vec![]);
-    task.abort();
 }
 
 /// A delete that reaches this store between the Entry's removal check and its write still
 /// wins: a Register writes no row over one this store deleted, tombstone or not.
 #[tokio::test]
 async fn a_register_writes_no_row_this_store_deleted() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let (machine, _local) = participating_record();
     store
         .machine_publication()
@@ -3021,12 +2825,11 @@ async fn a_register_writes_no_row_this_store_deleted() {
         .await
         .unwrap();
     assert_eq!(store.machine(machine.id.as_str()).await.unwrap(), None);
-    task.abort();
 }
 
 #[tokio::test]
 async fn a_tombstone_key_of_any_letter_case_under_the_identity_prefix_keeps_an_id_off() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let (machine, _local) = participating_record();
     store
         .api()
@@ -3045,12 +2848,11 @@ async fn a_tombstone_key_of_any_letter_case_under_the_identity_prefix_keeps_an_i
         .await
         .unwrap();
     assert_eq!(store.machine(machine.id.as_str()).await.unwrap(), None);
-    task.abort();
 }
 
 #[tokio::test]
 async fn certificate_reads_name_an_incomplete_body_and_skip_what_will_not_decode() {
-    let (store, task) = identity_store(corrosion_db()).await;
+    let store = identity_store(corrosion_db());
     let refused = IngressHost::parse("refused.example.com").unwrap();
     store
         .record_certificate_error(&refused, "policy refused")
@@ -3102,7 +2904,6 @@ async fn certificate_reads_name_an_incomplete_body_and_skip_what_will_not_decode
             .and_then(super::CertificateRow::last_error),
         Some("policy refused")
     );
-    task.abort();
 }
 
 #[tokio::test]
@@ -3119,7 +2920,7 @@ async fn service_names_cover_every_row_and_fail_on_one_without_a_name() {
         )
         .unwrap();
     }
-    let (store, task) = identity_store(db).await;
+    let store = identity_store(db);
     assert_eq!(
         store.service_names().await.unwrap(),
         ["api", "web"].map(str::to_owned).into()
@@ -3133,11 +2934,7 @@ async fn service_names_cover_every_row_and_fail_on_one_without_a_name() {
         .await
         .unwrap();
     assert!(store.service_names().await.is_err());
-    task.abort();
 
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    drop(listener);
-    let unreachable = ReplicatedStore::new(ApiClient::new(address, &"a".repeat(64)).unwrap());
+    let unreachable = super::fake_cluster::unavailable();
     assert!(unreachable.service_names().await.is_err());
 }

@@ -3,9 +3,7 @@
 use std::fmt::Display;
 
 use super::{Error, ReplicatedObservations};
-use ployz_core::{
-    ContainerId, ContainerObservation, DockerVolume, DockerVolumeId, Machine, MachineId,
-};
+use ployz_core::{ContainerId, ContainerObservation, DockerVolume, DockerVolumeId, Machine};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -36,21 +34,6 @@ pub(super) fn decode_machine(id: &str, encoded: &str) -> Result<Option<Machine>,
     Ok(machine)
 }
 
-pub(crate) fn decode_machine_row(cells: &[Value]) -> Result<(MachineId, Option<Machine>), Error> {
-    let [id, info] = cells else {
-        return Err(Error::Protocol("row has unexpected width".into()));
-    };
-    let id = text(id, "row ID")?;
-    Ok((
-        MachineId::parse(id)?,
-        decode_machine(id, text(info, "replicated JSON")?)?,
-    ))
-}
-
-/// A Container row whose `machine_id` cell is still the column default is incomplete, as one
-/// with an empty document is. Corrosion applies an actor's versions out of order, so a peer can
-/// take a later upsert, which carries the document but not an unchanged Machine, before the
-/// insert that set it.
 pub(super) fn decode_container(
     id: &ContainerId,
     machine_id: &str,
@@ -147,24 +130,6 @@ pub(super) fn text<'row>(value: &'row Value, field: &str) -> Result<&'row str, E
         .ok_or_else(|| Error::Protocol(format!("invalid {field}")))
 }
 
-pub(super) fn actor_id(value: &Value) -> Result<String, Error> {
-    match value {
-        Value::String(value) => Ok(value.clone()),
-        Value::Array(bytes) => bytes
-            .iter()
-            .map(|byte| {
-                byte.as_u64()
-                    .and_then(|byte| u8::try_from(byte).ok())
-                    .map(|byte| format!("{byte:02x}"))
-                    .ok_or_else(|| Error::Protocol("invalid actor ID byte".into()))
-            })
-            .collect(),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => {
-            Err(Error::Protocol("invalid actor ID".into()))
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,7 +148,7 @@ mod tests {
         let error = decode_observations(rows, RowPolicy::FailRead, decode).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "invalid Corrosion protocol response: row 2 is bad"
+            "invalid catalog protocol response: row 2 is bad"
         );
     }
 

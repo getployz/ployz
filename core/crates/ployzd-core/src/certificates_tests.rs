@@ -116,54 +116,32 @@ fn default_policy() -> CertificatePolicy {
     CertificatePolicy::built_in(None)
 }
 
-#[tokio::test]
-async fn certificate_loop_outlives_corrosion_outages() {
-    let mut cluster = FakeCluster::start();
-    cluster.stop();
-    // While Corrosion is down, its address only accepts and drops, so the loop's first
-    // attempt provably fails before Corrosion comes back.
-    let down = tokio::net::TcpListener::bind(cluster.address())
-        .await
-        .unwrap();
+#[tokio::test(start_paused = true)]
+async fn certificate_loop_recovers_when_the_catalog_is_busy_at_startup() {
+    let cluster = FakeCluster::start();
+    let machines = view(&cluster.store()).await;
     let shutdown = tokio_util::sync::CancellationToken::new();
+    cluster.stop();
     let runner = tokio::spawn(run(
         cluster.store(),
-        MachineView::start(cluster.store(), shutdown.clone()),
+        machines,
         std::env::temp_dir().join(format!("ployz-cert-loop-{}", MachineId::random())),
         None,
         machine_id("a"),
         shutdown.clone(),
     ));
-
-    let (attempt, _) = tokio::time::timeout(Duration::from_secs(10), down.accept())
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let resumed = cluster.hold_query("SELECT value FROM cluster WHERE key = ?", 1);
+    cluster.restart();
+    tokio::time::timeout(Duration::from_secs(40), resumed.wait())
         .await
-        .expect("the certificate loop never tried to subscribe")
-        .unwrap();
-    drop(attempt);
-    drop(down);
-    cluster.restart();
-    subscribed(
-        &cluster,
-        1,
-        "Corrosion down at the first subscribe stopped the loop",
-    )
-    .await;
-    // Stopping severs the open subscription stream.
-    cluster.stop();
-    cluster.restart();
-    subscribed(&cluster, 2, "a closed subscription stopped the loop").await;
-
+        .expect("certificate reconciliation never resumed");
+    resumed.wait().await;
     shutdown.cancel();
     tokio::time::timeout(Duration::from_secs(1), runner)
         .await
         .expect("certificate loop ignored shutdown")
         .unwrap();
-}
-
-async fn subscribed(cluster: &FakeCluster, count: usize, stopped: &str) {
-    tokio::time::timeout(Duration::from_secs(10), cluster.subscriptions(count))
-        .await
-        .expect(stopped);
 }
 
 #[test]
@@ -1103,16 +1081,12 @@ const NO_DIRECTORY_SERVER: &str = "http://127.0.0.1:1/directory";
 
 /// A replica whose `machines` rows are one per seed, and whose one Service Container serves
 /// `hostname` over https.
-async fn replica(seeds: &[&str], hostname: &str) -> (ReplicatedStore, tokio::task::JoinHandle<()>) {
-    replica_under(None, seeds, hostname).await
+fn replica(seeds: &[&str], hostname: &str) -> ReplicatedStore {
+    replica_under(None, seeds, hostname)
 }
 
 /// `replica`, with `policy` as its Certificate Policy row when given.
-async fn replica_under(
-    policy: Option<&str>,
-    seeds: &[&str],
-    hostname: &str,
-) -> (ReplicatedStore, tokio::task::JoinHandle<()>) {
+fn replica_under(policy: Option<&str>, seeds: &[&str], hostname: &str) -> ReplicatedStore {
     let db = corrosion_db();
     if let Some(policy) = policy {
         db.execute(
@@ -1142,7 +1116,7 @@ async fn replica_under(
         ],
     )
     .unwrap();
-    identity_store(db).await
+    identity_store(db)
 }
 
 /// The row holds a failed order's Authority clock, which passes `left` from now.
@@ -1163,7 +1137,7 @@ async fn authority_clock(store: &ReplicatedStore, hostname: &IngressHost, left: 
 #[tokio::test]
 async fn a_pass_the_shared_clock_holds_does_not_count_toward_the_rank_delay() {
     let hostname = host(UNREACHED);
-    let (store, task) = replica(&["a", "b", "c"], UNREACHED).await;
+    let store = replica(&["a", "b", "c"], UNREACHED);
     authority_clock(&store, &hostname, Duration::from_secs(3600)).await;
     let account_dir =
         std::env::temp_dir().join(format!("ployzd-acme-held-{}", MachineId::random()));
@@ -1204,14 +1178,13 @@ async fn a_pass_the_shared_clock_holds_does_not_count_toward_the_rank_delay() {
         Some(RETRY_INTERVAL),
         "rank 2 counted 60 s of the hold toward its rank delay: poll_wait answered RANK_STEP, its answer for an Order-due hostname"
     );
-    task.abort();
 }
 
 /// A pass the shared clock holds wakes when the clock passes, not one rank step later.
 #[tokio::test]
 async fn a_held_pass_wakes_when_the_shared_clock_passes() {
     let hostname = host(UNREACHED);
-    let (store, task) = replica(&["a", "b"], UNREACHED).await;
+    let store = replica(&["a", "b"], UNREACHED);
     authority_clock(&store, &hostname, Duration::from_secs(10)).await;
     let account_dir =
         std::env::temp_dir().join(format!("ployzd-acme-wake-{}", MachineId::random()));
@@ -1231,7 +1204,6 @@ async fn a_held_pass_wakes_when_the_shared_clock_passes() {
         wait.is_some_and(|wait| wait <= Duration::from_secs(10) && wait > Duration::from_secs(5)),
         "rank 0 is held 10 s, and asked to sleep {wait:?}"
     );
-    task.abort();
 }
 
 /// Only rank 0 records a refusal. Were rank 1 to record one, it would replace a passed
@@ -1240,7 +1212,7 @@ async fn a_held_pass_wakes_when_the_shared_clock_passes() {
 #[tokio::test]
 async fn only_rank_0_records_a_refusal() {
     let hostname = host(UNREACHED);
-    let (store, task) = replica(&["a", "b"], UNREACHED).await;
+    let store = replica(&["a", "b"], UNREACHED);
     let backed_off = IssuanceClock::new(
         3,
         SystemTime::now() - Duration::from_secs(1),
@@ -1279,7 +1251,6 @@ async fn only_rank_0_records_a_refusal() {
             .is_some_and(|reason| reason.contains(UNREACHED)),
         "rank 0 recorded no refusal: {row:?}"
     );
-    task.abort();
 }
 
 /// While every Server uses the Tunnel Door, each pass records the same sentence on the wanted
@@ -1314,7 +1285,7 @@ async fn every_server_on_the_tunnel_door_records_one_sentence_for_each_wanted_ho
         )
         .unwrap();
     }
-    let (store, task) = identity_store(db).await;
+    let store = identity_store(db);
     let account_dir =
         std::env::temp_dir().join(format!("ployzd-acme-tunnel-{}", MachineId::random()));
     let directory = Some(NO_DIRECTORY_SERVER.to_owned());
@@ -1338,7 +1309,6 @@ async fn every_server_on_the_tunnel_door_records_one_sentence_for_each_wanted_ho
         assert_eq!(row.clock(), None);
         assert_eq!(row.material(), None);
     }
-    task.abort();
 }
 
 /// A pass that stops before the gate because the policy refuses or names no directory is
@@ -1353,7 +1323,7 @@ async fn a_pass_that_stops_before_the_gate_ends_the_rank_delay() {
         (r#"{"challenge_kind":"dns-01"}"#, "the policy refusal"),
         (r#"{"directory_url":""}"#, "no directory"),
     ] {
-        let (store, task) = replica_under(Some(policy), &["a", "b"], UNREACHED).await;
+        let store = replica_under(Some(policy), &["a", "b"], UNREACHED);
         let mut kept = BTreeMap::from([(
             host(UNREACHED),
             Host {
@@ -1373,7 +1343,6 @@ async fn a_pass_that_stops_before_the_gate_ends_the_rank_delay() {
         .unwrap();
         assert_eq!(wait, None, "{stops}");
         assert!(kept.is_empty(), "{stops} kept {kept:?}");
-        task.abort();
     }
 }
 
@@ -1382,9 +1351,7 @@ async fn a_pass_that_stops_before_the_gate_ends_the_rank_delay() {
 #[tokio::test]
 async fn a_read_error_keeps_the_rank_delay_earned() {
     let account_dir = std::env::temp_dir().join(format!("ployzd-acme-err-{}", MachineId::random()));
-    let (store, task) = replica(&["a", "b"], UNREACHED).await;
-    task.abort();
-    let _ = task.await;
+    let store = crate::corrosion::fake_cluster::unavailable();
     let start = tokio::time::Instant::now();
     let wall = SystemTime::now();
     let mut kept = BTreeMap::new();

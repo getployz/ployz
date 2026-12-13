@@ -1,4 +1,4 @@
-//! Tests for the runtime changes producer against the Corrosion stand-in.
+//! Runtime changes over an in-memory catalog.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -22,12 +22,7 @@ use tokio_util::sync::CancellationToken;
 use tonic::Status;
 
 use super::{Producer, RuntimeChangesStream, Sources, serve};
-use crate::{
-    corrosion::{
-        MachinesSnapshot, ReplicatedObservations, ViewedMachines, fake_cluster::FakeCluster,
-    },
-    machine::RuntimeTelemetry,
-};
+use crate::{corrosion::fake_cluster::FakeCluster, machine::RuntimeTelemetry};
 
 const ENTRY_ID: &str = "0123456789abcdef0123456789abcdef";
 const PEER_ID: &str = "fedcba9876543210fedcba9876543210";
@@ -133,9 +128,8 @@ fn delete_container(cluster: &FakeCluster, id: &str) {
     cluster.write("DELETE FROM containers WHERE id = ?", [id]);
 }
 
-/// The sources a test drives: the Machine view, the telemetry sample and its ticks.
+/// The telemetry and probe inputs of a running producer.
 struct Lab {
-    machines: watch::Sender<MachinesSnapshot>,
     sample: Arc<Mutex<Option<RuntimeTelemetry>>>,
     ticks: mpsc::UnboundedSender<()>,
     /// How many samples the producer has taken.
@@ -166,12 +160,13 @@ impl Lab {
         probe_interval: Duration,
         reopen_patience: Duration,
     ) -> Self {
-        let (machines_tx, machines_rx) = watch::channel(Some(Arc::new(ViewedMachines::new(
-            ReplicatedObservations {
-                observations: machines,
-                incomplete_ids: Vec::new(),
-            },
-        ))));
+        for machine in machines {
+            cluster
+                .store()
+                .publish_local_machine(&machine)
+                .await
+                .unwrap();
+        }
         let sample = Arc::new(Mutex::new(None));
         let (ticks, ticks_rx) = mpsc::unbounded_channel();
         let sampled = sample.clone();
@@ -183,7 +178,6 @@ impl Lab {
             Sources {
                 entry: MachineId::parse(ENTRY_ID).unwrap(),
                 store: cluster.store(),
-                machines: machines_rx,
                 sample: move || {
                     let sampled = sampled.lock().unwrap().clone();
                     took.send_modify(|taken| *taken += 1);
@@ -203,7 +197,6 @@ impl Lab {
         .await
         .unwrap();
         Self {
-            machines: machines_tx,
             sample,
             ticks,
             taken,
@@ -336,7 +329,7 @@ async fn a_stream_takes_the_snapshot_then_each_live_put_and_delete() {
 
 #[tokio::test]
 async fn a_reopened_subscription_sweeps_the_rows_its_snapshot_no_longer_lists() {
-    let mut cluster = FakeCluster::start();
+    let cluster = FakeCluster::start();
     write_container(&cluster, &container(FIRST, "api-1"));
     write_container(&cluster, &container(SECOND, "api-2"));
     let lab = Lab::start(&cluster, vec![machine("edge", ENTRY_ID, 1)]).await;
@@ -453,12 +446,10 @@ async fn a_telemetry_sample_sends_only_the_machine_rows_it_changed() {
         "an unchanged sample sends nothing and a changed one sends only its Machine"
     );
 
-    lab.machines.send_replace(Some(Arc::new(ViewedMachines::new(
-        ReplicatedObservations {
-            observations: vec![machine("edge", ENTRY_ID, 1), peer.clone()],
-            incomplete_ids: vec![other.id],
-        },
-    ))));
+    cluster.write(
+        "UPDATE machines SET info='{}' WHERE id=?",
+        [other.id.as_str()],
+    );
     reader
         .until(|rows| rows.view().incomplete(RowKind::Machine).count() == 1)
         .await;
@@ -491,12 +482,11 @@ async fn a_compact_stream_sends_each_join_date_in_place_of_its_approval() {
     assert_eq!(peer_row(&compact).joined_at(), peer.joined_at());
 
     let rejoined = approved(machine("peer", PEER_ID, 2), 1_700_000_600_000);
-    lab.machines.send_replace(Some(Arc::new(ViewedMachines::new(
-        ReplicatedObservations {
-            observations: vec![entry, rejoined.clone()],
-            incomplete_ids: Vec::new(),
-        },
-    ))));
+    cluster
+        .store()
+        .publish_local_machine(&rejoined)
+        .await
+        .unwrap();
     full.until(|rows| machine_row(rows, &peer.id).machine == rejoined)
         .await;
     compact
@@ -510,7 +500,7 @@ async fn a_compact_stream_sends_each_join_date_in_place_of_its_approval() {
 
 #[tokio::test]
 async fn an_incomplete_row_is_never_a_delete() {
-    let mut cluster = FakeCluster::start();
+    let cluster = FakeCluster::start();
     write_container(&cluster, &container(FIRST, "api-1"));
     let lab = Lab::start(&cluster, vec![machine("edge", ENTRY_ID, 1)]).await;
     let mut reader = lab.open();
@@ -654,7 +644,7 @@ async fn a_peer_whose_membership_reads_down_is_never_probed() {
 
 #[tokio::test]
 async fn a_store_that_stays_away_ends_each_stream_with_one_unavailable_status() {
-    let mut cluster = FakeCluster::start();
+    let cluster = FakeCluster::start();
     let lab = Lab::tuned(
         &cluster,
         vec![machine("edge", ENTRY_ID, 1)],
@@ -676,14 +666,12 @@ async fn a_store_that_stays_away_ends_each_stream_with_one_unavailable_status() 
 }
 
 #[tokio::test]
-async fn a_store_that_cannot_open_its_subscriptions_refuses_the_stream() {
-    let (store, server) = crate::corrosion::fake_cluster::store().await;
-    let (_machines, machines) = watch::channel(None);
+async fn a_store_that_cannot_read_the_first_snapshot_refuses_the_stream() {
+    let store = crate::corrosion::fake_cluster::unavailable();
     let error = Producer::start(
         Sources {
             entry: MachineId::parse(ENTRY_ID).unwrap(),
             store,
-            machines,
             sample: || async { None },
             ticks: futures_util::stream::pending(),
             probe_interval: Duration::from_secs(3600),
@@ -695,6 +683,44 @@ async fn a_store_that_cannot_open_its_subscriptions_refuses_the_stream() {
     .await
     .err()
     .expect("no subscription, no producer");
-    assert!(error.to_string().contains("Corrosion"), "{error}");
-    server.abort();
+    assert!(error.transient(), "{error}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_volume_read_does_not_expose_half_a_small_publication() {
+    let cluster = FakeCluster::start();
+    let lab = Lab::start(&cluster, vec![machine("edge", ENTRY_ID, 1)]).await;
+    let mut reader = lab.open();
+    reader.snapshot().await;
+
+    let volume = cluster.hold_query("SELECT machine_id, name, volume FROM volumes", 1);
+    let web = container(FIRST, "web");
+    cluster.update(|db| {
+        db.execute(
+            "INSERT INTO containers (id, container, machine_id) VALUES (?, ?, ?)",
+            [
+                FIRST,
+                &serde_json::to_string(&web).unwrap(),
+                web.machine_id.as_str(),
+            ],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO volumes (machine_id, name, volume) VALUES (?, 'data', '{}')",
+            [web.machine_id.as_str()],
+        )
+        .unwrap();
+    });
+    tokio::time::timeout(WAIT, volume.wait()).await.unwrap();
+    let delivered = tokio::time::timeout(Duration::from_secs(2), reader.message()).await;
+    volume.wait().await;
+    if delivered.is_err() {
+        reader.message().await;
+    }
+    assert!(holds(&reader.rows, FIRST, "web"));
+    assert_eq!(
+        reader.rows.view().incomplete(RowKind::Volume).count(),
+        1,
+        "the client saw the new container before its volume"
+    );
 }

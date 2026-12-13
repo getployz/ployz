@@ -40,8 +40,7 @@ pub(crate) const COLLECTOR: PinnedImage = PinnedImage::new(
 );
 
 /// Every image this daemon runs for itself, which Image Cleanup never frees.
-pub(crate) const DAEMON: [&str; 7] = [
-    crate::corrosion::IMAGE,
+pub(crate) const DAEMON: [&str; 6] = [
     PAUSE,
     CADDY,
     CLOUDFLARED,
@@ -50,10 +49,7 @@ pub(crate) const DAEMON: [&str; 7] = [
     crate::docker::UNREGISTRY_IMAGE.as_str(),
 ];
 
-/// The pinned images a Machine needs first, in the order it needs them: Corrosion before its
-/// Machine API serves, then the Ingress Proxy's holder and Caddy. The installer pulls them
-/// while it prepares the host, and an uninitialized daemon [`prefetch`]es them.
-pub(crate) const FIRST: [&str; 3] = [crate::corrosion::IMAGE, PAUSE, CADDY];
+pub(crate) const FIRST: [&str; 2] = [PAUSE, CADDY];
 
 /// Pull the pinned images a Machine on its way into a Cluster is about to need, one after
 /// another, so the start or Ingress Proxy that needs one finds it here instead of pulling it

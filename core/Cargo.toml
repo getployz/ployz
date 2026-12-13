@@ -1,4 +1,5 @@
 [workspace]
+exclude = ["experiments/mesh"]
 members = ["crates/ployz-model", "crates/ployz-authority", "crates/ployz-core", "crates/ployz-decide", "crates/ployz-build", "crates/ployz-ui", "crates/ployz-connect", "crates/ployz-client", "crates/ployz", "crates/ployz-sdk", "crates/ployz-config-wasm", "crates/ployz-store", "crates/ployz-agent-tools", "crates/ployzd-volplugin", "crates/ployzd-core", "crates/ployzd-api", "crates/ployzd", "crates/ployz-testkit", "crates/ployz-verify", "crates/sqlite-probe", "crates/ployz-project"]
 default-members = ["crates/ployz-model", "crates/ployz-authority", "crates/ployz-core", "crates/ployz-decide", "crates/ployz-build", "crates/ployz-ui", "crates/ployz-connect", "crates/ployz-client", "crates/ployz", "crates/ployz-sdk", "crates/ployz-store", "crates/ployz-agent-tools", "crates/ployzd-volplugin", "crates/ployzd-core", "crates/ployzd-api", "crates/ployzd", "crates/ployz-project"]
 resolver = "3"

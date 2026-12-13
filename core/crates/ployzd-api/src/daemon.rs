@@ -1,18 +1,10 @@
 //! Local Machine daemon lifecycle.
 
-use std::{
-    fs::File,
-    io,
-    net::{IpAddr, SocketAddr},
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
-};
+use std::{fs::File, io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use futures_util::FutureExt as _;
 use ployz_core::{
-    CORROSION_API_ADDRESS, LocalMachinePhase, MachineLayout, VOLUME_SEND_PORT,
-    startup_refusal::StartupRefusal,
+    LocalMachinePhase, MachineLayout, VOLUME_SEND_PORT, startup_refusal::StartupRefusal,
 };
 use sd_notify::NotifyState;
 use thiserror::Error;
@@ -33,19 +25,17 @@ use crate::{
 use ployzd_core::{
     certificates,
     corrosion::{
-        ClusterLink, CorrosionConfig, CorrosionPaths, DEFAULT_CONTAINER_NAME,
-        Error as CorrosionError, LiveRuntime, RunningCorrosion, remove_retained,
+        AdminClient, ApiClient, ClusterLink, Error as CorrosionError, LiveRuntime, ReplicatedStore,
         run_machine_publisher,
     },
     dns::DnsService,
     docker::{ContainerRuntime, ImageIngest, LocalDocker, MachineSpecStore, SpecStoreError},
     ingress::{self, caddy::CaddyHost},
     machine::{
-        InterruptedReset, LocalMachineBody, LocalMachineStore, Opened, RecordOwner,
-        RecordOwnerStopped, StoreError,
+        LocalMachineBody, LocalMachineStore, Opened, RecordOwner, RecordOwnerStopped, StoreError,
     },
     management::{self, ManagementConfig},
-    network::{CORROSION_GOSSIP_PORT, NetworkError, NetworkPlane},
+    network::{NetworkError, NetworkPlane},
     runtime_unit::UnitSupervision,
     units::Unit,
 };
@@ -83,7 +73,6 @@ pub struct Daemon {
     stop: CancellationToken,
     shutdown: CancellationToken,
     local: RecordOwner,
-    corrosion: Option<RunningCorrosion>,
     dns: DnsService,
     ingest: Arc<ImageIngest>,
     restart_requested: watch::Receiver<bool>,
@@ -204,7 +193,11 @@ impl Daemon {
     ) -> Result<Self, Error> {
         let queued = socket.listener.try_clone()?;
         let refusal = StartupRefusal::new(&run_dir);
-        let started = Self::start_planes(config, socket, build_policy, run_dir).await;
+        let started = async {
+            let (local, store) = Self::open(&config, &run_dir)?;
+            Self::start_planes(config, socket, build_policy, run_dir, local, store).await
+        }
+        .await;
         if let Err(error) = &started {
             // Recorded before the close, so a client it closes finds the line.
             record_refusal(&refusal, error);
@@ -213,34 +206,49 @@ impl Daemon {
         started
     }
 
+    fn open(
+        config: &DaemonConfig,
+        run_dir: &std::path::Path,
+    ) -> Result<(RecordOwner, ReplicatedStore), Error> {
+        let dir = config.data_dir.join("mesh");
+        if !dir.join("provisioned").is_file() {
+            return Err(io::Error::other(
+                "this pilot needs an installed customer decision and catalog",
+            )
+            .into());
+        }
+        let Opened::Ready(store) =
+            LocalMachineStore::open_with_admission(&config.data_dir, run_dir)?
+        else {
+            return Err(
+                io::Error::other("complete the interrupted reset before using the pilot").into(),
+            );
+        };
+        if !matches!(
+            store.record().body(),
+            LocalMachineBody::Participating { .. }
+        ) {
+            return Err(
+                io::Error::other("all Machines must be participating before the switch").into(),
+            );
+        }
+        let catalog = ReplicatedStore::new(ApiClient::open(&dir, store.record().id())?);
+        Ok((RecordOwner::spawn(store)?, catalog))
+    }
+
     async fn start_planes(
         config: DaemonConfig,
         socket: MachineApiSocket,
         build_policy: ployz_build::HostPolicy,
         run_dir: PathBuf,
+        local: RecordOwner,
+        store: ReplicatedStore,
     ) -> Result<Self, Error> {
-        let store = match LocalMachineStore::open_with_admission(&config.data_dir, &run_dir)? {
-            Opened::Ready(store) => store,
-            Opened::Resetting(interrupted) => {
-                let record = interrupted.record().clone();
-                // Removing the network and Corrosion waits on Docker, which IO load slows
-                // past TimeoutStartSec, and each timed-out start begins it again.
-                let _extend = ployzd_core::systemd_timeout::extend_systemd_start_timeout(
-                    "finishing the interrupted reset",
-                );
-                finish_interrupted_reset(
-                    interrupted,
-                    NetworkPlane::cleanup_retained(&record),
-                    remove_retained(&CorrosionPaths::under(&config.data_dir, &run_dir).run_dir),
-                )
-                .await?
-            }
-        };
-        let local = RecordOwner::spawn(store)?;
         let local_record = local.record();
         let local_id = local_record.id();
         let local_phase = local_record.phase();
         let local_machine = local_record.machine().cloned();
+        std::fs::create_dir_all(run_dir.join("mesh"))?;
         let dns = DnsService::start(
             config.units,
             &config.data_dir,
@@ -296,11 +304,13 @@ impl Daemon {
                 }
             }
         };
-        let corrosion = start_corrosion(&config.data_dir, &run_dir, &local).await?;
         let shutdown = CancellationToken::new();
-        let link = corrosion
-            .as_ref()
-            .map(|running| ClusterLink::start(running, local.clone(), shutdown.clone()));
+        let link = Some(ClusterLink::start(
+            store,
+            AdminClient::new(run_dir.join("mesh/paths.json")),
+            local.clone(),
+            shutdown.clone(),
+        ));
         let plugin_socket = config
             .volume_plugin_socket
             .clone()
@@ -409,14 +419,6 @@ impl Daemon {
         let rediscovery = ployzd_core::machine::LocalMachine::new(local.clone());
         let rediscovery_shutdown = shutdown.clone();
         tokio::spawn(async move { rediscovery.rediscover_addresses(rediscovery_shutdown).await });
-        if let Some(link) = &link {
-            tokio::spawn(ployzd_core::corrosion::rejoin_unknown_peers(
-                local_id,
-                link.view.clone(),
-                link.context.admin.clone(),
-                shutdown.clone(),
-            ));
-        }
         let closes = serving_local.clone();
         tokio::spawn(async move { closes.resume_preview_closes().await });
         tokio::spawn(serving_local.clone().sweep_images_hourly(shutdown.clone()));
@@ -684,7 +686,6 @@ impl Daemon {
             stop: CancellationToken::new(),
             shutdown,
             local,
-            corrosion,
             dns,
             ingest,
             restart_requested,
@@ -775,23 +776,7 @@ impl Daemon {
             errors.push(ployz_core::error_chain::inline(&error));
         }
         if resetting {
-            let corrosion = self.corrosion.as_mut();
-            let removal = async {
-                match corrosion {
-                    Some(running) => running.cleanup().await,
-                    None => Ok(()),
-                }
-            };
-            let record = self.local.record();
-            if let Err(error) = finish_reset(
-                &self.local,
-                NetworkPlane::cleanup_retained(&record),
-                removal,
-            )
-            .await
-            {
-                errors.push(ployz_core::error_chain::inline(&error));
-            }
+            errors.push("the fixed-roster pilot cannot reset a Machine".to_owned());
         }
         // Admitted work is detached from its RPC and outlives the server drain, so it
         // gets the same grace before the next daemon may claim the data directory.
@@ -882,65 +867,6 @@ fn rpc_server() -> Server {
         .max_concurrent_streams(1024)
 }
 
-async fn finish_interrupted_reset(
-    interrupted: InterruptedReset,
-    remove_network: impl Future<Output = Result<(), NetworkError>>,
-    remove_corrosion: impl Future<Output = Result<(), CorrosionError>>,
-) -> Result<LocalMachineStore, Error> {
-    remove_network.await?;
-    remove_corrosion.await?;
-    Ok(interrupted.complete()?)
-}
-
-async fn finish_reset(
-    local: &RecordOwner,
-    remove_network: impl Future<Output = Result<(), NetworkError>>,
-    remove_corrosion: impl Future<Output = Result<(), CorrosionError>>,
-) -> Result<(), Error> {
-    remove_network.await?;
-    remove_corrosion.await?;
-    Ok(local.complete_reset().await??)
-}
-
-async fn start_corrosion(
-    data_dir: &Path,
-    run_dir: &Path,
-    local: &RecordOwner,
-) -> Result<Option<RunningCorrosion>, Error> {
-    let record = local.record();
-    let machine = match record.body() {
-        LocalMachineBody::Joining { machine, .. }
-        | LocalMachineBody::Participating { machine, .. } => machine,
-        LocalMachineBody::Uninitialized { .. } | LocalMachineBody::Resetting { .. } => {
-            return Ok(None);
-        }
-    };
-    let paths = CorrosionPaths::under(data_dir, run_dir);
-    let bootstrap = record.bootstrap().into_iter().map(|machine| {
-        SocketAddr::new(
-            IpAddr::V6(machine.management_address().0),
-            CORROSION_GOSSIP_PORT,
-        )
-    });
-    // MACHINE_START_WAIT covers Corrosion image pull and wait_ready via EXTEND_TIMEOUT.
-    let _extend = ployzd_core::systemd_timeout::extend_systemd_start_timeout("starting Corrosion");
-    Ok(Some(
-        CorrosionConfig::new(
-            paths.data_dir,
-            paths.run_dir,
-            CORROSION_API_ADDRESS,
-            SocketAddr::new(
-                IpAddr::V6(machine.management_address().0),
-                CORROSION_GOSSIP_PORT,
-            ),
-            DEFAULT_CONTAINER_NAME,
-        )
-        .with_bootstrap(bootstrap)
-        .start()
-        .await?,
-    ))
-}
-
 enum StopKind {
     Plane,
     Signal(&'static str),
@@ -968,16 +894,15 @@ mod tests {
 
     use ployz_core::{
         CERTIFICATE_POLICY_CAPABILITY, DESCRIBE_CONTRACT_CAPABILITY, DescribeContractRequest,
-        LIST_CONTAINERS_CAPABILITY, LeaveRequest, MachineRpcClient, op,
+        LIST_CONTAINERS_CAPABILITY, LeaveRequest, MachineRpcClient, Rpc, op,
         startup_refusal::StartupRefusal,
     };
     use ployzd_core::runtime_unit::UnitSupervision;
     use tonic::transport::Endpoint;
 
     use super::{
-        ContainerMode, CorrosionError, Daemon, DaemonConfig, Error, InterruptedReset,
-        LocalMachineStore, MachineApiSocket, ManagementConfig, NetworkError, Opened, StoreError,
-        close_queued_if_refused, finish_interrupted_reset, finish_reset, record_refusal,
+        ContainerMode, Daemon, DaemonConfig, Error, LocalMachineStore, MachineApiSocket,
+        ManagementConfig, NetworkError, RecordOwner, close_queued_if_refused, record_refusal,
     };
     use crate::test_dir::TestDir;
 
@@ -1030,34 +955,64 @@ mod tests {
             .unwrap()
     }
 
-    async fn leave(path: &Path) -> ployz_core::Left {
+    async fn refuses_frozen_changes(path: &Path) {
         let channel = Endpoint::from_shared(format!("unix:{}", path.display()))
             .unwrap()
             .connect()
             .await
             .unwrap();
-        let response = MachineRpcClient::new(channel)
+        let mut client = MachineRpcClient::new(channel);
+        let roster = client
             .leave(
                 op::Leave::into_request(LeaveRequest::default())
                     .encode()
                     .unwrap(),
             )
             .await
-            .unwrap()
-            .into_inner()
-            .decode_response()
-            .unwrap();
-        response.decode::<op::Leave>().unwrap()
+            .unwrap_err();
+        let key = client
+            .generate_sealing_key(
+                op::GenerateSealingKey::into_request(
+                    ployz_core::GenerateSealingKeyRequest::default(),
+                )
+                .encode()
+                .unwrap(),
+            )
+            .await
+            .unwrap_err();
+        let upgrade = client
+            .request_machine_upgrade(ployz_core::OpaquePayload::default())
+            .await
+            .unwrap_err();
+        let bucket = client
+            .set_backup_bucket(ployz_core::OpaquePayload::default())
+            .await
+            .unwrap_err();
+        for refusal in [roster, key, upgrade, bucket] {
+            assert_eq!(refusal.code(), tonic::Code::FailedPrecondition, "{refusal}");
+        }
     }
 
-    async fn reset(daemon: &Daemon) {
-        daemon
-            .local
-            .mutate(LocalMachineStore::begin_reset)
-            .await
-            .unwrap()
-            .unwrap();
-        daemon.local.request_restart();
+    async fn fixture(
+        config: DaemonConfig,
+        policy: ployz_build::HostPolicy,
+    ) -> Result<Daemon, Error> {
+        let socket = MachineApiSocket::claim(&config.socket)?;
+        let run_dir = config.socket.parent().unwrap().to_owned();
+        let store = LocalMachineStore::open(&config.data_dir)?;
+        Daemon::start_planes(
+            config,
+            socket,
+            policy,
+            run_dir,
+            RecordOwner::spawn(store)?,
+            ployzd_core::corrosion::fake_cluster::store(),
+        )
+        .await
+    }
+
+    async fn start(config: DaemonConfig) -> Result<Daemon, Error> {
+        fixture(config, ployz_build::HostPolicy::default()).await
     }
 
     #[tokio::test]
@@ -1090,11 +1045,7 @@ exit 0
         )
         .unwrap();
         fs::set_permissions(&policy.docker, fs::Permissions::from_mode(0o700)).unwrap();
-        let run_dir = config.socket.parent().unwrap().to_owned();
-        let claimed = MachineApiSocket::claim(&config.socket).unwrap();
-        let mut daemon = Daemon::start_with_build_policy(config, claimed, policy, run_dir)
-            .await
-            .unwrap();
+        let mut daemon = fixture(config, policy).await.unwrap();
         daemon
             .builds_cleaned
             .wait_for(|cleaned| *cleaned)
@@ -1160,12 +1111,8 @@ exit 0
         )
         .unwrap();
         fs::set_permissions(&policy.docker, fs::Permissions::from_mode(0o700)).unwrap();
-        let run_dir = config.socket.parent().unwrap().to_owned();
-        let claimed = MachineApiSocket::claim(&config.socket).unwrap();
         let started = std::time::Instant::now();
-        let mut daemon = Daemon::start_with_build_policy(config, claimed, policy, run_dir)
-            .await
-            .unwrap();
+        let mut daemon = fixture(config, policy).await.unwrap();
         assert!(
             started.elapsed() < std::time::Duration::from_secs(10),
             "start waited on the workers' stop: {:?}",
@@ -1266,7 +1213,7 @@ exit 0
     async fn absent_containers_start_without_container_capabilities() {
         let root = TestDir::new("ployzd-daemon-absent");
         let (config, socket) = test_config(&root.0, ContainerMode::Absent);
-        let daemon = Daemon::start(config).await.unwrap();
+        let daemon = start(config).await.unwrap();
         let description = describe(&socket).await;
         assert!(description.supports(DESCRIBE_CONTRACT_CAPABILITY));
         assert!(description.supports(CERTIFICATE_POLICY_CAPABILITY));
@@ -1295,7 +1242,7 @@ exit 0
         approvals.close();
         let (capture, _logging) = ployzd_core::diag::test_support::capture();
 
-        let daemon = Daemon::start(config).await.unwrap();
+        let daemon = start(config).await.unwrap();
         let resumed = tokio::time::timeout(std::time::Duration::from_secs(10), async {
             while !capture.text().contains("preview stays closing") {
                 tokio::task::yield_now().await;
@@ -1318,7 +1265,7 @@ exit 0
         let root = TestDir::new("ployzd-daemon-bind");
         fs::create_dir_all(&root.0).unwrap();
         let socket = root.0.join("run/ployz.sock");
-        let first = Daemon::start(DaemonConfig {
+        let first = start(DaemonConfig {
             data_dir: root.0.join("data-a"),
             socket: socket.clone(),
             dns_upstreams: Vec::new(),
@@ -1331,7 +1278,7 @@ exit 0
         })
         .await
         .unwrap();
-        let second = Daemon::start(DaemonConfig {
+        let second = start(DaemonConfig {
             data_dir: root.0.join("data-b"),
             socket,
             dns_upstreams: Vec::new(),
@@ -1349,25 +1296,37 @@ exit 0
     }
 
     #[tokio::test]
-    async fn restart_keeps_machine_id_and_leave_leaves_an_uninitialized_machine_alone() {
+    async fn restart_keeps_machine_id_and_the_pilot_refuses_frozen_changes() {
         let root = TestDir::new("ployzd-daemon-reset");
         let (config, socket) = test_config(&root.0, ContainerMode::Absent);
         let data_dir = config.data_dir.clone();
-        let daemon = Daemon::start(config).await.unwrap();
+        let daemon = start(config).await.unwrap();
         let first = describe(&socket).await;
         daemon.request_stop();
         daemon.wait().await.unwrap();
 
         let (config, socket) = test_config(&root.0, ContainerMode::Absent);
-        let daemon = Daemon::start(config).await.unwrap();
+        let daemon = start(config).await.unwrap();
         assert_eq!(describe(&socket).await.machine_id, first.machine_id);
-        assert_eq!(
-            leave(&socket).await,
-            ployz_core::Left::Left {
-                phase: ployz_core::LeftPhase::Uninitialized,
-                reset_warning: None,
-            }
-        );
+        let reported = ployzd_core::host_facts::local_runtime(&data_dir).await;
+        for path in [
+            op::Leave::PATH,
+            op::GenerateSealingKey::PATH,
+            op::RequestMachineUpgrade::PATH,
+            op::SetBackupBucket::PATH,
+        ] {
+            assert!(
+                !reported
+                    .capabilities
+                    .contains(ployz_core::capability_of(path).unwrap()),
+                "{path}"
+            );
+            assert!(
+                !first.supports(ployz_core::capability_of(path).unwrap()),
+                "{path}"
+            );
+        }
+        refuses_frozen_changes(&socket).await;
         assert_eq!(describe(&socket).await.machine_id, first.machine_id);
         daemon.request_stop();
         daemon.wait().await.unwrap();
@@ -1378,7 +1337,7 @@ exit 0
     async fn a_panicking_record_mutation_shuts_the_daemon_down() {
         let root = TestDir::new("ployzd-daemon-owner-panic");
         let (config, _socket) = test_config(&root.0, ContainerMode::Absent);
-        let daemon = Daemon::start(config).await.unwrap();
+        let daemon = start(config).await.unwrap();
         let owner = daemon.local.clone();
         let waiting = tokio::spawn(daemon.wait());
 
@@ -1401,317 +1360,35 @@ exit 0
     }
 
     #[tokio::test]
-    async fn reset_completes_while_a_client_holds_the_socket() {
-        let root = TestDir::new("ployzd-daemon-reset-held");
-        let (config, socket) = test_config(&root.0, ContainerMode::Absent);
-        let data_dir = config.data_dir.clone();
-        let daemon = Daemon::start(config).await.unwrap();
-        let _held = tokio::net::UnixStream::connect(&socket).await.unwrap();
-        reset(&daemon).await;
-        tokio::time::timeout(std::time::Duration::from_secs(10), daemon.wait())
-            .await
-            .expect("reset shutdown must not wait on a held Machine API connection")
-            .unwrap();
-        assert!(!data_dir.exists());
-    }
-
-    /// Cloud sends Leave over the management transport, and its reply is Cloud's only
-    /// proof of the reset: for the last Server nothing is left to ask afterwards.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_leave_over_management_gets_its_reply_through_the_reset() {
-        use ployz_connect::connect::{Connector as _, ManagementRelay, SystemConnector};
-
-        let (_relays, relay_url, _relay) = iroh::test_utils::run_relay_server().await.unwrap();
-        let root = TestDir::new("ployzd-daemon-leave-reply");
-        let (mut config, _) = test_config(&root.0, ContainerMode::Absent);
-        config.management = ManagementConfig {
-            relay: ployzd_core::management::Relay::Only(relay_url.clone()),
-            port: 0,
-            relay_tls: iroh::tls::CaTlsConfig::insecure_skip_verify(),
+    async fn a_missing_decision_stops_the_pilot_before_it_creates_an_identity() {
+        let root = TestDir::new("ployzd-no-decision");
+        let (config, _) = test_config(&root.0, ContainerMode::Absent);
+        let id = config.data_dir.join("machine.json");
+        let Err(error) = Daemon::start(config).await else {
+            panic!("started without a decision")
         };
-        let daemon = Daemon::start(config).await.unwrap();
-        // An approved Device's own connection, the Full caller a Leave over management needs.
-        let client = iroh::SecretKey::generate();
-        let device = ployz_core::DeviceKey::from_bytes(*client.public().as_bytes());
-        let machine = daemon
-            .local
-            .mutate(move |store| {
-                store
-                    .approve_device(device)
-                    .map(|_| store.record().management_secret().public_key())
-            })
-            .await
-            .unwrap()
-            .unwrap();
-        let capability = ployz_core::ManagementCapability::new(machine, client.to_bytes());
-        let channel = SystemConnector::new("/ployz-missing-ssh-client")
-            .with_management_relay(ManagementRelay::custom(
-                relay_url,
-                iroh::tls::CaTlsConfig::insecure_skip_verify(),
-            ))
-            .connect(
-                &ployz_connect::context::Connection::management(capability.to_secret_string())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        daemon
-            .local
-            .mutate(LocalMachineStore::begin_reset)
-            .await
-            .unwrap()
-            .unwrap();
-        let waiting = tokio::spawn(daemon.wait());
-
-        let left = tokio::time::timeout(
-            std::time::Duration::from_secs(20),
-            MachineRpcClient::new(channel).leave(
-                op::Leave::into_request(LeaveRequest::default())
-                    .encode()
-                    .unwrap(),
-            ),
-        )
-        .await
-        .expect("the Leave reply must not wait out the connection's idle timeout")
-        .expect("the reset must not drop the Leave reply")
-        .into_inner()
-        .decode_response()
-        .unwrap();
-        assert_eq!(
-            left.decode::<op::Leave>().unwrap(),
-            ployz_core::Left::Left {
-                phase: ployz_core::LeftPhase::Resetting,
-                reset_warning: None,
-            }
-        );
-        waiting.await.unwrap().unwrap();
-    }
-
-    fn interrupted_reset(data_dir: &Path) -> (ployz_core::MachineId, InterruptedReset) {
-        let mut store = LocalMachineStore::open(data_dir).unwrap();
-        let id = store.record().id();
-        store.begin_reset().unwrap();
-        drop(store);
-        match LocalMachineStore::open_with_admission(data_dir, data_dir.join(".run")).unwrap() {
-            Opened::Resetting(interrupted) => (id, interrupted),
-            Opened::Ready(_) => panic!("a begun reset must reopen as Resetting"),
-        }
-    }
-
-    #[tokio::test]
-    async fn interrupted_reset_removes_corrosion_before_clearing_the_data_dir() {
-        let root = TestDir::new("ployzd-interrupted-reset");
-        let data_dir = root.0.join("data");
-        let (old_id, interrupted) = interrupted_reset(&data_dir);
-        let machine_json = data_dir.join("machine.json");
-
-        let store = finish_interrupted_reset(
-            interrupted,
-            async {
-                assert!(
-                    machine_json.exists(),
-                    "networking is removed before the record"
-                );
-                Ok(())
-            },
-            async {
-                assert!(
-                    machine_json.exists(),
-                    "Corrosion is removed before the record"
-                );
-                Ok(())
-            },
-        )
-        .await
-        .unwrap();
-
-        assert_ne!(store.record().id(), old_id);
-        assert_eq!(
-            store.record().phase(),
-            ployz_core::LocalMachinePhase::Uninitialized
-        );
-    }
-
-    /// A reset killed while it clears the data directory, as systemd does when
-    /// the reset outlives the unit's stop timeout, must leave a directory the
-    /// next start still recognises as a reset to finish.
-    #[tokio::test]
-    async fn data_dir_cleanup_that_stops_partway_keeps_the_reset_for_retry() {
-        use std::os::unix::fs::PermissionsExt as _;
-
-        let root = TestDir::new("ployzd-partial-reset-cleanup");
-        let data_dir = root.0.join("data");
-        let mut store = LocalMachineStore::open(&data_dir).unwrap();
-        let old_id = store.record().id();
-        for n in 0..8 {
-            let dir = data_dir.join(format!("state-{n}"));
-            fs::create_dir(&dir).unwrap();
-            fs::write(dir.join("rows"), b"rows").unwrap();
-        }
-        store.begin_reset().unwrap();
-        drop(store);
-        let Opened::Resetting(interrupted) =
-            LocalMachineStore::open_with_admission(&data_dir, data_dir.join(".run")).unwrap()
-        else {
-            panic!("a begun reset must reopen as Resetting");
-        };
-        // Stop the cleanup at an entry the directory lists after the record where
-        // there is one: a cleanup in listing order would already have removed the
-        // record there.
-        let listed: Vec<_> = fs::read_dir(&data_dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect();
-        let state = |name: &&std::ffi::OsString| name.to_string_lossy().starts_with("state-");
-        let stuck = listed
-            .iter()
-            .skip_while(|name| *name != "machine.json")
-            .find(state)
-            .or_else(|| listed.iter().find(state))
-            .map(|name| data_dir.join(name))
-            .unwrap();
-        fs::set_permissions(&stuck, fs::Permissions::from_mode(0o500)).unwrap();
-        if fs::write(stuck.join("probe"), b"").is_ok() {
-            eprintln!(
-                "skipped: root ignores directory permissions, so nothing can stop the cleanup"
-            );
-            fs::set_permissions(&stuck, fs::Permissions::from_mode(0o700)).unwrap();
-            return;
-        }
-
-        let result =
-            finish_interrupted_reset(interrupted, async { Ok(()) }, async { Ok(()) }).await;
-
         assert!(
-            result.is_err(),
-            "the cleanup stopped at {}",
-            stuck.display()
+            error.to_string().contains("installed customer decision"),
+            "{error}"
         );
-        let Opened::Resetting(interrupted) =
-            LocalMachineStore::open_with_admission(&data_dir, data_dir.join(".run")).unwrap()
-        else {
-            panic!("a partly cleared data directory must reopen as Resetting");
-        };
-        assert_eq!(interrupted.record().id(), old_id);
-        fs::set_permissions(&stuck, fs::Permissions::from_mode(0o700)).unwrap();
-        let store = finish_interrupted_reset(interrupted, async { Ok(()) }, async { Ok(()) })
-            .await
-            .unwrap();
-        assert_ne!(store.record().id(), old_id);
-        assert_eq!(
-            store.record().phase(),
-            ployz_core::LocalMachinePhase::Uninitialized
-        );
+        assert!(!id.exists());
     }
 
     #[tokio::test]
-    async fn failed_network_removal_keeps_interrupted_reset_identity_for_retry() {
-        let root = TestDir::new("ployzd-interrupted-network-reset-retry");
-        let data_dir = root.0.join("data");
-        let (old_id, interrupted) = interrupted_reset(&data_dir);
-        let result = finish_interrupted_reset(
-            interrupted,
-            async {
-                Err(NetworkError::WireGuardConflict {
-                    reason: "unrelated identity",
-                    recovery: "recovery",
-                })
-            },
-            async { Ok(()) },
-        )
-        .await;
-        assert!(matches!(result, Err(Error::Network(_))));
-        let record: ployzd_core::machine::LocalMachineRecord =
-            serde_json::from_slice(&fs::read(data_dir.join("machine.json")).unwrap()).unwrap();
-        assert_eq!(record.id(), old_id);
-        assert_eq!(record.phase(), ployz_core::LocalMachinePhase::Resetting);
-        let Opened::Resetting(interrupted) =
-            LocalMachineStore::open_with_admission(&data_dir, data_dir.join(".run")).unwrap()
-        else {
-            panic!("network cleanup failure must remain retryable");
-        };
-        let store = finish_interrupted_reset(
-            interrupted,
-            async {
-                assert!(data_dir.join("machine.json").exists());
-                Ok(())
-            },
-            async { Ok(()) },
-        )
-        .await
-        .unwrap();
-        assert_ne!(store.record().id(), old_id);
-        assert_eq!(
-            store.record().phase(),
-            ployz_core::LocalMachinePhase::Uninitialized
-        );
-    }
-
-    #[tokio::test]
-    async fn failed_network_removal_keeps_live_reset_identity_for_retry() {
-        let root = TestDir::new("ployzd-live-network-reset-retry");
-        let data_dir = root.0.join("data");
-        let mut store = LocalMachineStore::open(&data_dir).unwrap();
-        let old_id = store.record().id();
+    async fn a_reset_interrupted_before_migration_preserves_the_original_identity() {
+        let root = TestDir::new("ployzd-interrupted-reset");
+        let (config, _) = test_config(&root.0, ContainerMode::Absent);
+        let mut store = LocalMachineStore::open(&config.data_dir).unwrap();
         store.begin_reset().unwrap();
-        let owner = ployzd_core::machine::RecordOwner::spawn(store).unwrap();
-        let result = finish_reset(
-            &owner,
-            async {
-                Err(NetworkError::Io(io::Error::other(
-                    "Docker network still attached",
-                )))
-            },
-            async { Ok(()) },
-        )
-        .await;
-        assert!(matches!(result, Err(Error::Network(_))));
-        let record: ployzd_core::machine::LocalMachineRecord =
-            serde_json::from_slice(&fs::read(data_dir.join("machine.json")).unwrap()).unwrap();
-        assert_eq!(record.id(), old_id);
-        assert_eq!(record.phase(), ployz_core::LocalMachinePhase::Resetting);
-    }
-
-    #[tokio::test]
-    async fn failed_corrosion_removal_keeps_the_reset_for_retry() {
-        let root = TestDir::new("ployzd-interrupted-reset-retry");
-        let data_dir = root.0.join("data");
-        let (old_id, interrupted) = interrupted_reset(&data_dir);
-
-        let result = finish_interrupted_reset(interrupted, async { Ok(()) }, async {
-            Err(CorrosionError::Api("docker unavailable".into()))
-        })
-        .await;
-
-        assert!(matches!(result, Err(Error::Corrosion(_))));
-        assert!(matches!(
-            LocalMachineStore::open(&data_dir),
-            Err(StoreError::ResetInterrupted(_))
-        ));
-        let persisted: ployzd_core::machine::LocalMachineRecord =
-            serde_json::from_slice(&fs::read(data_dir.join("machine.json")).unwrap()).unwrap();
-        assert_eq!(persisted.id(), old_id);
-        assert_eq!(persisted.phase(), ployz_core::LocalMachinePhase::Resetting);
-    }
-
-    #[tokio::test]
-    async fn failed_corrosion_removal_keeps_a_live_reset_for_retry() {
-        let root = TestDir::new("ployzd-live-reset-retry");
-        let data_dir = root.0.join("data");
-        let mut store = LocalMachineStore::open(&data_dir).unwrap();
-        let old_id = store.record().id();
-        store.begin_reset().unwrap();
-        let owner = ployzd_core::machine::RecordOwner::spawn(store).unwrap();
-
-        let result = finish_reset(&owner, async { Ok(()) }, async {
-            Err(CorrosionError::Api("docker unavailable".into()))
-        })
-        .await;
-
-        assert!(matches!(result, Err(Error::Corrosion(_))));
-        let persisted: ployzd_core::machine::LocalMachineRecord =
-            serde_json::from_slice(&fs::read(data_dir.join("machine.json")).unwrap()).unwrap();
-        assert_eq!(persisted.id(), old_id);
-        assert_eq!(persisted.phase(), ployz_core::LocalMachinePhase::Resetting);
+        drop(store);
+        let machine = config.data_dir.join("machine.json");
+        let original = fs::read(&machine).unwrap();
+        fs::create_dir_all(config.data_dir.join("mesh")).unwrap();
+        fs::write(config.data_dir.join("mesh/provisioned"), b"").unwrap();
+        let Err(error) = Daemon::start(config).await else {
+            panic!("started during reset")
+        };
+        assert!(error.to_string().contains("interrupted reset"), "{error}");
+        assert_eq!(fs::read(machine).unwrap(), original);
     }
 }

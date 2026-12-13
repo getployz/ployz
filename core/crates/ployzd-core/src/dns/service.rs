@@ -67,7 +67,7 @@ impl DnsService {
                 unit: ServingUnit::new(
                     Path::new(UNIT_DIR),
                     Unit::Dns,
-                    unit_text(own_exe.path(), socket),
+                    unit_text(own_exe.path(), socket, data_dir, run_dir),
                     own_exe,
                 ),
             }),
@@ -161,7 +161,7 @@ impl DnsService {
     }
 }
 
-fn unit_text(exe: &Path, socket: &Path) -> String {
+fn unit_text(exe: &Path, socket: &Path, data_dir: &Path, run_dir: &Path) -> String {
     format!(
         "# Written by ployzd. Removed by reset, uninstall, and reboot.
 [Unit]
@@ -180,15 +180,18 @@ FileDescriptorStoreMax=4
 TimeoutStopSec=10
 NoNewPrivileges=true
 ProtectSystem=strict
+ReadWritePaths={data}/mesh/live {run}/mesh
 ProtectHome=true
 PrivateTmp=true
 ProtectControlGroups=true
 ProtectKernelTunables=true
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 RestrictNamespaces=true
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_DAC_OVERRIDE
 ",
         exe = exe.display(),
+        data = data_dir.display(),
+        run = run_dir.display(),
         socket = socket.display(),
         abdicated = ABDICATED,
     )
@@ -257,6 +260,8 @@ mod tests {
             unit_text(
                 Path::new("/usr/local/bin/ployzd"),
                 Path::new("/run/ployz/ployz.sock"),
+                Path::new("/var/lib/ployz"),
+                Path::new("/run/ployz"),
             ),
             "\
 # Written by ployzd. Removed by reset, uninstall, and reboot.
@@ -276,11 +281,12 @@ FileDescriptorStoreMax=4
 TimeoutStopSec=10
 NoNewPrivileges=true
 ProtectSystem=strict
+ReadWritePaths=/var/lib/ployz/mesh/live /run/ployz/mesh
 ProtectHome=true
 PrivateTmp=true
 ProtectControlGroups=true
 ProtectKernelTunables=true
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 RestrictNamespaces=true
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_DAC_OVERRIDE
 "

@@ -37,8 +37,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     corrosion::{
         AcmeWrite, CertificateChallenge, CertificateMaterial, CertificateRow, ChangeWatch,
-        Debounce, MachineView, REFRESH_INTERVAL, ReplicatedStore, ViewedMachines, Wake,
-        WatchPolicy, published_cover,
+        MachineView, REFRESH_INTERVAL, ReplicatedStore, ViewedMachines, Wake, published_cover,
     },
     filesystem::{atomic_write, set_ployz_group},
 };
@@ -46,13 +45,6 @@ use crate::{
 pub(crate) const DIRECTORY_ENV: &str = "PLOYZ_ACME_DIRECTORY";
 const ACCOUNT_FILE: &str = "account.json";
 const CHALLENGE_POLL: Duration = Duration::from_millis(200);
-const RESUBSCRIBE_INTERVAL: Duration = Duration::from_secs(1);
-/// A pass reads the whole containers table, so a Deploy's burst of row changes is one
-/// pass after it goes quiet, as Ingress waits, not one pass per row.
-const WATCH_QUIET: Duration = Duration::from_millis(50);
-/// Longest a steady stream of changes can defer a pass.
-const WATCH_DEBOUNCE_LIMIT: Duration = Duration::from_secs(2);
-
 /// Instant `fraction` of the certificate's own lifetime has elapsed.
 #[must_use]
 pub(crate) fn renewal_window(
@@ -355,30 +347,8 @@ pub async fn run(
 ) {
     let account_dir = data_dir.join("acme");
     let mut hosts = BTreeMap::new();
-    let mut changes = ChangeWatch::new(
-        "certificate",
-        || {
-            let store = store.clone();
-            async move {
-                Ok(vec![
-                    store.subscribe_container_changes().await?,
-                    store.subscribe_certificate_changes().await?,
-                ])
-            }
-        },
-        WatchPolicy {
-            debounce: Some(Debounce {
-                quiet: WATCH_QUIET,
-                limit: WATCH_DEBOUNCE_LIMIT,
-                settle_snapshots: true,
-            }),
-            refresh: REFRESH_INTERVAL,
-            retry: RESUBSCRIBE_INTERVAL,
-        },
-        shutdown.clone(),
-    );
-    // The first wake is the subscription opening, so the first pass reads after it exists.
-    if changes.next().await != Wake::Changed {
+    let mut changes = ChangeWatch::new(&store, REFRESH_INTERVAL, shutdown.clone());
+    if changes.next().await == Wake::Shutdown {
         return;
     }
     loop {

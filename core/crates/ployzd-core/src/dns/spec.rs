@@ -14,13 +14,12 @@ use std::{
 };
 
 use ipnet::Ipv4Net;
-use ployz_core::{CORROSION_API_ADDRESS, MachineId};
+use ployz_core::MachineId;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::PORT;
 use crate::{
-    corrosion::CorrosionPaths,
     filesystem::atomic_write,
     machine::{LocalMachineBody, LocalMachineRecord},
 };
@@ -35,14 +34,13 @@ pub(crate) struct DnsSpec {
     pub(crate) local_subnet: Ipv4Net,
     /// Explicit forwarders; empty means follow `/etc/resolv.conf`.
     pub(crate) upstreams: Vec<SocketAddr>,
-    pub(crate) corrosion: CorrosionEndpoint,
+    pub(crate) mesh: MeshEndpoint,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct CorrosionEndpoint {
-    pub(crate) api: SocketAddr,
-    pub(crate) admin_socket: PathBuf,
-    pub(crate) token_file: PathBuf,
+pub(crate) struct MeshEndpoint {
+    pub(crate) dir: PathBuf,
+    pub(crate) sample: PathBuf,
 }
 
 impl DnsSpec {
@@ -56,16 +54,15 @@ impl DnsSpec {
         let LocalMachineBody::Participating { machine, .. } = record.body() else {
             return None;
         };
-        let paths = CorrosionPaths::under(data_dir, run_dir);
+
         Some(Self {
             machine: machine.id,
             listen: SocketAddrV4::new(machine.subnet.gateway().0, PORT),
             local_subnet: machine.subnet.into(),
             upstreams: upstreams.to_vec(),
-            corrosion: CorrosionEndpoint {
-                api: CORROSION_API_ADDRESS,
-                admin_socket: paths.admin_socket(),
-                token_file: paths.token_file(),
+            mesh: MeshEndpoint {
+                dir: data_dir.join("mesh"),
+                sample: run_dir.join("mesh/paths.json"),
             },
         })
     }
@@ -84,9 +81,8 @@ struct Wire {
     subnet: Ipv4Net,
     #[serde(default)]
     upstreams: Vec<SocketAddr>,
-    corrosion_api: SocketAddr,
-    corrosion_admin_socket: PathBuf,
-    corrosion_token_file: PathBuf,
+    catalog: PathBuf,
+    paths: PathBuf,
 }
 
 impl From<&DnsSpec> for Wire {
@@ -96,9 +92,8 @@ impl From<&DnsSpec> for Wire {
             listen: spec.listen,
             subnet: spec.local_subnet,
             upstreams: spec.upstreams.clone(),
-            corrosion_api: spec.corrosion.api,
-            corrosion_admin_socket: spec.corrosion.admin_socket.clone(),
-            corrosion_token_file: spec.corrosion.token_file.clone(),
+            catalog: spec.mesh.dir.clone(),
+            paths: spec.mesh.sample.clone(),
         }
     }
 }
@@ -118,10 +113,9 @@ impl TryFrom<Wire> for DnsSpec {
             listen: wire.listen,
             local_subnet: wire.subnet,
             upstreams: wire.upstreams,
-            corrosion: CorrosionEndpoint {
-                api: wire.corrosion_api,
-                admin_socket: wire.corrosion_admin_socket,
-                token_file: wire.corrosion_token_file,
+            mesh: MeshEndpoint {
+                dir: wire.catalog,
+                sample: wire.paths,
             },
         })
     }
@@ -256,15 +250,8 @@ mod tests {
         assert_eq!(spec.listen, "10.210.3.1:53".parse().unwrap());
         assert_eq!(spec.local_subnet, "10.210.3.0/24".parse().unwrap());
         assert_eq!(spec.upstreams, vec!["192.0.2.53:53".parse().unwrap()]);
-        assert_eq!(spec.corrosion.api, "127.0.0.1:7571".parse().unwrap());
-        assert_eq!(
-            spec.corrosion.admin_socket,
-            Path::new("/run/ployz/corrosion/admin.sock")
-        );
-        assert_eq!(
-            spec.corrosion.token_file,
-            Path::new("/var/lib/ployz/corrosion/.api-token")
-        );
+        assert_eq!(spec.mesh.dir, Path::new("/var/lib/ployz/mesh"));
+        assert_eq!(spec.mesh.sample, Path::new("/run/ployz/mesh/paths.json"));
 
         let machine = machine();
         let joining = record(LocalMachineBody::Joining {
@@ -305,9 +292,8 @@ mod tests {
   "upstreams": [
     "192.0.2.53:53"
   ],
-  "corrosion_api": "127.0.0.1:7571",
-  "corrosion_admin_socket": "/run/ployz/corrosion/admin.sock",
-  "corrosion_token_file": "/var/lib/ployz/corrosion/.api-token"
+  "catalog": "/var/lib/ployz/mesh",
+  "paths": "/run/ployz/mesh/paths.json"
 }"#
         );
     }
@@ -322,9 +308,8 @@ mod tests {
                 "machine": "b".repeat(32),
                 "listen": "10.210.3.1:53",
                 "subnet": "10.210.3.0/24",
-                "corrosion_api": "127.0.0.1:7571",
-                "corrosion_admin_socket": "/run/ployz/corrosion/admin.sock",
-                "corrosion_token_file": "/var/lib/ployz/corrosion/.api-token",
+                "catalog": "/var/lib/ployz/mesh",
+                "paths": "/run/ployz/mesh/paths.json",
                 "future": true,
             })
             .to_string(),
@@ -342,9 +327,8 @@ mod tests {
                 "machine": "b".repeat(32),
                 "listen": listen,
                 "subnet": subnet,
-                "corrosion_api": "127.0.0.1:7571",
-                "corrosion_admin_socket": "/a",
-                "corrosion_token_file": "/t",
+                "catalog": "/var/lib/ployz/mesh",
+                "paths": "/run/ployz/mesh/paths.json",
             })
             .to_string(),
         )

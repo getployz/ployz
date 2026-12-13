@@ -51,7 +51,7 @@ async fn register_rejects_an_uninitialized_machine() {
 /// publisher writes the Cluster network: callers must read that as not ready.
 #[tokio::test]
 async fn unpublished_cluster_network_reads_as_unavailable() {
-    let (replicated, server) = fake_cluster::store_without_network().await;
+    let replicated = fake_cluster::store_without_network();
     let (data_dir, store, founder) = open_store("ployzd-unpublished-network");
     replicated.publish_local_machine(&founder).await.unwrap();
     let service = machine_service(store, replicated, None);
@@ -63,7 +63,6 @@ async fn unpublished_cluster_network_reads_as_unavailable() {
     let listed = rpc_list_machines(&service).await.unwrap_err();
     assert_eq!(listed.code, RpcErrorCode::Unavailable, "{listed:?}");
 
-    server.abort();
     drop(service);
     let _ = std::fs::remove_dir_all(data_dir);
 }
@@ -71,7 +70,7 @@ async fn unpublished_cluster_network_reads_as_unavailable() {
 #[tokio::test]
 async fn register_rpc_exact_replay_returns_the_original_joinable_assignment() {
     let (data_dir, store, founder) = open_store("ployzd-register-replay");
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     replicated.publish_local_machine(&founder).await.unwrap();
     let service = machine_service(store, replicated.clone(), None);
 
@@ -110,7 +109,6 @@ async fn register_rpc_exact_replay_returns_the_original_joinable_assignment() {
         .unwrap();
     assert_eq!(target.record().phase(), LocalMachinePhase::Joining);
 
-    server.abort();
     drop(service);
     drop(target);
     let _ = std::fs::remove_dir_all(data_dir);
@@ -119,7 +117,7 @@ async fn register_rpc_exact_replay_returns_the_original_joinable_assignment() {
 
 #[tokio::test]
 async fn register_does_not_reconstruct_membership_while_joining() {
-    let (entry, replicated, _founder, data_dir, server) = participating().await;
+    let (entry, replicated, _founder, data_dir) = participating().await;
     let joiner_dir =
         std::env::temp_dir().join(format!("ployzd-register-joining-{}", MachineId::random()));
     let joiner_store = RecordOwner::spawn(LocalMachineStore::open(&joiner_dir).unwrap()).unwrap();
@@ -153,7 +151,6 @@ async fn register_does_not_reconstruct_membership_while_joining() {
         .unwrap_err();
     assert!(matches!(error, LocalMachineError::NotParticipating));
 
-    server.abort();
     drop(entry);
     drop(joiner);
     let _ = std::fs::remove_dir_all(data_dir);
@@ -162,7 +159,7 @@ async fn register_does_not_reconstruct_membership_while_joining() {
 
 #[tokio::test]
 async fn register_carries_the_entrys_devices_to_the_joiner_in_its_approval() {
-    let (entry, replicated, _founder, data_dir, server) = participating().await;
+    let (entry, replicated, _founder, data_dir) = participating().await;
     let device = ployz_core::DeviceKey::from_bytes([5; 32]);
     entry
         .set_device(ployz_core::SetDeviceRequest::Approve { key: device })
@@ -200,7 +197,6 @@ async fn register_carries_the_entrys_devices_to_the_joiner_in_its_approval() {
         Some(ployz_core::ManagementScope::Full)
     );
 
-    server.abort();
     drop(entry);
     drop(joiner);
     let _ = std::fs::remove_dir_all(data_dir);
@@ -209,7 +205,7 @@ async fn register_carries_the_entrys_devices_to_the_joiner_in_its_approval() {
 
 #[tokio::test]
 async fn client_assignment_publishes_through_entry_and_a_rekeyed_register_is_refused() {
-    let (local, replicated, founder, data_dir, server) = participating().await;
+    let (local, replicated, founder, data_dir) = participating().await;
     let id = MachineId::random();
     let mut identity = request("edge", WireGuardPublicKey([21; 32]));
     identity.machine_id = id;
@@ -240,14 +236,13 @@ async fn client_assignment_publishes_through_entry_and_a_rekeyed_register_is_ref
         replicated.machine(id.as_str()).await.unwrap(),
         Some(first.assigned_machine)
     );
-    server.abort();
     drop(local);
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
 #[tokio::test]
 async fn a_joiner_that_does_not_learn_peers_gets_every_members_approval() {
-    let (entry, _replicated, _founder, data_dir, server) = participating().await;
+    let (entry, _replicated, _founder, data_dir) = participating().await;
     let mut earlier = request("earlier", WireGuardPublicKey([2; 32]));
     earlier.assigned_subnet = Some("10.210.2.0/24".parse().unwrap());
     let earlier = register_published(&entry, &earlier)
@@ -263,14 +258,13 @@ async fn a_joiner_that_does_not_learn_peers_gets_every_members_approval() {
             .iter()
             .any(|peer| peer.id == earlier.id && peer.join_approval == earlier.join_approval)
     );
-    server.abort();
     drop(entry);
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
 #[tokio::test]
 async fn a_slim_reply_drops_only_pinned_approvals_and_a_resend_learns_only_valid_members() {
-    let (entry, replicated, founder, data_dir, server) = participating().await;
+    let (entry, replicated, founder, data_dir) = participating().await;
     let member = |name: &str, octet: u8| {
         let mut member = request(name, WireGuardPublicKey([octet; 32]));
         member.assigned_subnet = Some(format!("10.210.{octet}.0/24").parse().unwrap());
@@ -355,7 +349,6 @@ async fn a_slim_reply_drops_only_pinned_approvals_and_a_resend_learns_only_valid
     assert!(!joiner.record().accepts_machine(&gone));
     assert!(!joiner.record().accepts_machine(&forged));
 
-    server.abort();
     drop(entry);
     let _ = std::fs::remove_dir_all(data_dir);
 }
@@ -365,7 +358,7 @@ async fn a_slim_reply_drops_only_pinned_approvals_and_a_resend_learns_only_valid
 /// and the Entry keeps the removal across restarts.
 #[tokio::test]
 async fn a_register_of_a_forgotten_server_is_refused_whether_it_had_joined_or_not() {
-    let (local, replicated, data_dir, server) = sqlite_entry("ployzd-register-forgotten").await;
+    let (local, replicated, data_dir) = sqlite_entry("ployzd-register-forgotten").await;
 
     let joining = request("joining", WireGuardPublicKey([33; 32]));
     let mut joined = request("joined", WireGuardPublicKey([31; 32]));
@@ -400,7 +393,6 @@ async fn a_register_of_a_forgotten_server_is_refused_whether_it_had_joined_or_no
         replicated.machine(listed.id.as_str()).await.unwrap(),
         Some(listed)
     );
-    server.abort();
     drop(local);
     let _ = std::fs::remove_dir_all(data_dir);
 }
@@ -410,7 +402,7 @@ async fn a_register_of_a_forgotten_server_is_refused_whether_it_had_joined_or_no
 /// coming back is neither accepted nor pinned again.
 #[tokio::test]
 async fn a_member_is_removed_by_its_deleted_row_and_never_by_its_absence() {
-    let (local, store, data_dir, server) = sqlite_entry("ployzd-removed-evidence").await;
+    let (local, store, data_dir) = sqlite_entry("ployzd-removed-evidence").await;
     let replicated = local.replicated().unwrap().clone();
     let founder = local.record().machine().unwrap().clone();
     let peer = |hex: char, octet: u8| {
@@ -448,7 +440,6 @@ async fn a_member_is_removed_by_its_deleted_row_and_never_by_its_absence() {
     assert!(observed.iter().all(|machine| machine.id != listed.id));
     assert!(!local.record().pins_machine(&listed));
     assert!(!local.record().removes_member(unarrived.id, None));
-    server.abort();
     drop(local);
     let _ = std::fs::remove_dir_all(data_dir);
 }
@@ -457,7 +448,7 @@ async fn a_member_is_removed_by_its_deleted_row_and_never_by_its_absence() {
 async fn a_member_read_alone_is_refused_by_a_deletion_that_shares_its_key() {
     use ployzd_core::corrosion::fake_cluster::{corrosion_db, held_identity_store};
 
-    let (store, hold, server) = held_identity_store(corrosion_db()).await;
+    let (store, hold) = held_identity_store(corrosion_db());
     store
         .publish_cluster_network("10.210.0.0/16".parse().unwrap())
         .await
@@ -529,11 +520,7 @@ async fn a_member_read_alone_is_refused_by_a_deletion_that_shares_its_key() {
         Some(other.id)
     );
 
-    let gate = hold.hold(
-        "SELECT id FROM machines__crsql_pks WHERE id IN (?, ?) \
-         AND NOT EXISTS (SELECT 1 FROM machines WHERE machines.id = machines__crsql_pks.id)",
-        1,
-    );
+    let gate = hold.hold("SELECT id FROM removed", 1);
     let sending = tokio::spawn({
         let local = local.clone();
         let address = other.management_address();
@@ -549,23 +536,15 @@ async fn a_member_read_alone_is_refused_by_a_deletion_that_shares_its_key() {
         .unwrap();
     gate.wait().await;
     assert_eq!(sending.await.unwrap().unwrap(), None);
-    server.abort();
     drop(local);
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
 /// An Entry over the SQLite schema Corrosion runs, so Register's SQL guards apply.
-async fn sqlite_entry(
-    prefix: &str,
-) -> (
-    LocalMachine,
-    ReplicatedStore,
-    std::path::PathBuf,
-    tokio::task::JoinHandle<()>,
-) {
+async fn sqlite_entry(prefix: &str) -> (LocalMachine, ReplicatedStore, std::path::PathBuf) {
     use ployzd_core::corrosion::fake_cluster::{corrosion_db, identity_store};
 
-    let (replicated, server) = identity_store(corrosion_db()).await;
+    let replicated = identity_store(corrosion_db());
     replicated
         .publish_cluster_network("10.210.0.0/16".parse().unwrap())
         .await
@@ -576,14 +555,14 @@ async fn sqlite_entry(
         replicated.clone(),
         AdminClient::new("/no/such/ployz-admin.sock"),
     )));
-    (local, replicated, data_dir, server)
+    (local, replicated, data_dir)
 }
 
 /// A Register that reaches an Entry after its Server joined, from Cloud on a stale
 /// snapshot or a rerun of `ployz server add`, leaves the row that Server published.
 #[tokio::test]
 async fn register_keeps_a_row_its_machine_already_published() {
-    let (local, replicated, data_dir, server) = sqlite_entry("ployzd-register-joined").await;
+    let (local, replicated, data_dir) = sqlite_entry("ployzd-register-joined").await;
 
     let identity = request("joiner", WireGuardPublicKey([41; 32]));
     let assigned = register_published(&local, &identity)
@@ -612,7 +591,6 @@ async fn register_keeps_a_row_its_machine_already_published() {
         replicated.machine(joined.id.as_str()).await.unwrap(),
         Some(joined)
     );
-    server.abort();
     drop(local);
     let _ = std::fs::remove_dir_all(data_dir);
 }
@@ -625,7 +603,7 @@ async fn register_keeps_a_row_its_machine_already_published() {
 async fn register_replaces_a_row_without_the_mark() {
     use ployzd_core::corrosion::fake_cluster::store_as_an_older_daemon;
 
-    let (local, replicated, data_dir, server) = sqlite_entry("ployzd-register-unmarked").await;
+    let (local, replicated, data_dir) = sqlite_entry("ployzd-register-unmarked").await;
 
     let identity = request("joiner", WireGuardPublicKey([41; 32]));
     let mut older = register_published(&local, &identity)
@@ -645,7 +623,6 @@ async fn register_replaces_a_row_without_the_mark() {
         replicated.machine(assigned.id.as_str()).await.unwrap(),
         Some(assigned)
     );
-    server.abort();
     drop(local);
     let _ = std::fs::remove_dir_all(data_dir);
 }
@@ -653,7 +630,7 @@ async fn register_replaces_a_row_without_the_mark() {
 #[tokio::test]
 async fn register_requires_a_valid_assignment_and_preserves_the_row_on_refusal() {
     let (data_dir, store, founder) = open_store("ployzd-register-publication");
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     replicated.publish_local_machine(&founder).await.unwrap();
     let service = machine_service(store, replicated.clone(), None);
     let mut identity = request("peer", WireGuardPublicKey([1; 32]));
@@ -688,7 +665,6 @@ async fn register_requires_a_valid_assignment_and_preserves_the_row_on_refusal()
             Some(first.assigned_machine.clone())
         );
     }
-    server.abort();
     drop(service);
     let _ = std::fs::remove_dir_all(data_dir);
 }
@@ -698,7 +674,7 @@ async fn register_requires_a_valid_assignment_and_preserves_the_row_on_refusal()
 /// waits, so no step a removed key asked for still runs once they are in.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_join_confirmation_waits_out_a_volume_step() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let cluster = || {
         Some((
             replicated.clone(),
@@ -760,7 +736,6 @@ async fn a_join_confirmation_waits_out_a_volume_step() {
     );
     drop(step);
     confirming.await.unwrap().unwrap();
-    server.abort();
     drop((entry, target));
     let _ = std::fs::remove_dir_all(entry_dir);
     let _ = std::fs::remove_dir_all(target_dir);
@@ -768,7 +743,7 @@ async fn a_join_confirmation_waits_out_a_volume_step() {
 
 #[tokio::test]
 async fn replayed_enroll_republishes_runtime_over_a_register_row() {
-    let (replicated, server) = fake_cluster::store_with_subscriptions().await;
+    let replicated = fake_cluster::store();
     let cluster = || {
         Some((
             replicated.clone(),
@@ -830,7 +805,7 @@ async fn replayed_enroll_republishes_runtime_over_a_register_row() {
     eventually(|| async { replicated.cluster_network().await.unwrap() == Some(network) })
         .await
         .expect("the founder publishes the Cluster network");
-    let served = ployz_core::served_capabilities();
+    let served = ployzd_core::host_facts::installed_capabilities();
     assert!(!served.is_empty());
     let capabilities = || async {
         replicated
@@ -904,7 +879,6 @@ async fn replayed_enroll_republishes_runtime_over_a_register_row() {
     shutdown.cancel();
     publisher.await.unwrap().unwrap();
     entry_publisher.await.unwrap().unwrap();
-    server.abort();
     drop(entry);
     drop(target);
     let _ = std::fs::remove_dir_all(entry_dir);
@@ -933,7 +907,7 @@ struct Joiner {
 }
 
 async fn sealing_entry(prefix: &str) -> (LocalMachine, std::path::PathBuf, Joiner) {
-    let (replicated, _server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let cluster = || {
         Some((
             replicated.clone(),

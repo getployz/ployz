@@ -4,7 +4,6 @@ use std::time::Duration;
 
 mod forward;
 mod listeners;
-mod machines;
 mod process;
 mod projection;
 mod query;

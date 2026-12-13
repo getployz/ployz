@@ -1,50 +1,35 @@
 use std::{
-    fs, io,
+    io,
     net::SocketAddrV4,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
-use futures_util::StreamExt;
-use ployz_core::MachineId;
-use tokio::{
-    signal::unix::{SignalKind, signal},
-    time::Instant,
-};
-use tokio_stream::wrappers::IntervalStream;
+use tokio::signal::unix::{SignalKind, signal};
 use tokio_util::sync::CancellationToken;
 
 use super::{
     forward::{Handler, Upstreams, run_server},
     listeners::{Keeper, Listeners, SystemdKeeper, adopt, names},
-    machines::MachineAddresses,
     projection::{Answers, ProjectionInputs, Snapshot},
     service::{Probe, Successor},
-    spec::{CorrosionEndpoint, DnsSpec, FileStamp, SpecFile},
+    spec::{DnsSpec, FileStamp, SpecFile},
 };
 use crate::{
     backoff::Doubling,
-    corrosion::{
-        AdminClient, ApiClient, Error as CorrosionError, REFRESH_INTERVAL, ReplicatedStore,
-        Subscription,
-    },
+    corrosion::{AdminClient, ApiClient, Error as CorrosionError, ReplicatedStore},
     runtime_unit::process_identity::{Identity, InstalledExe},
 };
 
 /// Exit status for "the installed binary cannot serve DNS; port 53 was handed
-/// back". The unit has `RestartPreventExitStatus=78` and `SuccessExitStatus=78`,
+/// back". The unit has `RestartPreventExitStatus = 78` and `SuccessExitStatus = 78`,
 /// so systemd neither restarts the process nor reports a failure.
 pub const ABDICATED: u8 = 78;
 
 /// How soon a Down peer leaves the answers.
 const MEMBERSHIP_TICK: Duration = Duration::from_secs(3);
 const FILES_TICK: Duration = Duration::from_secs(5);
-const BATCH_QUIET: Duration = Duration::from_millis(50);
-const BATCH_LIMIT: Duration = Duration::from_millis(500);
 const BACKOFF_MIN: Duration = Duration::from_millis(250);
 const BACKOFF_MAX: Duration = Duration::from_secs(2);
 
@@ -67,8 +52,7 @@ pub enum DnsExit {
 ///
 /// Returns an I/O error only for failures a restart can fix: inherited-fd
 /// classification, an unreadable spec, a poisoned lock, or the DNS server
-/// itself failing. Corrosion being down, the token being missing, and port 53
-/// being busy are retried in-process with a status line.
+/// itself failing. Port 53 being busy is retried in-process.
 pub async fn serve(run_dir: &Path) -> io::Result<DnsExit> {
     let shutdown = CancellationToken::new();
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -89,8 +73,9 @@ pub async fn serve(run_dir: &Path) -> io::Result<DnsExit> {
             exe: InstalledExe::current()?,
             membership: MEMBERSHIP_TICK,
             files: FILES_TICK,
-            refresh: REFRESH_INTERVAL,
             backoff: Doubling::between(BACKOFF_MIN, BACKOFF_MAX),
+            #[cfg(test)]
+            store: None,
         },
         shutdown,
     )
@@ -104,8 +89,9 @@ pub(crate) struct Fixture<'a> {
     pub(crate) exe: InstalledExe,
     pub(crate) membership: Duration,
     pub(crate) files: Duration,
-    pub(crate) refresh: Duration,
     pub(crate) backoff: Doubling,
+    #[cfg(test)]
+    store: Option<ReplicatedStore>,
 }
 
 pub(crate) async fn serve_with(
@@ -149,414 +135,163 @@ pub(crate) async fn serve_with(
         })),
         every: fixture.files,
     };
-    let mut session = Session::new(
-        spec.machine,
-        spec.corrosion.clone(),
-        fixture.backoff,
-        fixture.refresh,
-    );
-    let (answers, connection) = tokio::select! {
-        loaded = session.first_load(spec.local_subnet, fixture.keeper, &shutdown) => match loaded? {
-            Some(loaded) => loaded,
-            None => return Ok(DnsExit::Stopped),
-        },
-        exit = tick.until_exit(fixture.keeper, &listeners) => return Ok(exit),
-    };
 
+    let open = || ApiClient::open(&spec.mesh.dir, spec.machine).map(ReplicatedStore::new);
+    #[cfg(test)]
+    let open = || fixture.store.clone().map_or_else(open, Ok);
+    let load = async {
+        let store = open()?;
+        let mut pause = fixture.backoff;
+        loop {
+            match Session::start(&spec, store.clone()).await {
+                Err(error) if error.transient() => {
+                    fixture
+                        .keeper
+                        .status("waiting for local catalog")
+                        .map_err(CorrosionError::Io)?;
+                    tokio::time::sleep(pause.take()).await;
+                }
+                result => return result,
+            }
+        }
+    };
+    let mut session = tokio::select! {
+        result = load => result.map_err(io::Error::other)?,
+        () = shutdown.cancelled() => return Ok(DnsExit::Stopped),
+        exit = tick.until_exit(fixture.keeper,&listeners) => return Ok(exit),
+    };
+    let serving = shutdown.child_token();
+    let answers = Answers::loaded(session.inputs.build(), spec.local_subnet);
     let handler = Handler::new(answers.clone(), upstreams);
     let (udp, tcp) = listeners.sockets()?;
     fixture.keeper.status(&format!("serving {}", spec.listen))?;
 
-    let serving = shutdown.child_token();
+    let mut tasks = tokio::task::JoinSet::new();
+    #[cfg(test)]
+    let dedicated = fixture.store.is_none();
+    #[cfg(not(test))]
+    let dedicated = true;
+    if dedicated {
+        tasks.spawn(run_mesh(spec.mesh, serving.clone()));
+    }
     let server = run_server(handler, udp, tcp, serving.clone());
     tokio::pin!(server);
-    let exit = tokio::select! {
-        served = &mut server => return served.map(|()| DnsExit::Stopped),
-        followed = session.follow(&answers, connection, (fixture.membership, fixture.files), fixture.keeper, &shutdown) => {
-            followed.map(|()| DnsExit::Stopped)
+    let (finished, result) = tokio::select! {
+        served = &mut server => (true,served.map(|()| DnsExit::Stopped)),
+        followed = session.follow(&answers,fixture.membership,&shutdown) => {
+            (false,followed.map(|()| DnsExit::Stopped))
         }
-        exit = tick.until_exit(fixture.keeper, &listeners) => Ok(exit),
+        exit = tick.until_exit(fixture.keeper, &listeners) => (false,Ok(exit)),
     };
     serving.cancel();
-    server.await?;
-    exit
+    if !finished {
+        server.await?;
+    }
+    tasks.join_all().await;
+    result
+}
+
+async fn run_mesh(mesh: super::spec::MeshEndpoint, stop: CancellationToken) {
+    while !stop.is_cancelled() {
+        if let Err(error) =
+            ployz_mesh_lab::replication::serve(&mesh.dir, &mesh.sample, stop.cancelled()).await
+        {
+            eprintln!("Mesh unavailable. Internal DNS keeps serving the catalog. {error}");
+        }
+        tokio::select! {
+            () = stop.cancelled() => return,
+            () = tokio::time::sleep(Duration::from_secs(2)) => {}
+        }
+    }
 }
 
 struct Session {
-    endpoint: CorrosionEndpoint,
-    inputs: ProjectionInputs,
-    backoff: Doubling,
-    refresh: Duration,
-}
-
-struct Connection {
-    replicated: ReplicatedStore,
-    changes: Subscription,
-    /// Names kept signed, which can arrive with no Container change: a name whose
-    /// signed copy was made and removed between two of its Machine's scans.
-    kept: Subscription,
-    machines: MachineAddresses,
+    store: ReplicatedStore,
     admin: AdminClient,
-    token: String,
-    token_stamp: Option<FileStamp>,
-    view_shutdown: CancellationToken,
-}
-
-impl Drop for Connection {
-    fn drop(&mut self) {
-        self.view_shutdown.cancel();
-    }
-}
-
-enum Attempt {
-    NoToken,
-    Corrosion(CorrosionError),
-}
-
-impl From<CorrosionError> for Attempt {
-    fn from(error: CorrosionError) -> Self {
-        Self::Corrosion(error)
-    }
+    inputs: ProjectionInputs,
+    addresses: Vec<(ployz_core::MachineId, ployz_core::ManagementAddress)>,
+    version: (u64, i64),
 }
 
 impl Session {
-    fn new(
-        machine: MachineId,
-        endpoint: CorrosionEndpoint,
-        backoff: Doubling,
-        refresh: Duration,
-    ) -> Self {
-        Self {
-            endpoint,
-            inputs: ProjectionInputs::new(machine),
-            backoff,
-            refresh,
-        }
+    async fn start(spec: &DnsSpec, store: ReplicatedStore) -> Result<Self, CorrosionError> {
+        let addresses = store
+            .machines()
+            .await?
+            .observations
+            .into_iter()
+            .map(|m| (m.id, m.management_address()))
+            .collect();
+        let mut inputs = ProjectionInputs::new(spec.machine);
+        let version = store.stamp().await?;
+        inputs.load(load_snapshot(&store).await?);
+        let mut session = Self {
+            admin: AdminClient::new(spec.mesh.sample.clone()),
+            store,
+            inputs,
+            addresses,
+            version,
+        };
+        session.update_paths().await;
+        Ok(session)
     }
 
-    async fn first_load(
-        &mut self,
-        local_subnet: ipnet::Ipv4Net,
-        keeper: &dyn Keeper,
-        shutdown: &CancellationToken,
-    ) -> io::Result<Option<(Answers, Connection)>> {
-        loop {
-            match self.connect().await {
-                Ok((connection, snapshot)) => {
-                    self.inputs.load(snapshot);
-                    let answers = Answers::loaded(self.inputs.build(), local_subnet);
-                    return Ok(Some((answers, connection)));
-                }
-                Err(Attempt::NoToken) => keeper.status("waiting for the Corrosion token")?,
-                Err(Attempt::Corrosion(error)) => {
-                    keeper.status("loading: Corrosion unavailable")?;
-                    eprintln!(
-                        "Internal DNS cannot load from Corrosion yet: {error}",
-                        error = ployz_core::error_chain::inline(&error),
-                    );
-                }
-            }
-            if !self.pause(shutdown).await {
-                return Ok(None);
-            }
-        }
+    async fn update_paths(&mut self) -> bool {
+        let local = self.inputs.reach.local_id();
+        let down = self.admin.sample_membership().await.map(|states| {
+            crate::route_acks::reported_down_at(self.addresses.iter().copied(), &local, &states)
+        });
+        self.inputs.reach.update_down(down)
     }
 
     async fn follow(
         &mut self,
         answers: &Answers,
-        mut connection: Connection,
-        ticks: (Duration, Duration),
-        keeper: &dyn Keeper,
+        every: Duration,
         shutdown: &CancellationToken,
     ) -> io::Result<()> {
+        let mut membership = tokio::time::interval(every);
+        let mut refresh = tokio::time::interval(Duration::from_millis(100));
         loop {
-            match watch_projection(
-                &mut connection,
-                answers,
-                &mut self.inputs,
-                &self.endpoint.token_file,
-                ticks,
-                self.refresh,
-                shutdown,
-            )
-            .await?
-            {
-                Watched::Shutdown => return Ok(()),
-                Watched::Lost(lost) => {
-                    keeper.status("reconnecting to Corrosion")?;
-                    eprintln!("Internal DNS keeps its last answers while reconnecting: {lost}");
-                }
-            }
-            drop(connection);
-            connection = loop {
-                if !self.pause(shutdown).await {
-                    return Ok(());
-                }
-                match self.connect().await {
-                    Ok((connection, snapshot)) => {
-                        self.inputs.load(snapshot);
-                        answers.replace(self.inputs.build())?;
-                        keeper.status("serving after reconnecting to Corrosion")?;
-                        self.backoff.reset();
-                        break connection;
+            let rebuild = tokio::select! {
+                () = shutdown.cancelled() => return Ok(()),
+                _ = membership.tick() => self.update_paths().await,
+                _ = refresh.tick() => match self.reload().await {
+                    Ok(changed) => changed,
+                    Err(error) => {
+                        eprintln!("Internal DNS kept its last answers. {error}");
+                        false
                     }
-                    Err(Attempt::NoToken) => {
-                        keeper.status("reconnecting: waiting for the Corrosion token")?;
-                    }
-                    Err(Attempt::Corrosion(_)) => {}
                 }
             };
+            if rebuild {
+                answers.replace(self.inputs.build())?;
+            }
         }
     }
 
-    async fn connect(&self) -> Result<(Connection, Snapshot), Attempt> {
-        let token_stamp = FileStamp::of(&self.endpoint.token_file);
-        let token = read_token(&self.endpoint.token_file).map_err(|_| Attempt::NoToken)?;
-        let replicated = ReplicatedStore::new(ApiClient::new(self.endpoint.api, &token)?);
-        let (changes, kept, snapshot) = subscribe_then_snapshot(&replicated).await?;
-        let view_shutdown = CancellationToken::new();
-        let machines =
-            MachineAddresses::start(replicated.clone(), self.refresh, view_shutdown.clone());
-        let admin = AdminClient::new(&self.endpoint.admin_socket);
-        Ok((
-            Connection {
-                replicated,
-                changes,
-                kept,
-                machines,
-                admin,
-                token,
-                token_stamp,
-                view_shutdown,
-            },
-            snapshot,
-        ))
-    }
-
-    async fn pause(&mut self, shutdown: &CancellationToken) -> bool {
-        tokio::select! {
-            () = tokio::time::sleep(self.backoff.take()) => true,
-            () = shutdown.cancelled() => false,
+    async fn reload(&mut self) -> Result<bool, CorrosionError> {
+        let current = self.store.stamp().await?;
+        if self.version == current {
+            return Ok(false);
         }
+        let snapshot = load_snapshot(&self.store).await?;
+        // Discard a superseded read so a slow query cannot restore a withdrawn answer.
+        if current != self.store.stamp().await? {
+            return Ok(false);
+        }
+        self.version = current;
+        Ok(self.inputs.load(snapshot))
     }
 }
-
-async fn subscribe_then_snapshot(
-    replicated: &ReplicatedStore,
-) -> Result<(Subscription, Subscription, Snapshot), CorrosionError> {
-    let changes = replicated.subscribe_container_changes().await?;
-    let kept = replicated.subscribe_signed_service_changes().await?;
-    let snapshot = load_snapshot(replicated).await?;
-    Ok((changes, kept, snapshot))
-}
-
 async fn load_snapshot(replicated: &ReplicatedStore) -> Result<Snapshot, CorrosionError> {
-    // Names first: a signed copy that arrives after them is kept by its own observation.
-    let kept = replicated.signed_services().await?;
-    let containers = replicated.containers().await?;
-    let cluster = replicated.cluster_name().await.unwrap_or_else(|error| {
-        eprintln!(
-            "Internal DNS answers no Cluster alias: {error}",
-            error = ployz_core::error_chain::inline(&error),
-        );
-        None
-    });
+    let (kept, containers, cluster) = replicated.dns_snapshot().await?;
     Ok(Snapshot {
         observations: containers.observations,
         incomplete: containers.incomplete_ids.into_iter().collect(),
         cluster,
         kept,
     })
-}
-
-fn read_token(path: &Path) -> io::Result<String> {
-    Ok(fs::read_to_string(path)?.trim().to_owned())
-}
-
-enum Watched {
-    Shutdown,
-    Lost(Lost),
-}
-
-#[derive(Debug, thiserror::Error)]
-enum Lost {
-    #[error("subscription ended: {0}")]
-    Stream(CorrosionError),
-    #[error("the Corrosion token changed")]
-    TokenRotated,
-}
-
-async fn watch_projection(
-    connection: &mut Connection,
-    answers: &Answers,
-    inputs: &mut ProjectionInputs,
-    token_file: &Path,
-    (membership_every, files_every): (Duration, Duration),
-    refresh_every: Duration,
-    shutdown: &CancellationToken,
-) -> io::Result<Watched> {
-    let Connection {
-        replicated,
-        changes,
-        kept,
-        machines,
-        admin,
-        token,
-        token_stamp,
-        ..
-    } = connection;
-    let local_id = inputs.reach.local_id();
-    let mut files =
-        tokio::time::interval_at(tokio::time::Instant::now() + files_every, files_every);
-    files.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut interval = tokio::time::interval_at(
-        tokio::time::Instant::now() + membership_every,
-        membership_every,
-    );
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    // `Then` retains an in-flight membership read when another select branch wins, so slow
-    // membership I/O never delays Container-change withdrawal.
-    let machines: &MachineAddresses = machines;
-    let membership = IntervalStream::new(interval).then(|_| machines.load_down(admin, &local_id));
-    tokio::pin!(membership);
-    let replicated: &ReplicatedStore = replicated;
-    // A quiet subscription and a stalled one look alike, so the snapshot is
-    // re-read even without a change, and a re-snapshot still open is a lost stream.
-    // Like membership, the re-read stays in flight while other branches run, so it
-    // may land after newer facts. `epoch` advances on every change notification
-    // and every applied reload; a re-read applies only if it hasn't moved since the
-    // re-read started, so it can never undo a newer reload or clear a newer retry.
-    let epoch = AtomicU64::new(0);
-    let mut refresh =
-        tokio::time::interval_at(tokio::time::Instant::now() + refresh_every, refresh_every);
-    refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let refreshes = IntervalStream::new(refresh).then(|_| {
-        let started = epoch.load(Ordering::Relaxed);
-        async move { (started, load_snapshot(replicated).await) }
-    });
-    tokio::pin!(refreshes);
-    let mut reread = Reread::Nothing;
-    loop {
-        let due = match reread {
-            Reread::Batch { due, .. } => Some(due),
-            Reread::Nothing | Reread::Retry => None,
-        };
-        let rebuild = tokio::select! {
-            biased;
-            () = shutdown.cancelled() => return Ok(Watched::Shutdown),
-            () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
-                let reloaded = reload_snapshot(replicated, inputs, &epoch).await;
-                reread = if reloaded { Reread::Nothing } else { Reread::Retry };
-                reloaded
-            }
-            Some((started, loaded)) = refreshes.next() => {
-                if changes.stalled() || kept.stalled() {
-                    return Ok(Watched::Lost(Lost::Stream(CorrosionError::SnapshotStalled)));
-                }
-                match loaded {
-                    // An unchanged re-read keeps the answers, and their rotation, as they are.
-                    Ok(snapshot) if started == epoch.load(Ordering::Relaxed) => {
-                        reread = Reread::Nothing;
-                        inputs.load(snapshot)
-                    }
-                    Ok(_) => false,
-                    // A failed re-read waits for the next one rather than for every tick.
-                    Err(error) => {
-                        eprintln!(
-                            "failed to re-read the DNS projection: {error}",
-                            error = ployz_core::error_chain::inline(&error),
-                        );
-                        false
-                    }
-                }
-            }
-            _ = files.tick() => {
-                let (path, seen, token) = (token_file.to_owned(), *token_stamp, token.clone());
-                let (stamp, rotated) = blocking(move || {
-                    let stamp = FileStamp::of(&path);
-                    if stamp == seen {
-                        return (stamp, false);
-                    }
-                    match read_token(&path) {
-                        Ok(current) => (stamp, current != token),
-                        Err(_) => (seen, false),
-                    }
-                })
-                .await;
-                if rotated {
-                    return Ok(Watched::Lost(Lost::TokenRotated));
-                }
-                *token_stamp = stamp;
-                false
-            }
-            Some(result) = membership.next() => {
-                let membership = inputs.reach.update_down(result);
-                let retried = matches!(reread, Reread::Retry)
-                    && reload_snapshot(replicated, inputs, &epoch).await;
-                if retried {
-                    reread = Reread::Nothing;
-                }
-                membership || retried
-            }
-            changed = kept.changed() => {
-                if let Err(error) = changed {
-                    return Ok(Watched::Lost(Lost::Stream(error)));
-                }
-                epoch.fetch_add(1, Ordering::Relaxed);
-                let reloaded = reload_snapshot(replicated, inputs, &epoch).await;
-                reread = if reloaded { Reread::Nothing } else { Reread::Retry };
-                reloaded
-            }
-            changed = changes.changed() => {
-                if let Err(error) = changed {
-                    return Ok(Watched::Lost(Lost::Stream(error)));
-                }
-                epoch.fetch_add(1, Ordering::Relaxed);
-                let now = Instant::now();
-                let limit = match reread {
-                    Reread::Batch { limit, .. } => limit,
-                    Reread::Nothing | Reread::Retry => now + BATCH_LIMIT,
-                };
-                reread = Reread::Batch {
-                    due: (now + BATCH_QUIET).min(limit),
-                    limit,
-                };
-                false
-            }
-        };
-        if rebuild {
-            answers.replace(inputs.build())?;
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Reread {
-    Nothing,
-    Batch { due: Instant, limit: Instant },
-    Retry,
-}
-
-async fn reload_snapshot(
-    replicated: &ReplicatedStore,
-    inputs: &mut ProjectionInputs,
-    epoch: &AtomicU64,
-) -> bool {
-    match load_snapshot(replicated).await {
-        Ok(snapshot) => {
-            inputs.load(snapshot);
-            epoch.fetch_add(1, Ordering::Relaxed);
-            true
-        }
-        Err(error) => {
-            eprintln!(
-                "failed to rebuild the DNS projection; retrying on the next tick: {error}",
-                error = ployz_core::error_chain::inline(&error),
-            );
-            false
-        }
-    }
 }
 
 struct Files {

@@ -359,9 +359,7 @@ async fn removal_warning_restarts_and_keeps_recovery_available_without_container
             pinned: Default::default(),
         })
         .unwrap();
-    let (replicated, server) = fake_cluster::store().await;
-    server.abort();
-    let _ = server.await;
+    let replicated = fake_cluster::unavailable();
     let (runtime, _) = fake_runtime_with(FakeDocker::default()).await;
     let owner = RecordOwner::spawn(store).unwrap();
     let restarting = owner.restart_requested();
@@ -993,10 +991,10 @@ mod settled {
 
     /// `local` with a replica of its own, where an Operator's unsigned create looks up
     /// the names kept signed.
-    async fn with_replica(local: LocalMachine) -> (LocalMachine, tokio::task::JoinHandle<()>) {
-        let (replicated, server) = crate::corrosion::fake_cluster::store().await;
+    fn with_replica(local: LocalMachine) -> LocalMachine {
+        let replicated = crate::corrosion::fake_cluster::store();
         let admin = crate::corrosion::AdminClient::new("/no/such/admin.sock");
-        (local.with_cluster(Some((replicated, admin))), server)
+        local.with_cluster(Some((replicated, admin)))
     }
 
     fn new_container(answer: &str) -> NewContainer {
@@ -1797,7 +1795,7 @@ esac
         let Settling {
             local, data_dir, ..
         } = settling().await;
-        let (local, _replica) = with_replica(local).await;
+        let local = with_replica(local);
         let new = new_container("settled");
         let admitted =
             super::super::AdmittedSpec::test_signed(&new.slot.namespace, &new.resolved_spec);

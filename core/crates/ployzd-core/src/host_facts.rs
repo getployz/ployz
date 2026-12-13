@@ -11,9 +11,42 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use ployz_core::{MachineId, MachineLayout, MachineRuntime, MachineStorageObservation};
+use ployz_core::{MachineId, MachineLayout, MachineRuntime, MachineStorageObservation, Rpc, op};
 
 use crate::machine_pool::{self, DevicePoolFiles};
+
+/// The one-time migration pins these facts for the lifetime of the pilot.
+pub const FIXED_AT_MIGRATION: &[&str] = &[
+    op::Enroll::PATH,
+    op::EnrollForRecovery::PATH,
+    op::ApproveJoin::PATH,
+    op::ConfirmJoin::PATH,
+    op::Register::PATH,
+    op::Leave::PATH,
+    op::Forget::PATH,
+    op::RequestMachineUpgrade::PATH,
+    op::GenerateSealingKey::PATH,
+    op::InstallSealingKey::PATH,
+    op::ShareSealingKey::PATH,
+    op::RecoverSealingKey::PATH,
+    op::RecoverWithCopy::PATH,
+    op::SetBackupBucket::PATH,
+    op::KeepKeyCopy::PATH,
+];
+
+#[must_use]
+pub fn advertised(capability: &str) -> bool {
+    !FIXED_AT_MIGRATION
+        .iter()
+        .any(|path| ployz_core::capability_of(path) == Some(capability))
+}
+
+#[must_use]
+pub fn installed_capabilities() -> std::collections::BTreeSet<String> {
+    let mut served = ployz_core::served_capabilities();
+    served.retain(|name| advertised(name));
+    served
+}
 
 const DOCKER_VERSION_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) const STORAGE_OBSERVATION_TIMEOUT: Duration = Duration::from_secs(2);
@@ -62,10 +95,10 @@ pub fn local_runtime_blocking(data_dir: &Path) -> MachineRuntime {
         building: None,
         legacy_running_builds: 0,
         sealing: None,
-        // Corrosion syncs each commit; on tmpfs a sync reaches only memory.
+        // The catalog syncs each commit. On tmpfs a sync reaches only memory.
         store_syncs_commits: store_filesystem.as_deref().map(|name| name != "tmpfs"),
         store_filesystem,
-        capabilities: ployz_core::served_capabilities(),
+        capabilities: installed_capabilities(),
         device_enforcement: None,
         management_identity: None,
         leaving: false,
@@ -103,7 +136,7 @@ pub(crate) fn time_one_sync(path: &Path) -> io::Result<Duration> {
 }
 
 fn store_filesystem(data_dir: &Path) -> Option<String> {
-    let store = crate::corrosion::CorrosionPaths::data_dir_under(data_dir);
+    let store = data_dir.join("mesh/live");
     let stat = match rustix::fs::statfs(&store) {
         Err(rustix::io::Errno::NOENT) => rustix::fs::statfs(data_dir),
         stat => stat,

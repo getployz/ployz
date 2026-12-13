@@ -1,6 +1,5 @@
-//! Serve `ployz.runtime.changes.v1`: one snapshot of the entry's runtime rows, then keyed
-//! row changes, built from Corrosion's change events, the Machine view, the admin
-//! telemetry sample and the prober.
+//! One SQLite read supplies every table of the runtime view. Live telemetry
+//! overlays Machine rows between catalog updates.
 //!
 //! One producer serves every open stream and keeps one [`RuntimeRows`]. It runs while at
 //! least one stream is open. Each stream has a [`RuntimeOutbox`] that tracks keys changed
@@ -28,20 +27,14 @@ use tokio_util::sync::CancellationToken;
 use tonic::Status;
 
 use crate::{
-    corrosion::{
-        Error, MachineView, MachinesSnapshot, ReplicatedObservations, ReplicatedStore, RowTable,
-        TableChange, TableRows,
-    },
+    corrosion::{Error, ReplicatedObservations, ReplicatedStore, RuntimeSnapshot, Subscription},
     machine::{LocalMachine, RuntimeTelemetry},
     runtime_probe,
 };
 
-/// How often the producer samples membership from the local admin socket.
+/// How often the producer reads the local mesh sample.
 const TELEMETRY_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
-/// How long a table waits before it reopens a subscription that failed or ended.
 const REOPEN_RETRY: Duration = Duration::from_secs(1);
-/// How long a table keeps trying to reopen before every stream ends Unavailable. A
-/// Corrosion restart reopens well within it.
 const REOPEN_PATIENCE: Duration = Duration::from_secs(30);
 /// The most row ops one `Rows` message carries, by their JSON size. One op larger than
 /// this goes alone.
@@ -62,62 +55,41 @@ impl RuntimeChanges {
     ///
     /// # Errors
     ///
-    /// Returns when a table's subscription cannot be opened.
+    /// Returns when the first snapshot cannot be read.
     pub async fn subscribe(
         &self,
         store: ReplicatedStore,
-        machines: Option<MachineView>,
         local: LocalMachine,
         entry: MachineId,
         request: RuntimeChangesRequest,
     ) -> Result<RuntimeChangesStream, Error> {
-        self.subscribe_with(request, async || {
-            let stop = CancellationToken::new();
-            let machines = machines
-                .unwrap_or_else(|| MachineView::start(store.clone(), stop.child_token()))
-                .watch();
-            let dialer = Arc::new(runtime_probe::Dialer::new(ployz_core::MACHINE_API_PORT));
-            Producer::start(
-                Sources {
-                    entry,
-                    store,
-                    machines,
-                    sample: move || {
-                        let local = local.clone();
-                        async move { local.runtime_telemetry().await }
-                    },
-                    ticks: telemetry_ticks(),
-                    probe_interval: runtime_probe::PROBE_INTERVAL,
-                    reopen_patience: REOPEN_PATIENCE,
-                    answers: move |address| {
-                        let dialer = dialer.clone();
-                        async move { dialer.answers(address).await }
-                    },
-                },
-                stop,
-            )
-            .await
-        })
-        .await
-    }
-
-    async fn subscribe_with(
-        &self,
-        request: RuntimeChangesRequest,
-        start: impl AsyncFnOnce() -> Result<Arc<Producer>, Error>,
-    ) -> Result<RuntimeChangesStream, Error> {
         let mut current = self.current.lock().await;
-        let producer = match current
-            .upgrade()
-            .filter(|producer| !matches!(*producer.phase.borrow(), Phase::Failed(_)))
+        if let Some(producer) = current.upgrade()
+            && matches!(producer.failure.has_changed(), Ok(false))
         {
-            Some(producer) => producer,
-            None => {
-                let producer = start().await?;
-                *current = Arc::downgrade(&producer);
-                producer
-            }
-        };
+            return Ok(serve(producer, request));
+        }
+        let dialer = Arc::new(runtime_probe::Dialer::new(ployz_core::MACHINE_API_PORT));
+        let producer = Producer::start(
+            Sources {
+                entry,
+                store,
+                sample: move || {
+                    let local = local.clone();
+                    async move { local.runtime_telemetry().await }
+                },
+                ticks: telemetry_ticks(),
+                probe_interval: runtime_probe::PROBE_INTERVAL,
+                reopen_patience: REOPEN_PATIENCE,
+                answers: move |address| {
+                    let dialer = dialer.clone();
+                    async move { dialer.answers(address).await }
+                },
+            },
+            CancellationToken::new(),
+        )
+        .await?;
+        *current = Arc::downgrade(&producer);
         Ok(serve(producer, request))
     }
 }
@@ -138,23 +110,15 @@ fn telemetry_ticks() -> impl Stream<Item = ()> + Send + 'static {
 pub(crate) struct Sources<S, T, P> {
     pub(crate) entry: MachineId,
     pub(crate) store: ReplicatedStore,
-    pub(crate) machines: watch::Receiver<MachinesSnapshot>,
-    /// Membership from the admin socket; `None` when it cannot be read.
+    /// Membership from the mesh; `None` when it cannot be read.
     pub(crate) sample: S,
     /// When to sample again.
     pub(crate) ticks: T,
     pub(crate) probe_interval: Duration,
-    /// How long a table keeps trying to reopen before every stream ends Unavailable.
+    /// How long to retry a catalog read before every stream ends Unavailable.
     pub(crate) reopen_patience: Duration,
     /// Whether the daemon at an address answers a probe.
     pub(crate) answers: P,
-}
-
-#[derive(Clone, Debug)]
-enum Phase {
-    Starting,
-    Ready,
-    Failed(Status),
 }
 
 /// The rows every open stream shares, and each stream's outbox.
@@ -206,7 +170,7 @@ struct Outbox {
 
 struct Producer {
     shared: Arc<Mutex<Shared>>,
-    phase: watch::Receiver<Phase>,
+    failure: watch::Receiver<Option<Status>>,
     stop: CancellationToken,
 }
 
@@ -217,8 +181,7 @@ impl Drop for Producer {
 }
 
 impl Producer {
-    /// Open every table's subscription and start producing. Stops when `stop` is
-    /// cancelled, which dropping the producer does.
+    /// Arm the watch before reading. A concurrent commit causes at most one extra read.
     async fn start<S, SFut, T, P, PFut>(
         sources: Sources<S, T, P>,
         stop: CancellationToken,
@@ -230,263 +193,160 @@ impl Producer {
         P: Fn(ManagementAddress) -> PFut + Send + 'static,
         PFut: Future<Output = bool> + Send + 'static,
     {
-        let mut tables = Vec::new();
-        for table in RowTable::ALL {
-            tables.push(sources.store.subscribe_rows(table).await?);
+        let mut updates = sources.store.subscribe();
+        updates.changed().await?;
+        let RuntimeSnapshot {
+            mut machines,
+            tables,
+        } = sources.store.runtime_snapshot().await?;
+        let mut telemetry = (sources.sample)().await;
+        let (peers_tx, peers) = watch::channel(Vec::new());
+        let (heard_tx, mut heard) = watch::channel(runtime_probe::Heard::default());
+        let mut rows = RuntimeRows::new();
+        for change in [
+            RuntimeChange::Snapshot {
+                entry: sources.entry,
+            },
+            RuntimeChange::Ready,
+        ] {
+            rows.apply(change)
+                .map_err(|error| Error::Protocol(error.to_string()))?;
         }
-        let shared = Arc::new(Mutex::new(Shared {
+        let mut shared = Shared {
             entry: sources.entry,
-            rows: RuntimeRows::new(),
+            rows,
             at: now(),
             outboxes: Vec::new(),
-        }));
-        let (phase_tx, phase) = watch::channel(Phase::Starting);
-        let produce = produce(sources, tables, shared.clone(), phase_tx);
-        let stopped = stop.clone();
-        tokio::spawn(async move {
-            tokio::select! {
-                biased;
-                () = stopped.cancelled() => {}
-                () = produce => {}
-            }
+        };
+        shared.refresh(
+            &machines,
+            tables,
+            telemetry.as_ref(),
+            &heard.borrow(),
+            &peers_tx,
+        );
+        let shared = Arc::new(Mutex::new(shared));
+        let (failed, failure) = watch::channel(None);
+        let producer = Arc::new(Self {
+            shared: shared.clone(),
+            failure,
+            stop: stop.clone(),
         });
-        Ok(Arc::new(Self {
-            shared,
-            phase,
-            stop,
-        }))
-    }
-}
-
-/// Follow one table, reopening its subscription in place when it fails or ends. The
-/// reopened subscription's snapshot is the re-snapshot that sweeps the table. A table
-/// that cannot reopen within `patience` sends its error and stops.
-async fn follow_table(
-    store: ReplicatedStore,
-    mut rows: TableRows,
-    patience: Duration,
-    changes: mpsc::Sender<Result<(RowKind, TableChange), Error>>,
-) {
-    let table = rows.table();
-    loop {
-        match rows.next().await {
-            Ok(change) => {
-                if changes.send(Ok((table.kind(), change))).await.is_err() {
-                    return;
+        tokio::spawn(async move {
+            let Sources {
+                store,
+                sample,
+                ticks,
+                probe_interval,
+                reopen_patience,
+                answers,
+                ..
+            } = sources;
+            let mut prober = std::pin::pin!(runtime_probe::probe_peers(
+                peers,
+                heard_tx,
+                probe_interval,
+                answers
+            ));
+            let mut ticks = std::pin::pin!(ticks);
+            let mut snapshots = std::pin::pin!(futures_util::stream::unfold(
+                (store, updates),
+                move |(store, mut updates)| async move {
+                    let read = next_snapshot(&store, &mut updates, reopen_patience).await;
+                    Some((read, (store, updates)))
                 }
-            }
-            Err(error) => {
-                tracing::warn!(
-                    ?table,
-                    error = %ployz_core::error_chain::inline(&error),
-                    "runtime rows subscription dropped; reopening"
-                );
-                let deadline = tokio::time::Instant::now() + patience;
-                rows = loop {
-                    tokio::time::sleep(REOPEN_RETRY).await;
-                    match store.subscribe_rows(table).await {
-                        Ok(rows) => break rows,
-                        Err(error) if tokio::time::Instant::now() >= deadline => {
-                            let _ = changes.send(Err(error)).await;
+            ));
+            loop {
+                let mut tables = BTreeMap::new();
+                tokio::select! {
+                    biased;
+                    () = stop.cancelled() => return,
+                    () = &mut prober => return,
+                    Some(read) = snapshots.next() => match read {
+                        Ok(next) => {
+                            machines = next.machines;
+                            tables = next.tables;
+                        }
+                        Err(error) => {
+                            let status = ployz_core::caused_status(tonic::Code::Unavailable, &error);
+                            failed.send_replace(Some(status));
                             return;
                         }
-                        Err(error) => tracing::warn!(
-                            ?table,
-                            error = %ployz_core::error_chain::inline(&error),
-                            "could not reopen runtime rows subscription"
-                        ),
+                    },
+                    Some(()) = ticks.next() => {
+                        let sampled = sample().await;
+                        if sampled == telemetry { continue; }
+                        telemetry = sampled;
                     }
-                };
+                    Ok(()) = heard.changed() => {}
+                }
+                shared.lock().expect("runtime rows lock").refresh(
+                    &machines,
+                    tables,
+                    telemetry.as_ref(),
+                    &heard.borrow_and_update(),
+                    &peers_tx,
+                );
             }
-        }
+        });
+        Ok(producer)
     }
 }
 
-/// Feed the shared rows: each source's first rows, `Ready` once every source has them,
-/// then each change. Runs until the producer is stopped.
-async fn produce<S, SFut, T, P, PFut>(
-    sources: Sources<S, T, P>,
-    tables: Vec<TableRows>,
-    shared: Arc<Mutex<Shared>>,
-    phase: watch::Sender<Phase>,
-) where
-    S: Fn() -> SFut + Send + 'static,
-    SFut: Future<Output = Option<RuntimeTelemetry>> + Send + 'static,
-    T: Stream<Item = ()> + Send + 'static,
-    P: Fn(ManagementAddress) -> PFut + Send + 'static,
-    PFut: Future<Output = bool> + Send + 'static,
-{
-    let Sources {
-        entry,
-        store,
-        mut machines,
-        sample,
-        ticks,
-        probe_interval,
-        reopen_patience,
-        answers,
-    } = sources;
-    let (changes_tx, mut changes) = mpsc::channel(64);
-    let mut followers = tokio::task::JoinSet::new();
-    for rows in tables {
-        followers.spawn(follow_table(
-            store.clone(),
-            rows,
-            reopen_patience,
-            changes_tx.clone(),
-        ));
+async fn next_snapshot(
+    store: &ReplicatedStore,
+    updates: &mut Subscription,
+    patience: Duration,
+) -> Result<RuntimeSnapshot, Error> {
+    let mut read = match updates.changed().await {
+        Ok(()) => store.runtime_snapshot().await,
+        Err(error) => Err(error),
+    };
+    let deadline = tokio::time::Instant::now() + patience;
+    while let Err(error) = read {
+        if tokio::time::Instant::now() >= deadline {
+            return Err(error);
+        }
+        tracing::warn!(%error, "retrying the runtime snapshot");
+        tokio::time::sleep(REOPEN_RETRY).await;
+        read = store.runtime_snapshot().await;
     }
-    drop(changes_tx);
-    let (peers_tx, peers) = watch::channel(Vec::new());
-    let (heard_tx, mut heard) = watch::channel(runtime_probe::Heard::default());
-    let prober = runtime_probe::probe_peers(peers, heard_tx, probe_interval, answers);
-    let mut prober = std::pin::pin!(prober);
-    let mut ticks = std::pin::pin!(ticks);
-    let mut telemetry = sample().await;
-    let mut snapshot = machines.borrow_and_update().clone();
-    // Each source's rows until every source has its first, so the first snapshot is whole.
-    let mut first: BTreeMap<RowKind, Vec<RowOp>> = BTreeMap::new();
-    let mut ready = false;
-    loop {
+    read
+}
+
+impl Shared {
+    fn refresh(
+        &mut self,
+        machines: &ReplicatedObservations<Machine, MachineId>,
+        mut tables: BTreeMap<RowKind, Vec<RowOp>>,
+        telemetry: Option<&RuntimeTelemetry>,
+        heard: &runtime_probe::Heard,
+        peers: &watch::Sender<Vec<(MachineId, ManagementAddress)>>,
+    ) {
+        let opened = opened_approvals(self.rows.view().machines());
+        let (observations, probed) = machine_rows(machines, &self.entry, telemetry, heard, &opened);
+        peers.send_if_modified(|current| {
+            if *current == probed {
+                return false;
+            }
+            *current = probed;
+            true
+        });
+        tables.insert(RowKind::Machine, observations);
         let mut ops = Vec::new();
-        let mut kind = None;
-        tokio::select! {
-            biased;
-            () = &mut prober => return,
-            Some(()) = ticks.next() => {
-                let sampled = sample().await;
-                if sampled == telemetry {
-                    continue;
-                }
-                telemetry = sampled;
-                kind = Some(RowKind::Machine);
-            }
-            Ok(()) = heard.changed() => kind = Some(RowKind::Machine),
-            changed = machines.changed() => {
-                if changed.is_err() {
-                    phase.send_replace(Phase::Failed(Status::unavailable(
-                        "the Machine view stopped",
-                    )));
-                    return;
-                }
-                snapshot = machines.borrow_and_update().clone();
-                kind = Some(RowKind::Machine);
-            }
-            change = changes.recv() => {
-                let (table, change) = match change {
-                    Some(Ok(change)) => change,
-                    Some(Err(error)) => {
-                        phase.send_replace(Phase::Failed(ployz_core::caused_status(
-                            tonic::Code::Unavailable,
-                            &error,
-                        )));
-                        return;
-                    }
-                    None => {
-                        phase.send_replace(Phase::Failed(Status::unavailable(
-                            "Runtime changes store subscriptions ended",
-                        )));
-                        return;
-                    }
-                };
-                if ready {
-                    let shared = shared.lock().expect("runtime rows lock");
-                    ops = table_ops(shared.rows.view(), table, change);
-                } else {
-                    match change {
-                        TableChange::Snapshot(rows) => {
-                            first.insert(table, rows);
-                        }
-                        TableChange::Row(op) => first.entry(table).or_default().push(op),
-                    }
-                }
-            }
+        for (kind, rows) in tables {
+            let listed = rows
+                .iter()
+                .filter_map(|op| match op {
+                    RowOp::Put(row) => Some(row.key()),
+                    RowOp::Del { key, .. } | RowOp::Incomplete { key, .. } => Some(key.clone()),
+                    RowOp::Unrecognized => None,
+                })
+                .collect();
+            ops.extend(rows);
+            ops.extend(self.rows.view().unlisted(kind, &listed));
         }
-        if (kind == Some(RowKind::Machine) || !ready)
-            && let Some(snapshot) = &snapshot
-        {
-            let heard = heard.borrow_and_update().clone();
-            let opened = if ready {
-                opened_approvals(
-                    shared
-                        .lock()
-                        .expect("runtime rows lock")
-                        .rows
-                        .view()
-                        .machines(),
-                )
-            } else {
-                opened_approvals(
-                    first
-                        .get(&RowKind::Machine)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|op| {
-                            if let RowOp::Put(Row::Machine(row)) = op {
-                                Some(row)
-                            } else {
-                                None
-                            }
-                        }),
-                )
-            };
-            let (rows, probed) =
-                machine_rows(snapshot, &entry, telemetry.as_ref(), &heard, &opened);
-            peers_tx.send_if_modified(|current| {
-                let changed = *current != probed;
-                if changed {
-                    *current = probed;
-                }
-                changed
-            });
-            if ready {
-                let shared = shared.lock().expect("runtime rows lock");
-                let listed = TableChange::listed(&rows);
-                ops.extend(rows);
-                ops.extend(shared.rows.view().unlisted(RowKind::Machine, &listed));
-            } else {
-                first.insert(RowKind::Machine, rows);
-            }
-        }
-        let mut shared = shared.lock().expect("runtime rows lock");
-        if ready {
-            shared.publish(ops);
-            continue;
-        }
-        if first.len() == RowTable::ALL.len() + 1 {
-            let at = now();
-            let entry = shared.entry;
-            let opened = [
-                RuntimeChange::Snapshot { entry },
-                RuntimeChange::Rows {
-                    ops: std::mem::take(&mut first).into_values().flatten().collect(),
-                    at: at.clone(),
-                },
-                RuntimeChange::Ready,
-            ]
-            .into_iter()
-            .try_for_each(|change| shared.rows.apply(change).map(drop));
-            if let Err(error) = opened {
-                phase.send_replace(Phase::Failed(Status::internal(error.to_string())));
-                return;
-            }
-            shared.at = at;
-            ready = true;
-            phase.send_replace(Phase::Ready);
-        }
-    }
-}
-
-/// The ops one table's change makes to `view`: a snapshot's rows and a delete for each
-/// key of the table it no longer lists, or the one row's op.
-fn table_ops(view: &ployz_core::RuntimeView, kind: RowKind, change: TableChange) -> Vec<RowOp> {
-    match change {
-        TableChange::Snapshot(mut rows) => {
-            let listed = TableChange::listed(&rows);
-            rows.extend(view.unlisted(kind, &listed));
-            rows
-        }
-        TableChange::Row(op) => vec![op],
+        self.publish(ops);
     }
 }
 
@@ -598,24 +458,7 @@ async fn feed(
     request: RuntimeChangesRequest,
     sender: &mpsc::Sender<Result<OpaquePayload, Status>>,
 ) {
-    let mut phase = producer.phase.clone();
-    let started = phase
-        .wait_for(|phase| !matches!(phase, Phase::Starting))
-        .await
-        .map(|phase| phase.clone());
-    match started {
-        Ok(Phase::Ready) => {}
-        Ok(Phase::Failed(status)) => {
-            let _ = sender.send(Err(status)).await;
-            return;
-        }
-        Ok(Phase::Starting) | Err(_) => {
-            let _ = sender
-                .send(Err(Status::unavailable("Runtime changes stopped")))
-                .await;
-            return;
-        }
-    }
+    let mut failure = producer.failure.clone();
     let outbox = Arc::new(Outbox::default());
     let (entry, ops, at) = {
         let mut shared = producer.shared.lock().expect("runtime rows lock");
@@ -637,18 +480,11 @@ async fn feed(
     loop {
         tokio::select! {
             biased;
-            changed = phase.changed() => {
-                let failed = match changed {
-                    Ok(()) => match &*phase.borrow_and_update() {
-                        Phase::Failed(status) => Some(status.clone()),
-                        Phase::Starting | Phase::Ready => None,
-                    },
-                    Err(_) => Some(Status::unavailable("Runtime changes stopped")),
-                };
-                if let Some(status) = failed {
-                    let _ = sender.send(Err(status)).await;
-                    return;
-                }
+            _ = failure.changed() => {
+                let status = failure.borrow().clone()
+                    .unwrap_or_else(|| Status::unavailable("Runtime changes stopped"));
+                let _ = sender.send(Err(status)).await;
+                return;
             }
             () = outbox.wake.notified() => {}
         }
@@ -717,25 +553,19 @@ fn rows_messages(ops: Vec<RowOp>, at: &str) -> Vec<RuntimeChange> {
     messages
 }
 
-/// A stream on a fresh producer whose Machine view holds `machines` for as long as the
-/// returned sender lives, with no telemetry and no probes.
 #[cfg(test)]
 pub(crate) async fn open_fixed(
     store: ReplicatedStore,
     entry: MachineId,
     machines: Vec<Machine>,
-) -> Result<(RuntimeChangesStream, watch::Sender<MachinesSnapshot>), Error> {
-    let (view, machines) = watch::channel(Some(Arc::new(crate::corrosion::ViewedMachines::new(
-        ReplicatedObservations {
-            observations: machines,
-            incomplete_ids: Vec::new(),
-        },
-    ))));
+) -> Result<RuntimeChangesStream, Error> {
+    for machine in machines {
+        store.publish_local_machine(&machine).await?;
+    }
     let producer = Producer::start(
         Sources {
             entry,
             store,
-            machines,
             sample: || async { None },
             ticks: futures_util::stream::pending(),
             probe_interval: Duration::from_secs(3600),
@@ -745,7 +575,7 @@ pub(crate) async fn open_fixed(
         CancellationToken::new(),
     )
     .await?;
-    Ok((serve(producer, RuntimeChangesRequest::default()), view))
+    Ok(serve(producer, RuntimeChangesRequest::default()))
 }
 
 fn now() -> String {

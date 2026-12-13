@@ -1,12 +1,8 @@
-//! This Machine's link to its Cluster: handles to the Corrosion it runs, held by the planes.
-
 use tokio_util::sync::CancellationToken;
 
-use super::{AdminClient, MachineView, ReplicatedStore, RunningCorrosion};
+use super::{AdminClient, MachineView, ReplicatedStore};
 use crate::machine::RecordOwner;
 
-/// The replicated store and admin client of this Machine's Corrosion, with the store
-/// answering for the Local Machine record's authority.
 #[derive(Clone)]
 pub struct ClusterContext {
     pub replicated: ReplicatedStore,
@@ -24,8 +20,6 @@ impl ClusterContext {
     }
 }
 
-/// Everything a plane needs from the Cluster. It holds handles only: the running
-/// Corrosion stays with the daemon, whose drop stops keeping the container up.
 #[derive(Clone)]
 pub struct ClusterLink {
     pub context: ClusterContext,
@@ -33,15 +27,14 @@ pub struct ClusterLink {
 }
 
 impl ClusterLink {
-    /// The link to the Corrosion `running`, starting the Machines view that stops with
-    /// `shutdown`.
     #[must_use]
     pub fn start(
-        running: &RunningCorrosion,
+        store: ReplicatedStore,
+        admin: AdminClient,
         owner: RecordOwner,
         shutdown: CancellationToken,
     ) -> Self {
-        let context = ClusterContext::new(running.store().clone(), running.admin_client(), owner);
+        let context = ClusterContext::new(store, admin, owner);
         let view = MachineView::start(context.replicated.clone(), shutdown);
         Self { context, view }
     }

@@ -307,7 +307,6 @@ async fn the_withdrawn_runtime_watch_is_unadvertised_and_refused_naming_it() {
 
 #[tokio::test]
 async fn tail_logs_reads_each_target_from_its_live_source_without_the_observer() {
-    use futures_util::StreamExt;
     use ployz_core::{LiveLogTarget, LogsOptions, MachineLogService, TailLogsRequest};
     let tail = |target| {
         Request::new(
@@ -350,14 +349,11 @@ async fn tail_logs_reads_each_target_from_its_live_source_without_the_observer()
         .await
         .expect_err("an unknown Container has no live logs");
     assert_eq!(error.code(), Code::NotFound);
-    let mut corrosion = service
+    let error = service
         .tail_logs(tail(LiveLogTarget::Machine(MachineLogService::Corrosion)))
         .await
-        .unwrap()
-        .into_inner();
-    tokio::time::timeout(std::time::Duration::from_secs(5), corrosion.next())
-        .await
-        .expect("Corrosion logs answer from Docker");
+        .expect_err("the mesh pilot has no Corrosion process");
+    assert_eq!(error.code(), Code::FailedPrecondition);
     let paths: Vec<String> = fake
         .requests
         .lock()
@@ -375,13 +371,6 @@ async fn tail_logs_reads_each_target_from_its_live_source_without_the_observer()
         !paths
             .iter()
             .any(|path| path.ends_with(&format!("/containers/{missing}/logs"))),
-        "{paths:?}"
-    );
-    assert!(
-        paths.iter().any(|path| path.ends_with(&format!(
-            "/containers/{}/logs",
-            ployzd_core::corrosion::DEFAULT_CONTAINER_NAME
-        ))),
         "{paths:?}"
     );
     let _ = std::fs::remove_dir_all(outside_dir);
@@ -1463,7 +1452,7 @@ mod ingress_doors {
         };
         let (data_dir, store, _without_cluster, _fake, runtime, cluster) =
             fake_docker_service_sealing("ployzd-doors-declared").await;
-        let (replicated, task) = identity_store(corrosion_db()).await;
+        let replicated = identity_store(corrosion_db());
         let mut service = MachineService::with_cluster(
             store,
             Some((
@@ -1540,7 +1529,6 @@ mod ingress_doors {
         assert_eq!(std::fs::read(&token).unwrap(), b"cf-token");
         assert!(connector_running().await);
 
-        task.abort();
         runtime.machine_files().remove_tunnel_token().unwrap();
         std::fs::remove_dir_all(data_dir).unwrap();
     }
@@ -7572,7 +7560,6 @@ mod read_live_routes {
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::{Path, PathBuf};
 
-    use futures_util::{SinkExt, StreamExt};
     use std::net::{IpAddr, SocketAddr};
     use std::sync::Arc;
 
@@ -7581,39 +7568,20 @@ mod read_live_routes {
         RouteQuestion, Routed, RpcError,
     };
     use ployz_decide::caddy_load::RouteEvidence;
-    use serde_json::{Value, json};
-    use tokio::net::UnixListener;
+    use serde_json::json;
     use tokio::sync::watch;
-    use tokio_util::codec::LengthDelimitedCodec;
 
     use super::*;
     use ployzd_core::corrosion::{
-        AdminClient, ApiClient, MachineView, ReplicatedStore,
-        fake_cluster::{corrosion_db, identity_store},
+        AdminClient, MachineView,
+        fake_cluster::{FakeCluster, corrosion_db, identity_store},
     };
     use ployzd_core::ingress::PublishedRoutes;
     use ployzd_core::live_routes::{LiveRoutes, Published, Waits};
 
-    fn admin_socket(dir: &Path, states: Vec<Value>) -> PathBuf {
-        let path = dir.join(format!("admin-{}.sock", MachineId::random()));
-        let listener = UnixListener::bind(&path).unwrap();
-        tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                let mut framed = LengthDelimitedCodec::builder()
-                    .big_endian()
-                    .length_field_length(4)
-                    .new_framed(stream);
-                framed.next().await;
-                for state in &states {
-                    let frame = serde_json::to_vec(&json!({ "Json": state })).unwrap();
-                    framed.send(frame.into()).await.unwrap();
-                }
-                framed
-                    .send(serde_json::to_vec(&json!("Success")).unwrap().into())
-                    .await
-                    .unwrap();
-            }
-        });
+    fn sample(dir: &Path) -> PathBuf {
+        let path = dir.join("paths.json");
+        std::fs::write(&path, r#"{"membership":{},"rtts":[]}"#).unwrap();
         path
     }
 
@@ -7650,11 +7618,8 @@ mod read_live_routes {
         local
     }
 
-    pub(super) async fn serve(
-        dir: &Path,
-        rows: &[Machine],
-    ) -> (MachineService, tokio::task::JoinHandle<()>) {
-        let (replicated, task): (ReplicatedStore, _) = identity_store(corrosion_db()).await;
+    pub(super) async fn serve(dir: &Path, rows: &[Machine]) -> MachineService {
+        let replicated = identity_store(corrosion_db());
         for row in rows {
             replicated
                 .machine_publication()
@@ -7667,11 +7632,10 @@ mod read_live_routes {
         local
             .trust_members(rows.iter().map(Into::into).collect())
             .unwrap();
-        let service = MachineService::with_cluster(
+        MachineService::with_cluster(
             RecordOwner::spawn(local).unwrap(),
-            Some((replicated, AdminClient::new(admin_socket(dir, Vec::new())))),
-        );
-        (service, task)
+            Some((replicated, AdminClient::new(sample(dir)))),
+        )
     }
 
     fn api() -> QualifiedService {
@@ -7720,24 +7684,13 @@ mod read_live_routes {
     async fn a_batch_read_while_the_store_stalls_answers_unavailable() {
         let dir = std::env::temp_dir().join(format!("ployzd-routes-{}", MachineId::random()));
         std::fs::create_dir_all(&dir).unwrap();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let corrosion = tokio::spawn(async move {
-            axum::serve(
-                listener,
-                axum::Router::new().route(
-                    "/v1/queries",
-                    axum::routing::post(std::future::pending::<axum::body::Body>),
-                ),
-            )
-            .await
-            .unwrap();
-        });
-        let replicated = ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap());
+        let cluster = FakeCluster::start();
+        let _hold = cluster.hold_query("SELECT id, info FROM machines ORDER BY name", 1);
+        let replicated = cluster.store();
         let service = reading(
             MachineService::with_cluster(
                 RecordOwner::spawn(enrolled(&dir)).unwrap(),
-                Some((replicated, AdminClient::new(admin_socket(&dir, Vec::new())))),
+                Some((replicated, AdminClient::new(sample(&dir)))),
             ),
             BTreeMap::new(),
         );
@@ -7748,7 +7701,6 @@ mod read_live_routes {
             panic!("a stalled store answers no routes");
         };
         assert_eq!(error.code, RpcErrorCode::Unavailable, "{error:?}");
-        corrosion.abort();
     }
 
     #[tokio::test]
@@ -7756,8 +7708,7 @@ mod read_live_routes {
         let dir = std::env::temp_dir().join(format!("ployzd-routes-{}", MachineId::random()));
         std::fs::create_dir_all(&dir).unwrap();
         let (first, second, third) = (row('1', 11), row('2', 12), row('3', 13));
-        let (mut service, task) =
-            serve(&dir, &[first.clone(), second.clone(), third.clone()]).await;
+        let mut service = serve(&dir, &[first.clone(), second.clone(), third.clone()]).await;
         let shutdown = tokio_util::sync::CancellationToken::new();
         let machines = MachineView::start(
             service.local().replicated().unwrap().clone(),
@@ -7831,7 +7782,6 @@ mod read_live_routes {
         );
         assert!(read.complete, "{read:?}");
         shutdown.cancel();
-        task.abort();
         std::fs::remove_dir_all(dir).ok();
     }
 }
@@ -8159,7 +8109,7 @@ mod cluster_name {
     async fn a_set_name_is_read_back_and_a_rename_replaces_it() {
         let dir = std::env::temp_dir().join(format!("ployzd-name-{}", MachineId::random()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (service, task) = super::read_live_routes::serve(&dir, &[]).await;
+        let service = super::read_live_routes::serve(&dir, &[]).await;
 
         assert_eq!(read(&service).await.name, None);
         for name in ["acme", "beta"] {
@@ -8170,7 +8120,6 @@ mod cluster_name {
             );
             assert_eq!(read(&service).await.name, name);
         }
-        task.abort();
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -8219,7 +8168,7 @@ mod cluster_doors {
     async fn a_known_set_is_declared_and_answered_back() {
         let dir = std::env::temp_dir().join(format!("ployzd-doors-{}", MachineId::random()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (service, task) = super::read_live_routes::serve(&dir, &[]).await;
+        let service = super::read_live_routes::serve(&dir, &[]).await;
 
         for doors in [IngressDoors::tunnel(), IngressDoors::closed()] {
             let response = declare(&service, doors.clone()).await;
@@ -8234,7 +8183,6 @@ mod cluster_doors {
             );
             assert_eq!(declared, ClusterDoorsDeclared { doors });
         }
-        task.abort();
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -8242,7 +8190,7 @@ mod cluster_doors {
     async fn a_door_this_release_does_not_know_is_refused_and_nothing_is_declared() {
         let dir = std::env::temp_dir().join(format!("ployzd-doors-{}", MachineId::random()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (service, task) = super::read_live_routes::serve(&dir, &[]).await;
+        let service = super::read_live_routes::serve(&dir, &[]).await;
         let unknown: IngressDoors = serde_json::from_str(r#"["tunnel","warp"]"#).unwrap();
 
         let response = declare(&service, unknown).await;
@@ -8256,7 +8204,6 @@ mod cluster_doors {
             Some(&serde_json::json!(ployz_core::SET_CLUSTER_DOORS_CAPABILITY))
         );
         assert_eq!(service.local.declared_doors().await, None);
-        task.abort();
         std::fs::remove_dir_all(dir).ok();
     }
 }
@@ -8292,7 +8239,7 @@ async fn served_capabilities_match_a_contract_with_every_group() {
     let store = RecordOwner::spawn(LocalMachineStore::open(root.join("data")).unwrap()).unwrap();
     let (containers, _) =
         ployzd_core::docker::test_support::fake_runtime_with(Default::default()).await;
-    let (replicated, server) = ployzd_core::corrosion::fake_cluster::store().await;
+    let replicated = ployzd_core::corrosion::fake_cluster::store();
     let contract = MachineService::with_cluster(
         store,
         Some((
@@ -8313,7 +8260,6 @@ async fn served_capabilities_match_a_contract_with_every_group() {
     .unwrap()
     .decode::<op::DescribeContract>()
     .unwrap();
-    server.abort();
     let _ = std::fs::remove_dir_all(root);
 
     let advertised: std::collections::BTreeSet<String> = contract

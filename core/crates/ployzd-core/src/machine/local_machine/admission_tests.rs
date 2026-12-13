@@ -686,7 +686,7 @@ async fn a_checked_start_answers_as_a_start_and_keeps_nothing() {
 #[tokio::test]
 async fn an_unsigned_create_under_a_name_that_ran_signed_is_refused() {
     let fixture = fixture().await;
-    let (replicated, _server) = crate::corrosion::fake_cluster::store().await;
+    let replicated = crate::corrosion::fake_cluster::store();
     let machine = fixture.machine.clone().with_cluster(Some((
         replicated.clone(),
         crate::corrosion::AdminClient::new("/no/such/admin.sock"),
@@ -1225,7 +1225,7 @@ async fn an_ended_session_removes_no_server_and_its_end_resends_harmlessly() {
 async fn a_removal_a_member_admitted_live_still_removes_after_its_session_ends() {
     use ployz_core::authority::{OwnSession, RemovalApproval, RemovalTerms};
     let fixture = fixture().await;
-    let (replicated, _server) = crate::corrosion::fake_cluster::store().await;
+    let replicated = crate::corrosion::fake_cluster::store();
     let machine = fixture.machine.clone().with_cluster(Some((
         replicated,
         crate::corrosion::AdminClient::new("/no/admin"),
@@ -1305,7 +1305,7 @@ async fn end(operator: &LocalMachine, grant: &Signed<ployz_core::authority::Sess
 #[tokio::test]
 async fn a_version_admitted_in_its_session_is_placed_again_after_it_ends_and_a_replay_is_not() {
     let fixture = fixture().await;
-    let (replicated, _server) = crate::corrosion::fake_cluster::store().await;
+    let replicated = crate::corrosion::fake_cluster::store();
     let machine = fixture.machine.clone().with_cluster(Some((
         replicated,
         crate::corrosion::AdminClient::new("/no/admin"),
@@ -1375,7 +1375,7 @@ async fn a_version_admitted_in_its_session_is_placed_again_after_it_ends_and_a_r
 #[tokio::test]
 async fn a_deploy_signed_again_after_a_session_lapsed_admits_beside_the_lapsed_version() {
     let fixture = fixture().await;
-    let (replicated, _server) = crate::corrosion::fake_cluster::store().await;
+    let replicated = crate::corrosion::fake_cluster::store();
     let machine = fixture.machine.clone().with_cluster(Some((
         replicated,
         crate::corrosion::AdminClient::new("/no/admin"),

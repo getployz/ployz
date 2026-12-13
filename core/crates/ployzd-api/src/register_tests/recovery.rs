@@ -18,31 +18,21 @@ use ployzd_core::sealing_key::SealingKey;
 pub(super) async fn awaiting(
     expected: SealingPublicKey,
     backup: Option<SealingKeyBackup>,
-) -> (
-    LocalMachine,
-    ReplicatedStore,
-    std::path::PathBuf,
-    tokio::task::JoinHandle<()>,
-) {
-    let (local, replicated, data_dir, server) = seeded(expected, backup).await;
+) -> (LocalMachine, ReplicatedStore, std::path::PathBuf) {
+    let (local, replicated, data_dir) = seeded(expected, backup).await;
     replicated
         .publish_sealing_awaits_recovery(expected)
         .await
         .unwrap();
-    (local, replicated, data_dir, server)
+    (local, replicated, data_dir)
 }
 
 /// A founder seeded for recovery whose publisher has not replicated the awaits marker.
 async fn seeded(
     expected: SealingPublicKey,
     backup: Option<SealingKeyBackup>,
-) -> (
-    LocalMachine,
-    ReplicatedStore,
-    std::path::PathBuf,
-    tokio::task::JoinHandle<()>,
-) {
-    let (replicated, server) = fake_cluster::store_with_subscriptions().await;
+) -> (LocalMachine, ReplicatedStore, std::path::PathBuf) {
+    let replicated = fake_cluster::store();
     let data_dir = std::env::temp_dir().join(format!(
         "ployzd-recover-{}",
         ployz_core::MachineId::random()
@@ -78,7 +68,7 @@ async fn seeded(
         replicated.clone(),
         AdminClient::new("/no/such/ployz-admin.sock"),
     )));
-    (local, replicated, data_dir, server)
+    (local, replicated, data_dir)
 }
 
 fn wrap(local: &LocalMachine, code: &RecoveryCode) -> ployz_core::SealingKeyWrapped {
@@ -111,12 +101,12 @@ fn held(data_dir: &std::path::Path) -> Option<SealingPublicKey> {
 
 #[tokio::test]
 async fn a_wrapped_key_recovers_onto_a_founder_awaiting_it_and_is_published() {
-    let (holder, _, _, holder_dir, holder_server) = participating().await;
+    let (holder, _, _, holder_dir) = participating().await;
     let code = RecoveryCode::generate();
     let wrapped = wrap(&holder, &code);
     assert_eq!(Some(wrapped.public_key), held(&holder_dir));
 
-    let (recoverer, replicated, dir, server) = awaiting(wrapped.public_key, None).await;
+    let (recoverer, replicated, dir) = awaiting(wrapped.public_key, None).await;
     assert_eq!(held(&dir), None);
 
     let recovered = recover(&recoverer, &code, Some(wrapped.backup))
@@ -129,8 +119,6 @@ async fn a_wrapped_key_recovers_onto_a_founder_awaiting_it_and_is_published() {
         replicated.sealing_public_key().await.unwrap(),
         Some(wrapped.public_key)
     );
-    holder_server.abort();
-    server.abort();
     let _ = std::fs::remove_dir_all(holder_dir);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -141,8 +129,7 @@ async fn the_published_row_follows_what_the_machine_holds_of_the_sealing_key() {
 
     let key = SealingKey::generate();
     let code = RecoveryCode::generate();
-    let (local, replicated, dir, server) =
-        awaiting(key.public_key(), Some(back_up(&key, &code))).await;
+    let (local, replicated, dir) = awaiting(key.public_key(), Some(back_up(&key, &code))).await;
     let id = local.owner().record().id();
     let shutdown = tokio_util::sync::CancellationToken::new();
     let view = ployzd_core::corrosion::MachineView::start(replicated.clone(), shutdown.clone());
@@ -184,7 +171,6 @@ async fn the_published_row_follows_what_the_machine_holds_of_the_sealing_key() {
 
     shutdown.cancel();
     publisher.await.unwrap().unwrap();
-    server.abort();
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -192,14 +178,13 @@ async fn the_published_row_follows_what_the_machine_holds_of_the_sealing_key() {
 async fn a_founder_recovers_from_the_backup_it_was_founded_with() {
     let key = SealingKey::generate();
     let code = RecoveryCode::generate();
-    let (local, _, dir, server) = awaiting(key.public_key(), Some(back_up(&key, &code))).await;
+    let (local, _, dir) = awaiting(key.public_key(), Some(back_up(&key, &code))).await;
 
     assert_eq!(
         recover(&local, &code, None).await.unwrap(),
         key.public_key()
     );
     assert_eq!(held(&dir), Some(key.public_key()));
-    server.abort();
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -207,8 +192,7 @@ async fn a_founder_recovers_from_the_backup_it_was_founded_with() {
 async fn a_founder_recovers_before_its_awaits_marker_replicates() {
     let key = SealingKey::generate();
     let code = RecoveryCode::generate();
-    let (local, replicated, dir, server) =
-        seeded(key.public_key(), Some(back_up(&key, &code))).await;
+    let (local, replicated, dir) = seeded(key.public_key(), Some(back_up(&key, &code))).await;
     assert_eq!(replicated.sealing_awaits_recovery().await.unwrap(), None);
 
     assert_eq!(
@@ -220,7 +204,6 @@ async fn a_founder_recovers_before_its_awaits_marker_replicates() {
         replicated.sealing_public_key().await.unwrap(),
         Some(key.public_key())
     );
-    server.abort();
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -228,8 +211,7 @@ async fn a_founder_recovers_before_its_awaits_marker_replicates() {
 async fn generate_refuses_on_a_seeded_founder_before_its_awaits_marker_replicates() {
     let key = SealingKey::generate();
     let code = RecoveryCode::generate();
-    let (local, replicated, dir, server) =
-        seeded(key.public_key(), Some(back_up(&key, &code))).await;
+    let (local, replicated, dir) = seeded(key.public_key(), Some(back_up(&key, &code))).await;
     assert_eq!(replicated.sealing_awaits_recovery().await.unwrap(), None);
 
     let generated = local
@@ -251,7 +233,6 @@ async fn generate_refuses_on_a_seeded_founder_before_its_awaits_marker_replicate
         recover(&local, &code, None).await.unwrap(),
         key.public_key()
     );
-    server.abort();
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -259,8 +240,7 @@ async fn generate_refuses_on_a_seeded_founder_before_its_awaits_marker_replicate
 async fn install_refuses_another_key_on_a_seeded_founder_before_its_awaits_marker_replicates() {
     let key = SealingKey::generate();
     let code = RecoveryCode::generate();
-    let (local, replicated, dir, server) =
-        seeded(key.public_key(), Some(back_up(&key, &code))).await;
+    let (local, replicated, dir) = seeded(key.public_key(), Some(back_up(&key, &code))).await;
     assert_eq!(replicated.sealing_awaits_recovery().await.unwrap(), None);
     let (holder_dir, holder_store, holder) = open_store("ployzd-recover-holder");
     replicated.publish_local_machine(&holder).await.unwrap();
@@ -312,7 +292,6 @@ async fn install_refuses_another_key_on_a_seeded_founder_before_its_awaits_marke
         recover(&local, &code, None).await.unwrap(),
         key.public_key()
     );
-    server.abort();
     let _ = std::fs::remove_dir_all(holder_dir);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -321,8 +300,7 @@ async fn install_refuses_another_key_on_a_seeded_founder_before_its_awaits_marke
 async fn a_seeded_founder_reports_awaits_recovery_before_its_awaits_marker_replicates() {
     let key = SealingKey::generate();
     let code = RecoveryCode::generate();
-    let (local, replicated, dir, server) =
-        seeded(key.public_key(), Some(back_up(&key, &code))).await;
+    let (local, replicated, dir) = seeded(key.public_key(), Some(back_up(&key, &code))).await;
     assert_eq!(replicated.sealing_awaits_recovery().await.unwrap(), None);
 
     assert_eq!(
@@ -331,7 +309,6 @@ async fn a_seeded_founder_reports_awaits_recovery_before_its_awaits_marker_repli
             public_key: key.public_key()
         })
     );
-    server.abort();
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -340,8 +317,7 @@ async fn install_refuses_to_publish_a_held_key_on_a_seeded_founder_before_its_aw
  {
     let key = SealingKey::generate();
     let code = RecoveryCode::generate();
-    let (local, replicated, dir, server) =
-        seeded(key.public_key(), Some(back_up(&key, &code))).await;
+    let (local, replicated, dir) = seeded(key.public_key(), Some(back_up(&key, &code))).await;
     assert_eq!(replicated.sealing_awaits_recovery().await.unwrap(), None);
     let other = SealingKey::generate();
     let other_key = other.public_key();
@@ -386,7 +362,6 @@ async fn install_refuses_to_publish_a_held_key_on_a_seeded_founder_before_its_aw
         replicated.sealing_public_key().await.unwrap(),
         Some(key.public_key())
     );
-    server.abort();
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -394,7 +369,7 @@ async fn install_refuses_to_publish_a_held_key_on_a_seeded_founder_before_its_aw
 async fn refused_recoveries_keep_no_key_and_publish_nothing() {
     let key = SealingKey::generate();
     let code = RecoveryCode::generate();
-    let (local, replicated, dir, server) = awaiting(key.public_key(), None).await;
+    let (local, replicated, dir) = awaiting(key.public_key(), None).await;
 
     let wrong_code = recover(
         &local,
@@ -427,13 +402,12 @@ async fn refused_recoveries_keep_no_key_and_publish_nothing() {
     ));
     assert_eq!(held(&dir), None);
     assert_eq!(replicated.sealing_public_key().await.unwrap(), None);
-    server.abort();
     let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test]
 async fn a_holder_still_checks_the_code_against_its_own_key() {
-    let (holder, replicated, _, dir, server) = participating().await;
+    let (holder, replicated, _, dir) = participating().await;
     let code = RecoveryCode::generate();
     let wrapped = wrap(&holder, &code);
     replicated
@@ -456,13 +430,12 @@ async fn a_holder_still_checks_the_code_against_its_own_key() {
         wrapped.public_key
     );
     assert_eq!(held(&dir), Some(wrapped.public_key));
-    server.abort();
     let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test]
 async fn a_machine_holding_another_key_refuses_to_replace_it() {
-    let (holder, replicated, _, dir, server) = participating().await;
+    let (holder, replicated, _, dir) = participating().await;
     let own = held(&dir).unwrap();
     let named = SealingKey::generate();
     let code = RecoveryCode::generate();
@@ -479,13 +452,12 @@ async fn a_machine_holding_another_key_refuses_to_replace_it() {
             if held == own && recovered == named.public_key()
     ));
     assert_eq!(held(&dir), Some(own));
-    server.abort();
     let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test]
 async fn a_cluster_that_names_no_key_has_nothing_to_recover() {
-    let (holder, _, _, dir, server) = participating().await;
+    let (holder, _, _, dir) = participating().await;
     let code = RecoveryCode::generate();
     let wrapped = wrap(&holder, &code);
 
@@ -493,7 +465,6 @@ async fn a_cluster_that_names_no_key_has_nothing_to_recover() {
         recover(&holder, &code, Some(wrapped.backup)).await,
         Err(LocalMachineError::Recovery(RecoveryError::NothingAwaited))
     ));
-    server.abort();
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -509,7 +480,7 @@ fn routed<T>(body: T, cloud_routed: bool) -> Request<T> {
 
 #[tokio::test]
 async fn the_management_tunnel_never_carries_a_recovery_code() {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let (dir, store, founder) = open_store("ployzd-recover-routed");
     replicated.publish_local_machine(&founder).await.unwrap();
     let service = machine_service(store, replicated, None);
@@ -552,13 +523,12 @@ async fn the_management_tunnel_never_carries_a_recovery_code() {
         .decode::<op::WrapSealingKey>()
         .unwrap();
     assert_eq!(Some(direct.public_key), held(&dir));
-    server.abort();
     let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test]
 async fn the_cloud_slot_needs_full_access_to_wrap_or_recover() {
-    let (replicated, cluster) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let (dir, store, founder) = open_store("ployzd-recover-scope");
     replicated.publish_local_machine(&founder).await.unwrap();
     let api = MachineApi::from_local(machine_service(store, replicated, None));
@@ -610,6 +580,5 @@ async fn the_cloud_slot_needs_full_access_to_wrap_or_recover() {
         );
     }
     server.abort();
-    cluster.abort();
     let _ = std::fs::remove_dir_all(dir);
 }

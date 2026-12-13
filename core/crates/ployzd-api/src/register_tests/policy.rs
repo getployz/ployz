@@ -4,7 +4,7 @@ use super::*;
 
 #[tokio::test]
 async fn registration_publishes_initial_policy_and_join_persists_it() {
-    let (entry, replicated, _founder, data_dir, server) = participating().await;
+    let (entry, replicated, _founder, data_dir) = participating().await;
     let joiner_dir =
         std::env::temp_dir().join(format!("ployzd-policy-join-{}", MachineId::random()));
     let joiner_store = LocalMachineStore::open(&joiner_dir).unwrap();
@@ -67,7 +67,6 @@ async fn registration_publishes_initial_policy_and_join_persists_it() {
     assert_eq!(persisted.accepts_builds, expected.accepts_builds);
     assert_eq!(persisted.accepts_services, expected.accepts_services);
     assert_eq!(persisted.accepts_ingress, expected.accepts_ingress);
-    server.abort();
     drop(entry);
     let _ = std::fs::remove_dir_all(data_dir);
     let _ = std::fs::remove_dir_all(joiner_dir);
@@ -78,7 +77,7 @@ async fn registration_publishes_initial_policy_and_join_persists_it() {
 /// a person approved, so a changed policy for the same Machine is refused and the row stays.
 #[tokio::test]
 async fn a_registration_writes_no_identity_and_a_changed_policy_is_refused() {
-    let (local, replicated, data_dir, server) = sqlite_entry("ployzd-register-policy").await;
+    let (local, replicated, data_dir) = sqlite_entry("ployzd-register-policy").await;
     let mut wire = serde_json::to_value(RegisterRequest {
         join_approval: None,
         join_confirmation: None,
@@ -123,7 +122,6 @@ async fn a_registration_writes_no_identity_and_a_changed_policy_is_refused() {
         replicated.machine(assigned.id.as_str()).await.unwrap(),
         Some(assigned)
     );
-    server.abort();
     drop(local);
     let _ = std::fs::remove_dir_all(data_dir);
 }

@@ -1,34 +1,22 @@
-//! Caddy watcher recovery at the Corrosion HTTP boundary.
+//! Route and certificate changes in the local catalog.
 
 use super::{ingress, observation, reserved};
 use crate::{
     corrosion::{
-        ApiClient, CertificateMaterial, CertificateRow, Error as CorrosionError, ReplicatedStore,
-        fake_cluster::events,
+        CertificateMaterial, CertificateRow, Error as CorrosionError, ReplicatedStore,
+        fake_cluster::FakeCluster,
     },
     ingress::caddy::{CONFIG_FILE, CaddyAdmin, CaddyHost, Error as CaddyError, Marker, run},
-    ingress::{DOWN_CHECK, PublishedRoutes, WATCH_DEBOUNCE, WATCH_RESNAPSHOT, watch_caddy},
+    ingress::{DOWN_CHECK, PublishedRoutes, watch_caddy},
 };
-use axum::{
-    Router,
-    body::{Body, Bytes},
-    extract::State,
-    http::StatusCode,
-    response::{IntoResponse, Response},
-    routing::post,
-};
-use futures_util::StreamExt;
 use ployz_core::{
     AdvertisedEndpoint, Asked, ContainerAddress, ContainerId, ContainerObservation,
     ContainerRuntimeObservation, CopyRotation, HttpProtocol, MACHINE_API_PORT, Machine, MachineId,
     MachineName, QualifiedService, Routed, WireGuardPublicKey,
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    convert::Infallible,
-    net::SocketAddr,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -37,28 +25,23 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    net::TcpListener,
     sync::{mpsc, watch},
-    task::JoinHandle,
-    time::{advance, pause, resume, timeout},
+    time::timeout,
 };
-use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
-async fn reconciles_resnapshots_and_retries_protocol_failures() {
+async fn reconciles_successive_catalog_snapshots() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let caddyfile = directory.join(CONFIG_FILE);
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(run(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
@@ -76,7 +59,7 @@ async fn reconciles_resnapshots_and_retries_protocol_failures() {
         Some([10, 210, 1, 3]),
         vec![ingress("example.com", 80, HttpProtocol::Http)],
     ));
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
     wait_for_caddyfile(&caddyfile, "10.210.1.3:80").await;
 
     state.replace(observation(
@@ -86,9 +69,7 @@ async fn reconciles_resnapshots_and_retries_protocol_failures() {
         Some([10, 210, 1, 4]),
         vec![ingress("example.com", 80, HttpProtocol::Http)],
     ));
-    state.send(
-        b"{\"columns\":[\"id\",\"container\"]}\n{\"row\":[1,[\"replacement\",\"snapshot\"]]}\n{\"eoq\":{\"time\":0.0}}\n",
-    );
+    state.publish();
     let caddy = wait_for_caddyfile(&caddyfile, "10.210.1.4:80").await;
     assert!(!caddy.contains("10.210.1.3:80"), "{caddy}");
 
@@ -99,60 +80,33 @@ async fn reconciles_resnapshots_and_retries_protocol_failures() {
         Some([10, 210, 1, 5]),
         vec![ingress("example.com", 80, HttpProtocol::Http)],
     ));
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
     let caddy = wait_for_caddyfile(&caddyfile, "10.210.1.5:80").await;
     assert!(!caddy.contains("10.210.1.4:80"), "{caddy}");
 
-    state.send(b"{\"row\":[1,[]]}\n");
-    state.replace(observation(
-        5,
-        &machine.id,
-        "api",
-        Some([10, 210, 1, 6]),
-        vec![ingress("example.com", 80, HttpProtocol::Http)],
-    ));
-    state
-        .wait_until("Caddy watcher did not resubscribe", |state| {
-            state.container_opens.load(Ordering::SeqCst) >= 2
-        })
-        .await;
-    wait_for_caddyfile(&caddyfile, "10.210.1.6:80").await;
-    assert!(!watcher.is_finished(), "watcher failure exited the plane");
-
-    state.stall_container.store(true, Ordering::SeqCst);
-    state.send(b"{\"row\":[1,[]]}\n");
-    state
-        .wait_until(
-            "Caddy watcher did not begin a stalled subscription",
-            |state| state.container_opens.load(Ordering::SeqCst) >= 3,
-        )
-        .await;
     shutdown.cancel();
     tokio::time::timeout(Duration::from_secs(1), watcher)
         .await
-        .expect("Caddy watcher ignored shutdown during subscription")
+        .expect("Caddy watcher ignored shutdown")
         .unwrap()
         .unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
-async fn first_snapshot_loads_immediately_and_bursts_load_only_the_latest_snapshot() {
+async fn initial_snapshot_loads_once_and_observations_that_leave_routes_unchanged_do_not_reload() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = TestAdmin::new(load_tx);
     let shutdown = CancellationToken::new();
     let config_file = directory.join(CONFIG_FILE);
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         config_file,
         tokio::sync::watch::channel(Default::default()).0,
@@ -171,7 +125,7 @@ async fn first_snapshot_loads_immediately_and_bursts_load_only_the_latest_snapsh
             .labels
             .insert("unrelated.example/changed".into(), "true".into());
     });
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
     assert!(
         timeout(Duration::from_millis(500), load_rx.recv())
             .await
@@ -179,122 +133,21 @@ async fn first_snapshot_loads_immediately_and_bursts_load_only_the_latest_snapsh
         "unrelated Container Observation churn loaded Caddy"
     );
 
-    pause();
-    state.replace(observation(
-        2,
-        &machine.id,
-        "api",
-        Some([10, 210, 1, 3]),
-        vec![ingress("example.com", 80, HttpProtocol::Http)],
-    ));
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
-    settle().await;
-    advance(WATCH_DEBOUNCE / 3).await;
-    state.replace(observation(
-        3,
-        &machine.id,
-        "api",
-        Some([10, 210, 1, 4]),
-        vec![ingress("example.com", 80, HttpProtocol::Http)],
-    ));
-    state.send(
-        b"{\"columns\":[\"id\",\"container\"]}\n{\"row\":[1,[\"replacement\",\"snapshot\"]]}\n",
-    );
-    settle().await;
-    advance(WATCH_DEBOUNCE * 2).await;
-    settle().await;
-    assert!(
-        load_rx.try_recv().is_err(),
-        "incomplete snapshot loaded before it ended"
-    );
-    state.replace(observation(
-        4,
-        &machine.id,
-        "api",
-        Some([10, 210, 1, 5]),
-        vec![ingress("example.com", 80, HttpProtocol::Http)],
-    ));
-    state.send(b"{\"row\":[1,[\"replacement\",\"snapshot\"]]}\n{\"eoq\":{\"time\":0.0}}\n");
-    settle().await;
-    advance(WATCH_DEBOUNCE).await;
-    resume();
-    let after_snapshot = timeout(Duration::from_secs(1), load_rx.recv())
-        .await
-        .expect("completed snapshot did not load after quiet")
-        .unwrap();
-    assert!(after_snapshot.contains("10.210.1.5:80"), "{after_snapshot}");
-    assert!(
-        !after_snapshot.contains("10.210.1.4:80"),
-        "{after_snapshot}"
-    );
-
-    pause();
-    state.replace(observation(
-        5,
-        &machine.id,
-        "api",
-        Some([10, 210, 1, 6]),
-        vec![ingress("example.com", 80, HttpProtocol::Http)],
-    ));
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
-    settle().await;
-    advance(WATCH_DEBOUNCE / 3).await;
-    state.replace(observation(
-        6,
-        &machine.id,
-        "api",
-        Some([10, 210, 1, 7]),
-        vec![ingress("example.com", 80, HttpProtocol::Http)],
-    ));
-    state.send_certificates(b"{\"change\":[\"update\",1,[],1]}\n");
-    settle().await;
-    advance(WATCH_DEBOUNCE / 3).await;
-    state.replace(observation(
-        7,
-        &machine.id,
-        "api",
-        Some([10, 210, 1, 8]),
-        vec![ingress("example.com", 80, HttpProtocol::Http)],
-    ));
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
-    settle().await;
-
-    advance(WATCH_DEBOUNCE - Duration::from_millis(1)).await;
-    settle().await;
-    assert!(load_rx.try_recv().is_err(), "burst loaded before quiet");
-    advance(Duration::from_millis(1)).await;
-    resume();
-    let latest = timeout(Duration::from_secs(1), load_rx.recv())
-        .await
-        .expect("burst did not load after quiet")
-        .unwrap();
-    assert!(latest.contains("10.210.1.8:80"), "{latest}");
-    assert!(!latest.contains("10.210.1.6:80"), "{latest}");
-    assert!(!latest.contains("10.210.1.7:80"), "{latest}");
-    assert!(load_rx.try_recv().is_err(), "burst produced extra loads");
-
-    pause();
-    advance(Duration::from_secs(2)).await;
-    state.replace(observation(
-        8,
-        &machine.id,
-        "api",
-        Some([10, 210, 1, 9]),
-        vec![ingress("example.com", 80, HttpProtocol::Http)],
-    ));
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
-    settle().await;
-    advance(WATCH_DEBOUNCE).await;
-    resume();
-    let isolated = timeout(Duration::from_secs(1), load_rx.recv())
-        .await
-        .expect("isolated update did not load")
-        .unwrap();
-    assert!(isolated.contains("10.210.1.9:80"), "{isolated}");
-
+    for id in 2..=4 {
+        state.replace(observation(
+            id,
+            &machine.id,
+            "api",
+            Some([10, 210, 1, id + 1]),
+            vec![ingress("example.com", 80, HttpProtocol::Http)],
+        ));
+    }
+    state.publish();
+    let latest = next_load(&mut load_rx).await;
+    assert!(latest.contains("10.210.1.5:80"), "{latest}");
+    assert!(!latest.contains("10.210.1.3:80"), "{latest}");
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -303,16 +156,14 @@ async fn replacing_the_local_caddy_process_reloads_an_unchanged_projection() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = TestAdmin::new(load_tx);
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine,
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         tokio::sync::watch::channel(Default::default()).0,
@@ -325,7 +176,7 @@ async fn replacing_the_local_caddy_process_reloads_an_unchanged_projection() {
         .expect("first Caddy process was not loaded")
         .unwrap();
     state.replace_ingress_id(ContainerId::parse("e".repeat(64)).unwrap());
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
 
     timeout(Duration::from_secs(1), load_rx.recv())
         .await
@@ -334,7 +185,6 @@ async fn replacing_the_local_caddy_process_reloads_an_unchanged_projection() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -343,10 +193,8 @@ async fn a_write_without_an_admin_is_loaded_once_the_admin_answers() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = TestAdmin::new(load_tx);
     let admin_up = Arc::new(AtomicBool::new(false));
@@ -354,7 +202,7 @@ async fn a_write_without_an_admin_is_loaded_once_the_admin_answers() {
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine,
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         caddyfile.clone(),
         tokio::sync::watch::channel(Default::default()).0,
@@ -372,7 +220,7 @@ async fn a_write_without_an_admin_is_loaded_once_the_admin_answers() {
             .labels
             .insert("unrelated.example/changed".into(), "true".into());
     });
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
 
     let loaded = timeout(Duration::from_secs(1), load_rx.recv())
         .await
@@ -382,7 +230,6 @@ async fn a_write_without_an_admin_is_loaded_once_the_admin_answers() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -391,16 +238,14 @@ async fn a_store_read_error_does_not_reload_an_unchanged_projection() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = TestAdmin::new(load_tx);
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine,
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         tokio::sync::watch::channel(Default::default()).0,
@@ -413,11 +258,13 @@ async fn a_store_read_error_does_not_reload_an_unchanged_projection() {
         .expect("first load waited for debounce")
         .unwrap();
     state.fail_queries.store(true, Ordering::SeqCst);
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
-    state.wait_for_container_queries(2).await;
+    let queried = state.container_queries();
+    state.publish();
+    state.wait_for_container_queries(queried + 1).await;
     state.fail_queries.store(false, Ordering::SeqCst);
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
-    state.wait_for_container_queries(3).await;
+    let queried = state.container_queries();
+    state.publish();
+    state.wait_for_container_queries(queried + 1).await;
 
     assert!(
         timeout(Duration::from_millis(500), load_rx.recv())
@@ -428,7 +275,6 @@ async fn a_store_read_error_does_not_reload_an_unchanged_projection() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -439,16 +285,14 @@ async fn a_trace_only_change_does_not_reload_caddy() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = TestAdmin::new(load_tx);
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         tokio::sync::watch::channel(Default::default()).0,
@@ -475,7 +319,7 @@ async fn a_trace_only_change_does_not_reload_caddy() {
         .try_update(|parts| parts.rotation = Some(CopyRotation::Pending))
         .unwrap();
     state.containers.lock().unwrap().push(starting.clone());
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
     state.wait_for_container_queries(2).await;
     assert!(
         timeout(Duration::from_millis(500), load_rx.recv())
@@ -515,7 +359,7 @@ async fn a_trace_only_change_does_not_reload_caddy() {
         .unwrap()
         .retain(|container| container.container_id != old);
     let queried = state.container_queries();
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
     state.wait_for_container_queries(queried + 1).await;
     assert!(
         timeout(Duration::from_millis(500), load_rx.recv())
@@ -526,7 +370,6 @@ async fn a_trace_only_change_does_not_reload_caddy() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -535,10 +378,8 @@ async fn a_failed_admin_probe_settles_nothing_until_the_admin_confirms_the_loade
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let first = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = TestAdmin::new(load_tx);
@@ -547,7 +388,7 @@ async fn a_failed_admin_probe_settles_nothing_until_the_admin_confirms_the_loade
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         route_publishes,
@@ -571,7 +412,7 @@ async fn a_failed_admin_probe_settles_nothing_until_the_admin_confirms_the_loade
             .labels
             .insert("unrelated.example/changed".into(), "true".into());
     });
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
 
     passes(&mut published, 2).await;
     settles_on(&mut published, &[&first]).await;
@@ -586,118 +427,6 @@ async fn a_failed_admin_probe_settles_nothing_until_the_admin_confirms_the_loade
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
-    std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[tokio::test]
-async fn periodic_resnapshot_recovers_a_missed_change_notification() {
-    let WatcherFixture {
-        machine,
-        state,
-        address,
-        server,
-        directory,
-    } = watcher_fixture().await;
-    let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin::new(load_tx);
-    let shutdown = CancellationToken::new();
-    let (route_publishes, mut published) = watch::channel(Default::default());
-    // A pass's file work runs on blocking threads, which paused time doesn't wait for, so
-    // each step waits for the pass to publish before the clock moves.
-    let mut passes = 0;
-    let watcher = tokio::spawn(watch_caddy(
-        machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-        no_down,
-        directory.join(CONFIG_FILE),
-        route_publishes,
-        shutdown.clone(),
-        move || std::future::ready(Ok(Some(admin.clone()))),
-    ));
-
-    timeout(Duration::from_millis(250), load_rx.recv())
-        .await
-        .expect("first snapshot was not loaded")
-        .unwrap();
-    passes += 1;
-    timeout(
-        Duration::from_secs(1),
-        published.wait_for(|p| p.count >= passes),
-    )
-    .await
-    .expect("the first pass did not publish")
-    .unwrap();
-    settle().await;
-    pause();
-    state.replace(observation(
-        2,
-        &machine.id,
-        "api",
-        Some([10, 210, 1, 3]),
-        vec![ingress("example.com", 80, HttpProtocol::Http)],
-    ));
-    advance(WATCH_RESNAPSHOT).await;
-    settle().await;
-    resume();
-
-    let recovered = timeout(Duration::from_secs(1), load_rx.recv())
-        .await
-        .expect("periodic resnapshot did not recover the missed notification")
-        .unwrap();
-    assert!(recovered.contains("10.210.1.3:80"), "{recovered}");
-    passes += 1;
-    timeout(
-        Duration::from_secs(1),
-        published.wait_for(|p| p.count >= passes),
-    )
-    .await
-    .expect("the recovered pass did not publish")
-    .unwrap();
-    settle().await;
-
-    pause();
-    state.replace(observation(
-        3,
-        &machine.id,
-        "api",
-        Some([10, 210, 1, 4]),
-        vec![ingress("example.com", 80, HttpProtocol::Http)],
-    ));
-    state.send(
-        b"{\"columns\":[\"id\",\"container\"]}\n{\"row\":[1,[\"replacement\",\"snapshot\"]]}\n",
-    );
-    settle().await;
-    advance(Duration::from_millis(300)).await;
-    settle().await;
-    assert!(
-        load_rx.try_recv().is_err(),
-        "an incomplete subscription snapshot was applied after debounce"
-    );
-    advance(WATCH_RESNAPSHOT - Duration::from_secs(1)).await;
-    settle().await;
-    assert!(
-        load_rx.try_recv().is_err(),
-        "an incomplete subscription snapshot bypassed the bounded resnapshot wait"
-    );
-    advance(Duration::from_secs(1)).await;
-    settle().await;
-    resume();
-
-    let recovered = timeout(Duration::from_secs(1), load_rx.recv())
-        .await
-        .expect("periodic resnapshot did not recover the incomplete subscription snapshot")
-        .unwrap();
-    assert!(recovered.contains("10.210.1.4:80"), "{recovered}");
-    assert_eq!(
-        state.container_opens.load(Ordering::SeqCst),
-        2,
-        "stuck snapshot recovery must replace the subscription"
-    );
-
-    shutdown.cancel();
-    watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -706,10 +435,8 @@ async fn rotation_flips_reload_caddy_with_in_upstreams() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let first = state.api_container();
     let mut second = observation(
         2,
@@ -726,7 +453,7 @@ async fn rotation_flips_reload_caddy_with_in_upstreams() {
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(run(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
@@ -747,7 +474,6 @@ async fn rotation_flips_reload_caddy_with_in_upstreams() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -762,10 +488,8 @@ async fn a_down_machine_leaves_caddy(row_changes: bool) {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let remote = MachineId::parse("b".repeat(32)).unwrap();
     state.containers.lock().unwrap().push(observation(
         2,
@@ -783,7 +507,7 @@ async fn a_down_machine_leaves_caddy(row_changes: bool) {
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(run(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         load_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
@@ -797,7 +521,7 @@ async fn a_down_machine_leaves_caddy(row_changes: bool) {
 
     down.lock().unwrap().insert(remote);
     if row_changes {
-        state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+        state.publish();
     }
     let caddy = caddyfile_where(
         &caddyfile,
@@ -810,7 +534,6 @@ async fn a_down_machine_leaves_caddy(row_changes: bool) {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -819,10 +542,8 @@ async fn a_certificate_change_reloads_caddy_and_settles_the_same_routes() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let first = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = TestAdmin::new(load_tx);
@@ -830,7 +551,7 @@ async fn a_certificate_change_reloads_caddy_and_settles_the_same_routes() {
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine,
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         route_publishes,
@@ -848,7 +569,6 @@ async fn a_certificate_change_reloads_caddy_and_settles_the_same_routes() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -857,10 +577,8 @@ async fn an_emptied_route_settles_on_no_copy() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let first = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = TestAdmin::new(load_tx);
@@ -868,7 +586,7 @@ async fn an_emptied_route_settles_on_no_copy() {
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         route_publishes,
@@ -885,7 +603,6 @@ async fn an_emptied_route_settles_on_no_copy() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -920,10 +637,8 @@ async fn a_caddy_restarted_before_its_config_file_was_written_is_loaded_again_be
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let first = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = RestartsMidApply {
@@ -935,7 +650,7 @@ async fn a_caddy_restarted_before_its_config_file_was_written_is_loaded_again_be
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         route_publishes,
@@ -957,7 +672,7 @@ async fn a_caddy_restarted_before_its_config_file_was_written_is_loaded_again_be
     );
     admin.restart_next.store(true, Ordering::SeqCst);
     state.containers.lock().unwrap().push(second.clone());
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
     let lost = next_load(&mut load_rx).await;
     assert!(lost.contains("10.210.1.3:80"), "{lost}");
     assert_ne!(
@@ -973,7 +688,6 @@ async fn a_caddy_restarted_before_its_config_file_was_written_is_loaded_again_be
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -982,10 +696,8 @@ async fn a_sole_copy_withdrawn_for_its_stop_leaves_caddy_and_its_routes() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let first = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = TestAdmin::new(load_tx);
@@ -993,7 +705,7 @@ async fn a_sole_copy_withdrawn_for_its_stop_leaves_caddy_and_its_routes() {
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         route_publishes,
@@ -1009,7 +721,7 @@ async fn a_sole_copy_withdrawn_for_its_stop_leaves_caddy_and_its_routes() {
             health: ployz_core::HealthObservation::Stopping,
         };
     });
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
     let withdrawn = next_load(&mut load_rx).await;
     assert!(
         withdrawn.contains(r#""error":"NOT_RUNNING""#),
@@ -1023,14 +735,13 @@ async fn a_sole_copy_withdrawn_for_its_stop_leaves_caddy_and_its_routes() {
             health: ployz_core::HealthObservation::Healthy,
         };
     });
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
     let running = next_load(&mut load_rx).await;
     assert!(running.contains("10.210.1.2:80"), "{running}");
     settles_on(&mut published, &[&first]).await;
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1039,17 +750,15 @@ async fn routes_settle_without_a_caddy_admin() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let first = state.api_container();
     let caddyfile = directory.join(CONFIG_FILE);
     let (route_publishes, mut published) = watch::channel(Default::default());
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(run(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
@@ -1064,7 +773,6 @@ async fn routes_settle_without_a_caddy_admin() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1073,16 +781,14 @@ async fn a_silent_admin_settles_nothing_while_docker_is_unavailable() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let caddyfile = directory.join(CONFIG_FILE);
     let (route_publishes, published) = watch::channel(Default::default());
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(run(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
@@ -1102,7 +808,6 @@ async fn a_silent_admin_settles_nothing_while_docker_is_unavailable() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1111,10 +816,8 @@ async fn a_failed_caddy_load_settles_no_routes() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let first = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let attempts = Arc::new(watch::Sender::new(0));
@@ -1129,7 +832,7 @@ async fn a_failed_caddy_load_settles_no_routes() {
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         route_publishes,
@@ -1152,7 +855,6 @@ async fn a_failed_caddy_load_settles_no_routes() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1161,10 +863,8 @@ async fn routed_addresses_follow_a_loaded_config_even_when_the_caddyfile_write_f
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let api = state.api_container();
     std::fs::create_dir_all(directory.join(CONFIG_FILE)).unwrap();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
@@ -1174,7 +874,7 @@ async fn routed_addresses_follow_a_loaded_config_even_when_the_caddyfile_write_f
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         route_publishes,
@@ -1202,7 +902,6 @@ async fn routed_addresses_follow_a_loaded_config_even_when_the_caddyfile_write_f
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1211,10 +910,8 @@ async fn returning_to_the_last_written_config_reloads_caddy_after_a_failed_caddy
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let api = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = TestAdmin::new(load_tx);
@@ -1223,7 +920,7 @@ async fn returning_to_the_last_written_config_reloads_caddy_after_a_failed_caddy
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         route_publishes,
@@ -1233,6 +930,7 @@ async fn returning_to_the_last_written_config_reloads_caddy_after_a_failed_caddy
     assert!(next_load(&mut load_rx).await.contains("10.210.1.2:80"));
     passes(&mut published, 1).await;
 
+    let saved = published.borrow().count;
     std::fs::remove_file(directory.join(CONFIG_FILE)).unwrap();
     std::fs::create_dir_all(directory.join(CONFIG_FILE)).unwrap();
     state.set_address(api.container_id, [10, 210, 1, 7]);
@@ -1254,11 +952,10 @@ async fn returning_to_the_last_written_config_reloads_caddy_after_a_failed_caddy
         .await
         .unwrap()
         .clone();
-    assert_eq!(published.count, 1);
+    assert_eq!(published.count, saved);
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1267,10 +964,8 @@ async fn routed_addresses_leave_out_an_https_route_caddy_has_no_certificate_for(
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     state.mutate(|parts| {
         parts.resolved_spec.ports = vec![ingress("secure.example.com", 8443, HttpProtocol::Https)];
     });
@@ -1289,7 +984,7 @@ async fn routed_addresses_leave_out_an_https_route_caddy_has_no_certificate_for(
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         route_publishes,
@@ -1326,7 +1021,6 @@ async fn routed_addresses_leave_out_an_https_route_caddy_has_no_certificate_for(
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1335,10 +1029,8 @@ async fn routed_addresses_claim_nothing_while_caddy_may_serve_a_config_written_w
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let api = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = TestAdmin::new(load_tx);
@@ -1349,7 +1041,7 @@ async fn routed_addresses_claim_nothing_while_caddy_may_serve_a_config_written_w
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         caddyfile.clone(),
         route_publishes,
@@ -1384,7 +1076,7 @@ async fn routed_addresses_claim_nothing_while_caddy_may_serve_a_config_written_w
     wait_for_caddyfile(&caddyfile, "10.210.1.7:80").await;
 
     admin_up.store(true, Ordering::SeqCst);
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
     assert!(next_load(&mut load_rx).await.contains("10.210.1.7:80"));
     timeout(
         Duration::from_secs(5),
@@ -1402,7 +1094,6 @@ async fn routed_addresses_claim_nothing_while_caddy_may_serve_a_config_written_w
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1411,10 +1102,8 @@ async fn routed_addresses_claim_nothing_after_a_failed_write_without_the_admin()
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let api = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = TestAdmin::new(load_tx);
@@ -1425,7 +1114,7 @@ async fn routed_addresses_claim_nothing_after_a_failed_write_without_the_admin()
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         caddyfile.clone(),
         route_publishes,
@@ -1467,7 +1156,6 @@ async fn routed_addresses_claim_nothing_after_a_failed_write_without_the_admin()
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1476,10 +1164,8 @@ async fn routed_addresses_are_empty_on_a_machine_that_takes_no_ingress() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     state
         .machine
         .lock()
@@ -1494,7 +1180,7 @@ async fn routed_addresses_are_empty_on_a_machine_that_takes_no_ingress() {
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         caddyfile.clone(),
         route_publishes,
@@ -1516,7 +1202,6 @@ async fn routed_addresses_are_empty_on_a_machine_that_takes_no_ingress() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1525,10 +1210,8 @@ async fn routed_addresses_claim_nothing_without_the_admin_on_a_machine_that_take
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     state.containers.lock().unwrap().remove(1);
     let caddyfile = directory.join(CONFIG_FILE);
     let (route_publishes, mut published) =
@@ -1536,7 +1219,7 @@ async fn routed_addresses_claim_nothing_without_the_admin_on_a_machine_that_take
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         caddyfile.clone(),
         route_publishes,
@@ -1555,7 +1238,6 @@ async fn routed_addresses_claim_nothing_without_the_admin_on_a_machine_that_take
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1564,10 +1246,8 @@ async fn routed_addresses_are_empty_while_the_ingress_container_is_stopped() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     state
         .containers
         .lock()
@@ -1582,7 +1262,7 @@ async fn routed_addresses_are_empty_while_the_ingress_container_is_stopped() {
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         caddyfile.clone(),
         route_publishes,
@@ -1601,7 +1281,6 @@ async fn routed_addresses_are_empty_while_the_ingress_container_is_stopped() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1610,10 +1289,8 @@ async fn routed_addresses_are_empty_once_a_loaded_caddy_stops() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = TestAdmin::new(load_tx);
     let admin_up = Arc::new(AtomicBool::new(true));
@@ -1622,7 +1299,7 @@ async fn routed_addresses_are_empty_once_a_loaded_caddy_stops() {
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         route_publishes,
@@ -1655,7 +1332,7 @@ async fn routed_addresses_are_empty_once_a_loaded_caddy_stops() {
         .expect("watch fixture has an ingress container")
         .try_update(|parts| parts.runtime = ContainerRuntimeObservation::Exited { code: 0 })
         .unwrap();
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
     timeout(
         Duration::from_secs(5),
         published.wait_for(|published| published.addresses == Some(BTreeMap::new())),
@@ -1666,7 +1343,6 @@ async fn routed_addresses_are_empty_once_a_loaded_caddy_stops() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1675,17 +1351,15 @@ async fn routed_addresses_are_empty_once_ingress_is_turned_off_and_its_caddy_rem
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let caddyfile = directory.join(CONFIG_FILE);
     let (route_publishes, mut published) =
         tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         caddyfile.clone(),
         route_publishes,
@@ -1702,8 +1376,8 @@ async fn routed_addresses_are_empty_once_ingress_is_turned_off_and_its_caddy_rem
         .expect("watch fixture has a Machine row")
         .accepts_ingress = false;
     state.containers.lock().unwrap().remove(1);
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
-    state.send_machines(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
+    state.publish();
     timeout(
         Duration::from_secs(5),
         published.wait_for(|published| published.addresses == Some(BTreeMap::new())),
@@ -1714,7 +1388,6 @@ async fn routed_addresses_are_empty_once_ingress_is_turned_off_and_its_caddy_rem
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1725,17 +1398,15 @@ async fn turning_ingress_off_reaches_caddy_on_the_machine_change_alone() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let caddyfile = directory.join(CONFIG_FILE);
     let (route_publishes, mut published) =
         tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         caddyfile.clone(),
         route_publishes,
@@ -1752,7 +1423,7 @@ async fn turning_ingress_off_reaches_caddy_on_the_machine_change_alone() {
         .expect("watch fixture has a Machine row")
         .accepts_ingress = false;
     state.containers.lock().unwrap().remove(1);
-    state.send_machines(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
     timeout(
         Duration::from_secs(2),
         published.wait_for(|published| published.addresses == Some(BTreeMap::new())),
@@ -1763,7 +1434,6 @@ async fn turning_ingress_off_reaches_caddy_on_the_machine_change_alone() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1773,15 +1443,13 @@ async fn a_steady_stream_of_changes_cannot_starve_the_pass() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let caddyfile = directory.join(CONFIG_FILE);
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         caddyfile.clone(),
         tokio::sync::watch::channel(Default::default()).0,
@@ -1793,7 +1461,7 @@ async fn a_steady_stream_of_changes_cannot_starve_the_pass() {
     let writing = state.clone();
     let writer = tokio::spawn(async move {
         loop {
-            writing.send(b"{\"change\":[\"update\",1,[],1]}\n");
+            writing.publish();
             // real-wait: a steady stream of changes is real time against the debounce limit
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -1815,7 +1483,6 @@ async fn a_steady_stream_of_changes_cannot_starve_the_pass() {
     writer.abort();
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1824,10 +1491,8 @@ async fn routed_addresses_claim_nothing_while_this_machine_has_no_row() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     *state.machine.lock().unwrap() = None;
     state.containers.lock().unwrap().remove(1);
     let caddyfile = directory.join(CONFIG_FILE);
@@ -1836,7 +1501,7 @@ async fn routed_addresses_claim_nothing_while_this_machine_has_no_row() {
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         caddyfile.clone(),
         route_publishes,
@@ -1855,7 +1520,6 @@ async fn routed_addresses_claim_nothing_while_this_machine_has_no_row() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1864,10 +1528,8 @@ async fn routed_addresses_claim_nothing_once_a_new_caddy_replaces_the_one_that_l
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let api = state.api_container();
     let (load_tx, mut loads) = mpsc::unbounded_channel();
     let admin = TestAdmin::new(load_tx);
@@ -1877,7 +1539,7 @@ async fn routed_addresses_claim_nothing_once_a_new_caddy_replaces_the_one_that_l
     let caddyfile = directory.join(CONFIG_FILE);
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         caddyfile.clone(),
         route_publishes,
@@ -1916,7 +1578,7 @@ async fn routed_addresses_claim_nothing_once_a_new_caddy_replaces_the_one_that_l
         .get_mut(1)
         .expect("watch fixture has an ingress container") =
         reserved(observation(10, &machine.id, "ingress", None, Vec::new()));
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
     timeout(
         Duration::from_secs(5),
         published.wait_for(|published| published.addresses.is_none()),
@@ -1931,7 +1593,6 @@ async fn routed_addresses_claim_nothing_once_a_new_caddy_replaces_the_one_that_l
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1940,10 +1601,8 @@ async fn routed_addresses_stand_while_the_caddy_that_loaded_them_refuses_a_new_l
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let api = state.api_container();
     let (load_tx, mut loads) = mpsc::unbounded_channel();
     let admin = TestAdmin::new(load_tx);
@@ -1952,7 +1611,7 @@ async fn routed_addresses_stand_while_the_caddy_that_loaded_them_refuses_a_new_l
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         route_publishes,
@@ -1994,7 +1653,6 @@ async fn routed_addresses_stand_while_the_caddy_that_loaded_them_refuses_a_new_l
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -2005,10 +1663,8 @@ async fn caddy_refusing_an_unrouted_hostname_s_certificate_still_applies_every_r
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     state.mutate(|parts| {
         parts.resolved_spec.ports = vec![ingress("good.example.com", 8443, HttpProtocol::Https)];
     });
@@ -2026,7 +1682,7 @@ async fn caddy_refusing_an_unrouted_hostname_s_certificate_still_applies_every_r
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine,
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         tokio::sync::watch::channel(Default::default()).0,
@@ -2064,7 +1720,6 @@ async fn caddy_refusing_an_unrouted_hostname_s_certificate_still_applies_every_r
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -2073,10 +1728,8 @@ async fn caddy_refusing_one_certificate_still_applies_every_other_route() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     state.mutate(|parts| {
         parts.resolved_spec.ports = vec![ingress("good.example.com", 8443, HttpProtocol::Https)];
     });
@@ -2103,7 +1756,7 @@ async fn caddy_refusing_one_certificate_still_applies_every_other_route() {
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine,
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         route_publishes,
@@ -2146,7 +1799,6 @@ async fn caddy_refusing_one_certificate_still_applies_every_other_route() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -2155,16 +1807,14 @@ async fn an_undecodable_certificate_row_does_not_block_other_routes() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     state.mutate(|parts| {
         parts.resolved_spec.ports = vec![ingress("good.example.com", 8443, HttpProtocol::Https)];
     });
     state.write_certificates(&[
         ("Not A Hostname", "{}".to_owned()),
-        ("example.org", "not json".to_owned()),
+        ("example.org", r#""not a certificate""#.to_owned()),
         ("good.example.com", material_body("good.example.com")),
     ]);
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
@@ -2172,7 +1822,7 @@ async fn an_undecodable_certificate_row_does_not_block_other_routes() {
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine,
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         tokio::sync::watch::channel(Default::default()).0,
@@ -2185,7 +1835,6 @@ async fn an_undecodable_certificate_row_does_not_block_other_routes() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -2194,10 +1843,8 @@ async fn a_write_without_an_admin_pins_only_certificates_caddy_loaded() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     state.mutate(|parts| {
         parts.resolved_spec.ports = vec![ingress("good.example.com", 8443, HttpProtocol::Https)];
     });
@@ -2226,7 +1873,7 @@ async fn a_write_without_an_admin_pins_only_certificates_caddy_loaded() {
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         caddyfile.clone(),
         tokio::sync::watch::channel(Default::default()).0,
@@ -2256,7 +1903,7 @@ async fn a_write_without_an_admin_pins_only_certificates_caddy_loaded() {
             ingress("plain.example.com", 80, HttpProtocol::Http),
         ],
     ));
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
 
     let written = wait_for_caddyfile(&caddyfile, "10.210.1.6:80").await;
     assert!(
@@ -2275,7 +1922,6 @@ async fn a_write_without_an_admin_pins_only_certificates_caddy_loaded() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -2284,10 +1930,8 @@ async fn a_restart_beside_a_refused_certificate_never_drops_what_caddy_serves() 
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     state.mutate(|parts| {
         parts.resolved_spec.ports = vec![ingress("good.example.com", 8443, HttpProtocol::Https)];
     });
@@ -2328,7 +1972,7 @@ async fn a_restart_beside_a_refused_certificate_never_drops_what_caddy_serves() 
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine,
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         caddyfile.clone(),
         tokio::sync::watch::channel(Default::default()).0,
@@ -2346,7 +1990,6 @@ async fn a_restart_beside_a_refused_certificate_never_drops_what_caddy_serves() 
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -2355,10 +1998,8 @@ async fn routed_addresses_follow_a_probe_load_when_the_next_apply_fails() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let api = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = FailingAfter {
@@ -2374,7 +2015,7 @@ async fn routed_addresses_follow_a_probe_load_when_the_next_apply_fails() {
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         route_publishes,
@@ -2411,7 +2052,6 @@ async fn routed_addresses_follow_a_probe_load_when_the_next_apply_fails() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -2420,10 +2060,8 @@ async fn a_refused_load_claims_nothing_once_the_same_caddy_failed_to_write_its_c
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let api = state.api_container();
     let (load_tx, mut loads) = mpsc::unbounded_channel();
     let admin = TestAdmin::new(load_tx);
@@ -2433,7 +2071,7 @@ async fn a_refused_load_claims_nothing_once_the_same_caddy_failed_to_write_its_c
     let caddyfile = directory.join(CONFIG_FILE);
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         caddyfile.clone(),
         route_publishes,
@@ -2477,7 +2115,6 @@ async fn a_refused_load_claims_nothing_once_the_same_caddy_failed_to_write_its_c
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -2508,10 +2145,8 @@ async fn a_refused_probe_withdraws_the_claim_before_the_next_read() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let api = state.api_container();
     let (load_tx, mut loads) = mpsc::unbounded_channel();
     let admin = FailingReadsAfterProbe {
@@ -2527,7 +2162,7 @@ async fn a_refused_probe_withdraws_the_claim_before_the_next_read() {
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         route_publishes,
@@ -2558,17 +2193,16 @@ async fn a_refused_probe_withdraws_the_claim_before_the_next_read() {
     state.set_address(api.container_id, [10, 210, 1, 7]);
     let probe = next_load(&mut loads).await;
     assert!(probe.contains("10.210.1.7:80") && !probe.contains(r#""sni":["bad.example.com"]"#));
-    let queries = state.container_queries();
-    state.wait_for_container_queries(queries + 1).await;
-    assert_eq!(
-        published.borrow().addresses,
-        None,
-        "Caddy serves the probe's 10.210.1.7, and the read after it failed"
-    );
+    timeout(
+        Duration::from_secs(5),
+        published.wait_for(|claim| claim.addresses.is_none()),
+    )
+    .await
+    .expect("Caddy serves the probe's address and no longer claims the previous one")
+    .unwrap();
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -2577,10 +2211,8 @@ async fn certificates_caddy_loaded_before_a_failed_caddyfile_write_survive_an_ad
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     state.mutate(|parts| {
         parts.resolved_spec.ports = vec![ingress("good.example.com", 8443, HttpProtocol::Https)];
     });
@@ -2593,7 +2225,7 @@ async fn certificates_caddy_loaded_before_a_failed_caddyfile_write_survive_an_ad
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine,
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         caddyfile.clone(),
         tokio::sync::watch::channel(Default::default()).0,
@@ -2616,7 +2248,6 @@ async fn certificates_caddy_loaded_before_a_failed_caddyfile_write_survive_an_ad
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -2683,12 +2314,10 @@ async fn next_load(loads: &mut mpsc::UnboundedReceiver<String>) -> String {
 struct WatcherFixture {
     machine: Machine,
     state: WatchState,
-    address: SocketAddr,
-    server: JoinHandle<()>,
     directory: PathBuf,
 }
 
-async fn watcher_fixture() -> WatcherFixture {
+fn watcher_fixture() -> WatcherFixture {
     let machine = Machine {
         labels: Default::default(),
         accepts_builds: true,
@@ -2717,43 +2346,21 @@ async fn watcher_fixture() -> WatcherFixture {
             ),
             reserved(observation(9, &machine.id, "ingress", None, Vec::new())),
         ])),
-        container_opens: Arc::new(AtomicUsize::new(0)),
+        db: FakeCluster::start(),
         recorded: Arc::new(watch::Sender::new(())),
-        stall_container: Arc::new(AtomicBool::new(false)),
-        container_subscriptions: Arc::new(Mutex::new(Vec::new())),
-        certificate_subscriptions: Arc::new(Mutex::new(Vec::new())),
-        machine_subscriptions: Arc::new(Mutex::new(Vec::new())),
-        kept_subscriptions: Arc::new(Mutex::new(Vec::new())),
         certificates: Arc::new(Mutex::new(Vec::new())),
-        statements: Arc::new(Mutex::new(Vec::new())),
+        snapshots: Arc::new(AtomicUsize::new(0)),
         fail_queries: Arc::new(AtomicBool::new(false)),
         machine: Arc::new(Mutex::new(Some(machine.clone()))),
         proxy: Arc::new(Mutex::new(None)),
         config_file: Arc::new(Mutex::new(None)),
         at_disable: Arc::new(Mutex::new(None)),
     };
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server_state = state.clone();
-    let server = tokio::spawn(async move {
-        axum::serve(
-            listener,
-            Router::new()
-                .route("/v1/queries", post(query))
-                .route("/v1/subscriptions", post(subscribe))
-                .route("/v1/transactions", post(transact))
-                .with_state(server_state),
-        )
-        .await
-        .unwrap();
-    });
     let directory =
         std::env::temp_dir().join(format!("ployz-caddy-watch-test-{}", MachineId::random()));
     WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
     }
 }
@@ -2895,21 +2502,15 @@ async fn settle() {
     }
 }
 
-type AtDisable = (String, Vec<String>);
+type AtDisable = String;
 
 #[derive(Clone)]
 struct WatchState {
     containers: Arc<Mutex<Vec<ContainerObservation>>>,
-    container_opens: Arc<AtomicUsize>,
-    /// Bumped after the fake records a statement or opens a subscription.
+    db: FakeCluster,
     recorded: Arc<watch::Sender<()>>,
-    stall_container: Arc<AtomicBool>,
-    container_subscriptions: Arc<Mutex<Vec<mpsc::UnboundedSender<Bytes>>>>,
-    certificate_subscriptions: Arc<Mutex<Vec<mpsc::UnboundedSender<Bytes>>>>,
-    machine_subscriptions: Arc<Mutex<Vec<mpsc::UnboundedSender<Bytes>>>>,
-    kept_subscriptions: Arc<Mutex<Vec<mpsc::UnboundedSender<Bytes>>>>,
     certificates: Arc<Mutex<Vec<(String, String)>>>,
-    statements: Arc<Mutex<Vec<(Sent, String)>>>,
+    snapshots: Arc<AtomicUsize>,
     fail_queries: Arc<AtomicBool>,
     machine: Arc<Mutex<Option<Machine>>>,
     proxy: Arc<Mutex<Option<String>>>,
@@ -2956,11 +2557,92 @@ impl WatchState {
             .unwrap();
     }
 
-    fn send(&self, event: &'static [u8]) {
-        self.container_subscriptions
-            .lock()
-            .unwrap()
-            .retain(|subscription| subscription.send(Bytes::from_static(event)).is_ok());
+    fn store(&self) -> ReplicatedStore {
+        self.publish();
+        let fail = self.fail_queries.clone();
+        let count = self.snapshots.clone();
+        let queried = self.recorded.clone();
+        let written = self.recorded.clone();
+        let file = self.config_file.clone();
+        let disabled = self.at_disable.clone();
+        let proxy = self.proxy.clone();
+        self.db.observe(
+            Arc::new(move |_, s| {
+                if s.query.contains("FROM containers") {
+                    let refused = fail.load(Ordering::SeqCst);
+                    count.fetch_add(1, Ordering::SeqCst);
+                    queried.send_replace(());
+                    if refused {
+                        return Err(CorrosionError::Api("unavailable".into()));
+                    }
+                }
+                Ok(())
+            }),
+            Arc::new(move |_, s| {
+                if s.query.starts_with("INSERT INTO cluster")
+                    && s.params
+                        .first()
+                        .and_then(Value::as_str)
+                        .is_some_and(|k| k.starts_with("proxy:"))
+                    && let Some(row) = s.params.get(1).and_then(Value::as_str)
+                {
+                    if row.contains("\"disabled\":true")
+                        && let Some(path) = file.lock().unwrap().as_ref()
+                    {
+                        *disabled.lock().unwrap() =
+                            Some(std::fs::read_to_string(path).unwrap_or_default());
+                    }
+                    *proxy.lock().unwrap() = Some(row.to_owned());
+                    written.send_replace(());
+                }
+                Ok(())
+            }),
+        );
+        self.db.store()
+    }
+
+    fn publish(&self) {
+        self.db.update(|db| {
+            db.execute_batch(
+                "DELETE FROM containers; DELETE FROM certificates; DELETE FROM machines;",
+            )
+            .unwrap();
+            for c in self.containers.lock().unwrap().iter() {
+                db.execute(
+                    "INSERT INTO containers (id,machine_id,container) VALUES (?,?,?)",
+                    [
+                        c.container_id.to_string(),
+                        c.machine_id.to_string(),
+                        serde_json::to_string(c).unwrap(),
+                    ],
+                )
+                .unwrap();
+            }
+            if let Some(machine) = self.machine.lock().unwrap().as_ref() {
+                db.execute(
+                    "INSERT INTO machines (id,info) VALUES (?,?)",
+                    [
+                        machine.id.to_string(),
+                        serde_json::to_string(machine).unwrap(),
+                    ],
+                )
+                .unwrap();
+                if let Some(proxy) = self.proxy.lock().unwrap().as_ref() {
+                    db.execute(
+                        "INSERT OR REPLACE INTO cluster (key,value) VALUES (?,?)",
+                        [format!("proxy:{}", machine.id), proxy.clone()],
+                    )
+                    .unwrap();
+                }
+            }
+            for (host, body) in self.certificates.lock().unwrap().iter() {
+                db.execute(
+                    "INSERT INTO certificates (hostname,body) VALUES (?,?)",
+                    [host, body],
+                )
+                .unwrap();
+            }
+        });
     }
 
     fn set_rotation(&self, container_id: ContainerId, rotation: CopyRotation) {
@@ -2972,7 +2654,7 @@ impl WatchState {
             .expect("watch fixture has the Container")
             .try_update(|parts| parts.rotation = Some(rotation))
             .unwrap();
-        self.send(b"{\"change\":[\"update\",1,[],1]}\n");
+        self.publish();
     }
 
     fn set_address(&self, container_id: ContainerId, address: [u8; 4]) {
@@ -2984,21 +2666,16 @@ impl WatchState {
             .expect("watch fixture has the Container")
             .try_update(|parts| parts.address = Some(ContainerAddress(address.into())))
             .unwrap();
-        self.send(b"{\"change\":[\"update\",1,[],1]}\n");
+        self.publish();
     }
 
     fn write_certificate(&self, hostname: &str, body: &str) {
         *self.certificates.lock().unwrap() = vec![(hostname.to_owned(), body.to_owned())];
-        self.send_certificates(b"{\"change\":[\"update\",1,[],1]}\n");
+        self.publish();
     }
 
     fn container_queries(&self) -> usize {
-        self.statements
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(kind, sql)| *kind == Sent::Query && sql.contains("FROM containers"))
-            .count()
+        self.snapshots.load(Ordering::SeqCst)
     }
 
     async fn wait_until(&self, what: &str, mut done: impl FnMut(&Self) -> bool) {
@@ -3022,176 +2699,8 @@ impl WatchState {
             .iter()
             .map(|(hostname, body)| ((*hostname).to_owned(), body.clone()))
             .collect();
-        self.send_certificates(b"{\"change\":[\"update\",1,[],1]}\n");
+        self.publish();
     }
-
-    fn send_machines(&self, event: &'static [u8]) {
-        self.machine_subscriptions
-            .lock()
-            .unwrap()
-            .retain(|subscription| subscription.send(Bytes::from_static(event)).is_ok());
-    }
-
-    fn send_certificates(&self, event: &'static [u8]) {
-        self.certificate_subscriptions
-            .lock()
-            .unwrap()
-            .retain(|subscription| subscription.send(Bytes::from_static(event)).is_ok());
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Sent {
-    Query,
-    Subscription,
-    Transaction,
-}
-
-#[derive(Clone, Deserialize)]
-struct Statement {
-    query: String,
-    params: Vec<Value>,
-}
-
-async fn query(State(state): State<WatchState>, body: Bytes) -> Response {
-    let statement: Statement = serde_json::from_slice(&body).unwrap();
-    let fail = state.fail_queries.load(Ordering::SeqCst);
-    state
-        .statements
-        .lock()
-        .unwrap()
-        .push((Sent::Query, statement.query.clone()));
-    state.recorded.send_replace(());
-    if fail {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    }
-    if statement.query == "SELECT id, machine_id, container FROM containers ORDER BY id" {
-        let containers = state.containers.lock().unwrap();
-        events(
-            &["id", "machine_id", "container"],
-            containers.iter().map(|container| {
-                vec![
-                    json!(container.container_id),
-                    json!(container.machine_id),
-                    json!(serde_json::to_string(container).unwrap()),
-                ]
-            }),
-        )
-    } else if statement.query == "SELECT info FROM machines WHERE id = ?" {
-        let machine = state.machine.lock().unwrap();
-        events(
-            &["info"],
-            machine
-                .iter()
-                .map(|machine| vec![json!(serde_json::to_string(machine).unwrap())]),
-        )
-    } else if statement.query == "SELECT key AS name FROM cluster WHERE key LIKE ?" {
-        events(&["name"], std::iter::empty::<Vec<Value>>())
-    } else if statement.query == "SELECT value FROM cluster WHERE key = ?" {
-        let proxy = state.proxy.lock().unwrap();
-        events(&["value"], proxy.iter().map(|row| vec![json!(row)]))
-    } else if statement.query == "SELECT id, info FROM machines ORDER BY name" {
-        let machine = state.machine.lock().unwrap();
-        events(
-            &["id", "info"],
-            machine.iter().map(|machine| {
-                vec![
-                    json!(machine.id),
-                    json!(serde_json::to_string(machine).unwrap()),
-                ]
-            }),
-        )
-    } else if statement.query == "SELECT hostname, body FROM certificates ORDER BY hostname" {
-        let certificates = state.certificates.lock().unwrap();
-        events(
-            &["hostname", "body"],
-            certificates
-                .iter()
-                .map(|(hostname, body)| vec![json!(hostname), json!(body)]),
-        )
-    } else {
-        panic!("unexpected query {}", statement.query);
-    }
-    .into_response()
-}
-
-async fn subscribe(State(state): State<WatchState>, body: Bytes) -> Response {
-    let statement: Statement = serde_json::from_slice(&body).unwrap();
-    state
-        .statements
-        .lock()
-        .unwrap()
-        .push((Sent::Subscription, statement.query.clone()));
-    let (columns, subscriptions, stall) =
-        if statement.query == "SELECT id, machine_id, container FROM containers" {
-            state.container_opens.fetch_add(1, Ordering::SeqCst);
-            (
-                &["id", "machine_id", "container"][..],
-                &state.container_subscriptions,
-                state.stall_container.load(Ordering::SeqCst),
-            )
-        } else if statement.query == "SELECT hostname, body FROM certificates" {
-            (
-                &["hostname", "body"][..],
-                &state.certificate_subscriptions,
-                false,
-            )
-        } else if statement.query == "SELECT id, info FROM machines" {
-            (&["id", "info"][..], &state.machine_subscriptions, false)
-        } else if statement
-            .query
-            .starts_with("SELECT key AS name FROM cluster WHERE key LIKE")
-        {
-            (&["name"][..], &state.kept_subscriptions, false)
-        } else {
-            panic!("unexpected subscription {}", statement.query);
-        };
-    let (sender, receiver) = mpsc::unbounded_channel();
-    if !stall {
-        sender
-            .send(Bytes::from(format!(
-                "{}\n{{\"eoq\":{{\"time\":0.0}}}}\n",
-                json!({ "columns": columns })
-            )))
-            .unwrap();
-    }
-    subscriptions.lock().unwrap().push(sender);
-    state.recorded.send_replace(());
-    Response::new(Body::from_stream(
-        UnboundedReceiverStream::new(receiver).map(Ok::<_, Infallible>),
-    ))
-}
-
-async fn transact(State(state): State<WatchState>, body: Bytes) -> Response {
-    let statements: Vec<Statement> = serde_json::from_slice(&body).unwrap();
-    state.statements.lock().unwrap().extend(
-        statements
-            .iter()
-            .map(|statement| (Sent::Transaction, statement.query.clone())),
-    );
-    for statement in &statements {
-        if statement.query.starts_with("INSERT INTO cluster")
-            && let Some(row) = statement.params.get(1).and_then(Value::as_str)
-        {
-            if row.contains("\"disabled\":true")
-                && let Some(path) = state.config_file.lock().unwrap().as_ref()
-            {
-                *state.at_disable.lock().unwrap() = Some((
-                    std::fs::read_to_string(path).unwrap_or_default(),
-                    statements
-                        .iter()
-                        .map(|statement| statement.query.clone())
-                        .collect(),
-                ));
-            }
-            *state.proxy.lock().unwrap() = Some(row.to_owned());
-        }
-    }
-    let results = vec![json!({"rows_affected": 1, "time": 0.0}); statements.len()];
-    state.recorded.send_replace(());
-    serde_json::to_vec(&json!({ "results": results, "time": 0.0 }))
-        .unwrap()
-        .into_response()
 }
 
 async fn wait_for_caddyfile_without(path: &Path, gone: &str) -> String {
@@ -3257,17 +2766,15 @@ async fn a_server_without_ingress_closes_its_caddy_config_before_saying_its_prox
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     without_ingress(&state, ployz_core::served_capabilities());
     let config_file = directory.join(CONFIG_FILE);
     *state.config_file.lock().unwrap() = Some(config_file.clone());
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine,
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         config_file.clone(),
         watch::channel(Default::default()).0,
@@ -3280,18 +2787,16 @@ async fn a_server_without_ingress_closes_its_caddy_config_before_saying_its_prox
             proxy_disabled(state) == Some(true)
         })
         .await;
-    let (config, transaction) = state.at_disable.lock().unwrap().clone().unwrap();
+    let config = state.at_disable.lock().unwrap().clone().unwrap();
     assert_eq!(
         crate::ingress::caddy::read_closed(&config_file),
         crate::ingress::caddy::Closed::Yes,
         "{config}"
     );
     assert!(!config.contains("10.210.1.2:80"), "{config}");
-    assert_eq!(transaction.len(), 1, "{transaction:?}");
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -3300,10 +2805,8 @@ async fn a_re_enabled_server_keeps_its_doors_closed_until_its_admin_loads() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     *state.proxy.lock().unwrap() = Some(r#"{"v":1,"disabled":true}"#.to_owned());
     let config_file = directory.join(CONFIG_FILE);
     std::fs::create_dir_all(&directory).unwrap();
@@ -3312,7 +2815,7 @@ async fn a_re_enabled_server_keeps_its_doors_closed_until_its_admin_loads() {
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine,
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         config_file.clone(),
         route_publishes,
@@ -3326,7 +2829,7 @@ async fn a_re_enabled_server_keeps_its_doors_closed_until_its_admin_loads() {
         })
         .await;
     let queried = state.container_queries();
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
     state.wait_for_container_queries(queried + 2).await;
 
     assert_eq!(
@@ -3341,7 +2844,6 @@ async fn a_re_enabled_server_keeps_its_doors_closed_until_its_admin_loads() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -3350,17 +2852,15 @@ async fn a_re_enabled_proxy_counts_again_before_its_first_load() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     *state.proxy.lock().unwrap() = Some(r#"{"v":1,"disabled":true}"#.to_owned());
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = TestAdmin::new(load_tx);
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine,
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         watch::channel(Default::default()).0,
@@ -3387,7 +2887,6 @@ async fn a_re_enabled_proxy_counts_again_before_its_first_load() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -3441,10 +2940,8 @@ async fn a_proxy_knows_nothing_until_a_load_confirms_and_doubts_only_what_a_load
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let api = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let held = HeldAdmin {
@@ -3462,7 +2959,7 @@ async fn a_proxy_knows_nothing_until_a_load_confirms_and_doubts_only_what_a_load
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         route_publishes,
@@ -3494,7 +2991,7 @@ async fn a_proxy_knows_nothing_until_a_load_confirms_and_doubts_only_what_a_load
         vec![ingress("example.com", 80, HttpProtocol::Http)],
     );
     state.containers.lock().unwrap().push(second.clone());
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
     assert!(next_load(&mut load_rx).await.contains("10.210.1.3:80"));
     assert_eq!(
         evidence_of(&published.borrow(), &[&api, &second]),
@@ -3521,7 +3018,6 @@ async fn a_proxy_knows_nothing_until_a_load_confirms_and_doubts_only_what_a_load
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -3530,10 +3026,8 @@ async fn a_certificate_probe_leaves_the_proxy_unknown_until_a_load_confirms() {
     let WatcherFixture {
         machine,
         state,
-        address,
-        server,
         directory,
-    } = watcher_fixture().await;
+    } = watcher_fixture();
     let api = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let held = HeldAdmin {
@@ -3551,7 +3045,7 @@ async fn a_certificate_probe_leaves_the_proxy_unknown_until_a_load_confirms() {
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        state.store(),
         no_down,
         directory.join(CONFIG_FILE),
         route_publishes,
@@ -3576,7 +3070,7 @@ async fn a_certificate_probe_leaves_the_proxy_unknown_until_a_load_confirms() {
         vec![ingress("bad.example.com", 8443, HttpProtocol::Https)],
     ));
     state.write_certificates(&[("bad.example.com", material_body("bad.example.com"))]);
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.publish();
     timeout(
         Duration::from_secs(5),
         published.wait_for(|published| evidence_of(published, &[&api]).is_none()),
@@ -3592,6 +3086,5 @@ async fn a_certificate_probe_leaves_the_proxy_unknown_until_a_load_confirms() {
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
-    server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }

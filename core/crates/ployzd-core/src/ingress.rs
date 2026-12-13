@@ -21,9 +21,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     backoff::Doubling,
     corrosion::{
-        CertificateRow, ChangeWatch, ClusterContext, ClusterLink, Debounce,
-        Error as CorrosionError, MachineView, MachinesSnapshot, ProxyState, ReplicatedStore,
-        Subscription, Wake, WatchPolicy,
+        CertificateRow, ChangeWatch, ClusterContext, ClusterLink, Error as CorrosionError,
+        MachineView, MachinesSnapshot, ProxyState, ReplicatedStore, Wake,
     },
     filesystem::set_ployz_group,
     reach::Reach,
@@ -39,13 +38,8 @@ const ACCESS_LOG: &str = "requests/access.log";
 pub(crate) fn access_log_path(run_dir: &Path) -> PathBuf {
     run_dir.join(RUNTIME_DIR).join(ACCESS_LOG)
 }
-const WATCH_DEBOUNCE: Duration = Duration::from_millis(40);
-/// Longest a steady stream of changes can defer a pass; the quiet window resets, this does not.
-const WATCH_DEBOUNCE_LIMIT: Duration = Duration::from_millis(300);
 const WATCH_RETRY: Duration = Duration::from_millis(250);
 const WATCH_RETRY_MAX: Duration = Duration::from_secs(4);
-/// Subscriptions wake a pass within the debounce, so this only re-reads a table whose
-/// change was missed.
 pub(crate) const WATCH_RESNAPSHOT: Duration = Duration::from_secs(30);
 /// How soon a Down peer leaves Caddy; only a changed Down set re-reads the tables.
 pub(crate) const DOWN_CHECK: Duration = Duration::from_secs(5);
@@ -426,30 +420,7 @@ where
     let mut down_check =
         tokio::time::interval_at(tokio::time::Instant::now() + DOWN_CHECK, DOWN_CHECK);
     down_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut changes = ChangeWatch::new(
-        "ingress",
-        || {
-            let replicated = replicated.clone();
-            async move {
-                Ok(vec![
-                    replicated.subscribe_container_changes().await?,
-                    replicated.subscribe_certificate_changes().await?,
-                    replicated.subscribe_signed_service_changes().await?,
-                ])
-            }
-        },
-        WatchPolicy {
-            debounce: Some(Debounce {
-                quiet: WATCH_DEBOUNCE,
-                limit: WATCH_DEBOUNCE_LIMIT,
-                settle_snapshots: true,
-            }),
-            refresh: WATCH_RESNAPSHOT,
-            retry: WATCH_RETRY,
-        },
-        shutdown.clone(),
-    );
-    // The first wake is the subscriptions opening, so the first pass reads after they exist.
+    let mut changes = ChangeWatch::new(&replicated, WATCH_RESNAPSHOT, shutdown.clone());
     if changes.next().await == Wake::Shutdown {
         return Ok(());
     }
@@ -480,15 +451,8 @@ where
                 }
             }
         }
-        // Names before Containers: a signed copy that lands after them is kept by its own
-        // observation.
-        let names = replicated.signed_services().await;
-        let input = match (
-            names,
-            replicated.containers().await,
-            replicated.certificate_state().await,
-        ) {
-            (Ok(names), Ok(mut containers), Ok(rows)) => {
+        let input = match replicated.ingress_snapshot().await {
+            Ok((names, mut containers, rows)) => {
                 kept.keep(names);
                 kept.keep_signed(&containers.observations);
                 route_hints.merge(&mut containers.observations);
@@ -512,9 +476,7 @@ where
                     routes,
                 ))
             }
-            (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
-                Err(io::Error::other(error))
-            }
+            Err(error) => Err(io::Error::other(error)),
         };
         match input {
             Ok((caddy, no_caddy, served, projection, routes)) => {
@@ -806,8 +768,8 @@ enum Closed {
     No,
 }
 
-struct Wakes<'a, Open, LoadDown> {
-    changes: &'a mut ChangeWatch<Open>,
+struct Wakes<'a, LoadDown> {
+    changes: &'a mut ChangeWatch,
     route_hints: &'a RouteHints,
     machine_rows: &'a mut watch::Receiver<MachinesSnapshot>,
     seen: &'a MachineFacts,
@@ -817,10 +779,8 @@ struct Wakes<'a, Open, LoadDown> {
     load_down: &'a mut LoadDown,
 }
 
-impl<Open, Opening, LoadDown, DownFuture> Wakes<'_, Open, LoadDown>
+impl<LoadDown, DownFuture> Wakes<'_, LoadDown>
 where
-    Open: FnMut() -> Opening,
-    Opening: Future<Output = Result<Vec<Subscription>, CorrosionError>>,
     LoadDown: FnMut() -> DownFuture,
     DownFuture: Future<Output = Result<BTreeSet<MachineId>, CorrosionError>>,
 {

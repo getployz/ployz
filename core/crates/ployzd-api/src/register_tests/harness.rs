@@ -8,13 +8,8 @@ use crate::machine_api::MachineService;
 use ployzd_core::corrosion::{AdminClient, ReplicatedStore, fake_cluster};
 use ployzd_core::machine::{LocalMachine, LocalMachineError, LocalMachineStore, RecordOwner};
 
-pub(super) async fn participating() -> (
-    LocalMachine,
-    ReplicatedStore,
-    Machine,
-    std::path::PathBuf,
-    tokio::task::JoinHandle<()>,
-) {
+pub(super) async fn participating() -> (LocalMachine, ReplicatedStore, Machine, std::path::PathBuf)
+{
     let (data_dir, store, founder) = open_store("ployzd-register");
     over_cluster(data_dir, store, founder).await
 }
@@ -23,20 +18,14 @@ async fn over_cluster(
     data_dir: std::path::PathBuf,
     store: RecordOwner,
     founder: Machine,
-) -> (
-    LocalMachine,
-    ReplicatedStore,
-    Machine,
-    std::path::PathBuf,
-    tokio::task::JoinHandle<()>,
-) {
-    let (replicated, server) = fake_cluster::store().await;
+) -> (LocalMachine, ReplicatedStore, Machine, std::path::PathBuf) {
+    let replicated = fake_cluster::store();
     replicated.publish_local_machine(&founder).await.unwrap();
     let local = LocalMachine::new(store).with_cluster(Some((
         replicated.clone(),
         AdminClient::new("/no/such/ployz-admin.sock"),
     )));
-    (local, replicated, founder, data_dir, server)
+    (local, replicated, founder, data_dir)
 }
 
 pub(super) fn open_store(prefix: &str) -> (std::path::PathBuf, RecordOwner, Machine) {

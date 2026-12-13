@@ -121,7 +121,7 @@ fn rekeyed(machine: &Machine, key: u8) -> Machine {
 }
 
 async fn table(machines: &[&Machine]) -> (ReplicatedStore, JoinHandle<()>) {
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     for machine in machines {
         replicated.publish_local_machine(machine).await.unwrap();
     }

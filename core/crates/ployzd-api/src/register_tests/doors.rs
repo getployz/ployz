@@ -12,7 +12,7 @@ fn claiming(name: &str) -> RegisterRequest {
 #[tokio::test]
 async fn a_closed_cluster_refuses_a_joiner_that_claims_nothing_and_publishes_no_row() {
     let (data_dir, store, founder) = open_store("ployzd-register-doors");
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     replicated.publish_local_machine(&founder).await.unwrap();
     let service = machine_service(store, replicated.clone(), None);
     replicated
@@ -39,7 +39,6 @@ async fn a_closed_cluster_refuses_a_joiner_that_claims_nothing_and_publishes_no_
         .unwrap();
     assert_eq!(admitted.assigned_machine.name.as_str(), "new");
 
-    server.abort();
     drop(service);
     let _ = std::fs::remove_dir_all(data_dir);
 }
@@ -47,7 +46,7 @@ async fn a_closed_cluster_refuses_a_joiner_that_claims_nothing_and_publishes_no_
 #[tokio::test]
 async fn an_undeclared_or_public_cluster_admits_a_joiner_that_claims_nothing() {
     let (data_dir, store, founder) = open_store("ployzd-register-doors-open");
-    let (replicated, server) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     replicated.publish_local_machine(&founder).await.unwrap();
     let service = machine_service(store, replicated.clone(), None);
 
@@ -80,7 +79,6 @@ async fn an_undeclared_or_public_cluster_admits_a_joiner_that_claims_nothing() {
         assert_eq!(refused.code, RpcErrorCode::Unsupported, "{doors:?}");
     }
 
-    server.abort();
     drop(service);
     let _ = std::fs::remove_dir_all(data_dir);
 }

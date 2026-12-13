@@ -32,7 +32,7 @@ fn over(store: LocalMachineStore, replicated: ReplicatedStore) -> LocalMachine {
 #[tokio::test]
 async fn a_joined_machine_tunnels_into_the_cluster_network_it_replicated() {
     let dir = tempfile::tempdir().unwrap();
-    let (replicated, _cluster) = fake_cluster::store().await;
+    let replicated = fake_cluster::store();
     let local = over(joined(dir.path()), replicated);
     assert_eq!(
         cluster_network(&local.record(), &local).await,
@@ -43,7 +43,7 @@ async fn a_joined_machine_tunnels_into_the_cluster_network_it_replicated() {
 #[tokio::test]
 async fn a_joined_machine_before_the_network_replicates_opens_no_tunnel() {
     let dir = tempfile::tempdir().unwrap();
-    let (replicated, _cluster) = fake_cluster::store_without_network().await;
+    let replicated = fake_cluster::store_without_network();
     let local = over(joined(dir.path()), replicated);
     assert_eq!(cluster_network(&local.record(), &local).await, None);
 }

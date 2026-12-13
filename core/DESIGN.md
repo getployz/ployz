@@ -2,7 +2,7 @@
 
 Ployz deploys containers across a Cluster of user-owned Docker Machines joined
 by a flat WireGuard mesh. There is no control plane. Every Machine is an equal
-Entry Machine, state replicates as CRDTs, and the CLI and the dashboard are
+Entry Machine, state replicates between peers, and the CLI and the dashboard are
 equal surfaces over one Config Store that Cloud hosts per Organization.
 
 ## How to use this document
@@ -14,6 +14,13 @@ This file states positions. Mechanism lives in the doc comments of the code
 that owns it, and user-visible behavior in [docs/user/](../docs/user/).
 
 ## Stable promise
+
+The [fixed-roster 1.0 pilot](experiments/mesh/README.md) makes a one-time
+exception to local progress for **conversion only**. All existing Machines
+must stop admitting changes, verify the same roster and attest to a durable
+import. An operator with local access records one customer decision outside
+Cloud. Running workloads and serving infrastructure stay up. A missing
+participant prevents the switch. No such barrier applies to a Deploy.
 
 **Bet.** From 0.3.0, a daemon keeps working and upgrades across every later
 0.x release without re-enrolling. Only a new major line may break that, and it

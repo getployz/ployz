@@ -1,9 +1,6 @@
-#![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
-
 use std::{
     collections::BTreeMap,
     fs,
-    net::TcpListener,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -17,43 +14,27 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    AcmeWrite, ApiClient, CertificateMaterial, CertificateRow, CorrosionConfig, MachineView,
-    ReplicatedStore, Statement, run_machine_publisher, wait_for_catch_up,
+    AcmeWrite, CertificateMaterial, CertificateRow, MachineView, Statement, run_machine_publisher,
+    wait_for_catch_up,
 };
 use crate::machine::{LocalMachineBody, LocalMachineRecord, LocalMachineStore, RecordOwner};
 use crate::network::WireGuardPrivateKey;
 
 #[tokio::test]
-#[ignore = "requires Docker and the pinned Corrosion image"]
 async fn replicated_store_preserves_partial_and_contradictory_observations() {
+    let store = super::fake_cluster::store();
     let root = TestRoot::new();
-    let api_addr = unused_address();
-    let gossip_addr = unused_address();
-    let name = format!("ployz-corrosion-{}", MachineId::random());
-    let mut running = CorrosionConfig::new(
-        root.0.join("data"),
-        root.0.join("run"),
-        api_addr,
-        gossip_addr,
-        name,
-    )
-    .start()
-    .await
-    .unwrap();
-    let store = running.store().clone();
-    running.membership().await.unwrap();
 
     let local = machine("duplicate", 1);
     store.publish_local_machine(&local).await.unwrap();
-    let version_after_first_publish = store.version().await.unwrap();
+    let version_after_first_publish = store.stamp().await.unwrap();
     store.publish_local_machine(&local).await.unwrap();
-    assert_eq!(store.version().await.unwrap(), version_after_first_publish);
+    assert_eq!(store.stamp().await.unwrap(), version_after_first_publish);
 
     let duplicate = machine("duplicate", 2);
     store.publish_local_machine(&duplicate).await.unwrap();
     let incomplete_machine_id = MachineId::random();
-    running
-        .store()
+    store
         .api()
         .execute([Statement::new(
             "INSERT INTO machines (id) VALUES (?)",
@@ -70,7 +51,8 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
     store.remove_machine(&incomplete_machine_id).await.unwrap();
     assert!(store.machines().await.unwrap().incomplete_ids.is_empty());
 
-    let mut container_changes = store.subscribe_container_changes().await.unwrap();
+    let mut container_changes = store.subscribe();
+    container_changes.changed().await.unwrap();
     let observation = container(&local.id, "a");
     store.publish_container(&observation).await.unwrap();
     tokio::time::timeout(Duration::from_secs(2), container_changes.changed())
@@ -83,8 +65,7 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
         .await
         .unwrap();
     let incomplete_id = ContainerId::parse("a".repeat(64)).unwrap();
-    running
-        .store()
+    store
         .api()
         .execute([Statement::new(
             "INSERT INTO containers (id) VALUES (?)",
@@ -99,60 +80,20 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
     );
     assert_eq!(containers.incomplete_ids, vec![incomplete_id]);
 
-    let target = store.version().await.unwrap();
-    let actor = target.keys().next().unwrap();
-    running
-        .store()
-        .api()
-        .execute([Statement::new(
-            "INSERT INTO __corro_bookkeeping_gaps (actor_id, start, end) VALUES (?, 1, 1)",
-            [json!(hex_bytes(actor))],
-        )])
-        .await
-        .unwrap();
+    let target = BTreeMap::from([(local.id.to_string(), 2)]);
     assert!(!store.has_reached_version(&target).await.unwrap());
-    assert!(
-        tokio::time::timeout(
-            Duration::from_millis(600),
-            wait_for_catch_up(&store, &target),
-        )
-        .await
-        .is_err()
-    );
-    running
-        .store()
-        .api()
-        .execute([Statement::new("DELETE FROM __corro_bookkeeping_gaps", [])])
-        .await
-        .unwrap();
-    tokio::time::timeout(Duration::from_secs(2), wait_for_catch_up(&store, &target))
-        .await
-        .unwrap()
-        .unwrap();
-
-    let mut ahead = target;
-    *ahead.values_mut().next().unwrap() += 1;
-    assert!(
-        tokio::time::timeout(
-            Duration::from_millis(600),
-            wait_for_catch_up(&store, &ahead),
-        )
-        .await
-        .is_err()
-    );
-    running
-        .store()
-        .api()
-        .execute([Statement::new(
-            "INSERT INTO cluster (key, value) VALUES ('catch-up', 1)",
-            [],
-        )])
-        .await
-        .unwrap();
-    tokio::time::timeout(Duration::from_secs(2), wait_for_catch_up(&store, &ahead))
-        .await
-        .unwrap()
-        .unwrap();
+    let arrives = async {
+        store
+            .api()
+            .execute([Statement::new(
+                "INSERT INTO versions(owner,revision) VALUES (?,?)",
+                [json!(local.id), json!(2)],
+            )])
+            .await
+            .unwrap();
+    };
+    let (result, ()) = tokio::join!(wait_for_catch_up(&store, &target), arrives);
+    result.unwrap();
 
     let published = machine("publisher", 3);
     let local_dir = root.0.join("local-machine");
@@ -173,22 +114,34 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
     let published = local.record().machine().cloned().unwrap();
     let shutdown = CancellationToken::new();
     let view = MachineView::start(store.clone(), shutdown.clone());
+    let mut machines = view.watch();
     let publisher = tokio::spawn(run_machine_publisher(
         Some((store.clone(), view)),
         local.clone(),
         crate::corrosion::LiveRuntime::unobserved(),
         shutdown.clone(),
     ));
-    tokio::time::timeout(Duration::from_secs(3), async {
-        loop {
-            if store.machine(published.id.as_str()).await.unwrap() == Some(published.clone()) {
-                break;
-            }
-            wall_clock(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    {
+        let snapshot = tokio::time::timeout(
+            Duration::from_secs(3),
+            machines.wait_for(|rows| {
+                rows.as_ref()
+                    .and_then(|view| view.get(&published.id))
+                    .is_some()
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let row = snapshot.as_ref().unwrap().get(&published.id).unwrap();
+        assert_eq!(row.name, published.name);
+        assert_eq!(row.public_key, published.public_key);
+        assert_eq!(
+            row.runtime.management_identity,
+            Some(local.record().management_secret().public_key())
+        );
+        assert_eq!(row.runtime.device_enforcement, Some(true));
+    }
     shutdown.cancel();
     publisher.await.unwrap().unwrap();
     let persisted: LocalMachineRecord =
@@ -214,8 +167,8 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
     );
     let interrupted =
         RecordOwner::spawn(LocalMachineStore::open(&interrupted_dir).unwrap()).unwrap();
-    let unavailable =
-        ReplicatedStore::new(ApiClient::new(unused_address(), &"a".repeat(64)).unwrap());
+    tokio::time::pause();
+    let unavailable = super::fake_cluster::unavailable();
     let shutdown = CancellationToken::new();
     let view = MachineView::start(unavailable.clone(), shutdown.clone());
     let publisher = tokio::spawn(run_machine_publisher(
@@ -224,7 +177,7 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
         crate::corrosion::LiveRuntime::unobserved(),
         shutdown.clone(),
     ));
-    wall_clock(Duration::from_millis(700)).await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
     assert!(!publisher.is_finished());
     shutdown.cancel();
     publisher.await.unwrap().unwrap();
@@ -233,31 +186,18 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
     assert_eq!(persisted.phase(), LocalMachinePhase::Joining);
     assert_eq!(persisted.min_store_version(), &target);
     assert_eq!(interrupted.record().phase(), LocalMachinePhase::Joining);
-
-    running.cleanup().await.unwrap();
 }
 
 #[tokio::test]
-#[ignore = "requires Docker and the pinned Corrosion image"]
 async fn certificates_round_trip_and_notify_on_change() {
-    let root = TestRoot::new();
-    let mut running = CorrosionConfig::new(
-        root.0.join("data"),
-        root.0.join("run"),
-        unused_address(),
-        unused_address(),
-        format!("ployz-corrosion-certs-{}", MachineId::random()),
-    )
-    .start()
-    .await
-    .unwrap();
-    let store = running.store().clone();
+    let store = super::fake_cluster::store();
     let hostname = IngressHost::parse("app.example.com").unwrap();
     let material = {
         let pair = rcgen::generate_simple_self_signed(["app.example.com".to_owned()]).unwrap();
         CertificateMaterial::parse(pair.cert.pem(), pair.signing_key.serialize_pem()).unwrap()
     };
-    let mut changes = store.subscribe_certificate_changes().await.unwrap();
+    let mut changes = store.subscribe();
+    changes.changed().await.unwrap();
 
     store
         .publish_certificate(&hostname, &material, ployz_core::ClusterRoute::Direct)
@@ -296,27 +236,13 @@ async fn certificates_round_trip_and_notify_on_change() {
         store.certificate(&hostname).await.unwrap().as_ref(),
         Some(&updated)
     );
-
-    running.cleanup().await.unwrap();
 }
 
 /// Corrosion's `rows_affected` for the ACME compare-and-set: real Corrosion has no hold, so each
 /// read goes stale by a write landed after it.
 #[tokio::test]
-#[ignore = "requires Docker and the pinned Corrosion image"]
-async fn certificate_compare_and_set_counts_rows_on_corrosion() {
-    let root = TestRoot::new();
-    let mut running = CorrosionConfig::new(
-        root.0.join("data"),
-        root.0.join("run"),
-        unused_address(),
-        unused_address(),
-        format!("ployz-corrosion-certs-{}", MachineId::random()),
-    )
-    .start()
-    .await
-    .unwrap();
-    let store = running.store().clone();
+async fn certificate_compare_and_set_counts_the_affected_rows() {
+    let store = super::fake_cluster::store();
     let hostname = IngressHost::parse("app.example.com").unwrap();
     let issued = {
         let pair = rcgen::generate_simple_self_signed(["app.example.com".to_owned()]).unwrap();
@@ -368,33 +294,13 @@ async fn certificate_compare_and_set_counts_rows_on_corrosion() {
         AcmeWrite::Changed
     );
     assert_eq!(store.certificate_row(&hostname).await.unwrap(), issued);
-
-    running.cleanup().await.unwrap();
 }
 
 #[tokio::test]
-#[ignore = "requires Docker and the pinned Corrosion image"]
 async fn replicated_volumes_round_trip_incomplete_additive_and_machine_removal() {
-    let root = TestRoot::new();
-    let mut running = CorrosionConfig::new(
-        root.0.join("data"),
-        root.0.join("run"),
-        unused_address(),
-        unused_address(),
-        format!("ployz-corrosion-volumes-{}", MachineId::random()),
-    )
-    .start()
-    .await
-    .unwrap();
-    let store = running.store().clone();
-    let mut volume_changes = store
-        .api()
-        .subscribe(Statement::new(
-            "SELECT machine_id, name, volume FROM volumes",
-            [],
-        ))
-        .await
-        .unwrap();
+    let store = super::fake_cluster::store();
+    let mut volume_changes = store.subscribe();
+    volume_changes.changed().await.unwrap();
 
     let kept = machine("kept", 1);
     let gone = machine("gone", 2);
@@ -436,8 +342,7 @@ async fn replicated_volumes_round_trip_incomplete_additive_and_machine_removal()
         .as_object_mut()
         .unwrap()
         .insert("quota_bytes".into(), json!(1073741824));
-    running
-        .store()
+    store
         .api()
         .execute([Statement::new(
             "UPDATE volumes SET volume = ? WHERE machine_id = ? AND name = ?",
@@ -467,27 +372,13 @@ async fn replicated_volumes_round_trip_incomplete_additive_and_machine_removal()
     assert!(volumes.incomplete_ids.is_empty());
     assert!(store.volume(&gone_volume.id).await.unwrap().is_none());
     assert!(store.volume(&incomplete_id).await.unwrap().is_none());
-
-    running.cleanup().await.unwrap();
 }
 
 /// cr-sqlite keeps a deleted row's key, and a Register's insert reads it: a Register writes
 /// no row over one this store deleted, while one it never held still goes in.
 #[tokio::test]
-#[ignore = "requires Docker and the pinned Corrosion image"]
-async fn a_register_writes_no_row_over_one_corrosion_deleted() {
-    let root = TestRoot::new();
-    let mut running = CorrosionConfig::new(
-        root.0.join("data"),
-        root.0.join("run"),
-        unused_address(),
-        unused_address(),
-        format!("ployz-corrosion-register-{}", MachineId::random()),
-    )
-    .start()
-    .await
-    .unwrap();
-    let store = running.store().clone();
+async fn a_register_writes_no_row_over_one_the_catalog_deleted() {
+    let store = super::fake_cluster::store();
     let gone = machine("gone", 1);
     let fresh = machine("fresh", 2);
 
@@ -513,33 +404,18 @@ async fn a_register_writes_no_row_over_one_corrosion_deleted() {
     drop(publication);
     assert_eq!(store.machine(gone.id.as_str()).await.unwrap(), None);
     assert_eq!(store.machine(fresh.id.as_str()).await.unwrap(), Some(fresh));
-    running.cleanup().await.unwrap();
 }
 
-/// Rows built from Corrosion's change events match the base reads after random writes,
-/// updates, deletes and partial documents, across a Corrosion restart.
-#[tokio::test]
-#[ignore = "requires Docker and the pinned Corrosion image"]
-async fn runtime_rows_from_change_events_match_the_base_reads() {
+/// The stream and the catalog converge after writes, deletes and partial documents.
+#[tokio::test(start_paused = true)]
+async fn runtime_rows_match_the_catalog() {
     use futures_util::StreamExt;
     use ployz_core::{RowKind, RuntimeChange, RuntimeRows};
     use std::sync::{Arc, Mutex};
 
-    let root = TestRoot::new();
-    let name = format!("ployz-corrosion-rows-{}", MachineId::random());
-    let mut running = CorrosionConfig::new(
-        root.0.join("data"),
-        root.0.join("run"),
-        unused_address(),
-        unused_address(),
-        name.clone(),
-    )
-    .start()
-    .await
-    .unwrap();
-    let store = running.store().clone();
+    let store = super::fake_cluster::store();
     let entry = machine("entry", 1);
-    let (mut stream, _view) =
+    let mut stream =
         crate::runtime_changes::open_fixed(store.clone(), entry.id, vec![entry.clone()])
             .await
             .unwrap();
@@ -655,7 +531,7 @@ async fn runtime_rows_from_change_events_match_the_base_reads() {
                 let rows = rows.lock().unwrap();
                 rows.ready().then(|| rows.view().clone())
             }) else {
-                wall_clock(Duration::from_millis(100)).await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
                 continue;
             };
             let decoded = |kind| {
@@ -719,30 +595,14 @@ async fn runtime_rows_from_change_events_match_the_base_reads() {
                 break;
             }
             last = format!("got {got:#?}\nwant {want:#?}");
-            wall_clock(Duration::from_millis(100)).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
         assert!(
             matched,
             "phase {phase}: rows diverged from the base reads\n{last}"
         );
-        if phase == 0 {
-            let restarted = std::process::Command::new("docker")
-                .args(["restart", &name])
-                .status()
-                .unwrap();
-            assert!(restarted.success());
-            // Writes go to the restarted Corrosion once its API answers again.
-            for _ in 0..100 {
-                if store.version().await.is_ok() {
-                    break;
-                }
-                wall_clock(Duration::from_millis(200)).await;
-            }
-        }
     }
-
     reader.abort();
-    running.cleanup().await.unwrap();
 }
 
 struct TestRoot(PathBuf);
@@ -763,13 +623,6 @@ impl Drop for TestRoot {
     }
 }
 
-fn unused_address() -> std::net::SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-}
-
 fn write_record(data_dir: &Path, record: &LocalMachineRecord) {
     fs::create_dir_all(data_dir).unwrap();
     fs::write(
@@ -777,14 +630,6 @@ fn write_record(data_dir: &Path, record: &LocalMachineRecord) {
         serde_json::to_vec(record).unwrap(),
     )
     .unwrap();
-}
-
-fn hex_bytes(actor: &str) -> Vec<u8> {
-    actor
-        .as_bytes()
-        .chunks_exact(2)
-        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
-        .collect()
 }
 
 fn machine(name: &str, seed: u8) -> Machine {
@@ -839,9 +684,4 @@ fn container(machine_id: &MachineId, suffix: &str) -> ContainerObservation {
         }
     }))
     .unwrap()
-}
-
-async fn wall_clock(duration: Duration) {
-    // real-wait: Corrosion runs in a container behind real sockets; nothing in-process signals its progress.
-    tokio::time::sleep(duration).await;
 }

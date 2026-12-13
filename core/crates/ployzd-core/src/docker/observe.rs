@@ -1130,7 +1130,6 @@ mod tests {
     struct Replicating {
         runtime: super::ContainerRuntime,
         replicated: crate::corrosion::ReplicatedStore,
-        corrosion: tokio::task::JoinHandle<()>,
         container_id: ContainerId,
         data_dir: std::path::PathBuf,
     }
@@ -1167,7 +1166,7 @@ mod tests {
             })
             .unwrap();
         let owner = RecordOwner::spawn(store).unwrap();
-        let (replicated, corrosion) = identity_store(corrosion_db()).await;
+        let replicated = identity_store(corrosion_db());
         let (runtime, _fake, container_id) = runtime_with_running_container().await;
         let runtime = runtime
             .replicating(replicated.clone(), owner, crate::storage::Plugin::default())
@@ -1175,7 +1174,6 @@ mod tests {
         Replicating {
             runtime,
             replicated,
-            corrosion,
             container_id,
             data_dir,
         }
@@ -1191,7 +1189,6 @@ mod tests {
         let Replicating {
             runtime,
             replicated,
-            corrosion,
             container_id: id,
             data_dir,
         } = replicating(Duration::from_secs(3600)).await;
@@ -1230,7 +1227,6 @@ mod tests {
 
         shutdown.cancel();
         publisher.await.unwrap().unwrap();
-        corrosion.abort();
         let _ = std::fs::remove_dir_all(data_dir);
     }
 
@@ -1243,7 +1239,6 @@ mod tests {
         let Replicating {
             runtime,
             replicated,
-            corrosion,
             container_id,
             data_dir,
         } = replicating(Duration::from_millis(20)).await;
@@ -1299,7 +1294,6 @@ mod tests {
         );
         assert!(*synced.borrow());
 
-        corrosion.abort();
         let _ = std::fs::remove_dir_all(data_dir);
     }
 }

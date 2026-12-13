@@ -74,7 +74,6 @@ struct Enforcing {
     peer: Machine,
     peer_store: LocalMachineStore,
     address: String,
-    _cluster: tokio::task::JoinHandle<()>,
     _server: tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
 }
 
@@ -115,7 +114,7 @@ impl Enforcing {
         .unwrap();
         let machine = store.record().machine().unwrap().clone();
         let peer = peer_store.record().machine().unwrap().clone();
-        let (replicated, cluster) = ployzd_core::corrosion::fake_cluster::store().await;
+        let replicated = ployzd_core::corrosion::fake_cluster::store();
         replicated.publish_local_machine(&machine).await.unwrap();
         replicated.publish_local_machine(&peer).await.unwrap();
         let held = SealingKey::load(&data_dir).unwrap().unwrap();
@@ -167,7 +166,6 @@ impl Enforcing {
             peer,
             peer_store,
             address,
-            _cluster: cluster,
             _server: server,
         }
     }

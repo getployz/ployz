@@ -157,7 +157,8 @@ impl MachineApiBuilder {
 
     /// Apply routing and return a servable Machine API.
     #[must_use]
-    pub fn build(self) -> MachineApi {
+    pub fn build(mut self) -> MachineApi {
+        self.service.installed = true;
         let mut api = wrap(self.service);
         if let Some(machines) = self.machines {
             api.proxy = api.proxy.with_machines(machines);
@@ -234,7 +235,9 @@ impl MachineApi {
             .extensions()
             .get::<iroh::endpoint::WeakConnectionHandle>()
         else {
-            return match refuse_local(&mut request, self.listener) {
+            return match refuse_local(&mut request, self.listener)
+                .or_else(|| fixed(&self.service, &request))
+            {
                 None => self.proxy.call(request),
                 Some(refused) => Box::pin(async { Ok(refused) }),
             };
@@ -250,7 +253,10 @@ impl MachineApi {
                     tonic::Status::unauthenticated("management connection closed").into_http(),
                 );
             };
-            if let Some(refused) = refuse_remote(&service, remote, &mut request).await {
+            if let Some(refused) = refuse_remote(&service, remote, &mut request)
+                .await
+                .or_else(|| fixed(&service, &request))
+            {
                 return Ok(refused);
             }
             // Carry the authenticated key into detached/queued local work as well.
@@ -258,6 +264,20 @@ impl MachineApi {
             proxy.call(request).await
         })
     }
+}
+
+fn fixed(
+    service: &local::MachineService,
+    request: &http::Request<Body>,
+) -> Option<http::Response<Body>> {
+    (service.installed
+        && ployzd_core::host_facts::FIXED_AT_MIGRATION.contains(&request.uri().path()))
+    .then(|| {
+        tonic::Status::failed_precondition(
+            "the pilot fixes membership, version and recovery policy at migration",
+        )
+        .into_http()
+    })
 }
 
 /// The refusal of a call that arrived over this Server's local socket or a mesh connection,

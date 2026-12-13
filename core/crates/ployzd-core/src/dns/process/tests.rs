@@ -4,48 +4,43 @@ use std::{
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     os::unix::fs::PermissionsExt,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
-
-use futures_util::{SinkExt, StreamExt};
 
 use hickory_proto::{
     op::{Message, Metadata, Query as WireQuery, ResponseCode},
     rr::{Name, RData, Record, RecordType, rdata::A},
 };
 use ployz_core::{ContainerObservation, CopyRotation, Machine, MachineId};
-use serde_json::json;
+
 use tempfile::TempDir;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpStream, UdpSocket, UnixListener},
+    net::{TcpStream, UdpSocket},
     sync::Notify,
     task::JoinHandle,
 };
-use tokio_util::{codec::LengthDelimitedCodec, sync::CancellationToken};
+use tokio_util::sync::CancellationToken;
 
-use super::{BATCH_LIMIT, BATCH_QUIET, DnsExit, Fixture, InstalledExe, serve_with};
+use super::{DnsExit, Fixture, InstalledExe, serve_with};
 use crate::{
     backoff::Doubling,
-    corrosion::fake_cluster::{ContainerFeed, FakeCluster},
+    corrosion::fake_cluster::FakeCluster,
     dns::{
         listeners::{Keeper, Listeners, MemoryKeeper},
-        spec::{CorrosionEndpoint, DnsSpec, SpecFile},
+        spec::{DnsSpec, MeshEndpoint, SpecFile},
         tests::{machine, replica_observations, write_script},
     },
 };
 
 const TICK: Duration = Duration::from_millis(50);
-const REFRESH: Duration = Duration::from_millis(200);
 const SETTLE: Duration = Duration::from_secs(5);
 const SILENCE: Duration = Duration::from_millis(300);
 const INTERNAL: &str = "api.app.internal.";
 const FORWARDED: &str = "example.com.";
 const CONTAINERS: &str = "SELECT id, machine_id, container FROM containers ORDER BY id";
 const BURST: u16 = 20;
-const NO_REFRESH: Duration = Duration::from_secs(3600);
-const MACHINES: &str = "SELECT id, info FROM machines ORDER BY name";
 
 struct Harness {
     dir: TempDir,
@@ -54,7 +49,6 @@ struct Harness {
     spec_file: SpecFile,
     spec: DnsSpec,
     exe: PathBuf,
-    refresh: Duration,
 }
 
 impl Harness {
@@ -65,17 +59,14 @@ impl Harness {
         let keeper = MemoryKeeper::default();
         let sockets = Listeners::bind_ephemeral();
         keeper.keep(&sockets).unwrap();
-        let token_file = dir.path().join("token");
-        fs::write(&token_file, cluster.token()).unwrap();
         let spec = DnsSpec {
             machine: MachineId::random(),
             listen: sockets.listen(),
             local_subnet: "127.0.0.0/8".parse().unwrap(),
             upstreams: Vec::new(),
-            corrosion: CorrosionEndpoint {
-                api: cluster.address(),
-                admin_socket: dir.path().join("admin.sock"),
-                token_file,
+            mesh: MeshEndpoint {
+                dir: dir.path().to_owned(),
+                sample: dir.path().join("paths.json"),
             },
         };
         spec_file.publish(Some(&spec)).unwrap();
@@ -88,7 +79,6 @@ impl Harness {
             spec_file,
             spec,
             exe,
-            refresh: REFRESH,
         }
     }
 
@@ -97,7 +87,7 @@ impl Harness {
         let spec = self.spec_file.clone();
         let resolv_conf = self.dir.path().join("resolv.conf");
         let exe = InstalledExe::at(self.exe.clone()).unwrap();
-        let refresh = self.refresh;
+        let store = Some(self.cluster.store());
         let shutdown = shutdown.clone();
         tokio::spawn(async move {
             serve_with(
@@ -108,7 +98,7 @@ impl Harness {
                     exe,
                     membership: TICK,
                     files: TICK,
-                    refresh,
+                    store,
                     backoff: Doubling::between(
                         Duration::from_millis(20),
                         Duration::from_millis(100),
@@ -180,29 +170,12 @@ impl Harness {
         .await;
     }
 
-    fn serve_admin_membership(&self) -> Arc<Mutex<Vec<serde_json::Value>>> {
-        let states = Arc::new(Mutex::new(Vec::new()));
-        let listener = UnixListener::bind(&self.spec.corrosion.admin_socket).unwrap();
-        let answering = Arc::clone(&states);
-        tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                let mut framed = LengthDelimitedCodec::builder()
-                    .big_endian()
-                    .length_field_length(4)
-                    .new_framed(stream);
-                framed.next().await;
-                let states = answering.lock().unwrap().clone();
-                for state in states {
-                    let frame = serde_json::to_vec(&json!({ "Json": state })).unwrap();
-                    framed.send(frame.into()).await.unwrap();
-                }
-                framed
-                    .send(serde_json::to_vec(&json!("Success")).unwrap().into())
-                    .await
-                    .unwrap();
-            }
-        });
-        states
+    fn report(&self, peer: &Machine, state: ployz_core::MembershipEvidence) {
+        let paths = ployz_mesh_lab::replication::Paths {
+            membership: std::collections::BTreeMap::from([(peer.management_address(), state)]),
+            ..Default::default()
+        };
+        fs::write(&self.spec.mesh.sample, serde_json::to_vec(&paths).unwrap()).unwrap();
     }
 
     async fn ticks(&self, count: u64) {
@@ -217,7 +190,7 @@ impl Harness {
 
 #[tokio::test]
 async fn stays_silent_until_the_first_projection_load() {
-    let mut harness = Harness::new();
+    let harness = Harness::new();
     harness.publish_replicas(2).await;
     harness.cluster.stop();
     let shutdown = CancellationToken::new();
@@ -243,7 +216,7 @@ async fn stays_silent_until_the_first_projection_load() {
         harness
             .keeper
             .statuses()
-            .contains(&"loading: Corrosion unavailable".to_owned()),
+            .contains(&"waiting for local catalog".to_owned()),
         "{:?}",
         harness.keeper.statuses()
     );
@@ -278,95 +251,18 @@ async fn a_copy_sent_out_leaves_the_answers() {
 }
 
 #[tokio::test]
-async fn keeps_the_last_projection_while_corrosion_is_down() {
-    let mut harness = Harness::new();
+async fn keeps_the_last_projection_while_the_catalog_is_unavailable() {
+    let harness = Harness::new();
     harness.publish_replicas(2).await;
     let shutdown = CancellationToken::new();
     let process = harness.spawn(&shutdown);
     harness.wait_for_replicas(2).await;
 
     harness.cluster.stop();
-    wait_for_status(&harness.keeper, "reconnecting to Corrosion").await;
     for _ in 0..5 {
         assert_eq!(harness.answers().await.map(|a| a.len()), Some(2));
         harness.ticks(1).await;
     }
-
-    shutdown.cancel();
-    assert_eq!(process.await.unwrap().unwrap(), DnsExit::Stopped);
-}
-
-#[tokio::test]
-async fn reloads_after_corrosion_returns() {
-    let mut harness = Harness::new();
-    harness.publish_replicas(2).await;
-    let shutdown = CancellationToken::new();
-    let process = harness.spawn(&shutdown);
-    harness.wait_for_replicas(2).await;
-
-    harness.cluster.stop();
-    wait_for_status(&harness.keeper, "reconnecting to Corrosion").await;
-    harness.cluster.restart();
-    harness.publish_replicas(3).await;
-    harness.wait_for_replicas(3).await;
-    assert!(
-        harness
-            .keeper
-            .statuses()
-            .contains(&"serving after reconnecting to Corrosion".to_owned())
-    );
-
-    shutdown.cancel();
-    assert_eq!(process.await.unwrap().unwrap(), DnsExit::Stopped);
-}
-
-#[tokio::test]
-async fn a_rotated_token_reconnects_on_the_tick() {
-    let harness = Harness::new();
-    harness.publish_replicas(2).await;
-    let shutdown = CancellationToken::new();
-    let process = harness.spawn(&shutdown);
-    harness.wait_for_replicas(2).await;
-    let rotated = "b".repeat(64);
-    fs::write(&harness.spec.corrosion.token_file, &rotated).unwrap();
-
-    let (cluster, rotated) = (&harness.cluster, &rotated);
-    eventually(move || async move {
-        let tokens = cluster.subscription_tokens();
-        if tokens.contains(rotated) {
-            Ok(())
-        } else {
-            Err(format!("subscribed with {tokens:?}"))
-        }
-    })
-    .await;
-    harness.publish_replicas(3).await;
-    harness.wait_for_replicas(3).await;
-
-    shutdown.cancel();
-    assert_eq!(process.await.unwrap().unwrap(), DnsExit::Stopped);
-}
-
-#[tokio::test]
-async fn a_quiet_subscription_is_caught_by_the_refresh() {
-    let harness = Harness::new();
-    harness.publish_replicas(2).await;
-    let shutdown = CancellationToken::new();
-    let process = harness.spawn(&shutdown);
-    harness.wait_for_replicas(2).await;
-
-    harness
-        .cluster
-        .feed_container_changes(ContainerFeed::Silent);
-    harness.publish_replicas(3).await;
-    harness.wait_for_replicas(3).await;
-    assert!(
-        !harness
-            .keeper
-            .statuses()
-            .contains(&"reconnecting to Corrosion".to_owned()),
-        "a quiet table is re-read, not reconnected"
-    );
 
     shutdown.cancel();
     assert_eq!(process.await.unwrap().unwrap(), DnsExit::Stopped);
@@ -417,36 +313,8 @@ async fn code_of(harness: &Harness, name: &str) -> ResponseCode {
 }
 
 #[tokio::test]
-async fn a_stalled_resnapshot_reconnects_on_the_refresh() {
-    let harness = Harness::new();
-    harness.publish_replicas(2).await;
-    let shutdown = CancellationToken::new();
-    let process = harness.spawn(&shutdown);
-    harness.wait_for_replicas(2).await;
-
-    harness
-        .cluster
-        .feed_container_changes(ContainerFeed::StalledSnapshot);
-    // One change, so the stream stalls inside the re-snapshot rather than breaking it.
-    let third = replica_observations(3).pop().unwrap();
-    harness
-        .cluster
-        .store()
-        .publish_container(&third)
-        .await
-        .unwrap();
-    wait_for_status(&harness.keeper, "serving after reconnecting to Corrosion").await;
-    harness.wait_for_replicas(3).await;
-
-    shutdown.cancel();
-    assert_eq!(process.await.unwrap().unwrap(), DnsExit::Stopped);
-}
-
-#[tokio::test]
 async fn a_failed_rebuild_is_retried_on_the_tick() {
-    let mut harness = Harness::new();
-    // Only the membership tick may retry here, not the slow re-read.
-    harness.refresh = NO_REFRESH;
+    let harness = Harness::new();
     harness.publish_replicas(2).await;
     let shutdown = CancellationToken::new();
     let process = harness.spawn(&shutdown);
@@ -466,8 +334,7 @@ async fn a_failed_rebuild_is_retried_on_the_tick() {
 
 #[tokio::test]
 async fn a_burst_of_container_changes_is_read_once() {
-    let mut harness = Harness::new();
-    harness.refresh = NO_REFRESH;
+    let harness = Harness::new();
     harness.publish_replicas(BURST).await;
     let shutdown = CancellationToken::new();
     let process = harness.spawn(&shutdown);
@@ -504,62 +371,7 @@ async fn a_burst_of_container_changes_is_read_once() {
 }
 
 #[tokio::test]
-async fn a_change_is_read_after_the_quiet_window_and_steady_changes_by_the_limit() {
-    let mut harness = Harness::new();
-    harness.refresh = NO_REFRESH;
-    harness.publish_replicas(3).await;
-    let shutdown = CancellationToken::new();
-    let process = harness.spawn(&shutdown);
-    harness.wait_for_replicas(3).await;
-    let store = harness.cluster.store();
-
-    let reading = harness.cluster.hold_query(CONTAINERS, 1);
-    let started = Instant::now();
-    store
-        .publish_container(&sent_out(replica_observations(3).pop().unwrap()))
-        .await
-        .unwrap();
-    tokio::time::timeout(SETTLE, reading.wait())
-        .await
-        .expect("a lone change is read");
-    let quiet = started.elapsed();
-    reading.wait().await;
-    assert!(
-        (BATCH_QUIET..BATCH_LIMIT).contains(&quiet),
-        "a lone change was read after {quiet:?}"
-    );
-    harness.wait_for_replicas(2).await;
-
-    let reading = harness.cluster.hold_query(CONTAINERS, 1);
-    let mut withdrawn = sent_out(replica_observations(2).pop().unwrap());
-    let started = Instant::now();
-    let churn = tokio::spawn(async move {
-        for change in 0_u64.. {
-            withdrawn
-                .try_update(|parts| parts.display_name = format!("api-{change}"))
-                .unwrap();
-            store.publish_container(&withdrawn).await.unwrap();
-        }
-    });
-    tokio::time::timeout(SETTLE, reading.wait())
-        .await
-        .expect("steady changes cannot put off the read");
-    let steady = started.elapsed();
-    assert!(!churn.is_finished());
-    reading.wait().await;
-    assert!(
-        steady < BATCH_LIMIT + BATCH_LIMIT / 2,
-        "steady changes put off the read for {steady:?}"
-    );
-    harness.wait_for_replicas(1).await;
-    churn.abort();
-
-    shutdown.cancel();
-    assert_eq!(process.await.unwrap().unwrap(), DnsExit::Stopped);
-}
-
-#[tokio::test]
-async fn a_re_read_from_before_a_withdrawal_cannot_restore_it() {
+async fn a_withdrawal_during_a_slow_read_is_not_skipped() {
     let harness = Harness::new();
     harness.publish_replicas(2).await;
     let shutdown = CancellationToken::new();
@@ -567,32 +379,18 @@ async fn a_re_read_from_before_a_withdrawal_cannot_restore_it() {
     harness.wait_for_replicas(2).await;
 
     let stale = harness.cluster.hold_query(CONTAINERS, 1);
+    harness.publish_replicas(3).await;
     stale.wait().await;
-    let withdrawn = sent_out(replica_observations(2).pop().unwrap());
-    harness
-        .cluster
-        .store()
-        .publish_container(&withdrawn)
-        .await
-        .unwrap();
-    harness.wait_for_replicas(1).await;
+    let withdrawn = sent_out(replica_observations(3).pop().unwrap());
+    harness.publish(&[withdrawn]).await;
     let next = harness.cluster.hold_query(CONTAINERS, 1);
     stale.wait().await;
-
     next.wait().await;
-    assert_eq!(harness.answers().await.map(|a| a.len()), Some(1));
+    assert_eq!(harness.answers().await.map(|a| a.len()), Some(2));
     next.wait().await;
-
+    harness.wait_for_replicas(2).await;
     shutdown.cancel();
     assert_eq!(process.await.unwrap().unwrap(), DnsExit::Stopped);
-}
-
-fn member(machine: &Machine, state: &str) -> serde_json::Value {
-    let address = SocketAddr::new(
-        machine.management_address().0.into(),
-        ployz_core::CORROSION_GOSSIP_PORT,
-    );
-    json!({ "id": { "addr": address }, "state": state })
 }
 
 fn copies_on<const N: usize>(
@@ -611,9 +409,8 @@ fn copies_on<const N: usize>(
 }
 
 #[tokio::test]
-async fn answers_follow_a_peers_new_key_without_reading_the_machines_table() {
-    let mut harness = Harness::new();
-    harness.refresh = NO_REFRESH;
+async fn a_reconnected_peer_returns_without_changing_the_roster() {
+    let harness = Harness::new();
     let peer = machine(1);
     let local = Machine {
         id: harness.spec.machine,
@@ -628,22 +425,17 @@ async fn answers_follow_a_peers_new_key_without_reading_the_machines_table() {
     for row in [&peer, &local, &same_address] {
         store.publish_local_machine(row).await.unwrap();
     }
-    let (copies, [on_peer, on_local, _]) = copies_on([&peer, &local, &same_address]);
+    let (copies, [on_peer, on_local, also_peer]) = copies_on([&peer, &local, &same_address]);
     harness.publish(&copies).await;
-    let states = harness.serve_admin_membership();
-    *states.lock().unwrap() = vec![member(&peer, "Down")];
+    harness.report(&peer, ployz_core::MembershipEvidence::Down);
     let shutdown = CancellationToken::new();
     let process = harness.spawn(&shutdown);
     harness.wait_for_answers(&[on_local]).await;
 
-    let _blocked = harness.cluster.hold_query(MACHINES, 1);
-    let rekeyed = Machine {
-        public_key: ployz_core::WireGuardPublicKey([9; 32]),
-        ..peer.clone()
-    };
-    states.lock().unwrap().push(member(&rekeyed, "Alive"));
-    store.publish_local_machine(&rekeyed).await.unwrap();
-    harness.wait_for_answers(&[on_peer, on_local]).await;
+    harness.report(&peer, ployz_core::MembershipEvidence::Up);
+    harness
+        .wait_for_answers(&[on_peer, on_local, also_peer])
+        .await;
 
     shutdown.cancel();
     assert_eq!(process.await.unwrap().unwrap(), DnsExit::Stopped);
@@ -659,8 +451,7 @@ async fn a_machine_row_naming_another_machine_keeps_a_down_copy_out_while_withdr
     let (copies, [_, on_other, withdrawn]) = copies_on([&peer, &other, &other]);
     let [_, _, sent] = copies.clone();
     harness.publish(&copies).await;
-    let states = harness.serve_admin_membership();
-    *states.lock().unwrap() = vec![member(&peer, "Down"), member(&other, "Alive")];
+    harness.report(&peer, ployz_core::MembershipEvidence::Down);
     let shutdown = CancellationToken::new();
     let process = harness.spawn(&shutdown);
     harness.wait_for_answers(&[on_other, withdrawn]).await;
@@ -954,7 +745,7 @@ where
             return;
         };
         assert!(Instant::now() < deadline, "{last}");
-        // real-wait: polls sockets and the fake Corrosion, which emit no event here
+        // real-wait: polls sockets and the catalog, which emit no event here
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
@@ -1051,6 +842,7 @@ async fn held_upstream() -> (SocketAddr, Arc<Notify>, Arc<Notify>) {
     });
     (address, asked, answer)
 }
+
 #[tokio::test]
 async fn a_query_arriving_at_shutdown_is_answered_by_either_listener() {
     let mut harness = Harness::new();

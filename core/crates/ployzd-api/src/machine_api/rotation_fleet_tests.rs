@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use futures_util::{SinkExt, StreamExt};
+use ployz_core::MembershipEvidence;
 use ployz_core::{
     AdvertisedEndpoint, AnswerWhen, Asked, ConfiguredHealthcheck, ContainerId, ContainerLocator,
     ContainerNow, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant, CopyRotation,
@@ -27,10 +27,9 @@ use ployz_decide::caddy_load::RouteEvidence;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::UnixListener,
     sync::{Notify, watch},
 };
-use tokio_util::{codec::LengthDelimitedCodec, sync::CancellationToken};
+use tokio_util::sync::CancellationToken;
 use tonic::Request;
 
 use super::MachineService;
@@ -65,8 +64,7 @@ type HeldInspect = Arc<Mutex<Option<(MachineId, Arc<tokio::sync::Barrier>)>>>;
 struct Fleet {
     nodes: Vec<Node>,
     store: ReplicatedStore,
-    /// What every Machine's membership sample reads, as Corrosion admin states.
-    states: Arc<Mutex<Vec<Value>>>,
+    states: Mutex<BTreeMap<ployz_core::ManagementAddress, MembershipEvidence>>,
     shutdown: CancellationToken,
     dir: PathBuf,
     cluster: FakeCluster,
@@ -89,8 +87,8 @@ impl Fleet {
         let store = cluster.store();
         let dir = std::env::temp_dir().join(format!("ployzd-rotation-{}", MachineId::random()));
         std::fs::create_dir_all(&dir).unwrap();
-        let states = Arc::new(Mutex::new(Vec::new()));
-        let admin = admin_socket(&dir, Arc::clone(&states));
+        let admin = dir.join("paths.json");
+        std::fs::write(&admin, r#"{"membership":{},"rtts":[]}"#).unwrap();
         let shutdown = CancellationToken::new();
         let runtimes = Arc::new(Mutex::new(BTreeMap::<MachineId, ContainerRuntime>::new()));
         let silent = Arc::new(Mutex::new(BTreeSet::new()));
@@ -170,10 +168,7 @@ impl Fleet {
             });
             let mut service = MachineService::with_cluster(
                 owner,
-                Some((
-                    cluster.store(),
-                    AdminClient::new(admin.clone()).with_sample_bound_for_test(SETTLE),
-                )),
+                Some((cluster.store(), AdminClient::new(admin.clone()))),
             )
             .with_optional_containers(Some(runtime.clone()));
             service.local = service
@@ -214,7 +209,7 @@ impl Fleet {
         Self {
             nodes,
             store,
-            states,
+            states: Mutex::default(),
             shutdown,
             dir,
             cluster,
@@ -247,19 +242,15 @@ impl Fleet {
     }
 
     fn down(&self, index: usize) {
-        self.membership(index, "Down");
+        self.membership(index, MembershipEvidence::Down);
     }
 
-    fn membership(&self, index: usize, state: &str) {
-        let row = &self.node(index).row;
-        let address = std::net::SocketAddr::new(
-            row.management_address().0.into(),
-            ployz_core::CORROSION_GOSSIP_PORT,
-        );
-        self.states
-            .lock()
-            .unwrap()
-            .push(json!({ "id": { "addr": address }, "state": state }));
+    fn membership(&self, index: usize, state: MembershipEvidence) {
+        let mut states = self.states.lock().unwrap();
+        states.insert(self.node(index).row.management_address(), state);
+        let next = self.dir.join("paths.new");
+        std::fs::write(&next, json!({"membership": &*states,"rtts":[]}).to_string()).unwrap();
+        std::fs::rename(next, self.dir.join("paths.json")).unwrap();
     }
 
     async fn addressed(&self, index: usize, container: ContainerId, address: &str) {
@@ -289,7 +280,7 @@ impl Fleet {
         container: ContainerId,
         done: impl Fn(Option<&ployz_core::ContainerObservation>) -> bool,
     ) -> Result<(), tokio::time::error::Elapsed> {
-        let mut changes = self.store.subscribe_container_changes().await.unwrap();
+        let mut changes = self.store.subscribe();
         tokio::time::timeout(SETTLE, async {
             while !done(self.store.container(&container).await.unwrap().as_ref()) {
                 changes.changed().await.unwrap();
@@ -339,7 +330,7 @@ impl Fleet {
     }
 
     fn admin(&self) -> AdminClient {
-        AdminClient::new(self.dir.join("admin.sock")).with_sample_bound_for_test(SETTLE)
+        AdminClient::new(self.dir.join("paths.json"))
     }
 
     async fn acked_by_all(
@@ -683,30 +674,6 @@ impl Node {
     fn requests(&self) -> Vec<(axum::http::Method, String)> {
         self.fake.requests.lock().unwrap().clone()
     }
-}
-
-fn admin_socket(dir: &Path, states: Arc<Mutex<Vec<Value>>>) -> PathBuf {
-    let path = dir.join("admin.sock");
-    let listener = UnixListener::bind(&path).unwrap();
-    tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            let mut framed = LengthDelimitedCodec::builder()
-                .big_endian()
-                .length_field_length(4)
-                .new_framed(stream);
-            framed.next().await;
-            let states = states.lock().unwrap().clone();
-            for state in states {
-                let frame = serde_json::to_vec(&json!({ "Json": state })).unwrap();
-                framed.send(frame.into()).await.unwrap();
-            }
-            framed
-                .send(serde_json::to_vec(&json!("Success")).unwrap().into())
-                .await
-                .unwrap();
-        }
-    });
-    path
 }
 
 fn enrolled(data_dir: &Path) -> LocalMachineStore {
@@ -1724,8 +1691,8 @@ async fn an_out_copy_that_exits_and_recovers_stays_routed() {
 async fn stale_evidence_keeps_in_copy_routed() {
     let fleet = Fleet::start().await;
     let api = service("api");
-    fleet.membership(0, "Alive");
-    fleet.membership(2, "Alive");
+    fleet.membership(0, MembershipEvidence::Up);
+    fleet.membership(2, MembershipEvidence::Up);
     let a = fleet.routed(0, "a", "api", 1).await;
     fleet.addressed(0, a, "10.210.1.2").await;
     let (machines, publishes) = fleet.run_ingress().await;

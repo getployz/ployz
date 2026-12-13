@@ -10,20 +10,10 @@ use tokio_util::sync::CancellationToken;
 use super::*;
 
 #[tokio::test]
-#[ignore = "requires Docker and the pinned Corrosion image"]
+#[ignore = "requires Docker"]
 async fn docker_volume_events_and_rescans_publish_named_local_observations() {
     let root = TestDir::new("ployzd-docker-observer");
-    let mut corrosion = crate::corrosion::CorrosionConfig::new(
-        root.0.join("corrosion"),
-        root.0.join("run"),
-        unused_address(),
-        unused_address(),
-        format!("ployz-corrosion-volumes-{}", MachineId::random()),
-    )
-    .start()
-    .await
-    .unwrap();
-    let replicated = corrosion.store().clone();
+    let replicated = crate::corrosion::fake_cluster::store();
     let specs = MachineSpecStore::open(root.0.join("machine.db"))
         .await
         .unwrap();
@@ -178,7 +168,6 @@ async fn docker_volume_events_and_rescans_publish_named_local_observations() {
         .remove_volume(&managed.id.name, true)
         .await
         .unwrap();
-    corrosion.cleanup().await.unwrap();
 }
 
 fn unique_volume(prefix: &str) -> DockerVolumeName {
