@@ -13,6 +13,7 @@ use ployz_core::{
 };
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+    types::{FromSql, FromSqlError, FromSqlResult, Value, ValueRef},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -53,18 +54,12 @@ enum Cell {
     Integer(i64),
 }
 
-impl Cell {
-    fn from_row(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Option<Self>> {
-        use rusqlite::types::ValueRef;
-        match row.get_ref(column)? {
-            ValueRef::Null => Ok(None),
-            ValueRef::Integer(i) => Ok(Some(Self::Integer(i))),
-            ValueRef::Text(_) => row.get(column).map(Self::Text).map(Some),
-            v => Err(rusqlite::Error::InvalidColumnType(
-                column,
-                "value".into(),
-                v.data_type(),
-            )),
+impl FromSql for Cell {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        match value {
+            ValueRef::Integer(i) => Ok(Self::Integer(i)),
+            ValueRef::Text(_) => String::column_result(value).map(Self::Text),
+            _ => Err(FromSqlError::InvalidType),
         }
     }
 }
@@ -248,6 +243,7 @@ fn inventory(db: &Connection, member: &Member) -> Result<Entries> {
 }
 
 fn validate_import(db: &Connection, plan: &Plan) -> Result<()> {
+    declarations(db).context("unreadable declaration in the import")?;
     let orphans: i64 = db.query_row(
         "SELECT count(*) FROM (SELECT machine_id FROM containers UNION SELECT machine_id FROM volumes)
          WHERE machine_id NOT IN (SELECT id FROM machines)",
@@ -298,19 +294,15 @@ fn require_guard(db: &Connection, name: &str) -> Result<()> {
     Ok(())
 }
 
-type Facts = BTreeMap<(String, String), Cell>;
-fn declarations(db: &Connection) -> Result<Facts> {
+type Declarations = BTreeMap<(String, String), Value>;
+
+fn declarations(db: &Connection) -> Result<Declarations> {
     Ok(db
-        .prepare(
+        .prepare_cached(
             "SELECT 'cluster',key,value FROM cluster
-         UNION ALL SELECT 'certificate',hostname,body FROM certificates",
+             UNION ALL SELECT 'certificate',hostname,body FROM certificates",
         )?
-        .query_map([], |r| {
-            Ok((
-                (r.get(0)?, r.get(1)?),
-                Cell::from_row(r, 2)?.ok_or(rusqlite::Error::InvalidQuery)?,
-            ))
-        })?
+        .query_map([], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?)
 }
 
@@ -343,26 +335,28 @@ pub fn edit<T>(db: &mut Connection, f: impl FnOnce(&Transaction<'_>) -> Result<T
             tx.query_row("SELECT 1+coalesce(max(revision),0) FROM facts", [], |r| {
                 r.get(0)
             })?;
-        for key in before.keys().chain(after.keys()).collect::<BTreeSet<_>>() {
-            if before.get(key) == after.get(key) {
+        for key @ (kind, name) in before.keys().chain(after.keys()).collect::<BTreeSet<_>>() {
+            let previous = before.get(key);
+            let value = after.get(key);
+            if previous == value {
                 continue;
             }
             let reg = Register {
                 revision,
                 writer: owner.clone(),
-                value: after.get(key).cloned(),
+                value: value.map(|v| Cell::column_result(v.into())).transpose()?,
             };
-            check_declaration(&tx, &key.0, &key.1, &reg)?;
-            if key.0 == "cluster"
-                && receipt(&key.1)
-                && let (Some(first @ Cell::Integer(at)), Some(Cell::Integer(next))) =
-                    (before.get(key), reg.value.as_ref())
-                && next > at
+            check_declaration(&tx, kind, name, &reg)?;
+            if kind == "cluster"
+                && receipt(name)
+                && let (Some(Value::Integer(first)), Some(Cell::Integer(next))) =
+                    (previous, reg.value.as_ref())
+                && next > first
             {
-                tx.execute("UPDATE cluster SET value=?1 WHERE key=?2", (first, &key.1))?;
-                continue;
+                tx.execute("UPDATE cluster SET value=?1 WHERE key=?2", (first, name))?;
+            } else {
+                save(&tx, kind, name, &reg)?;
             }
-            save(&tx, &key.0, &key.1, &reg)?;
         }
         check_inventory(&tx, &serde_json::from_str(&machine(&tx, &owner)?)?)?;
         bump(&tx)?;
@@ -469,15 +463,14 @@ fn save(db: &Connection, kind: &str, name: &str, reg: &Register) -> Result<()> {
 
 fn retain(db: &Connection, kind: &str, name: &str, new: &Register) -> Result<bool> {
     check_declaration(db, kind, name, new)?;
-    // The witness may have been imported before there were any versioned facts.
-    if kind == "cluster"
+    let already_admitted_earlier = kind == "cluster"
         && receipt(name)
         && db.query_row(
             "SELECT EXISTS(SELECT 1 FROM cluster WHERE key=?1 AND value<?2)",
             (name, &new.value),
             |r| r.get::<_, bool>(0),
-        )?
-    {
+        )?;
+    if already_admitted_earlier {
         return Ok(false);
     }
     let previous = db
@@ -488,7 +481,7 @@ fn retain(db: &Connection, kind: &str, name: &str, new: &Register) -> Result<boo
                 Ok(Register {
                     revision: r.get(0)?,
                     writer: r.get(1)?,
-                    value: Cell::from_row(r, 2)?,
+                    value: r.get(2)?,
                 })
             },
         )
@@ -545,7 +538,7 @@ fn read_snapshot(tx: &Transaction<'_>, member: &Member) -> Result<(i64, Entries)
                 Register {
                     writer: r.get(2)?,
                     revision: r.get(3)?,
-                    value: Cell::from_row(r, 4)?,
+                    value: r.get(4)?,
                 },
             ))
         })?

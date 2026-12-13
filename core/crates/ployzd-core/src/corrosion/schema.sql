@@ -2,7 +2,7 @@ CREATE TABLE cluster
 (
     key        TEXT      NOT NULL PRIMARY KEY,
     value      ANY
-);
+) STRICT;
 
 CREATE TABLE machines
 (

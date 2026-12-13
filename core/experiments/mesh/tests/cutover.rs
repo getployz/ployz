@@ -402,7 +402,7 @@ fn concurrent_names_converge_and_a_later_delete_survives_redelivery() -> Result<
     }
     let mut a = catalog::connect(&one.join(catalog::DATABASE))?;
     let mut b = catalog::connect(&two.join(catalog::DATABASE))?;
-    for (db, name) in [(&mut a, "first"), (&mut b, "second")] {
+    for (db, name) in [(&mut a, "001"), (&mut b, "23e3")] {
         catalog::edit(db, |tx| {
             tx.execute("INSERT INTO cluster VALUES('name',?1)", [name])?;
             tx.execute(
@@ -421,6 +421,7 @@ fn concurrent_names_converge_and_a_later_delete_survives_redelivery() -> Result<
             r.get::<_, String>(0)
         })
     };
+    assert_eq!(current(&a)?, "23e3");
     assert_eq!(current(&a)?, current(&b)?);
     let next = catalog::snapshot(&a, left)?.1;
     catalog::edit(&mut b, |tx| {
@@ -517,7 +518,9 @@ fn receipts_keep_the_first_admission_even_after_a_later_republication() -> Resul
     let left = &plan.own(one)?.member;
     let right = &plan.own(two)?.member;
     catalog::edit(&mut a, |tx| {
-        tx.execute("UPDATE cluster SET value=150 WHERE key=?1", [imported])?;
+        tx.execute("UPDATE cluster SET value=125 WHERE key=?1", [imported])?;
+        tx.execute("DELETE FROM cluster WHERE key=?1", [imported])?;
+        tx.execute("INSERT INTO cluster VALUES(?1,150)", [imported])?;
         Ok(())
     })?;
     let receipt = "session-version/test/proof";
@@ -604,6 +607,10 @@ async fn neither_half_of_an_owners_store_can_be_rewound_on_its_own() -> Result<(
 #[test]
 fn an_unreadable_volume_prevents_a_receipt_before_commit() -> Result<()> {
     let lab = Lab::new()?;
+    for dir in &lab.servers {
+        Connection::open(dir.join("legacy.db"))?
+            .execute("INSERT INTO cluster VALUES('doors',NULL)", [])?;
+    }
     let owner = &lab.servers[0];
     let db = Connection::open(owner.join("legacy.db"))?;
     db.execute(
@@ -619,12 +626,17 @@ fn an_unreadable_volume_prevents_a_receipt_before_commit() -> Result<()> {
     lab.deliver()?;
     run(owner, "install")?;
     run(owner, "provision")?;
-    let db = catalog::connect(&owner.join(catalog::DATABASE))?;
+    let mut db = catalog::connect(&owner.join(catalog::DATABASE))?;
     let plan = Plan::load(owner)?;
-    assert_eq!(
-        catalog::snapshot(&db, &plan.own(owner)?.member)?.1["v/db"],
-        "{}"
-    );
+    let member = &plan.own(owner)?.member;
+    assert_eq!(catalog::snapshot(&db, member)?.1["v/db"], "{}");
+    catalog::edit(&mut db, |tx| {
+        tx.execute("DELETE FROM volumes WHERE name='db'", [])?;
+        Ok(())
+    })?;
+    let (_, entries) = catalog::snapshot(&db, member)?;
+    assert!(!entries.contains_key("v/db"));
+    assert!(!entries.contains_key("f/cluster/doors"));
     Ok(())
 }
 
