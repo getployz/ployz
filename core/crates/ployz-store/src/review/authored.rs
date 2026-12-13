@@ -9,12 +9,11 @@ use crate::storage::Tx;
 use crate::{Trusted, error, scope};
 use ployz_core::config::{
     At, AuthoredServiceConfig, ChangeKind, CompiledNodeConfig, ConfigAttachment,
-    EnvironmentNodeType, Place, PlainText, ReviewComparisonRole, ReviewLifecycleKind,
-    ReviewNodeIdentity, RowId, SavedConfigFile, SavedConfigIntent, SavedEnvironmentIntent,
-    SavedServiceIntent, SavedVariableIntent, SavedVolumeIntent, ServiceGitAccess, ServiceGitBranch,
-    ServiceRoute, ServiceSettingChange, ServiceSource, ServiceTemplate, Setting, ValuePart,
-    VariableValue, VolumeAttachment, VolumeKind, compare_service_settings,
-    compile_environment_intent, render_variable_parts,
+    EnvironmentNodeType, Place, ReviewComparisonRole, ReviewLifecycleKind, ReviewNodeIdentity,
+    RowId, SavedConfigFile, SavedConfigIntent, SavedEnvironmentIntent, SavedServiceIntent,
+    SavedVariableIntent, SavedVolumeIntent, ServiceGitAccess, ServiceGitBranch, ServiceRoute,
+    ServiceSettingChange, ServiceSource, ServiceTemplate, Setting, VariableValue, VolumeAttachment,
+    VolumeKind, compare_service_settings, compile_environment_intent,
 };
 use ployz_core::{ConfigFileName, ConfigName, RpcError, ServiceName};
 use serde_json::{Value, json};
@@ -49,42 +48,6 @@ impl<T> Lifecycle<T> {
         }
     }
 }
-/// A variable's value with its fingerprint and generator: what a review compares.
-#[derive(Clone, PartialEq)]
-struct VersionedValue {
-    value: VariableValue,
-}
-impl VersionedValue {
-    fn of(variable: &SavedVariableIntent) -> Self {
-        Self {
-            value: variable.value.clone(),
-        }
-    }
-    fn restore(&self, variable: &mut SavedVariableIntent) {
-        variable.value.clone_from(&self.value);
-    }
-    fn shown(&self, names: &BTreeMap<String, String>) -> Value {
-        match &self.value {
-            VariableValue::Plain {
-                text: PlainText::Template(parts),
-                ..
-            } => json!(render_variable_parts(parts, names)),
-            VariableValue::Plain { .. }
-            | VariableValue::Generated { .. }
-            | VariableValue::Arriving { .. } => json!(render_variable_parts(
-                &[ValuePart::Text {
-                    value: self.value.literal().unwrap_or_default().to_owned()
-                }],
-                names
-            )),
-            VariableValue::Sealed { .. } | VariableValue::Pending { .. } => {
-                json!({ "secret": true })
-            }
-            VariableValue::AwaitsInput { .. } | VariableValue::NotSet => json!({ "secret": false }),
-        }
-    }
-}
-
 enum ServiceField {
     Name(Delta<String>),
     Source(Delta<ServiceSource>),
@@ -139,7 +102,7 @@ const MANAGED_HOSTNAMES: Compared = Compared {
 };
 enum VariableField {
     Id(Delta<String>),
-    Value(Box<Delta<VersionedValue>>),
+    Value(Box<Delta<VariableValue>>),
     Exported(Delta<bool>),
     Description(Delta<Option<String>>),
 }
@@ -897,7 +860,6 @@ fn variable_changes(
                 exported,
                 value: _,
             } = after;
-            let pair = VersionedValue::of(after);
             let mut add = |field| {
                 effects.push(Effect::Variable {
                     service: service.to_owned(),
@@ -908,11 +870,10 @@ fn variable_changes(
             if let Some(delta) = Delta::between(&before.id, variable_id) {
                 add(VariableField::Id(delta));
             }
-            let was = VersionedValue::of(before);
-            if recorded || was != pair {
+            if recorded || before.value != after.value {
                 add(VariableField::Value(Box::new(Delta {
-                    before: was,
-                    after: pair,
+                    before: before.value.clone(),
+                    after: after.value.clone(),
                 })));
             }
             if let Some(delta) = Delta::between(&before.description, description) {
@@ -1120,7 +1081,7 @@ impl Effect {
             Self::Variable {
                 field: VariableField::Value(delta),
                 ..
-            } => Uses::of_value(&delta.after.value),
+            } => Uses::of_value(&delta.after),
             Self::ConfigLifecycle(Lifecycle::Added(config)) => Uses::of_config(config),
             Self::Config {
                 field: ConfigField::File(_, delta),
@@ -1168,7 +1129,7 @@ impl Effect {
             Self::Variable {
                 field: VariableField::Value(delta),
                 ..
-            } => Uses::of_value(&delta.before.value),
+            } => Uses::of_value(&delta.before),
             Self::ConfigLifecycle(Lifecycle::Removed(config)) => Uses::of_config(config),
             Self::Config {
                 field: ConfigField::File(_, delta),
@@ -1606,7 +1567,7 @@ impl Effect {
                     })?;
                 match field {
                     VariableField::Id(delta) => variable.id.clone_from(&delta.before),
-                    VariableField::Value(delta) => delta.before.restore(variable),
+                    VariableField::Value(delta) => variable.value.clone_from(&delta.before),
                     VariableField::Exported(delta) => variable.exported = delta.before,
                     VariableField::Description(delta) => {
                         variable.description.clone_from(&delta.before)
@@ -1830,12 +1791,14 @@ impl Plan {
                 }
                 Effect::VariableLifecycle { key, change, .. } => {
                     let (left, right) = match change {
-                        Lifecycle::Added(variable) => {
-                            (Value::Null, crate::variables::shown(variable, &names))
-                        }
-                        Lifecycle::Removed(variable) => {
-                            (crate::variables::shown(variable, &names), Value::Null)
-                        }
+                        Lifecycle::Added(variable) => (
+                            Value::Null,
+                            crate::variables::shown(&variable.value, &names),
+                        ),
+                        Lifecycle::Removed(variable) => (
+                            crate::variables::shown(&variable.value, &names),
+                            Value::Null,
+                        ),
                     };
                     (
                         format!("{name}.env.{key}"),
@@ -1861,14 +1824,16 @@ impl Plan {
                                         owner.variables.iter().find(|variable| &variable.key == key)
                                     })
                                     .map_or(Value::Null, |variable| {
-                                        crate::variables::shown(variable, &names)
+                                        crate::variables::shown(&variable.value, &names)
                                     })
                             };
                             ("", value(before), value(after))
                         }
-                        VariableField::Value(delta) => {
-                            ("", delta.before.shown(&names), delta.after.shown(&names))
-                        }
+                        VariableField::Value(delta) => (
+                            "",
+                            crate::variables::shown(&delta.before, &names),
+                            crate::variables::shown(&delta.after, &names),
+                        ),
                         VariableField::Exported(delta) => {
                             (".exported", json!(delta.before), json!(delta.after))
                         }

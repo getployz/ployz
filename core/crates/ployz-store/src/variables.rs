@@ -94,25 +94,24 @@ enum Input {
 
 /// A variable's value as reads show it: text with references by Service name,
 /// `{"secret": true}`, or `{"secret": false}` for a secret still without a value.
-pub(crate) fn shown(variable: &SavedVariableIntent, names: &BTreeMap<String, String>) -> Value {
-    if matches!(variable.value, VariableValue::Pending { .. }) {
-        return json!({ "secret": true });
-    }
-    shown_value(&variable.value.to_saved_value(), names)
-}
-
-/// `value` as [`shown`] shows a variable holding it.
-pub(crate) fn shown_value(value: &SavedVariableValue, names: &BTreeMap<String, String>) -> Value {
+pub(crate) fn shown(value: &VariableValue, names: &BTreeMap<String, String>) -> Value {
     match value {
-        SavedVariableValue::Secret { .. } => json!({ "secret": true }),
-        SavedVariableValue::SecretWithoutValue => json!({ "secret": false }),
-        SavedVariableValue::Literal { value } => json!(render_variable_parts(
+        VariableValue::Plain {
+            text: PlainText::Template(parts),
+            ..
+        } => json!(render_variable_parts(parts, names)),
+        VariableValue::Plain { .. }
+        | VariableValue::Generated { .. }
+        | VariableValue::Arriving { .. } => json!(render_variable_parts(
             &[ValuePart::Text {
-                value: value.clone()
+                value: value.literal().unwrap_or_default().to_owned()
             }],
             names
         )),
-        SavedVariableValue::Template { parts } => json!(render_variable_parts(parts, names)),
+        VariableValue::Sealed { .. } | VariableValue::Pending { .. } => {
+            json!({ "secret": true })
+        }
+        VariableValue::AwaitsInput { .. } | VariableValue::NotSet => json!({ "secret": false }),
     }
 }
 
@@ -126,7 +125,7 @@ pub(crate) fn patch_values(
         .variables
         .iter()
         .map(|variable| {
-            let value = shown(variable, names);
+            let value = shown(&variable.value, names);
             let value = if variable.exported {
                 json!({ "value": value, "exported": true })
             } else {

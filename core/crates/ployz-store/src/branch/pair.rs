@@ -215,7 +215,7 @@ pub(crate) fn shown(
         })
         .map_or_else(
             || crate::settings::shown(&row.at().to_string(), value.clone()),
-            |variable| crate::variables::shown(variable, names),
+            |variable| crate::variables::shown(&variable.value, names),
         ),
     }
 }
