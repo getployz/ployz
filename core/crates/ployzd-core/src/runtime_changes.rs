@@ -206,7 +206,7 @@ impl Producer {
                 probe_interval,
                 answers
             ));
-            let mut ticks = std::pin::pin!(ticks);
+            let mut samples = std::pin::pin!(ticks.then(move |()| sample()));
             let mut snapshots = std::pin::pin!(futures_util::stream::unfold(
                 (store, updates),
                 move |(store, mut updates)| async move {
@@ -231,8 +231,7 @@ impl Producer {
                             return;
                         }
                     },
-                    Some(()) = ticks.next() => {
-                        let sampled = sample().await;
+                    Some(sampled) = samples.next() => {
                         if sampled == telemetry { continue; }
                         telemetry = sampled;
                     }

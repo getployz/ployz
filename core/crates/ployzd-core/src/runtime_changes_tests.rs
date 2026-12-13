@@ -127,7 +127,7 @@ fn delete_container(cluster: &FakeCluster, id: &str) {
 }
 
 struct Lab {
-    sample: Arc<Mutex<MembershipStates>>,
+    sample: Arc<Mutex<Option<MembershipStates>>>,
     ticks: mpsc::UnboundedSender<()>,
     /// How many samples the producer has taken.
     taken: watch::Receiver<usize>,
@@ -164,7 +164,7 @@ impl Lab {
                 .await
                 .unwrap();
         }
-        let sample = Arc::new(Mutex::new(MembershipStates::new()));
+        let sample = Arc::new(Mutex::new(Some(MembershipStates::new())));
         let (ticks, ticks_rx) = mpsc::unbounded_channel();
         let sampled = sample.clone();
         let (took, taken) = watch::channel(0);
@@ -178,7 +178,12 @@ impl Lab {
                 sample: move || {
                     let sampled = sampled.lock().unwrap().clone();
                     took.send_modify(|taken| *taken += 1);
-                    async move { sampled }
+                    async move {
+                        match sampled {
+                            Some(states) => states,
+                            None => std::future::pending().await,
+                        }
+                    }
                 },
                 ticks: UnboundedReceiverStream::new(ticks_rx),
                 probe_interval,
@@ -224,11 +229,10 @@ impl Lab {
         }
     }
 
-    /// Returns once the producer has taken `telemetry`.
-    async fn set_sample(&self, telemetry: MembershipStates) {
+    async fn set_sample(&self, telemetry: impl Into<Option<MembershipStates>>) {
         let mut taken = self.taken.clone();
         let before = *taken.borrow_and_update();
-        *self.sample.lock().unwrap() = telemetry;
+        *self.sample.lock().unwrap() = telemetry.into();
         self.ticks.send(()).unwrap();
         tokio::time::timeout(WAIT, taken.wait_for(|taken| *taken > before))
             .await
@@ -385,6 +389,17 @@ async fn a_lagging_stream_gets_each_keys_newest_row_and_skips_none() {
         puts < UPDATES,
         "a lagging stream's outbox keeps only the newest put per key, got {puts}"
     );
+}
+
+#[tokio::test]
+async fn container_changes_continue_while_mesh_evidence_is_pending() {
+    let cluster = FakeCluster::start();
+    let lab = Lab::start(&cluster, vec![machine("edge", ENTRY_ID, 1)]).await;
+    let mut reader = lab.open();
+    reader.snapshot().await;
+    lab.set_sample(None).await;
+    write_container(&cluster, &container(FIRST, "api-1"));
+    reader.until(|rows| holds(rows, FIRST, "api-1")).await;
 }
 
 #[tokio::test]
