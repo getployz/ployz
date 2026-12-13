@@ -6,7 +6,7 @@ use super::{
     canonical::Timestamp,
     keys::{Approver, Purpose, Signed, SignerKey, Statement},
     open::{bundle_window, in_namespace, open_approval},
-    proposal::{ProposalApproval, ProposalRef, ProposalStep, StepBody, StepKind, listed_step},
+    proposal::{ProposalApproval, ProposalRef, StepBody, StepKind, listed_step},
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
     scope::Ask,
     trusted_key::TrustedKeys,
@@ -134,10 +134,7 @@ impl ConfirmationStep {
         let body = Self {
             cluster: terms.cluster,
             namespace: terms.namespace.clone(),
-            proposal: ProposalRef {
-                operation: terms.operation,
-                index: 0,
-            },
+            proposal: ProposalRef::first(terms.operation),
             signer,
             service: terms.service.clone(),
             birth: terms.birth.clone(),
@@ -147,19 +144,7 @@ impl ConfirmationStep {
             target: terms.target,
             volumes: terms.volumes.clone(),
         };
-        let bundle = ProposalApproval {
-            cluster: terms.cluster,
-            environment: terms.namespace.clone(),
-            operation: terms.operation,
-            steps: vec![ProposalStep {
-                index: 0,
-                kind: StepKind::Confirmation,
-                digest: StepDigest::of(&super::canonical::to_canonical(&body)?),
-            }],
-            issued_at: terms.issued_at,
-            expires_at: terms.expires_at,
-            signer,
-        };
+        let (_, bundle) = body.single_step(terms.issued_at, terms.expires_at)?;
         Ok((body, bundle))
     }
 
