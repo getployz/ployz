@@ -63,3 +63,20 @@ async fn an_older_cli_is_refused_its_changes_but_not_its_reads_or_upgrade() {
     server.abort();
     std::fs::remove_dir_all(data_dir).ok();
 }
+
+#[tokio::test]
+async fn the_installed_pilot_names_the_disabled_backup_capability() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = RecordOwner::spawn(LocalMachineStore::open(dir.path()).unwrap()).unwrap();
+    let socket = test_socket::socket_in(dir.path());
+    let (mut client, server) =
+        test_socket::served(MachineApi::builder(owner).build(), &socket).await;
+    let status = client
+        .set_backup_bucket(ployz_core::OpaquePayload::default())
+        .await
+        .unwrap_err();
+    server.abort();
+    assert_eq!(status.code(), tonic::Code::FailedPrecondition);
+    let details = ployz_core::status_details(status.details()).unwrap();
+    assert_eq!(details["capability"], "ployz.backup.bucket.v1");
+}

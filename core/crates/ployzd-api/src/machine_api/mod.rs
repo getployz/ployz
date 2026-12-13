@@ -8,8 +8,8 @@ mod routing;
 use std::{convert::Infallible, sync::Arc, task::Context};
 
 use ployz_core::{
-    MACHINE_RPC_MESSAGE_SIZE_LIMIT, MachineId, MachineRpcServer, ManagementScope, RoutingRequest,
-    Rpc, op,
+    Evidence, Gate, MACHINE_RPC_MESSAGE_SIZE_LIMIT, MachineId, MachineRpcServer, ManagementScope,
+    RoutingRequest, Rpc, op,
 };
 use tonic::{
     body::Body,
@@ -270,11 +270,15 @@ fn fixed(
     service: &local::MachineService,
     request: &http::Request<Body>,
 ) -> Option<http::Response<Body>> {
-    (service.installed
-        && ployzd_core::host_facts::FIXED_AT_MIGRATION.contains(&request.uri().path()))
-    .then(|| {
-        tonic::Status::failed_precondition(
-            "the pilot fixes membership, version and recovery policy at migration",
+    if !service.installed {
+        return None;
+    }
+    let capability = ployz_core::capability_of(request.uri().path())?;
+    (!ployzd_core::host_facts::advertised(capability)).then(|| {
+        ployz_core::hinted_status(
+            tonic::Code::FailedPrecondition,
+            &FixedAtMigration,
+            Gate::new(capability).to_details(),
         )
         .into_http()
     })
@@ -408,6 +412,10 @@ async fn refuse_remote(
     Provenance::new(scope, true).stamp(request.headers_mut());
     None
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("The pilot fixes membership, version and recovery policy at migration.")]
+struct FixedAtMigration;
 
 /// The way to Full access, said in the refusal itself: a v0.3.4 CLI prints only the
 /// message.

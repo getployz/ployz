@@ -11,34 +11,31 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use ployz_core::{MachineId, MachineLayout, MachineRuntime, MachineStorageObservation, Rpc, op};
+use ployz_core::{MachineId, MachineLayout, MachineRuntime, MachineStorageObservation};
 
 use crate::machine_pool::{self, DevicePoolFiles};
 
 /// The one-time migration pins these facts for the lifetime of the pilot.
-pub const FIXED_AT_MIGRATION: &[&str] = &[
-    op::Enroll::PATH,
-    op::EnrollForRecovery::PATH,
-    op::ApproveJoin::PATH,
-    op::ConfirmJoin::PATH,
-    op::Register::PATH,
-    op::Leave::PATH,
-    op::Forget::PATH,
-    op::RequestMachineUpgrade::PATH,
-    op::GenerateSealingKey::PATH,
-    op::InstallSealingKey::PATH,
-    op::ShareSealingKey::PATH,
-    op::RecoverSealingKey::PATH,
-    op::RecoverWithCopy::PATH,
-    op::SetBackupBucket::PATH,
-    op::KeepKeyCopy::PATH,
-];
-
 #[must_use]
 pub fn advertised(capability: &str) -> bool {
-    !FIXED_AT_MIGRATION
-        .iter()
-        .any(|path| ployz_core::capability_of(path) == Some(capability))
+    !matches!(
+        capability,
+        ployz_core::ENROLL_MACHINE_CAPABILITY
+            | ployz_core::ENROLL_FOR_RECOVERY_CAPABILITY
+            | ployz_core::APPROVE_JOIN_CAPABILITY
+            | ployz_core::CONFIRM_JOIN_CAPABILITY
+            | ployz_core::REGISTER_MACHINE_CAPABILITY
+            | ployz_core::LEAVE_MACHINE_CAPABILITY
+            | ployz_core::FORGET_MACHINE_CAPABILITY
+            | ployz_core::REQUEST_MACHINE_UPGRADE_CAPABILITY
+            | ployz_core::GENERATE_SEALING_KEY_CAPABILITY
+            | ployz_core::INSTALL_SEALING_KEY_CAPABILITY
+            | ployz_core::SHARE_SEALING_KEY_CAPABILITY
+            | ployz_core::RECOVER_SEALING_KEY_CAPABILITY
+            | ployz_core::RECOVER_WITH_COPY_CAPABILITY
+            | ployz_core::SET_BACKUP_BUCKET_CAPABILITY
+            | ployz_core::KEEP_KEY_COPY_CAPABILITY
+    )
 }
 
 #[must_use]
