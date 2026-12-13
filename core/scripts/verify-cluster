@@ -302,7 +302,6 @@ def cli_environment(run, *, as_caller=False):
 def cli(run, commands, args, *, as_caller=False, **kwargs):
     ployz, environment, workspace = cli_environment(run, as_caller=as_caller)
     if not as_caller and "--connect" in args:
-        # A direct cluster check must see every Project, even with a local Config Store.
         environment.pop("PLOYZ_STORE", None)
     return commands([ployz, *args], cwd=workspace, env=environment, **kwargs)
 
