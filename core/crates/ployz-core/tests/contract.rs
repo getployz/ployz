@@ -916,7 +916,10 @@ fn peer_image_pull_publication_requires_a_valid_digest_on_the_wire() {
     let ordinary = request(json!({ "mode": "reference", "image": "api:latest" }));
     let decoded: PullImageFromMachineRequest = serde_json::from_value(ordinary.clone()).unwrap();
     let mut legacy = ordinary.clone();
-    legacy["id"] = json!("c9ae79ef5f3d453cbe49381d242c3daa");
+    legacy
+        .as_object_mut()
+        .unwrap()
+        .insert("id".into(), json!("c9ae79ef5f3d453cbe49381d242c3daa"));
     assert_eq!(
         serde_json::from_value::<PullImageFromMachineRequest>(legacy).unwrap(),
         decoded
