@@ -51,16 +51,11 @@ pub(super) struct Projection {
 }
 
 pub(super) struct ProjectionInputs {
-    pub(super) observations: Vec<ContainerObservation>,
-    pub(super) incomplete: BTreeSet<ContainerId>,
-    pub(super) cluster: Option<ClusterName>,
+    pub(super) snapshot: Snapshot,
     pub(super) reach: Reach,
-    /// Every name this process has seen run signed, from the replica's rows and the
-    /// observations it loaded. Never shrinks, so a row or copy missing from one read
-    /// frees no name.
-    kept: KeptNames,
 }
 
+#[derive(Default, PartialEq)]
 pub(super) struct Snapshot {
     pub(super) observations: Vec<ContainerObservation>,
     pub(super) incomplete: BTreeSet<ContainerId>,
@@ -69,38 +64,27 @@ pub(super) struct Snapshot {
 }
 
 impl ProjectionInputs {
-    /// Whether `snapshot` changed what a build reads.
-    pub(super) fn load(&mut self, snapshot: Snapshot) -> bool {
-        let kept = self.kept.clone();
-        self.kept.keep(snapshot.kept);
-        self.kept.keep_signed(&snapshot.observations);
-        let changed = self.kept != kept
-            || self.observations != snapshot.observations
-            || self.incomplete != snapshot.incomplete
-            || self.cluster != snapshot.cluster;
-        if changed {
-            self.observations = snapshot.observations;
-            self.incomplete = snapshot.incomplete;
-            self.cluster = snapshot.cluster;
-        }
+    pub(super) fn load(&mut self, mut snapshot: Snapshot) -> bool {
+        snapshot.kept.keep(self.snapshot.kept.clone());
+        snapshot.kept.keep_signed(&snapshot.observations);
+        let changed = self.snapshot != snapshot;
+        self.snapshot = snapshot;
         changed
     }
 
     pub(super) fn new(local_id: MachineId) -> Self {
         Self {
-            observations: Vec::new(),
-            incomplete: BTreeSet::new(),
-            cluster: None,
+            snapshot: Snapshot::default(),
             reach: Reach::new(local_id),
-            kept: KeptNames::default(),
         }
     }
 
     pub(super) fn build(&mut self) -> Projection {
-        let containers = service_containers(self.observations.iter().cloned());
-        let pass = self.reach.pass(&containers, &self.incomplete, &self.kept);
-        let mut projection = Projection::from_routes(&self.observations, &pass.reachable);
-        projection.cluster.clone_from(&self.cluster);
+        let input = &self.snapshot;
+        let containers = service_containers(input.observations.iter().cloned());
+        let pass = self.reach.pass(&containers, &input.incomplete, &input.kept);
+        let mut projection = Projection::from_routes(&input.observations, &pass.reachable);
+        projection.cluster.clone_from(&input.cluster);
         self.reach.keep(pass.routes);
         projection
     }

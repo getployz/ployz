@@ -533,7 +533,7 @@ fn the_cluster_alias_answers_like_the_short_form_and_other_labels_are_nxdomain()
         Some([10, 210, 1, 2]),
     )];
     let mut inputs = ProjectionInputs::new(machine);
-    inputs.observations = observations.to_vec();
+    inputs.snapshot.observations = observations.to_vec();
 
     let unnamed = inputs.build();
     assert_eq!(
@@ -548,7 +548,7 @@ fn the_cluster_alias_answers_like_the_short_form_and_other_labels_are_nxdomain()
         ));
     }
 
-    inputs.cluster = Some(ClusterName::parse("acme").unwrap());
+    inputs.snapshot.cluster = Some(ClusterName::parse("acme").unwrap());
     let named = inputs.build();
     assert_eq!(
         addresses(plan(
@@ -688,7 +688,7 @@ fn membership_filter_excludes_down_keeps_suspect_local_and_fails_open() {
     };
 
     let mut unloaded = ProjectionInputs::new(local);
-    unloaded.observations = observations.clone();
+    unloaded.snapshot.observations = observations.clone();
     assert!(
         !unloaded
             .reach
@@ -704,7 +704,7 @@ fn membership_filter_excludes_down_keeps_suspect_local_and_fails_open() {
     );
 
     let mut inputs = ProjectionInputs::new(local);
-    inputs.observations = observations;
+    inputs.snapshot.observations = observations;
     assert!(inputs.reach.update_down(Ok(down_machines.clone())));
     assert!(!inputs.reach.update_down(Ok(down_machines)));
     assert!(inputs.reach.is_down(&down));
@@ -738,7 +738,7 @@ fn a_down_machine_keeps_its_answers_while_no_other_copy_serves() {
     let service = ServiceId::parse("d".repeat(32)).unwrap();
     let name = ServiceName::parse("api").unwrap();
     let mut inputs = ProjectionInputs::new(local);
-    inputs.observations = vec![observation(
+    inputs.snapshot.observations = vec![observation(
         1,
         &remote,
         &service,
@@ -782,7 +782,7 @@ fn a_running_copy_set_out_keeps_answering_while_its_replacement_owner_is_down() 
         running(HealthObservation::Healthy),
         Some([10, 210, 2, 2]),
     );
-    inputs.observations = vec![old.clone()];
+    inputs.snapshot.observations = vec![old.clone()];
     let answers = |inputs: &mut ProjectionInputs| {
         addresses(plan(&inputs.build(), "api.app.internal.", RecordType::A))
     };
@@ -790,7 +790,7 @@ fn a_running_copy_set_out_keeps_answering_while_its_replacement_owner_is_down() 
 
     old.try_update(|parts| parts.rotation = Some(CopyRotation::Out))
         .unwrap();
-    inputs.observations = vec![old, replacement];
+    inputs.snapshot.observations = vec![old, replacement];
     inputs.reach.update_down(Ok(BTreeSet::from([remote])));
 
     assert_eq!(answers(&mut inputs), vec![Ipv4Addr::new(10, 210, 1, 2)]);
@@ -821,7 +821,7 @@ fn an_out_copy_that_exits_and_recovers_keeps_answering_beside_an_exited_in_sibli
         ContainerRuntimeObservation::Exited { code: 1 },
         Some([10, 210, 2, 2]),
     );
-    inputs.observations = vec![old.clone()];
+    inputs.snapshot.observations = vec![old.clone()];
     let answers = |inputs: &mut ProjectionInputs| {
         addresses(plan(&inputs.build(), "api.app.internal.", RecordType::A))
     };
@@ -831,11 +831,11 @@ fn an_out_copy_that_exits_and_recovers_keeps_answering_beside_an_exited_in_sibli
         parts.runtime = ContainerRuntimeObservation::Exited { code: 1 };
     })
     .unwrap();
-    inputs.observations = vec![old.clone(), replacement.clone()];
+    inputs.snapshot.observations = vec![old.clone(), replacement.clone()];
     answers(&mut inputs);
     old.try_update(|parts| parts.runtime = running(HealthObservation::Healthy))
         .unwrap();
-    inputs.observations = vec![old, replacement];
+    inputs.snapshot.observations = vec![old, replacement];
 
     assert_eq!(answers(&mut inputs), vec![Ipv4Addr::new(10, 210, 1, 2)]);
 }
@@ -870,7 +870,7 @@ fn a_routed_copy_observed_stopped_does_not_answer_until_it_runs_again() {
     target
         .try_update(|parts| parts.rotation = Some(CopyRotation::Pending))
         .unwrap();
-    inputs.observations = vec![source.clone()];
+    inputs.snapshot.observations = vec![source.clone()];
     let answers =
         |inputs: &mut ProjectionInputs| plan(&inputs.build(), "db.app.internal.", RecordType::A);
     assert_eq!(
@@ -881,14 +881,14 @@ fn a_routed_copy_observed_stopped_does_not_answer_until_it_runs_again() {
     source
         .try_update(|parts| parts.runtime = ContainerRuntimeObservation::Exited { code: 0 })
         .unwrap();
-    inputs.observations = vec![source.clone(), target];
+    inputs.snapshot.observations = vec![source.clone(), target];
 
     assert_nxdomain(answers(&mut inputs));
 
     source
         .try_update(|parts| parts.runtime = running(HealthObservation::NotConfigured))
         .unwrap();
-    inputs.observations = vec![source];
+    inputs.snapshot.observations = vec![source];
 
     assert_eq!(
         addresses(answers(&mut inputs)),
@@ -913,7 +913,7 @@ fn a_routed_copy_withdrawn_for_its_stop_does_not_answer() {
         running(HealthObservation::Healthy),
         Some([10, 210, 1, 2]),
     );
-    inputs.observations = vec![source.clone()];
+    inputs.snapshot.observations = vec![source.clone()];
     assert_eq!(
         addresses(plan(&inputs.build(), "db.app.internal.", RecordType::A)),
         vec![Ipv4Addr::new(10, 210, 1, 2)]
@@ -922,7 +922,7 @@ fn a_routed_copy_withdrawn_for_its_stop_does_not_answer() {
     source
         .try_update(|parts| parts.runtime = running(HealthObservation::Stopping))
         .unwrap();
-    inputs.observations = vec![source];
+    inputs.snapshot.observations = vec![source];
 
     assert_nxdomain(plan(&inputs.build(), "db.app.internal.", RecordType::A));
 }
@@ -956,18 +956,18 @@ fn a_routed_copy_whose_row_is_incomplete_keeps_answering_until_it_is_deleted() {
         Some([10, 210, 2, 2]),
     );
     let routed_id = routed.container_id;
-    inputs.observations = vec![routed];
+    inputs.snapshot.observations = vec![routed];
     let answers = |inputs: &mut ProjectionInputs| {
         addresses(plan(&inputs.build(), "db.app.internal.", RecordType::A))
     };
     assert_eq!(answers(&mut inputs), vec![Ipv4Addr::new(10, 210, 2, 2)]);
 
-    inputs.observations = vec![pending];
-    inputs.incomplete = BTreeSet::from([routed_id]);
+    inputs.snapshot.observations = vec![pending];
+    inputs.snapshot.incomplete = BTreeSet::from([routed_id]);
 
     assert_eq!(answers(&mut inputs), vec![Ipv4Addr::new(10, 210, 2, 2)]);
 
-    inputs.incomplete.clear();
+    inputs.snapshot.incomplete.clear();
 
     assert!(answers(&mut inputs).is_empty());
 }
@@ -988,7 +988,7 @@ fn a_routed_copy_last_seen_stopped_on_a_down_machine_keeps_answering() {
         running(HealthObservation::Healthy),
         Some([10, 210, 2, 2]),
     );
-    inputs.observations = vec![copy.clone()];
+    inputs.snapshot.observations = vec![copy.clone()];
     let answers = |inputs: &mut ProjectionInputs| {
         addresses(plan(&inputs.build(), "db.app.internal.", RecordType::A))
     };
@@ -996,7 +996,7 @@ fn a_routed_copy_last_seen_stopped_on_a_down_machine_keeps_answering() {
 
     copy.try_update(|parts| parts.runtime = ContainerRuntimeObservation::Restarting)
         .unwrap();
-    inputs.observations = vec![copy];
+    inputs.snapshot.observations = vec![copy];
     inputs.reach.update_down(Ok(BTreeSet::from([remote])));
 
     assert_eq!(answers(&mut inputs), vec![Ipv4Addr::new(10, 210, 2, 2)]);
@@ -1422,7 +1422,7 @@ pub(super) fn write_script(path: &std::path::Path, body: &str) {
 
 fn unfiltered_projection(observations: &[ContainerObservation]) -> Projection {
     let mut inputs = ProjectionInputs::new(MachineId::parse("0".repeat(32)).unwrap());
-    inputs.observations = observations.to_vec();
+    inputs.snapshot.observations = observations.to_vec();
     inputs.build()
 }
 
