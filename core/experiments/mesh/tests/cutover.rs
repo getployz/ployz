@@ -700,3 +700,18 @@ async fn a_refused_inventory_does_not_prevent_later_valid_publications() -> Resu
     ep.close().await;
     Ok(())
 }
+
+#[test]
+fn preparation_refuses_an_inventory_that_would_never_reach_peers() -> Result<()> {
+    let lab = Lab::new()?;
+    let owner = &lab.servers[0];
+    let db = Connection::open(owner.join("legacy.db"))?;
+    db.execute(
+        "UPDATE machines SET info=json_set(info,'$.labels.inventory',?1) WHERE id=?2",
+        (&"x".repeat(4 << 20), IDS[0]),
+    )?;
+    drop(db);
+    refused(owner, "prepare", "oversize")?;
+    assert!(!owner.join("ready.json").exists());
+    Ok(())
+}

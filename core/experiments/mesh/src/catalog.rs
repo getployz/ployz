@@ -260,7 +260,18 @@ fn validate_import(db: &Connection, plan: &Plan) -> Result<()> {
             local.runtime.management_identity.is_some() && !local.runtime.leaving,
             "every Machine needs a stable management identity"
         );
-        inventory(db, &peer.member)?;
+        for (key, value) in inventory(db, &peer.member)? {
+            waypost::Change {
+                owner: owner.clone(),
+                topic: TOPIC.to_owned(),
+                key,
+                value,
+                version: u64::MAX,
+                deleted: false,
+            }
+            .check_size()
+            .with_context(|| format!("oversize inventory entry on Machine {owner}"))?;
+        }
     }
     Ok(())
 }

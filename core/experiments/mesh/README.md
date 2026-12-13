@@ -129,6 +129,11 @@ and revision, then replaces one owner's rows in a single transaction. Losing
 contact ages out the path sample. It cannot delete a Machine, a signed-service
 protection or a retained declaration.
 
+Preparing a Machine checks the encoded size of every inventory entry against
+Waypost's 4 MiB limit, including its framing. A larger inventory item blocks
+the switch before the decision. A future oversized item can still interrupt
+publication until the source is corrected. The last accepted view survives.
+
 The live catalog starts with identical declarations on every participant.
 Later changes carry a writer and a logical counter. Each recipient keeps and
 republishes the winning value or deletion. Signed names can only be added.
