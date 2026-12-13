@@ -1,9 +1,0 @@
-#!/usr/bin/env bash
-# Stage the unpublished Waypost source without changing either checkout.
-set -euo pipefail
-repo=$(git -C "${1:?pass the local Waypost checkout}" rev-parse --show-toplevel)
-cd "$(dirname "$0")"
-rev=2f01adde3ad95cc35cfc215309942eabfe3e279f
-mkdir -p target/waypost
-git -C "$repo" archive "$rev" Cargo.toml src | tar -xf - -C target/waypost
-printf '\n[workspace]\n' >> target/waypost/Cargo.toml
