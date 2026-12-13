@@ -26,7 +26,7 @@ use tokio_util::sync::CancellationToken;
 use tonic::transport::Server;
 
 use crate::{
-    machine_api::{EndsOnShutdown, Listener, MachineApi},
+    machine_api::{EndsOnShutdown, Listener, MachineApi, MachineService},
     machine_api_socket::MachineApiSocket,
 };
 use ployzd_core::{
@@ -358,16 +358,20 @@ impl Daemon {
             .as_ref()
             .map(NetworkPlane::paths)
             .unwrap_or_default();
-        let machine_api = MachineApi::builder(local.clone())
-            .with_endpoint_chooser(endpoint_chooser)
-            .with_paths(paths)
-            .with_build_grants(Arc::clone(&grants))
-            .with_builds(builds)
-            .with_local(serving_local.clone())
-            .with_image_ingest(Arc::clone(&ingest))
-            .with_published_routes(published_routes.clone())
-            .with_route_hints(route_hints.clone());
-        let machine_api = machine_api.build();
+        let machine_api = MachineApi::from_local(MachineService {
+            local: serving_local.clone(),
+            ingest: Arc::clone(&ingest),
+            machine_api_port: ployz_core::MACHINE_API_PORT,
+            runtime_changes: Arc::default(),
+            builds,
+            grants: Arc::clone(&grants),
+            endpoint_chooser: Some(endpoint_chooser),
+            published_routes: published_routes.clone(),
+            route_hints: route_hints.clone(),
+            paths,
+            #[cfg(test)]
+            github: None,
+        });
         let tcp_machine_api =
             EndsOnShutdown::new(machine_api.clone().on_listener(listener), shutdown.clone());
         let machine_api = EndsOnShutdown::new(machine_api, shutdown.clone());

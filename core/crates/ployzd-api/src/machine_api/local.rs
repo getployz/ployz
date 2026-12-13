@@ -40,10 +40,10 @@ use ployzd_core::{
 
 #[derive(Clone)]
 pub struct MachineService {
-    local: LocalMachine,
-    ingest: Arc<ImageIngest>,
-    machine_api_port: u16,
-    runtime_changes: Arc<RuntimeChanges>,
+    pub(crate) local: LocalMachine,
+    pub(crate) ingest: Arc<ImageIngest>,
+    pub(crate) machine_api_port: u16,
+    pub(crate) runtime_changes: Arc<RuntimeChanges>,
     pub(crate) builds: Arc<ployzd_core::build::Runner>,
     pub(crate) grants: Arc<ployzd_core::management::BuildGrants>,
     pub(crate) endpoint_chooser: Option<ployzd_core::network::EndpointChooser>,
@@ -96,7 +96,6 @@ impl MachineService {
         Self::over(LocalMachine::new(owner).with_cluster(cluster))
     }
 
-    /// A Machine API service over `local`, with the defaults a builder starts from.
     #[must_use]
     pub fn over(local: LocalMachine) -> Self {
         Self {
@@ -147,13 +146,6 @@ impl MachineService {
         self.local.clone().at(Provenance::of(request).call(caller))
     }
 
-    /// Serve through `local` itself, so everything else cloned from it shares its state.
-    #[must_use]
-    pub(super) fn with_local(mut self, local: LocalMachine) -> Self {
-        self.local = local;
-        self
-    }
-
     #[cfg(test)]
     #[must_use]
     pub fn with_optional_containers(mut self, containers: Option<ContainerRuntime>) -> Self {
@@ -165,13 +157,6 @@ impl MachineService {
     #[must_use]
     pub(crate) fn with_volume_plugin(mut self, plugin: ployzd_core::storage::Plugin) -> Self {
         self.local = self.local.with_plugin(plugin);
-        self
-    }
-
-    /// Image ingest started on first Ensure and stopped with the daemon.
-    #[must_use]
-    pub fn with_image_ingest(mut self, ingest: Arc<ImageIngest>) -> Self {
-        self.ingest = ingest;
         self
     }
 
@@ -187,11 +172,6 @@ impl MachineService {
         self.machine_api_port = port;
         self
     }
-
-    pub(super) fn machine_api_port(&self) -> u16 {
-        self.machine_api_port
-    }
-
     fn local_record(&self) -> Arc<LocalMachineRecord> {
         self.local.record()
     }

@@ -206,18 +206,12 @@ mod tests {
             ployzd_core::machine::LocalMachineStore::open(root.0.join("data")).unwrap(),
         )
         .unwrap();
-        let serving = serving_local(
-            owner.clone(),
-            None,
-            ployzd_core::storage::Plugin::default(),
-            None,
-        );
+        let serving = serving_local(owner, None, ployzd_core::storage::Plugin::default(), None);
 
         let management = serving.clone();
         let boot_pass = serving.clone();
-        let machine_api = MachineApi::builder(owner)
-            .with_local(serving.clone())
-            .build();
+        let machine_api =
+            MachineApi::from_local(crate::machine_api::MachineService::over(serving.clone()));
 
         assert!(management.shares_settled_creations_with(&boot_pass));
         assert!(management.shares_settled_creations_with(&machine_api.local_machine()));

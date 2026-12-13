@@ -550,7 +550,7 @@ async fn enforcing_mesh_tcp_never_grants_full_scope_or_slot_administration() {
     let (entry, _, _, directory, cluster_server) = participating().await;
     enforce(&entry, &Signer::from_seed(&[1; 32])).await;
     let owner = entry.owner().clone();
-    let api = crate::machine_api::MachineApi::builder(owner.clone()).build();
+    let api = crate::machine_api::MachineApi::standalone(owner.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server =
@@ -1267,7 +1267,7 @@ async fn a_mesh_caller_is_never_full_on_an_enforced_v1_daemon() {
     use tokio_stream::wrappers::TcpListenerStream;
     use tonic::{Request, transport::Server};
     let (directory, owner, _) = open_store("ployzd-mesh-off");
-    let api = crate::machine_api::MachineApi::builder(owner.clone()).build();
+    let api = crate::machine_api::MachineApi::standalone(owner.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server =
