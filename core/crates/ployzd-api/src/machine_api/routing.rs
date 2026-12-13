@@ -38,9 +38,6 @@ enum BackendError {
 use ployz_core::MachineSelectorError as TargetResolutionError;
 use ployz_core::{RoutingMetadataError, RoutingRequest};
 
-/// What a forwarded call needs of its target: where to send it, and how to name it in a
-/// silent target's status. The full Machine record stays in the
-/// shared snapshot, so a call in flight pins none of it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct RouteTarget {
     id: MachineId,
@@ -145,8 +142,6 @@ impl MachineProxy {
         self
     }
 
-    /// Where the router finds its targets: the daemon's shared Machines view, so a
-    /// forwarded call costs no store read.
     #[must_use]
     pub(crate) fn with_machines(mut self, machines: MachineView) -> Self {
         self.machines = Some(machines);

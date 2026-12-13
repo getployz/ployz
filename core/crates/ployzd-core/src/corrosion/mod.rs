@@ -1,5 +1,3 @@
-//! Local catalog and live path samples from the independent mesh process.
-
 mod admin;
 mod api;
 mod certificate;
@@ -80,7 +78,6 @@ impl Error {
 
 pub(crate) const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Periodic re-evaluation includes time-dependent state outside the catalog.
 pub(crate) const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 
 pub(crate) async fn within_io_timeout<T>(

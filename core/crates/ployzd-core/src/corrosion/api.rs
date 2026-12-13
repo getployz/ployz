@@ -1,5 +1,3 @@
-//! One local SQLite connection. Each mutation, its publication counter and
-//! any accepted declarations commit together.
 use super::Error;
 use ployz_mesh_lab::catalog;
 use rusqlite::{Connection, params_from_iter, types::Value};

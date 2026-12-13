@@ -1,5 +1,3 @@
-//! Membership is a short-lived sample of direct WireGuard paths.
-//! The catalog remains readable while the independent mesh process restarts.
 use super::Error;
 use ployz_core::{ManagementAddress, MembershipEvidence, RttObservation};
 use ployz_mesh_lab::replication::Paths;

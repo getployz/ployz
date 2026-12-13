@@ -104,7 +104,6 @@ struct Root {
 }
 
 impl VolumeStorage {
-    /// `name`'s writer root on this Server's one usable Machine Pool, with the pool's pressure.
     async fn writer_root(&self, name: VolumeName) -> Result<Root> {
         let pool = self
             .pool

@@ -709,8 +709,6 @@ pub fn sort(
     }
     for mirror in listed.into_iter().flatten() {
         let target = seen.iter().find(|seen| seen.id == mirror.to);
-        // A copy reported by its own Server was already classified above, even
-        // when the writer still follows a previous slot on that Server.
         if target.is_some_and(|seen| matches!(seen.copy, Ok(Some(_)))) {
             continue;
         }

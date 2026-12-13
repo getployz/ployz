@@ -1366,8 +1366,6 @@ fn a_build_a_github_run_held_at_upgrade_stays_building_through_its_first_begin()
     let id = GithubBuildId::parse(&format!("{deployment}.web")).unwrap();
     store.github_dispatched(&id, &github_run(RUN)).unwrap();
     drop(store);
-    // A GitHub run held at upgrade has a synthetic attempt until a new
-    // worker takes it over.
     for sql in [
         "UPDATE config_build SET github = \
          REPLACE(REPLACE(github, ',\"attempt\":\"cloud-1\"', ''), ',\"push\":false', ''), \

@@ -613,11 +613,8 @@ struct Reported {
     phase: Phase,
 }
 
-/// Record Cloud's report `event` of a pull request. Its phase is written here, by
-/// [`approve`], by [`pull_request`] once the merge landed and by [`withdraw_trust`]. Newer facts replace older ones, but
-/// never reopen a merge. The first merge reported, whatever the order, stays. The
-/// standing follows the facts the row holds and Cloud's latest look at the members:
-/// an older report still takes a Trusted standing from an author who left.
+/// The first merge is final. Even an older report can withdraw trust from an author
+/// who left the organization.
 fn record_facts(
     tx: &mut dyn Tx,
     who: &Actor,

@@ -1034,8 +1034,6 @@ mod tests {
 
     use super::*;
 
-    /// A holder's slot frees on this report, so it must wait for the last of the
-    /// manifest's layers. A later progress frame must still carry the report.
     #[test]
     fn a_pull_reports_its_layers_received_only_after_docker_names_each_of_them() {
         let digests = ['a', 'b', 'c'].map(|hex| format!("sha256:{}", hex.to_string().repeat(64)));

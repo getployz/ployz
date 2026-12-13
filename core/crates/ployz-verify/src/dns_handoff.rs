@@ -1,8 +1,5 @@
-//! One graceful DNS replacement, two datagrams, and a retained UDP socket.
-//! Assume both requests fit the kernel buffer, send succeeds, and upstreams
-//! finish within the drain budget. Shutting down the transport can take
-//! longer than a client's entire deadline. Check that a query can still be
-//! taken during that interval. SIGKILL can still lose an accepted request.
+//! Assumes the kernel queues both datagrams and upstream replies arrive within
+//! the drain budget. SIGKILL can still lose a request the old process has read.
 use crate::harness;
 use stateright::{Checker, Model, Property};
 

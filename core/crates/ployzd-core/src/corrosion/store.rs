@@ -142,7 +142,6 @@ impl MachinePublicationGuard<'_> {
         self.store.api.execute(forget_statements(machine_id)).await
     }
 
-    /// A failed inspection keeps the previous container until a complete list omits it.
     pub(crate) async fn replace_containers(
         &self,
         machine_id: &MachineId,
@@ -172,7 +171,6 @@ impl MachinePublicationGuard<'_> {
         self.store.api.execute(batch).await
     }
 
-    /// A listed but unreadable volume must lose its last writer observation.
     pub(crate) async fn replace_volumes(
         &self,
         machine_id: &MachineId,
@@ -718,10 +716,6 @@ impl ReplicatedStore {
         self.api.execute([signed_service_insert(service)]).await
     }
 
-    /// Whether this replica holds `service` signed.
-    ///
-    /// # Errors
-    /// Returns an error when the catalog query fails.
     pub(crate) async fn signed_service_kept(
         &self,
         service: &QualifiedService,
@@ -830,11 +824,6 @@ impl ReplicatedStore {
         })
     }
 
-    /// The Cluster's declared Doors on this replica.
-    ///
-    /// # Errors
-    /// Only when the catalog query fails. A stored value that isn't a set of known
-    /// Doors is [`DeclaredDoors::Unreadable`], not an error.
     pub(crate) async fn cluster_doors(&self) -> Result<DeclaredDoors, Error> {
         let query = self
             .api

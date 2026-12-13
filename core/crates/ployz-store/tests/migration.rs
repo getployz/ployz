@@ -1,5 +1,3 @@
-//! Current behavior on stored rows inherited through a 0.4 upgrade.
-
 use ployz_core::ServiceName;
 use ployz_store::{
     Actor, Change, ConfigStore, CreateProject, CreateService, Edit, EnvironmentId, EnvironmentName,

@@ -1,10 +1,5 @@
 //! Waiters wait on one of two observers, O1 and O2 (a copy's owner and the entry), for one
 //! of two Services.
-//!
-//! Models the order in `RouteWatch::read` and `Reads::join`. The async mutex
-//! reserves the observer from Opening through Sending. Cancelling its owner
-//! releases it, and `OnceCell` lets any surviving waiter retry the same batch.
-//! The tokio tests exercise the synchronization primitives themselves.
 
 use std::{collections::BTreeSet, fmt::Write as _};
 

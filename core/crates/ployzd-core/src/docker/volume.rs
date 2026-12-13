@@ -825,10 +825,6 @@ async fn adopt(
         })
 }
 
-/// The copy of `name` this Machine's plugin holds, a root or a slot, if any.
-///
-/// # Errors
-/// Returns [`Error::VolumeOriginUnread`] when the plugin doesn't answer.
 pub(super) async fn copy_here(
     plugin: &crate::storage::Plugin,
     name: &DockerVolumeName,
@@ -845,8 +841,6 @@ pub(super) async fn copy_here(
         })
 }
 
-/// The origin a Provisioned Volume's writable root carries, `None` for Legacy. A name with
-/// no root here has no data a Container could open, so it is refused as well.
 async fn provisioned_origin(
     plugin: &crate::storage::Plugin,
     name: &DockerVolumeName,

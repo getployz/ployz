@@ -1,5 +1,3 @@
-//! One shared view of the current Machines.
-
 use std::{collections::HashMap, ops::Deref, sync::Arc};
 
 use ployz_core::{Machine, MachineId};

@@ -1,4 +1,3 @@
-//! Wake on a committed owner view. Incoming Waypost fragments share the database.
 use super::{ApiClient, Error, ReplicatedStore};
 use std::time::Duration;
 use tokio::time::{self, MissedTickBehavior};

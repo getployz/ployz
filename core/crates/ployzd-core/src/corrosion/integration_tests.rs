@@ -368,7 +368,6 @@ async fn a_register_writes_no_row_over_one_the_catalog_deleted() {
     assert_eq!(store.machine(fresh.id.as_str()).await.unwrap(), Some(fresh));
 }
 
-/// The stream and the catalog converge after writes, deletes and partial documents.
 #[tokio::test(start_paused = true)]
 async fn runtime_rows_match_the_catalog() {
     use futures_util::StreamExt;

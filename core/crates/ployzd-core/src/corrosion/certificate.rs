@@ -448,8 +448,6 @@ impl CertificateRow {
         Ok(serde_json::to_string(&self.body())?)
     }
 
-    /// Only these fields change on a failed renewal. A challenge or a new field
-    /// added by another Machine must survive the update.
     pub(crate) fn failure_patch(&self) -> String {
         let body = self.body();
         serde_json::json!({

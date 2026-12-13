@@ -708,7 +708,6 @@ fn uncovered(
             "its rows held no membership sample when the deploy was planned",
         ));
     }
-    // Machines already invited are accounted for by the listing or its named failure.
     roster
         .iter()
         .filter(|m| m.invites_rpc())
@@ -754,15 +753,12 @@ async fn plan_listed(
                     plan.watch_gaps(late_gaps(reads, snapshot));
                     return Ok(plan);
                 }
-                // A missing listing can hide an entire Service. Check before
-                // starting it without widening the prune the first plan declined.
                 planning::MissingListings::FirstPlacement => {
                     roster = std::mem::take(&mut snapshot.prune_unread)
                 }
                 planning::MissingListings::Replan => {}
             }
         }
-        // A fresh listing can find a running hook or a copy the first call never reported.
         snapshot.extend(client.deploy_snapshot(missing).await?);
     }
     snapshot.prune_unread = roster;
@@ -861,8 +857,6 @@ async fn read_live(
         })
         .buffer_unordered(MAX_IN_FLIGHT)
         .boxed();
-    // A queued request gets no opportunity to answer during the previous batch.
-    // Stop at the first quiet interval or the original RPC deadline.
     let batches = u32::try_from(pending.len().div_ceil(MAX_IN_FLIGHT)).unwrap_or(u32::MAX);
     let grace = SETTLE.saturating_mul(batches);
     let deadline = tokio::time::Instant::now() + crate::connect::target_read_timeout();

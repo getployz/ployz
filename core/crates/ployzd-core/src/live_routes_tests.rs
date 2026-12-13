@@ -886,8 +886,6 @@ async fn a_reused_token_keeps_its_earlier_expiry() {
         .unwrap();
 
     assert_eq!(again, token);
-    // Keep polling inside the idle limit with a longer budget. The original
-    // expiry still ends the wait, so a later poll must start a fresh read.
     for second in [4, 8, 10] {
         tokio::time::sleep_until(start + Duration::from_secs(second)).await;
         let [(next, _)] = waits

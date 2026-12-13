@@ -434,9 +434,6 @@ fn machine(id: char, name: &str, subnet: u8) -> Machine {
     }
 }
 
-/// A 0.x client's fan-out reaches a 1.0 Machine as the `machines` header. The router
-/// refuses it before any handler runs, alone or beside a one-target header, so it never
-/// runs as a call to this Machine alone.
 #[tokio::test]
 async fn old_fan_out_metadata_is_refused_before_any_local_call() {
     let local = machine('1', "local", 1);

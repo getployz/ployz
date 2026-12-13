@@ -1,4 +1,3 @@
-//! In-memory catalog for tests that exercise the application above replication.
 use super::{
     ApiClient, Error, ReplicatedStore, api::Statement, store::SEALING_AWAITS_RECOVERY_CLUSTER_KEY,
 };

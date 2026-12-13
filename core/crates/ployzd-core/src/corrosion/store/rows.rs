@@ -1,4 +1,3 @@
-//! A complete table read after each catalog commit.
 use std::collections::BTreeMap;
 
 use ployz_core::{
@@ -44,7 +43,6 @@ fn certificate((hostname, encoded): (String, String)) -> Option<RowOp> {
             kind: RowKind::Certificate,
             key,
         }),
-        // The base read logs a certificate row it cannot decode and leaves it out.
         Err(error) => {
             tracing::warn!(
                 id = %key,

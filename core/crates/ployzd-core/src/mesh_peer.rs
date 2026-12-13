@@ -147,8 +147,6 @@ async fn baton_status_on(address: SocketAddr) -> Result<ployz_core::baton::Baton
         .decode::<op::BatonStatus>()?)
 }
 
-/// `row`'s full spec as its owner `answer`s for it. `None` unless the answer
-/// comes from the row's owner and still identifies this In copy at this gen.
 pub(crate) fn confirmed_row(
     row: &ContainerObservation,
     answer: ContainerObservation,
