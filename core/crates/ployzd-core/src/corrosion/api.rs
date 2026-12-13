@@ -2,10 +2,7 @@
 //! any accepted declarations commit together.
 use super::Error;
 use ployz_mesh_lab::catalog;
-use rusqlite::{
-    Connection, params_from_iter,
-    types::{Value as Parameter, ValueRef},
-};
+use rusqlite::{Connection, params_from_iter, types::Value as Parameter};
 use serde_json::Value;
 use std::{path::Path, sync::Arc};
 use tokio::sync::Mutex;
@@ -41,37 +38,13 @@ impl Statement {
         db.execute(&self.query, params_from_iter(self.parameters()?))
     }
 
-    pub(super) fn read(&self, db: &Connection) -> rusqlite::Result<QueryResult> {
-        let mut query = db.prepare_cached(&self.query)?;
-        let columns = query
-            .column_names()
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        let mut cursor = query.query(params_from_iter(self.parameters()?))?;
-        let mut rows = Vec::new();
-        while let Some(row) = cursor.next()? {
-            rows.push(
-                (0..columns.len())
-                    .map(|i| {
-                        Ok(match row.get_ref(i)? {
-                            ValueRef::Null => Value::Null,
-                            ValueRef::Integer(n) => Value::from(n),
-                            ValueRef::Real(n) => Value::from(n),
-                            ValueRef::Text(_) => Value::String(row.get(i)?),
-                            ValueRef::Blob(_) => {
-                                return Err(rusqlite::Error::InvalidColumnType(
-                                    i,
-                                    columns.get(i).cloned().unwrap_or_default(),
-                                    rusqlite::types::Type::Blob,
-                                ));
-                            }
-                        })
-                    })
-                    .collect::<rusqlite::Result<_>>()?,
-            );
-        }
-        Ok(QueryResult { columns, rows })
+    pub(super) fn read<T>(&self, db: &Connection) -> rusqlite::Result<Vec<T>>
+    where
+        T: for<'a> TryFrom<&'a rusqlite::Row<'a>, Error = rusqlite::Error>,
+    {
+        db.prepare_cached(&self.query)?
+            .query_map(params_from_iter(self.parameters()?), |row| row.try_into())?
+            .collect()
     }
 }
 
@@ -212,21 +185,30 @@ impl ApiClient {
         })
         .await
     }
-    pub(crate) async fn query(&self, statement: Statement) -> Result<QueryResult, Error> {
-        let [read] = self.snapshot([statement]).await?;
-        Ok(read)
+    pub(crate) async fn query<T>(&self, statement: Statement) -> Result<Vec<T>, Error>
+    where
+        T: for<'a> TryFrom<&'a rusqlite::Row<'a>, Error = rusqlite::Error> + Send + 'static,
+    {
+        self.snapshot([statement], |db, [s]| s.read(db)).await
     }
 
-    pub(super) async fn snapshot<const N: usize>(
+    pub(super) async fn snapshot<T: Send + 'static, const N: usize>(
         &self,
         statements: [Statement; N],
-    ) -> Result<[QueryResult; N], Error> {
+        read: impl FnOnce(&Connection, [Statement; N]) -> rusqlite::Result<T> + Send + 'static,
+    ) -> Result<T, Error> {
         super::within_io_timeout(async {
+            let batch = move |db: &mut Connection, statements| {
+                let tx = db.transaction()?;
+                let result = read(&tx, statements)?;
+                tx.commit()?;
+                Ok(result)
+            };
             #[cfg(any(test, feature = "test-support"))]
             if let Handle::Memory(fixture) = &self.0 {
-                return fixture.read(&statements).await;
+                return fixture.read(statements, batch).await;
             }
-            self.run(move |db| read_batch(db, &statements)).await
+            self.run(move |db| batch(db, statements)).await
         })
         .await
     }
@@ -243,49 +225,5 @@ impl ApiClient {
                 .collect::<rusqlite::Result<_>>()?)
         })
         .await
-    }
-}
-
-pub(super) fn read_batch<const N: usize>(
-    db: &mut Connection,
-    statements: &[Statement; N],
-) -> Result<[QueryResult; N], Error> {
-    let tx = db.transaction()?;
-    let mut results = std::array::from_fn(|_| QueryResult::default());
-    for (out, statement) in results.iter_mut().zip(statements) {
-        *out = statement.read(&tx)?;
-    }
-    tx.commit()?;
-    Ok(results)
-}
-
-#[derive(Debug, Default, PartialEq)]
-pub(crate) struct QueryResult {
-    pub(super) columns: Vec<String>,
-    pub(super) rows: Vec<Vec<Value>>,
-}
-
-impl QueryResult {
-    pub(crate) fn rows<const N: usize>(
-        self,
-        expected: [&str; N],
-    ) -> Result<Vec<[Value; N]>, Error> {
-        if self.columns != expected {
-            return Err(Error::Protocol(format!(
-                "unexpected columns: {}",
-                self.columns
-                    .iter()
-                    .map(|column| format!("\"{}\"", column.escape_debug()))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
-        }
-        self.rows
-            .into_iter()
-            .map(|row| {
-                row.try_into()
-                    .map_err(|_| Error::Protocol("row has unexpected width".into()))
-            })
-            .collect()
     }
 }

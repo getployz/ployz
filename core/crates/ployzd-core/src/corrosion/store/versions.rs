@@ -1,5 +1,5 @@
 //! A version denotes a complete owner publication already installed locally.
-use super::{ReplicatedStore, text};
+use super::ReplicatedStore;
 use crate::corrosion::{Error, Statement};
 use ployz_core::MachineId;
 use serde_json::json;
@@ -15,24 +15,23 @@ impl ReplicatedStore {
     pub(crate) async fn local_actor(&self) -> Result<String, Error> {
         let row = self
             .api
-            .query(Statement::new("SELECT id FROM local", []))
+            .query::<(String,)>(Statement::new("SELECT id FROM local", []))
             .await?;
-        let rows = row.rows(["id"])?;
-        let [[id]] = rows.as_slice() else {
+        let [(id,)] = row.as_slice() else {
             return Err(Error::Protocol("missing Machine identity".into()));
         };
-        Ok(text(id, "Machine id")?.to_owned())
+        Ok(id.clone())
     }
     pub(crate) async fn held_another_machine(&self, own: &MachineId) -> Result<bool, Error> {
         let query = self
             .api
-            .query(Statement::new(
+            .query::<(String,)>(Statement::new(
                 "SELECT id FROM (SELECT id FROM machines UNION ALL SELECT id FROM removed)
              WHERE id != ? LIMIT 1",
                 [json!(own)],
             ))
             .await?;
-        Ok(!query.rows(["id"])?.is_empty())
+        Ok(!query.is_empty())
     }
     pub(crate) async fn removed_machines(
         &self,
@@ -41,10 +40,10 @@ impl ReplicatedStore {
         let mut removed = BTreeSet::new();
         let rows = self
             .api
-            .query(Statement::new("SELECT id FROM removed", []))
+            .query::<(String,)>(Statement::new("SELECT id FROM removed", []))
             .await?;
-        for [id] in rows.rows(["id"])? {
-            let machine = MachineId::parse(text(&id, "removed Machine id")?)?;
+        for (id,) in rows {
+            let machine = MachineId::parse(&id)?;
             if ids.contains(&machine) {
                 removed.insert(machine);
             }
@@ -52,19 +51,12 @@ impl ReplicatedStore {
         Ok(removed)
     }
     pub async fn version(&self) -> Result<BTreeMap<String, i64>, Error> {
-        self.api
-            .query(Statement::new("SELECT owner,revision FROM versions", []))
+        Ok(self
+            .api
+            .query(Statement::new("SELECT owner, revision FROM versions", []))
             .await?
-            .rows(["owner", "revision"])?
             .into_iter()
-            .map(|[id, n]| {
-                Ok((
-                    text(&id, "owner")?.to_owned(),
-                    n.as_i64()
-                        .ok_or_else(|| Error::Protocol("invalid publication version".into()))?,
-                ))
-            })
-            .collect()
+            .collect())
     }
     pub(crate) async fn has_reached_version(
         &self,

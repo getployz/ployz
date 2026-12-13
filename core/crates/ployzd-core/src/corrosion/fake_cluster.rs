@@ -1,8 +1,6 @@
 //! In-memory catalog for tests that exercise the application above replication.
 use super::{
-    ApiClient, Error, ReplicatedStore,
-    api::{QueryResult, Statement},
-    store::SEALING_AWAITS_RECOVERY_CLUSTER_KEY,
+    ApiClient, Error, ReplicatedStore, api::Statement, store::SEALING_AWAITS_RECOVERY_CLUSTER_KEY,
 };
 use rusqlite::Connection;
 use serde_json::json;
@@ -175,15 +173,16 @@ impl FakeCluster {
         Ok(changes)
     }
 
-    pub(super) async fn read<const N: usize>(
+    pub(super) async fn read<T, const N: usize>(
         &self,
-        statements: &[Statement; N],
-    ) -> Result<[QueryResult; N], Error> {
+        statements: [Statement; N],
+        batch: impl FnOnce(&mut Connection, [Statement; N]) -> Result<T, Error>,
+    ) -> Result<T, Error> {
         let (gate, result) = {
             let mut cluster = self.cluster.lock().unwrap();
             cluster.ensure_online()?;
             let mut gate = None;
-            for s in statements {
+            for s in &statements {
                 if let Some(before) = &cluster.inspect {
                     before(&cluster.db, s)?;
                 }
@@ -195,7 +194,7 @@ impl FakeCluster {
                 }
                 gate = gate.or_else(|| cluster.hold.due(&s.query));
             }
-            (gate, super::api::read_batch(&mut cluster.db, statements))
+            (gate, batch(&mut cluster.db, statements))
         };
         if let Some(gate) = gate {
             gate.wait().await;

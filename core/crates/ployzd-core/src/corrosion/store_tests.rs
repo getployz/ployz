@@ -368,15 +368,13 @@ async fn publishing_a_sealing_public_key_never_replaces_the_clusters() {
 
     let rows = store
         .api()
-        .query(Statement::new(
+        .query::<(String,)>(Statement::new(
             "SELECT value FROM cluster WHERE key = 'sealing_public_key'",
             [],
         ))
         .await
-        .unwrap()
-        .rows(["value"])
         .unwrap();
-    assert_eq!(rows, [[json!(first.to_string())]]);
+    assert_eq!(rows, [(first.to_string(),)]);
 }
 
 #[tokio::test]
@@ -424,9 +422,11 @@ fn the_cluster_sealing_decides_by_the_published_key_then_the_marker_then_the_see
     let m = ployz_core::SealingPublicKey::from_bytes([2; 32]);
     let s = ployz_core::SealingPublicKey::from_bytes([3; 32]);
     let row = |key: Option<ployz_core::SealingPublicKey>| {
-        key.map_or(serde_json::Value::Null, |key| json!(key.to_string()))
+        key.map_or(rusqlite::types::Value::Null, |key| {
+            rusqlite::types::Value::Text(key.to_string())
+        })
     };
-    let malformed = json!("not a key");
+    let malformed = rusqlite::types::Value::Text("not a key".into());
     let seed = |key| ployz_core::RecoverySeed {
         expected_public_key: key,
         backup: None,
@@ -512,11 +512,11 @@ fn the_cluster_sealing_decides_by_the_published_key_then_the_marker_then_the_see
             Some(expected) => assert_eq!(
                 decided.as_ref().ok(),
                 Some(&expected),
-                "published {published}, marker {marker}, seed {seeded:?}: {decided:?}",
+                "published {published:?}, marker {marker:?}, seed {seeded:?}: {decided:?}",
             ),
             None => assert!(
                 matches!(decided, Err(super::Error::Protocol(_))),
-                "published {published}, marker {marker}, seed {seeded:?}: {decided:?}",
+                "published {published:?}, marker {marker:?}, seed {seeded:?}: {decided:?}",
             ),
         }
     }
@@ -2122,15 +2122,13 @@ async fn a_late_certificate_failure_leaves_newly_issued_material() {
 async fn stored_certificate_body(store: &ReplicatedStore, hostname: &IngressHost) -> String {
     let rows = store
         .api()
-        .query(Statement::new(CERTIFICATE_READ, [json!(hostname.as_str())]))
+        .query::<(String,)>(Statement::new(CERTIFICATE_READ, [json!(hostname.as_str())]))
         .await
-        .unwrap()
-        .rows(["body"])
         .unwrap();
-    let [[body]] = rows.as_slice() else {
+    let [(body,)] = rows.as_slice() else {
         panic!("{hostname} has no certificate row");
     };
-    body.as_str().unwrap().to_owned()
+    body.clone()
 }
 
 #[tokio::test]
@@ -2448,16 +2446,6 @@ async fn cluster_rows(store: &ReplicatedStore) -> Vec<(String, String)> {
         ))
         .await
         .unwrap()
-        .rows(["k", "v"])
-        .unwrap()
-        .into_iter()
-        .map(|[key, value]| {
-            (
-                key.as_str().unwrap().to_owned(),
-                value.as_str().unwrap().to_owned(),
-            )
-        })
-        .collect()
 }
 
 #[tokio::test]

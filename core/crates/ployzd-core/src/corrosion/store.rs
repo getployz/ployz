@@ -6,7 +6,7 @@ pub(super) mod tombstone;
 mod versions;
 use decode::{
     INCOMPLETE_JSON_DOCUMENT, RowPolicy, decode_container, decode_machine, decode_observations,
-    decode_volume, id_and_json, is_incomplete_document, text,
+    decode_volume, is_incomplete_document,
 };
 pub(crate) use rows::RuntimeSnapshot;
 use tombstone::Tombstone;
@@ -25,11 +25,11 @@ use ployz_core::{
     authority::{BucketApproval, GrantDigest, RecordDigest, SessionWitness, Timestamp},
     signed_service_key,
 };
+use rusqlite::types::Value;
 use serde_json::json;
 
 use super::{
     ApiClient, CertificateChallenge, CertificateMaterial, CertificateRow, Error, Statement,
-    api::QueryResult,
 };
 use crate::machine::{LocalMachineBody, LocalMachineRecord, RecordOwner};
 
@@ -359,8 +359,8 @@ impl ClusterSealing {
     /// Sealing public key: the published key, or, with none published, the
     /// marker. A malformed deciding value never reads as absent.
     pub(crate) fn decide(
-        published: &serde_json::Value,
-        awaits: &serde_json::Value,
+        published: &Value,
+        awaits: &Value,
         seed: Option<&RecoverySeed>,
     ) -> Result<Self, Error> {
         if let Some(key) = sealing_key_value(published, "Sealing public key")? {
@@ -389,14 +389,15 @@ impl ClusterSealing {
     }
 }
 
-fn sealing_key_value(
-    value: &serde_json::Value,
-    what: &str,
-) -> Result<Option<SealingPublicKey>, Error> {
-    if value.is_null() {
-        return Ok(None);
-    }
-    SealingPublicKey::try_from(text(value, what)?.to_owned())
+fn sealing_key_value(value: &Value, what: &str) -> Result<Option<SealingPublicKey>, Error> {
+    let encoded = match value {
+        Value::Text(value) => value,
+        Value::Null => return Ok(None),
+        Value::Integer(_) | Value::Real(_) | Value::Blob(_) => {
+            return Err(Error::Protocol(format!("invalid {what}")));
+        }
+    };
+    SealingPublicKey::try_from(encoded.to_owned())
         .map(Some)
         .map_err(|error| {
             Error::Protocol(format!(
@@ -564,16 +565,15 @@ impl ReplicatedStore {
     pub(crate) async fn unverified_backup_buckets(&self) -> Result<Vec<BucketApproval>, Error> {
         let query = self
             .api
-            .query(Statement::new(
+            .query::<(String,)>(Statement::new(
                 "SELECT value FROM cluster WHERE key LIKE 'backup_bucket/%' ORDER BY key DESC",
                 [],
             ))
             .await?;
         query
-            .rows(["value"])?
             .iter()
-            .map(|[value]| {
-                serde_json::from_str(text(value, "backup bucket")?).map_err(|error| {
+            .map(|(value,)| {
+                serde_json::from_str(value).map_err(|error| {
                     Error::Protocol(format!("invalid backup bucket record: {error}"))
                 })
             })
@@ -618,8 +618,7 @@ impl ReplicatedStore {
             .api
             .query(Statement::new(CLUSTER_SEALING_QUERY, []))
             .await?;
-        let rows = query.rows(["published", "awaits"])?;
-        let Some([published, awaits]) = rows.first() else {
+        let Some((published, awaits)) = query.first() else {
             return Err(Error::Protocol(
                 "the Cluster's Sealing read answered no row".to_owned(),
             ));
@@ -657,12 +656,12 @@ impl ReplicatedStore {
     async fn holds_cluster_key(&self, key: &str) -> Result<bool, Error> {
         let query = self
             .api
-            .query(Statement::new(
+            .query::<(Value,)>(Statement::new(
                 "SELECT value FROM cluster WHERE key = ?",
                 [json!(key)],
             ))
             .await?;
-        Ok(!query.rows(["value"])?.is_empty())
+        Ok(!query.is_empty())
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -678,8 +677,7 @@ impl ReplicatedStore {
                 [json!(key)],
             ))
             .await?;
-        let rows = query.rows(["value"])?;
-        let Some([value]) = rows.first() else {
+        let Some((value,)) = query.first() else {
             return Ok(None);
         };
         sealing_key_value(value, what)
@@ -694,24 +692,20 @@ impl ReplicatedStore {
     pub async fn cluster_network(&self) -> Result<Option<Ipv4Net>, Error> {
         let query = self
             .api
-            .query(Statement::new(
+            .query::<(String,)>(Statement::new(
                 "SELECT value FROM cluster WHERE key = 'network'",
                 [],
             ))
             .await?;
-        let rows = query.rows(["value"])?;
-        let Some([value]) = rows.first() else {
+        let Some((value,)) = query.first() else {
             return Ok(None);
         };
-        text(value, "Cluster network")?
-            .parse()
-            .map(Some)
-            .map_err(|error| {
-                Error::Protocol(format!(
-                    "invalid Cluster network: {error}",
-                    error = ployz_core::error_chain::inline(&error),
-                ))
-            })
+        value.parse().map(Some).map_err(|error| {
+            Error::Protocol(format!(
+                "invalid Cluster network: {error}",
+                error = ployz_core::error_chain::inline(&error),
+            ))
+        })
     }
 
     /// Keep `service` signed on every replica, for good. The row is only ever inserted,
@@ -736,12 +730,12 @@ impl ReplicatedStore {
     ) -> Result<bool, Error> {
         let query = self
             .api
-            .query(Statement::new(
+            .query::<(i64,)>(Statement::new(
                 "SELECT 1 AS kept FROM cluster WHERE key = ?",
                 [json!(signed_service_key(service))],
             ))
             .await?;
-        Ok(!query.rows(["kept"])?.is_empty())
+        Ok(!query.is_empty())
     }
 
     pub(crate) async fn keep_session_admission(
@@ -750,14 +744,7 @@ impl ReplicatedStore {
         version: &str,
         at: Timestamp,
     ) -> Result<(), Error> {
-        self.api
-            .execute([Statement::new(
-                "INSERT INTO cluster (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
-                [
-                    json!(session_admission_key(grant, version)),
-                    json!(at.as_millis()),
-                ],
-            )])
+        self.keep_receipt(session_admission_key(grant, version), at)
             .await
     }
 
@@ -766,18 +753,7 @@ impl ReplicatedStore {
         grant: &GrantDigest,
         version: &str,
     ) -> Result<Option<Timestamp>, Error> {
-        let query = self
-            .api
-            .query(Statement::new(
-                "SELECT value AS at FROM cluster WHERE key = ?",
-                [json!(session_admission_key(grant, version))],
-            ))
-            .await?;
-        Ok(query
-            .rows(["at"])?
-            .first()
-            .and_then(|[at]| at.as_u64())
-            .and_then(|at| Timestamp::from_millis(at).ok()))
+        self.receipt(session_admission_key(grant, version)).await
     }
 
     pub(crate) async fn keep_session_witness(
@@ -785,29 +761,38 @@ impl ReplicatedStore {
         witness: &SessionWitness,
         at: Timestamp,
     ) -> Result<(), Error> {
-        self.api
-            .execute([Statement::new(
-                "INSERT INTO cluster (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
-                [json!(session_witness_key(witness)), json!(at.as_millis())],
-            )])
-            .await
+        self.keep_receipt(session_witness_key(witness), at).await
     }
 
     pub(crate) async fn session_witnessed_at(
         &self,
         witness: &SessionWitness,
     ) -> Result<Option<Timestamp>, Error> {
-        let query = self
+        self.receipt(session_witness_key(witness)).await
+    }
+
+    async fn keep_receipt(&self, key: String, at: Timestamp) -> Result<(), Error> {
+        self.api
+            .execute([Statement::new(
+                "INSERT INTO cluster (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
+                [json!(key), json!(at.as_millis())],
+            )])
+            .await
+    }
+
+    async fn receipt(&self, key: String) -> Result<Option<Timestamp>, Error> {
+        let rows = self
             .api
             .query(Statement::new(
                 "SELECT value AS at FROM cluster WHERE key = ?",
-                [json!(session_witness_key(witness))],
+                [json!(key)],
             ))
             .await?;
-        Ok(query
-            .rows(["at"])?
-            .first()
-            .and_then(|[at]| at.as_u64())
+        let Some((Value::Integer(at),)) = rows.first() else {
+            return Ok(None);
+        };
+        Ok(u64::try_from(*at)
+            .ok()
             .and_then(|at| Timestamp::from_millis(at).ok()))
     }
 
@@ -818,11 +803,10 @@ impl ReplicatedStore {
         )
     }
 
-    fn kept_names(query: QueryResult) -> Result<KeptNames, Error> {
-        let rows = query.rows(["name"])?;
+    fn kept_names(keys: &[(String,)]) -> KeptNames {
         let mut kept = KeptNames::default();
-        kept.keep_keys(rows.iter().filter_map(|[name]| name.as_str()));
-        Ok(kept)
+        kept.keep_keys(keys.iter().map(|(key,)| key.as_str()));
+        kept
     }
 
     /// The Cluster Name on this replica, or `None` when the Cluster has none or
@@ -833,25 +817,26 @@ impl ReplicatedStore {
     /// not a Cluster Name.
     pub async fn cluster_name(&self) -> Result<Option<ClusterName>, Error> {
         Self::read_name(
-            self.api
+            &self
+                .api
                 .query(Statement::new(CLUSTER_NAME_QUERY, []))
                 .await?,
         )
     }
 
-    fn read_name(query: QueryResult) -> Result<Option<ClusterName>, Error> {
-        let rows = query.rows(["value"])?;
-        let Some([value]) = rows.first() else {
+    fn read_name(query: &[(Value,)]) -> Result<Option<ClusterName>, Error> {
+        let Some((value,)) = query.first() else {
             return Ok(None);
         };
-        ClusterName::parse(text(value, "Cluster Name")?)
-            .map(Some)
-            .map_err(|error| {
-                Error::Protocol(format!(
-                    "invalid Cluster Name: {error}",
-                    error = ployz_core::error_chain::inline(&error),
-                ))
-            })
+        let Value::Text(name) = value else {
+            return Err(Error::Protocol("invalid Cluster Name".into()));
+        };
+        ClusterName::parse(name).map(Some).map_err(|error| {
+            Error::Protocol(format!(
+                "invalid Cluster Name: {error}",
+                error = ployz_core::error_chain::inline(&error),
+            ))
+        })
     }
 
     /// The Cluster's declared Doors on this replica.
@@ -867,27 +852,25 @@ impl ReplicatedStore {
                 [],
             ))
             .await?;
-        let rows = query.rows(["value"])?;
-        Ok(DeclaredDoors::parse(
-            rows.first()
-                .map(|[value]| value.as_str().unwrap_or_default()),
-        ))
+        Ok(match query.first() {
+            Some((Value::Text(doors),)) => DeclaredDoors::parse(Some(doors)),
+            Some(_) => DeclaredDoors::Unreadable,
+            None => DeclaredDoors::Undeclared,
+        })
     }
 
     pub async fn machine(&self, id: &str) -> Result<Option<Machine>, Error> {
         let query = self
             .api
-            .query(Statement::new(
+            .query::<(String,)>(Statement::new(
                 "SELECT info FROM machines WHERE id = ?",
                 [json!(id)],
             ))
             .await?;
-        let rows = query.rows(["info"])?;
-        let Some([info]) = rows.first() else {
+        let Some((info,)) = query.first() else {
             return Ok(None);
         };
-        Ok(decode_machine(id, text(info, "machine info")?)?
-            .filter(|machine| self.accepts_machine(machine)))
+        Ok(decode_machine(id, info)?.filter(|machine| self.accepts_machine(machine)))
     }
 
     pub async fn machines(&self) -> Result<ReplicatedObservations<Machine, MachineId>, Error> {
@@ -897,10 +880,13 @@ impl ReplicatedStore {
 
     async fn read_machines(
         &self,
-        query: QueryResult,
+        query: Vec<(String, String)>,
     ) -> Result<ReplicatedObservations<Machine, MachineId>, Error> {
         let mut snapshot = decode_observations(
-            id_and_json(query.rows(["id", "info"])?, |id| Ok(MachineId::parse(id)?))?,
+            query
+                .into_iter()
+                .map(|(id, info)| Ok((MachineId::parse(&id)?, info)))
+                .collect::<Result<_, Error>>()?,
             RowPolicy::FailRead,
             |id, encoded| decode_machine(id.as_str(), encoded),
         )?;
@@ -1017,20 +1003,15 @@ impl ReplicatedStore {
     pub async fn container(&self, id: &ContainerId) -> Result<Option<ContainerObservation>, Error> {
         let query = self
             .api
-            .query(Statement::new(
+            .query::<(String, String)>(Statement::new(
                 "SELECT machine_id, container FROM containers WHERE id = ?",
                 [json!(id)],
             ))
             .await?;
-        let rows = query.rows(["machine_id", "container"])?;
-        let Some([machine_id, encoded]) = rows.first() else {
+        let Some((machine_id, encoded)) = query.first() else {
             return Ok(None);
         };
-        decode_container(
-            id,
-            text(machine_id, "container Machine ID")?,
-            text(encoded, "replicated container JSON")?,
-        )
+        decode_container(id, machine_id, encoded)
     }
 
     #[cfg(test)]
@@ -1042,11 +1023,7 @@ impl ReplicatedStore {
                 [json!(id)],
             ))
             .await?;
-        query
-            .rows(["container"])?
-            .first()
-            .map(|[encoded]| text(encoded, "replicated container JSON").map(ToOwned::to_owned))
-            .transpose()
+        Ok(query.into_iter().next().map(|(encoded,)| encoded))
     }
 
     pub async fn containers(
@@ -1062,20 +1039,25 @@ impl ReplicatedStore {
     pub(crate) async fn dns_snapshot(
         &self,
     ) -> Result<(KeptNames, ContainerRows, Option<ClusterName>), Error> {
-        let [keys, containers, name] = self
+        let (keys, containers, name) = self
             .api
-            .snapshot([
-                Self::signed_keys(),
-                Self::all_containers(),
-                Statement::new(CLUSTER_NAME_QUERY, []),
-            ])
+            .snapshot(
+                [
+                    Self::signed_keys(),
+                    Self::all_containers(),
+                    Statement::new(CLUSTER_NAME_QUERY, []),
+                ],
+                |db, [keys, containers, name]| {
+                    Ok((keys.read(db)?, containers.read(db)?, name.read(db)?))
+                },
+            )
             .await?;
-        let cluster = Self::read_name(name).unwrap_or_else(|error| {
+        let cluster = Self::read_name(&name).unwrap_or_else(|error| {
             tracing::warn!(%error,"Internal DNS has no Cluster alias");
             None
         });
         Ok((
-            Self::kept_names(keys)?,
+            Self::kept_names(&keys),
             Self::read_containers(containers)?,
             cluster,
         ))
@@ -1091,16 +1073,21 @@ impl ReplicatedStore {
         ),
         Error,
     > {
-        let [keys, containers, certificates] = self
+        let (keys, containers, certificates) = self
             .api
-            .snapshot([
-                Self::signed_keys(),
-                Self::all_containers(),
-                Self::all_certificates(),
-            ])
+            .snapshot(
+                [
+                    Self::signed_keys(),
+                    Self::all_containers(),
+                    Self::all_certificates(),
+                ],
+                |db, [keys, containers, certificates]| {
+                    Ok((keys.read(db)?, containers.read(db)?, certificates.read(db)?))
+                },
+            )
             .await?;
         Ok((
-            Self::kept_names(keys)?,
+            Self::kept_names(&keys),
             Self::read_containers(containers)?,
             Self::certificate_map(self.read_certificates(certificates)?),
         ))
@@ -1121,16 +1108,12 @@ impl ReplicatedStore {
         Self::read_containers(query)
     }
 
-    fn read_containers(query: QueryResult) -> Result<ContainerRows, Error> {
+    fn read_containers(query: Vec<(String, String, String)>) -> Result<ContainerRows, Error> {
         let mut observations = Vec::new();
         let mut incomplete_ids = Vec::new();
-        for [id, machine_id, encoded] in query.rows(["id", "machine_id", "container"])? {
-            let id = ContainerId::parse(text(&id, "container ID")?)?;
-            match decode_container(
-                &id,
-                text(&machine_id, "container Machine ID")?,
-                text(&encoded, "replicated container JSON")?,
-            )? {
+        for (id, machine_id, encoded) in query {
+            let id = ContainerId::parse(&id)?;
+            match decode_container(&id, &machine_id, &encoded)? {
                 Some(observation) => observations.push(observation),
                 None => incomplete_ids.push(id),
             }
@@ -1142,16 +1125,16 @@ impl ReplicatedStore {
     }
 
     pub(crate) async fn service_names(&self) -> Result<std::collections::BTreeSet<String>, Error> {
-        self.api
+        Ok(self
+            .api
             .query(Statement::new(
                 "SELECT DISTINCT service_name FROM containers",
                 [],
             ))
             .await?
-            .rows(["service_name"])?
             .into_iter()
-            .map(|[name]| text(&name, "container Service name").map(str::to_owned))
-            .collect()
+            .map(|(name,)| name)
+            .collect())
     }
 
     /// Publish a Docker Volume observation. Unchanged documents are not rewritten.
@@ -1176,16 +1159,15 @@ impl ReplicatedStore {
     pub async fn volume(&self, id: &DockerVolumeId) -> Result<Option<DockerVolume>, Error> {
         let query = self
             .api
-            .query(Statement::new(
+            .query::<(String,)>(Statement::new(
                 "SELECT volume FROM volumes WHERE machine_id = ? AND name = ?",
                 [json!(id.machine_id), json!(id.name)],
             ))
             .await?;
-        let rows = query.rows(["volume"])?;
-        let Some([encoded]) = rows.first() else {
+        let Some((encoded,)) = query.first() else {
             return Ok(None);
         };
-        decode_volume(id, text(encoded, "replicated volume JSON")?)
+        decode_volume(id, encoded)
     }
 
     /// Return decoded Docker Volume observations and typed incomplete volume IDs.
@@ -1225,15 +1207,18 @@ impl ReplicatedStore {
         &self,
         statement: Statement,
     ) -> Result<ReplicatedObservations<DockerVolume, DockerVolumeId>, Error> {
-        let query = self.api.query(statement).await?;
+        let query = self
+            .api
+            .query::<(String, String, String)>(statement)
+            .await?;
         let mut rows = Vec::new();
-        for [machine_id, name, encoded] in query.rows(["machine_id", "name", "volume"])? {
+        for (machine_id, name, encoded) in query {
             rows.push((
                 DockerVolumeId {
-                    machine_id: MachineId::parse(text(&machine_id, "volume Machine ID")?)?,
-                    name: DockerVolumeName::parse(text(&name, "Docker Volume name")?)?,
+                    machine_id: MachineId::parse(&machine_id)?,
+                    name: DockerVolumeName::parse(&name)?,
                 },
-                text(&encoded, "replicated volume JSON")?.to_owned(),
+                encoded,
             ));
         }
         decode_observations(rows, RowPolicy::FailRead, |id, encoded| {
@@ -1349,17 +1334,15 @@ impl ReplicatedStore {
     ) -> Result<Option<(CertificateRow, String)>, Error> {
         let query = self
             .api
-            .query(Statement::new(
+            .query::<(String,)>(Statement::new(
                 "SELECT body FROM certificates WHERE hostname = ?",
                 [json!(hostname.as_str())],
             ))
             .await?;
-        let rows = query.rows(["body"])?;
-        let Some([encoded]) = rows.first() else {
+        let Some((stored,)) = query.into_iter().next() else {
             return Ok(None);
         };
-        let stored = text(encoded, "certificate body")?;
-        Ok(Some((CertificateRow::decode(stored)?, stored.to_owned())))
+        Ok(Some((CertificateRow::decode(&stored)?, stored)))
     }
 
     /// Read this replica's ACME row for `hostname` and write the edge `edge` decides from it, only
@@ -1539,33 +1522,29 @@ impl ReplicatedStore {
     pub async fn certificate_policy(&self) -> Result<Option<String>, Error> {
         let query = self
             .api
-            .query(Statement::new(
+            .query::<(String,)>(Statement::new(
                 "SELECT value FROM cluster WHERE key = ?",
                 [json!(CERTIFICATE_POLICY_CLUSTER_KEY)],
             ))
             .await?;
-        let rows = query.rows(["value"])?;
-        let Some([value]) = rows.first() else {
+        let Some((value,)) = query.first() else {
             return Ok(None);
         };
-        let encoded = text(value, "certificate policy")?;
-        Ok((!encoded.is_empty()).then(|| encoded.to_owned()))
+        Ok((!value.is_empty()).then(|| value.to_owned()))
     }
 
     pub async fn disabled_proxies(&self) -> Result<BTreeSet<MachineId>, Error> {
         let query = self
             .api
-            .query(Statement::new(
+            .query::<(String, Value)>(Statement::new(
                 "SELECT key AS name, value FROM cluster WHERE key LIKE ?",
                 [json!(format!("{PROXY_KEY_PREFIX}%"))],
             ))
             .await?;
         Ok(query
-            .rows(["name", "value"])?
             .iter()
-            .filter_map(|[key, value]| {
-                let machine =
-                    MachineId::parse(key.as_str()?.strip_prefix(PROXY_KEY_PREFIX)?).ok()?;
+            .filter_map(|(key, value)| {
+                let machine = MachineId::parse(key.strip_prefix(PROXY_KEY_PREFIX)?).ok()?;
                 ProxyRow::decode(value)?.disabled.then_some(machine)
             })
             .collect())
@@ -1580,9 +1559,8 @@ impl ReplicatedStore {
             ))
             .await?;
         Ok(query
-            .rows(["value"])?
             .first()
-            .and_then(|[value]| ProxyRow::decode(value))
+            .and_then(|(value,)| ProxyRow::decode(value))
             .is_some_and(|row| row.disabled))
     }
 
@@ -1634,14 +1612,13 @@ impl ReplicatedStore {
         Statement::new(format!("{CERTIFICATES_QUERY} ORDER BY hostname"), [])
     }
 
-    fn read_certificates(&self, query: QueryResult) -> Result<CertificateRows, Error> {
+    fn read_certificates(&self, query: Vec<(String, String)>) -> Result<CertificateRows, Error> {
         let mut rows = Vec::new();
-        for [hostname, encoded] in query.rows(["hostname", "body"])? {
-            let encoded = text(&encoded, "certificate body")?;
-            let Some(hostname) = certificate_host(text(&hostname, "certificate hostname")?) else {
+        for (hostname, encoded) in query {
+            let Some(hostname) = certificate_host(&hostname) else {
                 continue;
             };
-            rows.push((hostname, encoded.to_owned()));
+            rows.push((hostname, encoded));
         }
         self.certificates
             .keep_only(&rows.iter().map(|(hostname, _)| hostname).collect());
@@ -1831,8 +1808,11 @@ struct ProxyRow {
 }
 
 impl ProxyRow {
-    fn decode(value: &serde_json::Value) -> Option<Self> {
-        serde_json::from_str(value.as_str()?).ok()
+    fn decode(value: &Value) -> Option<Self> {
+        let Value::Text(value) = value else {
+            return None;
+        };
+        serde_json::from_str(value).ok()
     }
 }
 

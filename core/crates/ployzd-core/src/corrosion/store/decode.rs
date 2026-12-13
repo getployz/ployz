@@ -5,7 +5,6 @@ use std::fmt::Display;
 use super::{Error, ReplicatedObservations};
 use ployz_core::{ContainerId, ContainerObservation, DockerVolume, DockerVolumeId, Machine};
 use serde::de::DeserializeOwned;
-use serde_json::Value;
 
 pub(super) const INCOMPLETE_JSON_DOCUMENT: &str = "{}";
 
@@ -73,20 +72,6 @@ pub(super) fn decode_volume(
     Ok(volume)
 }
 
-pub(super) fn id_and_json<Id>(
-    rows: Vec<[Value; 2]>,
-    parse_id: impl Fn(&str) -> Result<Id, Error>,
-) -> Result<Vec<(Id, String)>, Error> {
-    rows.into_iter()
-        .map(|[id, encoded]| {
-            Ok((
-                parse_id(text(&id, "row ID")?)?,
-                text(&encoded, "replicated JSON")?.to_owned(),
-            ))
-        })
-        .collect()
-}
-
 /// What a reader does with a row whose document will not decode, chosen once for each
 /// kind of table.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -122,12 +107,6 @@ pub(super) fn decode_observations<T, Id: Display, Doc>(
         observations,
         incomplete_ids,
     })
-}
-
-pub(super) fn text<'row>(value: &'row Value, field: &str) -> Result<&'row str, Error> {
-    value
-        .as_str()
-        .ok_or_else(|| Error::Protocol(format!("invalid {field}")))
 }
 
 #[cfg(test)]
