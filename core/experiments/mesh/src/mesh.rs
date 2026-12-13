@@ -40,10 +40,7 @@ fn validate(plan: &Plan, owner: &str, address: &Address) -> Result<QualifiedServ
 fn observe(node: &Node, plan: &Plan, entries: &Inventory) -> Result<()> {
     for value in entries.values().flatten() {
         let address: Address = serde_json::from_str(value)?;
-        let name = validate(plan, node.name(), &address)?;
-        if address.signed {
-            node.set(PROTECTED, &name.to_string(), "1")?;
-        }
+        validate(plan, node.name(), &address)?;
     }
     node.observe(COPIES, entries)?;
     Ok(())
@@ -174,5 +171,63 @@ pub async fn serve(plan: &Plan, dir: &Path) -> Result<()> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{cutover::Peer, source::Member};
+    use iroh::SecretKey;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn a_rejected_batch_cannot_retire_a_working_unsigned_name() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let key = SecretKey::generate();
+        let id = "11".repeat(16);
+        let peer = Peer {
+            mesh: key.public(),
+            addr: "127.0.0.1:0".parse()?,
+            member: Member {
+                id: id.clone(),
+                public_key: [1; 32],
+                subnet: "10.210.0.0/24".into(),
+            },
+        };
+        let node = Node::bind(dir.path(), &id, key, peer.addr).await?;
+        let plan = Plan {
+            customer: SecretKey::generate().public(),
+            peers: BTreeMap::from([(id, peer)]),
+        };
+        let address = |ip: &str, signed: bool| {
+            Some(
+                json!({
+                    "service": "web", "namespace": "lab", "ip": ip, "signed": signed
+                })
+                .to_string(),
+            )
+        };
+        observe(
+            &node,
+            &plan,
+            &Inventory::from([("web".into(), address("10.210.0.5", false))]),
+        )?;
+        let batch = Inventory::from([
+            ("a".into(), address("10.210.0.6", true)),
+            ("b".into(), address("10.99.0.7", false)),
+        ]);
+        assert!(observe(&node, &plan, &batch).is_err());
+        let view = project(
+            &node,
+            &plan,
+            &node.changes(COPIES, 0, None).await?,
+            &node.changes(PROTECTED, 0, None).await?,
+        )?;
+        assert_eq!(
+            view.get("web.lab.internal."),
+            Some(&BTreeSet::from(["10.210.0.5".parse()?]))
+        );
+        Ok(())
     }
 }
