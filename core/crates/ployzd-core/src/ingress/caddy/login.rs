@@ -69,6 +69,7 @@ impl LoginSite<'_> {
             "handler": "reverse_proxy",
             "upstreams": [{"dial": gate_dial()}],
             "rewrite": {"method": "GET", "uri": CHECK_PATH},
+            "load_balancing": {"try_duration": "5s"},
             "headers": {"request": {"set": self.gate_headers()}},
             "handle_response": [{
                 "match": {"status_code": [2]},

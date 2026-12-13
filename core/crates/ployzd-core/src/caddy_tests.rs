@@ -2104,6 +2104,7 @@ fn a_login_site_asks_the_gate_before_its_app_and_strips_who_signed_in() {
                 "handler": "reverse_proxy",
                 "upstreams": [{"dial": "unix//run/ingress/login/gate.sock"}],
                 "rewrite": {"method": "GET", "uri": "/check"},
+                "load_balancing": {"try_duration": "5s"},
                 "headers": {"request": {"set": gate}},
                 "handle_response": [{
                     "match": {"status_code": [2]},
