@@ -33,7 +33,7 @@ use ts_rs::TS;
 
 use crate::connect::{Client, ConnectError, TARGET_RPC_TIMEOUT};
 
-use crate::deploy::cleanup::{self, Copy, EmptyPolicy, NotIn, ProxyWait, RotationFailure};
+use crate::deploy::cleanup::{self, BroughtIn, Copy, EmptyPolicy, ProxyWait, RotationFailure};
 use crate::deploy::{
     Approved, DeploySnapshot, MachineOperations, MoveEnd, MoveError, PlanError, PlanOptions,
     destinations, health_error, is_active_runtime, match_copies_to_rows, move_container, place_one,
@@ -937,13 +937,10 @@ pub async fn relocate<C: MachineOperations>(
         rotation: CopyRotation::Pending,
         publishes_hostname: spec.publishes_hostname(),
     };
-    let not_in = match cleanup::bring_in(client, &new, started.deploy.clone(), None)
-        .await
-        .map(cleanup::BroughtIn::not_in)
-    {
-        Ok(Ok(())) => None,
-        Ok(Err(NotIn::OlderThanIn(refusal) | NotIn::Refused(refusal))) => Some(refusal.message),
-        Ok(Err(NotIn::Health(health))) => Some(error_chain::row(&health_error(
+    let not_in = match cleanup::bring_in(client, &new, started.deploy.clone(), None).await {
+        Ok(BroughtIn::In) => None,
+        Ok(BroughtIn::OlderThanIn(refusal) | BroughtIn::Refused(refusal)) => Some(refusal.message),
+        Ok(BroughtIn::NotIn { health }) => Some(error_chain::row(&health_error(
             new.container_id,
             health,
             spec,

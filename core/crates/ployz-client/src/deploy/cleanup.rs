@@ -85,32 +85,8 @@ impl Copy {
 pub enum BroughtIn {
     In,
     NotIn { health: Option<HealthVerdict> },
-    Refused(ContainerRefusal),
-}
-
-/// Why a copy asked In is not In.
-#[derive(Debug)]
-pub enum NotIn {
-    /// It ran but did not come In; the verdict is what its health check said, if it did.
-    Health(Option<HealthVerdict>),
-    /// A newer copy is In, so this one is superseded.
     OlderThanIn(ContainerRefusal),
     Refused(ContainerRefusal),
-}
-
-impl BroughtIn {
-    pub fn not_in(self) -> Result<(), NotIn> {
-        match self {
-            BroughtIn::In => Ok(()),
-            BroughtIn::NotIn { health } => Err(NotIn::Health(health)),
-            BroughtIn::Refused(refusal)
-                if refusal.reason == ContainerRefusalReason::OlderThanIn =>
-            {
-                Err(NotIn::OlderThanIn(refusal))
-            }
-            BroughtIn::Refused(refusal) => Err(NotIn::Refused(refusal)),
-        }
-    }
 }
 
 pub async fn bring_in<C: CopyLifecycle>(
@@ -133,6 +109,11 @@ pub async fn bring_in<C: CopyLifecycle>(
             Some(observed) if *observed.rotation() == CopyRotation::In => BroughtIn::In,
             _ => BroughtIn::NotIn { health },
         }),
+        Ok(EnsuredContainer::Refused { refusal, .. })
+            if refusal.reason == ContainerRefusalReason::OlderThanIn =>
+        {
+            Ok(BroughtIn::OlderThanIn(refusal))
+        }
         Ok(EnsuredContainer::Refused { refusal, .. }) => Ok(BroughtIn::Refused(refusal)),
         Err(error) if error.target_unanswered() => {
             let details = client
@@ -1457,7 +1438,7 @@ fn started(copy: &Copy, brought: BroughtIn) -> Result<UserStarted, RpcError> {
         BroughtIn::NotIn { health } => Ok(UserStarted::NotIn(health)),
         // The user rows of the caller table never retire a copy, so a superseded one
         // is named with the rotation it keeps.
-        BroughtIn::Refused(refusal) if refusal.reason == ContainerRefusalReason::OlderThanIn => {
+        BroughtIn::OlderThanIn(refusal) => {
             let mut error = refusal.into_error();
             error.message = then_sentence(
                 &format!(

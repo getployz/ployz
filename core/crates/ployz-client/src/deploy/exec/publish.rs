@@ -1,7 +1,7 @@
 use super::report::{Left, left_by};
 use super::{DeployOperation, cleanup};
 use super::{OperationFailure, Ran, Shared, health_error, inspect, machine_error, operation_at};
-use crate::deploy::cleanup::{ACK_POLL, EmptyPolicy, NotIn, ProxyWait, RotationFailure};
+use crate::deploy::cleanup::{ACK_POLL, BroughtIn, EmptyPolicy, ProxyWait, RotationFailure};
 use crate::deploy::machine_calls::{MachineOperations, Observer};
 use crate::deploy::progress::Progress;
 use crate::deploy::schedule::{ServiceGroup, Stage};
@@ -741,20 +741,19 @@ pub(super) async fn route_new<C: MachineOperations>(
                     publishes_hostname: spec.publishes_hostname(),
                 };
                 let run = shared.plan.run();
-                let error =
-                    match cleanup::bring_in(client, &copy, Some(run.clone()), Some(run)).await {
-                        Ok(brought) => match brought.not_in() {
-                            Ok(()) => return Ok(()),
-                            Err(NotIn::Health(health)) => health_error(*container_id, health, spec),
-                            Err(NotIn::OlderThanIn(_)) => ExecutionError::NewerServing {
-                                service: service.clone(),
-                            },
-                            Err(NotIn::Refused(refusal)) => {
-                                machine_error(MachineAction::StartContainer, refusal.into_error())
-                            }
-                        },
-                        Err(error) => machine_error(MachineAction::StartContainer, error),
-                    };
+                let error = match cleanup::bring_in(client, &copy, Some(run.clone()), Some(run))
+                    .await
+                {
+                    Ok(BroughtIn::In) => return Ok(()),
+                    Ok(BroughtIn::NotIn { health }) => health_error(*container_id, health, spec),
+                    Ok(BroughtIn::OlderThanIn(_)) => ExecutionError::NewerServing {
+                        service: service.clone(),
+                    },
+                    Ok(BroughtIn::Refused(refusal)) => {
+                        machine_error(MachineAction::StartContainer, refusal.into_error())
+                    }
+                    Err(error) => machine_error(MachineAction::StartContainer, error),
+                };
                 Err(Published::CopyFailed { task: *task, error })
             }),
     )

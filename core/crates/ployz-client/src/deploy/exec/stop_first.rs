@@ -9,7 +9,7 @@ use super::{
     GroupRecord, OperationFailure, Ran, Shared, Slots, health_error, inspect, machine_error,
     operation_at, remove_by_id, stop,
 };
-use crate::deploy::cleanup::{EmptyPolicy, NotIn, ProxyWait, RotationFailure};
+use crate::deploy::cleanup::{BroughtIn, EmptyPolicy, ProxyWait, RotationFailure};
 use crate::deploy::machine_calls::{MachineOperations, Observer, naming_machine};
 use crate::deploy::progress::Progress;
 use crate::deploy::schedule::ServiceGroup;
@@ -602,14 +602,12 @@ pub(super) async fn leave_unstopped<C: MachineOperations>(
     }
     let run = shared.plan.run();
     let not_restored = match cleanup::bring_in(client, copy, Some(run.clone()), Some(run)).await {
-        Ok(brought) => match brought.not_in() {
-            Ok(()) => None,
-            Err(NotIn::Health(_)) => Some("it failed health".to_owned()),
-            Err(NotIn::OlderThanIn(_)) => {
-                return retire_older(client, progress, copy, shared).await;
-            }
-            Err(NotIn::Refused(refusal)) => Some(refusal.message),
-        },
+        Ok(BroughtIn::In) => None,
+        Ok(BroughtIn::NotIn { .. }) => Some("it failed health".to_owned()),
+        Ok(BroughtIn::OlderThanIn(_)) => {
+            return retire_older(client, progress, copy, shared).await;
+        }
+        Ok(BroughtIn::Refused(refusal)) => Some(refusal.message),
         Err(error) => Some(error.message),
     };
     match not_restored {
@@ -733,29 +731,26 @@ pub(super) async fn restore_old<C: MachineOperations>(
         CopyRotation::In | CopyRotation::Held(_) => {}
     }
     let run = shared.plan.run();
-    match cleanup::bring_in(client, old, Some(run.clone()), Some(run))
-        .await
-        .map(cleanup::BroughtIn::not_in)
-    {
-        Ok(Ok(())) => {}
-        Ok(Err(NotIn::Health(health))) => {
+    match cleanup::bring_in(client, old, Some(run.clone()), Some(run)).await {
+        Ok(BroughtIn::In) => {}
+        Ok(BroughtIn::NotIn { health }) => {
             return ended(failed(health_error(old.container_id, health, spec)), true);
         }
-        Ok(Err(NotIn::Refused(refusal)))
+        Ok(BroughtIn::Refused(refusal))
             if refusal.reason == ployz_core::ContainerRefusalReason::HeldByOtherRun =>
         {
             return ended(RestoreAttempt::LeftHeld, false);
         }
-        Ok(Err(NotIn::OlderThanIn(_))) => {
+        Ok(BroughtIn::OlderThanIn(_)) => {
             retire_older(client, progress, old, shared).await;
             return ended(RestoreAttempt::NewerServing, false);
         }
-        Ok(Err(NotIn::Refused(refusal)))
+        Ok(BroughtIn::Refused(refusal))
             if refusal.reason == ContainerRefusalReason::RunRestored =>
         {
             return ended(RestoreAttempt::TakenBack, true);
         }
-        Ok(Err(NotIn::Refused(refusal))) => {
+        Ok(BroughtIn::Refused(refusal)) => {
             return ended(
                 failed(machine_error(
                     MachineAction::StartContainer,
