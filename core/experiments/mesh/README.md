@@ -124,15 +124,18 @@ The converted DNS process reads the catalog while the daemon is stopped.
 `replication::serve` is the adapter for an independent DNS process on a
 converted Machine. It binds a separate mesh key to UDP port 7570 on each
 Machine's WireGuard address. An approved peer receives that owner's changed
-entries. The receiver waits for a complete inventory by checking its digest
-and revision, then replaces one owner's rows in a single transaction. Losing
+entries. Each receiver remembers one sequence number per peer. When that
+number advances it reads the peer's current entries from Waypost, checks
+the digest and revision, then replaces the owner's rows in one transaction.
+Missing entries keep the last complete projection until the rest arrive. Losing
 contact ages out the path sample. It cannot delete a Machine, a signed-service
 protection or a retained declaration.
 
 Preparing a Machine checks the encoded size of every inventory entry against
 Waypost's 4 MiB limit, including its framing. A larger inventory item blocks
-the switch before the decision. A future oversized item can still interrupt
-publication until the source is corrected. The last accepted view survives.
+the switch before the decision. Later writes check the same limit inside
+their transaction. An oversized item rolls back with its batch, leaving
+the last accepted view available and the next valid update free to proceed.
 
 The live catalog starts with identical declarations on every participant.
 Later changes carry a writer and a logical counter. Each recipient keeps and

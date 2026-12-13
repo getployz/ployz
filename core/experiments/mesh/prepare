@@ -3,7 +3,7 @@
 set -euo pipefail
 repo=$(git -C "${1:?pass the local Waypost checkout}" rev-parse --show-toplevel)
 cd "$(dirname "$0")"
-rev=70fd7458bf6416a46277ce5138761d92259ef962
+rev=ee4203997b70aadf346ee0a68800f7f25615cf05
 mkdir -p target/waypost
 git -C "$repo" archive "$rev" Cargo.toml src | tar -xmf - -C target/waypost
 printf '\n[workspace]\n' >> target/waypost/Cargo.toml

@@ -1,17 +1,17 @@
 //! Run inside the independent DNS service. The QUIC endpoints are bound
 //! only to management addresses on WireGuard. Absence never removes a peer.
 use crate::{
-    catalog::{self, Entries},
+    catalog,
     cutover::{self, Plan},
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use ployz_core::{
     ManagementAddress, MembershipEvidence, RttObservation, WireGuardPublicKey, management_address,
     rtt_statistics,
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs,
     net::{IpAddr, SocketAddr},
     path::Path,
@@ -146,12 +146,14 @@ async fn replicate(
     )?;
 
     let mut seen = previous_outages(sample_path);
-    let mut views: BTreeMap<String, Entries> = BTreeMap::new();
-    let mut cursor = 0;
-    let mut members = None;
+    let mut peers = plan
+        .peers
+        .values()
+        .filter(|p| p.member.id != node.name())
+        .map(|p| (&p.member, 0))
+        .collect::<Vec<_>>();
     let mut tick = tokio::time::interval(REFRESH);
     let mut heartbeat = tokio::time::interval(SAMPLE);
-    let mut dirty = BTreeSet::new();
     loop {
         tokio::select! {
             _ = heartbeat.tick() => {
@@ -159,36 +161,21 @@ async fn replicate(
                 cutover::write(sample_path, &serde_json::to_vec(&paths)?)?;
             }
             _ = tick.tick() => {
-                for owner in std::mem::take(&mut dirty) {
-                    let member = &plan.peers.get(&owner).context("unbound publication")?.member;
-                    if let Err(error) = catalog::project(db, member, views[&owner].clone()) {
+                for (member, version) in &mut peers {
+                    let Some(view) = node.view(&member.id, catalog::TOPIC, *version)? else {
+                        continue;
+                    };
+                    if let Err(error) = catalog::project(db, member, view.entries) {
                         if busy(&error) {
-                            dirty.insert(owner);
-                        } else {
-                            eprintln!("retained the previous inventory of {owner}: {error}");
+                            continue;
                         }
+                        eprintln!("retained the previous inventory of {}: {error}", member.id);
                     }
+                    *version = view.version;
                 }
                 if catalog::revision(db)? != published {
                     published = catalog::publish(&own.member, node)?;
                 }
-            }
-            batch = node.changes(catalog::TOPIC, cursor, members.as_deref()) => {
-                let batch = batch?;
-                for change in batch.changes {
-                    if change.owner == node.name() {
-                        continue;
-                    }
-                    dirty.insert(change.owner.clone());
-                    let rows = views.entry(change.owner).or_default();
-                    if change.deleted {
-                        rows.remove(&change.key);
-                    } else {
-                        rows.insert(change.key, change.value);
-                    }
-                }
-                members = Some(batch.members);
-                cursor = batch.cursor;
             }
         }
     }
