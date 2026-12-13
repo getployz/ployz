@@ -1007,8 +1007,7 @@ async fn connect(root: &ArgMatches) -> Result<Server, Error> {
     let id = client.entry_id().await?;
     let view = client.runtime_rows().await?;
     let name = view
-        .machines()
-        .find(|row| row.machine.id == id)
+        .machine(&id)
         .map_or_else(|| id.to_string(), |row| row.machine.name.to_string());
     Ok(Server {
         reach: Reach::Socket(client),

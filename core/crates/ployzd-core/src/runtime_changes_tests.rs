@@ -131,10 +131,9 @@ fn delete_container(cluster: &FakeCluster, id: &str) {
     cluster.write("DELETE FROM containers WHERE id = ?", [id]);
 }
 
-/// The sources a test drives: the Machine view, the telemetry sample and its ticks.
 struct Lab {
     machines: watch::Sender<MachinesSnapshot>,
-    sample: Arc<Mutex<Option<MembershipStates>>>,
+    sample: Arc<Mutex<MembershipStates>>,
     ticks: mpsc::UnboundedSender<()>,
     /// How many samples the producer has taken.
     taken: watch::Receiver<usize>,
@@ -170,7 +169,7 @@ impl Lab {
                 incomplete_ids: Vec::new(),
             },
         ))));
-        let sample = Arc::new(Mutex::new(None));
+        let sample = Arc::new(Mutex::new(MembershipStates::new()));
         let (ticks, ticks_rx) = mpsc::unbounded_channel();
         let sampled = sample.clone();
         let (took, taken) = watch::channel(0);
@@ -236,7 +235,7 @@ impl Lab {
     async fn set_sample(&self, telemetry: MembershipStates) {
         let mut taken = self.taken.clone();
         let before = *taken.borrow_and_update();
-        *self.sample.lock().unwrap() = Some(telemetry);
+        *self.sample.lock().unwrap() = telemetry;
         self.ticks.send(()).unwrap();
         tokio::time::timeout(WAIT, taken.wait_for(|taken| *taken > before))
             .await
@@ -286,10 +285,7 @@ impl Reader {
 }
 
 fn machine_row<'a>(rows: &'a RuntimeRows, id: &MachineId) -> &'a ployz_core::MachineRow {
-    rows.view()
-        .machines()
-        .find(|row| row.machine.id == *id)
-        .unwrap()
+    rows.view().machine(id).unwrap()
 }
 
 fn holds(rows: &RuntimeRows, id: &str, display_name: &str) -> bool {
@@ -539,10 +535,7 @@ async fn an_incomplete_row_is_never_a_delete() {
 }
 
 fn heard(rows: &RuntimeRows, id: MachineId) -> Option<Heard> {
-    rows.view()
-        .machines()
-        .find(|row| row.machine.id == id)
-        .and_then(|row| row.heard)
+    rows.view().machine(&id).and_then(|row| row.heard)
 }
 
 fn membership_of(peers: &[(&Machine, MembershipEvidence)]) -> MembershipStates {
@@ -564,8 +557,7 @@ async fn without_an_admin_sample_the_entry_is_up_and_every_peer_unknown() {
         reader
             .rows
             .view()
-            .machines()
-            .find(|row| row.machine.id == id)
+            .machine(&id)
             .map(|row| row.membership.clone())
     };
     assert_eq!(membership(entry.id), Some(MembershipObservation::Up));
@@ -678,7 +670,7 @@ async fn a_store_that_cannot_open_its_subscriptions_refuses_the_stream() {
             entry: MachineId::parse(ENTRY_ID).unwrap(),
             store,
             machines,
-            sample: || async { None },
+            sample: || async { MembershipStates::new() },
             ticks: futures_util::stream::pending(),
             probe_interval: Duration::from_secs(3600),
             reopen_patience: Duration::ZERO,
