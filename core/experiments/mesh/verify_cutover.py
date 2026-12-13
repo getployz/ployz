@@ -49,6 +49,7 @@ docker update --restart=no ployz-corrosion >/dev/null
 docker stop ployz-corrosion >/dev/null
 if ! test -e legacy.sha256; then
     sha256sum ../machine.json ../corrosion/store.db >legacy.new
+    if test -f ../sealing.key; then sha256sum ../sealing.key >>legacy.new; fi
     if test -s ../corrosion/store.db-wal; then sha256sum ../corrosion/store.db-wal >>legacy.new; fi
     mv legacy.new legacy.sha256
     sync -f legacy.sha256
@@ -62,6 +63,8 @@ if systemctl is-active --quiet ployz.service ployz.socket; then exit 1; fi
 test "$(docker inspect --format '{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}' ployz-corrosion)" = 'false no'
 sha256sum --quiet -c legacy.sha256
 test "$(sha256sum ../machine.json | cut -d' ' -f1)" = "$(cat authority.digest)"
+if test -f ../sealing.key; then grep -q '  ../sealing.key$' legacy.sha256; fi
+./candidate check-frozen
 """
 
 RELEASE = r"""

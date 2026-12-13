@@ -62,6 +62,8 @@ struct Args {
 enum Command {
     /// Print the daemon version.
     Version,
+    #[command(hide = true)]
+    CheckFrozen,
     /// Bridge standard input/output to the local Machine API socket.
     #[command(hide = true)]
     DialStdio,
@@ -258,6 +260,10 @@ fn daemon_error_exit_code(error: &Error) -> ExitCode {
 async fn run(args: Args) -> Result<ExitCode, Error> {
     if matches!(args.command, Some(Command::Version)) {
         println!("{}", env!("CARGO_PKG_VERSION"));
+        return Ok(ExitCode::SUCCESS);
+    }
+    if matches!(args.command, Some(Command::CheckFrozen)) {
+        ployzd::corrosion::ApiClient::check_frozen(&args.data_dir).await?;
         return Ok(ExitCode::SUCCESS);
     }
     if matches!(args.command, Some(Command::DialStdio)) {

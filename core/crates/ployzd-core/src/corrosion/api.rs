@@ -102,6 +102,71 @@ impl ApiClient {
         Ok(Self(Handle::Local(Arc::new(Mutex::new(db)))))
     }
 
+    /// # Errors
+    /// Refuse an import the installed daemon could not serve under its existing authority.
+    pub async fn check_frozen(data_dir: &Path) -> Result<(), Error> {
+        use super::{ClusterSealing, ReplicatedStore};
+        use crate::machine::{LocalMachineBody, LocalMachineRecord};
+        use crate::sealing_key::SealingKey;
+
+        let record: LocalMachineRecord =
+            serde_json::from_slice(&std::fs::read(data_dir.join("machine.json"))?)
+                .map_err(|_| failed("cannot read the local Machine record"))?;
+        let LocalMachineBody::Participating { machine, .. } = record.body() else {
+            return Err(failed("finish enrollment or reset before switching"));
+        };
+        let db = Connection::open_with_flags(
+            data_dir.join("mesh/legacy.db"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        let store = ReplicatedStore::new(Self(Handle::Local(Arc::new(Mutex::new(db)))));
+        let roster = store.machines().await?;
+        let listed = roster.observations.iter().map(|peer| peer.id).collect();
+        if !roster.incomplete_ids.is_empty()
+            || !record.unlisted_members(&listed).is_empty()
+            || roster
+                .observations
+                .iter()
+                .any(|peer| !record.trusts_member(peer))
+        {
+            return Err(failed(
+                "settle all membership approvals and removals before switching",
+            ));
+        }
+        let Some(row) = roster
+            .observations
+            .iter()
+            .find(|peer| peer.id == machine.id)
+        else {
+            return Err(failed("the approved roster lacks this Machine"));
+        };
+        if row.runtime.management_identity != Some(record.management_secret().public_key())
+            || row.join_approval != machine.join_approval
+        {
+            return Err(failed("different local identity or admission"));
+        }
+        let network = store
+            .cluster_network()
+            .await?
+            .ok_or_else(|| failed("missing Cluster network"))?;
+        if record
+            .cluster_network()
+            .is_some_and(|local| local != network)
+        {
+            return Err(failed("different Cluster network"));
+        }
+        let held = SealingKey::load(data_dir)?.map(|key| key.public_key());
+        match store.cluster_sealing(record.recovery_seed()).await? {
+            ClusterSealing::Published { key, .. } if Some(key) == held => Ok(()),
+            ClusterSealing::Unsealed if held.is_none() => Ok(()),
+            ClusterSealing::Unsealed
+            | ClusterSealing::Published { .. }
+            | ClusterSealing::AwaitsRecovery(_) => Err(failed(
+                "finish Sealing Key distribution or recovery before switching",
+            )),
+        }
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn memory(fixture: super::fake_cluster::FakeCluster) -> Self {
         Self(Handle::Memory(fixture))

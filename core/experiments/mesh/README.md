@@ -229,7 +229,12 @@ the gap in measurements afterward. A new `verify-cluster update` would
 install a different daemon.
 
 This experiment requires a pinned group of existing servers. It refuses to
-change membership, version, backup destination or sealing keys. The local
+change membership, version, backup destination or sealing keys. The staged
+daemon checks every Machine's local record against its own read-only copy
+before it signs. Finish any enrollment or reset, settle the same trusted
+roster everywhere and complete any outstanding key distribution first.
+Each Machine checks its management identity, the founder's network when
+present and its local Sealing Key. The key stays on that Machine. The local
 verification operator controls the guests out of band. The pilot has no
 customer installer, rollback of the live database, automated recovery of the
 operator identity, or enrollment path for a new server. Run

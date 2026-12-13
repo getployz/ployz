@@ -333,7 +333,8 @@ fn registration_upsert(row: &RegisterRow) -> Result<Statement, Error> {
 
 pub const SEALING_PUBLIC_KEY_CLUSTER_KEY: &str = "sealing_public_key";
 const BACKUP_BUCKET_PREFIX: &str = "backup_bucket/";
-pub const SEALING_AWAITS_RECOVERY_CLUSTER_KEY: &str = "sealing_awaits_recovery";
+#[cfg(any(test, feature = "test-support"))]
+pub(super) const SEALING_AWAITS_RECOVERY_CLUSTER_KEY: &str = "sealing_awaits_recovery";
 
 pub(super) const CLUSTER_SEALING_QUERY: &str = "SELECT \
      (SELECT value FROM cluster WHERE key = 'sealing_public_key') AS published, \

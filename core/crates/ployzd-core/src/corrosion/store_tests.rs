@@ -746,6 +746,61 @@ async fn local_key_observations_cannot_change_the_imported_network_or_recovery_p
     }
 }
 
+#[tokio::test]
+async fn the_candidate_requires_the_same_members_network_and_key_before_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let mut store = LocalMachineStore::open(path).unwrap();
+    store.enroll(sealing_founder()).unwrap();
+    let record = store.record();
+    let row = publishable_machine(record, RuntimeOverlay::default()).unwrap();
+    let held = crate::sealing_key::SealingKey::load(path).unwrap().unwrap();
+    let origin = std::fs::read(path.join("machine.json")).unwrap();
+    std::fs::create_dir(path.join("mesh")).unwrap();
+    let db = rusqlite::Connection::open(path.join("mesh/legacy.db")).unwrap();
+    db.execute_batch(include_str!("schema.sql")).unwrap();
+    let insert = |machine: &Machine| {
+        db.execute(
+            "INSERT INTO machines (id, info) VALUES (?, ?)",
+            [
+                machine.id.to_string(),
+                serde_json::to_string(machine).unwrap(),
+            ],
+        )
+        .unwrap();
+    };
+    insert(&row);
+    let verify = || super::ApiClient::check_frozen(path);
+    assert!(verify().await.is_err(), "no network");
+    db.execute(
+        "INSERT INTO cluster VALUES ('network', '10.210.0.0/16')",
+        [],
+    )
+    .unwrap();
+    assert!(verify().await.is_err(), "the local key was never published");
+    db.execute(
+        "INSERT INTO cluster VALUES ('sealing_public_key', ?)",
+        [held.public_key().to_string()],
+    )
+    .unwrap();
+    verify().await.unwrap();
+
+    let (stranger, _) = participating_record();
+    insert(&stranger);
+    assert!(verify().await.is_err(), "unapproved peer");
+    db.execute("DELETE FROM machines WHERE id=?", [stranger.id.as_str()])
+        .unwrap();
+    verify().await.unwrap();
+
+    db.execute(
+        "UPDATE machines SET info=json_remove(info, '$.runtime.management_identity')",
+        [],
+    )
+    .unwrap();
+    assert!(verify().await.is_err(), "the local identity was missing");
+    assert_eq!(std::fs::read(path.join("machine.json")).unwrap(), origin);
+}
+
 pub(crate) fn participating_record() -> (Machine, LocalMachineRecord) {
     let machine: Machine = serde_json::from_value(json!({
         "id": "b".repeat(32),
