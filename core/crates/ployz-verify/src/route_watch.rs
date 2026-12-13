@@ -1,12 +1,14 @@
 //! Waiters wait on one of two observers, O1 and O2 (a copy's owner and the entry), for one
 //! of two Services.
 //!
-//! Out of scope: what a read returns (the answer is the read's number) and the `Notify`
-//! wiring, which `route_watch_tests.rs` covers with the tokio clock.
+//! Models the order in `RouteWatch::read` and `Reads::join`. The async mutex
+//! reserves the observer from Opening through Sending. Cancelling its owner
+//! releases it, and `OnceCell` lets any surviving waiter retry the same batch.
+//! The tokio tests exercise the synchronization primitives themselves.
 
 use std::{collections::BTreeSet, fmt::Write as _};
 
-use ployz_decide::route_rounds::{Rounds, Step, Ticket};
+use ployz_decide::route_rounds::Questions;
 use stateright::{Model, Property};
 
 use crate::harness::Variant;
@@ -25,7 +27,7 @@ pub(crate) const NOBODY_STUCK: &str = "a waiter left waiting always has a step t
 pub(crate) const LANE_READS_WHILE_POLLED: &str =
     "an observer's lane reads a proxy only while a poll of it is in flight";
 
-const MOVED_ANSWERED: &str = "a waiter whose leader left mid-send takes a later round's answer";
+const MOVED_ANSWERED: &str = "a waiter takes a fresh answer after its first sender left";
 const HANDED_ON: &str = "a waiter leads a round whose first leader left before sending";
 const SHARED: &str = "two waiters take one read's answer";
 const BOTH_OUT: &str = "both observers have a read out at once";
@@ -35,8 +37,8 @@ const BOTH_OUT: &str = "both observers have a read out at once";
 pub(crate) enum Mutation {
     /// The leader sends as soon as it leads, without sleeping until the round's start.
     SendAtOnce,
-    /// A dropped waiter leaves nothing, as a future without `Place`'s `Drop` would.
-    NoLeave,
+    LockLeaked,
+    JoinSent,
     LeadBesideOut,
     LaneOutlivesItsWait,
 }
@@ -63,12 +65,13 @@ enum Phase {
 pub(crate) struct Waiter {
     observer: u8,
     service: u8,
-    ticket: Ticket,
+    batch: usize,
     phase: Phase,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct Read {
+    batch: usize,
     observer: u8,
     at: u8,
     services: BTreeSet<u8>,
@@ -80,7 +83,8 @@ pub(crate) struct Read {
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct State {
     now: u8,
-    rounds: Vec<Rounds<u8, usize, u8>>,
+    batches: Vec<Questions<u8>>,
+    leaked: Option<u8>,
     waiters: Vec<Waiter>,
     reads: Vec<Read>,
     leaves: u8,
@@ -130,36 +134,14 @@ impl State {
         self.waiters.get_mut(at).expect("a waiter")
     }
 
-    fn rounds_mut(&mut self, observer: u8) -> &mut Rounds<u8, usize, u8> {
-        self.rounds
-            .get_mut(usize::from(observer))
-            .expect("an observer")
-    }
-
     fn read(&self, read: usize) -> &Read {
         self.reads.get(read).expect("a read")
     }
 
-    /// Runs `decide` on waiter `at`'s observer's rounds and its ticket.
-    fn decide<R>(
-        &mut self,
-        at: usize,
-        decide: impl FnOnce(&mut Rounds<u8, usize, u8>, &mut Ticket) -> R,
-    ) -> R {
-        let Waiter {
-            observer,
-            mut ticket,
-            ..
-        } = *self.waiter(at);
-        let decided = decide(self.rounds_mut(observer), &mut ticket);
-        self.waiter_mut(at).ticket = ticket;
-        decided
-    }
-
     fn polled(&self, observer: u8) -> bool {
-        self.reads
+        self.waiters
             .iter()
-            .any(|read| read.observer == observer && !read.answered)
+            .any(|w| w.observer == observer && matches!(w.phase, Phase::Sending(_)))
     }
 
     fn lane(&self, observer: u8) -> bool {
@@ -190,7 +172,8 @@ impl Model for RouteWatch {
     fn init_states(&self) -> Vec<State> {
         vec![State {
             now: 0,
-            rounds: vec![Rounds::default(); usize::from(OBSERVERS)],
+            batches: Vec::new(),
+            leaked: None,
             waiters: Vec::new(),
             reads: Vec::new(),
             leaves: self.leaves,
@@ -244,33 +227,62 @@ impl Model for RouteWatch {
         let mut state = last.clone();
         match action {
             Action::Join { observer, service } => {
-                let ticket = state.rounds_mut(observer).join(service);
+                let open = last
+                    .waiters
+                    .iter()
+                    .rev()
+                    .find(|w| w.observer == observer && w.phase.live())
+                    .map(|w| w.batch);
+                let batch = open
+                    .filter(|&index| {
+                        let questions = state.batches.get_mut(index).expect("a joined batch");
+                        questions.join(service)
+                            || self.variant.proposal() == Some(Mutation::JoinSent)
+                                && questions.send().contains(&service)
+                    })
+                    .unwrap_or_else(|| {
+                        state.batches.push(Questions::first(service));
+                        state.batches.len() - 1
+                    });
                 state.waiters.push(Waiter {
                     observer,
                     service,
-                    ticket,
+                    batch,
                     phase: Phase::Waiting,
                 });
             }
             Action::Step(at) => {
-                let now = state.now;
-                let beside = self.variant.proposal() == Some(Mutation::LeadBesideOut);
-                let step = state.decide(at, |rounds, ticket| {
-                    if beside {
-                        rounds.step_beside_out(ticket, now)
-                    } else {
-                        rounds.step(ticket, now)
+                let Waiter {
+                    observer, batch, ..
+                } = *last.waiter(at);
+                if let Some(read) = last
+                    .reads
+                    .iter()
+                    .position(|r| r.batch == batch && r.answered)
+                {
+                    state.waiter_mut(at).phase = Phase::Took(read);
+                } else {
+                    if last.leaked == Some(observer)
+                        || last
+                            .waiters
+                            .iter()
+                            .any(|w| w.observer == observer && matches!(w.phase, Phase::Opening(_)))
+                        || last.polled(observer)
+                            && self.variant.proposal() != Some(Mutation::LeadBesideOut)
+                    {
+                        return None;
                     }
-                });
-                match step {
-                    Step::Taken(read) => state.waiter_mut(at).phase = Phase::Took(read),
-                    Step::Lead(start) => state.waiter_mut(at).phase = Phase::Opening(start),
-                    Step::Wait if state == *last => return None,
-                    Step::Wait => {}
+                    let start = last
+                        .reads
+                        .iter()
+                        .rev()
+                        .find(|r| r.observer == observer)
+                        .map_or(last.now, |r| (r.at + POLL).max(last.now));
+                    state.waiter_mut(at).phase = Phase::Opening(start);
                 }
             }
             Action::Send(at) => {
-                let Phase::Opening(start) = state.waiter(at).phase else {
+                let Phase::Opening(_) = state.waiter(at).phase else {
                     return None;
                 };
                 let observer = state.waiter(at).observer;
@@ -283,7 +295,13 @@ impl Model for RouteWatch {
                 {
                     state.early = true;
                 }
-                let services = state.decide(at, |rounds, ticket| rounds.send(ticket, start + POLL));
+                let batch = last.waiter(at).batch;
+                let services = state
+                    .batches
+                    .get_mut(batch)
+                    .expect("a batch")
+                    .send()
+                    .clone();
                 let asked: BTreeSet<usize> = state
                     .waiters
                     .iter()
@@ -299,6 +317,7 @@ impl Model for RouteWatch {
                 }
                 state.waiter_mut(at).phase = Phase::Sending(state.reads.len());
                 state.reads.push(Read {
+                    batch,
                     observer,
                     at: state.now,
                     services,
@@ -310,7 +329,6 @@ impl Model for RouteWatch {
                 let Phase::Sending(read) = state.waiter(at).phase else {
                     return None;
                 };
-                state.decide(at, |rounds, ticket| rounds.answer(ticket, read));
                 state.waiter_mut(at).phase = Phase::Waiting;
                 state.reads.get_mut(read).expect("a read").answered = true;
             }
@@ -330,8 +348,10 @@ impl Model for RouteWatch {
             }
             Action::Leave(at) => {
                 state.leaves -= 1;
-                if self.variant.proposal() != Some(Mutation::NoLeave) {
-                    state.decide(at, |rounds, ticket| rounds.leave(*ticket));
+                if self.variant.proposal() == Some(Mutation::LockLeaked)
+                    && matches!(last.waiter(at).phase, Phase::Opening(_) | Phase::Sending(_))
+                {
+                    state.leaked = Some(last.waiter(at).observer);
                 }
                 if matches!(state.waiter(at).phase, Phase::Opening(_)) {
                     state.handed_on = true;
@@ -392,7 +412,7 @@ impl Model for RouteWatch {
                             .reads
                             .iter()
                             .take(read)
-                            .any(|out| !out.answered && out.observer == waiter.observer)
+                            .any(|out| !out.answered && out.batch == waiter.batch)
                     })
                 })
             }),
@@ -494,9 +514,13 @@ mod tests {
         );
     }
 
-    /// A dropped leader that leaves nothing strands the waiters of its round.
     #[test]
-    fn a_dropped_waiter_leaves_its_round() {
-        breaks(mutated(Mutation::NoLeave), NOBODY_STUCK);
+    fn cancelling_the_sender_must_release_the_observer() {
+        breaks(mutated(Mutation::LockLeaked), NOBODY_STUCK);
+    }
+
+    #[test]
+    fn a_late_waiter_cannot_reuse_a_sent_question() {
+        breaks(mutated(Mutation::JoinSent), ANSWERED_AFTER_ASKING);
     }
 }
