@@ -220,6 +220,8 @@ impl CreationSlot {
 /// A creation slot's claim, held.
 pub(super) type SlotClaim = OwnedMutexGuard<()>;
 
+type PendingConfigs = std::sync::Mutex<BTreeMap<String, Weak<Path>>>;
+
 #[derive(Clone)]
 pub struct MachineSpecStore {
     path: PathBuf,
@@ -232,9 +234,7 @@ pub struct MachineSpecStore {
     /// up after its timeout: on a slow disk, a few writes beside each other outlast it.
     writes: Arc<Mutex<()>>,
     rotations: watch::Sender<()>,
-    /// The materialized config files a create mounts before its spec names them, each
-    /// with how many creates pin it. Config GC holds this across its read and its deletes.
-    pins: Arc<std::sync::Mutex<BTreeMap<String, usize>>>,
+    pins: Arc<PendingConfigs>,
     /// Each creation slot's claim. A create holds it from before it reads the slot until
     /// its spec is written or it gives up, so a second create of the slot and a read of
     /// it wait for that create to end, and a listing that
@@ -646,25 +646,6 @@ impl MachineSpecStore {
                 .map_err(Error::from)
         })
         .await
-    }
-
-    /// Pin the config files `spec` mounts until the returned pin drops, so no config GC
-    /// deletes one a create materialized before its spec, which names them, is written.
-    pub(super) fn pin_configs(&self, spec: &ResolvedServiceSpec) -> Result<ConfigPin, Error> {
-        let names = spec
-            .config_graph()
-            .mounts()
-            .iter()
-            .map(|mount| Ok(config_identity(spec.config_graph().config_for(mount), mount)?.0))
-            .collect::<Result<Vec<_>, Error>>()?;
-        let mut pins = self.pins.lock().expect("config pins are never poisoned");
-        for name in &names {
-            *pins.entry(name.clone()).or_default() += 1;
-        }
-        Ok(ConfigPin {
-            pins: Arc::clone(&self.pins),
-            names,
-        })
     }
 
     /// `slot`'s claim, held by its create from before it reads the slot until its spec is
@@ -1133,15 +1114,17 @@ impl MachineSpecStore {
         .await
     }
 
-    pub async fn materialize_config(
+    /// Keep the returned path until the spec is recorded or the create has failed.
+    pub(super) async fn materialize_config(
         &self,
         config: &ConfigSpec,
         mount: &ConfigMount,
-    ) -> Result<PathBuf, Error> {
+    ) -> Result<Arc<Path>, Error> {
         let database = self.path.clone();
+        let pins = Arc::clone(&self.pins);
         let config = config.clone();
         let mount = mount.clone();
-        blocking(move || materialize_config(&database, &config, &mount)).await
+        blocking(move || materialize_config(&database, &pins, &config, &mount)).await
     }
 
     pub async fn garbage_collect_configs(&self) -> Result<(), Error> {
@@ -1397,14 +1380,22 @@ fn volume_floor(connection: &Connection, name: &str) -> Result<VolumeGen, rusqli
 
 fn materialize_config(
     database: &Path,
+    pins: &PendingConfigs,
     config: &ConfigSpec,
     mount: &ConfigMount,
-) -> Result<PathBuf, Error> {
+) -> Result<Arc<Path>, Error> {
     let (name, uid, gid, mode) = config_identity(config, mount)?;
     let directory = config_directory(database)?;
     fs::create_dir_all(&directory)?;
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o711))?;
-    let path = directory.join(name);
+    let path = {
+        let mut pins = pins.lock().expect("config pins are never poisoned");
+        pins.get(&name).and_then(Weak::upgrade).unwrap_or_else(|| {
+            let path: Arc<Path> = directory.join(&name).into();
+            pins.insert(name, Arc::downgrade(&path));
+            path
+        })
+    };
     let temporary = directory.join(format!(
         ".config-{}-{}.tmp",
         std::process::id(),
@@ -1536,34 +1527,13 @@ impl SpecRow {
     }
 }
 
-/// Config files mounted by the pin of a create whose spec isn't written yet.
-pub(super) struct ConfigPin {
-    pins: Arc<std::sync::Mutex<BTreeMap<String, usize>>>,
-    names: Vec<String>,
-}
-
-impl Drop for ConfigPin {
-    fn drop(&mut self) {
-        let mut pins = self.pins.lock().expect("config pins are never poisoned");
-        for name in &self.names {
-            if let Some(count) = pins.get_mut(name) {
-                *count -= 1;
-                if *count == 0 {
-                    pins.remove(name);
-                }
-            }
-        }
-    }
-}
-
-/// Delete each config file no spec names and no create pins, holding the pins across the
-/// read and the deletes.
 fn collect_configs(
     database: &Path,
     connection: &Connection,
-    pins: &std::sync::Mutex<BTreeMap<String, usize>>,
+    pins: &PendingConfigs,
 ) -> Result<(), Error> {
-    let pins = pins.lock().expect("config pins are never poisoned");
+    let mut pins = pins.lock().expect("config pins are never poisoned");
+    pins.retain(|_, path| path.strong_count() > 0);
     let mut retained = referenced_config_names(connection)?;
     retained.extend(pins.keys().cloned());
     garbage_collect_config_files(database, &retained)
@@ -1600,10 +1570,10 @@ fn garbage_collect_config_files(
         let Some(name) = name.to_str() else {
             continue;
         };
-        if entry.file_type()?.is_file()
-            && name.len() == 64
+        if name.len() == 64
             && name.bytes().all(|byte| byte.is_ascii_hexdigit())
             && !referenced.contains(name)
+            && entry.file_type()?.is_file()
         {
             fs::remove_file(entry.path())?;
         }
@@ -1832,15 +1802,13 @@ mod tests {
         }))
         .unwrap();
 
+        let config = spec.configs().first().unwrap();
+        let mount = spec.config_mounts().first().unwrap();
         let config_path = store
-            .materialize_config(
-                spec.configs().first().expect("fixture has a config"),
-                spec.config_mounts()
-                    .first()
-                    .expect("fixture has a config mount"),
-            )
+            .materialize_config(config, mount)
             .await
-            .unwrap();
+            .unwrap()
+            .to_path_buf();
         let second_id = ContainerId::parse("c".repeat(64)).unwrap();
         let incompatible_id = ContainerId::parse("d".repeat(64)).unwrap();
 
@@ -1868,15 +1836,12 @@ mod tests {
         assert!(store.remove(&second_id).await.unwrap());
         assert!(!config_path.exists());
 
-        store
-            .materialize_config(
-                spec.configs().first().expect("fixture has a config"),
-                spec.config_mounts()
-                    .first()
-                    .expect("fixture has a config mount"),
-            )
-            .await
-            .unwrap();
+        let creating = store.materialize_config(config, mount).await.unwrap();
+        let failed = store.materialize_config(config, mount).await.unwrap();
+        drop(failed);
+        store.garbage_collect_configs().await.unwrap();
+        assert_eq!(fs::read(&config_path).unwrap(), config.content);
+        drop(creating);
         store.garbage_collect_configs().await.unwrap();
         assert!(!config_path.exists());
 
