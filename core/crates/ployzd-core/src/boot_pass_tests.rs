@@ -998,6 +998,7 @@ async fn a_row_and_an_answer_are_confirmed_alike_by_the_pass_and_the_predicate()
             .extend(answer.clone().map(|answer| (stored.container_id, answer)));
         let by_pass = super::confirmed(&host, &stored, Instant::now())
             .await
+            .ok()
             .map(|answer| answer.spec);
         let by_predicate =
             answer.and_then(|answer| crate::mesh_peer::confirmed_row(&stored, answer));
