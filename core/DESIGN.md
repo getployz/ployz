@@ -73,6 +73,14 @@ checks looked for. A Machine on 0.3.4 or earlier takes 0.3.5 or later before
 0.4, rather than upgrading straight to it. With the authority, Runtime Watch
 and route read exceptions, it is all 0.x withdraws. The next withdrawal waits for a major.
 
+**Proposed 1.0 withdrawals.** Each forwarded RPC names one Machine. An old
+`machines` header is refused before a local call can run. Peer image pulls
+report layer receipt on their own progress stream when asked. A daemon ignores
+the old pull ID and refuses `ployz.image.pull-from-machine.sent.v1`. Without
+positive evidence of receipt, the client keeps the source slot until the pull
+finishes. These changes keep the single-target Machine RPC format and its
+protocol major. They apply only to the 1.0 branch.
+
 **Rules.** Frozen formats only gain optional fields with defaults. Nothing is
 renamed or repurposed, and readers ignore unknown fields. Replicated bodies
 never refuse unknown fields; only secret-bearing sections and

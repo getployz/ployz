@@ -463,14 +463,6 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
-        "AwaitPeerPullSent",
-        "await_peer_pull_sent",
-        "ployz.image.pull-from-machine.sent.v1",
-        "Container",
-        "Operator",
-        "Unary",
-    ),
-    (
         "MintBuildGrant",
         "mint_build_grant",
         "ployz.build.grant.mint.v1",
