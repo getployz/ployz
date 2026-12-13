@@ -143,90 +143,67 @@ impl MachinePublicationGuard<'_> {
         self.store.api.execute(forget_statements(machine_id)).await
     }
 
-    pub(crate) async fn local_containers(
+    /// A failed inspection keeps the previous container until a complete list omits it.
+    pub(crate) async fn replace_containers(
         &self,
         machine_id: &MachineId,
-    ) -> Result<LocalContainerSnapshot, Error> {
-        self.store.local_containers(machine_id).await
-    }
-
-    pub(crate) async fn apply_container_rows(
-        &self,
-        machine_id: &MachineId,
-        deletions: &[ContainerId],
-        upserts: &[ContainerObservation],
+        observations: &[ContainerObservation],
+        incomplete: &[ContainerId],
     ) -> Result<(), Error> {
-        if upserts
+        let ids = observations
             .iter()
-            .any(|observation| &observation.machine_id != machine_id)
-        {
-            return Err(Error::Protocol(
-                "local container reconciliation crossed Machine authority".into(),
-            ));
-        }
-        let mut statements = deletions
-            .iter()
-            .map(|id| {
-                Statement::new(
-                    "DELETE FROM containers WHERE id = ? AND machine_id = ?",
-                    [json!(id), json!(machine_id)],
-                )
-            })
+            .map(|o| &o.container_id)
+            .chain(incomplete)
             .collect::<Vec<_>>();
-        for observation in upserts {
-            statements.push(container_upsert(observation)?);
-            // In the same transaction, so no replica holds a signed copy without its name.
+        let mut batch = vec![Statement::new(
+            "DELETE FROM containers WHERE machine_id = ? AND id NOT IN (SELECT value FROM json_each(?))",
+            [json!(machine_id), json!(serde_json::to_string(&ids)?)],
+        )];
+        for observation in observations {
+            if &observation.machine_id != machine_id {
+                return Err(Error::Protocol(
+                    "local container reconciliation crossed Machine authority".into(),
+                ));
+            }
+            batch.push(container_upsert(observation)?);
             if observation.kind == ContainerKind::ServiceContainer && observation.signed() {
-                statements.push(signed_service_insert(&observation.identity()));
+                batch.push(signed_service_insert(&observation.identity()));
             }
         }
-        if !statements.is_empty() {
-            self.store.api.execute(statements).await?;
-        }
-        Ok(())
+        self.store.api.execute(batch).await
     }
 
-    pub(crate) async fn local_volumes(
+    /// A listed but unreadable volume must lose its last writer observation.
+    pub(crate) async fn replace_volumes(
         &self,
         machine_id: &MachineId,
-    ) -> Result<LocalVolumeSnapshot, Error> {
-        self.store.local_volumes(machine_id).await
-    }
-
-    pub(crate) async fn apply_volume_rows(
-        &self,
-        machine_id: &MachineId,
-        deletions: &[DockerVolumeName],
-        upserts: &[DockerVolume],
+        observations: &[DockerVolume],
         incomplete: &[DockerVolumeName],
     ) -> Result<(), Error> {
-        if upserts
+        let mut listed = incomplete
             .iter()
-            .any(|volume| &volume.id.machine_id != machine_id)
-        {
-            return Err(Error::Protocol(
-                "local volume reconciliation crossed Machine authority".into(),
-            ));
+            .map(|name| (name, None))
+            .collect::<BTreeMap<_, _>>();
+        for volume in observations {
+            if &volume.id.machine_id != machine_id {
+                return Err(Error::Protocol(
+                    "local volume reconciliation crossed Machine authority".into(),
+                ));
+            }
+            listed.insert(&volume.id.name, Some(volume));
         }
-        let mut statements = deletions
-            .iter()
-            .map(|name| {
-                Statement::new(
-                    "DELETE FROM volumes WHERE machine_id = ? AND name = ?",
-                    [json!(machine_id), json!(name)],
-                )
-            })
-            .collect::<Vec<_>>();
-        for name in incomplete {
-            statements.push(volume_incomplete(machine_id, name));
+        let names = listed.keys().collect::<Vec<_>>();
+        let mut batch = vec![Statement::new(
+            "DELETE FROM volumes WHERE machine_id = ? AND name NOT IN (SELECT value FROM json_each(?))",
+            [json!(machine_id), json!(serde_json::to_string(&names)?)],
+        )];
+        for (name, volume) in listed {
+            batch.push(match volume {
+                Some(volume) => volume_upsert(volume)?,
+                None => volume_incomplete(machine_id, name),
+            });
         }
-        for volume in upserts {
-            statements.push(volume_upsert(volume)?);
-        }
-        if !statements.is_empty() {
-            self.store.api.execute(statements).await?;
-        }
-        Ok(())
+        self.store.api.execute(batch).await
     }
 }
 
@@ -1072,33 +1049,6 @@ impl ReplicatedStore {
             .transpose()
     }
 
-    async fn local_containers(
-        &self,
-        machine_id: &MachineId,
-    ) -> Result<LocalContainerSnapshot, Error> {
-        let query = self
-            .api
-            .query(Statement::new(
-                "SELECT id, container FROM containers WHERE machine_id = ? ORDER BY id",
-                [json!(machine_id)],
-            ))
-            .await?;
-        let mut snapshot = LocalContainerSnapshot::default();
-        for [id, encoded] in query.rows(["id", "container"])? {
-            let id = ContainerId::parse(text(&id, "container ID")?)?;
-            let observation = decode_container(
-                &id,
-                machine_id.as_str(),
-                text(&encoded, "replicated container JSON")?,
-            )?;
-            snapshot.inventory.insert(id);
-            if let Some(observation) = observation {
-                snapshot.observations.insert(id, observation);
-            }
-        }
-        Ok(snapshot)
-    }
-
     pub async fn containers(
         &self,
     ) -> Result<ReplicatedObservations<ContainerObservation, ContainerId>, Error> {
@@ -1289,37 +1239,6 @@ impl ReplicatedStore {
         decode_observations(rows, RowPolicy::FailRead, |id, encoded| {
             decode_volume(id, encoded)
         })
-    }
-
-    async fn local_volumes(&self, machine_id: &MachineId) -> Result<LocalVolumeSnapshot, Error> {
-        let query = self
-            .api
-            .query(Statement::new(
-                "SELECT name, volume FROM volumes WHERE machine_id = ? ORDER BY name",
-                [json!(machine_id)],
-            ))
-            .await?;
-        let mut names = Vec::new();
-        let mut observations = Vec::new();
-        for [name, encoded] in query.rows(["name", "volume"])? {
-            let name = DockerVolumeName::parse(text(&name, "Docker Volume name")?)?;
-            let observation = decode_volume(
-                &DockerVolumeId {
-                    machine_id: *machine_id,
-                    name: name.clone(),
-                },
-                text(&encoded, "replicated volume JSON")?,
-            )?;
-            names.push(name);
-            if let Some(observation) = observation {
-                observations.push(observation);
-            }
-        }
-        let mut snapshot = LocalVolumeSnapshot::from_inventory(names);
-        for observation in observations {
-            snapshot.observed(observation);
-        }
-        Ok(snapshot)
     }
 
     /// Write material newly issued along `route` over this replica's ACME row for `hostname`,
@@ -1767,58 +1686,6 @@ impl ReplicatedStore {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct LocalContainerSnapshot {
-    pub(crate) inventory: BTreeSet<ContainerId>,
-    pub(crate) observations: BTreeMap<ContainerId, ContainerObservation>,
-}
-
-impl LocalContainerSnapshot {
-    pub(crate) fn from_inventory(ids: Vec<ContainerId>) -> Self {
-        Self {
-            inventory: ids.into_iter().collect(),
-            observations: BTreeMap::new(),
-        }
-    }
-
-    pub(crate) fn ids(&self) -> impl Iterator<Item = &ContainerId> {
-        self.inventory.iter()
-    }
-
-    pub(crate) fn observed(&mut self, observation: ContainerObservation) {
-        debug_assert!(self.inventory.contains(&observation.container_id));
-        self.observations
-            .insert(observation.container_id, observation);
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct LocalVolumeSnapshot {
-    volumes: BTreeMap<DockerVolumeName, Option<DockerVolume>>,
-}
-
-impl LocalVolumeSnapshot {
-    pub(crate) fn from_inventory(names: impl IntoIterator<Item = DockerVolumeName>) -> Self {
-        Self {
-            volumes: names.into_iter().map(|name| (name, None)).collect(),
-        }
-    }
-
-    pub(crate) fn observed(&mut self, volume: DockerVolume) {
-        self.volumes.insert(volume.id.name.clone(), Some(volume));
-    }
-
-    pub(crate) fn get(&self, name: &DockerVolumeName) -> Option<Option<&DockerVolume>> {
-        self.volumes.get(name).map(Option::as_ref)
-    }
-
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&DockerVolumeName, Option<&DockerVolume>)> {
-        self.volumes
-            .iter()
-            .map(|(name, volume)| (name, volume.as_ref()))
-    }
-}
-
 fn session_admission_key(grant: &GrantDigest, version: &str) -> String {
     format!("session-version/{grant}/{version}")
 }
@@ -1837,7 +1704,7 @@ fn signed_service_insert(service: &QualifiedService) -> Statement {
 
 fn container_upsert(observation: &ContainerObservation) -> Result<Statement, Error> {
     Ok(Statement::new(
-        "INSERT INTO containers (id, container, machine_id) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET container = excluded.container, machine_id = excluded.machine_id",
+        "INSERT INTO containers (id, container, machine_id) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET container = excluded.container, machine_id = excluded.machine_id WHERE containers.container <> excluded.container OR containers.machine_id <> excluded.machine_id",
         [
             json!(observation.container_id),
             json!(serde_json::to_string(observation)?),
@@ -1846,7 +1713,7 @@ fn container_upsert(observation: &ContainerObservation) -> Result<Statement, Err
     ))
 }
 
-const VOLUME_UPSERT: &str = "INSERT INTO volumes (machine_id, name, volume) VALUES (?, ?, ?) ON CONFLICT (machine_id, name) DO UPDATE SET volume = excluded.volume";
+const VOLUME_UPSERT: &str = "INSERT INTO volumes (machine_id, name, volume) VALUES (?, ?, ?) ON CONFLICT (machine_id, name) DO UPDATE SET volume = excluded.volume WHERE volumes.volume <> excluded.volume";
 
 fn volume_upsert(volume: &DockerVolume) -> Result<Statement, Error> {
     Ok(Statement::new(

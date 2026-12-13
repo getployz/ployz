@@ -124,12 +124,7 @@ async fn docker_volume_events_and_rescans_publish_named_local_observations() {
     replicated
         .machine_publication()
         .await
-        .apply_volume_rows(
-            &machine_id,
-            std::slice::from_ref(&managed.id.name),
-            &[],
-            &[],
-        )
+        .replace_volumes(&machine_id, &[external.clone(), created.clone()], &[])
         .await
         .unwrap();
     assert!(replicated.volume(&managed.id).await.unwrap().is_none());

@@ -27,10 +27,7 @@ pub use certificate::{
 pub use link::{ClusterContext, ClusterLink};
 pub use machine_view::{MachineView, MachinesSnapshot, ViewedMachines};
 pub use publisher::{LiveRuntime, run_machine_publisher, wait_for_catch_up};
-pub(crate) use store::{
-    AcmeWrite, DeclaredDoors, LocalContainerSnapshot, LocalVolumeSnapshot, MachinePublicationGuard,
-    RuntimeSnapshot,
-};
+pub(crate) use store::{AcmeWrite, DeclaredDoors, MachinePublicationGuard, RuntimeSnapshot};
 pub use store::{ClusterSealing, ProxyState};
 pub use store::{ReplicatedObservations, ReplicatedStore};
 pub use watch::Subscription;

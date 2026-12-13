@@ -18,7 +18,7 @@ use super::{
     doors::{Door, DoorFacts, door_facts},
     recovery,
 };
-use crate::corrosion::{LocalContainerSnapshot, LocalVolumeSnapshot, ReplicatedStore};
+use crate::corrosion::ReplicatedStore;
 use crate::machine::RecordOwner;
 
 const RESCAN_INTERVAL: Duration = Duration::from_secs(30);
@@ -279,9 +279,9 @@ impl ContainerRuntime {
     async fn sync_observations(&self, sink: &ObservationSink) -> Result<(), Error> {
         let machine_id = sink.local.record().id();
         let creates = self.docker.creates();
-        let inventory = self.observation().managed_inventory().await?;
-        let mut live = LocalContainerSnapshot::from_inventory(inventory);
-        let container_ids = live.ids().cloned().collect::<Vec<_>>();
+        let container_ids = self.observation().managed_inventory().await?;
+        let mut observations = Vec::new();
+        let mut incomplete = Vec::new();
         let mut doors = Vec::new();
         let mut at_rest = Vec::new();
         let mut complete = true;
@@ -300,7 +300,7 @@ impl ContainerRuntime {
                     ) {
                         at_rest.push(*container_id);
                     }
-                    live.observed(redacted_container(&observation));
+                    observations.push(redacted_container(&observation));
                     match door {
                         Some(Ok(Some(facts))) => doors.push(facts),
                         Some(Ok(None)) | None => {}
@@ -314,6 +314,7 @@ impl ContainerRuntime {
                     }
                 }
                 Err(error) => {
+                    incomplete.push(*container_id);
                     complete = false;
                     eprintln!(
                         "failed to inspect managed container {container_id}: {error}",
@@ -327,10 +328,8 @@ impl ContainerRuntime {
         if local.phase() != LocalMachinePhase::Participating || local.id() != machine_id {
             return Ok(());
         }
-        let existing = publication.local_containers(&machine_id).await?;
-        let changes = local_container_changes(&existing, &live);
         publication
-            .apply_container_rows(&machine_id, &changes.deletions, &changes.upserts)
+            .replace_containers(&machine_id, &observations, &incomplete)
             .await?;
         self.first_synced
             .send_if_modified(|synced| !std::mem::replace(synced, true));
@@ -475,26 +474,17 @@ impl ContainerRuntime {
                 eprintln!("Volume copies unobserved, Docker Volumes stay writers: {error}");
             }
         }
-        let mut live = LocalVolumeSnapshot::from_inventory(
-            failures.into_iter().map(|failure| failure.id.name),
-        );
-        for volume in volumes {
-            live.observed(volume);
-        }
+        let incomplete = failures
+            .into_iter()
+            .map(|failure| failure.id.name)
+            .collect::<Vec<_>>();
         let publication = sink.replicated.machine_publication().await;
         let local = sink.local.record();
         if local.phase() != LocalMachinePhase::Participating || local.id() != machine_id {
             return Ok(());
         }
-        let existing = publication.local_volumes(&machine_id).await?;
-        let changes = local_volume_changes(&existing, &live);
         publication
-            .apply_volume_rows(
-                &machine_id,
-                &changes.deletions,
-                &changes.upserts,
-                &changes.incomplete,
-            )
+            .replace_volumes(&machine_id, &volumes, &incomplete)
             .await
             .map_err(Error::from)
     }
@@ -559,65 +549,6 @@ pub(crate) fn published_spec(mut spec: ResolvedServiceSpec) -> ResolvedServiceSp
     spec
 }
 
-struct LocalContainerChanges {
-    deletions: Vec<ContainerId>,
-    upserts: Vec<ContainerObservation>,
-}
-
-fn local_container_changes(
-    existing: &LocalContainerSnapshot,
-    current: &LocalContainerSnapshot,
-) -> LocalContainerChanges {
-    LocalContainerChanges {
-        deletions: existing
-            .inventory
-            .iter()
-            .filter(|id| !current.inventory.contains(id))
-            .cloned()
-            .collect(),
-        upserts: current
-            .observations
-            .values()
-            .filter(|observation| {
-                existing.observations.get(&observation.container_id) != Some(observation)
-            })
-            .cloned()
-            .collect(),
-    }
-}
-
-struct LocalVolumeChanges {
-    deletions: Vec<DockerVolumeName>,
-    upserts: Vec<DockerVolume>,
-    incomplete: Vec<DockerVolumeName>,
-}
-
-fn local_volume_changes(
-    existing: &LocalVolumeSnapshot,
-    current: &LocalVolumeSnapshot,
-) -> LocalVolumeChanges {
-    LocalVolumeChanges {
-        deletions: existing
-            .iter()
-            .filter(|(name, _)| current.get(name).is_none())
-            .map(|(name, _)| name)
-            .cloned()
-            .collect(),
-        upserts: current
-            .iter()
-            .filter_map(|(_, volume)| volume)
-            .filter(|volume| existing.get(&volume.id.name).flatten() != Some(volume))
-            .cloned()
-            .collect(),
-        incomplete: current
-            .iter()
-            .filter(|(name, volume)| volume.is_none() && existing.get(name) != Some(None))
-            .map(|(name, _)| name)
-            .cloned()
-            .collect(),
-    }
-}
-
 fn storage_health(
     inspected: Result<(), &ployz_core::RpcError>,
 ) -> Option<ployz_core::SubsystemHealth> {
@@ -651,10 +582,8 @@ mod tests {
     use ployz_core::{ContainerId, ContainerObservation, CopyRole, DockerVolume, DockerVolumeName};
     use serde_json::json;
 
-    use super::{
-        local_container_changes, local_volume_changes, observe_copies, redacted_container,
-    };
-    use crate::corrosion::{LocalContainerSnapshot, LocalVolumeSnapshot};
+    use super::{observe_copies, redacted_container};
+    use crate::corrosion::fake_cluster;
 
     #[test]
     fn publication_redacts_service_and_hook_environment_values() {
@@ -811,8 +740,8 @@ mod tests {
         assert!(ployz_core::validate_ingress_service_spec(&redacted.resolved_spec).is_ok());
     }
 
-    #[test]
-    fn snapshot_diff_upserts_changes_and_deletes_only_absent_ids() {
+    #[tokio::test]
+    async fn a_failed_inspection_keeps_the_last_copy_until_docker_omits_it() {
         let observation: ContainerObservation = serde_json::from_value(json!({
             "container_id": "a".repeat(64),
             "display_name": "api-test",
@@ -845,34 +774,61 @@ mod tests {
         new.try_update(|parts| parts.container_id = ContainerId::parse("d".repeat(64)).unwrap())
             .unwrap();
 
-        let existing = LocalContainerSnapshot {
-            inventory: [stable.clone(), stale.clone(), old_changed.clone()]
-                .into_iter()
-                .map(|item| item.container_id)
-                .collect(),
-            observations: [stable.clone(), stale.clone(), old_changed]
-                .into_iter()
-                .map(|item| (item.container_id, item))
-                .collect::<BTreeMap<_, _>>(),
-        };
-        let current = LocalContainerSnapshot {
-            inventory: [stable.clone(), changed.clone(), new.clone()]
-                .into_iter()
-                .map(|item| item.container_id)
-                .collect(),
-            observations: [stable, changed.clone(), new.clone()]
-                .into_iter()
-                .map(|item| (item.container_id, item))
-                .collect::<BTreeMap<_, _>>(),
-        };
-        let changes = local_container_changes(&existing, &current);
-
-        assert_eq!(changes.deletions, vec![stale.container_id]);
-        assert_eq!(changes.upserts, vec![changed, new]);
+        let store = fake_cluster::store();
+        let publication = store.machine_publication().await;
+        let owner = stable.machine_id;
+        publication
+            .replace_containers(&owner, &[stable.clone(), stale.clone(), old_changed], &[])
+            .await
+            .unwrap();
+        let next = [changed.clone(), new.clone()];
+        let mut foreign = changed.clone();
+        foreign
+            .try_update(|parts| parts.machine_id = ployz_core::MachineId::random())
+            .unwrap();
+        assert!(
+            publication
+                .replace_containers(&owner, &[new.clone(), foreign], &[])
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            store.container(&stale.container_id).await.unwrap(),
+            Some(stale.clone())
+        );
+        publication
+            .replace_containers(&owner, &next, &[stable.container_id])
+            .await
+            .unwrap();
+        let version = store.stamp().await.unwrap();
+        publication
+            .replace_containers(&owner, &next, &[stable.container_id])
+            .await
+            .unwrap();
+        assert_eq!(
+            store.stamp().await.unwrap(),
+            version,
+            "rescan changed the owner's revision"
+        );
+        assert_eq!(store.container(&stale.container_id).await.unwrap(), None);
+        assert_eq!(
+            store.container(&stable.container_id).await.unwrap(),
+            Some(stable)
+        );
+        assert_eq!(
+            store.container(&changed.container_id).await.unwrap(),
+            Some(changed)
+        );
+        assert_eq!(store.container(&new.container_id).await.unwrap(), Some(new));
+        publication
+            .replace_containers(&owner, &[], &[])
+            .await
+            .unwrap();
+        assert!(store.containers().await.unwrap().observations.is_empty());
     }
 
-    #[test]
-    fn volume_snapshot_diff_upserts_changes_and_deletes_only_absent_names() {
+    #[tokio::test]
+    async fn one_scan_withdraws_missing_volumes_and_marks_unreadable_ones_incomplete() {
         let machine_id = ployz_core::MachineId::parse("b".repeat(32)).unwrap();
         let volume = |name: &str, driver: &str| DockerVolume {
             id: ployz_core::DockerVolumeId {
@@ -891,48 +847,46 @@ mod tests {
         let changed = volume("c-changed", "custom");
         let new = volume("d-new", "local");
 
-        let mut existing = LocalVolumeSnapshot::default();
-        for volume in [stable.clone(), stale.clone(), old_changed] {
-            existing.observed(volume);
-        }
-        let mut current = LocalVolumeSnapshot::default();
-        for volume in [stable, changed.clone(), new.clone()] {
-            current.observed(volume);
-        }
-        let changes = local_volume_changes(&existing, &current);
-
-        assert_eq!(changes.deletions, vec![stale.id.name]);
-        assert_eq!(changes.upserts, vec![changed, new]);
-    }
-
-    #[test]
-    fn unavailable_volume_becomes_incomplete_instead_of_deleted_or_stale() {
-        let machine_id = ployz_core::MachineId::parse("b".repeat(32)).unwrap();
-        let name = DockerVolumeName::parse("data").unwrap();
-        let observed = DockerVolume {
-            id: ployz_core::DockerVolumeId {
-                machine_id,
-                name: name.clone(),
-            },
-            options: BTreeMap::new(),
-            labels: BTreeMap::new(),
-            storage: ployz_core::DockerVolumeStorageObservation::Provisioned {
-                mountpoint: ployz_core::MachinePath::parse("/var/lib/ployz-volumes/data").unwrap(),
-                bound_bytes: std::num::NonZeroU64::new(1024).unwrap(),
-                used_bytes: 512,
-                role: None,
-                slot_role: None,
-            },
-        };
-        let mut existing = LocalVolumeSnapshot::default();
-        existing.observed(observed);
-        let current = LocalVolumeSnapshot::from_inventory([name.clone()]);
-
-        let changes = local_volume_changes(&existing, &current);
-
-        assert!(changes.deletions.is_empty());
-        assert!(changes.upserts.is_empty());
-        assert_eq!(changes.incomplete, vec![name]);
+        let store = fake_cluster::store();
+        let publication = store.machine_publication().await;
+        publication
+            .replace_volumes(
+                &machine_id,
+                &[stable.clone(), stale.clone(), old_changed],
+                &[],
+            )
+            .await
+            .unwrap();
+        let next = [changed.clone(), new.clone()];
+        let mut foreign = changed.clone();
+        foreign.id.machine_id = ployz_core::MachineId::random();
+        assert!(
+            publication
+                .replace_volumes(&machine_id, &[foreign, changed.clone()], &[])
+                .await
+                .is_err()
+        );
+        assert_eq!(store.volume(&stale.id).await.unwrap(), Some(stale));
+        let incomplete = [stable.id.name.clone(), changed.id.name.clone()];
+        publication
+            .replace_volumes(&machine_id, &next, &incomplete)
+            .await
+            .unwrap();
+        let version = store.stamp().await.unwrap();
+        publication
+            .replace_volumes(&machine_id, &next, &incomplete)
+            .await
+            .unwrap();
+        assert_eq!(store.stamp().await.unwrap(), version);
+        let rows = store.volumes().await.unwrap();
+        assert_eq!(rows.incomplete_ids, vec![stable.id]);
+        assert_eq!(rows.observations, next);
+        publication
+            .replace_volumes(&machine_id, &[], &[])
+            .await
+            .unwrap();
+        let rows = store.volumes().await.unwrap();
+        assert!(rows.observations.is_empty() && rows.incomplete_ids.is_empty());
     }
 
     #[test]

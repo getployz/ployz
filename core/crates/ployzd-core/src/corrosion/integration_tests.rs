@@ -293,10 +293,9 @@ async fn replicated_volumes_round_trip_incomplete_additive_and_machine_removal()
     store
         .machine_publication()
         .await
-        .apply_volume_rows(
+        .replace_volumes(
             &incomplete_id.machine_id,
-            &[],
-            &[],
+            std::slice::from_ref(&gone_volume),
             std::slice::from_ref(&incomplete_id.name),
         )
         .await

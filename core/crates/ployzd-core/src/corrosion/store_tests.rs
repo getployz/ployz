@@ -28,9 +28,7 @@ async fn volume_publication_waits_for_removal() {
     let second = tokio::spawn(async move {
         started.send(()).unwrap();
         let publication = clone.machine_publication().await;
-        publication
-            .apply_volume_rows(&machine_id, &[], &[], &[])
-            .await
+        publication.replace_volumes(&machine_id, &[], &[]).await
     });
     waiting.await.unwrap();
     tokio::task::yield_now().await;
@@ -1178,17 +1176,6 @@ async fn container_reads_reject_row_identity_and_owner_mismatches() {
             store.containers().await.is_err(),
             "list accepted {id}/{owner}"
         );
-        if let Ok(owner) = MachineId::parse(&owner) {
-            assert!(
-                store
-                    .machine_publication()
-                    .await
-                    .local_containers(&owner)
-                    .await
-                    .is_err(),
-                "local inventory accepted {id}/{owner}"
-            );
-        }
     }
 }
 
@@ -1232,15 +1219,6 @@ async fn volume_reads_reject_machine_qualified_identity_mismatches() {
         assert!(
             store.volumes().await.is_err(),
             "list accepted {owner}/{name}"
-        );
-        assert!(
-            store
-                .machine_publication()
-                .await
-                .local_volumes(&owner)
-                .await
-                .is_err(),
-            "local inventory accepted {owner}/{name}"
         );
     }
 }
@@ -1349,19 +1327,6 @@ async fn store_preserves_published_identities_and_keyed_incomplete_rows() {
             incomplete_ids: vec![incomplete_volume.clone()]
         }
     );
-    let publication = store.machine_publication().await;
-    let local_containers = publication.local_containers(&machine.id).await.unwrap();
-    assert_eq!(
-        local_containers.ids().copied().collect::<Vec<_>>(),
-        vec![container.container_id, incomplete_container]
-    );
-    assert_eq!(
-        local_containers.observations.get(&container.container_id),
-        Some(&container)
-    );
-    let local_volumes = publication.local_volumes(&machine.id).await.unwrap();
-    assert_eq!(local_volumes.get(&volume.id.name), Some(Some(&volume)));
-    assert_eq!(local_volumes.get(&incomplete_volume.name), Some(None));
     let index = store
         .api()
         .query(super::Statement::new(
@@ -1756,13 +1721,13 @@ async fn container_rows_expose_rotation_and_gen_against_the_schema() {
     store
         .machine_publication()
         .await
-        .apply_container_rows(
+        .replace_containers(
             &machine,
-            &[],
             &[
                 observation("b", json!({"rotation": "in", "gen": 2})),
                 observation("c", json!({})),
             ],
+            &[],
         )
         .await
         .unwrap();
@@ -1813,11 +1778,11 @@ async fn a_published_signed_copy_keeps_its_name_after_it_is_removed() {
     );
     let publication = store.machine_publication().await;
     publication
-        .apply_container_rows(&machine, &[], &[db.clone(), web.clone()])
+        .replace_containers(&machine, &[db.clone(), web.clone()], &[])
         .await
         .unwrap();
     publication
-        .apply_container_rows(&machine, &[db.container_id, web.container_id], &[])
+        .replace_containers(&machine, &[], &[])
         .await
         .unwrap();
 
