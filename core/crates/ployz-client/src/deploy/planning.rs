@@ -249,6 +249,15 @@ fn one_target_per_hostname(spec: &ResolvedServiceSpec) -> bool {
     })
 }
 
+fn service_starts(
+    operations: &[DeployOperation],
+) -> impl Iterator<Item = (MachineId, &ResolvedServiceSpec)> {
+    operations
+        .iter()
+        .filter(|op| creates_container(op))
+        .filter_map(|op| Some((op.machine_id(), op.spec()?)))
+}
+
 fn skips_proxy_wait(
     operations: &[DeployOperation],
     snapshot: &DeploySnapshot,
@@ -291,23 +300,11 @@ fn skips_proxy_wait(
         .containers
         .iter()
         .map(|copy| (copy.identity(), &copy.resolved_spec))
-        .chain(operations.iter().filter_map(|operation| match operation {
-            DeployOperation::ReplaceContainer(replacement) => Some((
-                QualifiedService::new(namespace.clone(), replacement.spec.name.clone()),
-                &replacement.spec,
-            )),
-            DeployOperation::RunContainer { spec, .. } => Some((
+        .chain(service_starts(operations).map(|(_, spec)| {
+            (
                 QualifiedService::new(namespace.clone(), spec.name.clone()),
                 spec,
-            )),
-            DeployOperation::RemoveContainer { .. }
-            | DeployOperation::PrepareVolumes { .. }
-            | DeployOperation::WaitHealthy { .. }
-            | DeployOperation::StopContainer { .. }
-            | DeployOperation::UpdateContainer(_)
-            | DeployOperation::StopHook { .. }
-            | DeployOperation::RunHook { .. }
-            | DeployOperation::RemoveVolume { .. } => None,
+            )
         }))
         .collect();
     retired
@@ -952,12 +949,7 @@ fn placed_on(
                 .operations
                 .iter()
                 .filter(|operation| {
-                    matches!(
-                        operation,
-                        DeployOperation::RunContainer { .. }
-                            | DeployOperation::ReplaceContainer(_)
-                            | DeployOperation::UpdateContainer(_)
-                    ) && operation.service_name() == Some(service)
+                    operation.serves_new_spec() && operation.service_name() == Some(service)
                 })
                 .map(DeployOperation::machine_id);
             (service.clone(), kept.chain(started).collect())
@@ -1991,20 +1983,7 @@ fn assemble_plan(
         }
         waiting.extend(waits);
         warnings.extend(moved_off(spec, &intent.namespace, snapshot, &operations));
-        if let Some(machine_id) = operations.iter().find_map(|operation| match operation {
-            DeployOperation::RunContainer { machine_id, .. }
-            | DeployOperation::ReplaceContainer(ReplacementOperation { machine_id, .. }) => {
-                Some(*machine_id)
-            }
-            DeployOperation::UpdateContainer(_)
-            | DeployOperation::WaitHealthy { .. }
-            | DeployOperation::StopContainer { .. }
-            | DeployOperation::RemoveContainer { .. }
-            | DeployOperation::StopHook { .. }
-            | DeployOperation::RunHook { .. }
-            | DeployOperation::PrepareVolumes { .. }
-            | DeployOperation::RemoveVolume { .. } => None,
-        }) {
+        if let Some((machine_id, _)) = service_starts(&operations).next() {
             for dependency in intent.dependencies().get(&spec.name).into_iter().flatten() {
                 if dependency.condition != DependencyCondition::ServiceHealthy {
                     continue;
@@ -2139,22 +2118,8 @@ fn moved_off(
     if !matches!(requested.mode, ServiceMode::Replicated { .. }) {
         return Vec::new();
     }
-    let started_on: BTreeSet<_> = operations
-        .iter()
-        .filter_map(|operation| match operation {
-            DeployOperation::RunContainer { machine_id, .. }
-            | DeployOperation::ReplaceContainer(ReplacementOperation { machine_id, .. }) => {
-                snapshot.machine(*machine_id)
-            }
-            DeployOperation::UpdateContainer(_)
-            | DeployOperation::WaitHealthy { .. }
-            | DeployOperation::StopContainer { .. }
-            | DeployOperation::RemoveContainer { .. }
-            | DeployOperation::StopHook { .. }
-            | DeployOperation::RunHook { .. }
-            | DeployOperation::PrepareVolumes { .. }
-            | DeployOperation::RemoveVolume { .. } => None,
-        })
+    let started_on: BTreeSet<_> = service_starts(operations)
+        .filter_map(|(id, _)| snapshot.machine(id))
         .map(|machine| machine.machine.name.clone())
         .collect();
     if started_on.is_empty() {
@@ -3301,26 +3266,7 @@ fn pre_deploy_operations(
             })
             .collect();
     }
-    let target = service_operations
-        .iter()
-        .find_map(|operation| match operation {
-            DeployOperation::RunContainer {
-                machine_id, spec, ..
-            }
-            | DeployOperation::ReplaceContainer(ReplacementOperation {
-                machine_id, spec, ..
-            }) if hook_machine == Some(machine_id) => Some((machine_id, spec)),
-            DeployOperation::RunContainer { .. }
-            | DeployOperation::ReplaceContainer(_)
-            | DeployOperation::UpdateContainer(_)
-            | DeployOperation::WaitHealthy { .. }
-            | DeployOperation::StopContainer { .. }
-            | DeployOperation::RemoveContainer { .. }
-            | DeployOperation::StopHook { .. }
-            | DeployOperation::RunHook { .. }
-            | DeployOperation::PrepareVolumes { .. }
-            | DeployOperation::RemoveVolume { .. } => None,
-        });
+    let target = service_starts(service_operations).find(|(id, _)| hook_machine == Some(id));
     let Some((machine_id, spec)) = target else {
         return Vec::new();
     };
@@ -3337,7 +3283,7 @@ fn pre_deploy_operations(
         })
         .collect::<Vec<_>>();
     operations.push(DeployOperation::RunHook {
-        machine_id: *machine_id,
+        machine_id,
         spec: spec.clone(),
         old_hook_containers: hooks
             .iter()

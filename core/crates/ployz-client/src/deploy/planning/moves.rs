@@ -112,15 +112,7 @@ pub(super) fn hand_over(
     if !matches!(spec.mode, ServiceMode::Replicated { .. }) {
         return Err(refuse("it runs on every Server"));
     }
-    let starts = operations
-        .iter()
-        .filter(|operation| {
-            matches!(
-                operation,
-                DeployOperation::RunContainer { .. } | DeployOperation::ReplaceContainer(_)
-            )
-        })
-        .count();
+    let starts = super::service_starts(&operations).count();
     let [(remove, old)] = old.as_slice() else {
         return Err(if old.is_empty() {
             refuse("no running copy of it holds the volume, so there's nothing to move from")
