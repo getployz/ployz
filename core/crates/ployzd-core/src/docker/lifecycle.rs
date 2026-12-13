@@ -1,5 +1,5 @@
 use ployz_core::labels::{self, ServiceLabels};
-use std::future::Future;
+use std::{future::Future, path::Path, sync::Arc};
 
 use bollard::{
     models::{ContainerCreateBody, Mount, MountType, NetworkConnectRequest},
@@ -700,22 +700,11 @@ impl Lifecycle {
         self.volumes
             .require_origins(&machine.id, spec, creating.plugin)
             .await?;
-        let mounts = body
-            .host_config
-            .get_or_insert_default()
-            .mounts
-            .get_or_insert_default();
-        self.volumes
-            .pin_external_drivers(&machine.id, spec, mounts)
-            .await?;
-        let _pinned = self.specs.pin_configs(spec)?;
-        mounts.extend(docker_config_mounts(&self.specs, spec).await?);
-        mounts.extend(image_tmpfs);
-        let replaced = self.slot_taken(&creating).await;
         let result = self
-            .create_and_record(&creating, body, reused, replaced)
+            .create_and_record(&creating, body, reused, image_tmpfs)
             .await;
         if result.is_err()
+            && !spec.config_graph().mounts().is_empty()
             && let Err(error) = self.specs.garbage_collect_configs().await
         {
             eprintln!(
@@ -857,16 +846,12 @@ impl Lifecycle {
         Ok(body)
     }
 
-    /// Creates the Container under its slot's name, then writes its spec, and that it
-    /// takes `replaced`'s place: a name another Container holds is matched, and an image
-    /// moved since is refused. A Container with no spec is removed again, so none outlives
-    /// a failed write.
     async fn create_and_record(
         &self,
         creating: &Creating<'_>,
-        body: ContainerCreateBody,
+        mut body: ContainerCreateBody,
         reused: ReusedImage<'_>,
-        replaced: Option<ContainerId>,
+        image_tmpfs: Vec<Mount>,
     ) -> Result<ContainerCreated, Error> {
         let Creating {
             machine,
@@ -876,24 +861,22 @@ impl Lifecycle {
             spec,
             ..
         } = *creating;
-        let created = self
-            .docker
-            .create_container(
-                Some(
-                    CreateContainerOptionsBuilder::default()
-                        .name(&creation_name(
-                            &machine.id,
-                            namespace,
-                            &spec.name,
-                            kind,
-                            creation_key,
-                        ))
-                        .build(),
-                ),
-                body,
-            )
-            .await;
+        let mounts = body
+            .host_config
+            .get_or_insert_default()
+            .mounts
+            .get_or_insert_default();
+        self.volumes
+            .pin_external_drivers(&machine.id, spec, mounts)
+            .await?;
+        let _configs = docker_config_mounts(&self.specs, spec, mounts).await?;
+        mounts.extend(image_tmpfs);
+        let replaced = self.slot_taken(creating).await;
         let display_name = creation_name(&machine.id, namespace, &spec.name, kind, creation_key);
+        let options = CreateContainerOptionsBuilder::default()
+            .name(&display_name)
+            .build();
+        let created = self.docker.create_container(Some(options), body).await;
         let created = match created {
             Ok(created) => created,
             Err(Error::Docker(ref error)) if classify(error) == Status::Conflict => {
@@ -1695,8 +1678,9 @@ impl super::LocalDocker {
 async fn docker_config_mounts(
     configs: &super::spec_store::MachineSpecStore,
     spec: &ResolvedServiceSpec,
-) -> Result<Vec<Mount>, Error> {
-    let mut mounts = Vec::with_capacity(spec.config_graph().mounts().len());
+    mounts: &mut Vec<Mount>,
+) -> Result<Vec<Arc<Path>>, Error> {
+    let mut pins = Vec::with_capacity(spec.config_graph().mounts().len());
     for mount in spec.config_graph().mounts() {
         let config = spec.config_graph().config_for(mount);
         let target = mount
@@ -1704,8 +1688,8 @@ async fn docker_config_mounts(
             .as_ref()
             .expect("mount admission resolves config destinations")
             .to_string();
-        let source = configs.materialize_config(config, mount).await?;
-        let source = source.to_str().ok_or_else(|| {
+        let path = configs.materialize_config(config, mount).await?;
+        let source = path.to_str().ok_or_else(|| {
             Error::InvalidContainerConfig("config path is not valid UTF-8".into())
         })?;
         mounts.push(Mount {
@@ -1715,8 +1699,9 @@ async fn docker_config_mounts(
             read_only: Some(true),
             ..Default::default()
         });
+        pins.push(path);
     }
-    Ok(mounts)
+    Ok(pins)
 }
 
 pub(super) fn idempotent_lifecycle_result(
