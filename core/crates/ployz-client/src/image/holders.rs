@@ -166,8 +166,7 @@ impl ImageHolders {
 struct Holder {
     serving: usize,
     absent: BTreeSet<Looked>,
-    /// A late NotFound from before a successful pull cannot withdraw that copy.
-    generation: u64,
+    successful_pulls: u64,
 }
 
 #[derive(Default)]
@@ -237,7 +236,7 @@ impl Sources {
                         machine,
                         platform,
                         dest: *dest,
-                        generation: holder.generation,
+                        pulls_at_loan: holder.successful_pulls,
                     });
                 }
             }
@@ -255,7 +254,7 @@ pub(super) struct Lent<'sources> {
     pub(super) machine: MachineId,
     pub(super) platform: String,
     dest: MachineId,
-    generation: u64,
+    pulls_at_loan: u64,
 }
 
 impl Lent<'_> {
@@ -274,7 +273,7 @@ impl Lent<'_> {
     pub(super) fn absent(self) {
         let mut state = self.transfers.lock();
         if let Some(holder) = state.holders.get_mut(&self.machine)
-            && holder.generation == self.generation
+            && holder.successful_pulls == self.pulls_at_loan
         {
             holder.absent.insert(self.lookup);
         }
@@ -284,8 +283,8 @@ impl Lent<'_> {
         let mut state = self.transfers.lock();
         let holder = state.holders.entry(self.dest).or_default();
         holder.absent.clear();
-        holder.generation += 1;
-        if holder.generation == 1 {
+        holder.successful_pulls += 1;
+        if holder.successful_pulls == 1 {
             state.acquired.push((self.dest, self.platform.clone()));
         }
         drop(state);
