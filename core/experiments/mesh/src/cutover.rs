@@ -135,7 +135,7 @@ impl Plan {
         Ok(plan)
     }
 
-    fn digest(&self) -> Result<String> {
+    pub(crate) fn digest(&self) -> Result<String> {
         Ok(hash(&serde_json::to_vec(self)?))
     }
 
@@ -191,7 +191,7 @@ impl Plan {
         }
         let temp = dir.join("import.tmp");
         let before = self.inspect(dir, &dir.join("legacy.db"))?;
-        source::stage(&dir.join("legacy.db"), &temp, &before.machine)?;
+        source::stage(&dir.join("legacy.db"), &temp, &before.machine, self)?;
         sync(&temp)?;
         checkpoint("import-synced")?;
         fs::rename(temp, &staged)?;

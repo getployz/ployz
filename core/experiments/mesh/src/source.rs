@@ -92,7 +92,12 @@ pub fn shared(path: &Path) -> Result<String> {
     Ok(hash(&serde_json::to_vec(&state)?))
 }
 
-pub fn stage(source: &Path, path: &Path, id: &str) -> Result<()> {
+pub(crate) fn stage(
+    source: &Path,
+    path: &Path,
+    id: &str,
+    plan: &crate::cutover::Plan,
+) -> Result<()> {
     // All files here are private to the original server. No local key or raw
     // service spec goes into a receipt or publication.
     let mut db = Connection::open_in_memory()?;
@@ -100,12 +105,8 @@ pub fn stage(source: &Path, path: &Path, id: &str) -> Result<()> {
         .map_err(|_| anyhow::anyhow!("source must be an absolute path"))?;
     db.execute("ATTACH ?1 AS old", [format!("{uri}?mode=ro")])?;
     let tx = db.transaction()?;
-    tx.execute_batch(
-        "CREATE TABLE cluster AS SELECT * FROM old.cluster;
-         CREATE TABLE certificates AS SELECT * FROM old.certificates;
-         CREATE TABLE machines AS SELECT id, info FROM old.machines;
-         CREATE TABLE addresses(id TEXT PRIMARY KEY, address TEXT NOT NULL);",
-    )?;
+    crate::catalog::stage(&tx, plan, id)?;
+    tx.execute_batch("CREATE TABLE addresses(id TEXT PRIMARY KEY, address TEXT NOT NULL);")?;
     tx.execute_batch(&format!("CREATE TABLE withdrawals AS {WITHDRAWALS}"))?;
     let addresses = inventory(source, id)?;
     for (key, value) in &addresses {

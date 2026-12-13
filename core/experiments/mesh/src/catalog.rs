@@ -6,8 +6,8 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use ployz_core::{
-    CADDY_ADMIN_ENV, ContainerKind, ContainerObservation, DockerVolume, Machine, MachineSubnet,
-    QualifiedService, SIGNED_SERVICE_KEY_PREFIX, signed_service_key,
+    CADDY_ADMIN_ENV, ContainerKind, ContainerObservation, DockerVolume, DockerVolumeName, Machine,
+    MachineSubnet, QualifiedService, SIGNED_SERVICE_KEY_PREFIX, signed_service_key,
 };
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -87,6 +87,32 @@ fn identity(db: &Connection) -> Result<String> {
     Ok(db.query_row("SELECT id FROM local", [], |row| row.get(0))?)
 }
 
+/// Build exactly the database the pilot will open. A malformed row must
+/// prevent a receipt while the operator can still abort.
+pub(crate) fn stage(db: &Connection, plan: &Plan, owner: &str) -> Result<()> {
+    db.execute_batch(SCHEMA)?;
+    db.execute_batch(
+            "INSERT INTO cluster SELECT key,value FROM old.cluster;
+             INSERT INTO certificates SELECT hostname,body FROM old.certificates;
+             INSERT INTO machines(id,info) SELECT id,info FROM old.machines;
+             INSERT INTO containers(id,container,machine_id) SELECT id,container,machine_id FROM old.containers;
+             INSERT INTO volumes SELECT machine_id,name,volume FROM old.volumes;
+             CREATE TABLE removed AS SELECT id FROM old.machines__crsql_pks WHERE id NOT IN (SELECT id FROM machines);
+             CREATE TABLE local(id TEXT PRIMARY KEY, binding TEXT NOT NULL, advertised TEXT, pending TEXT);
+             CREATE TABLE versions(owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, digest TEXT);
+             CREATE TABLE facts(kind TEXT, name TEXT, writer TEXT NOT NULL, revision INTEGER NOT NULL, value,
+                                PRIMARY KEY(kind,name));
+             CREATE TRIGGER frozen_install AFTER INSERT ON machines BEGIN SELECT RAISE(ABORT,'fixed roster'); END;
+             CREATE TRIGGER frozen_removal BEFORE DELETE ON machines BEGIN SELECT RAISE(ABORT,'fixed roster'); END;",
+        )?;
+    db.execute(
+        "INSERT INTO local VALUES(?1,?2,NULL,NULL)",
+        (owner, plan.digest()?),
+    )?;
+    db.execute("INSERT INTO versions VALUES(?1,1,NULL)", [owner])?;
+    validate_import(db, plan)
+}
+
 /// The decision and its import stay immutable. Never recreate the live
 /// catalog after it has started accepting writes.
 pub fn provision(dir: &Path, plan: &Plan) -> Result<()> {
@@ -101,41 +127,20 @@ pub fn provision(dir: &Path, plan: &Plan) -> Result<()> {
             "lost catalog requires supervised recovery"
         );
         plan.verify_frozen(dir)?;
-        let db = Connection::open_in_memory()?;
-        let source = url::Url::from_file_path(dir.join("legacy.db").canonicalize()?)
-            .map_err(|_| anyhow::anyhow!("source must be an absolute path"))?;
-        db.execute("ATTACH ?1 AS old", [format!("{source}?mode=ro")])?;
-        db.execute_batch(SCHEMA)?;
-        db.execute_batch(
-            "INSERT INTO cluster SELECT key,value FROM old.cluster;
-             INSERT INTO certificates SELECT hostname,body FROM old.certificates;
-             INSERT INTO machines(id,info) SELECT id,info FROM old.machines;
-             INSERT INTO containers(id,container,machine_id) SELECT id,container,machine_id FROM old.containers;
-             INSERT INTO volumes SELECT machine_id,name,volume FROM old.volumes;
-             CREATE TABLE removed AS SELECT id FROM old.machines__crsql_pks WHERE id NOT IN (SELECT id FROM machines);
-             CREATE TABLE local(id TEXT PRIMARY KEY, binding TEXT NOT NULL, advertised INTEGER NOT NULL);
-             CREATE TABLE versions(owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, digest TEXT);
-             CREATE TABLE facts(kind TEXT, name TEXT, writer TEXT NOT NULL, revision INTEGER NOT NULL, value,
-                                PRIMARY KEY(kind,name));
-             CREATE TRIGGER frozen_install AFTER INSERT ON machines BEGIN SELECT RAISE(ABORT,'fixed roster'); END;
-             CREATE TRIGGER frozen_removal BEFORE DELETE ON machines BEGIN SELECT RAISE(ABORT,'fixed roster'); END;",
-        )?;
-        db.execute("INSERT INTO local VALUES(?1,?2,0)", (owner, &binding))?;
-        db.execute("INSERT INTO versions VALUES(?1,1,NULL)", [owner])?;
-        validate_import(&db, plan)?;
+        let bytes = fs::read(dir.join("current.db"))?;
         plan.verify_frozen(dir)?;
-        let bytes = db.serialize(rusqlite::MAIN_DB)?;
         fs::create_dir_all(dir.join("live"))?;
         cutover::write(&live, &bytes)?;
     }
     let db = connect(&live)?;
-    verify_binding(&db, owner, &binding)?;
+    verify_binding(&db, owner, &plan.digest()?)?;
     if marker.try_exists()? {
         ensure!(
             fs::read_to_string(marker)? == binding,
             "different catalog binding"
         );
     } else {
+        db.execute_batch("DROP TABLE IF EXISTS addresses; DROP TABLE IF EXISTS ingress_routes;")?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         cutover::write(&marker, binding.as_bytes())?;
     }
@@ -160,7 +165,7 @@ pub fn check_binding(dir: &Path, plan: &Plan, db: &Connection) -> Result<()> {
         fs::read_to_string(dir.join("provisioned"))? == binding,
         "unprovisioned catalog"
     );
-    verify_binding(db, &plan.own(dir)?.member.id, &binding)
+    verify_binding(db, &plan.own(dir)?.member.id, &plan.digest()?)
 }
 
 fn machine(db: &Connection, owner: &str) -> Result<String> {
@@ -207,7 +212,11 @@ fn check_copy(owner: &Member, key: &str, encoded: &str) -> Result<Option<String>
 }
 
 fn check_volume(owner: &Member, key: &str, encoded: &str) -> Result<()> {
-    let volume: DockerVolume = serde_json::from_str(encoded)?;
+    DockerVolumeName::parse(key)?;
+    if encoded == "{}" {
+        return Ok(());
+    }
+    let volume: DockerVolume = serde_json::from_str(encoded).context("unreadable volume")?;
     ensure!(
         volume.id.machine_id.as_str() == owner.id && volume.id.name.as_str() == key,
         "misaddressed volume"
@@ -215,7 +224,8 @@ fn check_volume(owner: &Member, key: &str, encoded: &str) -> Result<()> {
     Ok(())
 }
 
-fn inventory(db: &Connection, owner: &str) -> Result<Entries> {
+fn inventory(db: &Connection, member: &Member) -> Result<Entries> {
+    let owner = &member.id;
     let mut rows = db
         .prepare(
             "SELECT 'c/'||id,container FROM containers WHERE machine_id=?1
@@ -224,6 +234,15 @@ fn inventory(db: &Connection, owner: &str) -> Result<Entries> {
         .query_map([owner], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<Entries>>()?;
     rows.insert("machine".into(), machine(db, owner)?);
+    for (key, value) in &rows {
+        if let Some(id) = key.strip_prefix("c/") {
+            if let Some(name) = check_copy(member, id, value)? {
+                require_guard(db, &name)?;
+            }
+        } else if let Some(id) = key.strip_prefix("v/") {
+            check_volume(member, id, value)?;
+        }
+    }
     Ok(rows)
 }
 
@@ -241,15 +260,7 @@ fn validate_import(db: &Connection, plan: &Plan) -> Result<()> {
             local.runtime.management_identity.is_some() && !local.runtime.leaving,
             "every Machine needs a stable management identity"
         );
-        for (key, value) in inventory(db, owner)? {
-            if let Some(id) = key.strip_prefix("c/") {
-                if let Some(protected) = check_copy(&peer.member, id, &value)? {
-                    require_guard(db, &protected)?;
-                }
-            } else if let Some(id) = key.strip_prefix("v/") {
-                check_volume(&peer.member, id, &value)?;
-            }
-        }
+        inventory(db, &peer.member)?;
     }
     Ok(())
 }
@@ -323,6 +334,15 @@ pub fn edit<T>(db: &mut Connection, f: impl FnOnce(&Transaction<'_>) -> Result<T
                 value: after.get(key).cloned(),
             };
             check_declaration(&tx, &key.0, &key.1, &reg)?;
+            if key.0 == "cluster"
+                && receipt(&key.1)
+                && let (Some(first @ Cell::Integer(at)), Some(Cell::Integer(next))) =
+                    (before.get(key), reg.value.as_ref())
+                && next > at
+            {
+                tx.execute("UPDATE cluster SET value=?1 WHERE key=?2", (first, &key.1))?;
+                continue;
+            }
             save(&tx, &key.0, &key.1, &reg)?;
         }
         bump(&tx)?;
@@ -394,6 +414,17 @@ fn save(db: &Connection, kind: &str, name: &str, reg: &Register) -> Result<()> {
 
 fn retain(db: &Connection, kind: &str, name: &str, new: &Register) -> Result<bool> {
     check_declaration(db, kind, name, new)?;
+    // The witness may have been imported before there were any versioned facts.
+    if kind == "cluster"
+        && receipt(name)
+        && db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM cluster WHERE key=?1 AND value<?2)",
+            (name, &new.value),
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Ok(false);
+    }
     let previous = db
         .query_row(
             "SELECT revision,writer,value FROM facts WHERE kind=?1 AND name=?2",
@@ -415,18 +446,9 @@ fn retain(db: &Connection, kind: &str, name: &str, new: &Register) -> Result<boo
             );
             return Ok(false);
         }
-        // A witness is a time of admission, independent of the order in
-        // which replicas learn it. Forwarding it can never renew it.
-        if kind == "cluster" && receipt(name) && new.value != old.value {
-            let (Some(Cell::Integer(first)), Some(Cell::Integer(next))) =
-                (old.value.as_ref(), new.value.as_ref())
-            else {
-                bail!("invalid retained receipt")
-            };
-            if next > first {
-                return Ok(false);
-            }
-        } else if (new.revision, &new.writer) < (old.revision, &old.writer) {
+        if !(kind == "cluster" && receipt(name) && new.value != old.value)
+            && (new.revision, &new.writer) < (old.revision, &old.writer)
+        {
             return Ok(false);
         }
     }
@@ -448,20 +470,11 @@ fn retain(db: &Connection, kind: &str, name: &str, new: &Register) -> Result<boo
     Ok(true)
 }
 
-pub fn publication(db: &Connection, member: &Member) -> Result<(i64, Entries)> {
+pub fn snapshot(db: &Connection, member: &Member) -> Result<(i64, Entries)> {
     let tx = db.unchecked_transaction()?;
     let owner = identity(&tx)?;
     ensure!(member.id == owner, "publishing as a different Machine");
-    let mut entries = inventory(&tx, &owner)?;
-    for (key, value) in &entries {
-        if let Some(id) = key.strip_prefix("c/") {
-            if let Some(name) = check_copy(member, id, value)? {
-                require_guard(&tx, &name)?;
-            }
-        } else if let Some(id) = key.strip_prefix("v/") {
-            check_volume(member, id, value)?;
-        }
-    }
+    let mut entries = inventory(&tx, member)?;
     for row in tx
         .prepare("SELECT kind,name,writer,revision,value FROM facts")?
         .query_map([], |r| {
@@ -626,42 +639,96 @@ pub fn only_local_writes(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Check the two durable sides before reusing a Machine's identity. A
-/// crash between replace and recording its revision can only advance the
-/// replica as far as the catalog has already committed.
-pub fn publish(db: &Connection, member: &Member, node: &waypost::Node) -> Result<i64> {
-    ensure!(member.id == node.name(), "misbound replica");
-    let (version, entries) = publication(db, member)?;
-    let sent: i64 = db.query_row("SELECT advertised FROM local", [], |r| r.get(0))?;
-    if let Some(record) = node.get(node.name(), TOPIC, INDEX)? {
-        let latest: Summary = serde_json::from_str(&record.value)?;
-        ensure!(latest.binding == binding(db)?, "wrong replica");
-        ensure!(
-            sent <= latest.revision && latest.revision <= version,
-            "restored store requires supervised recovery"
-        );
-        if version == latest.revision {
-            ensure!(
-                entries[INDEX] == record.value,
-                "different local publication at one generation"
-            );
+/// Reserve the exact batch before exposing any of it to peers. An edit
+/// during a crash must not get a sequence number the peer has already seen.
+pub fn publication(db: &Connection, member: &Member) -> Result<(i64, Entries)> {
+    let (version, entries) = snapshot(db, member)?;
+    let last: Option<String> = db.query_row("SELECT advertised FROM local", [], |r| r.get(0))?;
+    if let Some(record) = &last {
+        if record == &entries[INDEX] {
+            return Ok((version, entries));
         }
-    } else {
-        ensure!(sent == 0, "lost replica requires supervised recovery");
-    }
-    node.replace(TOPIC, &entries)?;
-    if sent != version {
+        let previous: Summary = serde_json::from_str(record)?;
         ensure!(
-            db.execute(
-                "UPDATE local SET advertised=?1 WHERE advertised<?1",
-                [version]
-            )? == 1,
-            "concurrent replica writer"
+            previous.binding == binding(db)? && previous.revision < version,
+            "different publication at an old revision"
         );
+    }
+    ensure!(
+        db.execute(
+            "UPDATE local SET pending=?1 WHERE pending IS NULL AND advertised IS ?2",
+            (serde_json::to_string(&entries)?, last),
+        )? == 1,
+        "interrupted publication requires replay"
+    );
+    Ok((version, entries))
+}
+
+fn complete(db: &Connection, entries: &Entries) -> Result<()> {
+    ensure!(
+        db.execute(
+            "UPDATE local SET advertised=?1,pending=NULL WHERE pending=?2",
+            (&entries[INDEX], serde_json::to_string(entries)?)
+        )? == 1,
+        "concurrent replica writer"
+    );
+    Ok(())
+}
+
+fn consistent<T: Eq>(last: Option<T>, reserved: Option<T>, actual: Option<T>) -> bool {
+    actual == last || (reserved.is_some() && actual == reserved)
+}
+
+fn checkpoint(
+    db: &Connection,
+    member: &Member,
+    node: &waypost::Node,
+) -> Result<(Option<String>, Option<Entries>)> {
+    ensure!(
+        member.id == node.name() && identity(db)? == member.id,
+        "misbound replica"
+    );
+    let (advertised, pending): (Option<String>, Option<String>) =
+        db.query_row("SELECT advertised,pending FROM local", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+    let actual = node.get(node.name(), TOPIC, INDEX)?.map(|c| c.value);
+    let intent: Option<Entries> = pending.as_deref().map(serde_json::from_str).transpose()?;
+    ensure!(
+        consistent(
+            advertised.as_ref(),
+            intent.as_ref().and_then(|rows| rows.get(INDEX)),
+            actual.as_ref(),
+        ),
+        "restored store requires supervised recovery"
+    );
+    Ok((actual, intent))
+}
+
+/// Called before opening a peer connection. Replacing with the same bytes
+/// is a no-op if the crash came just after Waypost accepted the batch.
+pub fn resume(db: &Connection, member: &Member, node: &waypost::Node) -> Result<()> {
+    if let (_, Some(entries)) = checkpoint(db, member, node)? {
+        node.replace(TOPIC, &entries)?;
+        complete(db, &entries)?;
+    }
+    Ok(())
+}
+
+pub fn publish(db: &Connection, member: &Member, node: &waypost::Node) -> Result<i64> {
+    let (actual, pending) = checkpoint(db, member, node)?;
+    ensure!(pending.is_none(), "interrupted publication requires replay");
+    let (version, entries) = publication(db, member)?;
+    if actual.as_ref() != entries.get(INDEX) {
+        node.replace(TOPIC, &entries)?;
+        complete(db, &entries)?;
     }
     Ok(version)
 }
-
 #[cfg(test)]
 #[path = "catalog_model.rs"]
 mod model;
+
+#[cfg(test)]
+#[path = "publication_model.rs"]
+mod publication_model;

@@ -94,6 +94,7 @@ pub async fn serve(dir: &Path, sample_path: &Path) -> Result<()> {
     let mut db = catalog::connect(&dir.join(catalog::DATABASE))?;
     catalog::check_binding(dir, &plan, &db)?;
     let node = Node::bind(&store, &own.member.id, cutover::key(dir)?, own.addr).await?;
+    catalog::resume(&db, &own.member, &node)?;
     let mut published = catalog::publish(&db, &own.member, &node)?;
     node.set_peers(
         plan.peers

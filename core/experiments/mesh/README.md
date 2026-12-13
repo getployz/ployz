@@ -41,8 +41,11 @@ channel pins the operator public key, the roster, and one fresh mesh key per
 Machine. No existing Machine key leaves its owner. The import keeps the local
 cluster rows, certificate bodies, Machine declarations and withdrawals. It
 derives a service address list with Ployz's serving and signed-name predicates.
-Raw container records, volume observations, historical ingress routes and CRDT
-metadata stay in the recovery database. Runtime observations can be rebuilt.
+Each participant builds and validates the catalog before signing. It imports
+redacted container rows and volume observations. A listed volume with the
+0.x empty-object marker remains incomplete. Any other unreadable volume
+blocks preparation while the operator can still abort. Historical ingress
+routes and CRDT bookkeeping stay in the recovery database.
 The existing Machine record, local databases, keys and datasets stay in place.
 
 Each Machine signs after the copy is durable. The receipt binds the prepared
@@ -135,8 +138,11 @@ topic. Never give these peer keys to a reader or to Cloud.
 
 The experiment fixes the group at migration. It refuses to reorder membership,
 change identity, or replace a missing provisioned catalog. It detects a
-publication counter falling behind the other local store. Restoring both stores
-together can rewind both counters. In that case stop replication, reconcile
+mismatch between the last advertised summary and the replica store, even
+after further local edits. Before advertising, the publisher durably reserves
+the exact bytes. After a crash it repeats that batch before sending new edits.
+A mismatched store stops replication. Restoring both stores together can rewind
+both counters. In that case stop replication, reconcile
 against the other Machines and use a new mesh identity under supervision.
 There is no automatic recovery for such a restore, change of membership,
 or rotation of recovery keys in this experiment.
@@ -151,3 +157,6 @@ The publication model reorders owner changes, disconnects, withdraws a copy,
 and restarts with a partial view. Its controls disable the hash, forget the last
 version or drop a protection on disconnection. Tests also reopen old catalogs,
 redeliver withdrawals, race two declarations and resume after process death.
+The restart model interleaves four edits with one rollback of either store.
+It checks that a sequence never names different data. Rebuilding an interrupted
+batch from current rows or checking only the counters breaks that property.
