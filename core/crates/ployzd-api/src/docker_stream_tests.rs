@@ -154,9 +154,9 @@ async fn exec_forwards_output_while_docker_inspection_is_pending() {
         specs,
     );
     let owner = ployzd_core::machine::RecordOwner::spawn(machine_store).unwrap();
-    let api = MachineApi::builder(owner.clone())
-        .with_local(ployzd_core::machine::LocalMachine::new(owner).with_containers(Some(runtime)))
-        .build();
+    let api = MachineApi::from_local(crate::machine_api::MachineService::over(
+        ployzd_core::machine::LocalMachine::new(owner).with_containers(Some(runtime)),
+    ));
     let socket_dir = tempfile::tempdir().unwrap();
     let (mut client, server) = crate::machine_api::test_socket::served(
         api,
@@ -233,9 +233,9 @@ async fn abandoned_exec(noisy: bool) -> std::process::ExitStatus {
     let machine_store =
         ployzd_core::machine::LocalMachineStore::open(root.0.join("machine")).unwrap();
     let owner = ployzd_core::machine::RecordOwner::spawn(machine_store).unwrap();
-    let api = MachineApi::builder(owner.clone())
-        .with_local(ployzd_core::machine::LocalMachine::new(owner).with_containers(Some(runtime)))
-        .build();
+    let api = MachineApi::from_local(crate::machine_api::MachineService::over(
+        ployzd_core::machine::LocalMachine::new(owner).with_containers(Some(runtime)),
+    ));
     let socket_dir = tempfile::tempdir().unwrap();
     let (mut client, server) = crate::machine_api::test_socket::served(
         api,
@@ -1497,12 +1497,10 @@ async fn l3_015_through_l3_024_exec_and_l3_069_logs_cross_the_real_docker_endpoi
         .await
         .unwrap();
 
-    let api = MachineApi::builder(machine_store.clone())
-        .with_local(
-            ployzd_core::machine::LocalMachine::new(machine_store)
-                .with_containers(Some(runtime.clone())),
-        )
-        .build();
+    let api = MachineApi::from_local(crate::machine_api::MachineService::over(
+        ployzd_core::machine::LocalMachine::new(machine_store)
+            .with_containers(Some(runtime.clone())),
+    ));
     let server =
         tokio::spawn(Server::builder().serve_with_incoming(api, TcpListenerStream::new(listener)));
     let mut client = MachineRpcClient::connect(format!("http://{address}"))

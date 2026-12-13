@@ -35,7 +35,7 @@ async fn real_machine_discovery_matches_over_tcp_unix_and_system_ssh() {
     let socket = root.join("ployz.sock");
     let store = RecordOwner::spawn(LocalMachineStore::open(root.join("data")).unwrap()).unwrap();
     let machine_id = store.record().id();
-    let api = MachineApi::builder(store).build();
+    let api = MachineApi::standalone(store);
     let tcp = TokioTcpListener::bind("127.0.0.1:0").await.unwrap();
     let tcp_address = tcp.local_addr().unwrap();
     let listener = UnixListener::bind(&socket).unwrap();

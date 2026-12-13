@@ -5,7 +5,7 @@ mod local;
 mod provenance;
 mod routing;
 
-use std::{convert::Infallible, sync::Arc, task::Context};
+use std::{convert::Infallible, task::Context};
 
 use ployz_core::{
     Evidence, Gate, MACHINE_RPC_MESSAGE_SIZE_LIMIT, MachineId, MachineRpcServer, ManagementScope,
@@ -21,15 +21,11 @@ use tonic::{
 use provenance::Provenance;
 use tracing::Instrument as _;
 
-use ployzd_core::{
-    docker::ImageIngest,
-    machine::{LocalMachine, RecordOwner},
-};
+use ployzd_core::machine::{LocalMachine, RecordOwner};
 
 pub use ends_on_shutdown::EndsOnShutdown;
 pub use routing::MachineProxy;
 
-#[cfg(test)]
 pub(crate) use local::MachineService;
 #[cfg(test)]
 pub(crate) mod test_socket;
@@ -49,19 +45,14 @@ pub enum Listener {
     Open,
 }
 
-/// Configure this Machine's Machine API before it becomes servable.
-pub struct MachineApiBuilder {
-    service: local::MachineService,
-}
-
 impl MachineApi {
-    /// A builder over the record `owner` holds, with no Cluster or Docker attached until
-    /// `with_local` hands it a Machine that has them.
+    /// Serve an isolated record without Docker or a Cluster.
     #[must_use]
-    pub fn builder(owner: RecordOwner) -> MachineApiBuilder {
-        MachineApiBuilder {
-            service: local::MachineService::over(LocalMachine::new(owner)),
-        }
+    pub fn standalone(owner: RecordOwner) -> Self {
+        Self::from_local(MachineService {
+            installed: true,
+            ..MachineService::over(LocalMachine::new(owner))
+        })
     }
 
     /// Machine ID every dispatch treats as this Machine.
@@ -72,96 +63,27 @@ impl MachineApi {
 
     #[cfg(test)]
     #[must_use]
-    pub(crate) fn from_local(service: MachineService) -> Self {
-        wrap(service)
-    }
-
-    /// The Machine this API serves through.
-    #[cfg(test)]
-    #[must_use]
     pub(crate) fn local_machine(&self) -> LocalMachine {
         self.service.local()
     }
-}
-
-impl MachineApiBuilder {
-    pub(crate) fn with_builds(mut self, builds: Arc<ployzd_core::build::Runner>) -> Self {
-        self.service.builds = builds;
-        self
-    }
 
     #[must_use]
-    pub(crate) fn with_build_grants(
-        mut self,
-        grants: Arc<ployzd_core::management::BuildGrants>,
-    ) -> Self {
-        self.service.grants = grants;
-        self
-    }
-
-    /// Serve through this Machine, the one the daemon's other planes are cloned from, so
-    /// the state its clones share (settled creations among it) is one.
-    #[must_use]
-    pub(crate) fn with_local(mut self, local: LocalMachine) -> Self {
-        self.service = self.service.with_local(local);
-        self
-    }
-
-    /// Where an operator's Selected Endpoint goes: the running WireGuard mesh.
-    #[must_use]
-    pub(crate) fn with_endpoint_chooser(
-        mut self,
-        chooser: ployzd_core::network::EndpointChooser,
-    ) -> Self {
-        self.service.endpoint_chooser = Some(chooser);
-        self
-    }
-
-    /// Where list and inspect answers read this Machine's path to each peer.
-    #[must_use]
-    pub(crate) fn with_paths(mut self, paths: ployzd_core::network::PathBook) -> Self {
-        self.service.paths = paths;
-        self
-    }
-
-    #[must_use]
-    pub(crate) fn with_published_routes(
-        mut self,
-        published: tokio::sync::watch::Receiver<ployzd_core::ingress::PublishedRoutes>,
-    ) -> Self {
-        self.service.published_routes = published;
-        self
-    }
-
-    #[must_use]
-    pub(crate) fn with_image_ingest(mut self, ingest: Arc<ImageIngest>) -> Self {
-        self.service = self.service.with_image_ingest(ingest);
-        self
-    }
-
-    /// Apply routing and return a servable Machine API.
-    #[must_use]
-    pub fn build(mut self) -> MachineApi {
-        self.service.installed = true;
-        wrap(self.service)
-    }
-}
-
-fn wrap(service: local::MachineService) -> MachineApi {
-    let local = service.local();
-    let machine_id = local.record().id();
-    let port = service.machine_api_port();
-    let observed = local
-        .cluster_link()
-        .ok()
-        .map(ployzd_core::corrosion::ClusterLink::observed);
-    let proxy = MachineProxy::new(routes(service.clone()), machine_id, port, observed)
-        .with_paths(service.paths.clone());
-    MachineApi {
-        proxy,
-        machine_id,
-        service,
-        listener: Listener::Mesh,
+    pub(crate) fn from_local(service: MachineService) -> Self {
+        let local = &service.local;
+        let machine_id = local.record().id();
+        let port = service.machine_api_port;
+        let observed = local
+            .cluster_link()
+            .ok()
+            .map(ployzd_core::corrosion::ClusterLink::observed);
+        let proxy = MachineProxy::new(routes(service.clone()), machine_id, port, observed)
+            .with_paths(service.paths.clone());
+        MachineApi {
+            proxy,
+            machine_id,
+            service,
+            listener: Listener::Mesh,
+        }
     }
 }
 

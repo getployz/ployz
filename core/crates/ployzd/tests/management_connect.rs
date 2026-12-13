@@ -81,7 +81,7 @@ async fn two_holders_of_one_capability_stay_independent_through_the_relay() {
     let server = tokio::spawn(management::serve(
         endpoint,
         local.clone(),
-        MachineApi::builder(owner).build(),
+        MachineApi::standalone(owner),
         Arc::default(),
         shutdown.clone(),
     ));
@@ -144,7 +144,7 @@ async fn a_held_session_with_a_silent_relay_does_not_stall_the_next_dial() {
     let server = tokio::spawn(management::serve(
         endpoint,
         local.clone(),
-        MachineApi::builder(owner).build(),
+        MachineApi::standalone(owner),
         Arc::default(),
         shutdown.clone(),
     ));
@@ -200,7 +200,7 @@ async fn a_stale_public_address_does_not_slow_the_relay_dial() {
     let server = tokio::spawn(management::serve(
         endpoint,
         local.clone(),
-        MachineApi::builder(owner).build(),
+        MachineApi::standalone(owner),
         Arc::default(),
         shutdown.clone(),
     ));
@@ -266,7 +266,7 @@ async fn a_public_address_reaches_the_server_while_the_relay_is_down() {
     let server = tokio::spawn(management::serve(
         endpoint,
         local.clone(),
-        MachineApi::builder(owner).build(),
+        MachineApi::standalone(owner),
         Arc::default(),
         shutdown.clone(),
     ));
@@ -308,7 +308,7 @@ async fn a_public_address_now_held_by_another_server_does_not_fail_the_dial() {
     let server = tokio::spawn(management::serve(
         endpoint,
         local.clone(),
-        MachineApi::builder(owner).build(),
+        MachineApi::standalone(owner),
         Arc::default(),
         shutdown.clone(),
     ));
@@ -332,7 +332,7 @@ async fn a_public_address_now_held_by_another_server_does_not_fail_the_dial() {
     let other_server = tokio::spawn(management::serve(
         other_endpoint,
         other.clone(),
-        MachineApi::builder(other_owner).build(),
+        MachineApi::standalone(other_owner),
         Arc::default(),
         shutdown.clone(),
     ));
@@ -474,7 +474,7 @@ async fn a_management_proof_admits_only_the_connection_it_was_made_on() {
     let server = tokio::spawn(management::serve(
         endpoint,
         local.clone(),
-        MachineApi::builder(owner).build(),
+        MachineApi::standalone(owner),
         Arc::default(),
         shutdown.clone(),
     ));
@@ -543,7 +543,7 @@ async fn a_reply_finished_as_shutdown_drains_reaches_the_caller() {
         endpoint,
         local.clone(),
         ObservedApi {
-            api: MachineApi::builder(owner).build(),
+            api: MachineApi::standalone(owner),
             connections,
             seen: Arc::default(),
             gate: Arc::clone(&gate),
@@ -614,7 +614,7 @@ async fn shutdown_ends_open_streams_while_replies_and_builds_drain() {
         EndsOnShutdown::new(
             StreamingApi {
                 api: ObservedApi {
-                    api: MachineApi::builder(owner).build(),
+                    api: MachineApi::standalone(owner),
                     connections,
                     seen: Arc::default(),
                     gate: Arc::clone(&gate),
@@ -713,7 +713,7 @@ async fn verification_racing_removal_does_not_revoke_the_saved_candidate() {
     let server = tokio::spawn(management::serve(
         endpoint,
         local.clone(),
-        MachineApi::builder(owner).build(),
+        MachineApi::standalone(owner),
         Arc::default(),
         shutdown.clone(),
     ));
@@ -792,7 +792,7 @@ async fn rotating_or_clearing_one_slot_revokes_only_its_holder() {
     let server = tokio::spawn(management::serve(
         endpoint,
         local.clone(),
-        MachineApi::builder(owner).build(),
+        MachineApi::standalone(owner),
         Arc::default(),
         shutdown.clone(),
     ));
@@ -898,7 +898,7 @@ async fn only_a_device_execs_or_tunnels() {
     let server = tokio::spawn(management::serve(
         endpoint,
         local.clone(),
-        MachineApi::builder(owner).build(),
+        MachineApi::standalone(owner),
         Arc::default(),
         shutdown.clone(),
     ));
@@ -1002,7 +1002,7 @@ async fn a_device_removing_itself_receives_the_outcome() {
     let server = tokio::spawn(management::serve(
         endpoint,
         local.clone(),
-        AnswersAfterRevocation(MachineApi::builder(owner).build()),
+        AnswersAfterRevocation(MachineApi::standalone(owner)),
         Arc::default(),
         shutdown.clone(),
     ));
@@ -1140,7 +1140,7 @@ async fn contract() {
     let (connections, mut observed) = mpsc::unbounded_channel();
     let gate = Arc::new(RequestGate::default());
     let api = ObservedApi {
-        api: MachineApi::builder(owner.clone()).build(),
+        api: MachineApi::standalone(owner.clone()),
         connections,
         seen: Arc::default(),
         gate: Arc::clone(&gate),
@@ -1649,7 +1649,7 @@ impl Tunnels {
         let server = tokio::spawn(management::serve(
             endpoint,
             local.clone(),
-            MachineApi::builder(owner).build(),
+            MachineApi::standalone(owner),
             Arc::default(),
             shutdown.clone(),
         ));
@@ -1956,7 +1956,7 @@ impl GrantMachine {
         let server = tokio::spawn(management::serve(
             endpoint,
             local.clone(),
-            MachineApi::builder(owner).build(),
+            MachineApi::standalone(owner),
             Arc::clone(&grants),
             shutdown.clone(),
         ));
