@@ -790,12 +790,13 @@ async fn reads_end_with_their_readers_and_never_outlive_the_deadline() {
 async fn the_pool_closes_a_connection_idle_for_thirty_seconds() {
     let pool = Pool::default();
     let address = SocketAddr::new(Ipv6Addr::LOCALHOST.into(), 1);
-    drop(pool.lease(address).unwrap());
+    pool.lease(address).unwrap().reusable = true;
     tokio::time::sleep(Duration::from_secs(29)).await;
     assert_eq!(pool.open(), 1);
-    let held = pool.lease(address).unwrap();
+    let mut held = pool.lease(address).unwrap();
     tokio::time::sleep(Duration::from_secs(60)).await;
     assert_eq!(pool.open(), 1, "a leased connection stays open");
+    held.reusable = true;
     drop(held);
     tokio::time::sleep(Duration::from_secs(32)).await;
     assert_eq!(pool.open(), 0);
@@ -1054,4 +1055,39 @@ async fn an_unsatisfied_reader_long_polls_after_its_first_revision() {
         "a satisfied lane refreshes without long-polling"
     );
     drop(watch);
+}
+
+#[tokio::test]
+async fn cancelling_an_old_read_keeps_the_replacement_connection() {
+    let listener = tokio::net::TcpListener::bind((Ipv6Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let address = listener.local_addr().unwrap();
+    let pool = Pool::default();
+    let start = || pool.ask(address, None, question(&[1]), None);
+    let mut first = start();
+    let mut old = start();
+    assert!(futures_util::poll!(&mut first).is_pending());
+    assert!(futures_util::poll!(&mut old).is_pending());
+    let _original = tokio::time::timeout(READ_BOUND, listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    drop(first);
+    assert_eq!(pool.open(), 0);
+
+    let mut current = start();
+    assert!(futures_util::poll!(&mut current).is_pending());
+    let _replacement = tokio::time::timeout(READ_BOUND, listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    drop(old);
+    assert_eq!(
+        pool.open(),
+        1,
+        "an older call evicted a different connection"
+    );
+    drop(current);
+    assert_eq!(pool.open(), 0);
 }
