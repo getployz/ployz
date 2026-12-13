@@ -1,4 +1,3 @@
-use crate::canonical::StepDigest;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -6,7 +5,7 @@ use super::{
     canonical::Timestamp,
     keys::{Approver, Purpose, Signed, SignerKey, Statement},
     open::open_one_shot,
-    proposal::{ProposalApproval, ProposalRef, ProposalStep, StepBody, StepKind},
+    proposal::{ProposalApproval, ProposalRef, StepBody, StepKind},
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
     scope::Ask,
     trusted_key::TrustedKeys,
@@ -80,29 +79,14 @@ impl MirrorStopStep {
         let body = Self {
             cluster: terms.cluster,
             namespace: terms.namespace.clone(),
-            proposal: ProposalRef {
-                operation: terms.operation,
-                index: 0,
-            },
+            proposal: ProposalRef::first(terms.operation),
             signer,
             volume_machine: terms.volume_machine,
             volume: terms.volume.clone(),
             mirror_machine: terms.mirror_machine,
             slot: terms.slot,
         };
-        let bundle = ProposalApproval {
-            cluster: terms.cluster,
-            environment: terms.namespace.clone(),
-            operation: terms.operation,
-            steps: vec![ProposalStep {
-                index: 0,
-                kind: StepKind::MirrorStop,
-                digest: StepDigest::of(&super::canonical::to_canonical(&body)?),
-            }],
-            issued_at: terms.issued_at,
-            expires_at: terms.expires_at,
-            signer,
-        };
+        let (_, bundle) = body.single_step(terms.issued_at, terms.expires_at)?;
         Ok((body, bundle))
     }
 

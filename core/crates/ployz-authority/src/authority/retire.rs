@@ -5,7 +5,7 @@ use super::{
     canonical::Timestamp,
     keys::{Approver, Purpose, Signed, SignerKey, Statement},
     open::open_one_shot,
-    proposal::{ProposalApproval, ProposalRef, ProposalStep, StepBody, StepKind},
+    proposal::{ProposalApproval, ProposalRef, StepBody, StepKind},
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
     scope::Ask,
     trusted_key::TrustedKeys,
@@ -94,10 +94,7 @@ impl RetireStep {
         let body = Self {
             cluster: terms.cluster,
             namespace: terms.namespace.clone(),
-            proposal: ProposalRef {
-                operation: terms.operation,
-                index: 0,
-            },
+            proposal: ProposalRef::first(terms.operation),
             signer,
             machine: terms.machine,
             birth: terms.birth.clone(),
@@ -105,19 +102,7 @@ impl RetireStep {
             branch: terms.branch,
             never_started: terms.never_started,
         };
-        let bundle = ProposalApproval {
-            cluster: terms.cluster,
-            environment: terms.namespace.clone(),
-            operation: terms.operation,
-            steps: vec![ProposalStep {
-                index: 0,
-                kind: StepKind::Retire,
-                digest: StepDigest::of(&super::canonical::to_canonical(&body)?),
-            }],
-            issued_at: terms.issued_at,
-            expires_at: terms.expires_at,
-            signer,
-        };
+        let (_, bundle) = body.single_step(terms.issued_at, terms.expires_at)?;
         Ok((body, bundle))
     }
 

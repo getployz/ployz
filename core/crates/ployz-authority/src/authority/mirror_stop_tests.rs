@@ -1,7 +1,7 @@
 use super::*;
 use crate::DeviceKey;
 use crate::authority::{
-    PasskeyApprover, Signer,
+    PasskeyApprover, ProposalStep, Signer,
     scope::{CapSet, Grant, GrantKind, KeyPlaces, KeyScope, TrustedGrant},
 };
 use crate::canonical::StepDigest;

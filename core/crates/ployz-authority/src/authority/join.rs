@@ -1,6 +1,5 @@
 //! A person's authority for admitting one Machine and releasing the Cluster's Sealing Key.
 
-use crate::canonical::StepDigest;
 use crate::{AdvertisedEndpoint, InitialMachinePolicy, MachineName, MachineSubnet};
 use ipnet::Ipv4Net;
 use serde::{Deserialize, Serialize};
@@ -139,26 +138,9 @@ impl JoinApproval {
         issued_at: Timestamp,
         expires_at: Timestamp,
     ) -> Result<PasskeyJoinDraft, super::canonical::CanonicalError> {
-        use super::proposal::{ProposalApproval, ProposalStep};
         self.signer = SignerKey::Passkey(super::OwnPrompt::Passkey);
-        self.proposal = Some(ProposalRef {
-            operation,
-            index: 0,
-        });
-        let step = super::canonical::to_canonical(&self)?;
-        let bundle = ProposalApproval {
-            cluster: self.cluster,
-            environment: crate::Namespace::system(),
-            operation,
-            steps: vec![ProposalStep {
-                index: 0,
-                kind: StepKind::Join,
-                digest: StepDigest::of(&step),
-            }],
-            issued_at,
-            expires_at,
-            signer: self.signer,
-        };
+        self.proposal = Some(ProposalRef::first(operation));
+        let (step, bundle) = self.single_step(issued_at, expires_at)?;
         Ok(PasskeyJoinDraft {
             bundle: super::canonical::to_canonical(&bundle)?,
             step,

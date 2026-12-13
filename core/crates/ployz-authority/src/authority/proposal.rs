@@ -110,6 +110,15 @@ pub struct ProposalRef {
     pub index: u32,
 }
 
+impl ProposalRef {
+    pub(super) fn first(operation: OperationId) -> Self {
+        Self {
+            operation,
+            index: 0,
+        }
+    }
+}
+
 /// A statement a proposal may list as one of its steps.
 pub(super) trait StepBody: Statement {
     fn kind(&self) -> StepKind;
@@ -121,6 +130,37 @@ pub(super) trait StepBody: Statement {
     fn namespace(&self) -> Option<&Namespace>;
     /// What the step asks of the key that signed it.
     fn ask(&self) -> Ask<'_>;
+
+    fn single_step(
+        &self,
+        issued_at: Timestamp,
+        expires_at: Timestamp,
+    ) -> Result<(String, ProposalApproval), super::canonical::CanonicalError> {
+        let Some(ProposalRef {
+            operation,
+            index: 0,
+        }) = self.place()
+        else {
+            return Err(super::canonical::CanonicalError::Parse(
+                "a one-step proposal needs a body at index zero".into(),
+            ));
+        };
+        let step = super::canonical::to_canonical(self)?;
+        let bundle = ProposalApproval {
+            cluster: self.cluster(),
+            environment: self.namespace().cloned().unwrap_or_else(Namespace::system),
+            operation,
+            steps: vec![ProposalStep {
+                index: 0,
+                kind: self.kind(),
+                digest: StepDigest::of(&step),
+            }],
+            issued_at,
+            expires_at,
+            signer: self.signer(),
+        };
+        Ok((step, bundle))
+    }
 }
 
 /// Open `step`, an unsigned step body, as the step of `bundle` it names, signed by one of

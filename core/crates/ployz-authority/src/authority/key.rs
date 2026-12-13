@@ -299,34 +299,17 @@ impl KeyStep {
         operation: crate::OperationId,
         (issued_at, expires_at): (Timestamp, Timestamp),
     ) -> Result<PasskeyDeviceDraft, super::canonical::CanonicalError> {
-        use super::proposal::{ProposalApproval, ProposalStep};
-        let signer = SignerKey::Passkey(super::OwnPrompt::Passkey);
-        let step = super::canonical::to_canonical(&Self {
+        let body = Self {
             cluster,
             change: KeyChange::Trust {
                 key: Box::new(key),
                 members,
                 prior: None,
             },
-            signer,
-            proposal: Some(ProposalRef {
-                operation,
-                index: 0,
-            }),
-        })?;
-        let bundle = ProposalApproval {
-            cluster,
-            environment: Namespace::system(),
-            operation,
-            steps: vec![ProposalStep {
-                index: 0,
-                kind: StepKind::Key,
-                digest: StepDigest::of(&step),
-            }],
-            issued_at,
-            expires_at,
-            signer,
+            signer: SignerKey::Passkey(super::OwnPrompt::Passkey),
+            proposal: Some(ProposalRef::first(operation)),
         };
+        let (step, bundle) = body.single_step(issued_at, expires_at)?;
         Ok(PasskeyDeviceDraft {
             bundle: super::canonical::to_canonical(&bundle)?,
             step,
