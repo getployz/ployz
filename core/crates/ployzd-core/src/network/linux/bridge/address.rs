@@ -90,7 +90,11 @@ pub(crate) struct Handed {
 }
 
 impl Handed {
-    pub(crate) fn take(
+    pub(crate) fn unlisted(&self, taken: &BTreeSet<Ipv4Addr>) -> u64 {
+        self.unanswered.difference(taken).count() as u64
+    }
+
+    pub(crate) fn choose(
         &mut self,
         subnet: MachineSubnet,
         taken: &BTreeSet<Ipv4Addr>,
@@ -98,8 +102,11 @@ impl Handed {
         let taken = taken.union(&self.unanswered).copied().collect();
         let address = next(subnet, &taken, self.last).ok_or(NoAddress::Full)?;
         self.last = Some(address);
-        self.unanswered.insert(address);
         Ok(address)
+    }
+
+    pub(crate) fn reserve(&mut self, cleared: HandedOut) {
+        self.unanswered.insert(cleared.address());
     }
 
     /// `address`'s create has been answered, so a listing shows it taken if Docker made
@@ -171,11 +178,14 @@ mod tests {
         let mut handed = Handed::default();
         let mut taken = BTreeSet::from([address(1)]);
         for last in 2..=254 {
-            let ipv4 = handed.take(subnet(), &taken).unwrap();
+            let ipv4 = handed.choose(subnet(), &taken).unwrap();
             assert_eq!(ipv4, address(last));
+            handed.reserve(HandedOut::unfenced(ipv4));
+            assert_eq!(handed.unlisted(&taken), 1);
             taken.insert(ipv4);
+            assert_eq!(handed.unlisted(&taken), 0);
         }
-        assert_eq!(handed.take(subnet(), &taken), Err(NoAddress::Full));
+        assert_eq!(handed.choose(subnet(), &taken), Err(NoAddress::Full));
     }
 
     #[test]

@@ -80,7 +80,7 @@ pub(super) fn addresses<'a>(
         .map(|member| {
             let ipv4 = match member.ipv4 {
                 Some(ipv4) => Ok(ipv4),
-                None => handed.take(subnet, &taken),
+                None => handed.choose(subnet, &taken),
             };
             taken.extend(ipv4.ok());
             (member, ipv4)

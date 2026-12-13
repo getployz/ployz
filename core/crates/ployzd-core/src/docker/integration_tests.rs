@@ -489,8 +489,13 @@ async fn concurrent_runtime_creates_admit_only_one_last_bridge_endpoint() {
     let second = ContainerRuntime::new(docker.clone(), specs);
     let machine = MachineId::random();
     let namespace = Namespace::parse("app").unwrap();
-    let first_spec = fixture_spec(&ServiceId::random(), &ServiceName::parse("first").unwrap());
-    let second_spec = fixture_spec(&ServiceId::random(), &ServiceName::parse("second").unwrap());
+    let spec = |name| {
+        let mut spec = fixture_spec(&ServiceId::random(), &ServiceName::parse(name).unwrap());
+        spec.container.command = vec!["sleep".into(), "30".into()];
+        spec
+    };
+    let first_spec = spec("first");
+    let second_spec = spec("second");
 
     let (first_result, second_result) = tokio::join!(
         first.lifecycle().create_for_test(
@@ -508,21 +513,17 @@ async fn concurrent_runtime_creates_admit_only_one_last_bridge_endpoint() {
             &second_spec
         ),
     );
-    assert_eq!(
-        [first_result.is_ok(), second_result.is_ok()]
-            .into_iter()
-            .filter(|result| *result)
-            .count(),
-        1,
-        "first={first_result:?}; second={second_result:?}"
-    );
-    assert_eq!(
-        [first_result, second_result]
-            .into_iter()
-            .filter(|result| matches!(result, Err(Error::EndpointCapacity)))
-            .count(),
-        1
-    );
+    let created = match (first_result, second_result) {
+        (Ok(created), Err(Error::EndpointCapacity))
+        | (Err(Error::EndpointCapacity), Ok(created)) => created,
+        results => panic!("expected exactly one admission: {results:?}"),
+    };
+    assert_eq!(docker.bridge_capacity().await.unwrap().free_endpoints(), 0);
+    first
+        .lifecycle()
+        .start(&created.container_id)
+        .await
+        .unwrap();
     let attachments = docker
         .client
         .inspect_network(crate::network::DOCKER_NETWORK_NAME, None)
@@ -531,7 +532,16 @@ async fn concurrent_runtime_creates_admit_only_one_last_bridge_endpoint() {
         .containers
         .map_or(0, |containers| containers.len());
     assert_eq!(attachments, 1);
-    first.lifecycle().remove_all_managed().await.unwrap();
+    first
+        .lifecycle()
+        .remove(
+            &created.container_id,
+            crate::docker::VolumeDisposal::Keep,
+            true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(docker.bridge_capacity().await.unwrap().free_endpoints(), 1);
     cleanup_ployz_network(&docker.client, created_network).await;
 }
 

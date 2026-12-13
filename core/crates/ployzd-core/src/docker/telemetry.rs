@@ -22,18 +22,6 @@ pub(super) struct Bridge {
     pub(super) taken: BTreeSet<Ipv4Addr>,
 }
 
-impl Bridge {
-    pub(super) fn take(
-        &self,
-        handed: &mut crate::network::bridge::address::Handed,
-    ) -> Result<Ipv4Addr, Error> {
-        let subnet = self
-            .subnet
-            .ok_or(crate::network::bridge::address::NoAddress::UnknownSubnet)?;
-        Ok(handed.take(subnet, &self.taken)?)
-    }
-}
-
 impl LocalDocker {
     pub(super) async fn bridge_capacity(&self) -> Result<BridgeEndpointCapacity, Error> {
         Ok(self.bridge().await?.capacity)
