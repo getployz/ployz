@@ -23,7 +23,7 @@ use super::{
 };
 use crate::{
     backoff::Doubling,
-    corrosion::{MachineView, ReplicatedStore},
+    corrosion::MachineView,
     machine::{LocalMachineBody, LocalMachineRecord, RecordOwner},
 };
 
@@ -80,7 +80,10 @@ impl NetworkPlane {
         }
         let now = SystemTime::now();
         let peers = attach_peer_selections(
-            peers_for(&machine.id, &bootstrap),
+            peers_for(
+                &machine.id,
+                bootstrap.iter().filter(|peer| record.trusts_member(peer)),
+            ),
             Vec::new(),
             &record.selected_endpoints,
             now,
@@ -151,7 +154,7 @@ impl NetworkPlane {
     /// security agent can rewrite iptables at any time.
     pub async fn run(
         &mut self,
-        (replicated, machines): (ReplicatedStore, MachineView),
+        machines: MachineView,
         local: RecordOwner,
         mut choices: mpsc::Receiver<EndpointChoice>,
         shutdown: CancellationToken,
@@ -183,7 +186,6 @@ impl NetworkPlane {
         let mut retry = Doubling::between(POLL_EVERY, PENDING_RETRY_CAP);
         let mut retry_at = tokio::time::Instant::now();
         let mut ticker = tokio::time::interval(POLL_EVERY);
-        // A slow store read must not leave ticks queued ahead of operator choices.
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut audit = tokio::time::interval_at(
             tokio::time::Instant::now() + ROUTE_AUDIT_INTERVAL,
@@ -201,7 +203,7 @@ impl NetworkPlane {
                         break;
                     }
                     topology.borrow_and_update();
-                    pending = !self.rebuild_latest(&replicated, &machines, &local, &memory).await?;
+                    pending = !self.rebuild_latest(&machines, &local, &memory).map_err(io::Error::other)?;
                 }
                 changed = records.changed() => {
                     if changed.is_err() {
@@ -211,14 +213,14 @@ impl NetworkPlane {
                     let record = Arc::clone(&records.borrow_and_update());
                     if !record.peers_as(&seen) {
                         seen = record;
-                        pending = !self.rebuild_latest(&replicated, &machines, &local, &memory).await?;
+                        pending = !self.rebuild_latest(&machines, &local, &memory).map_err(io::Error::other)?;
                     }
                 }
                 Some(choice) = choices.recv() => self.apply_choice(choice, &memory).await,
                 Some(report) = path_reports.recv() => self.apply_path(report),
                 _ = ticker.tick() => {
                     if pending && retry_at <= tokio::time::Instant::now() {
-                        pending = !self.rebuild_latest(&replicated, &machines, &local, &memory).await?;
+                        pending = !self.rebuild_latest(&machines, &local, &memory).map_err(io::Error::other)?;
                         retry_at = tokio::time::Instant::now() + retry.take_jittered();
                     }
                     self.poll_endpoints(&memory);

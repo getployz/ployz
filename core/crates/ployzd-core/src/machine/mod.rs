@@ -458,40 +458,13 @@ impl LocalMachineRecord {
             .collect()
     }
 
-    /// Whether an installed WireGuard peer no accepted row names may stay. `answered` holds
-    /// the IDs a complete snapshot has an accepted row or a removal for, and is `None` while
-    /// the store can't say who left. A record that doesn't filter peers keeps the peer until
-    /// such a snapshot. Otherwise only a trusted Member stays, until the snapshot answers
-    /// for its ID, so a missing or refused row never cuts the peers carrying gossip.
-    pub(crate) fn keeps_unlisted_peer(
-        &self,
-        key: &WireGuardPublicKey,
-        answered: Option<&BTreeSet<MachineId>>,
-    ) -> bool {
-        if !self.filters_peers {
-            return answered.is_none();
-        }
-        self.trusted_machines.iter().any(|member| {
-            member.public_key == *key && answered.is_none_or(|ids| !ids.contains(&member.id))
-        })
-    }
-
-    /// Trusted Members whose key is `installed` and whose ID `listed` lacks. Each stays until
-    /// the store shows its row deleted, so only these need that evidence. Empty on a record
-    /// that doesn't filter peers.
-    pub(crate) fn unlisted_trusted_machines(
-        &self,
-        installed: impl Fn(&WireGuardPublicKey) -> bool,
-        listed: &BTreeSet<MachineId>,
-    ) -> Vec<MachineId> {
-        if !self.filters_peers {
-            return Vec::new();
-        }
-        self.trusted_machines
-            .iter()
-            .filter(|member| installed(&member.public_key) && !listed.contains(&member.id))
-            .map(|member| member.id)
-            .collect()
+    pub(crate) fn keeps_unlisted_peer(&self, key: &WireGuardPublicKey) -> bool {
+        !self.filters_peers
+            || self.trusted_machines.iter().any(|member| {
+                member.public_key == *key
+                    && member.id != self.id()
+                    && !self.removes_member(member.id, Some(*key))
+            })
     }
 
     /// Whether only trusted Members peer here: every record but an awaiting one that never
@@ -521,10 +494,6 @@ impl LocalMachineRecord {
             && self.filters_peers == other.filters_peers
             && self.trusted_machines == other.trusted_machines
             && self.removed_members == other.removed_members
-            && self.management_clients == other.management_clients
-            && self.passkeys == other.passkeys
-            && self.grants == other.grants
-            && self.membership_cluster == other.membership_cluster
     }
 
     pub fn pins_machine(&self, machine: &Machine) -> bool {

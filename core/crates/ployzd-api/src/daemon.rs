@@ -487,7 +487,7 @@ impl Daemon {
             };
             let network_runner = optional_plane(network.as_mut(), &shutdown, |network| {
                 network.run(
-                    link.observed(),
+                    link.view.clone(),
                     local.clone(),
                     endpoint_choices,
                     shutdown.clone(),

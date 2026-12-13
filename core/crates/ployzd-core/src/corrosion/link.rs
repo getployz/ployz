@@ -38,9 +38,4 @@ impl ClusterLink {
         let view = MachineView::start(context.replicated.clone(), shutdown);
         Self { context, view }
     }
-
-    #[must_use]
-    pub fn observed(&self) -> (ReplicatedStore, MachineView) {
-        (self.context.replicated.clone(), self.view.clone())
-    }
 }

@@ -14,9 +14,7 @@ use defguard_wireguard_rs::{
     net::IpAddrMask,
 };
 use ipnet::IpNet;
-use ployz_core::{
-    LargePackets, LocalMachinePhase, Machine, MachineId, SelectedEndpoint, WireGuardPublicKey,
-};
+use ployz_core::{LargePackets, Machine, MachineId, SelectedEndpoint, WireGuardPublicKey};
 use serde::Deserialize;
 
 use crate::network::{
@@ -28,7 +26,7 @@ use crate::network::{
     peers_for, port_held_elsewhere,
 };
 use crate::{
-    corrosion::{MachineView, ReplicatedObservations, ReplicatedStore},
+    corrosion::{MachineView, ReplicatedObservations},
     machine::{LocalMachineRecord, RecordOwner},
 };
 
@@ -108,21 +106,12 @@ pub(super) fn desired_routes<'a>(
 pub(super) enum PeerSet {
     /// Adds to the installed peers, which stay unless Device enforcement refuses them.
     Bootstrap,
-    /// Replaces the installed peers. `answered` holds the Machines the store answered for,
-    /// listed or removed; a trusted Member it doesn't answer for stays.
-    Snapshot { answered: BTreeSet<MachineId> },
+    Snapshot,
 }
 
 impl PeerSet {
-    pub(super) fn answered(&self) -> Option<&BTreeSet<MachineId>> {
-        match self {
-            Self::Bootstrap => None,
-            Self::Snapshot { answered } => Some(answered),
-        }
-    }
-
     pub(super) fn replaces(&self) -> bool {
-        matches!(self, Self::Snapshot { .. })
+        matches!(self, Self::Snapshot)
     }
 }
 
@@ -255,42 +244,20 @@ pub(super) fn seed_retained_selections(
     }
 }
 
-/// The peers a snapshot plans. A store that never held a row for another Machine, such as
-/// one recreated after its `store.db` was lost, can't say who left: it plans the bootstrap
-/// peers too, and its plan only adds (a [`PeerSet::Bootstrap`]), so the peers that carry
-/// its gossip stay, unless Device enforcement refuses them. A removed Machine's row leaves
-/// its key behind, so a removal still prunes.
 pub(super) fn snapshot_peers(
-    machine_id: &MachineId,
+    record: &LocalMachineRecord,
     snapshot: &ReplicatedObservations<Machine, MachineId>,
-    accepts: impl Fn(&Machine) -> bool,
-    bootstrap: &[MeshPeer],
-    joining: bool,
-    held_another_machine: bool,
 ) -> Option<Vec<MeshPeer>> {
-    if !snapshot.incomplete_ids.is_empty() {
+    if !snapshot.incomplete_ids.is_empty() || !record.filters_peers() {
         return None;
     }
-    let mut peers = peers_for(
-        machine_id,
+    Some(peers_for(
+        &record.id(),
         snapshot
             .observations
             .iter()
-            .filter(|machine| accepts(machine)),
-    );
-    if joining || !held_another_machine {
-        let known = peers
-            .iter()
-            .map(|peer| peer.machine_id)
-            .collect::<BTreeSet<_>>();
-        peers.extend(
-            bootstrap
-                .iter()
-                .filter(|peer| !known.contains(&peer.machine_id))
-                .cloned(),
-        );
-    }
-    Some(peers)
+            .filter(|machine| record.trusts_member(machine)),
+    ))
 }
 
 pub(super) struct Applied {
@@ -489,86 +456,20 @@ impl NetworkPlane {
         }
     }
 
-    pub(super) async fn rebuild_latest(
+    pub(super) fn rebuild_latest(
         &mut self,
-        replicated: &ReplicatedStore,
         machines: &MachineView,
         local: &RecordOwner,
         memory: &EndpointMemory,
-    ) -> io::Result<bool> {
+    ) -> Result<bool, NetworkError> {
         let Some(snapshot) = machines.current() else {
             return Ok(false);
         };
-        self.rebuild(replicated, &snapshot, local, memory)
-            .await
-            .map_err(io::Error::other)
-    }
-
-    /// Whether the snapshot is settled. `false` when the store couldn't be read, or when
-    /// the device keeps a peer the snapshot doesn't list, so a later tick reads again.
-    async fn rebuild(
-        &mut self,
-        replicated: &ReplicatedStore,
-        snapshot: &ReplicatedObservations<Machine, MachineId>,
-        local: &RecordOwner,
-        memory: &EndpointMemory,
-    ) -> Result<bool, NetworkError> {
-        let held_another_machine = match replicated.held_another_machine(&self.machine.id).await {
-            Ok(held) => held,
-            Err(error) => {
-                eprintln!(
-                    "failed to read whether this Corrosion store has held another Machine: {error}",
-                    error = ployz_core::error_chain::inline(&error),
-                );
-                return Ok(false);
-            }
-        };
         let record = local.record();
-        let accepted: BTreeSet<MachineId> = record
-            .bootstrap()
-            .iter()
-            .map(|machine| machine.id)
-            .collect();
-        self.bootstrap_peers
-            .retain(|peer| accepted.contains(&peer.machine_id));
-        let listed = snapshot
-            .observations
-            .iter()
-            .filter(|machine| record.accepts_machine(machine))
-            .map(|machine| machine.id)
-            .collect::<BTreeSet<_>>();
-        let Some(planned) = snapshot_peers(
-            &self.machine.id,
-            snapshot,
-            |machine| listed.contains(&machine.id),
-            &self.bootstrap_peers,
-            record.phase() == LocalMachinePhase::Joining,
-            held_another_machine,
-        ) else {
+        let Some(planned) = snapshot_peers(&record, &snapshot) else {
             return Ok(true);
         };
         let host = self.wireguard.read_interface_data()?;
-        let set = match held_another_machine {
-            false => PeerSet::Bootstrap,
-            true => {
-                let mut answered = listed;
-                let unlisted = record.unlisted_trusted_machines(
-                    |key| host.peers.contains_key(&Key::new(key.0)),
-                    &answered,
-                );
-                match replicated.removed_machines(&unlisted).await {
-                    Ok(removed) => answered.extend(removed),
-                    Err(error) => {
-                        eprintln!(
-                            "failed to read which Machines this Corrosion store removed: {error}",
-                            error = ployz_core::error_chain::inline(&error),
-                        );
-                        return Ok(false);
-                    }
-                }
-                PeerSet::Snapshot { answered }
-            }
-        };
         if !local.record().peers_as(&record) {
             return Ok(false);
         }
@@ -577,7 +478,8 @@ impl NetworkPlane {
         let previous = std::mem::take(&mut self.endpoint_peers);
         let (planned, roamed_while_away) =
             rebuild_selections(planned, previous, &host.peers, selected, now);
-        let applied = self.apply_peers(&planned, &set, &record)?;
+        let applied = self.apply_peers(&planned, &PeerSet::Snapshot, &record)?;
+        self.bootstrap_peers.clear();
         let routed = applied
             .routed
             .inspect_err(|error| {
@@ -654,7 +556,7 @@ impl NetworkPlane {
             .collect::<Vec<_>>();
         let host = self.wireguard.read_interface_data()?;
         let changes = peer_changes(&host.peers, &wg_peers, set, |key| {
-            record.keeps_unlisted_peer(&WireGuardPublicKey(key.as_array()), set.answered())
+            record.keeps_unlisted_peer(&WireGuardPublicKey(key.as_array()))
         });
         for peer in &changes.updates {
             self.wireguard.configure_peer(peer)?;
