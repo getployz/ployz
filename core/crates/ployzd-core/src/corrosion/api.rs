@@ -166,12 +166,16 @@ impl ApiClient {
         .await
     }
 
-    pub(super) async fn stamp(&self) -> Result<(u64, i64), Error> {
+    pub(super) async fn stamp(&self) -> Result<Vec<i64>, Error> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Handle::Memory(fixture) = &self.0 {
+            return fixture.with(|db| Ok(vec![i64::try_from(db.total_changes()).map_err(failed)?]));
+        }
         self.run(|db| {
-            let other = db
-                .pragma_query_value(None, "data_version", |r| r.get(0))
-                .map_err(failed)?;
-            Ok((db.total_changes(), other))
+            let mut query = db.prepare_cached("SELECT revision FROM versions ORDER BY owner")?;
+            Ok(query
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?)
         })
         .await
     }

@@ -214,7 +214,7 @@ struct Session {
     admin: AdminClient,
     inputs: ProjectionInputs,
     addresses: Vec<(ployz_core::MachineId, ployz_core::ManagementAddress)>,
-    version: (u64, i64),
+    version: Vec<i64>,
 }
 
 impl Session {

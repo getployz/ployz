@@ -137,16 +137,20 @@ signatures and clocks. The approved Machine group is trusted with the same
 replicated certificate material as before. No CLI visitor subscribes to this
 topic. Never give these peer keys to a reader or to Cloud.
 
+One SQLite file holds the live catalog and Waypost's version counters.
+Waypost commits the publication receipt and changed entries in the same
+transaction. A restart can publish the latest view even after a failed
+attempt. A failed transaction leaves no pending batch to replay. DNS,
+ingress and runtime watchers follow committed owner revisions, so a
+partial delivery cannot expose half an inventory.
+
 The experiment fixes the group at migration. It refuses to reorder membership,
-change identity, or replace a missing provisioned catalog. It detects a
-mismatch between the last advertised summary and the replica store, even
-after further local edits. Before advertising, the publisher durably reserves
-the exact bytes. After a crash it repeats that batch before sending new edits.
-A mismatched store stops replication. Restoring both stores together can rewind
-both counters. In that case stop replication, reconcile
-against the other Machines and use a new mesh identity under supervision.
-There is no automatic recovery for such a restore, change of membership,
-or rotation of recovery keys in this experiment.
+change identity or replace a missing provisioned catalog. A mismatch between
+the receipt and the stored publication stops replication. Restoring the
+entire file can rewind both counters together. Stop replication, reconcile
+against the other Machines and use a new mesh identity under supervision in
+that case. The experiment has no automatic recovery for a complete restore,
+membership change or recovery key rotation.
 
 Check the model and the real SQLite transactions from `core/`.
 
@@ -216,6 +220,6 @@ restart on every participant under continuous DNS and HTTP probes. A new `verify
 This experiment requires a pinned group of existing servers. It refuses to
 change membership, version, backup destination or sealing keys. The local
 verification operator controls the guests out of band. The pilot has no
-customer installer, rollback of both stores, automated recovery of the
+customer installer, rollback of the live database, automated recovery of the
 operator identity, or enrollment path for a new server. Run
 `scripts/verify-cluster down "$run"` when the disposable fixture is finished.

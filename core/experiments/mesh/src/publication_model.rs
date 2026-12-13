@@ -1,14 +1,14 @@
-//! One bit per daemon edit. A later snapshot must include the same history
-//! prefix, even if a restored catalog has caught up to a higher counter.
-use super::consistent;
+//! A single database commits a new head and the owner's changed entries.
+//! An interrupted transaction exposes its previous state or its new state.
+//! Model a partial restore of either table as a fault. Restoring the entire
+//! database needs a supervised change of identity.
 use stateright::{Checker, HasDiscoveries, Model, Property};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Default, Debug, Hash, PartialEq, Eq)]
 struct Catalog {
     edits: u8,
-    last: Option<u8>,
-    reserved: Option<u8>,
+    advertised: Option<u8>,
 }
 
 #[derive(Clone, Copy, Default, Debug, Hash, PartialEq, Eq)]
@@ -31,16 +31,13 @@ struct State {
     peer: Packet,
     edits: u8,
     backup: Option<Backup>,
-    replayed: bool,
     contradicted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Edit,
-    Reserve,
     Publish,
-    Acknowledge,
     SaveStore,
     SaveCatalog,
     Restore,
@@ -48,9 +45,9 @@ enum Action {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Publisher {
-    Exact,
+    Atomic,
     CounterOnly,
-    RebuildAfterLoss,
+    CrashBetweenCommits,
 }
 
 const SAME: &str = "the same sequence never carries different data or a forked edit history";
@@ -64,30 +61,16 @@ impl Model for Publisher {
 
     fn actions(&self, _: &State, out: &mut Vec<Action>) {
         use Action::*;
-        out.extend([
-            Edit,
-            Reserve,
-            Publish,
-            Acknowledge,
-            SaveStore,
-            SaveCatalog,
-            Restore,
-        ]);
+        out.extend([Edit, Publish, SaveStore, SaveCatalog, Restore]);
     }
 
     fn next_state(&self, s: &State, action: Action) -> Option<State> {
         use Action::*;
         let mut next = *s;
-        let Catalog {
-            edits,
-            last,
-            reserved,
-        } = s.catalog;
-        let latest = s.store.contents.unwrap_or(0).count_ones();
-        let valid = consistent(last, reserved, s.store.contents)
+        let Catalog { edits, advertised } = s.catalog;
+        let valid = advertised == s.store.contents
             || (*self == Self::CounterOnly
-                && latest < edits.count_ones()
-                && latest >= last.unwrap_or(0).count_ones());
+                && s.store.contents.unwrap_or(0).count_ones() < edits.count_ones());
         match action {
             Edit if s.edits < 4 => {
                 next.catalog.edits |= 1 << s.edits;
@@ -103,34 +86,21 @@ impl Model for Publisher {
                 }
                 next.backup = Some(Backup::Restored);
             }
-            Reserve if valid && reserved.is_none() && last != Some(edits) => {
-                next.catalog.reserved = Some(edits);
-            }
-            Publish if valid => {
-                let mut payload = reserved?;
-                if s.store.contents == reserved {
-                    return None;
-                }
-                if *self == Self::RebuildAfterLoss && s.backup == Some(Backup::Restored) {
-                    payload = edits;
-                }
+            Publish if valid && s.store.contents != Some(edits) => {
                 next.store = Packet {
                     seq: s.store.seq + 1,
-                    contents: Some(payload),
+                    contents: Some(edits),
                 };
-                if next.store.seq == s.peer.seq && next.store == s.peer {
-                    next.replayed = true;
-                } else if next.store.seq <= s.peer.seq
-                    || s.peer.contents.is_some_and(|old| old & payload != old)
+                if *self != Self::CrashBetweenCommits {
+                    next.catalog.advertised = Some(edits);
+                }
+                if next.store != s.peer
+                    && (next.store.seq <= s.peer.seq
+                        || s.peer.contents.is_some_and(|old| old & edits != old))
                 {
                     next.contradicted = true;
-                } else {
-                    next.peer = next.store;
                 }
-            }
-            Acknowledge if reserved.is_some() && s.store.contents == reserved => {
-                next.catalog.last = reserved;
-                next.catalog.reserved = None;
+                next.peer = next.store;
             }
             _ => return None,
         }
@@ -140,18 +110,17 @@ impl Model for Publisher {
     fn properties(&self) -> Vec<Property<Self>> {
         vec![
             Property::always(SAME, |_, s: &State| !s.contradicted),
-            Property::sometimes("replay and advance", |_, s: &State| {
-                s.replayed
+            Property::sometimes("restore and advance", |_, s: &State| {
+                s.backup == Some(Backup::Restored)
                     && s.peer.seq >= 2
-                    && s.catalog.reserved.is_none()
-                    && s.catalog.last == Some(s.catalog.edits)
+                    && s.catalog.advertised == Some(s.catalog.edits)
             }),
         ]
     }
 }
 
 #[test]
-fn edits_and_single_store_recovery_preserve_each_issued_sequence() {
+fn edits_and_single_table_recovery_preserve_each_issued_sequence() {
     let explore = |policy: Publisher| {
         policy
             .checker()
@@ -159,10 +128,10 @@ fn edits_and_single_store_recovery_preserve_each_issued_sequence() {
             .spawn_bfs()
             .join()
     };
-    let checker = explore(Publisher::Exact);
+    let checker = explore(Publisher::Atomic);
     println!("{} distinct restart states", checker.unique_state_count());
     checker.assert_properties();
-    for broken in [Publisher::CounterOnly, Publisher::RebuildAfterLoss] {
+    for broken in [Publisher::CounterOnly, Publisher::CrashBetweenCommits] {
         assert!(explore(broken).discovery(SAME).is_some());
     }
 }

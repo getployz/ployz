@@ -536,6 +536,21 @@ fn receipts_keep_the_first_admission_even_after_a_later_republication() -> Resul
     Ok(())
 }
 
+async fn publisher(dir: &Path, owner: &Member) -> Result<(waypost::Node, iroh::Endpoint)> {
+    let ep = waypost::direct::endpoint(
+        ployz_mesh_lab::cutover::key(dir)?,
+        "127.0.0.1:0".parse()?,
+        None,
+    )
+    .await?;
+    let node = waypost::Node::attach_database(
+        catalog::connect(&dir.join(catalog::DATABASE))?,
+        &owner.id,
+        ep.clone(),
+    )?;
+    Ok((node, ep))
+}
+
 #[tokio::test]
 async fn neither_half_of_an_owners_store_can_be_rewound_on_its_own() -> Result<()> {
     let lab = active()?;
@@ -543,45 +558,40 @@ async fn neither_half_of_an_owners_store_can_be_rewound_on_its_own() -> Result<(
     let plan = Plan::load(one)?;
     let owner = &plan.own(one)?.member;
     run(one, "provision")?;
-    let node = waypost::Node::bind(
-        &one.join("replicas"),
-        &owner.id,
-        ployz_mesh_lab::cutover::key(one)?,
-        "127.0.0.1:0".parse()?,
-    )
-    .await?;
+    let (node, ep) = publisher(one, owner).await?;
     let mut db = catalog::connect(&one.join(catalog::DATABASE))?;
     let old = catalog::snapshot(&db, owner)?.1;
-    let recovered = one.join("earlier.db");
-    catalog::publish(&db, owner, &node)?;
-    db.execute("VACUUM INTO ?1", [recovered.to_str().unwrap()])?;
+    catalog::publish(owner, &node)?;
+    db.execute_batch("CREATE TEMP TABLE earlier AS SELECT * FROM local")?;
     catalog::edit(&mut db, |tx| {
         tx.execute("INSERT INTO cluster VALUES('name','current')", [])?;
         Ok(())
     })?;
-    let newer = catalog::publish(&db, owner, &node)?;
-    assert_eq!(catalog::publish(&db, owner, &node)?, newer);
-    let mut earlier = catalog::connect(&recovered)?;
-    assert!(
-        catalog::publish(&earlier, owner, &node).is_err(),
-        "an old catalog replaced the latest publication"
-    );
+    let newer = catalog::publish(owner, &node)?;
+    assert_eq!(catalog::publish(owner, &node)?, newer);
+    let current = catalog::snapshot(&db, owner)?.1;
+    db.execute_batch(
+        "UPDATE local SET advertised=(SELECT advertised FROM earlier);
+                      UPDATE versions SET revision=1 WHERE owner=(SELECT id FROM local);
+                      DELETE FROM cluster WHERE key='name';
+                      DELETE FROM facts WHERE name='name'",
+    )?;
+    assert!(catalog::publish(owner, &node).is_err());
     for sql in [
         "INSERT INTO cluster VALUES('name','rewound')",
         "INSERT INTO cluster VALUES('doors','[]')",
     ] {
-        catalog::edit(&mut earlier, |tx| {
+        catalog::edit(&mut db, |tx| {
             tx.execute(sql, [])?;
             Ok(())
         })?;
     }
-    assert!(catalog::revision(&earlier)? > newer);
-    assert!(catalog::publish(&earlier, owner, &node).is_err());
+    assert!(catalog::revision(&db)? > newer);
+    assert!(catalog::publish(owner, &node).is_err());
+    db.execute("UPDATE local SET advertised=?1", [&current["summary"]])?;
     node.replace(catalog::TOPIC, &old)?;
-    assert!(
-        catalog::publish(&db, owner, &node).is_err(),
-        "an old replica database reused sequence numbers"
-    );
+    assert!(catalog::publish(owner, &node).is_err());
+    ep.close().await;
     Ok(())
 }
 
@@ -613,57 +623,80 @@ fn an_unreadable_volume_prevents_a_receipt_before_commit() -> Result<()> {
 }
 
 #[tokio::test]
-async fn restart_delivers_the_reserved_bytes_before_later_edits() -> Result<()> {
+async fn restart_preserves_the_last_publication_and_advances_past_new_edits() -> Result<()> {
     let lab = active()?;
     let [dir, _] = &lab.servers;
     let plan = Plan::load(dir)?;
     let owner = &plan.own(dir)?.member;
     run(dir, "provision")?;
-    let path = dir.join(catalog::DATABASE);
-    let node = waypost::Node::bind(
-        &dir.join("replicas"),
-        &owner.id,
-        ployz_mesh_lab::cutover::key(dir)?,
-        "127.0.0.1:0".parse()?,
-    )
-    .await?;
-    let mut db = catalog::connect(&path)?;
-    catalog::publish(&db, owner, &node)?;
-    let header = || {
-        node.get(&owner.id, catalog::TOPIC, "summary")
-            .map(|c| c.expect("missing publication"))
+    let mut db = catalog::connect(&dir.join(catalog::DATABASE))?;
+    let (node, ep) = publisher(dir, owner).await?;
+    let revision = catalog::publish(owner, &node)?;
+    let header = node.get(&owner.id, catalog::TOPIC, "summary")?.unwrap();
+    drop(node);
+    ep.close().await;
+    let (node, ep) = publisher(dir, owner).await?;
+    assert_eq!(catalog::publish(owner, &node)?, revision);
+    assert_eq!(
+        node.get(&owner.id, catalog::TOPIC, "summary")?,
+        Some(header.clone())
+    );
+    drop(node);
+    ep.close().await;
+    catalog::edit(&mut db, |tx| {
+        tx.execute("INSERT INTO cluster VALUES('name','second')", [])?;
+        Ok(())
+    })?;
+    let (node, ep) = publisher(dir, owner).await?;
+    assert!(catalog::publish(owner, &node)? > revision);
+    assert!(
+        node.get(&owner.id, catalog::TOPIC, "summary")?
+            .unwrap()
+            .version
+            > header.version
+    );
+    assert!(
+        node.get(&owner.id, catalog::TOPIC, "f/cluster/name")?
+            .unwrap()
+            .value
+            .contains("second")
+    );
+    ep.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_inventory_does_not_prevent_later_valid_publications() -> Result<()> {
+    let lab = active()?;
+    let [dir, _] = &lab.servers;
+    let plan = Plan::load(dir)?;
+    let owner = &plan.own(dir)?.member;
+    run(dir, "provision")?;
+    let (node, ep) = publisher(dir, owner).await?;
+    let mut db = catalog::connect(&dir.join(catalog::DATABASE))?;
+    catalog::publish(owner, &node)?;
+    let before = node.get(&owner.id, catalog::TOPIC, "summary")?;
+    let update = |db: &mut Connection, value: &str| {
+        catalog::edit(db, |tx| {
+            tx.execute(
+                "INSERT OR REPLACE INTO cluster VALUES('proxy:'||(SELECT id FROM local),?1)",
+                [value],
+            )?;
+            Ok(())
+        })
     };
-    for delivered in [true, false] {
-        catalog::edit(&mut db, |tx| {
-            tx.execute("INSERT OR REPLACE INTO cluster VALUES('name','first')", [])?;
-            Ok(())
-        })?;
-        let (reserved, rows) = catalog::publication(&db, owner)?;
-        if delivered {
-            node.replace(catalog::TOPIC, &rows)?;
-        }
-        let before = header()?.version;
-        drop(db);
-        db = catalog::connect(&path)?;
-        catalog::edit(&mut db, |tx| {
-            tx.execute("UPDATE cluster SET value='second' WHERE key='name'", [])?;
-            Ok(())
-        })?;
-        assert!(catalog::publish(&db, owner, &node).is_err());
-        catalog::resume(&db, owner, &node)?;
-        catalog::resume(&db, owner, &node)?;
-        let replayed = header()?.version;
-        assert_eq!(replayed == before, delivered);
-        let received: catalog::Entries = node
-            .changes(catalog::TOPIC, 0, None)
-            .await?
-            .changes
-            .into_iter()
-            .map(|c| (c.key, c.value))
-            .collect();
-        assert_eq!(received, rows);
-        assert!(catalog::publish(&db, owner, &node)? > reserved);
-        assert!(header()?.version > replayed);
-    }
+    update(&mut db, &"x".repeat(4 << 20))?;
+    assert!(
+        catalog::publish(owner, &node)
+            .unwrap_err()
+            .to_string()
+            .contains("oversize")
+    );
+    assert_eq!(node.get(&owner.id, catalog::TOPIC, "summary")?, before);
+    update(&mut db, "small")?;
+    catalog::publish(owner, &node)?;
+    let current = node.get(&owner.id, catalog::TOPIC, "summary")?;
+    assert_ne!(current, before);
+    ep.close().await;
     Ok(())
 }

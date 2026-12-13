@@ -468,7 +468,7 @@ fn sealing_key_value(
 }
 
 impl ReplicatedStore {
-    pub(crate) async fn stamp(&self) -> Result<(u64, i64), Error> {
+    pub(crate) async fn stamp(&self) -> Result<Vec<i64>, Error> {
         self.api.stamp().await
     }
 

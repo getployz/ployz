@@ -98,7 +98,7 @@ pub(crate) fn stage(db: &Connection, plan: &Plan, owner: &str) -> Result<()> {
              INSERT INTO containers(id,container,machine_id) SELECT id,container,machine_id FROM old.containers;
              INSERT INTO volumes SELECT machine_id,name,volume FROM old.volumes;
              CREATE TABLE removed AS SELECT id FROM old.machines__crsql_pks WHERE id NOT IN (SELECT id FROM machines);
-             CREATE TABLE local(id TEXT PRIMARY KEY, binding TEXT NOT NULL, advertised TEXT, pending TEXT);
+             CREATE TABLE local(id TEXT PRIMARY KEY, binding TEXT NOT NULL, advertised TEXT);
              CREATE TABLE versions(owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, digest TEXT);
              CREATE TABLE facts(kind TEXT, name TEXT, writer TEXT NOT NULL, revision INTEGER NOT NULL, value,
                                 PRIMARY KEY(kind,name));
@@ -106,7 +106,7 @@ pub(crate) fn stage(db: &Connection, plan: &Plan, owner: &str) -> Result<()> {
              CREATE TRIGGER frozen_removal BEFORE DELETE ON machines BEGIN SELECT RAISE(ABORT,'fixed roster'); END;",
         )?;
     db.execute(
-        "INSERT INTO local VALUES(?1,?2,NULL,NULL)",
+        "INSERT INTO local VALUES(?1,?2,NULL)",
         (owner, plan.digest()?),
     )?;
     db.execute("INSERT INTO versions VALUES(?1,1,NULL)", [owner])?;
@@ -472,9 +472,15 @@ fn retain(db: &Connection, kind: &str, name: &str, new: &Register) -> Result<boo
 
 pub fn snapshot(db: &Connection, member: &Member) -> Result<(i64, Entries)> {
     let tx = db.unchecked_transaction()?;
-    let owner = identity(&tx)?;
+    let view = read_snapshot(&tx, member)?;
+    tx.commit()?;
+    Ok(view)
+}
+
+fn read_snapshot(tx: &Transaction<'_>, member: &Member) -> Result<(i64, Entries)> {
+    let owner = identity(tx)?;
     ensure!(member.id == owner, "publishing as a different Machine");
-    let mut entries = inventory(&tx, member)?;
+    let mut entries = inventory(tx, member)?;
     for row in tx
         .prepare("SELECT kind,name,writer,revision,value FROM facts")?
         .query_map([], |r| {
@@ -492,9 +498,8 @@ pub fn snapshot(db: &Connection, member: &Member) -> Result<(i64, Entries)> {
         let (kind, name, reg) = row?;
         entries.insert(format!("f/{kind}/{name}"), serde_json::to_string(&reg)?);
     }
-    let revision = revision(&tx)?;
-    let binding = binding(&tx)?;
-    tx.commit()?;
+    let revision = revision(tx)?;
+    let binding = binding(tx)?;
     let summary = Summary {
         binding,
         revision,
@@ -639,92 +644,32 @@ pub fn only_local_writes(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Reserve the exact batch before exposing any of it to peers. An edit
-/// during a crash must not get a sequence number the peer has already seen.
-pub fn publication(db: &Connection, member: &Member) -> Result<(i64, Entries)> {
-    let (version, entries) = snapshot(db, member)?;
-    let last: Option<String> = db.query_row("SELECT advertised FROM local", [], |r| r.get(0))?;
-    if let Some(record) = &last {
-        if record == &entries[INDEX] {
-            return Ok((version, entries));
-        }
-        let previous: Summary = serde_json::from_str(record)?;
+/// Keep the advertised head and the owner sequence in one commit.
+pub fn publish(member: &Member, node: &waypost::Node) -> Result<i64> {
+    ensure!(member.id == node.name(), "misbound replica");
+    node.publish(TOPIC, |tx, current| {
+        let advertised: Option<String> =
+            tx.query_row("SELECT advertised FROM local", [], |r| r.get(0))?;
+        let actual = current.get(INDEX).filter(|v| !v.deleted).map(|v| &v.value);
         ensure!(
-            previous.binding == binding(db)? && previous.revision < version,
-            "different publication at an old revision"
+            actual == advertised.as_ref(),
+            "restored store requires supervised recovery"
         );
-    }
-    ensure!(
-        db.execute(
-            "UPDATE local SET pending=?1 WHERE pending IS NULL AND advertised IS ?2",
-            (serde_json::to_string(&entries)?, last),
-        )? == 1,
-        "interrupted publication requires replay"
-    );
-    Ok((version, entries))
+        let (version, entries) = read_snapshot(tx, member)?;
+        if actual != entries.get(INDEX) {
+            if let Some(record) = actual {
+                let previous: Summary = serde_json::from_str(record)?;
+                ensure!(
+                    previous.binding == binding(tx)? && previous.revision < version,
+                    "different publication at an old revision"
+                );
+            }
+            tx.execute("UPDATE local SET advertised=?1", [&entries[INDEX]])?;
+        }
+        Ok((version, entries))
+    })
 }
 
-fn complete(db: &Connection, entries: &Entries) -> Result<()> {
-    ensure!(
-        db.execute(
-            "UPDATE local SET advertised=?1,pending=NULL WHERE pending=?2",
-            (&entries[INDEX], serde_json::to_string(entries)?)
-        )? == 1,
-        "concurrent replica writer"
-    );
-    Ok(())
-}
-
-fn consistent<T: Eq>(last: Option<T>, reserved: Option<T>, actual: Option<T>) -> bool {
-    actual == last || (reserved.is_some() && actual == reserved)
-}
-
-fn checkpoint(
-    db: &Connection,
-    member: &Member,
-    node: &waypost::Node,
-) -> Result<(Option<String>, Option<Entries>)> {
-    ensure!(
-        member.id == node.name() && identity(db)? == member.id,
-        "misbound replica"
-    );
-    let (advertised, pending): (Option<String>, Option<String>) =
-        db.query_row("SELECT advertised,pending FROM local", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?;
-    let actual = node.get(node.name(), TOPIC, INDEX)?.map(|c| c.value);
-    let intent: Option<Entries> = pending.as_deref().map(serde_json::from_str).transpose()?;
-    ensure!(
-        consistent(
-            advertised.as_ref(),
-            intent.as_ref().and_then(|rows| rows.get(INDEX)),
-            actual.as_ref(),
-        ),
-        "restored store requires supervised recovery"
-    );
-    Ok((actual, intent))
-}
-
-/// Called before opening a peer connection. Replacing with the same bytes
-/// is a no-op if the crash came just after Waypost accepted the batch.
-pub fn resume(db: &Connection, member: &Member, node: &waypost::Node) -> Result<()> {
-    if let (_, Some(entries)) = checkpoint(db, member, node)? {
-        node.replace(TOPIC, &entries)?;
-        complete(db, &entries)?;
-    }
-    Ok(())
-}
-
-pub fn publish(db: &Connection, member: &Member, node: &waypost::Node) -> Result<i64> {
-    let (actual, pending) = checkpoint(db, member, node)?;
-    ensure!(pending.is_none(), "interrupted publication requires replay");
-    let (version, entries) = publication(db, member)?;
-    if actual.as_ref() != entries.get(INDEX) {
-        node.replace(TOPIC, &entries)?;
-        complete(db, &entries)?;
-    }
-    Ok(version)
-}
 #[cfg(test)]
 #[path = "catalog_model.rs"]
 mod model;

@@ -108,11 +108,11 @@ pub async fn serve(
             .all(|peer| peer.addr == SocketAddr::new(IpAddr::V6(address(peer).0), 7570)),
         "pilot requires the dedicated WireGuard socket"
     );
-    let store = dir.join("live/replicas");
     let mut db = catalog::connect(&dir.join(catalog::DATABASE))?;
     catalog::check_binding(dir, &plan, &db)?;
+    let writer = catalog::connect(&dir.join(catalog::DATABASE))?;
     let ep = waypost::direct::endpoint(cutover::key(dir)?, own.addr, None).await?;
-    let node = match Node::attach(&store, &own.member.id, ep.clone()) {
+    let node = match Node::attach_database(writer, &own.member.id, ep.clone()) {
         Ok(node) => node,
         Err(e) => {
             ep.close().await;
@@ -137,8 +137,7 @@ async fn replicate(
     node: &Node,
     sample_path: &Path,
 ) -> Result<()> {
-    catalog::resume(db, &own.member, node)?;
-    let mut published = catalog::publish(db, &own.member, node)?;
+    let mut published = catalog::publish(&own.member, node)?;
     node.set_peers(
         plan.peers
             .iter()
@@ -171,7 +170,7 @@ async fn replicate(
                     }
                 }
                 if catalog::revision(db)? != published {
-                    published = catalog::publish(db, &own.member, node)?;
+                    published = catalog::publish(&own.member, node)?;
                 }
             }
             batch = node.changes(catalog::TOPIC, cursor, members.as_deref()) => {

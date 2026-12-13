@@ -1,5 +1,4 @@
-//! Each process owns one connection. SQLite increments data_version for a
-//! commit by another connection and total_changes for this connection.
+//! Wake on a committed owner view. Incoming Waypost fragments share the database.
 use super::{ApiClient, Error, ReplicatedStore};
 use std::time::Duration;
 use tokio::time::{self, MissedTickBehavior};
@@ -7,7 +6,7 @@ use tokio_util::sync::CancellationToken;
 
 pub struct Subscription {
     client: ApiClient,
-    last: Option<(u64, i64)>,
+    last: Option<Vec<i64>>,
     check: time::Interval,
 }
 
@@ -29,7 +28,8 @@ impl Subscription {
         loop {
             self.check.tick().await;
             let stamp = self.client.stamp().await?;
-            if self.last.replace(stamp) != Some(stamp) {
+            if self.last.as_ref() != Some(&stamp) {
+                self.last = Some(stamp);
                 return Ok(());
             }
         }
