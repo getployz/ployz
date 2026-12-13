@@ -55,6 +55,8 @@ struct BoundIntent {
     handovers: Vec<HostnameHandover>,
     volume_handovers: Vec<VolumeHandover>,
     retiring: Vec<QualifiedService>,
+    would_remove: Vec<QualifiedService>,
+    prune_refusal: Option<PruneRefusal>,
 }
 
 /// A hostname this Deploy moves between two Services it applies: `from` publishes it
@@ -722,7 +724,8 @@ pub(super) fn prepare_namespace_removal(
     volumes: VolumeFate,
 ) -> Result<DeployPlan, PlanError> {
     let intent = DeployIntent::apply_all(namespace.clone(), [], PlanOptions::default());
-    let mut planned = plan_operations(&intent, snapshot)?;
+    let services = snapshot.services_in(namespace);
+    let mut planned = plan_operations(&intent, snapshot, &services)?;
     if volumes == VolumeFate::Destroy && planned.prune_refusal.is_none() {
         let first = planned.operations.len();
         planned
@@ -758,7 +761,7 @@ pub(super) fn prepare_namespace_removal(
             _ => {}
         }
     }
-    Ok(seal_plan(planned, snapshot, namespace))
+    Ok(seal_plan(planned, snapshot, namespace, &services))
 }
 
 /// Data Loss implied by a Namespace-removal preview.
@@ -816,12 +819,10 @@ pub fn plan_deploy(
     intent: &DeployIntent,
     snapshot: &DeploySnapshot,
 ) -> Result<DeployPlan, PlanError> {
-    Ok(admit(intent, snapshot, plan_operations(intent, snapshot)?))
-}
-
-fn admit(intent: &DeployIntent, snapshot: &DeploySnapshot, mut planned: Planned) -> DeployPlan {
+    let services = snapshot.services_in(&intent.namespace);
+    let mut planned = plan_operations(intent, snapshot, &services)?;
     let budgets = std::mem::take(&mut planned.volumes.budgets);
-    let mut plan = seal_plan(planned, snapshot, &intent.namespace);
+    let mut plan = seal_plan(planned, snapshot, &intent.namespace, &services);
     plan.registry_logins.clone_from(&intent.registry_logins);
     plan.facts.asked = asked_snapshots(intent, snapshot);
     plan.facts.volume_names.clone_from(&intent.volume_names);
@@ -839,7 +840,7 @@ fn admit(intent: &DeployIntent, snapshot: &DeploySnapshot, mut planned: Planned)
         }
     }
     plan.preview.storage = budgets;
-    plan
+    Ok(plan)
 }
 
 /// What brings back one ingress Server's Ingress Proxy.
@@ -930,15 +931,13 @@ pub fn without_departed(
 /// so every copy no operation names stays where it is.
 fn placed_on(
     planned: &Planned,
-    snapshot: &DeploySnapshot,
-    namespace: &Namespace,
+    observed: &[ServiceObservation],
 ) -> BTreeMap<ServiceName, BTreeSet<MachineId>> {
     let named: BTreeSet<ContainerId> = planned
         .operations
         .iter()
         .filter_map(DeployOperation::container_id)
         .collect();
-    let observed = snapshot.services_in(namespace);
     planned
         .groups
         .iter()
@@ -1015,8 +1014,7 @@ fn copy_changes<'a>(
     change
 }
 
-fn moves(planned: &Planned, snapshot: &DeploySnapshot, namespace: &Namespace) -> Vec<CopyMove> {
-    let services = snapshot.services_in(namespace);
+fn moves(planned: &Planned, services: &[ServiceObservation]) -> Vec<CopyMove> {
     let change = copy_changes(
         &planned.operations,
         services.iter().flat_map(|service| &service.containers),
@@ -1040,11 +1038,16 @@ fn moves(planned: &Planned, snapshot: &DeploySnapshot, namespace: &Namespace) ->
     moves
 }
 
-fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace) -> DeployPlan {
+fn seal_plan(
+    planned: Planned,
+    snapshot: &DeploySnapshot,
+    namespace: &Namespace,
+    services: &[ServiceObservation],
+) -> DeployPlan {
     let not_switched = super::cleanup::Handoffs::not_switched(&snapshot.containers);
     let skips_proxy_wait = skips_proxy_wait(&planned.operations, snapshot, namespace);
-    let placed_on = placed_on(&planned, snapshot, namespace);
-    let moves = moves(&planned, snapshot, namespace);
+    let placed_on = placed_on(&planned, services);
+    let moves = moves(&planned, services);
     let preview = DeployPreview {
         storage: Vec::new(),
         namespace: namespace.clone(),
@@ -1206,11 +1209,15 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
     }
 }
 
-fn plan_operations(intent: &DeployIntent, snapshot: &DeploySnapshot) -> Result<Planned, PlanError> {
-    let bound = bind(intent, snapshot)?;
+fn plan_operations(
+    intent: &DeployIntent,
+    snapshot: &DeploySnapshot,
+    services: &[ServiceObservation],
+) -> Result<Planned, PlanError> {
+    let bound = bind(intent, snapshot, services)?;
     let left = left_pending(intent, &bound.requested, snapshot);
     if left.is_empty() {
-        return assemble_plan(intent, bound, snapshot);
+        return assemble_plan(intent, bound, snapshot, services);
     }
     // Placement plans as if these are gone, and each goes before any copy starts.
     // One its removal leaves running still holds its bridge endpoint, which the
@@ -1219,7 +1226,7 @@ fn plan_operations(intent: &DeployIntent, snapshot: &DeploySnapshot) -> Result<P
     let mut rest = snapshot.clone();
     rest.containers
         .retain(|container| !left.contains(&container.container_id));
-    let mut planned = assemble_plan(intent, bound, &rest)?;
+    let mut planned = assemble_plan(intent, bound, &rest, &rest.services_in(&intent.namespace))?;
     let first = planned.operations.len();
     for container in snapshot
         .containers
@@ -1280,9 +1287,21 @@ fn left_pending(
         .collect()
 }
 
-fn bind(intent: &DeployIntent, snapshot: &DeploySnapshot) -> Result<BoundIntent, PlanError> {
+fn bind(
+    intent: &DeployIntent,
+    snapshot: &DeploySnapshot,
+    services: &[ServiceObservation],
+) -> Result<BoundIntent, PlanError> {
     check_removals(intent)?;
-    let retiring = retiring_services(intent, snapshot);
+    let would_remove = obsolete_services(intent, services);
+    let prune_refusal = prune_refusal(intent, &would_remove, snapshot);
+    let retiring = would_remove
+        .iter()
+        .filter(|service| {
+            prune_refusal.is_none() || intent.options.removals.contains(&service.name)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
     let volume_handovers = volume_handovers(intent, snapshot, &retiring)?;
     let handovers = hostname_handovers(intent, snapshot, &retiring, &volume_handovers)?;
     let specs = order_included(
@@ -1314,6 +1333,8 @@ fn bind(intent: &DeployIntent, snapshot: &DeploySnapshot) -> Result<BoundIntent,
         handovers,
         volume_handovers,
         retiring,
+        would_remove,
+        prune_refusal,
     })
 }
 
@@ -1369,40 +1390,20 @@ fn refuse_volume_in_several_regions(spec: &RequestedServiceSpec) -> Result<(), P
 
 fn prune_refusal(
     intent: &DeployIntent,
-    services: &[ServiceObservation],
+    would_remove: &[QualifiedService],
     snapshot: &DeploySnapshot,
 ) -> Option<PruneRefusal> {
     let complete = snapshot.is_observer_complete()
         && (intent.prune_refusal(true).is_some() || snapshot.prune_unread.is_empty());
     intent.prune_refusal(complete).or_else(|| {
         intent.options.admitted_prune.refusal(
-            &obsolete_services(intent, services)
-                .into_iter()
+            &would_remove
+                .iter()
                 .filter(|service| !intent.options.removals.contains(&service.name))
+                .cloned()
                 .collect::<Vec<_>>(),
         )
     })
-}
-
-/// The Services this Deploy retires: what a full Deploy prunes, and the removals it
-/// names. Absence is evidence only in a complete snapshot, so a partial one prunes
-/// nothing. A named removal needs no such evidence: it goes ahead on the Servers the
-/// snapshot observed, and the next full Deploy prunes a copy on one it couldn't check.
-fn retiring_services(intent: &DeployIntent, snapshot: &DeploySnapshot) -> Vec<QualifiedService> {
-    let services = snapshot.services_in(&intent.namespace);
-    let mut retiring = if prune_refusal(intent, &services, snapshot).is_none() {
-        obsolete_services(intent, &services)
-    } else {
-        Vec::new()
-    };
-    for service in &services {
-        if intent.options.removals.contains(&service.identity.name)
-            && !retiring.contains(&service.identity)
-        {
-            retiring.push(service.identity.clone());
-        }
-    }
-    retiring
 }
 
 pub(super) enum MissingListings {
@@ -1780,6 +1781,7 @@ fn assemble_plan(
     intent: &DeployIntent,
     bound: BoundIntent,
     snapshot: &DeploySnapshot,
+    services: &[ServiceObservation],
 ) -> Result<Planned, PlanError> {
     let BoundIntent {
         target,
@@ -1787,11 +1789,9 @@ fn assemble_plan(
         handovers,
         volume_handovers,
         retiring,
+        would_remove,
+        prune_refusal,
     } = bound;
-    let services = snapshot.services_in(&intent.namespace);
-    let retirable = snapshot.services_in(&intent.namespace);
-    let would_remove = obsolete_services(intent, &retirable);
-    let prune_refusal = prune_refusal(intent, &retirable, snapshot);
     let mut warnings = observation::warnings(
         &intent.namespace,
         &requested,
@@ -1829,10 +1829,10 @@ fn assemble_plan(
     let blocks_unmountable = intent.options.mode().blocks_unmountable();
     let mut reservations = PlacementReservations::new(snapshot);
     let mut blocked =
-        volume_plan.reserve_shared(&requested, &services, &mut reservations, &intent.options)?;
+        volume_plan.reserve_shared(&requested, services, &mut reservations, &intent.options)?;
     let mut budget = ServiceBudget {
         volumes: volume_plan,
-        placement: reservations.into_placement(snapshot, &intent.namespace),
+        placement: reservations.into_placement(snapshot, services),
     };
     let mut service_operations = Vec::new();
     let mut waiting = Vec::new();
@@ -1933,7 +1933,7 @@ fn assemble_plan(
             spec,
             &intent.namespace,
             snapshot,
-            &services,
+            services,
             &mut budget,
             &intent.options,
         ) {
@@ -2051,7 +2051,7 @@ fn assemble_plan(
     let mut operations = service_operations;
     let prelude = operations.len() - before_volumes;
     let preserved_volumes = preserved_owned_volumes(&intent.namespace, &target, snapshot);
-    let (removals, tail) = removal_operations(&retirable, &retiring, operations.len());
+    let (removals, tail) = removal_operations(services, &retiring, operations.len());
     operations.extend(removals);
     let mut groups = Vec::new();
     if prelude > 0 {

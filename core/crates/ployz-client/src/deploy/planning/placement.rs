@@ -78,7 +78,7 @@ impl PlacementReservations {
     pub(super) fn into_placement(
         self,
         snapshot: &super::DeploySnapshot,
-        namespace: &Namespace,
+        services: &[ServiceObservation],
     ) -> PlacementState {
         PlacementState {
             unobserved: snapshot
@@ -102,7 +102,7 @@ impl PlacementReservations {
             sockets: HostSockets::from_snapshot(snapshot),
             reservations: self.reservations,
             updaters: self.updaters,
-            hosts: hosts(&snapshot.services_in(namespace)),
+            hosts: hosts(services),
             shared: BTreeMap::new(),
         }
     }
