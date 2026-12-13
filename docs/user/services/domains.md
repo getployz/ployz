@@ -162,6 +162,10 @@ Cloud, where they **Authenticate**, and back to the page they asked for. Members
 organization whose keys your servers trust get in, and stay signed in for 24 hours. Removing a
 member's keys locks them out on their next request.
 
+If the server daemon restarts, the proxy retries the login check for about five seconds.
+If the check is still unavailable, the request fails before it reaches your app. This also
+applies to open paths on that domain.
+
 - **Open paths** stay reachable without signing in, like `/webhook/*` for a service that calls
   your app. A path ending in `/*` covers everything under it. Check **Require login only on
   these paths** to flip it: the list becomes **Login paths**, and only those ask for the login,
