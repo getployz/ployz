@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use ployz_core::baton::{
-    BatonHanded, BatonReceipt, Landing, MirrorAsk, Mount, Record, VolumeMirror, VolumeMirrors,
+    BatonHanded, BatonReceipt, Landing, MirrorAsk, Mount, Record, VolumeMirrors,
 };
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{BatonAsk, BatonHandRequest, MirrorVolumeRequest};
@@ -172,13 +172,13 @@ async fn pull<C: MachineOperations>(
     cancellation: &CancellationToken,
 ) -> Result<(Duration, Option<SnapshotGuid>), Pulled> {
     let began = Instant::now();
-    let ask = || async {
+    let ask = async |ask| {
         let answer = client
             .mirror_volume(
                 &hand_over.from,
                 MirrorVolumeRequest {
                     name: hand_over.old_volume.clone(),
-                    ask: MirrorAsk::Pull { to, slot },
+                    ask,
                     approval: None,
                 },
             )
@@ -186,21 +186,29 @@ async fn pull<C: MachineOperations>(
             .map_err(Pulled::Call)?;
         mirror::listed(answer, to, slot).ok_or(Pulled::Gone)
     };
-    let newest = |mirror: &VolumeMirror| mirror.newest.as_ref().map(|newest| newest.guid);
-    let first = ask().await?;
-    let before = newest(&first);
-    let mut seen = first;
+    let mut seen = ask(MirrorAsk::Pull { to, slot }).await?;
+    let before = seen.newest.as_ref().map(|point| point.guid);
+    let target = seen.pulling.clone();
     loop {
         mirror::check_pull(&seen).map_err(|why| Pulled::Failed(why.message))?;
-        let landed = newest(&seen);
-        if seen.pulling.is_none() || landed != before {
-            return Ok((began.elapsed(), landed));
+        let landed = seen.newest.as_ref();
+        if target.is_none()
+            || landed.is_some_and(|point| {
+                Some(&point.name) == target.as_ref() || Some(point.guid) != before
+            })
+        {
+            return Ok((began.elapsed(), landed.map(|point| point.guid)));
+        }
+        if seen.pulling.is_none() {
+            return Err(Pulled::Failed(
+                "the receive stopped before a new point landed".to_owned(),
+            ));
         }
         tokio::select! {
             () = cancellation.cancelled() => return Err(Pulled::Cancelled),
             () = tokio::time::sleep(POLL) => {}
         }
-        seen = ask().await?;
+        seen = ask(MirrorAsk::List).await?;
     }
 }
 
@@ -972,3 +980,7 @@ async fn keep_mirror<C: MachineOperations>(
     }
     Some(name_of(shared, hand_over.from))
 }
+
+#[cfg(test)]
+#[path = "hand_over_tests.rs"]
+mod tests;
