@@ -898,27 +898,29 @@ pub(crate) struct Pool {
 struct PoolState {
     channels: HashMap<SocketAddr, Pooled>,
     sweeping: bool,
-    next_generation: u64,
 }
 
 struct Pooled {
-    channel: Channel,
-    generation: u64,
-    leases: usize,
+    channel: Arc<Channel>,
     idle_since: Instant,
 }
 
-struct Lease {
-    pool: Pool,
+impl Pooled {
+    fn expires(&self) -> Option<Instant> {
+        (Arc::strong_count(&self.channel) == 1).then(|| self.idle_since + IDLE)
+    }
+}
+
+struct Lease<'a> {
+    pool: &'a Pool,
     address: SocketAddr,
-    generation: u64,
-    channel: Channel,
+    channel: Arc<Channel>,
+    reusable: bool,
 }
 
 impl Pool {
-    fn lease(&self, address: SocketAddr) -> Result<Lease, tonic::transport::Error> {
+    fn lease(&self, address: SocketAddr) -> Result<Lease<'_>, tonic::transport::Error> {
         let mut state = lock(&self.inner);
-        let generation = state.next_generation;
         let pooled = match state.channels.entry(address) {
             std::collections::hash_map::Entry::Occupied(pooled) => pooled.into_mut(),
             std::collections::hash_map::Entry::Vacant(vacant) => {
@@ -926,30 +928,22 @@ impl Pool {
                     .connect_timeout(DIAL_BOUND)
                     .connect_lazy();
                 vacant.insert(Pooled {
-                    channel,
-                    generation,
-                    leases: 0,
+                    channel: Arc::new(channel),
                     idle_since: Instant::now(),
                 })
             }
         };
-        pooled.leases += 1;
-        let (channel, generation) = (pooled.channel.clone(), pooled.generation);
-        state.next_generation += 1;
+        let channel = Arc::clone(&pooled.channel);
         if !state.sweeping {
             state.sweeping = true;
             tokio::spawn(self.clone().sweep());
         }
         Ok(Lease {
-            pool: self.clone(),
+            pool: self,
             address,
-            generation,
             channel,
+            reusable: false,
         })
-    }
-
-    fn evict(&self, address: SocketAddr) {
-        lock(&self.inner).channels.remove(&address);
     }
 
     async fn sweep(self) {
@@ -959,7 +953,7 @@ impl Pool {
                 let now = Instant::now();
                 state
                     .channels
-                    .retain(|_, pooled| pooled.leases > 0 || now < pooled.idle_since + IDLE);
+                    .retain(|_, pooled| pooled.expires().is_none_or(|end| now < end));
                 if state.channels.is_empty() {
                     state.sweeping = false;
                     return;
@@ -967,8 +961,7 @@ impl Pool {
                 state
                     .channels
                     .values()
-                    .filter(|pooled| pooled.leases == 0)
-                    .map(|pooled| pooled.idle_since + IDLE)
+                    .filter_map(Pooled::expires)
                     .min()
                     .unwrap_or(now + IDLE)
             };
@@ -982,27 +975,17 @@ impl Pool {
     }
 }
 
-impl Drop for Lease {
+impl Drop for Lease<'_> {
     fn drop(&mut self) {
-        if let Some(pooled) = lock(&self.pool.inner).channels.get_mut(&self.address)
-            && pooled.generation == self.generation
+        let mut state = lock(&self.pool.inner);
+        if let Some(pooled) = state.channels.get_mut(&self.address)
+            && Arc::ptr_eq(&pooled.channel, &self.channel)
         {
-            pooled.leases = pooled.leases.saturating_sub(1);
-            pooled.idle_since = Instant::now();
-        }
-    }
-}
-
-struct EvictUnlessFinished<'pool> {
-    pool: &'pool Pool,
-    address: SocketAddr,
-    finished: bool,
-}
-
-impl Drop for EvictUnlessFinished<'_> {
-    fn drop(&mut self) {
-        if !self.finished {
-            self.pool.evict(self.address);
+            if self.reusable {
+                pooled.idle_since = Instant::now();
+            } else {
+                state.channels.remove(&self.address);
+            }
         }
     }
 }
@@ -1017,12 +1000,6 @@ impl Transport for Pool {
     ) -> Reading {
         let pool = self.clone();
         Box::pin(async move {
-            let lease = pool.lease(address).map_err(|_| AskError::Unreached)?;
-            let mut unfinished = EvictUnlessFinished {
-                pool: &pool,
-                address,
-                finished: false,
-            };
             let payload = op::ReadRoutedCopies::into_request(ReadRoutedCopiesRequest {
                 asked: question,
                 wait_for_change_ms: wait.map(|wait| wait.wait_ms),
@@ -1034,14 +1011,14 @@ impl Transport for Pool {
             if let Some(via) = via {
                 apply_one_target(request.metadata_mut(), &MachineTarget::from(&via));
             }
-            let mut client = MachineRpcClient::new(lease.channel.clone());
+            let mut lease = pool.lease(address).map_err(|_| AskError::Unreached)?;
+            let mut client = MachineRpcClient::new((*lease.channel).clone());
             let answered = client.read_routed_copies(request).await;
             // A status with a source broke here, in the transport; the target sent the rest.
             let broke = answered
                 .as_ref()
                 .is_err_and(|status| std::error::Error::source(status).is_some());
-            unfinished.finished = !broke;
-            drop(unfinished);
+            lease.reusable = !broke;
             let response = match answered {
                 Ok(response) => response,
                 Err(_) if broke => return Err(AskError::Unreached),
