@@ -23,7 +23,8 @@ pub struct ReachPass {
 
 /// The Down Machines and the route a proxy carries between passes.
 pub struct Reach {
-    down: DownMachines,
+    local_id: MachineId,
+    down: BTreeSet<MachineId>,
     /// Kept while no copy of a Service is reachable.
     routed: ProxyRoutes,
 }
@@ -32,21 +33,33 @@ impl Reach {
     #[must_use]
     pub fn new(local_id: MachineId) -> Self {
         Self {
-            down: DownMachines::new(local_id),
+            local_id,
+            down: BTreeSet::new(),
             routed: ProxyRoutes::new(),
         }
     }
 
     pub(crate) fn local_id(&self) -> MachineId {
-        self.down.local_id
+        self.local_id
     }
 
     /// Whether the Down set changed, so the routes may have.
     pub fn update_down(&mut self, loaded: Result<BTreeSet<MachineId>, CorrosionError>) -> bool {
-        self.down.update(loaded)
+        let mut down = loaded.unwrap_or_else(|error| {
+            eprintln!(
+                "cannot tell which Machines are down, routing every Machine: {error}",
+                error = ployz_core::error_chain::inline(&error),
+            );
+            BTreeSet::new()
+        });
+        down.remove(&self.local_id);
+        if self.down == down {
+            return false;
+        }
+        self.down = down;
+        true
     }
 
-    #[cfg(test)]
     pub(crate) fn is_down(&self, machine: &MachineId) -> bool {
         self.down.contains(machine)
     }
@@ -75,7 +88,7 @@ impl Reach {
                 (route.is_empty() || !admitted.is_empty()).then_some((service, admitted))
             })
             .collect();
-        let is_down = |machine: &MachineId| self.down.contains(machine);
+        let is_down = |machine: &MachineId| self.is_down(machine);
         let routes = proxy_routes(&view, is_down, &carried);
         let reachable = reachable_routes(
             &routes,
@@ -92,45 +105,6 @@ impl Reach {
     /// Carry `routes` into the next pass.
     pub fn keep(&mut self, routes: ProxyRoutes) {
         self.routed = routes;
-    }
-}
-
-struct DownMachines {
-    local_id: MachineId,
-    down: Option<BTreeSet<MachineId>>,
-}
-
-impl DownMachines {
-    fn new(local_id: MachineId) -> Self {
-        Self {
-            local_id,
-            down: None,
-        }
-    }
-
-    fn contains(&self, machine: &MachineId) -> bool {
-        *machine != self.local_id
-            && self
-                .down
-                .as_ref()
-                .is_some_and(|down| down.contains(machine))
-    }
-
-    fn update(&mut self, loaded: Result<BTreeSet<MachineId>, CorrosionError>) -> bool {
-        match loaded {
-            Ok(down) if self.down.as_ref() == Some(&down) => false,
-            Ok(down) => {
-                self.down = Some(down);
-                true
-            }
-            Err(error) => {
-                eprintln!(
-                    "failed to load membership for routing; routing every Machine: {error}",
-                    error = ployz_core::error_chain::inline(&error),
-                );
-                self.down.take().is_some_and(|down| !down.is_empty())
-            }
-        }
     }
 }
 
