@@ -26,7 +26,7 @@ pub use built::push_from_machine;
 pub use built::{available_variant, push_from_machine_using_machines};
 pub use cleanup::prune_images;
 pub use cleanup::prune_targets;
-pub use holders::{ImageHints, ImageHolders};
+pub use holders::{ImageHints, ImageHolders, Looked};
 use peer::PeerSource;
 pub use pin::{PinError, pin_public};
 
@@ -193,13 +193,6 @@ pub async fn ensure_cluster_image(
     }
 }
 
-/// Where a pull looked for a peer that holds its image.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Looked {
-    Everywhere,
-    ByHints,
-}
-
 enum Peers<'owners> {
     Hinted(&'owners std::collections::BTreeSet<MachineId>),
     Everyone,
@@ -246,45 +239,33 @@ async fn from_peers(
     {
         return Ok(());
     }
-    let (pool, listed) = match peers {
-        Peers::Hinted(owners) => {
-            let found = hinted_variants(
-                client,
-                holders,
-                machines,
-                owners,
-                &filter,
-                image,
-                architecture,
-            )
-            .await;
-            if found.is_empty() {
-                return Ok(());
-            }
-            (holders::Pool::Hinted, found)
-        }
-        Peers::Everyone => {
-            let stores = holders.stores(image);
-            let stores = stores
-                .get_or_init(|| {
-                    listed_stores(
-                        client,
-                        &filter,
-                        machines
-                            .iter()
-                            .filter(|machine| machine.invites_rpc())
-                            .map(|machine| machine.machine.clone())
-                            .collect(),
-                    )
-                })
-                .await;
-            (
-                holders::Pool::Everyone,
-                variants(stores, image, architecture),
-            )
-        }
+    let (lookup, hinted_arch) = match peers {
+        Peers::Hinted(_) => (Looked::ByHints, Some(architecture)),
+        Peers::Everyone => (Looked::Everywhere, None),
     };
-    let sources = holders.sources(image, architecture, pool, || listed);
+    let stores = holders.stores(image, hinted_arch);
+    let stores = stores
+        .get_or_init(|| {
+            let eligible = machines
+                .iter()
+                .filter(|machine| machine.invites_rpc())
+                .map(|m| &m.machine);
+            let targets = match peers {
+                Peers::Hinted(owners) => eligible
+                    .filter(|m| owners.contains(&m.id) && m.runtime.architecture == architecture)
+                    .take(MAX_HINTED_LISTINGS)
+                    .cloned()
+                    .collect(),
+                Peers::Everyone => eligible.cloned().collect(),
+            };
+            listed_stores(client, &filter, targets)
+        })
+        .await;
+    let listed = variants(stores, image, architecture);
+    if hinted_arch.is_some() && listed.is_empty() {
+        return Ok(());
+    }
+    let sources = holders.sources(image, architecture, lookup, listed);
     let mut lent = loop {
         let Some(lent) = sources.lend(dest).await else {
             return Ok(());
@@ -312,37 +293,6 @@ async fn from_peers(
         .map_err(|error| answered_by(dest, error))?;
     lent.served();
     Ok(())
-}
-
-async fn hinted_variants(
-    client: &Client,
-    holders: &ImageHolders,
-    machines: &[ployz_core::MachineObservation],
-    owners: &std::collections::BTreeSet<MachineId>,
-    filter: &Option<String>,
-    image: &str,
-    architecture: &str,
-) -> Vec<(MachineId, String)> {
-    let stores = holders.hinted_stores(image, architecture);
-    let stores = stores
-        .get_or_init(|| {
-            listed_stores(
-                client,
-                filter,
-                machines
-                    .iter()
-                    .filter(|machine| {
-                        machine.invites_rpc()
-                            && owners.contains(&machine.machine.id)
-                            && machine.machine.runtime.architecture == architecture
-                    })
-                    .take(MAX_HINTED_LISTINGS)
-                    .map(|machine| machine.machine.clone())
-                    .collect(),
-            )
-        })
-        .await;
-    variants(stores, image, architecture)
 }
 
 async fn listed_stores(
