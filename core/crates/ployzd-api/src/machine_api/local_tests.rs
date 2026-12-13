@@ -284,6 +284,10 @@ async fn withdrawn_paths_are_unadvertised_and_refused_naming_their_capability() 
             "ployz.runtime.watch.v1",
         ),
         (
+            "/ployz.rpc.v1.MachineRpc/PushRouteHint",
+            "ployz.serving.routes.hint.v1",
+        ),
+        (
             "/ployz.rpc.v1.MachineRpc/AwaitPeerPullSent",
             "ployz.image.pull-from-machine.sent.v1",
         ),

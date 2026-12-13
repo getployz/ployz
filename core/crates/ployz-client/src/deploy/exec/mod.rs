@@ -1418,10 +1418,6 @@ impl<'a> PlanFacts<'a> {
         &self.facts.acks_unwritten
     }
 
-    fn ingress_proxies(&self) -> &'a [MachineId] {
-        &self.facts.ingress_proxies
-    }
-
     fn service(&self, name: &ServiceName) -> QualifiedService {
         QualifiedService::new(self.namespace.clone(), name.clone())
     }

@@ -81,6 +81,11 @@ positive evidence of receipt, the client keeps the source slot until the pull
 finishes. These changes keep the single-target Machine RPC format and its
 protocol major. They apply only to the 1.0 branch.
 
+The fixed-roster pilot also withdraws `ployz.serving.routes.hint.v1`.
+Each Ingress Proxy reads changes from the Machine that owns the copy.
+An older client can ignore the refusal. Clients still ask the live proxies
+which copies they route before retiring a serving copy.
+
 **Proposed 1.0 Config Store upgrade.** Existing Config Stores need the
 complete 0.4.0 migration history. For an older database, back it up and run
 the 0.4.4 migration with its original sealing key first. Finish that run

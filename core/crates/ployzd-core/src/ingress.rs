@@ -47,13 +47,10 @@ pub(crate) const DOWN_CHECK: Duration = Duration::from_secs(5);
 pub mod caddy;
 mod certificates;
 mod error_page;
-mod hints;
 pub mod login;
 mod projection;
 mod publication_trace;
 mod withheld;
-
-pub use hints::{HINT_TTL, RouteHints};
 
 use caddy::{CaddyAdmin, Marker};
 use certificates::{remove_stale_certificate_files, write_certificate_files};
@@ -71,7 +68,6 @@ pub struct PublishedRoutes {
 
 /// Run the Caddy watcher over `link`, with its files under the daemon's `data_dir` and
 /// the Ingress Proxy's runtime mount at `runtime_dir`.
-#[expect(clippy::too_many_arguments, reason = "daemon plane wiring")]
 pub async fn run(
     machine: Machine,
     link: ClusterLink,
@@ -79,7 +75,6 @@ pub async fn run(
     runtime_dir: PathBuf,
     host: caddy::CaddyHost,
     route_publishes: watch::Sender<PublishedRoutes>,
-    route_hints: RouteHints,
     shutdown: CancellationToken,
 ) -> io::Result<()> {
     let local = machine.id;
@@ -101,7 +96,6 @@ pub async fn run(
         runtime_dir.join("caddy/admin.sock"),
         host,
         route_publishes,
-        route_hints,
         shutdown,
     )
     .await
@@ -368,14 +362,13 @@ where
     DownFuture: Future<Output = Result<BTreeSet<MachineId>, CorrosionError>>,
 {
     let machines = MachineView::start(replicated.clone(), shutdown.child_token());
-    watch_caddy_with_hints(
+    watch_caddy_with_view(
         machine,
         replicated,
         machines,
         load_down,
         config_file,
         route_publishes,
-        RouteHints::default(),
         shutdown,
         connect,
     )
@@ -383,7 +376,7 @@ where
 }
 
 #[expect(clippy::too_many_arguments, reason = "internal ingress watch loop")]
-pub(crate) async fn watch_caddy_with_hints<
+pub(crate) async fn watch_caddy_with_view<
     A: CaddyAdmin,
     Connect,
     ConnectFuture,
@@ -396,7 +389,6 @@ pub(crate) async fn watch_caddy_with_hints<
     mut load_down: LoadDown,
     config_file: PathBuf,
     route_publishes: watch::Sender<PublishedRoutes>,
-    route_hints: RouteHints,
     shutdown: CancellationToken,
     mut connect: Connect,
 ) -> io::Result<()>
@@ -452,10 +444,9 @@ where
             }
         }
         let input = match replicated.ingress_snapshot().await {
-            Ok((names, mut containers, rows)) => {
+            Ok((names, containers, rows)) => {
                 kept.keep(names);
                 kept.keep_signed(&containers.observations);
-                route_hints.merge(&mut containers.observations);
                 let incomplete = containers.incomplete_ids.into_iter().collect();
                 let containers = service_containers(containers.observations);
                 let (routes, projection) = next_pass(
@@ -529,7 +520,6 @@ where
                     retry.reset();
                     let mut wakes = Wakes {
                         changes: &mut changes,
-                        route_hints: &route_hints,
                         machine_rows: &mut machine_rows,
                         seen: &facts,
                         local: &machine.id,
@@ -748,7 +738,6 @@ where
         }
         let mut wakes = Wakes {
             changes: &mut changes,
-            route_hints: &route_hints,
             machine_rows: &mut machine_rows,
             seen: &facts,
             local: &machine.id,
@@ -770,7 +759,6 @@ enum Closed {
 
 struct Wakes<'a, LoadDown> {
     changes: &'a mut ChangeWatch,
-    route_hints: &'a RouteHints,
     machine_rows: &'a mut watch::Receiver<MachinesSnapshot>,
     seen: &'a MachineFacts,
     local: &'a MachineId,
@@ -798,7 +786,6 @@ where
                     Wake::Tick if open => return true,
                     Wake::Tick => {}
                 },
-                () = self.route_hints.notified() => return true,
                 changed = self.machine_rows.changed(), if view_open => match changed {
                     Ok(()) => {
                         if MachineFacts::of(&self.machine_rows.borrow_and_update(), self.local)

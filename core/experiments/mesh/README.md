@@ -130,6 +130,11 @@ attempt. A failed transaction leaves no pending batch to replay. DNS,
 ingress and runtime watchers follow committed owner revisions, so a
 partial delivery cannot expose half an inventory.
 
+An Ingress Proxy builds its routes from this inventory. The client no longer
+sends a second copy of each change to the proxies. A change can reach the
+catalog before Caddy has loaded it, so Deploys still read the live routes
+before taking an old copy out of service.
+
 The experiment fixes the group at migration. It refuses to reorder membership,
 change identity or replace a missing provisioned catalog. A mismatch between
 the receipt and the stored publication stops replication. Restoring the

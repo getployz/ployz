@@ -1297,12 +1297,6 @@ impl FakeMachine for DiscoveryService {
     ) -> Result<Response<OpaquePayload>, Status> {
         Err(Status::unimplemented("unused"))
     }
-    async fn push_route_hint(
-        &self,
-        _request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
-        Err(Status::unimplemented("unused"))
-    }
     async fn pull_image(
         &self,
         _request: Request<OpaquePayload>,

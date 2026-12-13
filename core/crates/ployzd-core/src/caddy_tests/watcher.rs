@@ -47,7 +47,6 @@ async fn reconciles_successive_catalog_snapshots() {
         directory.join("missing-admin.sock"),
         CaddyHost::NoContainers,
         tokio::sync::watch::channel(Default::default()).0,
-        crate::ingress::RouteHints::default(),
         shutdown.clone(),
     ));
 
@@ -459,7 +458,6 @@ async fn rotation_flips_reload_caddy_with_in_upstreams() {
         directory.join("missing-admin.sock"),
         CaddyHost::NoContainers,
         tokio::sync::watch::channel(Default::default()).0,
-        crate::ingress::RouteHints::default(),
         shutdown.clone(),
     ));
     let caddy = wait_for_caddyfile(&caddyfile, "10.210.1.2:80").await;
@@ -513,7 +511,6 @@ async fn a_down_machine_leaves_caddy(row_changes: bool) {
         directory.join("missing-admin.sock"),
         CaddyHost::NoContainers,
         tokio::sync::watch::channel(Default::default()).0,
-        crate::ingress::RouteHints::default(),
         shutdown.clone(),
     ));
     let caddy = wait_for_caddyfile(&caddyfile, "10.210.2.2:80").await;
@@ -764,7 +761,6 @@ async fn routes_settle_without_a_caddy_admin() {
         directory.join("missing-admin.sock"),
         CaddyHost::NoContainers,
         route_publishes,
-        crate::ingress::RouteHints::default(),
         shutdown.clone(),
     ));
 
@@ -794,7 +790,6 @@ async fn a_silent_admin_settles_nothing_while_docker_is_unavailable() {
         directory.join("missing-admin.sock"),
         CaddyHost::DockerUnavailable,
         route_publishes,
-        crate::ingress::RouteHints::default(),
         shutdown.clone(),
     ));
 
