@@ -318,44 +318,36 @@ async fn serve_connection<S>(
         build_grant::serve(connection, &grants, shutdown).await;
         return;
     }
-    if connection.alpn() == TUNNEL_ALPN {
-        drop(permit);
-        tunnel::serve(connection, local, records, shutdown).await;
-        return;
-    }
-    let Some((remote, streams)) = (tokio::select! {
-        () = shutdown.cancelled() => return,
+    let tunnel = connection.alpn() == TUNNEL_ALPN;
+    let permit = (!tunnel).then_some(permit);
+    let Some(stream) = (tokio::select! {
+        () = shutdown.cancelled() => {
+            if tunnel {
+                connection.close(VarInt::from_u32(0), b"shutdown");
+            }
+            return;
+        }
         proven = authenticate(&connection) => proven,
     }) else {
-        connection.close(CLIENT_REFUSED, b"management access refused");
-        return;
+        return connection.close(CLIENT_REFUSED, b"management access refused");
     };
     drop(permit);
-    // Marking this version seen before serving means any later change wakes `revoked`.
-    let refused = refusal(&records.borrow_and_update(), &remote);
-    if let Some(code) = refused {
-        connection.close(code, b"management access refused");
-        return;
+    if tunnel {
+        return tunnel::serve(connection, stream, local, records, shutdown).await;
     }
-    match serve_admitted(
-        &connection,
-        remote,
-        streams,
-        revoked(records, remote),
-        api,
-        shutdown,
-    )
-    .await
-    {
-        Ended::Closed => {}
-        Ended::Revoked => connection.close(REVOKED, b"revoked"),
+    if let Some(code) = refusal(&records.borrow_and_update(), &stream.client) {
+        return connection.close(code, b"management access refused");
     }
+    serve_admitted(&connection, stream, records, api, shutdown).await;
 }
 
-/// Accept the connection's first stream and read the client's proof from its head.
-/// Returns the client key it proves with the stream, or `None` when the proof is missing,
-/// late, malformed, or signed for another connection.
-async fn authenticate(connection: &Connection) -> Option<(ClientKey, (SendStream, RecvStream))> {
+struct ProvenStream {
+    client: ClientKey,
+    send: SendStream,
+    recv: RecvStream,
+}
+
+async fn authenticate(connection: &Connection) -> Option<ProvenStream> {
     let proven = async {
         let (send, mut recv) = connection.accept_bi().await.ok()?;
         let mut frame = [0; ManagementProof::LEN];
@@ -372,7 +364,11 @@ async fn authenticate(connection: &Connection) -> Option<(ClientKey, (SendStream
                 &Signature::from_bytes(&proof.signature),
             )
             .ok()?;
-        Some((proof.client, (send, recv)))
+        Some(ProvenStream {
+            client: proof.client,
+            send,
+            recv,
+        })
     };
     tokio::time::timeout(PROOF_TIMEOUT, proven)
         .await
@@ -391,39 +387,26 @@ fn refusal(record: &LocalMachineRecord, remote: &ClientKey) -> Option<VarInt> {
     }
 }
 
-/// Why an admitted connection stopped being served.
-enum Ended {
-    /// The peer closed, the connection failed, or the transport shut down; on shutdown,
-    /// delivery of the bytes already sent was awaited for up to `DELIVERY_TIMEOUT`.
-    Closed,
-    /// A record change revoked the key; delivery of the bytes already sent was awaited
-    /// for up to `DELIVERY_TIMEOUT`.
-    Revoked,
-}
-
 async fn serve_admitted<S>(
     connection: &Connection,
-    client: ClientKey,
-    (send, recv): (SendStream, RecvStream),
-    revoked: impl Future<Output = ()>,
+    ProvenStream { client, send, recv }: ProvenStream,
+    records: watch::Receiver<Arc<LocalMachineRecord>>,
     api: S,
     shutdown: CancellationToken,
-) -> Ended
-where
+) where
     S: Service<http::Request<Body>, Response = http::Response<Body>, Error = Infallible>
         + Clone
         + Send
         + 'static,
     S::Future: Send,
 {
-    tokio::pin!(revoked);
     // Created before serving so the acknowledgement of the final bytes cannot be missed.
     let acknowledged = send.stopped();
     let drain = CancellationToken::new();
     let service = ConnectionApi {
         api,
         connection: connection.clone(),
-        client,
+        proved_client: client,
         drain: drain.clone(),
     };
     let serving = http2::Builder::new(TokioExecutor::new())
@@ -435,20 +418,19 @@ where
             TowerToHyperService::new(service),
         );
     tokio::pin!(serving);
-    let ended = tokio::select! {
+    let revoked_by_owner = tokio::select! {
         served = serving.as_mut() => {
             if let Err(error) = served {
                 tracing::debug!(error = %ployz_core::error_chain::inline(&error), "management connection ended");
             }
-            return Ended::Closed;
+            return;
         }
-        () = &mut revoked => {
-            drain.cancel();
-            Ended::Revoked
-        }
-        () = shutdown.cancelled() => Ended::Closed,
+        () = revoked(records, client) => true,
+        () = shutdown.cancelled() => false,
     };
-    // GOAWAY; once the remaining streams end, hyper finishes the QUIC stream.
+    if revoked_by_owner {
+        drain.cancel();
+    }
     serving.as_mut().graceful_shutdown();
     let drained = async {
         if let Err(error) = serving.await {
@@ -470,22 +452,19 @@ where
     {
         tracing::debug!("management client did not acknowledge in time");
     }
-    ended
+    if revoked_by_owner {
+        connection.close(REVOKED, b"revoked");
+    }
 }
 
-/// Completes once a published record no longer admits `remote`.
 async fn revoked(mut records: watch::Receiver<Arc<LocalMachineRecord>>, remote: ClientKey) {
-    loop {
-        if records.changed().await.is_err() {
-            // The record owner stopped; shutdown ends this connection.
-            return std::future::pending().await;
-        }
-        if !records
-            .borrow_and_update()
-            .admits_management_client(&remote)
-        {
-            return;
-        }
+    if records
+        .wait_for(|record| !record.admits_management_client(&remote))
+        .await
+        .is_err()
+    {
+        // The record owner stopped. Shutdown ends this connection.
+        std::future::pending().await
     }
 }
 
@@ -496,9 +475,7 @@ async fn revoked(mut records: watch::Receiver<Arc<LocalMachineRecord>>, remote: 
 struct ConnectionApi<S> {
     api: S,
     connection: Connection,
-    /// The Management Client key the connection proved with its [`ManagementProof`]. Each
-    /// management request carries it; the connection's own transport key is never trusted.
-    client: ClientKey,
+    proved_client: ClientKey,
     drain: CancellationToken,
 }
 
@@ -523,7 +500,7 @@ where
         request
             .extensions_mut()
             .insert(self.connection.weak_handle());
-        request.extensions_mut().insert(self.client);
+        request.extensions_mut().insert(self.proved_client);
         let response = self.api.call(request);
         if may_revoke_caller {
             return Box::pin(response);
