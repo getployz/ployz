@@ -1270,29 +1270,30 @@ pub(crate) mod tests {
             .unwrap()
             .lineage_id
             .clone();
+        let template = |key: &str, text: &str| SavedVariableIntent {
+            id: Uuid::new_v4().to_string(),
+            key: key.into(),
+            description: None,
+            exported: false,
+            value: VariableValue::Plain {
+                text: PlainText::Template(
+                    ployz_core::config::parse_variable_template(text, |_, _| Some(auth.clone()))
+                        .parts,
+                ),
+                fingerprint: ValueFingerprint::parse("t1:auth").unwrap(),
+            },
+        };
         crate::rules::tests::seed(&store, &who, |working| {
             for service in &mut working.services {
                 if service.slug == "auth" {
+                    service.variables.extend([
+                        secret("TOKEN", legacy(&store.sealing, "hunter2")),
+                        template("HEADER", "Bearer ${{ tOkEn }}"),
+                    ]);
+                } else {
                     service
                         .variables
-                        .push(secret("TOKEN", legacy(&store.sealing, "hunter2")));
-                } else {
-                    service.variables.push(SavedVariableIntent {
-                        id: Uuid::new_v4().to_string(),
-                        key: "AUTH".into(),
-                        description: None,
-                        exported: false,
-                        value: VariableValue::Plain {
-                            text: PlainText::Template(
-                                ployz_core::config::parse_variable_template(
-                                    "Bearer ${{ auth.TOKEN }}",
-                                    |_, _| Some(auth.clone()),
-                                )
-                                .parts,
-                            ),
-                            fingerprint: ValueFingerprint::parse("t1:auth").unwrap(),
-                        },
-                    });
+                        .push(template("AUTH", "${{ auth.hEaDeR }}"));
                 }
             }
         });

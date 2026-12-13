@@ -93,25 +93,45 @@ enum Taint {
 /// Resolve supplied templates transitively, retaining secret provenance and reporting missing producers or cycles.
 #[must_use]
 pub fn resolve_variables(input: &ResolveVariablesInput) -> ResolveVariablesResult {
-    let mut warnings = Vec::new();
-    let mut memo = BTreeMap::new();
-    let mut stack = Vec::new();
-    match resolve_parts(
+    resolve_variable_with_reads(
         &input.parts,
         &input.self_owner_id,
         &input.producers,
-        &mut warnings,
-        &mut memo,
-        &mut stack,
-    ) {
-        Ok((_, Taint::NotSet)) => ResolveVariablesResult::NotSet { warnings },
-        Ok((value, taint)) => ResolveVariablesResult::Resolved {
-            value: value.into_value(),
-            secret: taint == Taint::Secret,
-            warnings,
+        &|_| false,
+    )
+    .0
+}
+
+/// Dependencies found while resolving an environment variable or Config file.
+#[derive(Default)]
+pub struct UnsetReads<'a> {
+    /// The reference chain through the first producer without a value.
+    pub first_path: Vec<&'a VariableProducer>,
+    /// The nearest blocking producer of the first reference that reads one.
+    pub blocked_by: Option<&'a VariableProducer>,
+}
+
+/// Resolve a Service variable. `blocks` selects which unset producers hold its reader back.
+#[must_use]
+pub fn resolve_variable_with_reads<'a>(
+    parts: &[ValuePart],
+    self_owner_id: &str,
+    producers: &'a [VariableProducer],
+    blocks: &dyn Fn(&VariableProducer) -> bool,
+) -> (ResolveVariablesResult, UnsetReads<'a>) {
+    let mut walk = Walk::default();
+    let result = match walk.resolve(parts, self_owner_id, producers, blocks) {
+        Ok(expanded) if expanded.taint == Taint::NotSet => ResolveVariablesResult::NotSet {
+            warnings: walk.warnings,
+        },
+        Ok(expanded) => ResolveVariablesResult::Resolved {
+            value: expanded.value.into_value(),
+            secret: expanded.taint == Taint::Secret,
+            warnings: walk.warnings,
         },
         Err(path) => ResolveVariablesResult::Cycle { path },
-    }
+    };
+    (result, walk.unset)
 }
 
 /// A Config file with its references resolved. Its `Debug` leaves the content out.
@@ -163,9 +183,22 @@ pub fn resolve_config_file(
     parts: &[ValuePart],
     producers: &[VariableProducer],
 ) -> Result<ResolvedConfigFile, Vec<String>> {
+    resolve_config_file_with_reads(name, parts, producers, &|_| false).map(|(file, _)| file)
+}
+
+/// Resolve a Config file and record its unset producers.
+///
+/// # Errors
+/// Returns the reference cycle preventing resolution.
+pub fn resolve_config_file_with_reads<'a>(
+    name: &str,
+    parts: &[ValuePart],
+    producers: &'a [VariableProducer],
+    blocks: &dyn Fn(&VariableProducer) -> bool,
+) -> Result<(ResolvedConfigFile, UnsetReads<'a>), Vec<String>> {
+    let mut walk = Walk::default();
     let name = name.to_ascii_lowercase();
     let yaml = name.ends_with(".yml") || name.ends_with(".yaml");
-    let mut stack = Vec::new();
     let mut file = ResolvedConfigFile {
         content: String::new(),
         secret: false,
@@ -193,16 +226,13 @@ pub fn resolve_config_file(
         };
         // Each reference resolves afresh, so every one that reads a missing
         // variable reports it, not only the first.
-        let mut warnings = Vec::new();
-        let mut memo = BTreeMap::new();
-        let (assembled, taint) = resolve_parts(
-            std::slice::from_ref(part),
-            "",
-            producers,
-            &mut warnings,
-            &mut memo,
-            &mut stack,
-        )?;
+        walk.warnings.clear();
+        walk.memo.clear();
+        let Expanded {
+            value: assembled,
+            taint,
+            ..
+        } = walk.resolve(std::slice::from_ref(part), "", producers, blocks)?;
         let reference = FragileReference {
             owner: owner.clone(),
             key: key.clone(),
@@ -219,7 +249,7 @@ pub fn resolve_config_file(
         if taint == Taint::NotSet && !file.not_set.contains(&reference) {
             file.not_set.push(reference.clone());
         }
-        if !warnings.is_empty() && !file.broken.contains(&reference) {
+        if !walk.warnings.is_empty() && !file.broken.contains(&reference) {
             file.broken.push(reference.clone());
         }
         if breaks && !file.fragile.contains(&reference) {
@@ -228,7 +258,7 @@ pub fn resolve_config_file(
         file.content.push_str(value);
         file.secret |= matches!(taint, Taint::Secret | Taint::NotSet);
     }
-    Ok(file)
+    Ok((file, walk.unset))
 }
 
 /// How a reference renders the Service it reads once that Service is gone and nothing
@@ -507,78 +537,126 @@ impl Assembled {
     }
 }
 
-fn resolve_parts(
-    parts: &[ValuePart],
-    self_owner_id: &str,
-    producers: &[VariableProducer],
-    warnings: &mut Vec<TemplateWarning>,
-    memo: &mut BTreeMap<(String, String), (Assembled, Taint)>,
-    stack: &mut Vec<(String, String)>,
-) -> Result<(Assembled, Taint), Vec<String>> {
-    let mut value = Assembled::default();
-    let mut taint = Taint::Plain;
-    for part in parts {
-        let ValuePart::Ref { owner, key } = part else {
-            if let ValuePart::Text { value: text } = part {
-                value.push_text(text);
-            }
-            continue;
-        };
-        // ponytail: linear lookup; index by owner/key if large environments make it measurable.
-        let found = producers.iter().rev().find(|producer| {
-            producer.key.eq_ignore_ascii_case(key)
-                && match owner {
-                    ValuePartOwner::Self_ => producer.owner_id == self_owner_id,
-                    ValuePartOwner::Service { .. } => producer.owner == *owner,
+#[derive(Clone)]
+struct Expanded<'a> {
+    value: Assembled,
+    taint: Taint,
+    nearest: Option<(usize, &'a VariableProducer)>,
+}
+
+#[derive(Default)]
+struct Walk<'a> {
+    warnings: Vec<TemplateWarning>,
+    memo: BTreeMap<(String, String), Expanded<'a>>,
+    stack: Vec<(&'a VariableProducer, String)>,
+    unset: UnsetReads<'a>,
+}
+
+impl<'a> Walk<'a> {
+    fn resolve(
+        &mut self,
+        parts: &[ValuePart],
+        self_owner_id: &str,
+        producers: &'a [VariableProducer],
+        blocks: &dyn Fn(&VariableProducer) -> bool,
+    ) -> Result<Expanded<'a>, Vec<String>> {
+        let mut value = Assembled::default();
+        let mut taint = Taint::Plain;
+        let mut nearest = None;
+        for part in parts {
+            let ValuePart::Ref { owner, key } = part else {
+                if let ValuePart::Text { value: text } = part {
+                    value.push_text(text);
                 }
-        });
-        let Some(found) = found else {
-            warnings.push(TemplateWarning {
-                kind: "missing".into(),
-                owner_id: matches!(owner, ValuePartOwner::Self_).then(|| self_owner_id.into()),
-                key: key.clone(),
-            });
-            taint = taint.max(Taint::Broken);
-            continue;
-        };
-        let id = (found.owner_id.clone(), key.clone());
-        if stack.contains(&id) {
-            return Err(stack
-                .iter()
-                .chain(std::iter::once(&id))
-                .map(|(owner, key)| format!("{owner}::{key}"))
-                .collect());
-        }
-        let resolved = if let Some(cached) = memo.get(&id) {
-            cached.clone()
-        } else {
-            let text = |text: &str| Assembled(vec![EnvPart::Text(text.to_owned())]);
-            let resolved = match &found.value {
-                ResolverValue::Literal { value } => (text(value), Taint::Plain),
-                ResolverValue::Secret { value } => (text(value), Taint::Secret),
-                ResolverValue::Sealed { value } => (
-                    Assembled(vec![EnvPart::Sealed(value.clone())]),
-                    Taint::Secret,
-                ),
-                ResolverValue::NotSet => (Assembled::default(), Taint::NotSet),
-                ResolverValue::Template { parts } => {
-                    stack.push(id.clone());
-                    let result =
-                        resolve_parts(parts, &found.owner_id, producers, warnings, memo, stack)?;
-                    stack.pop();
-                    result
-                }
+                continue;
             };
-            memo.insert(id, resolved.clone());
-            resolved
-        };
-        value.push(&resolved.0);
-        taint = taint.max(resolved.1);
+            let found = producers.iter().rev().find(|producer| {
+                producer.key.eq_ignore_ascii_case(key)
+                    && match owner {
+                        ValuePartOwner::Self_ => producer.owner_id == self_owner_id,
+                        ValuePartOwner::Service { .. } => producer.owner == *owner,
+                    }
+            });
+            let Some(found) = found else {
+                self.warnings.push(TemplateWarning {
+                    kind: "missing".into(),
+                    owner_id: matches!(owner, ValuePartOwner::Self_).then(|| self_owner_id.into()),
+                    key: key.clone(),
+                });
+                taint = taint.max(Taint::Broken);
+                continue;
+            };
+            let id = (found.owner_id.clone(), key.clone());
+            if self
+                .stack
+                .iter()
+                .any(|(producer, name)| producer.owner_id == id.0 && *name == id.1)
+            {
+                return Err(self
+                    .stack
+                    .iter()
+                    .chain(std::iter::once(&(found, id.1)))
+                    .map(|(producer, key)| format!("{}::{key}", producer.owner_id))
+                    .collect());
+            }
+            let resolved = if let Some(cached) = self.memo.get(&id) {
+                cached.clone()
+            } else {
+                let text = |text: &str| Assembled(vec![EnvPart::Text(text.to_owned())]);
+                let plain = |value, taint| Expanded {
+                    value,
+                    taint,
+                    nearest: None,
+                };
+                let resolved = match &found.value {
+                    ResolverValue::Literal { value } => plain(text(value), Taint::Plain),
+                    ResolverValue::Secret { value } => plain(text(value), Taint::Secret),
+                    ResolverValue::Sealed { value } => plain(
+                        Assembled(vec![EnvPart::Sealed(value.clone())]),
+                        Taint::Secret,
+                    ),
+                    ResolverValue::NotSet => {
+                        if self.unset.first_path.is_empty() {
+                            self.unset
+                                .first_path
+                                .extend(self.stack.iter().map(|(via, _)| *via));
+                            self.unset.first_path.push(found);
+                        }
+                        Expanded {
+                            value: Assembled::default(),
+                            taint: Taint::NotSet,
+                            nearest: blocks(found).then_some((0, found)),
+                        }
+                    }
+                    ResolverValue::Template { parts } => {
+                        self.stack.push((found, key.clone()));
+                        let result = self.resolve(parts, &found.owner_id, producers, blocks)?;
+                        self.stack.pop();
+                        result
+                    }
+                };
+                self.memo.insert(id, resolved.clone());
+                resolved
+            };
+            value.push(&resolved.value);
+            taint = taint.max(resolved.taint);
+            if let Some((depth, source)) = resolved.nearest {
+                if self.stack.is_empty() {
+                    self.unset.blocked_by.get_or_insert(source);
+                } else if nearest.is_none_or(|(best, _)| depth + 1 < best) {
+                    nearest = Some((depth + 1, source));
+                }
+            }
+        }
+        if taint >= Taint::Broken {
+            value = Assembled::default();
+        }
+        Ok(Expanded {
+            value,
+            taint,
+            nearest,
+        })
     }
-    if taint >= Taint::Broken {
-        value = Assembled::default();
-    }
-    Ok((value, taint))
 }
 
 #[cfg(test)]

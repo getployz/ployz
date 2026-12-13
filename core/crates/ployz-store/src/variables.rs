@@ -13,11 +13,11 @@ use std::fmt;
 
 use ployz_core::config::{
     Characters, ClientSealedValue, CompiledEnvironmentIntent, CompiledNodeConfig, Generator,
-    Keypair, PlainText, ResolveVariablesInput, ResolveVariablesResult, ResolvedConfigFile,
-    ResolverValue, SavedServiceIntent, SavedVariableIntent, SavedVariableValue, SecretCiphertext,
-    ServiceEnvValue, ValueFingerprint, ValuePart, ValuePartOwner, VariableProducer, VariableValue,
-    is_deleted_owner, parse_variable_template, render_variable_parts, resolve_config_file,
-    resolve_variables,
+    Keypair, PlainText, ResolveVariablesResult, ResolvedConfigFile, ResolverValue,
+    SavedServiceIntent, SavedVariableIntent, SavedVariableValue, SecretCiphertext, ServiceEnvValue,
+    ValueFingerprint, ValuePart, ValuePartOwner, VariableProducer, VariableValue, is_deleted_owner,
+    parse_variable_template, render_variable_parts, resolve_config_file_with_reads,
+    resolve_variable_with_reads,
 };
 use ployz_core::{ConfigFileName, EnvPart, EnvValue, RpcError, SealedScope, ServiceName, Template};
 use ring::rand::{SecureRandom as _, SystemRandom};
@@ -1414,9 +1414,8 @@ pub(crate) struct Resolved {
     /// Each Service's variables left out because they reference, directly or through
     /// another variable, a Service or variable that isn't there, by Service ID.
     pub(crate) broken: BTreeMap<String, Vec<String>>,
-    /// Each Legacy secret of this Environment's Services that reaches a Service's
-    /// environment or a Config's files: Not set there, and a Deploy that ships the
-    /// reader waits for the reseal instead.
+    /// One Legacy secret per value or file awaiting reseal on this Environment.
+    /// A targeted Deploy waits only for the readers it ships.
     pub(crate) legacy: Vec<LegacyRead>,
 }
 
@@ -1468,15 +1467,6 @@ pub(crate) fn resolve(
     compiled: &CompiledEnvironmentIntent,
     environment: &EnvironmentId,
 ) -> Result<Resolved, RpcError> {
-    let mut resolved = resolve_values(compiled, environment)?;
-    resolved.legacy = legacy_reads(compiled);
-    Ok(resolved)
-}
-
-fn resolve_values(
-    compiled: &CompiledEnvironmentIntent,
-    environment: &EnvironmentId,
-) -> Result<Resolved, RpcError> {
     let environment = environment.uuid();
     let stored = |sealed: Option<&SecretCiphertext>| match sealed {
         Some(SecretCiphertext::ClientSealed(client)) if client.sealed_for == environment => {
@@ -1489,21 +1479,9 @@ fn resolve_values(
         None => Err(error::corrupt("sealed secret")),
     };
     let mut producers = Vec::new();
-    // Producers of nodes this Environment doesn't own, such as a Branch's Live Nodes,
-    // holding a value sealed for another Environment, by owner ID and key.
     let mut elsewhere = BTreeSet::new();
+    let mut legacy = BTreeSet::new();
     for producer in &compiled.variable_producers {
-        if let SavedVariableValue::Secret {
-            encrypted_value: Some(SecretCiphertext::ClientSealed(client)),
-        } = &producer.value
-            && environment != client.sealed_for
-            && !compiled
-                .node_snapshots
-                .iter()
-                .any(|node| node.node_id == producer.owner_id)
-        {
-            elsewhere.insert((producer.owner_id.clone(), producer.key.clone()));
-        }
         let value = match &producer.value {
             SavedVariableValue::Literal { value } => ResolverValue::Literal {
                 value: value.clone(),
@@ -1511,7 +1489,27 @@ fn resolve_values(
             SavedVariableValue::Template { parts } => ResolverValue::Template {
                 parts: parts.clone(),
             },
-            SavedVariableValue::Secret { encrypted_value } => stored(encrypted_value.as_ref())?,
+            SavedVariableValue::Secret { encrypted_value } => {
+                let origin = (producer.owner_id.as_str(), producer.key.as_str());
+                let own = || {
+                    compiled.node_snapshots.iter().any(|node| {
+                        node.node_id == producer.owner_id
+                            && matches!(node.snapshot.0, CompiledNodeConfig::Service(_))
+                    })
+                };
+                match encrypted_value {
+                    Some(SecretCiphertext::Legacy(_)) if own() => {
+                        legacy.insert(origin);
+                    }
+                    Some(SecretCiphertext::ClientSealed(client))
+                        if client.sealed_for != environment && !own() =>
+                    {
+                        elsewhere.insert(origin);
+                    }
+                    _ => {}
+                }
+                stored(encrypted_value.as_ref())?
+            }
             SavedVariableValue::SecretWithoutValue => ResolverValue::NotSet,
         };
         producers.push(VariableProducer {
@@ -1530,14 +1528,36 @@ fn resolve_values(
         broken: BTreeMap::new(),
         legacy: Vec::new(),
     };
+    let blocks = |source: &VariableProducer| {
+        legacy.contains(&(source.owner_id.as_str(), source.key.as_str()))
+    };
+    let mut wait_for = |reader, owner: &str, key: &str| {
+        resolved.legacy.push(LegacyRead {
+            reader,
+            owner: owner.to_owned(),
+            key: key.to_owned(),
+        });
+    };
     for node in &compiled.node_snapshots {
         let config = match &node.snapshot.0 {
             CompiledNodeConfig::Service(config) => config,
             CompiledNodeConfig::Config(config) => {
                 let mut files = BTreeMap::new();
                 for (name, file) in &config.files {
-                    let file = resolve_config_file(name.as_str(), &file.content, &producers)
-                        .map_err(|path| cycle(compiled, &path))?;
+                    let (file, unset) = resolve_config_file_with_reads(
+                        name.as_str(),
+                        &file.content,
+                        &producers,
+                        &blocks,
+                    )
+                    .map_err(|path| cycle(compiled, &path))?;
+                    if let Some(source) = unset.blocked_by {
+                        wait_for(
+                            LegacyReader::Config(node.node_id.clone()),
+                            &source.owner_id,
+                            &source.key,
+                        );
+                    }
                     if let Some(reference) = file.sealed.first() {
                         return Err(sealed_in_file(compiled, &config.name, name, reference));
                     }
@@ -1558,52 +1578,58 @@ fn resolve_values(
                 }
                 ServiceEnvValue::Literal {
                     parts: Some(parts), ..
-                } => match resolve_variables(&ResolveVariablesInput {
-                    parts: parts.clone(),
-                    self_owner_id: node.node_id.clone(),
-                    producers: producers.clone(),
-                }) {
-                    ResolveVariablesResult::Resolved { warnings, .. } if !warnings.is_empty() => {
-                        broken.push(key.clone());
-                        None
-                    }
-                    ResolveVariablesResult::Resolved { value, .. } => Some(value),
-                    ResolveVariablesResult::NotSet { warnings } => {
-                        let reads =
-                            not_set_read(parts, &node.node_id, &producers, &mut BTreeSet::new())
-                                .map(|path| NotSetRead {
-                                    sealed_elsewhere: path.last().is_some_and(|found| {
-                                        elsewhere
-                                            .contains(&(found.owner_id.clone(), found.key.clone()))
-                                    }),
-                                    path: path
-                                        .into_iter()
-                                        .map(|found| {
-                                            let lineage = match &found.owner {
-                                                ValuePartOwner::Service { lineage_id } => {
-                                                    lineage_id.clone()
-                                                }
-                                                ValuePartOwner::Self_ => {
-                                                    node.node_lineage_id.clone()
-                                                }
-                                            };
-                                            (lineage, found.key.clone())
-                                        })
-                                        .collect(),
-                                });
-                        not_set.push(NotSet {
-                            variable: key.clone(),
-                            reads,
-                        });
-                        if !warnings.is_empty() {
+                } => {
+                    let (result, unset) =
+                        resolve_variable_with_reads(parts, &node.node_id, &producers, &blocks);
+                    match result {
+                        ResolveVariablesResult::Resolved { warnings, .. }
+                            if !warnings.is_empty() =>
+                        {
                             broken.push(key.clone());
+                            None
                         }
-                        None
+                        ResolveVariablesResult::Resolved { value, .. } => Some(value),
+                        ResolveVariablesResult::NotSet { warnings } => {
+                            if let Some(source) = unset.blocked_by {
+                                wait_for(
+                                    LegacyReader::Service(node.node_id.clone()),
+                                    &source.owner_id,
+                                    &source.key,
+                                );
+                            }
+                            let path = unset.first_path;
+                            let reads = NotSetRead {
+                                sealed_elsewhere: path.last().is_some_and(|found| {
+                                    elsewhere
+                                        .contains(&(found.owner_id.as_str(), found.key.as_str()))
+                                }),
+                                path: path
+                                    .into_iter()
+                                    .map(|found| {
+                                        let lineage = match &found.owner {
+                                            ValuePartOwner::Service { lineage_id } => {
+                                                lineage_id.clone()
+                                            }
+                                            ValuePartOwner::Self_ => node.node_lineage_id.clone(),
+                                        };
+                                        (lineage, found.key.clone())
+                                    })
+                                    .collect(),
+                            };
+                            not_set.push(NotSet {
+                                variable: key.clone(),
+                                reads: Some(reads),
+                            });
+                            if !warnings.is_empty() {
+                                broken.push(key.clone());
+                            }
+                            None
+                        }
+                        ResolveVariablesResult::Cycle { path } => {
+                            return Err(cycle(compiled, &path));
+                        }
                     }
-                    ResolveVariablesResult::Cycle { path } => {
-                        return Err(cycle(compiled, &path));
-                    }
-                },
+                }
                 // Only a secret without a value has no fingerprint.
                 ServiceEnvValue::Secret {
                     encrypted_value: None,
@@ -1632,6 +1658,13 @@ fn resolve_values(
                         template: vec![EnvPart::Sealed(value)],
                     })),
                     ResolverValue::NotSet => {
+                        if matches!(encrypted_value, Some(SecretCiphertext::Legacy(_))) {
+                            wait_for(
+                                LegacyReader::Service(node.node_id.clone()),
+                                &node.node_id,
+                                key,
+                            );
+                        }
                         not_set.push(NotSet {
                             variable: key.clone(),
                             reads: None,
@@ -1675,43 +1708,6 @@ fn resolve_values(
     Ok(resolved)
 }
 
-/// The way to the first producer without a value that `parts` reads, directly or
-/// through other variables, from the producer referenced first to that one, found
-/// as [`resolve_variables`] finds producers.
-fn not_set_read<'a>(
-    parts: &[ValuePart],
-    self_owner_id: &str,
-    producers: &'a [VariableProducer],
-    seen: &mut BTreeSet<(String, String)>,
-) -> Option<Vec<&'a VariableProducer>> {
-    parts.iter().find_map(|part| {
-        let ValuePart::Ref { owner, key } = part else {
-            return None;
-        };
-        let found = producers.iter().rev().find(|producer| {
-            producer.key.eq_ignore_ascii_case(key)
-                && match owner {
-                    ValuePartOwner::Self_ => producer.owner_id == self_owner_id,
-                    ValuePartOwner::Service { .. } => producer.owner == *owner,
-                }
-        })?;
-        if !seen.insert((found.owner_id.clone(), key.clone())) {
-            return None;
-        }
-        match &found.value {
-            ResolverValue::NotSet => Some(vec![found]),
-            ResolverValue::Template { parts } => {
-                let mut path = not_set_read(parts, &found.owner_id, producers, seen)?;
-                path.insert(0, found);
-                Some(path)
-            }
-            ResolverValue::Literal { .. }
-            | ResolverValue::Secret { .. }
-            | ResolverValue::Sealed { .. } => None,
-        }
-    })
-}
-
 /// A Service ID as a UUID; one that isn't parses to nil, which no Sealed scope names.
 fn node_uuid(id: &str) -> uuid::Uuid {
     uuid::Uuid::parse_str(id).unwrap_or_default()
@@ -1742,104 +1738,6 @@ fn sealed_in_file(
         ),
         json!({ "config": config, "file": file, "variable": variable }),
     )
-}
-
-/// What each Legacy secret of `compiled`'s own Services reaches, by reference
-/// alone: a variable is tainted when it is one or references a tainted one, and a
-/// Service's environment or a Config's file that holds or references a tainted
-/// variable reads it. Nothing resolves here, so no limit on resolved values applies.
-/// One a Branch reads live from its parent is left out: it is Not set in the Branch
-/// even once resealed.
-fn legacy_reads(compiled: &CompiledEnvironmentIntent) -> Vec<LegacyRead> {
-    let is_legacy =
-        |value: Option<&SecretCiphertext>| matches!(value, Some(SecretCiphertext::Legacy(_)));
-    // Each tainted variable by owner lineage and key, with the Legacy secret it reads
-    // by owner Service ID and key.
-    let mut tainted: BTreeMap<(String, String), (String, String)> = BTreeMap::new();
-    for producer in &compiled.variable_producers {
-        if let SavedVariableValue::Secret { encrypted_value } = &producer.value
-            && is_legacy(encrypted_value.as_ref())
-            && service_name(compiled, &producer.owner_id).is_some()
-        {
-            tainted.insert(
-                (producer.owner_lineage_id.clone(), producer.key.clone()),
-                (producer.owner_id.clone(), producer.key.clone()),
-            );
-        }
-    }
-    let reads_tainted =
-        |tainted: &BTreeMap<(String, String), (String, String)>, parts: &[ValuePart], own: &str| {
-            parts
-                .iter()
-                .filter_map(|part| match part {
-                    ValuePart::Ref { owner, key } => {
-                        let lineage = match owner {
-                            ValuePartOwner::Service { lineage_id } => lineage_id.as_str(),
-                            ValuePartOwner::Self_ => own,
-                        };
-                        tainted.get(&(lineage.to_owned(), key.clone())).cloned()
-                    }
-                    ValuePart::Text { .. } => None,
-                })
-                .collect::<Vec<_>>()
-        };
-    loop {
-        let mut spread = Vec::new();
-        for producer in &compiled.variable_producers {
-            let id = (producer.owner_lineage_id.clone(), producer.key.clone());
-            if let SavedVariableValue::Template { parts } = &producer.value
-                && !tainted.contains_key(&id)
-                && let Some(origin) = reads_tainted(&tainted, parts, &producer.owner_lineage_id)
-                    .into_iter()
-                    .next()
-            {
-                spread.push((id, origin));
-            }
-        }
-        if spread.is_empty() {
-            break;
-        }
-        tainted.extend(spread);
-    }
-    let mut reads = Vec::new();
-    let mut read = |reader: LegacyReader, (owner, key): (String, String)| {
-        let found = LegacyRead { reader, owner, key };
-        if !reads.contains(&found) {
-            reads.push(found);
-        }
-    };
-    for node in &compiled.node_snapshots {
-        match &node.snapshot.0 {
-            CompiledNodeConfig::Service(config) => {
-                for (key, value) in &config.env {
-                    let origins = match value {
-                        ServiceEnvValue::Secret {
-                            encrypted_value, ..
-                        } if is_legacy(encrypted_value.as_ref()) => {
-                            vec![(node.node_id.clone(), key.clone())]
-                        }
-                        ServiceEnvValue::Literal {
-                            parts: Some(parts), ..
-                        } => reads_tainted(&tainted, parts, &node.node_lineage_id),
-                        ServiceEnvValue::Literal { parts: None, .. }
-                        | ServiceEnvValue::Secret { .. } => Vec::new(),
-                    };
-                    for origin in origins {
-                        read(LegacyReader::Service(node.node_id.clone()), origin);
-                    }
-                }
-            }
-            CompiledNodeConfig::Config(config) => {
-                for file in config.files.values() {
-                    for origin in reads_tainted(&tainted, &file.content, "") {
-                        read(LegacyReader::Config(node.node_id.clone()), origin);
-                    }
-                }
-            }
-            CompiledNodeConfig::Volume(_) => {}
-        }
-    }
-    reads
 }
 
 /// The name of Service `node_id`, as a refusal names it.
