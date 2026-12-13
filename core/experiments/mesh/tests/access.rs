@@ -138,9 +138,15 @@ async fn authenticate(
     });
     let (client, conn) = (client?, conn?);
     let (mut send, recv) = client.open_bi().await?;
-    let ployz_proof = ployz_connect::transport::management_proof(&client, capability)?.to_bytes();
+    let ployz_proof = ployz_connect::transport::management_proof(&client, capability)?;
     let signing_key = SecretKey::from_bytes(capability.client_secret());
-    assert_eq!(CLIENT.proof(&client, &signing_key)?, ployz_proof);
+    let label = b"ployz management client proof v1";
+    let mut exported = [0; 32];
+    conn.export_keying_material(&mut exported, label, &[])
+        .unwrap();
+    let signature = signing_key.sign(&[label.as_slice(), &exported].concat());
+    assert_eq!(&ployz_proof[..32], signing_key.public().as_bytes());
+    assert_eq!(&ployz_proof[32..], &signature.to_bytes());
     send.write_all(&ployz_proof).await?;
     let (visitor, out, input) = CLIENT
         .accept(&conn, Duration::from_secs(3))

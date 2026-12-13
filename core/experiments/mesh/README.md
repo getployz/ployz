@@ -13,6 +13,11 @@ experiments/mesh/prepare "$HOME/waypost"
 cargo test --manifest-path experiments/mesh/Cargo.toml --locked --test access
 ```
 
+The CLI, SDK and daemon use the same Waypost library to sign and verify
+the original 96-byte connection proof. The library adds no SQLite or owner
+replication dependency to the connector. Ployz still authorizes each call
+and drains the response when a Device removes itself.
+
 The test enrolls a founder, trusts a test passkey, approves a device through
 the Ployz verifier and opens a Waypost read with a Ployz client proof. It
 withdraws the device during the read. A second case stages a Cloud key,

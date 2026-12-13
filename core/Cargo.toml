@@ -27,6 +27,7 @@ ployz-ui = { path = "crates/ployz-ui" }
 ployzd-volplugin = { path = "crates/ployzd-volplugin" }
 ployzd-core = { path = "crates/ployzd-core" }
 ployzd-api = { path = "crates/ployzd-api" }
+waypost-readers = { path = "experiments/mesh/target/waypost/readers" }
 rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"] }
 ts-rs = { version = "12.0.1", features = ["serde-compat", "serde-json-impl", "no-serde-warnings"] }
 wasm-bindgen = "=0.2.127"

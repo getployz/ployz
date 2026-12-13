@@ -486,9 +486,7 @@ async fn a_management_proof_admits_only_the_connection_it_was_made_on() {
         .connect(machine.clone(), MANAGEMENT_ALPN)
         .await
         .unwrap();
-    let proof = ployz_connect::connect::management_proof(&original, &capability)
-        .unwrap()
-        .to_bytes();
+    let proof = ployz_connect::connect::management_proof(&original, &capability).unwrap();
     let replayed = eavesdropper
         .connect(machine, MANAGEMENT_ALPN)
         .await
@@ -1079,7 +1077,7 @@ async fn v0_3_4_tunnel(
     let connection = client.connect(machine.clone(), TUNNEL_ALPN).await.unwrap();
     let (mut send, mut recv) = connection.open_bi().await.unwrap();
     let proof = ployz_connect::connect::management_proof(&connection, capability).unwrap();
-    send.write_all(&proof.to_bytes()).await.unwrap();
+    send.write_all(&proof).await.unwrap();
     send.write_u8(u8::try_from(target.len()).unwrap())
         .await
         .unwrap();
@@ -1310,9 +1308,7 @@ async fn contract() {
     // A proof that arrives after rotation is judged by the record it arrives under.
     let (mut send, _recv) = waiting.open_bi().await.unwrap();
     send.write_all(
-        &ployz_connect::connect::management_proof(&waiting, &delayed_capability)
-            .unwrap()
-            .to_bytes(),
+        &ployz_connect::connect::management_proof(&waiting, &delayed_capability).unwrap(),
     )
     .await
     .unwrap();

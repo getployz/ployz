@@ -4787,6 +4787,7 @@ dependencies = [
  "ts-rs",
  "url",
  "uuid",
+ "waypost-readers",
 ]
 
 [[package]]
@@ -5179,6 +5180,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "waypost-readers",
  "x509-parser",
  "zeroize",
 ]
@@ -7776,6 +7778,15 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "tokio",
+ "waypost-readers",
+]
+
+[[package]]
+name = "waypost-readers"
+version = "0.1.0"
+dependencies = [
+ "iroh",
  "tokio",
 ]
 

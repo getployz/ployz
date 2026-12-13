@@ -13,10 +13,9 @@ use iroh::{
     tls::CaTlsConfig,
 };
 use ployz_core::{
-    CLIENT_CLEARED_CLOSE, CLIENT_REFUSED_CLOSE, ClientKey, DEFAULT_RELAY_URL,
-    DescribeContractRequest, MANAGEMENT_ALPN, MANAGEMENT_PORT, MachineRpcClient,
-    ManagementCapability, ManagementProof, SEGMENTATION_OFFLOAD, TUNNEL_ALPN, TUNNEL_FAILED,
-    TUNNEL_NEEDS_FULL, TUNNEL_OPEN, op, separation,
+    CLIENT_CLEARED_CLOSE, CLIENT_REFUSED_CLOSE, DEFAULT_RELAY_URL, DescribeContractRequest,
+    MANAGEMENT_ALPN, MANAGEMENT_PORT, MachineRpcClient, ManagementCapability, SEGMENTATION_OFFLOAD,
+    TUNNEL_ALPN, TUNNEL_FAILED, TUNNEL_NEEDS_FULL, TUNNEL_OPEN, op, separation,
 };
 use std::{
     io,
@@ -223,16 +222,11 @@ fn dial_error(stage: &str, error: &iroh::endpoint::ConnectError) -> ConnectError
 pub fn management_proof(
     connection: &iroh::endpoint::Connection,
     capability: &ManagementCapability,
-) -> io::Result<ManagementProof> {
-    let mut exporter = [0; ManagementProof::EXPORTER_LEN];
-    connection
-        .export_keying_material(&mut exporter, separation::MANAGEMENT_PROOF, &[])
-        .map_err(|error| io::Error::other(format!("management proof: {error:?}")))?;
-    let key = SecretKey::from_bytes(capability.client_secret());
-    Ok(ManagementProof {
-        client: ClientKey::from_bytes(*key.public().as_bytes()),
-        signature: key.sign(&ManagementProof::message(&exporter)).to_bytes(),
-    })
+) -> io::Result<[u8; 96]> {
+    waypost_readers::Protocol(separation::MANAGEMENT_PROOF).proof(
+        connection,
+        &SecretKey::from_bytes(capability.client_secret()),
+    )
 }
 
 /// Write [`management_proof`] as the first bytes of the connection's first stream.
@@ -242,7 +236,7 @@ async fn prove(
     capability: &ManagementCapability,
 ) -> io::Result<()> {
     let proof = management_proof(connection, capability)?;
-    tokio::io::AsyncWriteExt::write_all(send, &proof.to_bytes()).await
+    tokio::io::AsyncWriteExt::write_all(send, &proof).await
 }
 
 pub(super) async fn connect_management(
