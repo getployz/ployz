@@ -1603,16 +1603,29 @@ impl Lifecycle {
 }
 
 impl super::LocalDocker {
+    async fn reserve_address(
+        &self,
+        handed: &mut bridge::address::Handed,
+        bridge: &super::telemetry::Bridge,
+    ) -> Result<bridge::retired::HandedOut, Error> {
+        let subnet = bridge
+            .subnet
+            .ok_or(bridge::address::NoAddress::UnknownSubnet)?;
+        let address = handed.choose(subnet, &bridge.taken)?;
+        let cleared = self
+            .retired
+            .hand_out(address)
+            .await
+            .map_err(|error| Error::AddressFence(Box::new(error)))?;
+        handed.reserve(cleared);
+        Ok(cleared)
+    }
+
     async fn join_bridge(&self, container_id: &ContainerId, ipv6: bool) -> Result<(), Error> {
         let mut handed = self.handed.lock().await;
-        let address = self.bridge().await?.take(&mut handed)?;
-        let cleared = match self.retired.hand_out(address).await {
-            Ok(cleared) => cleared,
-            Err(error) => {
-                handed.settle(address);
-                return Err(Error::AddressFence(Box::new(error)));
-            }
-        };
+        let cleared = self
+            .reserve_address(&mut handed, &self.bridge().await?)
+            .await?;
         let connected = self
             .client
             .connect_network(
@@ -1623,7 +1636,7 @@ impl super::LocalDocker {
                 },
             )
             .await;
-        handed.settle(address);
+        handed.settle(cleared.address());
         connected.map_err(|error| docker_error(container_id, error))
     }
 
@@ -1642,17 +1655,10 @@ impl super::LocalDocker {
         let address = if on_bridge {
             let mut handed = self.handed.lock().await;
             let bridge = self.bridge().await?;
-            if bridge.capacity.free_endpoints() == 0 {
+            if bridge.capacity.free_endpoints() <= handed.unlisted(&bridge.taken) {
                 return Err(Error::EndpointCapacity);
             }
-            let address = bridge.take(&mut handed)?;
-            let cleared = match self.retired.hand_out(address).await {
-                Ok(cleared) => cleared,
-                Err(error) => {
-                    handed.settle(address);
-                    return Err(Error::AddressFence(Box::new(error)));
-                }
-            };
+            let cleared = self.reserve_address(&mut handed, &bridge).await?;
             let endpoints = body
                 .networking_config
                 .get_or_insert_default()
@@ -1660,7 +1666,7 @@ impl super::LocalDocker {
                 .get_or_insert_default();
             let endpoint = endpoints.entry(DOCKER_NETWORK_NAME.to_owned()).or_default();
             *endpoint = bridge::address::pin(std::mem::take(endpoint), cleared);
-            Some(address)
+            Some(cleared.address())
         } else {
             None
         };
