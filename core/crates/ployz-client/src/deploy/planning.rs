@@ -1845,7 +1845,6 @@ fn assemble_plan(
                 &mut budget,
                 &spec.name,
                 (dependency_blocked(&dependency.service), kind),
-                Reservation::Release,
             );
             continue;
         }
@@ -1860,7 +1859,6 @@ fn assemble_plan(
                 &mut budget,
                 &spec.name,
                 (handover_blocked(handover), kind),
-                Reservation::Release,
             );
             continue;
         }
@@ -1875,7 +1873,6 @@ fn assemble_plan(
                 &mut budget,
                 &spec.name,
                 (volume_handover_blocked(handover), kind),
-                Reservation::Release,
             );
             continue;
         }
@@ -1901,7 +1898,6 @@ fn assemble_plan(
                 &mut budget,
                 &spec.name,
                 (error.into_rpc_error(), BlockedKind::Wait),
-                Reservation::Release,
             );
             continue;
         }
@@ -1941,7 +1937,6 @@ fn assemble_plan(
                     &mut budget,
                     &spec.name,
                     (error.into_rpc_error(), kind),
-                    Reservation::Release,
                 );
                 continue;
             }
@@ -1951,7 +1946,6 @@ fn assemble_plan(
                     &mut budget,
                     &spec.name,
                     (error.into_rpc_error(), BlockedKind::Wait),
-                    Reservation::Release,
                 );
                 continue;
             }
@@ -1969,15 +1963,15 @@ fn assemble_plan(
             })?;
         // A Volume on a Server that didn't return its storage can't be budgeted there, so
         // only the Service mounting it waits; the rest of the Deploy goes ahead (bet 4).
-        if blocks_unmountable && let Some(error) = silent_volume_server(&operations, snapshot) {
+        if let Some(before) = before
+            && let Some(error) = silent_volume_server(&operations, snapshot)
+        {
+            budget = before;
             block_service(
                 &mut blocked,
                 &mut budget,
                 &spec.name,
                 (error.into_rpc_error(), BlockedKind::Wait),
-                before.map_or(Reservation::Release, |before| {
-                    Reservation::Restore(Box::new(before))
-                }),
             );
             continue;
         }
@@ -2437,15 +2431,6 @@ struct ServiceBudget<'snapshot> {
     placement: PlacementState,
 }
 
-/// What a Service blocked once `plan_one_service` placed it does with the budget it spent.
-enum Reservation<'snapshot> {
-    /// Give back what the Service had committed.
-    Release,
-    /// Put back the budget as it was before the Service was placed, then give back what it
-    /// had committed.
-    Restore(Box<ServiceBudget<'snapshot>>),
-}
-
 fn failover_volume(
     intent: &DeployIntent,
     spec: &RequestedServiceSpec,
@@ -2475,21 +2460,17 @@ fn blocked_behind<T>(blockers: impl Iterator<Item = (T, BlockedKind)>) -> Option
 }
 
 /// Report `service` not attempted with `error` and settle its share of the budget.
-fn block_service<'snapshot>(
+fn block_service(
     blocked: &mut Vec<BlockedService>,
-    budget: &mut ServiceBudget<'snapshot>,
+    budget: &mut ServiceBudget<'_>,
     service: &ServiceName,
     (error, kind): (RpcError, BlockedKind),
-    reservation: Reservation<'snapshot>,
 ) {
     blocked.push(BlockedService {
         service: service.clone(),
         error,
         kind,
     });
-    if let Reservation::Restore(before) = reservation {
-        *budget = *before;
-    }
     budget.release(service);
 }
 
