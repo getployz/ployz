@@ -29,7 +29,6 @@ mod managed_service;
 mod observe;
 pub(crate) use observe::published_spec;
 mod peer_pull;
-mod peer_sent;
 mod placement;
 mod recovery;
 mod refused;

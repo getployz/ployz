@@ -25,10 +25,8 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{
-    Error, LocalDocker,
-    peer_sent::{Report, Sends},
-};
+use super::{Error, LocalDocker};
+use crate::docker_image::Downloads;
 
 /// The repository every staging name sits under, behind the pull's loopback host.
 const STAGING: &str = "ployz-staging";
@@ -171,7 +169,6 @@ pub(crate) struct PeerPulls {
     retention: tokio::sync::Mutex<()>,
     sweep: watch::Sender<Sweep>,
     deadline: Duration,
-    sends: Arc<Sends>,
 }
 
 /// Where the one sweep is: idle, running, or running and asked to go again.
@@ -193,7 +190,6 @@ impl PeerPulls {
             retention: tokio::sync::Mutex::default(),
             sweep: watch::Sender::new(Sweep::Idle),
             deadline: PASS_DEADLINE,
-            sends: Arc::default(),
         }
     }
 
@@ -513,12 +509,6 @@ impl LocalDocker {
         }
     }
 
-    /// What the peer pull named `id` saw of its transfer, once it saw its layers received
-    /// or ended. Waits while no such pull runs, until the caller leaves.
-    pub(crate) async fn peer_pull_sent(&self, id: PeerPullId) -> ployz_core::PeerPullSent {
-        self.peer_pulls.sends.sent(id).await
-    }
-
     /// Sweep the staging names peer pulls left, in the background, as the daemon starts.
     pub fn sweep_staging(&self) {
         self.peer_pulls.sweep();
@@ -532,15 +522,7 @@ struct Staging {
     digest: String,
     pulls: Arc<PeerPulls>,
     proxy: ImageProxy,
-    /// Where a named delivery reports its layers received, when the source's manifest
-    /// named them.
-    sent: Option<Sent>,
-}
-
-/// A named delivery's layers still unreported, and where it reports them received.
-struct Sent {
-    layers: Layers,
-    report: Report,
+    layers: Option<Downloads>,
 }
 
 impl Staging {
@@ -559,7 +541,7 @@ impl Staging {
             digest: digest.to_owned(),
             pulls: Arc::clone(pulls),
             proxy,
-            sent: None,
+            layers: None,
         };
         pulls.record(&held, &staging.name)?;
         Ok(staging)
@@ -582,8 +564,8 @@ impl Drop for Staging {
 /// after the content's digest has been verified. Once `gone` fires, a delivery that
 /// has not begun its tag stops and publishes nothing; one that has completes it, and
 /// removes its staging name. What a failed or cancelled delivery leaves is swept as a
-/// delivery starts and once it ends, off its turn. A delivery named `id` reports, to
-/// whoever asks this Docker's peer pulls about it, once Docker has received every layer.
+/// delivery starts and once it ends, off its turn. A named delivery reports on its
+/// progress stream once Docker has received every layer.
 ///
 /// # Errors
 ///
@@ -600,10 +582,10 @@ pub(crate) async fn pull_from_ingest(
     crate::progress::phase(ployz_core::ServerPhase::Pulling {
         layers_done: 0,
         layers: 0,
+        layers_received: false,
     });
     docker.peer_pulls.sweep();
-    let report = id.map(|id| docker.peer_pulls.sends.report(id));
-    let delivered = deliver(docker, pull, source, platform, gone, report).await;
+    let delivered = deliver(docker, pull, source, platform, gone, id.is_some()).await;
     docker.peer_pulls.sweep();
     delivered
 }
@@ -614,7 +596,7 @@ async fn deliver(
     source: ImageIngestDestination,
     platform: &str,
     gone: &CancellationToken,
-    report: Option<Report>,
+    report_layers: bool,
 ) -> Result<(), Error> {
     let image = pull.image();
     let requested = ployz_core::ImageRef::new(image).digest;
@@ -629,9 +611,9 @@ async fn deliver(
         .run_until_cancelled(prepare(docker, image, requested, source))
         .await
         .ok_or_else(stopped)??;
-    if let Some(report) = report {
+    if report_layers {
         let server = SocketAddr::from((Ipv4Addr::LOCALHOST, staging.proxy.port));
-        staging.sent = gone
+        staging.layers = gone
             .run_until_cancelled(crate::progress::remote(layers(
                 server,
                 image,
@@ -639,8 +621,7 @@ async fn deliver(
                 platform,
             )))
             .await
-            .ok_or_else(stopped)?
-            .map(|layers| Sent { layers, report });
+            .ok_or_else(stopped)?;
     }
     // Every delivery names its content by the retention name of the digest it pulled,
     // the one name its staging name is removed beside. A tag pull also writes its tag and
@@ -704,7 +685,12 @@ const LAYERS_PATIENCE: Duration = Duration::from_secs(5);
 /// The layers of the manifest the image server at `server` serves for `platform` under
 /// `image`'s `digest`. `None` when it names no single such manifest, or doesn't answer
 /// in time: the delivery then runs as before and reports nothing received.
-async fn layers(server: SocketAddr, image: &str, digest: &str, platform: &str) -> Option<Layers> {
+async fn layers(
+    server: SocketAddr,
+    image: &str,
+    digest: &str,
+    platform: &str,
+) -> Option<Downloads> {
     #[derive(serde::Deserialize)]
     struct Manifest {
         manifests: Option<Vec<Entry>>,
@@ -770,48 +756,7 @@ async fn layers(server: SocketAddr, image: &str, digest: &str, platform: &str) -
         };
         manifest = fetch(&entry.digest).await?;
     }
-    Layers::new(manifest.layers?.iter().map(|layer| layer.digest.as_str()))
-}
-
-/// The layers of one pull's manifest that Docker hasn't yet reported received, by the
-/// short ID its pull output names each by.
-struct Layers {
-    waiting: BTreeSet<String>,
-}
-
-impl Layers {
-    /// `None` for a manifest with no layers, a layer not named by a sha256 digest, or two
-    /// layers Docker's output would name alike.
-    fn new<'a>(digests: impl Iterator<Item = &'a str>) -> Option<Self> {
-        let digests = digests.collect::<BTreeSet<_>>();
-        let count = digests.len();
-        let waiting = digests
-            .into_iter()
-            .map(|digest| {
-                ployz_core::ImageDigest::parse(digest)
-                    .ok()
-                    .and_then(|digest| {
-                        digest
-                            .as_str()
-                            .strip_prefix("sha256:")
-                            .map(|hex| hex[..12].to_owned())
-                    })
-            })
-            .collect::<Option<BTreeSet<_>>>()?;
-        (!waiting.is_empty() && waiting.len() == count).then_some(Self { waiting })
-    }
-
-    /// Read one line of `docker pull` output. True for the line that reports the last
-    /// waiting layer downloaded or already held.
-    fn received(&mut self, line: &str) -> bool {
-        line.split_once(": ").is_some_and(|(id, status)| {
-            matches!(
-                status.trim_end(),
-                "Download complete" | "Already exists" | "Pull complete"
-            ) && self.waiting.remove(id)
-                && self.waiting.is_empty()
-        })
-    }
+    Downloads::for_manifest(manifest.layers?.iter().map(|layer| layer.digest.as_str()))
 }
 
 /// The digest the image server at `server` serves tag `image` as, asked as Docker would.
@@ -873,31 +818,21 @@ impl From<Error> for Failed {
     }
 }
 
-/// Pull `from` for `platform`, reporting to `sent` once Docker's output names every
+/// Pull `from` for `platform`, reporting once Docker's output names every
 /// layer received. A pull whose CLI exits with a failure on its own has ended in Docker;
 /// one killed by a signal may still be running there.
 async fn pull(
     docker: &DockerCli,
     platform: &str,
     from: &str,
-    mut sent: Option<Sent>,
+    mut downloads: Downloads,
 ) -> Result<(), Failed> {
-    let mut downloads = crate::docker_image::Downloads::default();
     let output = docker
         .output_lines(&["pull", "--platform", platform, from], |line| {
             if let Some((id, status)) = line.split_once(": ") {
                 downloads.saw(id, status.trim_end());
             }
             crate::progress::phase(downloads.phase());
-            if let Some(sent) = &mut sent
-                && sent.layers.received(line)
-            {
-                tracing::info!(
-                    image = from,
-                    "a peer pull received every layer from its source; Docker may still be writing them"
-                );
-                sent.report.sent();
-            }
         })
         .await;
     crate::progress::moved();
@@ -919,10 +854,10 @@ async fn pull_and_tag(
     platform: &str,
     gone: &CancellationToken,
 ) -> Result<(), Error> {
-    let sent = staging.sent.take();
+    let downloads = staging.layers.take().unwrap_or_default();
     let (docker, from) = (&pulls.cli, staging.name.as_str());
     let verified = async {
-        pull(docker, platform, from, sent).await?;
+        pull(docker, platform, from, downloads).await?;
         if let Some(digest) = ployz_core::ImageRef::new(image).digest
             && descriptor_digest(docker, from).await?.as_deref() != Some(digest)
         {
@@ -1100,12 +1035,21 @@ mod tests {
     use super::*;
 
     /// A holder's slot frees on this report, so it must wait for the last of the
-    /// manifest's layers, whatever order Docker reports them in, and fire once.
+    /// manifest's layers. A later progress frame must still carry the report.
     #[test]
-    fn a_pull_reports_its_layers_received_only_once_docker_names_each_of_them() {
+    fn a_pull_reports_its_layers_received_only_after_docker_names_each_of_them() {
         let digests = ['a', 'b', 'c'].map(|hex| format!("sha256:{}", hex.to_string().repeat(64)));
-        let mut layers = Layers::new(digests.iter().map(String::as_str)).unwrap();
-        let line = |hex: char, status: &str| format!("{}: {status}", hex.to_string().repeat(12));
+        let mut downloads = Downloads::for_manifest(digests.iter().map(String::as_str)).unwrap();
+        let mut received = |hex: char, status: &str| {
+            downloads.saw(&hex.to_string().repeat(12), status);
+            matches!(
+                downloads.phase(),
+                ployz_core::ServerPhase::Pulling {
+                    layers_received: true,
+                    ..
+                }
+            )
+        };
         for (hex, status) in [
             ('a', "Pulling fs layer"),
             ('b', "Pulling fs layer"),
@@ -1115,11 +1059,11 @@ mod tests {
             ('d', "Download complete"),
             ('a', "Pull complete"),
         ] {
-            assert!(!layers.received(&line(hex, status)), "{hex}: {status}");
+            assert!(!received(hex, status), "{hex}: {status}");
         }
-        assert!(layers.received(&line('b', "Pull complete")));
-        assert!(!layers.received(&line('b', "Pull complete")));
-        assert!(Layers::new(std::iter::empty()).is_none());
+        assert!(received('b', "Pull complete"));
+        assert!(received('c', "Already exists"));
+        assert!(Downloads::for_manifest(std::iter::empty()).is_none());
     }
     use ployz_core::UNREGISTRY_PORT;
 
@@ -1157,8 +1101,15 @@ mod tests {
                 crate::progress::phase(ployz_core::ServerPhase::Pulling {
                     layers_done: 0,
                     layers: 0,
+                    layers_received: false,
                 });
-                let _ = crate::progress::busy(pull(&pulls.cli, "linux/amd64", "app", None)).await;
+                let _ = crate::progress::busy(pull(
+                    &pulls.cli,
+                    "linux/amd64",
+                    "app",
+                    Downloads::default(),
+                ))
+                .await;
                 never_answers()
             };
             let mut stream = crate::progress::serve(

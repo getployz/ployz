@@ -26,7 +26,7 @@ use ployz_core::{
     UpdateOrder, VolumeInventory, WireGuardPublicKey,
 };
 use ployz_testkit::{
-    fake_machine::{Fake, FakeMachine, FakeStream, Proxies, reply, target, unused},
+    fake_machine::{Fake, FakeMachine, FakeStream, Proxies, progress_reply, reply, target, unused},
     rotation,
 };
 use tokio::net::TcpListener;
@@ -899,9 +899,9 @@ impl FakeMachine for DeployService {
     async fn prepare_volumes(
         &self,
         _request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
+    ) -> Result<Response<FakeStream>, Status> {
         self.record_mutation();
-        reply(ployz_core::PreparedVolumes { names: Vec::new() })
+        progress_reply(ployz_core::PreparedVolumes { names: Vec::new() })
     }
 
     async fn build(
@@ -1246,7 +1246,7 @@ impl FakeMachine for DeployService {
     async fn remove_volume(
         &self,
         request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
+    ) -> Result<Response<FakeStream>, Status> {
         self.record_mutation();
         let machine_id = target(&request)?;
         let RpcRequestBody::RemoveVolume(remove) =
@@ -1258,7 +1258,7 @@ impl FakeMachine for DeployService {
             .lock()
             .unwrap()
             .retain(|volume| volume.id.machine_id != machine_id || volume.id.name != remove.name);
-        reply(ployz_core::VolumeRemoved {})
+        progress_reply(ployz_core::VolumeRemoved {})
     }
     async fn check_container(
         &self,
@@ -1270,7 +1270,7 @@ impl FakeMachine for DeployService {
     async fn ensure_container(
         &self,
         request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
+    ) -> Result<Response<FakeStream>, Status> {
         self.record_mutation();
         let machine_id = target(&request)?;
         let RpcRequestBody::EnsureContainer(ensure) =
@@ -1287,7 +1287,7 @@ impl FakeMachine for DeployService {
         {
             match self.check_rule(ensure.rule.as_deref(), new.registry_login.as_ref()) {
                 Ok(issued) => verified = issued,
-                Err(refusal) => return reply(refusal),
+                Err(refusal) => return progress_reply(refusal),
             }
         }
         let settled = matches!(
@@ -1307,11 +1307,11 @@ impl FakeMachine for DeployService {
                 if !new.image_prepared {
                     self.creation_pulls.fetch_add(1, Ordering::SeqCst);
                     if self.pull_failures.contains(&machine_id) {
-                        return reply(self.pull_failure.clone());
+                        return progress_reply(self.pull_failure.clone());
                     }
                 }
                 if let Some(error) = &self.create_volume_error {
-                    return reply(error.clone());
+                    return progress_reply(error.clone());
                 }
                 if let Some(error) = &self.create_volume_verification_error {
                     let mut error = error.clone();
@@ -1319,7 +1319,7 @@ impl FakeMachine for DeployService {
                         "Docker Volume was created but could not be verified: {}",
                         error.message
                     );
-                    return reply(error);
+                    return progress_reply(error);
                 }
                 let key = new.slot.creation_key.as_str().to_owned();
                 let existing = self.slots.lock().unwrap().get(&key).copied();
@@ -1352,7 +1352,7 @@ impl FakeMachine for DeployService {
                 };
                 if let Some(error) = self.start_error(machine_id) {
                     self.rival_starts(machine_id);
-                    return reply(error.clone());
+                    return progress_reply(error.clone());
                 }
                 let mut observed = self.observed(machine_id, container_id, new.resolved_spec);
                 observed
@@ -1378,7 +1378,7 @@ impl FakeMachine for DeployService {
                 ..
             } => {
                 if let Some(error) = self.start_error(machine_id) {
-                    return reply(error.clone());
+                    return progress_reply(error.clone());
                 }
                 let container_id = self.located(&locator)?;
                 match turned(container_id).await {
@@ -1390,7 +1390,7 @@ impl FakeMachine for DeployService {
                         )),
                         health,
                     ),
-                    Err(answer) => return reply(answer),
+                    Err(answer) => return progress_reply(answer),
                 }
             }
             ployz_core::ContainerWant::Stopped { container, .. }
@@ -1398,7 +1398,7 @@ impl FakeMachine for DeployService {
             | ployz_core::ContainerWant::Held { container, .. } => {
                 let container_id = self.located(&container)?;
                 if let Err(answer) = turned(container_id).await {
-                    return reply(answer);
+                    return progress_reply(answer);
                 }
                 (
                     ContainerNow::Present(self.observed(
@@ -1415,11 +1415,11 @@ impl FakeMachine for DeployService {
                     let _ = released.subscribe().wait_for(|released| *released).await;
                 }
                 if let Some(refusal) = &self.removal_refusal {
-                    return reply(refusal.clone());
+                    return progress_reply(refusal.clone());
                 }
                 if let Ok(container_id) = self.located(&container) {
                     if let Err(answer) = turned(container_id).await {
-                        return reply(answer);
+                        return progress_reply(answer);
                     }
                     self.removed.lock().unwrap().insert(container_id);
                     if self.lists_created {
@@ -1438,7 +1438,7 @@ impl FakeMachine for DeployService {
         } else {
             turned_health
         };
-        reply(EnsuredContainer::Ensured {
+        progress_reply(EnsuredContainer::Ensured {
             now,
             health,
             verified,
@@ -1705,7 +1705,7 @@ impl FakeMachine for DeployService {
     async fn pull_image(
         &self,
         request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
+    ) -> Result<Response<FakeStream>, Status> {
         let machine = target(&request)?;
         let RpcRequestBody::PullImage(pull) = request.into_inner().decode_request().unwrap().body
         else {
@@ -1721,7 +1721,7 @@ impl FakeMachine for DeployService {
                     .any(|summary| Some(summary.id.as_str()) == content)
             });
         if self.pull_failures.contains(&machine) && !held {
-            return reply(self.pull_failure.clone());
+            return progress_reply(self.pull_failure.clone());
         }
         self.image_pulls.lock().unwrap().push(ImagePullCall {
             machine,
@@ -1729,28 +1729,12 @@ impl FakeMachine for DeployService {
             policy: pull.policy,
             mutations_before: self.mutating_rpcs.load(Ordering::SeqCst),
         });
-        reply(ployz_core::ImagePulled::default())
-    }
-    async fn await_peer_pull_sent(
-        &self,
-        request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
-        let machine = target(&request)?;
-        let reports = self
-            .builds
-            .as_ref()
-            .is_some_and(|builds| builds.reports_sent.lock().unwrap().contains(&machine));
-        if !reports {
-            return Err(Status::unimplemented(
-                "ployz.image.pull-from-machine.sent.v1",
-            ));
-        }
-        reply(ployz_core::PeerPullSent::Sent)
+        progress_reply(ployz_core::ImagePulled::default())
     }
     async fn pull_image_from_machine(
         &self,
         request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
+    ) -> Result<Response<FakeStream>, Status> {
         if let Some(builds) = &self.builds {
             let machine = target(&request)?;
             let RpcRequestBody::PullImageFromMachine(pull) =
@@ -1763,10 +1747,29 @@ impl FakeMachine for DeployService {
                 gate.wait().await;
             }
             let hold = builds.pull_holds.lock().unwrap().get(&machine).cloned();
-            if let Some(hold) = hold {
-                hold.notified().await;
-            }
-            return reply(builds.pull(machine, pull));
+            let reports = builds.reports_sent.lock().unwrap().contains(&machine);
+            let builds = Arc::clone(builds);
+            use futures_util::{StreamExt as _, stream};
+            let progress = reports.then(|| {
+                ployz_core::ProgressFrame::Progress(ployz_core::ServerWork {
+                    phase: ployz_core::ServerPhase::Pulling {
+                        layers_done: 0,
+                        layers: 1,
+                        layers_received: true,
+                    },
+                    busy_ms: None,
+                })
+                .encode()
+                .unwrap()
+            });
+            let answer = stream::once(async move {
+                if let Some(hold) = hold {
+                    hold.notified().await;
+                }
+                Ok(reply(builds.pull(machine, pull))?.into_inner())
+            });
+            let frames = stream::iter(progress.map(Ok)).chain(answer);
+            return Ok(Response::new(Box::pin(frames)));
         }
         self.record_mutation();
         unused()

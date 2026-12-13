@@ -1520,21 +1520,16 @@ impl LocalMachine {
         .await
     }
 
-    /// What the peer pull `request` names saw of its transfer. Takes no turn: it reads
-    /// what a pull holding one reports, and ends when that pull ends or the caller leaves.
+    /// Older clients ask separately and hold the slot until the pull ends on `Unseen`.
     ///
     /// # Errors
-    ///
     /// Returns when Docker is unavailable.
-    pub async fn await_peer_pull_sent(
+    pub fn await_peer_pull_sent(
         &self,
-        request: AwaitPeerPullSentRequest,
+        _request: AwaitPeerPullSentRequest,
     ) -> Result<PeerPullSent, Error> {
-        Ok(self
-            .docker()?
-            .local_docker()
-            .peer_pull_sent(request.pull)
-            .await)
+        self.docker()?;
+        Ok(PeerPullSent::Unseen)
     }
 
     /// Whether a caller at `scope` may pull `request`: an Operator only by its content.

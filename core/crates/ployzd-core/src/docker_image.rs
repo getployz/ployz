@@ -2,6 +2,7 @@
 
 use bollard::{Docker, auth::DockerCredentials, errors::Error};
 use ployz_core::{PullPolicy, RegistryAuth};
+use std::collections::BTreeSet;
 
 pub(crate) use flight::Flights;
 
@@ -372,13 +373,38 @@ mod flight {
 
 #[derive(Default)]
 pub(crate) struct Downloads {
-    announced: std::collections::BTreeSet<String>,
-    downloading: std::collections::BTreeSet<String>,
-    done: std::collections::BTreeSet<String>,
+    announced: BTreeSet<String>,
+    downloading: BTreeSet<String>,
+    done: BTreeSet<String>,
     downloaded_any: bool,
+    waiting: Option<BTreeSet<String>>,
 }
 
 impl Downloads {
+    /// `None` for a manifest with no layers, a layer not named by a sha256 digest, or two
+    /// layers Docker's output would name alike.
+    pub(crate) fn for_manifest<'a>(digests: impl Iterator<Item = &'a str>) -> Option<Self> {
+        let digests = digests.collect::<BTreeSet<_>>();
+        let count = digests.len();
+        let waiting = digests
+            .into_iter()
+            .map(|digest| {
+                ployz_core::ImageDigest::parse(digest)
+                    .ok()
+                    .and_then(|digest| {
+                        digest
+                            .as_str()
+                            .strip_prefix("sha256:")
+                            .map(|hex| hex[..12].to_owned())
+                    })
+            })
+            .collect::<Option<BTreeSet<_>>>()?;
+        (!waiting.is_empty() && waiting.len() == count).then_some(Self {
+            waiting: Some(waiting),
+            ..Self::default()
+        })
+    }
+
     pub(crate) fn saw(&mut self, id: &str, status: &str) {
         match status {
             "Pulling fs layer" | "Waiting" | "Downloading" => {
@@ -399,6 +425,13 @@ impl Downloads {
             }
             _ => return,
         }
+        if matches!(
+            status,
+            "Download complete" | "Already exists" | "Pull complete"
+        ) && let Some(waiting) = &mut self.waiting
+        {
+            waiting.remove(id);
+        }
         self.announced.insert(id.to_owned());
     }
 
@@ -407,12 +440,11 @@ impl Downloads {
     }
 
     pub(crate) fn phase(&self) -> ployz_core::ServerPhase {
-        let count = |layers: &std::collections::BTreeSet<String>| {
-            u32::try_from(layers.len()).unwrap_or(u32::MAX)
-        };
+        let count = |layers: &BTreeSet<String>| u32::try_from(layers.len()).unwrap_or(u32::MAX);
         ployz_core::ServerPhase::Pulling {
             layers_done: count(&self.done),
             layers: count(&self.announced),
+            layers_received: self.waiting.as_ref().is_some_and(BTreeSet::is_empty),
         }
     }
 }

@@ -5,7 +5,7 @@ use ployz_core::authority::RuleId;
 use ployz_core::{
     DockerVolumeName, MachineRpcServer, OpaquePayload, PreviewsHeld, RpcRequestBody, VolumeRemoved,
 };
-use ployz_testkit::fake_machine::{Fake, FakeMachine, reply, target};
+use ployz_testkit::fake_machine::{Fake, FakeMachine, FakeStream, progress_reply, reply, target};
 use tokio::net::TcpListener;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{Request, Response, Status, transport::Server};
@@ -94,7 +94,7 @@ impl FakeMachine for Previews {
     async fn remove_volume(
         &self,
         request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
+    ) -> Result<Response<FakeStream>, Status> {
         let machine = target(&request)?;
         let RpcRequestBody::RemoveVolume(remove) =
             request.into_inner().decode_request().unwrap().body
@@ -106,7 +106,7 @@ impl FakeMachine for Previews {
             .lock()
             .unwrap()
             .push((machine, remove.name));
-        reply(VolumeRemoved {})
+        progress_reply(VolumeRemoved {})
     }
 }
 

@@ -299,14 +299,14 @@ async fn from_peers(
         .map_err(|error| answered_by(&lent.machine, error))?;
     let platform = lent.platform.clone();
     source
-        .pull_into_reporting_sent(
+        .pull_into(
             &mut listing_client,
             dest,
             PeerImagePull::Reference {
                 image: image.to_owned(),
             },
             &platform,
-            || lent.sent(),
+            Some(&mut lent),
         )
         .await
         .map_err(|error| answered_by(dest, error))?;
@@ -566,7 +566,7 @@ pub async fn copy_running_image(
         tokio::select! {
             biased;
             () = cancellation.cancelled() => return Err(PushError::Cancelled),
-            pulled = source.pull_into(&mut client, &dest.id, pull, platform) => {
+            pulled = source.pull_into(&mut client, &dest.id, pull, platform, None) => {
                 pulled.map_err(|error| PushError::PeerPull(rpc_error(error)))?;
             }
         }

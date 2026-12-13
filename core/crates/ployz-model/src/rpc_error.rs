@@ -750,6 +750,10 @@ pub enum ServerPhase {
     Pulling {
         layers_done: u32,
         layers: u32,
+        /// Docker has received every layer of the peer manifest. Unpacking can still fail.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        layers_received: bool,
     },
     Creating,
     Starting,

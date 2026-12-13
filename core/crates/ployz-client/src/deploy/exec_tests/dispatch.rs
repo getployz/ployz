@@ -624,6 +624,7 @@ async fn a_pull_shows_only_on_the_rows_that_run_its_image_on_its_server_while_it
                     work(ServerPhase::Pulling {
                         layers_done: 0,
                         layers: 2,
+                        layers_received: false,
                     }),
                     ployz_core::RpcResponse::from(ployz_core::ImagePulled::default())
                         .encode()
@@ -745,7 +746,8 @@ async fn a_pull_shows_only_on_the_rows_that_run_its_image_on_its_server_while_it
         pulling.phase,
         ServerPhase::Pulling {
             layers_done: 0,
-            layers: 2
+            layers: 2,
+            layers_received: false,
         }
     );
     assert!(

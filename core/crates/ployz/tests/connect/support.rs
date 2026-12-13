@@ -22,7 +22,9 @@ use ployz_core::{
     Registered, RowOp, RpcError, RpcRequestBody, RpcResponse, RuntimeChange, RuntimeChangesRequest,
     VolumeInventory, VolumeObservationFailure, VolumeRemoved, WireGuardPublicKey, labels, op,
 };
-use ployz_testkit::fake_machine::{Fake, FakeMachine, FakeStream, Proxies, reply, target};
+use ployz_testkit::fake_machine::{
+    Fake, FakeMachine, FakeStream, Proxies, progress_reply, reply, target,
+};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream};
@@ -1017,7 +1019,7 @@ impl FakeMachine for DiscoveryService {
     async fn remove_volume(
         &self,
         request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
+    ) -> Result<Response<FakeStream>, Status> {
         let machine_id = target(&request)?;
         let request = request.into_inner().decode_request().unwrap();
         let RpcRequestBody::RemoveVolume(remove) = request.body else {
@@ -1039,7 +1041,7 @@ impl FakeMachine for DiscoveryService {
             });
             RpcResponse::from(VolumeRemoved {})
         };
-        reply(response)
+        progress_reply(response)
     }
 
     async fn check_container(
@@ -1052,7 +1054,7 @@ impl FakeMachine for DiscoveryService {
     async fn ensure_container(
         &self,
         request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
+    ) -> Result<Response<FakeStream>, Status> {
         let machine_id = target(&request)?;
         let request = request.into_inner().decode_request().unwrap();
         let RpcRequestBody::EnsureContainer(ensure) = request.body else {
@@ -1089,7 +1091,7 @@ impl FakeMachine for DiscoveryService {
                     std::future::pending::<()>().await;
                 }
                 if let Some(error) = &self.create_container_error {
-                    return reply(error.clone());
+                    return progress_reply(error.clone());
                 }
                 let copy = created_container(machine_id, container_id, resolved_spec);
                 self.copies
@@ -1109,7 +1111,7 @@ impl FakeMachine for DiscoveryService {
                 match self.turn(copy, &want) {
                     Ok(turned) => turned,
                     Err(refused) => {
-                        return reply(refused);
+                        return progress_reply(refused);
                     }
                 }
             }
@@ -1117,14 +1119,14 @@ impl FakeMachine for DiscoveryService {
                 if let Ok(copy) = self.copy(&container) {
                     let container_id = copy.container_id;
                     if let Err(refused) = self.turn(copy, &want) {
-                        return reply(refused);
+                        return progress_reply(refused);
                     }
                     self.copies.lock().unwrap().remove(&container_id);
                 }
                 (ployz_core::ContainerNow::Absent { of: container }, None)
             }
         };
-        reply(ployz_core::EnsuredContainer::Ensured {
+        progress_reply(ployz_core::EnsuredContainer::Ensured {
             now,
             health,
             verified: None,
@@ -1304,8 +1306,8 @@ impl FakeMachine for DiscoveryService {
     async fn pull_image(
         &self,
         _request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
-        reply(ployz_core::ImagePulled::default())
+    ) -> Result<Response<FakeStream>, Status> {
+        progress_reply(ployz_core::ImagePulled::default())
     }
     async fn await_peer_pull_sent(
         &self,
@@ -1316,7 +1318,7 @@ impl FakeMachine for DiscoveryService {
     async fn pull_image_from_machine(
         &self,
         request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
+    ) -> Result<Response<FakeStream>, Status> {
         let builds = self
             .builds
             .as_ref()
@@ -1335,7 +1337,7 @@ impl FakeMachine for DiscoveryService {
             std::future::pending::<()>().await;
         }
         builds.delivered.store(true, Ordering::SeqCst);
-        reply(ployz_core::ImagePulled::default())
+        progress_reply(ployz_core::ImagePulled::default())
     }
 
     async fn select_endpoint(

@@ -174,6 +174,7 @@ async fn a_docker_request_whose_write_waits_behind_a_pull_moves_with_the_pull() 
             phase(ServerPhase::Pulling {
                 layers_done: 0,
                 layers: 1,
+                layers_received: false,
             });
             tokio::time::sleep(Duration::from_secs(1)).await;
         }

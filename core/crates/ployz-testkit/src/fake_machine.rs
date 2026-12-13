@@ -38,6 +38,15 @@ pub fn reply(response: impl Into<RpcResponse>) -> Result<Response<OpaquePayload>
         .map_err(|error| Status::internal(error.to_string()))
 }
 
+/// A progress stream with just the final answer.
+///
+/// # Errors
+/// Internal when the response does not encode.
+pub fn progress_reply(response: impl Into<RpcResponse>) -> Result<Response<FakeStream>, Status> {
+    let answer = reply(response)?.into_inner();
+    Ok(Response::new(Box::pin(tokio_stream::once(Ok(answer)))))
+}
+
 /// The answer to an RPC a fixture serves only in some setups.
 ///
 /// # Errors
@@ -193,11 +202,10 @@ macro_rules! fake_machine {
                 }
             )+
             $(
-                /// Answered once, as a progress row with no progress.
                 async fn $progress_method(
                     &self,
                     _request: Request<OpaquePayload>,
-                ) -> Result<Response<OpaquePayload>, Status> {
+                ) -> Result<Response<FakeStream>, Status> {
                     Err(Status::unimplemented(concat!(stringify!($progress_variant), " is not used by this fixture")))
                 }
             )+
@@ -248,8 +256,7 @@ macro_rules! fake_machine {
                     &self,
                     request: Request<OpaquePayload>,
                 ) -> Result<Response<FakeStream>, Status> {
-                    let answer = self.0.$progress_method(request).await?;
-                    Ok(Response::new(Box::pin(tokio_stream::once(Ok(answer.into_inner())))))
+                    self.0.$progress_method(request).await
                 }
             )+
             $(

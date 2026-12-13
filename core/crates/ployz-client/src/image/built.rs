@@ -215,6 +215,7 @@ impl Source {
                     image: published.to_owned(),
                 },
                 variant,
+                None,
             ))
             .await?
             .map_err(|error| PushError::PeerPull(rpc_error(error)))

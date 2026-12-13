@@ -10,8 +10,25 @@ tokio::task_local! {
     static HEARD: watch::Sender<Option<ServerWork>>;
 }
 
-pub async fn reporting<F: Future>(heard: watch::Sender<Option<ServerWork>>, call: F) -> F::Output {
-    HEARD.scope(heard, call).await
+/// Observe the latest progress of this call and pass it on to any enclosing operation.
+pub async fn reporting<F: Future>(call: F, mut heard: impl FnMut(&ServerWork)) -> F::Output {
+    let (sent, mut reports) = watch::channel(None);
+    let mut call = std::pin::pin!(HEARD.scope(sent, call));
+    loop {
+        tokio::select! {
+            result = &mut call => return result,
+            Ok(()) = reports.changed() => {
+                if let Some(work) = reports.borrow_and_update().clone() {
+                    heard(&work);
+                    report(work);
+                }
+            }
+        }
+    }
+}
+
+fn report(work: ServerWork) {
+    let _ = HEARD.try_with(|heard| heard.send_replace(Some(work)));
 }
 
 pub(super) async fn answered(
@@ -36,7 +53,7 @@ pub(super) async fn answered(
         match ProgressFrame::decode(&frame)? {
             ProgressFrame::Progress(work) => {
                 step = Some(work.phase.step());
-                let _ = HEARD.try_with(|heard| heard.send_replace(Some(work)));
+                report(work);
             }
             ProgressFrame::Answer(response) => return Ok(response),
         }

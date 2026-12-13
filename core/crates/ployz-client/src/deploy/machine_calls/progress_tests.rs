@@ -125,10 +125,10 @@ async fn a_create_waits_as_long_as_its_server_reports_progress() {
     let (client, calls, server) = server(frames, every, Some(created())).await;
     let cancellation = CancellationToken::new();
     let started = Instant::now();
-    let (heard, reports) = tokio::sync::watch::channel(None);
+    let mut reported = None;
     let ensured = crate::cluster::progress::reporting(
-        heard,
         RestartTolerant::new(&client, &cancellation).ensure_new(&machine(), create()),
+        |work| reported = Some(work.phase.clone()),
     )
     .await;
     assert!(
@@ -137,10 +137,7 @@ async fn a_create_waits_as_long_as_its_server_reports_progress() {
     );
     assert!(started.elapsed() >= every * u32::try_from(frames).unwrap());
     assert!(started.elapsed() > RESTART_WAIT, "{:?}", started.elapsed());
-    assert_eq!(
-        reports.borrow().as_ref().map(|work| work.phase.clone()),
-        Some(ServerPhase::Creating)
-    );
+    assert_eq!(reported, Some(ServerPhase::Creating));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     server.abort();
 }

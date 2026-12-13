@@ -35,7 +35,7 @@ pub fn fixture_capability() -> ployz_core::ManagementCapability {
         [0xb2; 32],
     )
 }
-use ployz_testkit::fake_machine::{FakeMachine, reply, unused};
+use ployz_testkit::fake_machine::{FakeMachine, FakeStream, progress_reply, reply, unused};
 use tonic::{Request, Response, Status};
 
 #[path = "enroll_http.rs"]
@@ -488,7 +488,7 @@ impl JoinDaemon {
         clippy::result_large_err,
         reason = "MachineRpc uses tonic::Status as the error type"
     )]
-    fn run_new(&self, new: NewContainer) -> Result<Response<OpaquePayload>, Status> {
+    fn run_new(&self, new: NewContainer) -> Result<Response<FakeStream>, Status> {
         self.inner.create_attempts.fetch_add(1, Ordering::SeqCst);
         if new.slot.creation_key.as_str().starts_with("global:") {
             self.inner.ensure_attempts.fetch_add(1, Ordering::SeqCst);
@@ -496,7 +496,7 @@ impl JoinDaemon {
                 return Err(Status::unavailable("transient ensure failure"));
             }
             if self.inner.fail_ensure.load(Ordering::SeqCst) {
-                return reply(RpcError::unavailable("ensure failed"));
+                return progress_reply(RpcError::unavailable("ensure failed"));
             }
             self.inner.ensure_requests.lock().unwrap().push(new.clone());
             let machine = self.inner.current_machine.lock().unwrap().clone();
@@ -507,7 +507,7 @@ impl JoinDaemon {
                 None,
             );
             if eligibility != ployz_core::ServicePlacementEligibility::Eligible {
-                return reply(RpcError::conflict(
+                return progress_reply(RpcError::conflict(
                     "target Global slot is ineligible or unknown",
                 ));
             }
@@ -607,8 +607,8 @@ impl JoinDaemon {
     clippy::result_large_err,
     reason = "MachineRpc uses tonic::Status as the error type"
 )]
-fn ensured(now: ContainerNow) -> Result<Response<OpaquePayload>, Status> {
-    reply(EnsuredContainer::Ensured {
+fn ensured(now: ContainerNow) -> Result<Response<FakeStream>, Status> {
+    progress_reply(EnsuredContainer::Ensured {
         now,
         health: None,
         verified: None,
@@ -1017,7 +1017,7 @@ impl FakeMachine for JoinDaemon {
     async fn ensure_container(
         &self,
         request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
+    ) -> Result<Response<FakeStream>, Status> {
         let decoded = request
             .into_inner()
             .decode_request()
@@ -1226,8 +1226,8 @@ impl FakeMachine for JoinDaemon {
     async fn pull_image(
         &self,
         _request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
-        reply(ployz_core::ImagePulled::default())
+    ) -> Result<Response<FakeStream>, Status> {
+        progress_reply(ployz_core::ImagePulled::default())
     }
     async fn set_device(
         &self,

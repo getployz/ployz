@@ -245,22 +245,11 @@ impl Progress {
         call: impl Future<Output = T>,
         heard: fn(&Self, usize, ployz_core::ServerWork),
     ) -> impl Future<Output = T> {
-        let (sent, mut reports) = tokio::sync::watch::channel(None);
-        let mut call = Box::pin(crate::cluster::progress::reporting(sent, call));
-        async move {
-            loop {
-                tokio::select! {
-                    answer = &mut call => return answer,
-                    Ok(()) = reports.changed() => {
-                        if let Some(work) = reports.borrow_and_update().clone() {
-                            for index in &rows {
-                                heard(self, *index, work.clone());
-                            }
-                        }
-                    }
-                }
+        crate::cluster::progress::reporting(call, move |work| {
+            for index in &rows {
+                heard(self, *index, work.clone());
             }
-        }
+        })
     }
 
     pub(super) fn set_pending_after_pull(&self, index: usize) {
