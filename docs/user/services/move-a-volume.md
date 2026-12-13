@@ -86,6 +86,12 @@ For a move that leaves an old copy in a mirror slot, follow the cleanup command 
 prints. Keep its `--if-old-copy` flag. It prevents removing a slot that has since become a
 mirror.
 
-For a move started with `ployz volume move`, use `ployz volume runs data` to see how
-the Cloud run ended. If a run stops partway or a command is refused, see
+## If a Cloud move stops partway
+
+For a move started with `ployz volume move`, run `ployz volume runs data` to see how far
+it got. Use `ployz volume release data` to stop the run or finish cleanup. If Ployz already
+told `web-2` to start the service, release finishes the move on `web-2`. Otherwise the
+service stays on `web-1` or starts there again.
+
+If a server is offline or a command is refused, see
 [Troubleshooting volumes](../troubleshooting/volumes.md).
