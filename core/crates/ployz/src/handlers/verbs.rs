@@ -16,6 +16,7 @@ use super::{
 };
 use crate::ui;
 type Run = ui::Run<Error>;
+type Configure = fn(Command) -> Command;
 use Approval::{Always, Depends, Never};
 
 /// Whether a call can destroy something live, and so whether it needs approval.
@@ -66,7 +67,7 @@ pub(crate) enum KeepsRunning {
 #[derive(Clone, Copy)]
 pub(crate) struct Verb {
     pub(crate) path: &'static str,
-    pub(crate) command: fn(Command) -> Command,
+    command: Configure,
     run: Run,
     pub(crate) approval: Approval,
     pub(crate) surface: Surface,
@@ -83,7 +84,7 @@ impl Verb {
         path: &'static str,
         surface: Surface,
         approval: Approval,
-        command: fn(Command) -> Command,
+        command: Configure,
         run: Run,
     ) -> Self {
         Self {
@@ -100,28 +101,18 @@ impl Verb {
         }
     }
 
-    const fn cloud(
-        path: &'static str,
-        approval: Approval,
-        command: fn(Command) -> Command,
-        run: Run,
-    ) -> Self {
+    const fn cloud(path: &'static str, approval: Approval, command: Configure, run: Run) -> Self {
         Self::new(path, Surface::Cloud, approval, command, run)
     }
 
-    const fn local(
-        path: &'static str,
-        approval: Approval,
-        command: fn(Command) -> Command,
-        run: Run,
-    ) -> Self {
+    const fn local(path: &'static str, approval: Approval, command: Configure, run: Run) -> Self {
         Self::new(path, Surface::Local, approval, command, run)
     }
 
     const fn internal(
         path: &'static str,
         approval: Approval,
-        command: fn(Command) -> Command,
+        command: Configure,
         run: Run,
     ) -> Self {
         Self::new(path, Surface::Internal, approval, command, run)
@@ -172,754 +163,9 @@ impl Verb {
     }
 }
 
-/// A parent with no handler of its own.
-struct Group {
-    path: &'static str,
-    command: fn(Command) -> Command,
-}
-
-pub(crate) const APPROVAL_APPROVE: Verb = Verb::cloud(
-    "approval approve",
-    Depends,
-    approval::approve_command,
-    Run::Result(approval::approve),
-)
-.docs("account/organizations.md")
-.needs(Permission::ApprovalsAnswer);
-pub(crate) const APPROVAL_WAIT: Verb = Verb::cloud(
-    "approval wait",
-    Never,
-    deploy::approval_wait_command,
-    Run::Events(deploy::approval_wait),
-)
-.docs("cli/overview.md");
-pub(crate) const BUILD: Verb =
-    Verb::internal("build", Never, build::command, Run::Raw(build::build)).refuses_json();
-pub(crate) const CLOUD_RESET: Verb = Verb::cloud(
-    "cloud reset",
-    Always,
-    cloud::reset_command,
-    Run::Result(cloud::reset),
-);
-pub(crate) const CLUSTER_NAME: Verb = Verb::cloud(
-    "cluster name",
-    Depends,
-    cluster::name_command,
-    Run::Result(cluster::name),
-)
-.docs("services/private-networking.md");
-pub(crate) const COMPLETION: Verb = Verb::local(
-    "completion",
-    Never,
-    crate::cli::completion,
-    Run::Raw(completion),
-)
-.refuses_json()
-.docs("cli/overview.md");
-pub(crate) const CONFIG_ADD: Verb = Verb::cloud(
-    "config add",
-    Never,
-    config_item::create_command,
-    Run::Result(config_item::create),
-);
-pub(crate) const CONFIG_INSPECT: Verb = Verb::cloud(
-    "config inspect",
-    Never,
-    config_item::inspect_command,
-    Run::Result(config_item::inspect),
-);
-pub(crate) const CONFIG_LS: Verb = Verb::cloud(
-    "config ls",
-    Never,
-    config_item::list_command,
-    Run::Result(config_item::list),
-);
-pub(crate) const CONFIG_MOUNT: Verb = Verb::cloud(
-    "config mount",
-    Never,
-    config_item::mount_command,
-    Run::Result(config_item::mount),
-);
-pub(crate) const CONFIG_PUT: Verb = Verb::cloud(
-    "config put",
-    Never,
-    config_item::put_command,
-    Run::Result(config_item::put),
-)
-.stdin(&[("--from", Stdin::IfAbsent)])
-.docs("services/configs.md");
-pub(crate) const CONFIG_RENAME: Verb = Verb::cloud(
-    "config rename",
-    Never,
-    config_item::rename_command,
-    Run::Result(config_item::rename),
-);
-pub(crate) const CONFIG_RM: Verb = Verb::cloud(
-    "config rm",
-    Never,
-    config_item::delete_command,
-    Run::Result(config_item::delete),
-);
-pub(crate) const CONFIG_RM_FILE: Verb = Verb::cloud(
-    "config rm-file",
-    Never,
-    config_item::remove_file_command,
-    Run::Result(config_item::remove_file),
-);
-pub(crate) const CONFIG_UNMOUNT: Verb = Verb::cloud(
-    "config unmount",
-    Never,
-    config_item::unmount_command,
-    Run::Result(config_item::unmount),
-);
-pub(crate) const CTX: Verb =
-    Verb::local("ctx", Never, context::command, Run::Result(link::show)).docs("cli/overview.md");
-pub(crate) const CTX_LS: Verb = Verb::local(
-    "ctx ls",
-    Never,
-    context::list_command,
-    Run::Result(context::list),
-);
-pub(crate) const CTX_RM: Verb = Verb::local(
-    "ctx rm",
-    Never,
-    context::remove_command,
-    Run::Result(context::remove),
-);
-pub(crate) const CTX_USE: Verb = Verb::local(
-    "ctx use",
-    Never,
-    context::select_command,
-    Run::Result(context::select),
-)
-.docs("cli/overview.md");
-#[cfg(feature = "verify-faults")]
-pub(crate) const DEBUG_LOCAL_RPC: Verb = Verb::internal(
-    "debug local-rpc",
-    Never,
-    debug::local_rpc_command,
-    Run::Result(debug::local_rpc),
-);
-#[cfg(feature = "verify-faults")]
-pub(crate) const DEBUG_RUNTIME_ROWS: Verb = Verb::internal(
-    "debug runtime-rows",
-    Never,
-    debug::runtime_rows_command,
-    Run::Lines(debug::runtime_rows),
-);
-#[cfg(feature = "verify-faults")]
-pub(crate) const DEBUG_VOLUME_RPC: Verb = Verb::internal(
-    "debug volume-rpc",
-    Never,
-    debug::volume_rpc_command,
-    Run::Result(debug::volume_rpc),
-);
-pub(crate) const DEPLOY: Verb = Verb::cloud(
-    "deploy",
-    Depends,
-    deploy::deploy_command,
-    Run::Events(deploy::deploy),
-)
-.docs("deploy/deployments.md")
-.needs(Permission::ChangesDeploy);
-pub(crate) const DEPLOYMENT_CANCEL: Verb = Verb::cloud(
-    "deployment cancel",
-    Never,
-    deploy::cancel_command,
-    Run::Result(deploy::cancel),
-)
-.needs(Permission::ChangesDeploy);
-pub(crate) const DEPLOYMENT_FOLLOW: Verb = Verb::cloud(
-    "deployment follow",
-    Never,
-    deploy::follow_command,
-    Run::Events(deploy::resume_follow),
-)
-.docs("cli/overview.md");
-pub(crate) const DEPLOYMENT_LS: Verb = Verb::cloud(
-    "deployment ls",
-    Never,
-    deploy::ls_command,
-    Run::Result(deploy::ls),
-)
-.docs("cli/overview.md");
-pub(crate) const DEPLOYMENT_REDEPLOY: Verb = Verb::cloud(
-    "deployment redeploy",
-    Depends,
-    deploy::redeploy_command,
-    Run::Events(deploy::redeploy),
-)
-.docs("cli/overview.md")
-.needs(Permission::ChangesDeploy);
-pub(crate) const DEPLOYMENT_SHOW: Verb = Verb::cloud(
-    "deployment show",
-    Never,
-    deploy::show_command,
-    Run::Result(deploy::show),
-)
-.docs("troubleshooting/deployments.md");
-pub(crate) const DEPLOYMENT_START: Verb = Verb::cloud(
-    "deployment start",
-    Never,
-    deploy::start_command,
-    Run::Events(deploy::start),
-)
-.needs(Permission::ChangesDeploy);
-pub(crate) const DEVICE_APPROVE: Verb = Verb::local(
-    "device approve",
-    Always,
-    device::approve_command,
-    Run::Result(device::approve),
-)
-.docs("servers/manage-servers.md");
-pub(crate) const DEVICE_LS: Verb = Verb::local(
-    "device ls",
-    Never,
-    device::list_command,
-    Run::Result(device::list),
-)
-.docs("servers/manage-servers.md");
-pub(crate) const DEVICE_PIN: Verb = Verb::cloud(
-    "device pin",
-    Never,
-    device::pin_command,
-    Run::Result(device::pin),
-)
-.docs("servers/manage-servers.md");
-pub(crate) const DEVICE_RM: Verb = Verb::local(
-    "device rm",
-    Always,
-    device::remove_command,
-    Run::Result(device::remove),
-)
-.docs("servers/manage-servers.md");
-pub(crate) const KEY_ADD: Verb =
-    Verb::local("key add", Always, key::add_command, Run::Result(key::add))
-        .docs("servers/manage-servers.md");
-pub(crate) const KEY_LS: Verb =
-    Verb::local("key ls", Never, key::list_command, Run::Result(key::list))
-        .docs("servers/manage-servers.md");
-pub(crate) const KEY_RM: Verb = Verb::local(
-    "key rm",
-    Always,
-    key::remove_command,
-    Run::Result(key::remove),
-)
-.docs("servers/manage-servers.md");
-pub(crate) const KEY_ROTATE: Verb = Verb::local(
-    "key rotate",
-    Always,
-    key::rotate_command,
-    Run::Events(key::rotate),
-)
-.docs("servers/manage-servers.md");
-pub(crate) const KEY_SCOPE: Verb = Verb::local(
-    "key scope",
-    Always,
-    key::scope_command,
-    Run::Result(key::scope),
-)
-.docs("servers/manage-servers.md");
-pub(crate) const DIFF: Verb = Verb::cloud(
-    "diff",
-    Never,
-    review::diff_command,
-    Run::Result(review::diff),
-)
-.docs("services/settings.md");
-pub(crate) const DISCARD: Verb = Verb::cloud(
-    "discard",
-    Never,
-    review::discard_command,
-    Run::Result(review::discard),
-)
-.docs("services/settings.md");
-pub(crate) const DOCS: Verb =
-    Verb::local("docs", Never, docs::command, Run::Result(docs::run)).docs("cli/overview.md");
-pub(crate) const DOMAIN_ADD: Verb = Verb::cloud(
-    "domain add",
-    Never,
-    domain::add_command,
-    Run::Result(domain::add),
-)
-.docs("services/domains.md");
-pub(crate) const DOMAIN_CHECK: Verb = Verb::cloud(
-    "domain check",
-    Never,
-    domain::check_command,
-    Run::Result(domain::check),
-)
-.docs("services/domains.md");
-pub(crate) const DOMAIN_LS: Verb = Verb::cloud(
-    "domain ls",
-    Never,
-    domain::list_command,
-    Run::Result(domain::list),
-)
-.docs("services/domains.md");
-pub(crate) const DOMAIN_RM: Verb = Verb::cloud(
-    "domain rm",
-    Never,
-    domain::remove_command,
-    Run::Result(domain::remove),
-);
-pub(crate) const DOMAIN_SET: Verb = Verb::cloud(
-    "domain set",
-    Never,
-    domain::set_command,
-    Run::Result(domain::set),
-)
-.docs("services/domains.md");
-pub(crate) const ENV_ASKS: Verb =
-    Verb::cloud("env asks", Never, env::asks_command, Run::Result(env::asks))
-        .docs("environments/environments.md")
-        .needs(Permission::EnvironmentsApprovals);
-pub(crate) const ENV_DEFAULT: Verb = Verb::cloud(
-    "env default",
-    Never,
-    env::default_command,
-    Run::Result(env::default),
-)
-.needs(Permission::ProjectEdit)
-.docs("cli/overview.md");
-pub(crate) const ENV_LS: Verb =
-    Verb::cloud("env ls", Never, env::ls_command, Run::Result(env::ls)).docs("cli/overview.md");
-pub(crate) const ENV_NEW: Verb =
-    Verb::cloud("env new", Never, env::new_command, Run::Result(env::new))
-        .needs(Permission::EnvironmentCreate)
-        .docs("environments/environments.md");
-pub(crate) const ENV_PR: Verb =
-    Verb::cloud("env pr", Depends, env::pr_command, Run::Result(env::pr::pr))
-        .needs(Permission::ProjectEdit)
-        .docs(PREVIEWS_DOCS);
-pub(crate) const ENV_REGION: Verb = Verb::cloud(
-    "env region",
-    Never,
-    env::region_command,
-    Run::Result(env::region),
-)
-.docs("services/regions.md");
-pub(crate) const ENV_RM: Verb =
-    Verb::cloud("env rm", Always, env::rm_command, Run::Events(env::rm))
-        .docs("cli/overview.md")
-        .needs(Permission::EnvironmentDelete);
-pub(crate) const ENV_RESTORE: Verb = Verb::cloud(
-    "env restore",
-    Never,
-    env::restore_command,
-    Run::Result(env::restore),
-)
-.docs("environments/environments.md")
-.needs(Permission::ChangesDeploy);
-pub(crate) const ENV_SHUTDOWN: Verb = Verb::cloud(
-    "env shutdown",
-    Always,
-    env::shutdown_command,
-    Run::Events(env::pr::shutdown),
-)
-.docs("account/organizations.md");
-pub(crate) const ENV_SYNC: Verb = Verb::cloud(
-    "env sync",
-    Depends,
-    env::sync_command,
-    Run::Result(env::sync::sync),
-)
-.stdin(&[("--value", Stdin::Only)])
-.docs("environments/environments.md");
-pub(crate) const EXEC: Verb = Verb::cloud(
-    "exec",
-    Always,
-    operator::exec_command,
-    Run::Raw(operator::exec),
-)
-.refuses_json()
-.docs("services/databases.md");
-pub(crate) const EXPLAIN: Verb = Verb::cloud(
-    "explain",
-    Never,
-    catalog::explain_command,
-    Run::Result(catalog::explain),
-)
-.docs("services/settings.md");
-pub(crate) const GET: Verb =
-    Verb::cloud("get", Never, config::get_command, Run::Result(config::get))
-        .docs("services/settings.md");
-pub(crate) const GITHUB_CAT: Verb = Verb::cloud(
-    "github cat",
-    Never,
-    github::cat_command,
-    Run::Result(github::cat),
-)
-.docs("deploy/github.md");
-pub(crate) const GITHUB_CONNECT: Verb = Verb::cloud(
-    "github connect",
-    Never,
-    github::connect_command,
-    Run::Result(github::connect),
-)
-.keeps_running(KeepsRunning::With("--wait"));
-pub(crate) const GITHUB_DISCONNECT: Verb = Verb::cloud(
-    "github disconnect",
-    Always,
-    github::disconnect_command,
-    Run::Result(github::disconnect),
-)
-.docs("deploy/github.md");
-pub(crate) const GITHUB_LS: Verb = Verb::cloud(
-    "github ls",
-    Never,
-    github::list_command,
-    Run::Result(github::list),
-)
-.docs("deploy/github.md");
-pub(crate) const GITHUB_WORKFLOW: Verb = Verb::cloud(
-    "github workflow",
-    Never,
-    github::workflow_command,
-    Run::Result(github::workflow),
-)
-.docs("builds/where-builds-run.md");
-pub(crate) const GITHUB_RULE_APPROVE: Verb = Verb::internal(
-    "github rule approve",
-    Never,
-    github_rule::approve_command,
-    Run::Result(github_rule::approve),
-)
-.docs("deploy/github.md");
-pub(crate) const GITHUB_RULE_LS: Verb = Verb::cloud(
-    "github rule ls",
-    Never,
-    github_rule::ls_command,
-    Run::Result(github_rule::ls),
-)
-.docs("deploy/github.md");
-pub(crate) const GITHUB_RULE_END: Verb = Verb::cloud(
-    "github rule end",
-    Never,
-    github_rule::end_command,
-    Run::Result(github_rule::end),
-)
-.docs("deploy/github.md");
-pub(crate) const GITHUB_TREE: Verb = Verb::cloud(
-    "github tree",
-    Never,
-    github::tree_command,
-    Run::Result(github::tree),
-)
-.docs("deploy/github.md");
-pub(crate) const HISTORY: Verb = Verb::cloud(
-    "history",
-    Never,
-    review::history_command,
-    Run::Result(review::history),
-)
-.docs("cli/overview.md");
-pub(crate) const INGRESS: Verb = Verb::cloud(
-    "ingress",
-    Never,
-    ingress::show_command,
-    Run::Result(ingress::show),
-)
-.docs("services/cloudflare-tunnel.md");
-pub(crate) const INGRESS_USE: Verb = Verb::cloud(
-    "ingress use",
-    Never,
-    ingress::use_command,
-    Run::Result(ingress::use_doors_on),
-)
-.stdin(&[
-    ("--token-stdin", Stdin::Only),
-    ("--cloudflare-token-stdin", Stdin::Only),
-])
-.docs("services/cloudflare-tunnel.md");
-pub(crate) const PERMISSIONS: Verb = Verb::cloud(
-    "permissions",
-    Never,
-    permissions::show_command,
-    Run::Result(permissions::show),
-)
-.docs("account/permissions.md");
-pub(crate) const PERMISSIONS_CHECK: Verb = Verb::cloud(
-    "permissions check",
-    Never,
-    permissions::check_command,
-    Run::Result(permissions::check),
-)
-.docs("account/permissions.md");
 const PREVIEWS_DOCS: &str = "environments/preview-environments.md";
-pub(crate) const PREVIEW_CLOSE: Verb = Verb::cloud(
-    "preview close",
-    Always,
-    preview::close_command,
-    Run::Result(preview::close),
-)
-.needs(Permission::ChangesDeploy)
-.docs(PREVIEWS_DOCS);
-pub(crate) const PREVIEW_DEPLOY: Verb = Verb::cloud(
-    "preview deploy",
-    Never,
-    preview::deploy_command,
-    Run::Result(preview::deploy),
-)
-.needs(Permission::ChangesDeploy)
-.docs(PREVIEWS_DOCS);
-pub(crate) const PREVIEW_LS: Verb = Verb::cloud(
-    "preview ls",
-    Never,
-    preview::ls_command,
-    Run::Result(preview::ls),
-)
-.docs(PREVIEWS_DOCS);
-pub(crate) const PREVIEW_OFF: Verb = Verb::cloud(
-    "preview off",
-    Always,
-    preview::off_command,
-    Run::Result(preview::off),
-)
-.needs(Permission::ProjectEdit)
-.docs(PREVIEWS_DOCS);
-pub(crate) const PREVIEW_ON: Verb = Verb::cloud(
-    "preview on",
-    Always,
-    preview::on_command,
-    Run::Result(preview::on),
-)
-.needs(Permission::ProjectEdit)
-.docs(PREVIEWS_DOCS);
-pub(crate) const PRIVATE_ACCESS: Verb = Verb::cloud(
-    "private-access",
-    Never,
-    private_access::show_command,
-    Run::Result(private_access::show),
-)
-.docs("services/private-networking.md");
-pub(crate) const PRIVATE_ACCESS_ON: Verb = Verb::cloud(
-    "private-access on",
-    Never,
-    private_access::on_command,
-    Run::Result(private_access::on),
-)
-.stdin(&[("--auth-key-stdin", Stdin::Only)])
-.docs("services/private-networking.md");
-pub(crate) const PRIVATE_ACCESS_OFF: Verb = Verb::cloud(
-    "private-access off",
-    Never,
-    private_access::off_command,
-    Run::Result(private_access::off),
-)
-.docs("services/private-networking.md");
-pub(crate) const HISTORY_RESTORE: Verb = Verb::cloud(
-    "history restore",
-    Never,
-    review::restore_command,
-    Run::Result(review::history),
-)
-.docs("cli/overview.md");
-pub(crate) const HISTORY_UNDO: Verb = Verb::cloud(
-    "history undo",
-    Never,
-    review::undo_command,
-    Run::Result(review::history),
-)
-.docs("cli/overview.md");
-pub(crate) const LINK: Verb =
-    Verb::local("link", Never, link::link_command, Run::Result(link::link)).docs("cli/overview.md");
-pub(crate) const LOGIN: Verb = Verb::local(
-    "login",
-    Never,
-    login::login_command,
-    Run::Events(login::login),
-)
-.docs("account/security.md");
-pub(crate) const LOGOUT: Verb = Verb::local(
-    "logout",
-    Never,
-    login::logout_command,
-    Run::Result(login::logout),
-)
-.docs("account/security.md");
-pub(crate) const LOGS: Verb = Verb::cloud(
-    "logs",
-    Never,
-    operator::logs_command,
-    Run::Lines(operator::logs),
-)
-.keeps_running(KeepsRunning::With("--follow"))
-.docs("observe/logs.md");
-pub(crate) const MCP: Verb = Verb::local("mcp", Never, mcp::command, Run::Raw(mcp::serve))
-    .refuses_json()
-    .docs("cli/overview.md");
-pub(crate) const EVENTS: Verb = Verb::cloud(
-    "events",
-    Never,
-    events::command,
-    Run::Result(events::events),
-)
-.docs("observe/activity.md");
-pub(crate) const METRICS: Verb = Verb::cloud(
-    "metrics",
-    Never,
-    metrics::command,
-    Run::Result(metrics::metrics),
-)
-.docs("observe/metrics.md");
-pub(crate) const OPEN: Verb =
-    Verb::cloud("open", Never, open::command, Run::Result(open::open)).docs("services/domains.md");
-pub(crate) const ORG_BUILD_ORDER: Verb = Verb::cloud(
-    "org build-order",
-    Depends,
-    account::org_build_order_command,
-    Run::Result(account::org_build_order),
-)
-.needs(Permission::OrgSettings)
-.docs("builds/where-builds-run.md");
-pub(crate) const ORG_LEAVE: Verb = Verb::cloud(
-    "org leave",
-    Always,
-    account::org_leave_command,
-    Run::Result(account::org_leave),
-)
-.docs("cli/overview.md");
-pub(crate) const ORG_LS: Verb = Verb::cloud(
-    "org ls",
-    Never,
-    account::org_list_command,
-    Run::Result(account::org_list),
-);
-pub(crate) const ORG_NEW: Verb = Verb::cloud(
-    "org new",
-    Never,
-    account::org_new_command,
-    Run::Result(account::org_new),
-)
-.docs("account/organizations.md");
-pub(crate) const ORG_RM: Verb = Verb::cloud(
-    "org rm",
-    Always,
-    account::org_remove_command,
-    Run::Result(account::org_remove),
-)
-.docs("account/organizations.md");
-pub(crate) const ORG_USE: Verb = Verb::cloud(
-    "org use",
-    Never,
-    account::org_use_command,
-    Run::Result(account::org_use),
-)
-.docs("cli/overview.md");
-pub(crate) const PROJECT_LS: Verb = Verb::cloud(
-    "project ls",
-    Never,
-    project::ls_command,
-    Run::Result(project::ls),
-)
-.docs("cli/overview.md");
-pub(crate) const PROJECT_NEW: Verb = Verb::cloud(
-    "project new",
-    Never,
-    project::new_command,
-    Run::Result(project::new),
-)
-.needs(Permission::ProjectCreate)
-.docs("account/try-without-an-account.md");
-pub(crate) const PROJECT_RENAME: Verb = Verb::cloud(
-    "project rename",
-    Never,
-    project::rename_command,
-    Run::Result(project::rename),
-)
-.needs(Permission::ProjectEdit);
-pub(crate) const PROJECT_RESTORE: Verb = Verb::cloud(
-    "project restore",
-    Never,
-    project::restore_command,
-    Run::Result(project::restore),
-)
-.docs("environments/environments.md")
-.needs(Permission::ChangesDeploy);
-pub(crate) const PROJECT_RM: Verb = Verb::cloud(
-    "project rm",
-    Always,
-    project::rm_command,
-    Run::Events(project::rm),
-)
-.docs("cli/overview.md")
-.needs(Permission::ProjectDelete);
-pub(crate) const PS: Verb = Verb::cloud(
-    "ps",
-    Never,
-    operator::ps_command,
-    Run::Result(service::processes),
-)
-.docs("troubleshooting/deployments.md");
-pub(crate) const BACKUP_ADD: Verb = Verb::local(
-    "backup add",
-    Always,
-    backup::add_command,
-    Run::Result(backup::add),
-)
-.docs("services/backups.md")
-.stdin(&[("--credentials-stdin", Stdin::Only)]);
-pub(crate) const BACKUP_ADOPT: Verb = Verb::local(
-    "backup adopt",
-    Always,
-    backup::adopt_command,
-    Run::Result(backup::adopt),
-)
-.docs("servers/recovery-code.md")
-.stdin(&[("--credentials-stdin", Stdin::Only)]);
-pub(crate) const BACKUP_LIST: Verb = Verb::local(
-    "backup list",
-    Never,
-    backup::list_command,
-    Run::Result(backup::list),
-)
-.docs("services/backups.md");
-pub(crate) const BACKUP_NOW: Verb = Verb::cloud(
-    "backup now",
-    Never,
-    volume::backup::now_command,
-    Run::Result(volume::backup::now),
-)
-.docs("services/backups.md");
-pub(crate) const RECOVER: Verb = Verb::local(
-    "recover",
-    Never,
-    recovery::recover_command,
-    Run::Result(recovery::recover),
-)
-.stdin(&[("--code-stdin", Stdin::Only)])
-.docs("servers/recovery-code.md");
-pub(crate) const RECOVERY_ROTATE: Verb = Verb::cloud(
-    "recovery rotate",
-    Always,
-    recovery::rotate_command,
-    Run::Result(recovery::rotate),
-)
-.docs("servers/recovery-code.md");
-pub(crate) const REGION_LS: Verb = Verb::cloud(
-    "region ls",
-    Never,
-    region::ls_command,
-    Run::Result(region::ls),
-)
-.docs("servers/manage-servers.md");
-pub(crate) const REGION_RENAME: Verb = Verb::cloud(
-    "region rename",
-    Never,
-    region::rename_command,
-    Run::Result(region::rename),
-)
-.needs(Permission::ServersOperate)
-.docs("servers/manage-servers.md");
-pub(crate) const SCHEMA: Verb = Verb::cloud(
-    "schema",
-    Never,
-    catalog::schema_command,
-    Run::Result(catalog::schema),
-)
-.docs("cli/overview.md");
-pub(crate) const SERVER_ADD: Verb = Verb::cloud(
+
+pub(super) const SERVER_ADD: Verb = Verb::cloud(
     "server add",
     Depends,
     server::enroll::command,
@@ -931,730 +177,1211 @@ pub(crate) const SERVER_ADD: Verb = Verb::cloud(
 ])
 .keeps_running(KeepsRunning::With("--wait"))
 .docs("servers/add-a-server.md");
-pub(crate) const SERVER_BUILD_CACHE_CLEAR: Verb = Verb::local(
-    "server build-cache-clear",
-    Never,
-    server::clear_build_cache_command,
-    Run::Result(server::clear_build_cache),
-)
-.docs("builds/build-resources-and-cache.md");
-pub(crate) const SERVER_CLEAN: Verb = Verb::cloud(
-    "server clean",
-    Depends,
-    server::clean::command,
-    Run::Result(server::clean::clean),
-)
-.docs("servers/manage-servers.md");
-pub(crate) const SERVER_DRAIN: Verb = Verb::cloud(
-    "server drain",
-    Depends,
-    server::drain_command,
-    Run::Result(server::drain::drain),
-)
-.docs("servers/manage-servers.md");
-pub(crate) const SERVER_FORGET: Verb = Verb::cloud(
-    "server forget",
-    Always,
-    server::forget::command,
-    Run::Result(server::forget::forget),
-)
-.docs("servers/manage-servers.md");
-pub(crate) const SERVER_JOINS: Verb = Verb::cloud(
-    "server joins",
-    Never,
-    server::joins::command,
-    Run::Result(server::joins::joins),
-)
-.docs("servers/add-a-server.md")
-.needs(Permission::ServersAdd);
-pub(crate) const SERVER_LOGS: Verb = Verb::cloud(
-    "server logs",
-    Never,
-    server::machine_logs_command,
-    Run::Lines(operator::machine_logs),
-)
-.keeps_running(KeepsRunning::With("--follow"));
-pub(crate) const SERVER_LS: Verb = Verb::cloud(
-    "server ls",
-    Never,
-    server::list_command,
-    Run::Result(server::list),
-)
-.docs("servers/manage-servers.md");
-pub(crate) const SERVER_RM: Verb = Verb::cloud(
-    "server rm",
-    Always,
-    server::remove_command,
-    Run::Result(server::remove),
-)
-.docs("servers/manage-servers.md");
-pub(crate) const SERVER_SET: Verb = Verb::cloud(
-    "server set",
-    Depends,
-    server::set_command,
-    Run::Result(server::set),
-)
-.docs("servers/manage-servers.md");
-pub(crate) const SERVER_SHOW: Verb = Verb::cloud(
-    "server show",
-    Never,
-    server::show_command,
-    Run::Result(server::show),
-)
-.docs("servers/manage-servers.md");
-pub(crate) const SERVER_UPGRADE: Verb = Verb::cloud(
-    "server upgrade",
-    Depends,
-    server::upgrade_command,
-    Run::Result(server::upgrade),
-)
-.docs("servers/manage-servers.md");
-pub(crate) const SERVER_VOLUMES: Verb = Verb::cloud(
-    "server volumes",
-    Depends,
-    server::volumes::command,
-    Run::Result(server::volumes::volumes),
-)
-.docs("troubleshooting/servers.md");
-pub(crate) const SERVER_UPGRADE_POLICY_SET: Verb = Verb::cloud(
-    "server upgrade-policy set",
-    Never,
-    server::upgrade_policy::set_command,
-    Run::Result(server::upgrade_policy::set),
-)
-.docs("servers/manage-servers.md");
-pub(crate) const SERVICE_ADD: Verb = Verb::cloud(
-    "service add",
-    Never,
-    service::authored::add_command,
-    Run::Result(service::authored::add),
-)
-.docs("account/try-without-an-account.md");
-pub(crate) const SERVICE_INSPECT: Verb = Verb::cloud(
-    "service inspect",
-    Never,
-    service::authored::inspect_command,
-    Run::Result(service::authored::inspect),
-);
-pub(crate) const SERVICE_LS: Verb = Verb::cloud(
-    "service ls",
-    Never,
-    service::authored::list_command,
-    Run::Result(service::authored::list),
-)
-.docs("cli/overview.md");
-pub(crate) const SERVICE_MOVE: Verb = Verb::cloud(
-    "service move",
-    Never,
-    service::move_copy::move_command,
-    Run::Result(service::move_copy::move_copy),
-)
-.docs("services/scaling.md");
-pub(crate) const SERVICE_PORT_FORWARD: Verb = Verb::cloud(
-    "service port-forward",
-    Never,
-    service::port_forward_command,
-    Run::Lines(operator::port_forward),
-)
-.keeps_running(KeepsRunning::Always)
-.docs("services/databases.md");
-pub(crate) const SERVICE_RENAME: Verb = Verb::cloud(
-    "service rename",
-    Never,
-    service::authored::rename_command,
-    Run::Result(service::authored::rename),
-)
-.docs("services/services.md");
-pub(crate) const SERVICE_RESTART: Verb = Verb::cloud(
-    "service restart",
-    Never,
-    service::restart_command,
-    Run::Result(service::restart),
-)
-.docs("services/services.md");
-pub(crate) const SERVICE_RM: Verb = Verb::cloud(
-    "service rm",
-    Never,
-    service::authored::remove_command,
-    Run::Result(service::authored::remove),
-)
-.docs("services/services.md");
-pub(crate) const SERVICE_START: Verb = Verb::cloud(
-    "service start",
-    Never,
-    service::start_command,
-    Run::Result(service::start),
-)
-.docs("services/services.md");
-pub(crate) const SERVICE_STOP: Verb = Verb::cloud(
-    "service stop",
-    Never,
-    service::stop_command,
-    Run::Result(service::stop),
-)
-.docs("services/services.md");
-pub(crate) const SET: Verb =
+
+const VERBS: &[Verb] = &[
+    Verb::cloud(
+        "apply",
+        Depends,
+        project_file::apply_command,
+        Run::Result(project_file::apply),
+    )
+    .docs("cli/ployz-ts.md"),
+    Verb::cloud(
+        "approval approve",
+        Depends,
+        approval::approve_command,
+        Run::Result(approval::approve),
+    )
+    .docs("account/organizations.md")
+    .needs(Permission::ApprovalsAnswer),
+    Verb::cloud(
+        "approval wait",
+        Never,
+        deploy::approval_wait_command,
+        Run::Events(deploy::approval_wait),
+    )
+    .docs("cli/overview.md"),
+    Verb::local(
+        "backup add",
+        Always,
+        backup::add_command,
+        Run::Result(backup::add),
+    )
+    .docs("services/backups.md")
+    .stdin(&[("--credentials-stdin", Stdin::Only)]),
+    Verb::local(
+        "backup adopt",
+        Always,
+        backup::adopt_command,
+        Run::Result(backup::adopt),
+    )
+    .docs("servers/recovery-code.md")
+    .stdin(&[("--credentials-stdin", Stdin::Only)]),
+    Verb::local(
+        "backup list",
+        Never,
+        backup::list_command,
+        Run::Result(backup::list),
+    )
+    .docs("services/backups.md"),
+    Verb::cloud(
+        "backup now",
+        Never,
+        volume::backup::now_command,
+        Run::Result(volume::backup::now),
+    )
+    .docs("services/backups.md"),
+    Verb::internal("build", Never, build::command, Run::Raw(build::build)).refuses_json(),
+    Verb::cloud(
+        "cloud reset",
+        Always,
+        cloud::reset_command,
+        Run::Result(cloud::reset),
+    ),
+    Verb::cloud(
+        "cluster name",
+        Depends,
+        cluster::name_command,
+        Run::Result(cluster::name),
+    )
+    .docs("services/private-networking.md"),
+    Verb::local(
+        "completion",
+        Never,
+        crate::cli::completion,
+        Run::Raw(completion),
+    )
+    .refuses_json()
+    .docs("cli/overview.md"),
+    Verb::cloud(
+        "config add",
+        Never,
+        config_item::create_command,
+        Run::Result(config_item::create),
+    ),
+    Verb::cloud(
+        "config inspect",
+        Never,
+        config_item::inspect_command,
+        Run::Result(config_item::inspect),
+    ),
+    Verb::cloud(
+        "config ls",
+        Never,
+        config_item::list_command,
+        Run::Result(config_item::list),
+    ),
+    Verb::cloud(
+        "config mount",
+        Never,
+        config_item::mount_command,
+        Run::Result(config_item::mount),
+    ),
+    Verb::cloud(
+        "config put",
+        Never,
+        config_item::put_command,
+        Run::Result(config_item::put),
+    )
+    .stdin(&[("--from", Stdin::IfAbsent)])
+    .docs("services/configs.md"),
+    Verb::cloud(
+        "config rename",
+        Never,
+        config_item::rename_command,
+        Run::Result(config_item::rename),
+    ),
+    Verb::cloud(
+        "config rm",
+        Never,
+        config_item::delete_command,
+        Run::Result(config_item::delete),
+    ),
+    Verb::cloud(
+        "config rm-file",
+        Never,
+        config_item::remove_file_command,
+        Run::Result(config_item::remove_file),
+    ),
+    Verb::cloud(
+        "config unmount",
+        Never,
+        config_item::unmount_command,
+        Run::Result(config_item::unmount),
+    ),
+    Verb::local("ctx", Never, context::command, Run::Result(link::show)).docs("cli/overview.md"),
+    Verb::local(
+        "ctx ls",
+        Never,
+        context::list_command,
+        Run::Result(context::list),
+    ),
+    Verb::local(
+        "ctx rm",
+        Never,
+        context::remove_command,
+        Run::Result(context::remove),
+    ),
+    Verb::local(
+        "ctx use",
+        Never,
+        context::select_command,
+        Run::Result(context::select),
+    )
+    .docs("cli/overview.md"),
+    #[cfg(feature = "verify-faults")]
+    Verb::internal(
+        "debug local-rpc",
+        Never,
+        debug::local_rpc_command,
+        Run::Result(debug::local_rpc),
+    ),
+    #[cfg(feature = "verify-faults")]
+    Verb::internal(
+        "debug runtime-rows",
+        Never,
+        debug::runtime_rows_command,
+        Run::Lines(debug::runtime_rows),
+    ),
+    #[cfg(feature = "verify-faults")]
+    Verb::internal(
+        "debug volume-rpc",
+        Never,
+        debug::volume_rpc_command,
+        Run::Result(debug::volume_rpc),
+    ),
+    Verb::cloud(
+        "deploy",
+        Depends,
+        deploy::deploy_command,
+        Run::Events(deploy::deploy),
+    )
+    .docs("deploy/deployments.md")
+    .needs(Permission::ChangesDeploy),
+    Verb::cloud(
+        "deployment cancel",
+        Never,
+        deploy::cancel_command,
+        Run::Result(deploy::cancel),
+    )
+    .needs(Permission::ChangesDeploy),
+    Verb::cloud(
+        "deployment follow",
+        Never,
+        deploy::follow_command,
+        Run::Events(deploy::resume_follow),
+    )
+    .docs("cli/overview.md"),
+    Verb::cloud(
+        "deployment ls",
+        Never,
+        deploy::ls_command,
+        Run::Result(deploy::ls),
+    )
+    .docs("cli/overview.md"),
+    Verb::cloud(
+        "deployment redeploy",
+        Depends,
+        deploy::redeploy_command,
+        Run::Events(deploy::redeploy),
+    )
+    .docs("cli/overview.md")
+    .needs(Permission::ChangesDeploy),
+    Verb::cloud(
+        "deployment show",
+        Never,
+        deploy::show_command,
+        Run::Result(deploy::show),
+    )
+    .docs("troubleshooting/deployments.md"),
+    Verb::cloud(
+        "deployment start",
+        Never,
+        deploy::start_command,
+        Run::Events(deploy::start),
+    )
+    .needs(Permission::ChangesDeploy),
+    Verb::local(
+        "device approve",
+        Always,
+        device::approve_command,
+        Run::Result(device::approve),
+    )
+    .docs("servers/manage-servers.md"),
+    Verb::local(
+        "device ls",
+        Never,
+        device::list_command,
+        Run::Result(device::list),
+    )
+    .docs("servers/manage-servers.md"),
+    Verb::cloud(
+        "device pin",
+        Never,
+        device::pin_command,
+        Run::Result(device::pin),
+    )
+    .docs("servers/manage-servers.md"),
+    Verb::local(
+        "device rm",
+        Always,
+        device::remove_command,
+        Run::Result(device::remove),
+    )
+    .docs("servers/manage-servers.md"),
+    Verb::cloud(
+        "diff",
+        Never,
+        review::diff_command,
+        Run::Result(review::diff),
+    )
+    .docs("services/settings.md"),
+    Verb::cloud(
+        "discard",
+        Never,
+        review::discard_command,
+        Run::Result(review::discard),
+    )
+    .docs("services/settings.md"),
+    Verb::local("docs", Never, docs::command, Run::Result(docs::run)).docs("cli/overview.md"),
+    Verb::cloud(
+        "domain add",
+        Never,
+        domain::add_command,
+        Run::Result(domain::add),
+    )
+    .docs("services/domains.md"),
+    Verb::cloud(
+        "domain check",
+        Never,
+        domain::check_command,
+        Run::Result(domain::check),
+    )
+    .docs("services/domains.md"),
+    Verb::cloud(
+        "domain ls",
+        Never,
+        domain::list_command,
+        Run::Result(domain::list),
+    )
+    .docs("services/domains.md"),
+    Verb::cloud(
+        "domain rm",
+        Never,
+        domain::remove_command,
+        Run::Result(domain::remove),
+    ),
+    Verb::cloud(
+        "domain set",
+        Never,
+        domain::set_command,
+        Run::Result(domain::set),
+    )
+    .docs("services/domains.md"),
+    Verb::cloud("env asks", Never, env::asks_command, Run::Result(env::asks))
+        .docs("environments/environments.md")
+        .needs(Permission::EnvironmentsApprovals),
+    Verb::cloud(
+        "env default",
+        Never,
+        env::default_command,
+        Run::Result(env::default),
+    )
+    .needs(Permission::ProjectEdit)
+    .docs("cli/overview.md"),
+    Verb::cloud("env ls", Never, env::ls_command, Run::Result(env::ls)).docs("cli/overview.md"),
+    Verb::cloud("env new", Never, env::new_command, Run::Result(env::new))
+        .needs(Permission::EnvironmentCreate)
+        .docs("environments/environments.md"),
+    Verb::cloud("env pr", Depends, env::pr_command, Run::Result(env::pr::pr))
+        .needs(Permission::ProjectEdit)
+        .docs(PREVIEWS_DOCS),
+    Verb::cloud(
+        "env region",
+        Never,
+        env::region_command,
+        Run::Result(env::region),
+    )
+    .docs("services/regions.md"),
+    Verb::cloud(
+        "env restore",
+        Never,
+        env::restore_command,
+        Run::Result(env::restore),
+    )
+    .docs("environments/environments.md")
+    .needs(Permission::ChangesDeploy),
+    Verb::cloud("env rm", Always, env::rm_command, Run::Events(env::rm))
+        .docs("cli/overview.md")
+        .needs(Permission::EnvironmentDelete),
+    Verb::cloud(
+        "env shutdown",
+        Always,
+        env::shutdown_command,
+        Run::Events(env::pr::shutdown),
+    )
+    .docs("account/organizations.md"),
+    Verb::cloud(
+        "env sync",
+        Depends,
+        env::sync_command,
+        Run::Result(env::sync::sync),
+    )
+    .stdin(&[("--value", Stdin::Only)])
+    .docs("environments/environments.md"),
+    Verb::cloud(
+        "events",
+        Never,
+        events::command,
+        Run::Result(events::events),
+    )
+    .docs("observe/activity.md"),
+    Verb::cloud(
+        "exec",
+        Always,
+        operator::exec_command,
+        Run::Raw(operator::exec),
+    )
+    .refuses_json()
+    .docs("services/databases.md"),
+    Verb::cloud(
+        "explain",
+        Never,
+        catalog::explain_command,
+        Run::Result(catalog::explain),
+    )
+    .docs("services/settings.md"),
+    Verb::cloud("get", Never, config::get_command, Run::Result(config::get))
+        .docs("services/settings.md"),
+    Verb::cloud(
+        "github cat",
+        Never,
+        github::cat_command,
+        Run::Result(github::cat),
+    )
+    .docs("deploy/github.md"),
+    Verb::cloud(
+        "github connect",
+        Never,
+        github::connect_command,
+        Run::Result(github::connect),
+    )
+    .keeps_running(KeepsRunning::With("--wait")),
+    Verb::cloud(
+        "github disconnect",
+        Always,
+        github::disconnect_command,
+        Run::Result(github::disconnect),
+    )
+    .docs("deploy/github.md"),
+    Verb::cloud(
+        "github ls",
+        Never,
+        github::list_command,
+        Run::Result(github::list),
+    )
+    .docs("deploy/github.md"),
+    Verb::internal(
+        "github rule approve",
+        Never,
+        github_rule::approve_command,
+        Run::Result(github_rule::approve),
+    )
+    .docs("deploy/github.md"),
+    Verb::cloud(
+        "github rule end",
+        Never,
+        github_rule::end_command,
+        Run::Result(github_rule::end),
+    )
+    .docs("deploy/github.md"),
+    Verb::cloud(
+        "github rule ls",
+        Never,
+        github_rule::ls_command,
+        Run::Result(github_rule::ls),
+    )
+    .docs("deploy/github.md"),
+    Verb::cloud(
+        "github tree",
+        Never,
+        github::tree_command,
+        Run::Result(github::tree),
+    )
+    .docs("deploy/github.md"),
+    Verb::cloud(
+        "github workflow",
+        Never,
+        github::workflow_command,
+        Run::Result(github::workflow),
+    )
+    .docs("builds/where-builds-run.md"),
+    Verb::cloud(
+        "history",
+        Never,
+        review::history_command,
+        Run::Result(review::history),
+    )
+    .docs("cli/overview.md"),
+    Verb::cloud(
+        "history restore",
+        Never,
+        review::restore_command,
+        Run::Result(review::history),
+    )
+    .docs("cli/overview.md"),
+    Verb::cloud(
+        "ingress",
+        Never,
+        ingress::show_command,
+        Run::Result(ingress::show),
+    )
+    .docs("services/cloudflare-tunnel.md"),
+    Verb::cloud(
+        "ingress use",
+        Never,
+        ingress::use_command,
+        Run::Result(ingress::use_doors_on),
+    )
+    .stdin(&[
+        ("--token-stdin", Stdin::Only),
+        ("--cloudflare-token-stdin", Stdin::Only),
+    ])
+    .docs("services/cloudflare-tunnel.md"),
+    Verb::cloud(
+        "init",
+        Never,
+        project_init::init_command,
+        Run::Result(project_init::init),
+    )
+    .docs("cli/ployz-ts.md"),
+    Verb::cloud(
+        "history undo",
+        Never,
+        review::undo_command,
+        Run::Result(review::history),
+    )
+    .docs("cli/overview.md"),
+    Verb::local("key add", Always, key::add_command, Run::Result(key::add))
+        .docs("servers/manage-servers.md"),
+    Verb::local("key ls", Never, key::list_command, Run::Result(key::list))
+        .docs("servers/manage-servers.md"),
+    Verb::local(
+        "key rm",
+        Always,
+        key::remove_command,
+        Run::Result(key::remove),
+    )
+    .docs("servers/manage-servers.md"),
+    Verb::local(
+        "key rotate",
+        Always,
+        key::rotate_command,
+        Run::Events(key::rotate),
+    )
+    .docs("servers/manage-servers.md"),
+    Verb::local(
+        "key scope",
+        Always,
+        key::scope_command,
+        Run::Result(key::scope),
+    )
+    .docs("servers/manage-servers.md"),
+    Verb::local("link", Never, link::link_command, Run::Result(link::link)).docs("cli/overview.md"),
+    Verb::local(
+        "login",
+        Never,
+        login::login_command,
+        Run::Events(login::login),
+    )
+    .docs("account/security.md"),
+    Verb::local(
+        "logout",
+        Never,
+        login::logout_command,
+        Run::Result(login::logout),
+    )
+    .docs("account/security.md"),
+    Verb::cloud(
+        "logs",
+        Never,
+        operator::logs_command,
+        Run::Lines(operator::logs),
+    )
+    .keeps_running(KeepsRunning::With("--follow"))
+    .docs("observe/logs.md"),
+    Verb::local("mcp", Never, mcp::command, Run::Raw(mcp::serve))
+        .refuses_json()
+        .docs("cli/overview.md"),
+    Verb::cloud(
+        "metrics",
+        Never,
+        metrics::command,
+        Run::Result(metrics::metrics),
+    )
+    .docs("observe/metrics.md"),
+    Verb::cloud("open", Never, open::command, Run::Result(open::open)).docs("services/domains.md"),
+    Verb::cloud(
+        "org build-order",
+        Depends,
+        account::org_build_order_command,
+        Run::Result(account::org_build_order),
+    )
+    .needs(Permission::OrgSettings)
+    .docs("builds/where-builds-run.md"),
+    Verb::cloud(
+        "org leave",
+        Always,
+        account::org_leave_command,
+        Run::Result(account::org_leave),
+    )
+    .docs("cli/overview.md"),
+    Verb::cloud(
+        "org ls",
+        Never,
+        account::org_list_command,
+        Run::Result(account::org_list),
+    ),
+    Verb::cloud(
+        "org new",
+        Never,
+        account::org_new_command,
+        Run::Result(account::org_new),
+    )
+    .docs("account/organizations.md"),
+    Verb::cloud(
+        "org rm",
+        Always,
+        account::org_remove_command,
+        Run::Result(account::org_remove),
+    )
+    .docs("account/organizations.md"),
+    Verb::cloud(
+        "org use",
+        Never,
+        account::org_use_command,
+        Run::Result(account::org_use),
+    )
+    .docs("cli/overview.md"),
+    Verb::cloud(
+        "permissions",
+        Never,
+        permissions::show_command,
+        Run::Result(permissions::show),
+    )
+    .docs("account/permissions.md"),
+    Verb::cloud(
+        "plan",
+        Never,
+        project_file::plan_command,
+        Run::Result(project_file::plan),
+    )
+    .docs("cli/ployz-ts.md"),
+    Verb::cloud(
+        "permissions check",
+        Never,
+        permissions::check_command,
+        Run::Result(permissions::check),
+    )
+    .docs("account/permissions.md"),
+    Verb::cloud(
+        "preview close",
+        Always,
+        preview::close_command,
+        Run::Result(preview::close),
+    )
+    .needs(Permission::ChangesDeploy)
+    .docs(PREVIEWS_DOCS),
+    Verb::cloud(
+        "preview deploy",
+        Never,
+        preview::deploy_command,
+        Run::Result(preview::deploy),
+    )
+    .needs(Permission::ChangesDeploy)
+    .docs(PREVIEWS_DOCS),
+    Verb::cloud(
+        "preview ls",
+        Never,
+        preview::ls_command,
+        Run::Result(preview::ls),
+    )
+    .docs(PREVIEWS_DOCS),
+    Verb::cloud(
+        "preview off",
+        Always,
+        preview::off_command,
+        Run::Result(preview::off),
+    )
+    .needs(Permission::ProjectEdit)
+    .docs(PREVIEWS_DOCS),
+    Verb::cloud(
+        "preview on",
+        Always,
+        preview::on_command,
+        Run::Result(preview::on),
+    )
+    .needs(Permission::ProjectEdit)
+    .docs(PREVIEWS_DOCS),
+    Verb::cloud(
+        "private-access",
+        Never,
+        private_access::show_command,
+        Run::Result(private_access::show),
+    )
+    .docs("services/private-networking.md"),
+    Verb::cloud(
+        "private-access off",
+        Never,
+        private_access::off_command,
+        Run::Result(private_access::off),
+    )
+    .docs("services/private-networking.md"),
+    Verb::cloud(
+        "private-access on",
+        Never,
+        private_access::on_command,
+        Run::Result(private_access::on),
+    )
+    .stdin(&[("--auth-key-stdin", Stdin::Only)])
+    .docs("services/private-networking.md"),
+    Verb::cloud(
+        "project ls",
+        Never,
+        project::ls_command,
+        Run::Result(project::ls),
+    )
+    .docs("cli/overview.md"),
+    Verb::cloud(
+        "project new",
+        Never,
+        project::new_command,
+        Run::Result(project::new),
+    )
+    .needs(Permission::ProjectCreate)
+    .docs("account/try-without-an-account.md"),
+    Verb::cloud(
+        "project rename",
+        Never,
+        project::rename_command,
+        Run::Result(project::rename),
+    )
+    .needs(Permission::ProjectEdit),
+    Verb::cloud(
+        "project restore",
+        Never,
+        project::restore_command,
+        Run::Result(project::restore),
+    )
+    .docs("environments/environments.md")
+    .needs(Permission::ChangesDeploy),
+    Verb::cloud(
+        "project rm",
+        Always,
+        project::rm_command,
+        Run::Events(project::rm),
+    )
+    .docs("cli/overview.md")
+    .needs(Permission::ProjectDelete),
+    Verb::cloud(
+        "ps",
+        Never,
+        operator::ps_command,
+        Run::Result(service::processes),
+    )
+    .docs("troubleshooting/deployments.md"),
+    Verb::local(
+        "recover",
+        Never,
+        recovery::recover_command,
+        Run::Result(recovery::recover),
+    )
+    .stdin(&[("--code-stdin", Stdin::Only)])
+    .docs("servers/recovery-code.md"),
+    Verb::cloud(
+        "recovery rotate",
+        Always,
+        recovery::rotate_command,
+        Run::Result(recovery::rotate),
+    )
+    .docs("servers/recovery-code.md"),
+    Verb::cloud(
+        "region ls",
+        Never,
+        region::ls_command,
+        Run::Result(region::ls),
+    )
+    .docs("servers/manage-servers.md"),
+    Verb::cloud(
+        "region rename",
+        Never,
+        region::rename_command,
+        Run::Result(region::rename),
+    )
+    .needs(Permission::ServersOperate)
+    .docs("servers/manage-servers.md"),
+    Verb::cloud(
+        "schema",
+        Never,
+        catalog::schema_command,
+        Run::Result(catalog::schema),
+    )
+    .docs("cli/overview.md"),
+    SERVER_ADD,
+    Verb::local(
+        "server build-cache-clear",
+        Never,
+        server::clear_build_cache_command,
+        Run::Result(server::clear_build_cache),
+    )
+    .docs("builds/build-resources-and-cache.md"),
+    Verb::cloud(
+        "server clean",
+        Depends,
+        server::clean::command,
+        Run::Result(server::clean::clean),
+    )
+    .docs("servers/manage-servers.md"),
+    Verb::cloud(
+        "server drain",
+        Depends,
+        server::drain_command,
+        Run::Result(server::drain::drain),
+    )
+    .docs("servers/manage-servers.md"),
+    Verb::cloud(
+        "server forget",
+        Always,
+        server::forget::command,
+        Run::Result(server::forget::forget),
+    )
+    .docs("servers/manage-servers.md"),
+    Verb::cloud(
+        "server joins",
+        Never,
+        server::joins::command,
+        Run::Result(server::joins::joins),
+    )
+    .docs("servers/add-a-server.md")
+    .needs(Permission::ServersAdd),
+    Verb::cloud(
+        "server logs",
+        Never,
+        server::machine_logs_command,
+        Run::Lines(operator::machine_logs),
+    )
+    .keeps_running(KeepsRunning::With("--follow")),
+    Verb::cloud(
+        "server ls",
+        Never,
+        server::list_command,
+        Run::Result(server::list),
+    )
+    .docs("servers/manage-servers.md"),
+    Verb::cloud(
+        "server rm",
+        Always,
+        server::remove_command,
+        Run::Result(server::remove),
+    )
+    .docs("servers/manage-servers.md"),
+    Verb::cloud(
+        "server set",
+        Depends,
+        server::set_command,
+        Run::Result(server::set),
+    )
+    .docs("servers/manage-servers.md"),
+    Verb::cloud(
+        "server show",
+        Never,
+        server::show_command,
+        Run::Result(server::show),
+    )
+    .docs("servers/manage-servers.md"),
+    Verb::cloud(
+        "server upgrade",
+        Depends,
+        server::upgrade_command,
+        Run::Result(server::upgrade),
+    )
+    .docs("servers/manage-servers.md"),
+    Verb::cloud(
+        "server upgrade-policy set",
+        Never,
+        server::upgrade_policy::set_command,
+        Run::Result(server::upgrade_policy::set),
+    )
+    .docs("servers/manage-servers.md"),
+    Verb::cloud(
+        "server volumes",
+        Depends,
+        server::volumes::command,
+        Run::Result(server::volumes::volumes),
+    )
+    .docs("troubleshooting/servers.md"),
+    Verb::cloud(
+        "service add",
+        Never,
+        service::authored::add_command,
+        Run::Result(service::authored::add),
+    )
+    .docs("account/try-without-an-account.md"),
+    Verb::cloud(
+        "service inspect",
+        Never,
+        service::authored::inspect_command,
+        Run::Result(service::authored::inspect),
+    ),
+    Verb::cloud(
+        "service ls",
+        Never,
+        service::authored::list_command,
+        Run::Result(service::authored::list),
+    )
+    .docs("cli/overview.md"),
+    Verb::cloud(
+        "service move",
+        Never,
+        service::move_copy::move_command,
+        Run::Result(service::move_copy::move_copy),
+    )
+    .docs("services/scaling.md"),
+    Verb::cloud(
+        "service port-forward",
+        Never,
+        service::port_forward_command,
+        Run::Lines(operator::port_forward),
+    )
+    .keeps_running(KeepsRunning::Always)
+    .docs("services/databases.md"),
+    Verb::cloud(
+        "service rename",
+        Never,
+        service::authored::rename_command,
+        Run::Result(service::authored::rename),
+    )
+    .docs("services/services.md"),
+    Verb::cloud(
+        "service restart",
+        Never,
+        service::restart_command,
+        Run::Result(service::restart),
+    )
+    .docs("services/services.md"),
+    Verb::cloud(
+        "service rm",
+        Never,
+        service::authored::remove_command,
+        Run::Result(service::authored::remove),
+    )
+    .docs("services/services.md"),
+    Verb::cloud(
+        "service start",
+        Never,
+        service::start_command,
+        Run::Result(service::start),
+    )
+    .docs("services/services.md"),
+    Verb::cloud(
+        "service stop",
+        Never,
+        service::stop_command,
+        Run::Result(service::stop),
+    )
+    .docs("services/services.md"),
     Verb::cloud("set", Never, config::set_command, Run::Result(config::set))
         .stdin(&[
             ("--from-env-file", Stdin::OnDash),
             ("--patch", Stdin::OnDash),
             ("--secret", Stdin::Only),
         ])
-        .docs("services/settings.md");
-pub(crate) const STATUS: Verb = Verb::cloud(
-    "status",
-    Never,
-    super::status::command,
-    Run::Result(super::status::status),
-)
-.docs("cli/overview.md");
-pub(crate) const UNSET: Verb = Verb::cloud(
-    "unset",
-    Never,
-    config::unset_command,
-    Run::Result(config::unset),
-)
-.docs("services/variables.md");
-pub(crate) const UP: Verb = Verb::cloud("up", Depends, up::command, Run::Events(up::up));
-pub(crate) const VOLUME_ADD: Verb = Verb::cloud(
-    "volume add",
-    Never,
-    volume::add_command,
-    Run::Result(volume::add),
-)
-.docs("services/volumes.md");
-pub(crate) const VOLUME_FAILOVER: Verb = Verb::cloud(
-    "volume failover",
-    Always,
-    volume::failover::failover_command,
-    Run::Result(volume::failover::failover),
-)
-.docs("services/volumes.md");
-pub(crate) const VOLUME_INSPECT: Verb = Verb::cloud(
-    "volume inspect",
-    Never,
-    volume::inspect_command,
-    Run::Result(volume::inspect),
-)
-.docs("services/volumes.md");
-pub(crate) const VOLUME_LEFTOVERS: Verb = Verb::cloud(
-    "volume leftovers",
-    Never,
-    volume::leftovers::list_command,
-    Run::Result(volume::leftovers::list),
-)
-.docs("services/volumes.md");
-pub(crate) const VOLUME_LEFTOVERS_RM: Verb = Verb::cloud(
-    "volume leftovers rm",
-    Always,
-    volume::leftovers::remove_command,
-    Run::Result(volume::leftovers::remove),
-)
-.keeps_running(KeepsRunning::With("--wait"))
-.docs("services/volumes.md");
-pub(crate) const VOLUME_LS: Verb = Verb::cloud(
-    "volume ls",
-    Never,
-    volume::list_command,
-    Run::Result(volume::list),
-)
-.docs("services/volumes.md");
-pub(crate) const VOLUME_MIRROR: Verb = Verb::cloud(
-    "volume mirror",
-    Never,
-    volume::run::mirror_command,
-    Run::Result(volume::run::mirror),
-)
-.keeps_running(KeepsRunning::With("--wait"))
-.docs("services/mirror-a-volume.md");
-pub(crate) const VOLUME_MIRROR_LS: Verb = Verb::cloud(
-    "volume mirror ls",
-    Never,
-    volume::mirror::list_command,
-    Run::Result(volume::mirror::list),
-)
-.docs("services/mirror-a-volume.md");
-pub(crate) const VOLUME_MIRROR_RM: Verb = Verb::cloud(
-    "volume mirror rm",
-    Always,
-    volume::run::remove_mirror_command,
-    Run::Result(volume::run::remove_mirror),
-)
-.keeps_running(KeepsRunning::With("--wait"))
-.docs("services/mirror-a-volume.md");
-pub(crate) const VOLUME_MOVE: Verb = Verb::cloud(
-    "volume move",
-    Depends,
-    volume::run::move_command,
-    Run::Result(volume::run::move_volume),
-)
-.keeps_running(KeepsRunning::With("--wait"))
-.docs("services/move-a-volume.md");
-pub(crate) const VOLUME_RELEASE: Verb = Verb::cloud(
-    "volume release",
-    Always,
-    volume::run::release_command,
-    Run::Result(volume::run::release),
-)
-.keeps_running(KeepsRunning::With("--wait"))
-.docs("services/move-a-volume.md");
-pub(crate) const VOLUME_RENAME: Verb = Verb::cloud(
-    "volume rename",
-    Never,
-    volume::rename_command,
-    Run::Result(volume::rename),
-);
-pub(crate) const VOLUME_RESTORE: Verb = Verb::cloud(
-    "volume restore",
-    Always,
-    volume::run::restore_command,
-    Run::Result(volume::run::restore),
-)
-.keeps_running(KeepsRunning::With("--wait"))
-.docs("services/restore-a-volume.md");
-pub(crate) const VOLUME_RETIRE: Verb = Verb::cloud(
-    "volume retire",
-    Always,
-    volume::failover::retire_command,
-    Run::Result(volume::failover::retire),
-)
-.docs("services/volumes.md");
-pub(crate) const VOLUME_RM: Verb = Verb::cloud(
-    "volume rm",
-    Never,
-    volume::remove_command,
-    Run::Result(volume::remove),
-)
-.docs("services/volumes.md");
-pub(crate) const INIT: Verb = Verb::cloud(
-    "init",
-    Never,
-    project_init::init_command,
-    Run::Result(project_init::init),
-)
-.docs("cli/ployz-ts.md");
-pub(crate) const PLAN: Verb = Verb::cloud(
-    "plan",
-    Never,
-    project_file::plan_command,
-    Run::Result(project_file::plan),
-)
-.docs("cli/ployz-ts.md");
-pub(crate) const APPLY: Verb = Verb::cloud(
-    "apply",
-    Depends,
-    project_file::apply_command,
-    Run::Result(project_file::apply),
-)
-.docs("cli/ployz-ts.md");
-pub(crate) const TEMPLATE_INSTALL: Verb = Verb::cloud(
-    "template install",
-    Never,
-    template::install_command,
-    Run::Result(template::install),
-)
-.docs("cli/templates.md")
-.stdin(&[("--file", Stdin::OnDash), ("--secret-file", Stdin::OnDash)]);
-pub(crate) const TEMPLATE_LS: Verb = Verb::local(
-    "template ls",
-    Never,
-    template::list_command,
-    Run::Result(template::list),
-)
-.docs("cli/templates.md");
-pub(crate) const TEMPLATE_SHOW: Verb = Verb::local(
-    "template show",
-    Never,
-    template::show_command,
-    Run::Result(template::show),
-)
-.docs("cli/templates.md");
-pub(crate) const TRASH_RM: Verb = Verb::cloud(
-    "trash rm",
-    Always,
-    trash::rm_command,
-    Run::Result(trash::rm),
-)
-.docs("environments/environments.md")
-.needs(Permission::TrashDelete);
-pub(crate) const VOLUME_RUNS: Verb = Verb::cloud(
-    "volume runs",
-    Never,
-    volume::run::runs_command,
-    Run::Result(volume::run::runs),
-)
-.docs("services/move-a-volume.md");
-pub(crate) const VOLUME_ROLLBACK: Verb = Verb::cloud(
-    "volume rollback",
-    Always,
-    volume::snapshot::rollback_command,
-    Run::Result(volume::snapshot::rollback),
-)
-.docs("services/volumes.md");
-pub(crate) const VOLUME_SNAPSHOT: Verb = Verb::cloud(
-    "volume snapshot",
-    Never,
-    volume::snapshot::command,
-    Run::Result(volume::snapshot::run),
-)
-.docs("services/volumes.md");
-pub(crate) const VOLUME_SNAPSHOTS: Verb = Verb::cloud(
-    "volume snapshots",
-    Never,
-    volume::snapshot::list_command,
-    Run::Result(volume::snapshot::list),
-)
-.docs("services/volumes.md");
-pub(crate) const VOLUME_TRASH_EMPTY: Verb = Verb::local(
-    "volume trash empty",
-    Always,
-    volume::trash::empty_command,
-    Run::Result(volume::trash::empty),
-)
-.docs("services/volumes.md");
-pub(crate) const VOLUME_TRASH_LS: Verb = Verb::local(
-    "volume trash ls",
-    Never,
-    volume::trash::list_command,
-    Run::Result(volume::trash::list),
-)
-.docs("services/volumes.md");
-pub(crate) const VOLUME_TRASH_RESTORE: Verb = Verb::local(
-    "volume trash restore",
-    Always,
-    volume::trash::restore_command,
-    Run::Result(volume::trash::restore),
-)
-.docs("services/volumes.md");
-pub(crate) const VOLUME_SET: Verb = Verb::cloud(
-    "volume set",
-    Depends,
-    volume::set_command,
-    Run::Result(volume::set),
-)
-.keeps_running(KeepsRunning::With("--wait"))
-.docs("services/volumes.md");
-pub(crate) const VOLUME_START_ANYWAY: Verb = Verb::cloud(
-    "volume start-anyway",
-    Always,
-    volume::failover::start_anyway_command,
-    Run::Result(volume::failover::start_anyway),
-)
-.docs("services/volumes.md");
-pub(crate) const VOLUME_SYNC: Verb = Verb::cloud(
-    "volume sync",
-    Never,
-    volume::run::sync_command,
-    Run::Result(volume::run::sync),
-)
-.keeps_running(KeepsRunning::With("--wait"))
-.docs("services/mirror-a-volume.md");
-
-pub(crate) const VERBS: &[Verb] = &[
-    APPLY,
-    APPROVAL_APPROVE,
-    APPROVAL_WAIT,
-    BACKUP_ADD,
-    BACKUP_ADOPT,
-    BACKUP_LIST,
-    BACKUP_NOW,
-    BUILD,
-    CLOUD_RESET,
-    CLUSTER_NAME,
-    COMPLETION,
-    CONFIG_ADD,
-    CONFIG_INSPECT,
-    CONFIG_LS,
-    CONFIG_MOUNT,
-    CONFIG_PUT,
-    CONFIG_RENAME,
-    CONFIG_RM,
-    CONFIG_RM_FILE,
-    CONFIG_UNMOUNT,
-    CTX,
-    CTX_LS,
-    CTX_RM,
-    CTX_USE,
-    #[cfg(feature = "verify-faults")]
-    DEBUG_LOCAL_RPC,
-    #[cfg(feature = "verify-faults")]
-    DEBUG_RUNTIME_ROWS,
-    #[cfg(feature = "verify-faults")]
-    DEBUG_VOLUME_RPC,
-    DEPLOY,
-    DEPLOYMENT_CANCEL,
-    DEPLOYMENT_FOLLOW,
-    DEPLOYMENT_LS,
-    DEPLOYMENT_REDEPLOY,
-    DEPLOYMENT_SHOW,
-    DEPLOYMENT_START,
-    DEVICE_APPROVE,
-    DEVICE_LS,
-    DEVICE_PIN,
-    DEVICE_RM,
-    DIFF,
-    DISCARD,
-    DOCS,
-    DOMAIN_ADD,
-    DOMAIN_CHECK,
-    DOMAIN_LS,
-    DOMAIN_RM,
-    DOMAIN_SET,
-    ENV_ASKS,
-    ENV_DEFAULT,
-    ENV_LS,
-    ENV_NEW,
-    ENV_PR,
-    ENV_REGION,
-    ENV_RESTORE,
-    ENV_RM,
-    ENV_SHUTDOWN,
-    ENV_SYNC,
-    EVENTS,
-    EXEC,
-    EXPLAIN,
-    GET,
-    GITHUB_CAT,
-    GITHUB_CONNECT,
-    GITHUB_DISCONNECT,
-    GITHUB_LS,
-    GITHUB_RULE_APPROVE,
-    GITHUB_RULE_END,
-    GITHUB_RULE_LS,
-    GITHUB_TREE,
-    GITHUB_WORKFLOW,
-    HISTORY,
-    HISTORY_RESTORE,
-    INGRESS,
-    INGRESS_USE,
-    INIT,
-    HISTORY_UNDO,
-    KEY_ADD,
-    KEY_LS,
-    KEY_RM,
-    KEY_ROTATE,
-    KEY_SCOPE,
-    LINK,
-    LOGIN,
-    LOGOUT,
-    LOGS,
-    MCP,
-    METRICS,
-    OPEN,
-    ORG_BUILD_ORDER,
-    ORG_LEAVE,
-    ORG_LS,
-    ORG_NEW,
-    ORG_RM,
-    ORG_USE,
-    PERMISSIONS,
-    PLAN,
-    PERMISSIONS_CHECK,
-    PREVIEW_CLOSE,
-    PREVIEW_DEPLOY,
-    PREVIEW_LS,
-    PREVIEW_OFF,
-    PREVIEW_ON,
-    PRIVATE_ACCESS,
-    PRIVATE_ACCESS_OFF,
-    PRIVATE_ACCESS_ON,
-    PROJECT_LS,
-    PROJECT_NEW,
-    PROJECT_RENAME,
-    PROJECT_RESTORE,
-    PROJECT_RM,
-    PS,
-    RECOVER,
-    RECOVERY_ROTATE,
-    REGION_LS,
-    REGION_RENAME,
-    SCHEMA,
-    SERVER_ADD,
-    SERVER_BUILD_CACHE_CLEAR,
-    SERVER_CLEAN,
-    SERVER_DRAIN,
-    SERVER_FORGET,
-    SERVER_JOINS,
-    SERVER_LOGS,
-    SERVER_LS,
-    SERVER_RM,
-    SERVER_SET,
-    SERVER_SHOW,
-    SERVER_UPGRADE,
-    SERVER_UPGRADE_POLICY_SET,
-    SERVER_VOLUMES,
-    SERVICE_ADD,
-    SERVICE_INSPECT,
-    SERVICE_LS,
-    SERVICE_MOVE,
-    SERVICE_PORT_FORWARD,
-    SERVICE_RENAME,
-    SERVICE_RESTART,
-    SERVICE_RM,
-    SERVICE_START,
-    SERVICE_STOP,
-    SET,
-    STATUS,
-    TEMPLATE_INSTALL,
-    TEMPLATE_LS,
-    TEMPLATE_SHOW,
-    TRASH_RM,
-    UNSET,
-    UP,
-    VOLUME_ADD,
-    VOLUME_FAILOVER,
-    VOLUME_INSPECT,
-    VOLUME_LEFTOVERS,
-    VOLUME_LEFTOVERS_RM,
-    VOLUME_LS,
-    VOLUME_MIRROR,
-    VOLUME_MIRROR_LS,
-    VOLUME_MIRROR_RM,
-    VOLUME_MOVE,
-    VOLUME_RELEASE,
-    VOLUME_RENAME,
-    VOLUME_RESTORE,
-    VOLUME_RETIRE,
-    VOLUME_RM,
-    VOLUME_ROLLBACK,
-    VOLUME_RUNS,
-    VOLUME_SET,
-    VOLUME_SNAPSHOT,
-    VOLUME_SNAPSHOTS,
-    VOLUME_START_ANYWAY,
-    VOLUME_SYNC,
-    VOLUME_TRASH_EMPTY,
-    VOLUME_TRASH_LS,
-    VOLUME_TRASH_RESTORE,
+        .docs("services/settings.md"),
+    Verb::cloud(
+        "status",
+        Never,
+        super::status::command,
+        Run::Result(super::status::status),
+    )
+    .docs("cli/overview.md"),
+    Verb::cloud(
+        "template install",
+        Never,
+        template::install_command,
+        Run::Result(template::install),
+    )
+    .docs("cli/templates.md")
+    .stdin(&[("--file", Stdin::OnDash), ("--secret-file", Stdin::OnDash)]),
+    Verb::local(
+        "template ls",
+        Never,
+        template::list_command,
+        Run::Result(template::list),
+    )
+    .docs("cli/templates.md"),
+    Verb::local(
+        "template show",
+        Never,
+        template::show_command,
+        Run::Result(template::show),
+    )
+    .docs("cli/templates.md"),
+    Verb::cloud(
+        "trash rm",
+        Always,
+        trash::rm_command,
+        Run::Result(trash::rm),
+    )
+    .docs("environments/environments.md")
+    .needs(Permission::TrashDelete),
+    Verb::cloud(
+        "unset",
+        Never,
+        config::unset_command,
+        Run::Result(config::unset),
+    )
+    .docs("services/variables.md"),
+    Verb::cloud("up", Depends, up::command, Run::Events(up::up)),
+    Verb::cloud(
+        "volume add",
+        Never,
+        volume::add_command,
+        Run::Result(volume::add),
+    )
+    .docs("services/volumes.md"),
+    Verb::cloud(
+        "volume failover",
+        Always,
+        volume::failover::failover_command,
+        Run::Result(volume::failover::failover),
+    )
+    .docs("services/volumes.md"),
+    Verb::cloud(
+        "volume inspect",
+        Never,
+        volume::inspect_command,
+        Run::Result(volume::inspect),
+    )
+    .docs("services/volumes.md"),
+    Verb::cloud(
+        "volume leftovers",
+        Never,
+        volume::leftovers::list_command,
+        Run::Result(volume::leftovers::list),
+    )
+    .docs("services/volumes.md"),
+    Verb::cloud(
+        "volume leftovers rm",
+        Always,
+        volume::leftovers::remove_command,
+        Run::Result(volume::leftovers::remove),
+    )
+    .keeps_running(KeepsRunning::With("--wait"))
+    .docs("services/volumes.md"),
+    Verb::cloud(
+        "volume ls",
+        Never,
+        volume::list_command,
+        Run::Result(volume::list),
+    )
+    .docs("services/volumes.md"),
+    Verb::cloud(
+        "volume mirror",
+        Never,
+        volume::run::mirror_command,
+        Run::Result(volume::run::mirror),
+    )
+    .keeps_running(KeepsRunning::With("--wait"))
+    .docs("services/mirror-a-volume.md"),
+    Verb::cloud(
+        "volume mirror ls",
+        Never,
+        volume::mirror::list_command,
+        Run::Result(volume::mirror::list),
+    )
+    .docs("services/mirror-a-volume.md"),
+    Verb::cloud(
+        "volume mirror rm",
+        Always,
+        volume::run::remove_mirror_command,
+        Run::Result(volume::run::remove_mirror),
+    )
+    .keeps_running(KeepsRunning::With("--wait"))
+    .docs("services/mirror-a-volume.md"),
+    Verb::cloud(
+        "volume move",
+        Depends,
+        volume::run::move_command,
+        Run::Result(volume::run::move_volume),
+    )
+    .keeps_running(KeepsRunning::With("--wait"))
+    .docs("services/move-a-volume.md"),
+    Verb::cloud(
+        "volume release",
+        Always,
+        volume::run::release_command,
+        Run::Result(volume::run::release),
+    )
+    .keeps_running(KeepsRunning::With("--wait"))
+    .docs("services/move-a-volume.md"),
+    Verb::cloud(
+        "volume rename",
+        Never,
+        volume::rename_command,
+        Run::Result(volume::rename),
+    ),
+    Verb::cloud(
+        "volume restore",
+        Always,
+        volume::run::restore_command,
+        Run::Result(volume::run::restore),
+    )
+    .keeps_running(KeepsRunning::With("--wait"))
+    .docs("services/restore-a-volume.md"),
+    Verb::cloud(
+        "volume retire",
+        Always,
+        volume::failover::retire_command,
+        Run::Result(volume::failover::retire),
+    )
+    .docs("services/volumes.md"),
+    Verb::cloud(
+        "volume rm",
+        Never,
+        volume::remove_command,
+        Run::Result(volume::remove),
+    )
+    .docs("services/volumes.md"),
+    Verb::cloud(
+        "volume rollback",
+        Always,
+        volume::snapshot::rollback_command,
+        Run::Result(volume::snapshot::rollback),
+    )
+    .docs("services/volumes.md"),
+    Verb::cloud(
+        "volume runs",
+        Never,
+        volume::run::runs_command,
+        Run::Result(volume::run::runs),
+    )
+    .docs("services/move-a-volume.md"),
+    Verb::cloud(
+        "volume set",
+        Depends,
+        volume::set_command,
+        Run::Result(volume::set),
+    )
+    .keeps_running(KeepsRunning::With("--wait"))
+    .docs("services/volumes.md"),
+    Verb::cloud(
+        "volume snapshot",
+        Never,
+        volume::snapshot::command,
+        Run::Result(volume::snapshot::run),
+    )
+    .docs("services/volumes.md"),
+    Verb::cloud(
+        "volume snapshots",
+        Never,
+        volume::snapshot::list_command,
+        Run::Result(volume::snapshot::list),
+    )
+    .docs("services/volumes.md"),
+    Verb::cloud(
+        "volume start-anyway",
+        Always,
+        volume::failover::start_anyway_command,
+        Run::Result(volume::failover::start_anyway),
+    )
+    .docs("services/volumes.md"),
+    Verb::cloud(
+        "volume sync",
+        Never,
+        volume::run::sync_command,
+        Run::Result(volume::run::sync),
+    )
+    .keeps_running(KeepsRunning::With("--wait"))
+    .docs("services/mirror-a-volume.md"),
+    Verb::local(
+        "volume trash empty",
+        Always,
+        volume::trash::empty_command,
+        Run::Result(volume::trash::empty),
+    )
+    .docs("services/volumes.md"),
+    Verb::local(
+        "volume trash ls",
+        Never,
+        volume::trash::list_command,
+        Run::Result(volume::trash::list),
+    )
+    .docs("services/volumes.md"),
+    Verb::local(
+        "volume trash restore",
+        Always,
+        volume::trash::restore_command,
+        Run::Result(volume::trash::restore),
+    )
+    .docs("services/volumes.md"),
 ];
 
-const GROUPS: &[Group] = &[
-    Group {
-        path: "approval",
-        command: deploy::approval_group,
-    },
-    Group {
-        path: "backup",
-        command: backup::group,
-    },
-    Group {
-        path: "cloud",
-        command: cloud::group,
-    },
-    Group {
-        path: "cluster",
-        command: cluster::group,
-    },
-    Group {
-        path: "config",
-        command: config_item::group,
-    },
+const GROUPS: &[(&str, Configure)] = &[
+    ("approval", deploy::approval_group),
+    ("backup", backup::group),
+    ("cloud", cloud::group),
+    ("cluster", cluster::group),
+    ("config", config_item::group),
     #[cfg(feature = "verify-faults")]
-    Group {
-        path: "debug",
-        command: debug::group,
-    },
-    Group {
-        path: "deployment",
-        command: deploy::deployment_group,
-    },
-    Group {
-        path: "device",
-        command: device::group,
-    },
-    Group {
-        path: "domain",
-        command: domain::group,
-    },
-    Group {
-        path: "env",
-        command: env::group,
-    },
-    Group {
-        path: "github",
-        command: github::group,
-    },
-    Group {
-        path: "github rule",
-        command: github_rule::group,
-    },
-    Group {
-        path: "key",
-        command: key::group,
-    },
-    Group {
-        path: "org",
-        command: account::org_group,
-    },
-    Group {
-        path: "preview",
-        command: preview::group,
-    },
-    Group {
-        path: "project",
-        command: project::group,
-    },
-    Group {
-        path: "recovery",
-        command: recovery::group,
-    },
-    Group {
-        path: "region",
-        command: region::group,
-    },
-    Group {
-        path: "server",
-        command: server::group,
-    },
-    Group {
-        path: "server upgrade-policy",
-        command: server::upgrade_policy::group,
-    },
-    Group {
-        path: "service",
-        command: service::group,
-    },
-    Group {
-        path: "template",
-        command: template::group,
-    },
-    Group {
-        path: "trash",
-        command: trash::group,
-    },
-    Group {
-        path: "volume",
-        command: volume::group,
-    },
-    Group {
-        path: "volume trash",
-        command: volume::trash::group,
-    },
+    ("debug", debug::group),
+    ("deployment", deploy::deployment_group),
+    ("device", device::group),
+    ("domain", domain::group),
+    ("env", env::group),
+    ("github", github::group),
+    ("github rule", github_rule::group),
+    ("key", key::group),
+    ("org", account::org_group),
+    ("preview", preview::group),
+    ("project", project::group),
+    ("recovery", recovery::group),
+    ("region", region::group),
+    ("server", server::group),
+    ("server upgrade-policy", server::upgrade_policy::group),
+    ("service", service::group),
+    ("template", template::group),
+    ("trash", trash::group),
+    ("volume", volume::group),
+    ("volume trash", volume::trash::group),
 ];
 
 pub(crate) fn find(path: &str) -> Option<&'static Verb> {
     VERBS.iter().find(|verb| verb.path == path)
 }
 
-/// `root` with every group, then every verb, each under its parent.
-pub(crate) fn tree(root: Command) -> Command {
-    let groups = GROUPS
-        .iter()
-        .map(|group| (group.path, group.command, Vec::new(), None, Json::Result));
-    let verbs = VERBS.iter().map(|verb| {
-        (
-            verb.path,
-            verb.command,
-            verb.marked_flags(),
-            verb.help(),
-            verb.json,
-        )
-    });
-    groups
-        .chain(verbs)
-        .fold(root, |root, (path, command, flags, help, json)| {
-            insert(root, path, path, command, &flags, help, json)
-        })
+pub(crate) fn tree(mut root: Command) -> Command {
+    for &(path, configure) in GROUPS {
+        root = insert(root, path, configure);
+    }
+    for verb in VERBS {
+        root = insert(root, verb.path, |leaf| verb.configure(leaf));
+    }
+    root
+}
+
+fn insert(
+    parent: Command,
+    path: &'static str,
+    configure: impl FnOnce(Command) -> Command,
+) -> Command {
+    let Some((head, rest)) = path.split_once(' ') else {
+        return parent.subcommand(configure(Command::new(path)));
+    };
+    assert!(
+        parent.find_subcommand(head).is_some(),
+        "`{path}` needs its parent `{head}` listed first"
+    );
+    parent.mut_subcommand(head, |child| insert(child, rest, configure))
 }
 
 impl Verb {
@@ -1666,60 +1393,36 @@ impl Verb {
         (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
-    fn marked_flags(&self) -> Vec<&'static str> {
+    fn marked_flags(&self) -> impl Iterator<Item = &'static str> {
         let wait = match self.keeps_running {
             KeepsRunning::With(flag) => Some(flag),
             KeepsRunning::Never | KeepsRunning::Always => None,
         };
-        self.stdin
-            .iter()
-            .map(|(flag, _)| *flag)
-            .chain(wait)
-            .collect()
+        self.stdin.iter().map(|(flag, _)| *flag).chain(wait)
     }
-}
 
-fn insert(
-    parent: Command,
-    path: &'static str,
-    rest: &'static str,
-    command: fn(Command) -> Command,
-    flags: &[&'static str],
-    added: Option<String>,
-    json: Json,
-) -> Command {
-    match rest.split_once(' ') {
-        None => {
-            let mut leaf = command(Command::new(rest));
-            if json == Json::Refused {
-                // The global `--json` stays parsed, so `dispatch` still refuses it.
-                leaf = leaf.arg(crate::cli::switch("json", None).global(true).hide(true));
-            }
-            if let Some(added) = added {
-                let help = match leaf.get_after_help() {
-                    Some(help) => format!("{help}\n\n{added}"),
-                    None => added,
-                };
-                leaf = leaf.after_help(help);
-            }
-            for flag in flags {
-                assert!(
-                    leaf.get_arguments()
-                        .any(|arg| arg.get_long() == flag.strip_prefix("--")),
-                    "`{path}` marks `{flag}`, which it does not take"
-                );
-            }
-            parent.subcommand(leaf)
+    fn configure(&self, leaf: Command) -> Command {
+        let mut leaf = (self.command)(leaf);
+        if self.json == Json::Refused {
+            // The global `--json` stays parsed, so `dispatch` still refuses it.
+            leaf = leaf.arg(crate::cli::switch("json", None).global(true).hide(true));
         }
-        Some((head, rest)) => {
+        if let Some(added) = self.help() {
+            let help = match leaf.get_after_help() {
+                Some(help) => format!("{help}\n\n{added}"),
+                None => added,
+            };
+            leaf = leaf.after_help(help);
+        }
+        for flag in self.marked_flags() {
             assert!(
-                parent.find_subcommand(head).is_some(),
-                "`{path}` needs its parent `{head}` listed first"
+                leaf.get_arguments()
+                    .any(|arg| arg.get_long() == flag.strip_prefix("--")),
+                "`{}` marks `{flag}`, which it does not take",
+                self.path
             );
-            parent.mut_subcommand(head, |child| {
-                insert(child, path, rest, command, flags, added, json)
-            })
         }
+        leaf
     }
 }
 
