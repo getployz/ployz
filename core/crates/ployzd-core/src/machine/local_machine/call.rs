@@ -162,14 +162,11 @@ impl LocalMachine {
         let Caller::Management(remote) = self.call.caller else {
             return Ok(self.call.scope);
         };
-        let record = self.record();
-        if !record.accepts_management_client(&remote) {
-            return Err(Error::ManagementRevoked);
-        }
-        Ok(match (self.call.scope, record.management_scope(&remote)) {
-            (ManagementScope::Full, Some(ManagementScope::Full)) => ManagementScope::Full,
-            _ => ManagementScope::Operator,
-        })
+        let scope = self
+            .record()
+            .management_scope(&remote)
+            .ok_or(Error::ManagementRevoked)?;
+        Ok(self.call.scope.min(scope))
     }
 
     /// The scope the caller holds now, bound to no lock, so a key change may land right

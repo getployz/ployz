@@ -22,7 +22,7 @@ use super::{
     scope::{Ask, Denied, Grant, KeyKind, KeyScope, Reach, TrustedGrant},
     session::SessionClock,
 };
-use crate::{CheckCode, ClientKey, DeviceCode, DeviceKey, QualifiedService, ValueError};
+use crate::{CheckCode, DeviceCode, DeviceKey, QualifiedService, ValueError};
 
 /// A passkey's public key: a P-256 point for ES256, or an Ed25519 key for EdDSA.
 #[derive(Clone, Copy, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -623,14 +623,6 @@ impl TrustedKeys {
     /// passkey whose key happens to be Ed25519 is not among them.
     pub fn signing_keys(&self) -> impl Iterator<Item = SigningPublicKey> + '_ {
         self.keys.iter().filter_map(TrustedKey::signing_key)
-    }
-
-    /// Whether the key behind a connection is a full CLI key on this list. Only such a
-    /// key's own connection is Full.
-    #[must_use]
-    pub fn full(&self, remote: &ClientKey) -> bool {
-        self.devices()
-            .any(|device| ClientKey::from(device) == *remote)
     }
 
     /// The trusted key that approved as `by`: for a session, the passkey that granted it.

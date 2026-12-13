@@ -521,12 +521,10 @@ impl BoundWork {
 
 /// Whether `key` is a slot's accepted key at Full scope in `record`.
 fn holds_full(record: &LocalMachineRecord, key: &ClientKey) -> Result<(), Error> {
-    if !record.accepts_management_client(key) {
-        return Err(Error::ManagementRevoked);
-    }
     match record.management_scope(key) {
         Some(ManagementScope::Full) => Ok(()),
-        Some(ManagementScope::Operator) | None => Err(Error::NeedsFullScope),
+        Some(ManagementScope::Operator) => Err(Error::NeedsFullScope),
+        None => Err(Error::ManagementRevoked),
     }
 }
 

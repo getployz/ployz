@@ -557,12 +557,9 @@ impl LocalMachineRecord {
             .and_then(|slot| slot.pending())
     }
 
-    /// Whether `remote` is any slot's accepted key, so it may run operational RPCs.
     #[must_use]
     pub fn accepts_management_client(&self, remote: &ClientKey) -> bool {
-        self.management_clients
-            .values()
-            .any(|slot| slot.accepted().as_ref() == Some(remote))
+        self.accepted_label(remote).is_some()
     }
 
     #[must_use]
@@ -581,20 +578,17 @@ impl LocalMachineRecord {
             .map(|(label, _)| label)
     }
 
-    /// What `remote` may call: the widest scope of any slot holding it as its accepted
-    /// or pending key, or `None` when no slot holds it.
+    /// The scope of an accepted key. A pending candidate can only negotiate.
     #[must_use]
     pub fn management_scope(&self, remote: &ClientKey) -> Option<ployz_core::ManagementScope> {
-        let held = self.management_clients.values().any(|slot| {
-            slot.accepted().as_ref() == Some(remote) || slot.pending().as_ref() == Some(remote)
-        });
-        held.then(|| {
-            if self.trusted_keys().full(remote) {
+        self.accepted_label(remote)?;
+        Some(
+            if self.devices().any(|key| ClientKey::from(key) == *remote) {
                 ployz_core::ManagementScope::Full
             } else {
                 ployz_core::ManagementScope::Operator
-            }
-        })
+            },
+        )
     }
 
     /// Whether `remote` is any slot's accepted or pending key, so it may connect.

@@ -347,23 +347,23 @@ async fn refuse_remote(
         return Some(ployz_core::caused_status(tonic::Code::Unavailable, &error).into_http());
     }
     let record = local.record();
-    let allowed = if verification {
-        record.admits_management_client(&remote)
-    } else {
-        record.accepts_management_client(&remote)
+    let scope = match record.management_scope(&remote) {
+        Some(scope) => scope,
+        None if verification && record.pending_label(&remote).is_some() => {
+            ManagementScope::Operator
+        }
+        None => {
+            return Some(
+                tonic::Status::unauthenticated("management credential revoked").into_http(),
+            );
+        }
     };
-    if !allowed {
-        return Some(tonic::Status::unauthenticated("management credential revoked").into_http());
-    }
     let cloud = record
         .accepted_label(&remote)
         .is_some_and(ployz_core::ManagementClientLabel::is_cloud);
     if !cloud && let Some(refused) = refuse_old_cli(request) {
         return Some(refused);
     }
-    let scope = record
-        .management_scope(&remote)
-        .unwrap_or(ManagementScope::Operator);
     if let Some(refused) = refuse_scope(request.uri().path(), scope) {
         return Some(refused);
     }
