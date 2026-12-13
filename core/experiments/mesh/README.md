@@ -86,3 +86,26 @@ configuration writer, certificate channel or live Docker publisher. The
 withdrawal stimulus uses an observation copy so it never removes a workload.
 A missing initialized store needs supervised recovery. An older copy of
 the same store with reused sequence numbers requires separate detection.
+
+## Can each writer refresh its own mirrors?
+
+Run this read-only check on a frozen verify-server project before testing
+the removal of the Cloud refresh job.
+
+```sh
+python3 -B experiments/mesh/check_mirrors.py "$VERIFY_CLUSTER_MANIFEST"
+python3 -B -m unittest discover -s experiments/mesh -p 'test_mirrors.py'
+```
+
+It compares the live roster with the lab manifest and reads metadata from
+every guest. A mirror needs a read-only slot, the original request mark,
+a distinct writer at its recorded WireGuard address and a matching hold on
+that writer. The hold names the target Machine and the slot's ZFS GUID.
+Several held snapshots may describe the same slot. An old copy after a
+move has a different role and does not count as a mirror.
+
+A mismatch needs supervised investigation. The check never creates a
+slot, adopts an unmanaged copy or changes any data. It assumes every pool
+is imported and the topology stays frozen during the scan. Verify the last
+successful point and confirm a fresh pull independently before retiring a
+scheduler. This check cannot prove the contents agree.
