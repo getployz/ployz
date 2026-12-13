@@ -667,18 +667,9 @@ export function storageStep(deploymentId: string, rows: readonly PlacementRow[],
   return run === undefined ? null : [run.volume_name, runWords(run), run.message].filter((part) => part !== null).join(" · ");
 }
 
-/** `at` is the restore point's time in Unix seconds. */
-export const StageRestoreInput = Schema.Struct({ ...VolumeInput.fields, guid: Schema.NonEmptyString, name: Schema.NonEmptyString, at: Schema.Number });
-
 /** The copy a Delete showed, as its Server reported it: the delete deletes nothing once the copy is not this one. */
 export const ShownCopy = Schema.Struct({ slot: Schema.String, newest: Schema.String, written_here: Schema.NullOr(Schema.Boolean) });
 export type ShownCopy = typeof ShownCopy.Type;
-
-/** `member`'s copy as a Delete shows it, or null for one that holds no snapshot. */
-export const shownCopy = (member: Member | undefined): ShownCopy | null => {
-  const copy = member?.answered === true ? confirmedCopy(member) : null;
-  return copy === null ? null : { slot: copy.slot, newest: copy.newest, written_here: copy.written_here };
-};
 
 export const DeleteCopyInput = Schema.Struct({ ...VolumeInput.fields, server: Schema.NonEmptyString, copy: Schema.NullOr(ShownCopy) });
 

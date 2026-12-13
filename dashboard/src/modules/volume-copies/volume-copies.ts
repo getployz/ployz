@@ -60,7 +60,6 @@ export type VolumeCopies = {
 };
 
 export const COPY_WORDS = { mirror: "Mirror", old: "Old copy" } as const satisfies Record<VolumeCopy["kind"], string>;
-export const STAGED_WORDS = { new: "New", removing: "Removing", primary: "Primary" } as const satisfies Record<StagedCopy, string>;
 type Unheard = Exclude<Heard, "answered">;
 
 /** What a Server said instead of reporting its copy, worded for each surface: `badge` on the primary's badge, `clause` in a line. */
@@ -70,15 +69,6 @@ export const HEARD_WORDS = {
   silent: { badge: "Not answering", clause: (name) => `${name} is not answering` },
   waiting: { badge: "Waiting for its report", clause: (name) => `${name}'s report hasn't arrived` },
 } as const satisfies Record<Unheard, { readonly badge: string; readonly clause: (name: string) => string }>;
-
-/**
- * The primary's badge: Live only on its Server's own report of a writable root. Not answering names no time, since nothing
- * says when it stopped. Needs a newer Ployz only once its release is known to be behind.
- */
-export const LIVE_WORDS = {
-  live: "Live", read_only: "Read-only",
-  outdated: HEARD_WORDS.outdated.badge, lacks: HEARD_WORDS.lacks.badge, silent: HEARD_WORDS.silent.badge, waiting: HEARD_WORDS.waiting.badge,
-} as const satisfies Record<LiveState, string>;
 
 /**
  * Elsewhere's line: that nothing is outside Live, or which Servers keep Copies from knowing, since a copy shows only while

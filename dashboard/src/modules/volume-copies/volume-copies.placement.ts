@@ -5,7 +5,7 @@ import {
 import { runWords } from "#/modules/volume-run/run-words";
 import { copyName, type Heard, heardFrom, type Member, type VolumeRunView } from "#/modules/volume-run/volume-run";
 import type { VolumeRunKind } from "#/modules/volume-run/volume-run-states";
-import { HEARD_WORDS, type MirrorCopy, type OldCopy, type PrimaryServer, type StagedCopy, type VolumeCopies } from "./volume-copies";
+import { type MirrorCopy, type OldCopy, type PrimaryServer, type StagedCopy, type VolumeCopies } from "./volume-copies";
 
 /** What a run says on the copy it targets: seeding or removing one; the others show on Live or on no copy. */
 const BUSY_ON_TARGET = {
@@ -109,24 +109,6 @@ export function copiesFromPlacement(input: {
       return from === "answered" || member.machine.id === primary?.id ? [] : [{ ...member.machine, heard: from }];
     }),
   };
-}
-
-/**
- * Why Copies can't name the Server that holds the Volume, or null when one claims it or nothing keeps Copies from knowing.
- * Several Servers claiming it is a conflict only a person can settle; with none, an unheard Server may hold it.
- */
-export function holderUnknown(volume: PlacementVolume, members: readonly Member[]): string | null {
-  const { claims, holder } = observePlacement(members);
-  if (holder !== null) return null;
-  if (claims.length > 1) {
-    return `${claims.map((server) => server.name).join(" and ")} each report holding ${volume.name}, so Copies can't tell which one does or change its copies.`;
-  }
-  const unheard = members.flatMap((member) => {
-    const from = heardFrom(member);
-    return from === "answered" ? [] : [HEARD_WORDS[from].clause(member.machine.name)];
-  });
-  if (unheard.length === 0) return null;
-  return `${unheard.join(" and ")}, so Copies can't tell which server holds ${volume.name} or change its copies.`;
 }
 
 /** A Machine reports a landed pull until the same pull is asked for again, so a slot pulls only while short of its target. */

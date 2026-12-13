@@ -5,9 +5,7 @@ import { rustMachineIdSchema } from "#/lib/schema";
 import { requireAccess } from "#/modules/organization/access.server";
 import { deleteCopy } from "#/modules/volume-placement/volume-placement.deploy.server";
 import { discardPlacement, listPlacements, stagePlacement } from "#/modules/volume-placement/volume-placement.server";
-import { SEED_OFF } from "#/modules/volume-run/plan";
-import { DeleteCopyInput, StageRestoreInput } from "#/modules/volume-placement/volume-placement";
-import { Conflict } from "#/server/public-error";
+import { DeleteCopyInput } from "#/modules/volume-placement/volume-placement";
 import { authenticated, OrganizationSlugInput, runActor, strictValidator } from "#/server/tanstack";
 import { VolumeInput } from "#/modules/volume-run/volume-run";
 
@@ -39,14 +37,6 @@ export const discardPlacementServerFn = createServerFn({ method: "POST" })
   .validator(strictValidator(VolumeInput))
   .handler(({ context, data }) => runActor(context, requireAccess(context.actor, data.organizationSlug, "changes:stage").pipe(
     Effect.flatMap((access) => discardPlacement(access.organization.id, access, data.volumeId, data.environment)),
-    refusedPublicly,
-  )));
-
-export const stageRestoreServerFn = createServerFn({ method: "POST" })
-  .middleware(authenticated)
-  .validator(strictValidator(StageRestoreInput))
-  .handler(({ context, data }) => runActor(context, requireAccess(context.actor, data.organizationSlug, "changes:stage").pipe(
-    Effect.flatMap(() => Effect.fail(new Conflict({ userFacing: true, message: SEED_OFF }))),
     refusedPublicly,
   )));
 

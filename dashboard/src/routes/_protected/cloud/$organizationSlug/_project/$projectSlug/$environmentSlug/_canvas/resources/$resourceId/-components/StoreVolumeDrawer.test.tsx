@@ -16,7 +16,7 @@ import { useStoreWriter } from "#/modules/config-store/store-write";
 import { StoreRenameLock } from "../../../../-components/StoreRenameLock";
 import { InspectorPresentation } from "../../../../-components/CanvasInspectorHeader";
 import * as changes from "../../../../-components/canvas/useStoreChangeActions";
-import * as copies from "./StoreVolumeCopies";
+import * as copies from "./volume-storage-holders";
 import { StoreVolumeDrawer } from "./StoreVolumeDrawer";
 import { volumeSearchSchema } from "./volume-pages";
 import * as backupsFns from "#/modules/backups/backups.functions";

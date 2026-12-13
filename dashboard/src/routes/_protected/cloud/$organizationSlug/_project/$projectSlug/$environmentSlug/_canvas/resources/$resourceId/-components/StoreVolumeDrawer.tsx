@@ -24,7 +24,7 @@ import { settingRowsByService } from "#/modules/config-store/store-services";
 import { SHARED_VOLUME_WHY } from "#/modules/volume-placement/volume-placement";
 import { SettingsEmpty } from "#/components/settings/settings-list";
 import { SettingsDanger, SettingsRow, SettingsSection } from "#/components/settings/settings-section";
-import { useVolumeStorageHolders } from "./StoreVolumeCopies";
+import { useVolumeStorageHolders } from "./volume-storage-holders";
 import { Badge } from "#/components/ui/badge";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { cn } from "#/lib/utils";

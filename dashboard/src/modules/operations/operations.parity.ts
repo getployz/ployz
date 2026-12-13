@@ -10,7 +10,7 @@ import { RegionSchema } from "#/modules/machines/server-region-rules";
 import { BuildConcurrencyChangeSchema, RequestServerPolicyChangeInput } from "#/modules/machines/server-policy";
 import { CleanNamespace, DrainServer, ForgetServer, ForgetServers, RemoveServer, SetUpCloudflare, UpgradeServer, VOLUME_RUN_BODIES } from "#/modules/operations/cli-wire";
 import { RequestServerUpgradeInput } from "#/modules/server-upgrade/server-upgrade";
-import { DeleteCopyInput, StageRestoreInput } from "#/modules/volume-placement/volume-placement";
+import { DeleteCopyInput } from "#/modules/volume-placement/volume-placement";
 import { ResizeVolumeInput } from "#/modules/volume-run/resize";
 import { VolumeInput } from "#/modules/volume-run/volume-run";
 import { MoveServiceInput } from "#/modules/service-move/service-move";
@@ -399,11 +399,7 @@ export const OPERATION_PARITY = {
     surfaces: {
       cli: { absent: "The CLI's restore copies from a Server (volume.restore); restoring a snapshot is the dashboard's." },
       agent: { absent: "The agent rolls a Volume back to a snapshot through volume.rollback, which a person approves." },
-      ui: {
-        fn: "stageRestoreServerFn",
-        input: StageRestoreInput,
-        options: { volume: { via: "volumeId" }, environment: { via: "environment" }, guid: { via: "guid" }, name: { via: "name" }, at: { via: "at" } },
-      },
+      ui: { absent: "Restoring a point into a new volume is turned off; the dashboard restores through the Volume's signed restore." },
     },
   }),
   "volume.rollback": operation({

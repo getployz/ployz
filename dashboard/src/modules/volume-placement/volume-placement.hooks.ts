@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import type { ConfigWritten, EnvironmentRef, MachineId, MachineName, VolumeListing } from "@ployz/sdk";
+import type { ConfigWritten, EnvironmentRef, MachineName, VolumeListing } from "@ployz/sdk";
 import { useMinute } from "#/hooks/use-minute";
 import { toErrorMessage } from "#/lib/error-message";
 import { environmentKey } from "#/modules/config-store/environment-ref";
@@ -10,13 +10,13 @@ import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import type { ChangeGroup } from "#/modules/config-store/store-deployments";
 import { useActiveVolumeRuns, useWatchVolumeRun, volumeMembersQueryOptions } from "#/modules/volume-run/volume-run.queries";
 import {
-  appliedMirrors, observePlacement, type Placement, placementChanges, placementLosses,
-  type PlacementVolume, type RestorePoint,
+  appliedMirrors, observePlacement, placementChanges, placementLosses,
+  type PlacementVolume,
   stagedOffServer, storageStep, undoPlacement,
   type ShownCopy,
 } from "./volume-placement";
 import { placementGroup, placementLoss, type PlacementLoss } from "./volume-placement.review";
-import { deleteCopyServerFn, discardPlacementServerFn, stagePlacementServerFn, stageRestoreServerFn } from "./volume-placement.functions";
+import { deleteCopyServerFn, discardPlacementServerFn, stagePlacementServerFn } from "./volume-placement.functions";
 import { useVolumePlacements, volumePlacementKeys } from "./volume-placement.queries";
 
 type PlacementResult = { readonly ok: true } | { readonly ok: false; readonly refusal: { readonly message: string } };
@@ -35,24 +35,6 @@ function useSettle(failure: string, organizationSlug: string, environment: Envir
       .finally(() => setPending(false));
   };
   return { settle, pending };
-}
-
-/** Stage or discard a Volume's placement. A refusal toasts; the row then arrives on the change stream. */
-export function useStagePlacement(organizationSlug: string, environment: EnvironmentRef, volume: PlacementVolume) {
-  const { settle, pending } = useSettle(`Could not change ${volume.name}`, organizationSlug, environment);
-  const stage = (staged: Placement | null, mirrors: readonly MachineId[]) =>
-    settle([stagePlacementServerFn({ data: { organizationSlug, volumeId: volume.id, environment, staged, mirrors: [...mirrors] } })]);
-  const discard = () => settle([discardPlacementServerFn({ data: { organizationSlug, volumeId: volume.id, environment } })]);
-  return { stage, discard, pending };
-}
-
-/** Stage a new Volume restored from one of `volume`'s restore points; it takes over `volume`'s mounts at the next Deploy. */
-export function useStageRestore(organizationSlug: string, environment: EnvironmentRef, volume: PlacementVolume) {
-  const { settle, pending } = useSettle(`Could not restore ${volume.name}`, organizationSlug, environment);
-  const restore = (point: RestorePoint) => settle([stageRestoreServerFn({ data: {
-    organizationSlug, volumeId: volume.id, environment, guid: point.guid, name: point.name, at: Math.floor(point.at.getTime() / 1000),
-  } })]);
-  return { restore, pending };
 }
 
 /** Delete an old copy now, and say how it ended once the Server finishes. */
