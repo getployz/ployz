@@ -1164,10 +1164,18 @@ async fn stalling_exec_runtime(
     let docker_address = docker_listener.local_addr().unwrap();
     let container_id = ContainerId::parse("b".repeat(64)).unwrap();
     let spec = ployzd_core::docker::test_support::spec_with_sources(vec![]);
-    let init = Sleep::spawn();
+    // When no exec can start, use the test runner as init. Its other children
+    // then belong to the Container instead of looking like new execs from its shim.
+    let init = (!stalls.start_fails && !stalls.unreadable_init).then(Sleep::spawn);
+    let pid = if stalls.unreadable_init {
+        UNUSABLE_PID
+    } else {
+        init.as_ref()
+            .map_or_else(std::process::id, |init| init.0.id())
+    };
     let managed = serde_json::json!({
         "Id": container_id.as_str(),
-        "State": {"Pid": if stalls.unreadable_init { UNUSABLE_PID } else { init.0.id() }},
+        "State": {"Pid": pid},
         "Config": {"Labels": {
             labels::MANAGED: "",
             labels::NAMESPACE: "app",
