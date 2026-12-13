@@ -33,7 +33,7 @@ import type { ProposalStep } from "#/modules/proposals/proposal";
 import type { CliCall } from "#/modules/commands/cli-call.server";
 import { proposalsCliRoutes } from "#/modules/proposals/proposals.cli.server";
 import { waitingAsks } from "#/modules/deploy-asks/deploy-asks.server";
-import { proposeServiceAct, proposeStoreWrite } from "#/modules/proposals/proposal-link.server";
+import { proposeStoreWrite } from "#/modules/proposals/proposal-link.server";
 import { operationProposals } from "#/modules/proposals/tables";
 import type { Change, ConfigCommand, ConfigQuery, ConfigStore, ConfigTrusted, DiffView, MachineId } from "@ployz/sdk";
 import { RpcError } from "#/modules/runtime/ployz.server";
@@ -649,22 +649,6 @@ it.live("the CLI follows an agent's shut down to the Deployment it admits", () =
     const linked = yield* provided(proposeStoreWrite(asker, shutDown, { code: "approval_required", message: "A human must approve this shut down first.", details: review }));
     const id = Schema.decodeUnknownOption(LinkRefusal)(linked).pipe(Option.map((link) => link.details.proposal_id), Option.getOrElse(() => expect.fail(`no link: ${JSON.stringify(linked)}`)));
     expect(yield* provided(proposalsCliRoutes["GET proposals/:id"]({ caller: asker, id, request: new Request("http://cloud.test") }))).toMatchObject({ proposal: { status: "presented", deployment_id: ASKED } });
-  }));
-
-it.live("an agent's held restart reads back through the CLI credential that asked, until a person denies it with why", () =>
-  Effect.gen(function* () {
-    const { cluster, provided, agent, owner, found } = yield* shop();
-    const asker: CliCall["caller"] = { userId: agent.userId, organization: agent.organization, role: "owner", support: null, via: "agent", credential: { kind: "token", id: AGENT_TOKEN, grant: { permissions: null, environment: null }, made: "agent" } };
-    const held = yield* provided(proposeServiceAct(asker, { environmentId: ENVIRONMENT, project: "shop", environment: "production", namespace: found.namespace },
-      { verb: "restart", service: "web", only: null, namespace: found.namespace, runtime: found.runtime }));
-    const id = Schema.decodeUnknownOption(LinkRefusal)(held).pipe(Option.map((link) => link.details.proposal_id), Option.getOrElse(() => expect.fail(`no link: ${JSON.stringify(held)}`)));
-    const read = (caller: CliCall["caller"]) => provided(proposalsCliRoutes["GET proposals/:id"]({ caller, id, request: new Request("http://cloud.test") }));
-    expect(yield* read(asker)).toEqual({ proposal: { status: "presented", reason: null, url: expect.stringContaining(`/cloud/shop/approve/${id}`) } });
-    expect(yield* cluster(decideProposal(owner, id, { reject: { reason: "not during the sale" } }))).toMatchObject({ ok: true });
-    expect(yield* read(asker)).toEqual({ proposal: { status: "denied", reason: "not during the sale", url: expect.any(String) } });
-    const refused = yield* read({ ...asker, credential: { ...asker.credential, id: "another-token" } });
-    if (!(refused instanceof Response)) return expect.fail(`read: ${JSON.stringify(refused)}`);
-    expect(yield* Effect.promise(() => refused.json())).toMatchObject({ error: { code: "not_found" } });
   }));
 
 it.live("the CLI follows a Deploy's ask only through the credential that asked, and reads only its status", () =>

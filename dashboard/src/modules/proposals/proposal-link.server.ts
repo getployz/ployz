@@ -4,7 +4,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
 import { refusal, type StoreRefusal } from "#/lib/refusal";
 import { type Caller, heldTo } from "#/modules/identity/actor";
-import type { CallStep, ProposalStep, ServiceStep } from "#/modules/proposals/proposal";
+import type { CallStep, ProposalStep } from "#/modules/proposals/proposal";
 import { operationProposals } from "#/modules/proposals/tables";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
@@ -78,15 +78,6 @@ const presentStep = Effect.fn("Proposals.presentStep")(function* (caller: Caller
   return refusal("conflict", `Waiting for approval at ${url}. ${nothing}`, { proposal_id: id, status: "presented", url }) satisfies StoreRefusal;
 });
 
-const STOPPED = { stop: "stopped", restart: "restarted", start: "started" } as const;
-
-/** Present a stop or restart a person decides: an agent's, or a member's in a Protected Environment they can't protect. */
-export const proposeServiceAct = (
-  caller: Caller,
-  place: { readonly environmentId: string; readonly project: string; readonly environment: string; readonly namespace: string },
-  step: ServiceStep,
-) => presentStep(caller, place, step, `Nothing ${STOPPED[step.verb]} yet.`);
-
 /** Present an agent's call that needs a person, held whole, so approving it runs that call as it was asked. */
 export const proposeCall = (caller: Caller, place: ProposalPlace, step: CallStep) => presentStep(caller, place, step, "Nothing ran yet.");
 
@@ -139,4 +130,3 @@ export const proposeStoreWrite = Effect.fn("Proposals.proposeStoreWrite")(functi
   };
   return yield* proposeCall(caller, { environmentId: environment.id, project: environment.project, environment: environment.name, namespace: null }, step);
 });
-
