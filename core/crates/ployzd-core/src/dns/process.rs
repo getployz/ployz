@@ -233,17 +233,17 @@ impl Session {
             addresses,
             version: None,
         };
-        session.update_paths().await;
-        session.reload().await?;
+        session.reload_paths().await?;
         Ok(session)
     }
 
-    async fn update_paths(&mut self) -> bool {
+    async fn reload_paths(&mut self) -> Result<bool, CorrosionError> {
         let local = self.inputs.reach.local_id();
         let down = self.admin.sample_membership().await.map(|states| {
             crate::route_acks::reported_down_at(self.addresses.iter().copied(), &local, &states)
         });
-        self.inputs.reach.update_down(down)
+        let changed = self.reload().await?;
+        Ok(self.inputs.reach.update_down(down) || changed)
     }
 
     async fn follow(
@@ -257,17 +257,13 @@ impl Session {
         loop {
             let rebuild = tokio::select! {
                 () = shutdown.cancelled() => return Ok(()),
-                _ = membership.tick() => self.update_paths().await,
-                _ = refresh.tick() => match self.reload().await {
-                    Ok(changed) => changed,
-                    Err(error) => {
-                        eprintln!("Internal DNS kept its last answers. {error}");
-                        false
-                    }
-                }
+                _ = membership.tick() => self.reload_paths().await,
+                _ = refresh.tick() => self.reload().await,
             };
-            if rebuild {
-                answers.replace(self.inputs.build())?;
+            match rebuild {
+                Ok(true) => answers.replace(self.inputs.build())?,
+                Ok(false) => {}
+                Err(error) => eprintln!("Internal DNS kept its last answers. {error}"),
             }
         }
     }

@@ -480,6 +480,16 @@ async fn a_reconnected_peer_returns_without_changing_the_roster() {
         .wait_for_answers(&[on_peer, on_local, also_peer])
         .await;
 
+    harness.report(&peer, ployz_core::MembershipEvidence::Down);
+    harness.wait_for_answers(&[on_local]).await;
+    harness.cluster.fail_snapshots(true);
+    harness.publish(&[sent_out(copies[0].clone())]).await;
+    harness.report(&peer, ployz_core::MembershipEvidence::Up);
+    harness.ticks(4).await;
+    assert_eq!(harness.answer_set().await, Some(BTreeSet::from([on_local])));
+    harness.cluster.fail_snapshots(false);
+    harness.wait_for_answers(&[on_local, also_peer]).await;
+
     shutdown.cancel();
     assert_eq!(process.await.unwrap().unwrap(), DnsExit::Stopped);
 }
