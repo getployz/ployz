@@ -8,38 +8,19 @@ use tokio_util::sync::CancellationToken;
 
 use ployzd_core::{
     corrosion::ClusterLink,
-    docker::ContainerRuntime,
+    docker::{ContainerRuntime, ImageIngest},
     machine::{LocalMachine, LocalMachineRecord, RecordOwner},
 };
 
-/// Whether this Machine has caught up to the Cluster: planes that act on Cluster rows wait
-/// for it, and give up when the daemon shuts down.
-#[derive(Clone)]
-pub(super) struct Participation {
-    records: watch::Receiver<Arc<LocalMachineRecord>>,
+pub(super) async fn participating(
+    mut records: watch::Receiver<Arc<LocalMachineRecord>>,
     shutdown: CancellationToken,
-}
-
-impl Participation {
-    pub(super) fn new(
-        records: watch::Receiver<Arc<LocalMachineRecord>>,
-        shutdown: CancellationToken,
-    ) -> Self {
-        Self { records, shutdown }
-    }
-
-    /// Wait until the published record is participating.
-    ///
-    /// `Ok(false)` when shutdown wins or the record owner stopped; the daemon shuts
-    /// down on the latter, so the gated plane simply never starts.
-    pub(super) async fn wait(&self) -> io::Result<bool> {
-        let mut records = self.records.clone();
-        tokio::select! {
-            biased;
-            () = self.shutdown.cancelled() => Ok(false),
-            changed = records.wait_for(|record| record.phase() == LocalMachinePhase::Participating) => {
-                Ok(changed.is_ok() && !self.shutdown.is_cancelled())
-            }
+) -> bool {
+    tokio::select! {
+        biased;
+        () = shutdown.cancelled() => false,
+        changed = records.wait_for(|record| record.phase() == LocalMachinePhase::Participating) => {
+            changed.is_ok() && !shutdown.is_cancelled()
         }
     }
 }
@@ -65,6 +46,19 @@ where
     }
 }
 
+pub(super) async fn prefetch_ingest(
+    ingest: &ImageIngest,
+    shutdown: &CancellationToken,
+) -> io::Result<()> {
+    if let Some(Err(error)) = shutdown.run_until_cancelled(ingest.prepare()).await {
+        tracing::warn!(
+            error = %ployz_core::error_chain::inline(&error),
+            "could not pull the Image Ingest helper ahead of time; the first ingest pulls it"
+        );
+    }
+    Ok(())
+}
+
 /// The Machine every serving plane is cloned from: Docker, the volume plugin and the
 /// Cluster link applied once, so its clones share what a Machine keeps in memory, such as
 /// the creations that settled.
@@ -84,7 +78,7 @@ pub(super) fn serving_local(
 mod tests {
     use tokio_util::sync::CancellationToken;
 
-    use super::{Participation, optional_plane, serving_local};
+    use super::{optional_plane, participating, serving_local};
     use crate::{machine_api::MachineApi, test_dir::TestDir};
 
     fn gate_owner(name: &str) -> (TestDir, ployzd_core::machine::RecordOwner) {
@@ -123,22 +117,17 @@ mod tests {
     async fn participation_gate_waits_for_catch_up_and_obeys_shutdown() {
         let (_root, owner) = gate_owner("ployzd-participation-gate");
         let shutdown = CancellationToken::new();
-        let participation = Participation::new(owner.watch(), shutdown);
-        let waiting = participation.wait();
+        let waiting = participating(owner.watch(), shutdown);
         tokio::pin!(waiting);
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(10), &mut waiting)
-                .await
-                .is_err()
-        );
+        assert!(futures_util::poll!(&mut waiting).is_pending());
         participate(&owner).await;
-        assert!(waiting.await.unwrap());
+        assert!(waiting.await);
 
         let records = owner.watch();
         let shutdown = CancellationToken::new();
         shutdown.cancel();
         drop(owner);
-        assert!(!Participation::new(records, shutdown).wait().await.unwrap());
+        assert!(!participating(records, shutdown).await);
     }
 
     #[tokio::test]
@@ -147,12 +136,7 @@ mod tests {
         participate(&owner).await;
         let shutdown = CancellationToken::new();
         shutdown.cancel();
-        assert!(
-            !Participation::new(owner.watch(), shutdown)
-                .wait()
-                .await
-                .unwrap()
-        );
+        assert!(!participating(owner.watch(), shutdown).await);
     }
 
     #[tokio::test]
@@ -161,28 +145,25 @@ mod tests {
         participate(&owner).await;
         let answer = tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            Participation::new(owner.watch(), CancellationToken::new()).wait(),
+            participating(owner.watch(), CancellationToken::new()),
         )
         .await
         .expect("a participating record needs no wait");
-        assert!(answer.unwrap());
+        assert!(answer);
     }
 
     #[tokio::test]
     async fn participation_gate_ends_false_when_shutdown_arrives_while_waiting() {
         let (_root, owner) = gate_owner("ployzd-participation-gate-cancel");
         let shutdown = CancellationToken::new();
-        let waiting = tokio::spawn({
-            let participation = Participation::new(owner.watch(), shutdown.clone());
-            async move { participation.wait().await }
-        });
-        tokio::task::yield_now().await;
+        let waiting = participating(owner.watch(), shutdown.clone());
+        tokio::pin!(waiting);
+        assert!(futures_util::poll!(&mut waiting).is_pending());
         shutdown.cancel();
         let answer = tokio::time::timeout(std::time::Duration::from_secs(10), waiting)
             .await
-            .expect("shutdown ends the wait")
-            .unwrap();
-        assert!(!answer.unwrap());
+            .expect("shutdown ends the wait");
+        assert!(!answer);
     }
 
     #[tokio::test]
@@ -192,11 +173,11 @@ mod tests {
         drop(owner);
         let answer = tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            Participation::new(records, CancellationToken::new()).wait(),
+            participating(records, CancellationToken::new()),
         )
         .await
         .expect("a stopped record owner ends the wait");
-        assert!(!answer.unwrap());
+        assert!(!answer);
     }
 
     #[tokio::test]

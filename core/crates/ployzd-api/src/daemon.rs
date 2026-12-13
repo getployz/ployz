@@ -8,7 +8,6 @@ use std::{
     time::Duration,
 };
 
-use futures_util::FutureExt as _;
 use ployz_core::{
     CORROSION_API_ADDRESS, LocalMachinePhase, MachineLayout, VOLUME_SEND_PORT,
     startup_refusal::StartupRefusal,
@@ -51,7 +50,7 @@ use ployzd_core::{
 
 mod planes;
 
-use planes::{Participation, optional_plane};
+use planes::{optional_plane, participating};
 
 /// How the daemon attaches a Container Runtime.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -335,7 +334,6 @@ impl Daemon {
             docker.sweep_staging();
         }
         let records = local.watch();
-        let participation = Participation::new(records.clone(), shutdown.clone());
         let dns_service = dns.clone();
         let restart_requested = local.restart_requested();
         let certificate_data_dir = config.data_dir.clone();
@@ -442,26 +440,15 @@ impl Daemon {
         }
         let endpoint = management_endpoint.clone();
         let socket_path = config.socket.clone();
-        let prepulled_ingest = Arc::clone(&ingest);
+        let ingest_helper = Arc::clone(&ingest);
         let local_for_servers = local.clone();
         let shutdown_for_servers = shutdown.clone();
-        // Spawned once the planes are, so a start that fails pulls nothing.
         let prefetched = ployzd_core::images::prefetched(
             &local_phase,
             local_machine
                 .as_ref()
                 .is_some_and(|machine| machine.accepts_ingress),
         );
-        let prefetch = containers
-            .as_ref()
-            .filter(|_| !prefetched.is_empty())
-            .map(|runtime| {
-                ployzd_core::images::prefetch(runtime.local_docker(), prefetched, shutdown.clone())
-                    .shared()
-            });
-        // The Collector and the Image Ingest helper pull only after the prefetch, so on a
-        // slow disk they don't hold up the images a join waits on.
-        let before_other_pulls = prefetch.clone();
         let servers = tokio::spawn(async move {
             let local = local_for_servers;
             let shutdown = shutdown_for_servers;
@@ -513,74 +500,74 @@ impl Daemon {
                     shutdown.clone(),
                 )
             });
-            let observer = optional_plane(containers.clone(), &shutdown, |runtime| {
-                let shutdown = shutdown.clone();
-                async move {
-                    runtime
-                        .publish_observations(shutdown)
-                        .await
-                        .map_err(io::Error::other)
-                }
-            });
-            let collector = async {
-                if let Some(prefetch) = before_other_pulls.clone() {
-                    prefetch.await;
-                }
+            let docker = optional_plane(containers.as_ref(), &shutdown, |runtime| async {
                 if shutdown.is_cancelled() {
                     return Ok(());
                 }
-                optional_plane(containers.clone(), &shutdown, |runtime| {
-                    let shutdown = shutdown.clone();
-                    async move { runtime.collector().run(shutdown).await }
-                })
-                .await
-            };
+                let observations = async {
+                    runtime
+                        .publish_observations(shutdown.clone())
+                        .await
+                        .map_err(io::Error::other)
+                };
+                let pulls = async {
+                    ployzd_core::images::prefetch(
+                        runtime.local_docker(),
+                        prefetched,
+                        shutdown.clone(),
+                    )
+                    .await;
+                    if shutdown.is_cancelled() {
+                        return Ok(());
+                    }
+                    let helper = async {
+                        if !participating(records.clone(), shutdown.clone()).await {
+                            return Ok(());
+                        }
+                        planes::prefetch_ingest(&ingest_helper, &shutdown).await
+                    };
+                    tokio::try_join!(runtime.collector().run(shutdown.clone()), helper).map(|_| ())
+                };
+                tokio::try_join!(observations, pulls).map(|_| ())
+            });
             let dns = dns_service.run(records.clone(), shutdown.clone());
-            let ingress = async {
-                if !participation.wait().await? {
+            let participant = async {
+                let hold = restart_hold;
+                if !participating(records.clone(), shutdown.clone()).await {
                     return Ok(());
                 }
-                optional_plane(
-                    local_machine.clone().zip(link.clone()),
-                    &shutdown,
-                    |(machine, link)| {
-                        ingress::run(
-                            machine,
-                            link,
-                            ingress_data_dir,
-                            ingress_runtime_dir,
-                            match (config.containers, containers.as_ref()) {
-                                (ContainerMode::Absent, _) => CaddyHost::NoContainers,
-                                (ContainerMode::Auto, Some(runtime)) => {
-                                    CaddyHost::Docker(runtime.local_docker())
-                                }
-                                (ContainerMode::Auto, None) => CaddyHost::DockerUnavailable,
-                            },
-                            route_publishes,
-                            route_hints,
-                            shutdown.clone(),
-                        )
-                    },
-                )
-                .await
-            };
-            let login_gate = async {
-                if !participation.wait().await? {
+                let Some(link) = link.as_ref() else {
                     return Ok(());
-                }
-                optional_plane(local_machine.as_ref().and(link.as_ref()), &shutdown, |_| {
-                    ingress::login::run(login_gate_socket, serving_local.clone(), shutdown.clone())
-                })
-                .await
-            };
-            let certificates = async {
-                if !participation.wait().await? {
-                    return Ok(());
-                }
-                optional_plane(link.clone(), &shutdown, |link| async {
+                };
+                let sites = optional_plane(local_machine, &shutdown, |machine| async {
+                    let host = match (config.containers, containers.as_ref()) {
+                        (ContainerMode::Absent, _) => CaddyHost::NoContainers,
+                        (ContainerMode::Auto, Some(runtime)) => {
+                            CaddyHost::Docker(runtime.local_docker())
+                        }
+                        (ContainerMode::Auto, None) => CaddyHost::DockerUnavailable,
+                    };
+                    let ingress = ingress::run(
+                        machine,
+                        link.clone(),
+                        ingress_data_dir,
+                        ingress_runtime_dir,
+                        host,
+                        route_publishes,
+                        route_hints,
+                        shutdown.clone(),
+                    );
+                    let login_gate = ingress::login::run(
+                        login_gate_socket,
+                        serving_local.clone(),
+                        shutdown.clone(),
+                    );
+                    tokio::try_join!(ingress, login_gate).map(|_| ())
+                });
+                let certificates = async {
                     certificates::run(
-                        link.replicated,
-                        link.view,
+                        link.replicated.clone(),
+                        link.view.clone(),
                         certificate_data_dir,
                         acme_directory,
                         local_id,
@@ -588,15 +575,8 @@ impl Daemon {
                     )
                     .await;
                     Ok(())
-                })
-                .await
-            };
-            let boot_pass = async {
-                let hold = restart_hold;
-                if !participation.wait().await? {
-                    return Ok(());
-                }
-                optional_plane(link.clone(), &shutdown, |link| async {
+                };
+                let boot_pass = async {
                     let Some(runtime) = containers.clone() else {
                         return Ok(());
                     };
@@ -606,9 +586,9 @@ impl Daemon {
                     let boot = ployzd_core::boot_pass::DaemonHost {
                         machine_id: local_id,
                         machine,
-                        replicated: link.replicated,
-                        machines: link.view,
-                        admin: link.admin,
+                        replicated: link.replicated.clone(),
+                        machines: link.view.clone(),
+                        admin: link.admin.clone(),
                     };
                     let restores = serving_local.resume_restores();
                     tokio::select! {
@@ -625,50 +605,20 @@ impl Daemon {
                         } => {}
                     }
                     Ok(())
-                })
-                .await
-            };
-            // One pull, bounded by Docker's answer, that nothing waits on: a failure leaves
-            // the first ingest open to pull the helper as it always could.
-            let helper_image = async {
-                if let Some(prefetch) = before_other_pulls.clone() {
-                    prefetch.await;
-                }
-                if !participation.wait().await? {
-                    return Ok(());
-                }
-                tokio::select! {
-                    () = shutdown.cancelled() => {}
-                    prepared = prepulled_ingest.prepare() => {
-                        if let Err(error) = prepared {
-                            tracing::warn!(
-                                error = %ployz_core::error_chain::inline(&error),
-                                "could not pull the Image Ingest helper ahead of time; the first ingest pulls it"
-                            );
-                        }
-                    }
-                }
-                Ok(())
+                };
+                tokio::try_join!(sites, certificates, boot_pass).map(|_| ())
             };
             tokio::try_join!(
                 async { rpc.await.map_err(io::Error::other) },
                 publisher,
                 network_rpc,
                 network_runner,
-                observer,
-                collector,
+                docker,
                 dns,
-                ingress,
-                login_gate,
-                certificates,
-                boot_pass,
-                helper_image,
+                participant,
             )
             .map(|_| ())
         });
-        if let Some(prefetch) = prefetch {
-            tokio::spawn(prefetch);
-        }
         tracing::info!(
             phase = local_phase.as_str(),
             version = env!("CARGO_PKG_VERSION"),
