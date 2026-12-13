@@ -1418,9 +1418,7 @@ impl<'store, 'matches> OwnedRunner<'store, 'matches> {
     }
 
     fn finished(&self) -> bool {
-        self.handle
-            .as_ref()
-            .is_none_or(|handle| handle.is_finished())
+        self.ended.is_cancelled()
     }
 
     fn settle(&mut self, cancel: bool) -> Result<Option<DeploymentSummary>, Error> {
@@ -1532,7 +1530,14 @@ fn follow(
     signal: &tokio_util::sync::CancellationToken,
     out: &ui::Follow,
 ) -> Result<Followed, Error> {
-    let wait_runtime = runtime()?;
+    let remote;
+    let wait_runtime = match runner {
+        Some(local) => &local.runtime,
+        None => {
+            remote = LeaseRuntime::new()?;
+            &remote
+        }
+    };
     let mut last = None;
     let mut planned = None;
     let mut followed: Option<Followed> = None;
@@ -1544,9 +1549,18 @@ fn follow(
     };
     let mut read_retries = FOLLOW_READ_RETRIES;
     let mut unclaimed = Some(std::time::Instant::now() + unclaimed_wait());
-    let mut ended = runner
+    let ended = runner
         .map(|runner| runner.ended.clone())
         .unwrap_or_default();
+    let wait = || {
+        wait_runtime.block_on(async {
+            tokio::select! {
+                () = signal.cancelled() => {},
+                () = ended.cancelled() => {},
+                () = tokio::time::sleep(FOLLOW_POLL) => {},
+            }
+        })
+    };
     loop {
         if signal.is_cancelled() && initial.is_none() {
             return followed.ok_or_else(Error::cancelled);
@@ -1585,7 +1599,7 @@ fn follow(
                         return followed.ok_or(error);
                     }
                     if error.report().code == RpcErrorCode::Unavailable {
-                        wait_for_follow(&wait_runtime, signal, &ended);
+                        wait();
                         continue;
                     }
                 }
@@ -1604,7 +1618,7 @@ fn follow(
                             ))));
                     }
                     read_retries -= 1;
-                    wait_for_follow(&wait_runtime, signal, &ended);
+                    wait();
                     continue;
                 }
                 return Err(error);
@@ -1698,26 +1712,8 @@ fn follow(
         if runner.is_some_and(OwnedRunner::finished) || !still_following(&current.view.deployment) {
             return followed.ok_or_else(Error::cancelled);
         }
-        wait_for_follow(&wait_runtime, signal, &ended);
-        // The thread may still be exiting; later reads fall back to the poll.
-        if ended.is_cancelled() {
-            ended = tokio_util::sync::CancellationToken::new();
-        }
+        wait();
     }
-}
-
-fn wait_for_follow(
-    runtime: &tokio::runtime::Runtime,
-    signal: &tokio_util::sync::CancellationToken,
-    ended: &tokio_util::sync::CancellationToken,
-) {
-    runtime.block_on(async {
-        tokio::select! {
-            () = signal.cancelled() => {},
-            () = ended.cancelled() => {},
-            () = tokio::time::sleep(FOLLOW_POLL) => {},
-        }
-    });
 }
 
 fn still_following(deployment: &DeploymentSummary) -> bool {

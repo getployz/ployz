@@ -1,55 +1,25 @@
 //! Owned runner teardown still joins when following and cancellation both fail.
 
 use super::*;
-use ployz_store::{
-    Actor, CreateProject, EnvironmentId, OrganizationId, ProjectId, ProjectName, RunEvidence,
-    SealingKey,
-};
+use ployz_store::{Actor, OrganizationId, RunEvidence};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
 
-#[test]
-fn a_follow_read_error_cannot_detach_owned_work_even_when_cancel_is_refused() {
-    let local =
-        Arc::new(ConfigStore::open("sqlite::memory:", SealingKey::new(b"test").unwrap()).unwrap());
-    let owner = Actor::system(OrganizationId::parse("owner").unwrap());
-    local
-        .write(
-            &owner,
-            &CreateProject {
-                id: ProjectId::parse(mint()).unwrap(),
-                name: ProjectName::parse("shop").unwrap(),
-                default_environment: EnvironmentId::parse(mint()).unwrap(),
-                region: None,
-            },
-        )
-        .unwrap();
-    let admitted = local
-        .write(
-            &owner,
-            &Admit::Deploy(Deploy {
-                id: DeploymentId::parse(mint()).unwrap(),
-                environment: EnvironmentRef::default(),
-                services: Vec::new(),
-                version: None,
-                upload: None,
-                accept_volume_loss: Vec::new(),
-                message: None,
-                prune: false,
-                no_prune: false,
-                versions: Vec::new(),
-                copies: Vec::new(),
-                recreate: Vec::new(),
-                rule: None,
-                at: Default::default(),
-                selected: Vec::new(),
-            }),
-        )
-        .unwrap();
+fn owned_deploy() -> (Arc<ConfigStore>, Actor, DeploymentSummary, RunnerId) {
+    let (local, owner) = ployz_store::testing::shop::shop();
+    let request =
+        serde_json::from_value(serde_json::json!({ "id": mint(), "services": ["web"] })).unwrap();
+    let admitted = local.write(&owner, &Admit::Deploy(request)).unwrap();
     let runner = RunnerId::parse("owned-runner").unwrap();
     local.claim(&admitted.id, &runner).unwrap();
+    (Arc::new(local), owner, admitted, runner)
+}
+
+#[test]
+fn a_follow_read_error_cannot_detach_owned_work_even_when_cancel_is_refused() {
+    let (local, owner, admitted, runner) = owned_deploy();
     let denied = Actor::system(OrganizationId::parse("other").unwrap());
     let matches = crate::cli::command()
         .try_get_matches_from(["ployz", "deploy"])
@@ -63,29 +33,27 @@ fn a_follow_read_error_cannot_detach_owned_work_even_when_cancel_is_refused() {
     let worker_store = Arc::clone(&local);
     let id = admitted.id.clone();
     let (release, released) = std::sync::mpsc::channel::<()>();
-    let handle = std::thread::spawn(move || {
-        released.recv().unwrap();
-        let summary = worker_store.record(
-            &id,
-            &runner,
-            RunEvidence::NotExecuted(ployz_store::Failure {
-                reason: "owned setup ended".into(),
-                cause: Vec::new(),
-                same_again: false,
-            }),
-        )?;
-        worker_finished.store(true, Ordering::SeqCst);
-        Ok(summary)
-    });
     {
-        let owned = OwnedRunner {
-            store: &store,
-            id: admitted.id.clone(),
-            lease: crate::sdk::RunLease::default(),
-            runtime: LeaseRuntime::new().unwrap(),
-            handle: Some(handle),
-            ended: tokio_util::sync::CancellationToken::new(),
-        };
+        let owned = OwnedRunner::start(
+            &store,
+            admitted.id.clone(),
+            crate::sdk::RunLease::default(),
+            async move {
+                released.recv().unwrap();
+                let summary = worker_store.record(
+                    &id,
+                    &runner,
+                    RunEvidence::NotExecuted(ployz_store::Failure {
+                        reason: "owned setup ended".into(),
+                        cause: Vec::new(),
+                        same_again: false,
+                    }),
+                )?;
+                worker_finished.store(true, Ordering::SeqCst);
+                Ok(summary)
+            },
+        )
+        .unwrap();
         let signal = tokio_util::sync::CancellationToken::new();
         let followed = follow(
             leaf_matches(&matches),
@@ -111,44 +79,7 @@ fn a_follow_read_error_cannot_detach_owned_work_even_when_cancel_is_refused() {
 
 #[test]
 fn following_returns_when_the_owned_runner_ends_not_at_the_next_poll() {
-    let local =
-        Arc::new(ConfigStore::open("sqlite::memory:", SealingKey::new(b"test").unwrap()).unwrap());
-    let owner = Actor::system(OrganizationId::parse("owner").unwrap());
-    local
-        .write(
-            &owner,
-            &CreateProject {
-                id: ProjectId::parse(mint()).unwrap(),
-                name: ProjectName::parse("shop").unwrap(),
-                default_environment: EnvironmentId::parse(mint()).unwrap(),
-                region: None,
-            },
-        )
-        .unwrap();
-    let admitted = local
-        .write(
-            &owner,
-            &Admit::Deploy(Deploy {
-                id: DeploymentId::parse(mint()).unwrap(),
-                environment: EnvironmentRef::default(),
-                services: Vec::new(),
-                version: None,
-                upload: None,
-                accept_volume_loss: Vec::new(),
-                message: None,
-                prune: false,
-                no_prune: false,
-                versions: Vec::new(),
-                copies: Vec::new(),
-                recreate: Vec::new(),
-                rule: None,
-                at: Default::default(),
-                selected: Vec::new(),
-            }),
-        )
-        .unwrap();
-    let runner = RunnerId::parse("owned-runner").unwrap();
-    local.claim(&admitted.id, &runner).unwrap();
+    let (local, owner, admitted, runner) = owned_deploy();
     let matches = crate::cli::command()
         .try_get_matches_from(["ployz", "deploy"])
         .unwrap();
@@ -156,43 +87,37 @@ fn following_returns_when_the_owned_runner_ends_not_at_the_next_poll() {
         super::super::store::Backend::Local(Arc::clone(&local), owner),
         leaf_matches(&matches),
     );
-    let ended = tokio_util::sync::CancellationToken::new();
-    let worker_ended = ended.clone();
     let worker_store = Arc::clone(&local);
     let id = admitted.id.clone();
     let (followed_reader, followed_writer) = std::io::pipe().unwrap();
     let (ended_at, runner_ended_at) = std::sync::mpsc::channel();
-    let handle = std::thread::spawn(move || {
-        let ended = worker_ended.drop_guard();
-        let mut first_read = String::new();
-        std::io::BufRead::read_line(
-            &mut std::io::BufReader::new(followed_reader),
-            &mut first_read,
-        )
-        .unwrap();
-        // real-wait: following writes its event just before it blocks in its wait, which signals nothing.
-        std::thread::sleep(Duration::from_millis(100));
-        let summary = worker_store.record(
-            &id,
-            &runner,
-            RunEvidence::NotExecuted(ployz_store::Failure {
-                reason: "owned setup ended".into(),
-                cause: Vec::new(),
-                same_again: false,
-            }),
-        )?;
-        ended_at.send(std::time::Instant::now()).unwrap();
-        drop(ended);
-        Ok(summary)
-    });
-    let owned = OwnedRunner {
-        store: &store,
-        id: admitted.id.clone(),
-        lease: crate::sdk::RunLease::default(),
-        runtime: LeaseRuntime::new().unwrap(),
-        handle: Some(handle),
-        ended,
-    };
+    let owned = OwnedRunner::start(
+        &store,
+        admitted.id.clone(),
+        crate::sdk::RunLease::default(),
+        async move {
+            let mut first_read = String::new();
+            std::io::BufRead::read_line(
+                &mut std::io::BufReader::new(followed_reader),
+                &mut first_read,
+            )
+            .unwrap();
+            // real-wait: following writes its event just before it blocks in its wait, which signals nothing.
+            std::thread::sleep(Duration::from_millis(100));
+            let summary = worker_store.record(
+                &id,
+                &runner,
+                RunEvidence::NotExecuted(ployz_store::Failure {
+                    reason: "owned setup ended".into(),
+                    cause: Vec::new(),
+                    same_again: false,
+                }),
+            )?;
+            ended_at.send(std::time::Instant::now()).unwrap();
+            Ok(summary)
+        },
+    )
+    .unwrap();
     let events = std::io::BufWriter::new(std::fs::File::from(std::os::fd::OwnedFd::from(
         followed_writer,
     )));
@@ -211,6 +136,47 @@ fn following_returns_when_the_owned_runner_ends_not_at_the_next_poll() {
     assert!(
         since_end < FOLLOW_POLL / 2,
         "following returned {since_end:?} after the runner ended"
+    );
+}
+
+#[test]
+fn a_failed_runner_with_an_unfinished_record_can_be_joined_before_the_next_poll() {
+    let (local, owner, admitted, _) = owned_deploy();
+    let matches = crate::cli::command()
+        .try_get_matches_from(["ployz", "deploy"])
+        .unwrap();
+    let store = Store::for_test(super::super::store::Backend::Local(local, owner), &matches);
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let mut owned = OwnedRunner::start(
+        &store,
+        admitted.id.clone(),
+        crate::sdk::RunLease::default(),
+        async move {
+            let _ = released.recv_timeout(FOLLOW_POLL * 2);
+            Err(ployz_core::RpcError::unavailable(
+                "could not save the result",
+            ))
+        },
+    )
+    .unwrap();
+    owned.ended.cancel();
+    let followed = follow(
+        leaf_matches(&matches),
+        &store,
+        FollowStart::Admitted(&admitted),
+        None,
+        Some(&owned),
+        &tokio_util::sync::CancellationToken::new(),
+        &crate::ui::Follow::granted(),
+    )
+    .unwrap();
+    release
+        .send(())
+        .expect("following waited for the runner thread to exit");
+    assert!(followed.view.deployment.status.in_flight());
+    assert_eq!(
+        owned.settle(false).unwrap_err().report().code,
+        RpcErrorCode::Unavailable
     );
 }
 
