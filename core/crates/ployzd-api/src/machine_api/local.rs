@@ -952,12 +952,6 @@ impl MachineRpc for MachineService {
         }))
     }
 
-    async fn await_peer_pull_sent(&self, request: Request<OpaquePayload>) -> Answer {
-        let local = self.at(&request);
-        let request = expect::<op::AwaitPeerPullSent>(request)?;
-        finish(local.await_peer_pull_sent(request))
-    }
-
     async fn mint_build_grant(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
         let request = expect::<op::MintBuildGrant>(request)?;

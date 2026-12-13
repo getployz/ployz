@@ -14,8 +14,8 @@ use std::{
 };
 
 use ployz_core::{
-    ImageDigestReference, ImageIngestDestination, PeerImagePull, PeerPullId,
-    image_server_reference, retained_digest, retention_tag,
+    ImageDigestReference, ImageIngestDestination, PeerImagePull, image_server_reference,
+    retained_digest, retention_tag,
 };
 use tokio::{
     io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader},
@@ -564,8 +564,8 @@ impl Drop for Staging {
 /// after the content's digest has been verified. Once `gone` fires, a delivery that
 /// has not begun its tag stops and publishes nothing; one that has completes it, and
 /// removes its staging name. What a failed or cancelled delivery leaves is swept as a
-/// delivery starts and once it ends, off its turn. A named delivery reports on its
-/// progress stream once Docker has received every layer.
+/// delivery starts and once it ends, off its turn. When asked, report on the progress
+/// stream once Docker has received every layer.
 ///
 /// # Errors
 ///
@@ -577,7 +577,7 @@ pub(crate) async fn pull_from_ingest(
     source: ImageIngestDestination,
     platform: &str,
     gone: &CancellationToken,
-    id: Option<PeerPullId>,
+    report_layers: bool,
 ) -> Result<(), Error> {
     crate::progress::phase(ployz_core::ServerPhase::Pulling {
         layers_done: 0,
@@ -585,7 +585,7 @@ pub(crate) async fn pull_from_ingest(
         layers_received: false,
     });
     docker.peer_pulls.sweep();
-    let delivered = deliver(docker, pull, source, platform, gone, id.is_some()).await;
+    let delivered = deliver(docker, pull, source, platform, gone, report_layers).await;
     docker.peer_pulls.sweep();
     delivered
 }
@@ -1202,7 +1202,7 @@ mod tests {
                 source(),
                 "linux/amd64",
                 &CancellationToken::new(),
-                None,
+                false,
             )
             .await
             .unwrap_err();
@@ -1224,7 +1224,7 @@ mod tests {
             source(),
             "linux/amd64",
             &CancellationToken::new(),
-            None,
+            false,
         )
         .await
         .unwrap_err();
@@ -1796,7 +1796,7 @@ esac
         let pull = PeerImagePull::Reference {
             image: image.into(),
         };
-        let result = pull_from_ingest(docker, &pull, source(), platform, gone, None).await;
+        let result = pull_from_ingest(docker, &pull, source(), platform, gone, false).await;
         docker.peer_pulls.swept().await;
         result
     }
@@ -2046,7 +2046,7 @@ esac
             source,
             "linux/amd64",
             &CancellationToken::new(),
-            None,
+            false,
         )
         .await;
         docker.peer_pulls.swept().await;
@@ -2120,7 +2120,7 @@ esac
             source,
             "linux/amd64",
             &CancellationToken::new(),
-            None,
+            false,
         )
         .await
         .unwrap();
@@ -2163,7 +2163,7 @@ esac
             source(),
             "linux/amd64",
             &CancellationToken::new(),
-            None,
+            false,
         )
         .await
         .unwrap();
@@ -2577,7 +2577,7 @@ esac
             source(),
             "linux/amd64",
             &CancellationToken::new(),
-            None,
+            false,
         )
         .await
         .unwrap();

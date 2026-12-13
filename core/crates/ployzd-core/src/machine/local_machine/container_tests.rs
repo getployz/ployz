@@ -1317,7 +1317,7 @@ esac
                 port: ployz_core::UNREGISTRY_PORT,
             },
             platform: "linux/amd64".into(),
-            id: None,
+            report_layers: false,
         };
 
         tokio::time::timeout(
@@ -1360,7 +1360,7 @@ esac
                 port: ployz_core::UNREGISTRY_PORT,
             },
             platform: "linux/amd64".into(),
-            id: None,
+            report_layers: false,
         };
         let caller = tokio::spawn({
             let local = local.clone();

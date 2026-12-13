@@ -104,8 +104,7 @@ pub use transport::{
     machine_rpc_server::MachineRpcServer,
 };
 
-/// Routes a 0.x release withdrew under a named Stable promise exception: each path, and the
-/// capability an older client calls it by. A daemon refuses them naming that capability.
+/// Retired paths and the capability to name in the refusal for an older caller.
 pub const WITHDRAWN_ROUTES: &[(&str, &str)] = &[
     (
         "/ployz.rpc.v1.MachineRpc/RuntimeWatch",
@@ -118,6 +117,10 @@ pub const WITHDRAWN_ROUTES: &[(&str, &str)] = &[
     (
         "/ployz.rpc.v1.MachineRpc/ReadRoutesBatch",
         "ployz.serving.routes.batch.v1",
+    ),
+    (
+        "/ployz.rpc.v1.MachineRpc/AwaitPeerPullSent",
+        "ployz.image.pull-from-machine.sent.v1",
     ),
 ];
 
@@ -523,7 +526,6 @@ define_responses! {
     MachineImages(MachineImages) => "machine_images";
     ImageIngestOpened(ImageIngestOpened) => "image_ingest_opened";
     ImagePulled(ImagePulled) => "image_pulled";
-    PeerPullSent(PeerPullSent) => "peer_pull_sent";
     ImagesRemoved(ImagesRemoved) => "images_removed";
     BuildGrantMinted(BuildGrantMinted) => "build_grant_minted";
     BuildGrantInspected(BuildGrantInspected) => "build_grant_inspected";

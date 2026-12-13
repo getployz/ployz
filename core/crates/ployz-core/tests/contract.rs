@@ -915,6 +915,12 @@ fn peer_image_pull_publication_requires_a_valid_digest_on_the_wire() {
     let digest = format!("sha256:{}", "1".repeat(64));
     let ordinary = request(json!({ "mode": "reference", "image": "api:latest" }));
     let decoded: PullImageFromMachineRequest = serde_json::from_value(ordinary.clone()).unwrap();
+    let mut legacy = ordinary.clone();
+    legacy["id"] = json!("c9ae79ef5f3d453cbe49381d242c3daa");
+    assert_eq!(
+        serde_json::from_value::<PullImageFromMachineRequest>(legacy).unwrap(),
+        decoded
+    );
     assert_eq!(serde_json::to_value(decoded).unwrap(), ordinary);
     for repository in ["api", "team/api", "registry.invalid:5000/api"] {
         let published = request(json!({
@@ -950,7 +956,7 @@ fn peer_image_pull_contract_names_the_source_management_destination() {
         },
         source,
         platform: "linux/amd64".into(),
-        id: None,
+        report_layers: true,
     });
     assert_eq!(request.encode().unwrap().decode_request().unwrap(), request);
     assert_eq!(request.body.command(), "pull_image_from_machine");

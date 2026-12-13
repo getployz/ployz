@@ -2,7 +2,7 @@
 
 use ployz_core::{
     EnsureImageIngestRequest, ImageIngestDestination, MachineId, MachineTarget, PeerImagePull,
-    PeerPullId, PullImageFromMachineRequest, ServerPhase, op,
+    PullImageFromMachineRequest, ServerPhase, op,
 };
 
 use crate::{
@@ -56,7 +56,7 @@ impl PeerSource {
                 pull,
                 source: self.destination,
                 platform: platform.to_owned(),
-                id: release.is_some().then(PeerPullId::random),
+                report_layers: release.is_some(),
             },
             Call::keyed().to(&target),
         );
