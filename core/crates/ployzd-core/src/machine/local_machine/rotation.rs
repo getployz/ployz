@@ -688,7 +688,7 @@ impl LocalMachine {
             self.route_membership()
         )?;
         let observed = observed.observations.into_iter();
-        if !membership.ackers.must_ack(&copy.spec) {
+        if !membership.must_ack(&copy.spec) {
             let named = observed
                 .filter(|candidate| {
                     Some(candidate.container_id) != copy.id
@@ -712,7 +712,7 @@ impl LocalMachine {
             })
             .collect::<Vec<ContainerObservation>>();
         let heard = match (self.route_waits(), copy.id) {
-            (Some(waits), Some(_)) if membership.ackers.complete() && !named.is_empty() => {
+            (Some(waits), Some(_)) if membership.complete() && !named.is_empty() => {
                 let candidates = named
                     .iter()
                     .map(|candidate| candidate.container_id)
@@ -729,14 +729,11 @@ impl LocalMachine {
                         },
                         |heard| {
                             candidates.iter().any(|candidate| {
-                                membership
-                                    .ackers
-                                    .unacked(|proxy| {
-                                        heard.get(proxy).is_some_and(|heard| {
-                                            heard.routes_in(&copy.service, candidate)
-                                        })
+                                membership.all_acked(|proxy| {
+                                    heard.get(proxy).is_some_and(|heard| {
+                                        heard.routes_in(&copy.service, candidate)
                                     })
-                                    .is_empty()
+                                })
                             })
                         },
                     )
@@ -761,7 +758,7 @@ impl LocalMachine {
         }: RouteReads,
     ) -> Result<Option<ContainerRefusal>, Error> {
         let machine_id = self.record().id();
-        let none_must_ack = !membership.ackers.must_ack(&copy.spec);
+        let none_must_ack = !membership.must_ack(&copy.spec);
         let live = self
             .in_siblings(copy, named)
             .await?
@@ -822,7 +819,7 @@ impl LocalMachine {
         let unacked = siblings
             .iter()
             .map(|sibling| {
-                membership.ackers.unacked(|proxy| {
+                membership.unacked(|proxy| {
                     heard
                         .get(proxy)
                         .is_some_and(|heard| heard.routes_in(&copy.service, sibling))
@@ -830,7 +827,7 @@ impl LocalMachine {
             })
             .min_by_key(Vec::len)
             .unwrap_or_default();
-        let known = membership.ackers.complete();
+        let known = membership.complete();
         if known && unacked.is_empty() {
             return Ok(None);
         }

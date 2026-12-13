@@ -37,7 +37,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     corrosion::{
         AcmeWrite, CertificateChallenge, CertificateMaterial, CertificateRow, ChangeWatch,
-        MachineView, REFRESH_INTERVAL, ReplicatedStore, ViewedMachines, Wake, published_cover,
+        MachineView, REFRESH_INTERVAL, ReplicatedStore, Wake, published_cover,
     },
     filesystem::{atomic_write, set_ployz_group},
 };
@@ -465,7 +465,7 @@ async fn read_pass(
     if standing.closed.contains(machine_id) {
         return Ok(None);
     }
-    let machines = viewed(machines)?;
+    let machines = machines.snapshot()?;
     let verify_client = HostnameProbe::new(Duration::from_secs(2).min(policy.probe_timeout()))?;
     let rank = machine_rank(
         machine_id,
@@ -483,15 +483,6 @@ async fn read_pass(
         verify_client,
         rank,
     }))
-}
-
-fn viewed(machines: &MachineView) -> Result<std::sync::Arc<ViewedMachines>, Error> {
-    machines.current().ok_or_else(|| {
-        Error::Io(io::Error::new(
-            io::ErrorKind::NotConnected,
-            "the Machine view has not read the store yet",
-        ))
-    })
 }
 
 /// How long until the next pass is due, or `None` when only a change can make one due.
@@ -696,7 +687,7 @@ async fn obtain(
                 .await?;
             note_acme_write(&hostname, write, "publish the HTTP-01 challenge");
             let resolved = resolve_ingress_addresses(&hostname, 80).await;
-            let machines = viewed(&machines)?;
+            let machines = machines.snapshot()?;
             let containers = store.containers().await?;
             let ingress_ips =
                 ingress_challenge_ips(&machines.observations, &containers.observations);

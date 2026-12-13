@@ -34,7 +34,6 @@ use ployzd_core::{
     management::build_grant::Minter,
     network::{ChoiceRefused, EndpointChoice, MACHINE_API_PORT},
     progress::ProgressStream,
-    route_acks::Ackers,
     runtime_changes::{RuntimeChanges, RuntimeChangesStream},
     sealed_env::SealedRecord,
 };
@@ -1065,9 +1064,7 @@ impl MachineRpc for MachineService {
             Err(LocalMachineError::Cluster(error)) => return respond(cluster_store_error(error)),
             Err(error) => return local_error(error),
         };
-        let roster: BTreeSet<_> = listed(&membership.ackers)
-            .chain(membership.down.iter().copied())
-            .collect();
+        let (roster, complete) = membership.roster();
         let services: Vec<_> = request
             .questions
             .iter()
@@ -1108,7 +1105,7 @@ impl MachineRpc for MachineService {
             .collect();
         respond(LiveRoutesRead {
             answers,
-            complete: matches!(membership.ackers, Ackers::Known(_) | Ackers::NoneMustAck),
+            complete,
             down: membership.down,
         })
     }
@@ -1200,19 +1197,6 @@ impl MachineRpc for MachineService {
             Err(error) => respond(cluster_store_error(error)),
         }
     }
-}
-
-fn listed(ackers: &Ackers) -> impl Iterator<Item = ployz_core::MachineId> + '_ {
-    let (named, unnamed) = match ackers {
-        Ackers::Known(named) => (Some(named), None),
-        Ackers::Incomplete { named, unnamed } => (Some(named), Some(unnamed)),
-        Ackers::NoneMustAck | Ackers::Unread => (None, None),
-    };
-    named
-        .into_iter()
-        .flat_map(BTreeMap::keys)
-        .chain(unnamed.into_iter().flatten())
-        .copied()
 }
 
 impl MachineService {

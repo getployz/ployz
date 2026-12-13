@@ -71,10 +71,19 @@ impl MachineView {
         self.topology.clone()
     }
 
-    /// The latest snapshot. `None` until Corrosion has answered once.
+    /// The latest snapshot. `None` until the first successful read.
     #[must_use]
     pub fn current(&self) -> MachinesSnapshot {
         self.latest.borrow().clone()
+    }
+
+    pub(crate) fn snapshot(&self) -> std::io::Result<Arc<ViewedMachines>> {
+        self.current().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotConnected,
+                "the Machine view has not read the store yet",
+            )
+        })
     }
 
     /// Every snapshot the view publishes. Closes when the view task stops.

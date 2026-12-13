@@ -2989,11 +2989,7 @@ async fn an_out_among_250_servers_asks_none_of_the_247_without_ingress() {
     ensured(&reply);
     assert_eq!(machines.observations.len(), 250);
     assert_eq!(disabled, workers);
-    assert!(
-        matches!(&membership.ackers, ployzd_core::route_acks::Ackers::Known(named) if named.len() == 3),
-        "{:?}",
-        membership.ackers
-    );
+    assert_eq!(membership.proxies().len(), 3);
     let inspected = fleet.inspected.lock().unwrap().clone();
     assert!(
         inspected.iter().all(|machine| !workers.contains(machine)),

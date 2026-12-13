@@ -21,7 +21,7 @@ use crate::{
     live_routes::{Heard, Question, READ_BOUND},
     machine::{LocalMachine, LocalMachineError},
     mesh_peer::{confirmed_row, deploy_input, inspect_peer, recreates, target_versions},
-    route_acks::{Ackers, Membership, sample_ackers},
+    route_acks::{Membership, sample_ackers},
 };
 
 pub(crate) const BOOT_PASS_WAIT: Duration = ployz_core::ACK_WAIT;
@@ -138,8 +138,7 @@ async fn candidates<'a, H: BootHost>(
     sent: &BTreeSet<ContainerId>,
 ) -> (Vec<Candidate<'a>>, usize) {
     let membership = &observed.membership;
-    let ackers = &membership.ackers;
-    if !ackers.complete() {
+    if !membership.complete() {
         return (Vec::new(), 0);
     }
     let mut groups = BTreeMap::<_, Vec<_>>::new();
@@ -163,7 +162,7 @@ async fn candidates<'a, H: BootHost>(
             {
                 continue;
             }
-            let needs_routes = ackers.must_ack(&copy.resolved_spec);
+            let needs_routes = membership.must_ack(&copy.resolved_spec);
             if needs_routes {
                 asked.entry(service.clone()).or_insert_with(|| {
                     Asked::Copies(copies.iter().map(|other| other.container_id).collect())
@@ -177,10 +176,7 @@ async fn candidates<'a, H: BootHost>(
     let mut ready = Vec::new();
     for (service, copies, copy, needs_routes) in local {
         let reply = |proxy: &MachineId| heard.get(service).and_then(|answers| answers.get(proxy));
-        if needs_routes
-            && !ackers
-                .unacked(|proxy| reply(proxy).is_some_and(Heard::answered))
-                .is_empty()
+        if needs_routes && !membership.all_acked(|proxy| reply(proxy).is_some_and(Heard::answered))
         {
             missing += 1;
             continue;
@@ -191,13 +187,10 @@ async fn candidates<'a, H: BootHost>(
             .filter(|sibling| sibling.container_id != copy.container_id)
             .filter(|sibling| {
                 if needs_routes {
-                    ackers
-                        .unacked(|proxy| {
-                            reply(proxy).is_some_and(|routes| {
-                                routes.routes_in(service, &sibling.container_id)
-                            })
-                        })
-                        .is_empty()
+                    membership.all_acked(|proxy| {
+                        reply(proxy)
+                            .is_some_and(|routes| routes.routes_in(service, &sibling.container_id))
+                    })
                 } else {
                     sibling.runtime.may_serve() && sibling.address.is_some()
                 }
@@ -504,16 +497,8 @@ impl BootHost for DaemonHost {
             self.replicated.containers(),
             self.replicated.disabled_proxies()
         )?;
-        let membership = match self.machines.current() {
-            Some(machines) => {
-                sample_ackers(&machines, &disabled, &self.machine_id, &self.admin).await
-            }
-            None => Membership {
-                ackers: Ackers::Unread,
-                down: Default::default(),
-                addresses: Default::default(),
-            },
-        };
+        let machines = self.machines.snapshot()?;
+        let membership = sample_ackers(&machines, &disabled, &self.machine_id, &self.admin).await;
         Ok(Observed {
             containers: containers.observations,
             membership,
