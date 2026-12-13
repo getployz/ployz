@@ -7,7 +7,6 @@ use super::{
     keys::{
         Approver, OwnPrompt, OwnSession, Purpose, Signed, SignerKey, SigningPublicKey, Statement,
     },
-    open::the_signer,
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
     trusted_key::TrustedKeys,
     validity::{self, MAX_LIFETIME_MILLIS},
@@ -181,7 +180,8 @@ pub(super) fn open_grant(
     )])?;
     let approvers = grant.approvers(trusted)?;
     let body = grant.open()?;
-    let Approver::Passkey(passkey) = the_signer(approvers, SignerKey::Passkey(body.signer))? else {
+    let Approver::Passkey(passkey) = Approver::named(approvers, SignerKey::Passkey(body.signer))?
+    else {
         return Err(AuthorityRefusal::Mismatch {
             field: MismatchField::Signer,
         });
@@ -314,7 +314,8 @@ pub fn verify_end(
 ) -> Result<Ending, AuthorityRefusal> {
     let approvers = end.approvers(trusted)?;
     let body = end.open()?;
-    let Approver::Session(held) = the_signer(approvers, SignerKey::Session(body.signer))? else {
+    let Approver::Session(held) = Approver::named(approvers, SignerKey::Session(body.signer))?
+    else {
         return Err(AuthorityRefusal::Mismatch {
             field: MismatchField::Signer,
         });

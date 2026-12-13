@@ -16,8 +16,8 @@ use ts_rs::TS;
 use super::{
     canonical::Timestamp,
     keys::{Purpose, Signed, SignerKey, Statement},
-    open::{bundle_window, in_namespace, open_approval},
-    proposal::{ProposalApproval, ProposalRef, StepBody, StepKind, listed_step},
+    open::in_namespace,
+    proposal::{ProposalApproval, ProposalRef, StepBody, StepKind, listed_step, open_step},
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
     scope::Ask,
     trusted_key::TrustedKeys,
@@ -233,20 +233,15 @@ pub fn verify(
     seed: &SeedVolumeRequest,
     facts: &CopyFacts<'_>,
 ) -> Result<CopyVerified, AuthorityRefusal> {
-    let Some(bundle) = step.proposal.as_deref() else {
-        return Err(AuthorityRefusal::Mismatch {
-            field: MismatchField::Proposal,
-        });
-    };
-    let (body, _, cluster) = open_approval(step, facts.trusted, facts.cluster)?;
-    let closes = bundle.open()?.expires_at.plus(CLOCK_SKEW_MILLIS);
-    let window = match bundle_window(step, facts.now) {
+    let approved = open_step(step, facts.trusted, facts.cluster)?;
+    let window = match approved.window(facts.now) {
         Ok(()) => CopyWindow::Open,
         Err(AuthorityRefusal::Expired) => CopyWindow::Closed,
         Err(refusal) => return Err(refusal),
     };
+    let body = approved.body;
     first_mismatch([
-        (MismatchField::Cluster, body.cluster == cluster),
+        (MismatchField::Cluster, body.cluster == approved.cluster),
         (MismatchField::ThisMachine, body.machine == facts.machine),
         (
             MismatchField::Namespace,
@@ -261,19 +256,11 @@ pub fn verify(
             body.into == seed.into && body.into != body.source,
         ),
     ])?;
-    let digest = bundle
-        .open()?
-        .steps
-        .get(body.proposal.index as usize)
-        .map(|listed| listed.digest)
-        .ok_or(AuthorityRefusal::Mismatch {
-            field: MismatchField::Step,
-        })?;
     Ok(CopyVerified {
         step: body,
-        digest,
+        digest: approved.digest,
         window,
-        closes,
+        closes: approved.expires_at.plus(CLOCK_SKEW_MILLIS),
     })
 }
 
@@ -288,17 +275,7 @@ pub fn verify(
 /// passkey's answer, and [`AuthorityRefusal::Mismatch`] naming the proposal, the signer,
 /// the step, the Cluster or the Environment, or a malformed bundle or body.
 pub fn open_listed(step: &Signed<CopyStep>) -> Result<CopyStep, AuthorityRefusal> {
-    let Some(bundle) = step.proposal.as_deref() else {
-        return Err(AuthorityRefusal::Mismatch {
-            field: MismatchField::Proposal,
-        });
-    };
-    if bundle.signatures.is_empty() && bundle.assertions.is_empty() {
-        return Err(AuthorityRefusal::Unsigned {
-            purpose: Purpose::Workflow,
-        });
-    }
-    listed_step(bundle, step)
+    listed_step(step)
 }
 
 #[cfg(test)]

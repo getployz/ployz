@@ -3,28 +3,26 @@
 
 use super::{
     canonical::Timestamp,
-    keys::{Approver, Signed, SignerKey},
+    keys::{Approver, Signed, SignerKey, Statement},
     proposal::{self, StepBody},
     refusal::AuthorityRefusal,
+    scope::Ask,
     trusted_key::TrustedKeys,
 };
 use crate::authority::MismatchField;
 use crate::{DockerVolumeName, Namespace, SealingPublicKey};
 
-/// The approver among `approvers` that signs as `signer`.
-///
-/// # Errors
-/// Returns [`AuthorityRefusal::Mismatch`] naming the signer when there is none.
-pub(super) fn the_signer(
-    approvers: Vec<Approver>,
-    signer: SignerKey,
-) -> Result<Approver, AuthorityRefusal> {
-    approvers
-        .into_iter()
-        .find(|approver| approver.signs_as(signer))
-        .ok_or(AuthorityRefusal::Mismatch {
-            field: MismatchField::Signer,
-        })
+pub(super) fn standalone<T: Statement>(
+    approval: &Signed<T>,
+    trusted: &TrustedKeys,
+    ask: Ask<'_>,
+    signer: impl FnOnce(&T) -> SignerKey,
+) -> Result<(T, Approver), AuthorityRefusal> {
+    let approvers = approval.unbundled_approvers(trusted)?;
+    let body = approval.open()?;
+    let by = Approver::named(approvers, signer(&body))?;
+    trusted.covers(&by, ask)?;
+    Ok((body, by))
 }
 
 /// Open `approval` as the body it carries, its approver and this Machine's Cluster key:
@@ -43,19 +41,9 @@ pub(super) fn open_approval<T: StepBody>(
     trusted: &TrustedKeys,
     cluster: Option<SealingPublicKey>,
 ) -> Result<(T, Approver, SealingPublicKey), AuthorityRefusal> {
-    let (body, by, cluster) = match &approval.proposal {
-        Some(bundle) => proposal::open_step(bundle, approval, trusted, cluster)?,
-        None => open_alone(approval, trusted, cluster)?,
-    };
-    trusted.covers(&by, body.ask())?;
-    Ok((body, by, cluster))
-}
-
-fn open_alone<T: StepBody>(
-    approval: &Signed<T>,
-    trusted: &TrustedKeys,
-    cluster: Option<SealingPublicKey>,
-) -> Result<(T, Approver, SealingPublicKey), AuthorityRefusal> {
+    if approval.proposal.is_some() {
+        return Ok(proposal::open_step(approval, trusted, cluster)?.into_parts());
+    }
     let approvers = approval.approvers(trusted)?;
     let body = approval.open()?;
     let Some(cluster) = cluster else {
@@ -66,7 +54,8 @@ fn open_alone<T: StepBody>(
             field: MismatchField::Proposal,
         });
     }
-    let by = the_signer(approvers, body.signer())?;
+    let by = Approver::named(approvers, body.signer())?;
+    trusted.covers(&by, body.ask())?;
     Ok((body, by, cluster))
 }
 
@@ -83,14 +72,9 @@ pub(super) fn open_one_shot<T: StepBody>(
     cluster: Option<SealingPublicKey>,
     now: Timestamp,
 ) -> Result<(T, Approver, SealingPublicKey), AuthorityRefusal> {
-    if step.proposal.is_none() {
-        return Err(AuthorityRefusal::Mismatch {
-            field: MismatchField::Proposal,
-        });
-    }
-    let opened = open_approval(step, trusted, cluster)?;
-    bundle_window(step, now)?;
-    Ok(opened)
+    let opened = proposal::open_step(step, trusted, cluster)?;
+    opened.window(now)?;
+    Ok(opened.into_parts())
 }
 
 /// Refuse a step whose bundle's window does not hold at `now`. A step that rides in no

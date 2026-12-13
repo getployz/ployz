@@ -163,81 +163,95 @@ pub(super) trait StepBody: Statement {
     }
 }
 
-/// Open `step`, an unsigned step body, as the step of `bundle` it names, signed by one of
-/// a key this Machine trusts. Returns the body, its approver, and this Machine's Cluster
-/// key. The caller checks the body against its request.
-///
-/// # Errors
-/// Returns the first [`AuthorityRefusal`] found: a step that carries its own signatures,
-/// a bundle nested in a bundle, a signature problem on the bundle, a
-/// malformed body, or a step outside the bundle, of another kind, differing from its
-/// digest, or naming another Cluster or Environment than the bundle.
-pub(super) fn open_step<T: StepBody>(
+pub(super) struct ApprovedStep<T> {
+    pub(super) body: T,
+    pub(super) by: Approver,
+    pub(super) cluster: SealingPublicKey,
+    pub(super) digest: StepDigest,
+    pub(super) issued_at: Timestamp,
+    pub(super) expires_at: Timestamp,
+}
+
+impl<T> ApprovedStep<T> {
+    pub(super) fn window(&self, now: Timestamp) -> Result<(), AuthorityRefusal> {
+        super::validity::verify(self.issued_at, self.expires_at, now)
+    }
+
+    pub(super) fn into_parts(self) -> (T, Approver, SealingPublicKey) {
+        (self.body, self.by, self.cluster)
+    }
+}
+
+fn bundle<T>(step: &Signed<T>) -> Result<&Signed<ProposalApproval>, AuthorityRefusal> {
+    step.proposal.as_deref().ok_or(AuthorityRefusal::Mismatch {
+        field: MismatchField::Proposal,
+    })
+}
+
+fn check_envelope<T>(
+    step: &Signed<T>,
     bundle: &Signed<ProposalApproval>,
+) -> Result<(), AuthorityRefusal> {
+    first_mismatch([(
+        MismatchField::Proposal,
+        step.signatures.is_empty() && bundle.proposal.is_none(),
+    )])
+}
+
+pub(super) fn open_step<T: StepBody>(
     step: &Signed<T>,
     trusted: &TrustedKeys,
     cluster: Option<SealingPublicKey>,
-) -> Result<(T, Approver, SealingPublicKey), AuthorityRefusal> {
-    if !step.signatures.is_empty() || bundle.proposal.is_some() {
-        return Err(AuthorityRefusal::Mismatch {
-            field: MismatchField::Proposal,
-        });
-    }
+) -> Result<ApprovedStep<T>, AuthorityRefusal> {
+    let bundle = bundle(step)?;
+    check_envelope(step, bundle)?;
     let approvers = bundle.approvers(trusted)?;
     let plan = bundle.open()?;
     let body = step.open()?;
-    let Some(cluster) = cluster else {
-        return Err(AuthorityRefusal::NoClusterIdentity);
-    };
-    let by = approvers
-        .into_iter()
-        .find(|approver| approver.signs_as(plan.signer));
-    first_mismatch([(MismatchField::Signer, by.is_some())])?;
-    placed(&plan, step, &body)?;
-    let by = by.expect("the signer check passed");
-    Ok((body, by, cluster))
+    let cluster = cluster.ok_or(AuthorityRefusal::NoClusterIdentity)?;
+    let by = Approver::named(approvers, plan.signer)?;
+    let digest = placed(&plan, step, &body)?;
+    trusted.covers(&by, body.ask())?;
+    Ok(ApprovedStep {
+        body,
+        by,
+        cluster,
+        digest,
+        issued_at: plan.issued_at,
+        expires_at: plan.expires_at,
+    })
 }
 
-/// `step`, an unsigned step body, as the step of `bundle` it names, checked as
-/// [`open_step`] checks it but with no key: what holds without knowing who may sign.
-///
-/// # Errors
-/// As [`open_step`], less every signature check.
-pub(super) fn listed_step<T: StepBody>(
-    bundle: &Signed<ProposalApproval>,
-    step: &Signed<T>,
-) -> Result<T, AuthorityRefusal> {
-    if !step.signatures.is_empty() || bundle.proposal.is_some() {
-        return Err(AuthorityRefusal::Mismatch {
-            field: MismatchField::Proposal,
+pub(super) fn listed_step<T: StepBody>(step: &Signed<T>) -> Result<T, AuthorityRefusal> {
+    let bundle = bundle(step)?;
+    if bundle.signatures.is_empty() && bundle.assertions.is_empty() {
+        return Err(AuthorityRefusal::Unsigned {
+            purpose: Purpose::Workflow,
         });
     }
+    check_envelope(step, bundle)?;
     let plan = bundle.open()?;
     let body = step.open()?;
     placed(&plan, step, &body)?;
     Ok(body)
 }
 
-/// Whether `body`, the body of `step`, is signed by `plan`'s signer and sits in `plan` as
-/// the step at the place it names, of its kind and digest, in `plan`'s Cluster and
-/// Environment.
 fn placed<T: StepBody>(
     plan: &ProposalApproval,
     step: &Signed<T>,
     body: &T,
-) -> Result<(), AuthorityRefusal> {
+) -> Result<StepDigest, AuthorityRefusal> {
     let place = body
         .place()
         .filter(|place| place.operation == plan.operation);
     let listed = place.and_then(|place| plan.steps.get(place.index as usize));
+    let digest = StepDigest::of(&step.body);
     first_mismatch([
         (MismatchField::Signer, body.signer() == plan.signer),
         (MismatchField::Proposal, place.is_some()),
         (
             MismatchField::Step,
-            listed.is_some_and(|listed| {
-                listed.kind == body.kind() && listed.digest == StepDigest::of(&step.body)
-            }),
+            listed.is_some_and(|listed| listed.kind == body.kind() && listed.digest == digest),
         ),
         (MismatchField::Cluster, plan.cluster == body.cluster()),
         (
@@ -245,7 +259,8 @@ fn placed<T: StepBody>(
             body.namespace()
                 .is_none_or(|namespace| &plan.environment == namespace),
         ),
-    ])
+    ])?;
+    Ok(digest)
 }
 
 /// A bundle for a test that needs only an envelope to ride one.

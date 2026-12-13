@@ -19,7 +19,7 @@ use ts_rs::TS;
 use super::{
     canonical::Timestamp,
     keys::{Approver, Purpose, Signed, SignerKey, Statement},
-    open::{in_namespace, the_signer},
+    open::{in_namespace, standalone},
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
     scope::Ask,
     trusted_key::TrustedKeys,
@@ -160,15 +160,7 @@ pub fn verify(
     ask: TrashAsk<'_>,
     facts: &TrashFacts<'_>,
 ) -> Result<Approver, AuthorityRefusal> {
-    let approvers = approval.approvers(facts.trusted)?;
-    if approval.proposal.is_some() {
-        return Err(AuthorityRefusal::Mismatch {
-            field: MismatchField::Proposal,
-        });
-    }
-    let body = approval.open()?;
-    let by = the_signer(approvers, body.signer)?;
-    facts.trusted.covers(&by, Ask::Trash)?;
+    let (body, by) = standalone(approval, facts.trusted, Ask::Trash, |body| body.signer)?;
     let cluster = facts.cluster.ok_or(AuthorityRefusal::NoClusterIdentity)?;
     let (action, entries) = match ask {
         TrashAsk::Restore { id, replace } => (TrashAction::of(replace), body.ids.contains(&id)),
@@ -277,15 +269,7 @@ pub fn verify_into(
     ask: TrashIntoAsk<'_>,
     facts: &TrashFacts<'_>,
 ) -> Result<Approver, AuthorityRefusal> {
-    let approvers = approval.approvers(facts.trusted)?;
-    if approval.proposal.is_some() {
-        return Err(AuthorityRefusal::Mismatch {
-            field: MismatchField::Proposal,
-        });
-    }
-    let body = approval.open()?;
-    let by = the_signer(approvers, body.signer)?;
-    facts.trusted.covers(&by, Ask::TrashInto)?;
+    let (body, by) = standalone(approval, facts.trusted, Ask::TrashInto, |body| body.signer)?;
     let cluster = facts.cluster.ok_or(AuthorityRefusal::NoClusterIdentity)?;
     first_mismatch([
         (MismatchField::Cluster, body.cluster == cluster),

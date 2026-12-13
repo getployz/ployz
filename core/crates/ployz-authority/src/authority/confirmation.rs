@@ -5,8 +5,8 @@ use ts_rs::TS;
 use super::{
     canonical::Timestamp,
     keys::{Approver, Purpose, Signed, SignerKey, Statement},
-    open::{bundle_window, in_namespace, open_approval},
-    proposal::{ProposalApproval, ProposalRef, StepBody, StepKind, listed_step},
+    open::in_namespace,
+    proposal::{ProposalApproval, ProposalRef, StepBody, StepKind, listed_step, open_step},
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
     scope::Ask,
     trusted_key::TrustedKeys,
@@ -209,17 +209,13 @@ pub fn verify(
     step: &Signed<ConfirmationStep>,
     facts: &ConfirmationFacts<'_>,
 ) -> Result<ConfirmationVerified, AuthorityRefusal> {
-    let Some(bundle) = step.proposal.as_deref() else {
-        return Err(AuthorityRefusal::Mismatch {
-            field: MismatchField::Proposal,
-        });
-    };
-    let (body, by, cluster) = open_approval(step, facts.trusted, facts.cluster)?;
-    let window = match bundle_window(step, facts.now) {
+    let approved = open_step(step, facts.trusted, facts.cluster)?;
+    let window = match approved.window(facts.now) {
         Ok(()) => ConfirmationWindow::Open,
         Err(AuthorityRefusal::Expired) => ConfirmationWindow::Closed,
         Err(refusal) => return Err(refusal),
     };
+    let body = approved.body;
     let distinct = body.volumes.iter().enumerate().all(|(at, volume)| {
         body.volumes
             .iter()
@@ -227,7 +223,7 @@ pub fn verify(
             .all(|other| other.name != volume.name && other.origin != volume.origin)
     });
     first_mismatch([
-        (MismatchField::Cluster, body.cluster == cluster),
+        (MismatchField::Cluster, body.cluster == approved.cluster),
         (MismatchField::ThisMachine, body.target == facts.machine),
         (
             MismatchField::Namespace,
@@ -245,18 +241,10 @@ pub fn verify(
             !body.volumes.is_empty() && distinct,
         ),
     ])?;
-    let digest = bundle
-        .open()?
-        .steps
-        .get(body.proposal.index as usize)
-        .map(|listed| listed.digest)
-        .ok_or(AuthorityRefusal::Mismatch {
-            field: MismatchField::Step,
-        })?;
     Ok(ConfirmationVerified {
         step: body,
-        by,
-        digest,
+        by: approved.by,
+        digest: approved.digest,
         window,
     })
 }
@@ -281,17 +269,7 @@ pub fn target_past_closed(
 }
 
 pub fn open_listed(step: &Signed<ConfirmationStep>) -> Result<ConfirmationStep, AuthorityRefusal> {
-    let Some(bundle) = step.proposal.as_deref() else {
-        return Err(AuthorityRefusal::Mismatch {
-            field: MismatchField::Proposal,
-        });
-    };
-    if bundle.signatures.is_empty() && bundle.assertions.is_empty() {
-        return Err(AuthorityRefusal::Unsigned {
-            purpose: Purpose::Workflow,
-        });
-    }
-    listed_step(bundle, step)
+    listed_step(step)
 }
 
 #[cfg(test)]
