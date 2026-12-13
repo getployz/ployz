@@ -151,7 +151,7 @@ impl NetworkPlane {
     /// security agent can rewrite iptables at any time.
     pub async fn run(
         &mut self,
-        machines: Option<(ReplicatedStore, MachineView)>,
+        (replicated, machines): (ReplicatedStore, MachineView),
         local: RecordOwner,
         mut choices: mpsc::Receiver<EndpointChoice>,
         shutdown: CancellationToken,
@@ -165,11 +165,6 @@ impl NetworkPlane {
                 reapplying,
             ));
         }
-        let Some((replicated, machines)) = machines else {
-            drop(choices);
-            shutdown.cancelled().await;
-            return Ok(());
-        };
         let mut topology = machines.topology();
         let mut records = local.watch();
         let mut seen = local.record();

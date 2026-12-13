@@ -42,7 +42,7 @@ use ployzd_core::{
 
 mod planes;
 
-use planes::{Participation, optional_plane};
+use planes::optional_plane;
 
 /// How the daemon attaches a Container Runtime.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -305,29 +305,26 @@ impl Daemon {
             }
         };
         let shutdown = CancellationToken::new();
-        let link = Some(ClusterLink::start(
+        let link = ClusterLink::start(
             store,
             AdminClient::new(run_dir.join("mesh/paths.json")),
             local.clone(),
             shutdown.clone(),
-        ));
+        );
         let plugin_socket = config
             .volume_plugin_socket
             .clone()
             .unwrap_or_else(|| PathBuf::from(ployzd_core::VOLUME_PLUGIN_SOCKET));
         let plugin = ployzd_core::storage::Plugin::at(plugin_socket.clone());
-        let containers = match (containers, link.as_ref()) {
-            (Some(runtime), Some(link)) => Some(
-                runtime
-                    .replicating(
-                        link.context.replicated.clone(),
-                        local.clone(),
-                        plugin.clone(),
-                    )
-                    .with_build_policy(build_policy.clone()),
-            ),
-            (runtime, _) => runtime,
-        };
+        let containers = containers.map(|runtime| {
+            runtime
+                .replicating(
+                    link.context.replicated.clone(),
+                    local.clone(),
+                    plugin.clone(),
+                )
+                .with_build_policy(build_policy.clone())
+        });
         let (route_publishes, published_routes) =
             tokio::sync::watch::channel(ployzd_core::ingress::PublishedRoutes::default());
         let route_hints = ployzd_core::ingress::RouteHints::default();
@@ -335,7 +332,7 @@ impl Daemon {
             local.clone(),
             containers.clone(),
             plugin.clone(),
-            link.as_ref(),
+            Some(&link),
         );
         let serving_local = match config.containers {
             ContainerMode::Absent => serving_local.without_docker_or_volume_plugin(),
@@ -350,7 +347,6 @@ impl Daemon {
             docker.sweep_staging();
         }
         let records = local.watch();
-        let participation = Participation::new(records.clone(), shutdown.clone());
         let dns_service = dns.clone();
         let restart_requested = local.restart_requested();
         let certificate_data_dir = config.data_dir.clone();
@@ -373,7 +369,7 @@ impl Daemon {
             .as_ref()
             .map(NetworkPlane::paths)
             .unwrap_or_default();
-        let mut machine_api = MachineApi::builder(local.clone())
+        let machine_api = MachineApi::builder(local.clone())
             .with_endpoint_chooser(endpoint_chooser)
             .with_paths(paths)
             .with_build_grants(Arc::clone(&grants))
@@ -381,11 +377,9 @@ impl Daemon {
             .with_local(serving_local.clone())
             .with_image_ingest(Arc::clone(&ingest))
             .with_published_routes(published_routes.clone())
-            .with_route_hints(route_hints.clone());
-        if let Some(link) = &link {
-            machine_api = machine_api.with_machines(link.view.clone());
-        }
-        let machine_api = machine_api.build();
+            .with_route_hints(route_hints.clone())
+            .with_machines(link.view.clone())
+            .build();
         let tcp_machine_api =
             EndsOnShutdown::new(machine_api.clone().on_listener(listener), shutdown.clone());
         let machine_api = EndsOnShutdown::new(machine_api, shutdown.clone());
@@ -396,7 +390,7 @@ impl Daemon {
             shutdown.clone().cancelled_owned(),
         );
         let publisher = run_machine_publisher(
-            link.as_ref().map(ClusterLink::observed),
+            link.context.replicated.clone(),
             local.clone(),
             LiveRuntime::new(
                 building,
@@ -514,7 +508,7 @@ impl Daemon {
             };
             let network_runner = optional_plane(network.as_mut(), &shutdown, |network| {
                 network.run(
-                    link.as_ref().map(ClusterLink::observed),
+                    link.observed(),
                     local.clone(),
                     endpoint_choices,
                     shutdown.clone(),
@@ -542,52 +536,37 @@ impl Daemon {
                 })
                 .await
             };
-            let dns = dns_service.run(records.clone(), shutdown.clone());
-            let ingress = async {
-                if !participation.wait().await? {
+            let dns = dns_service.run(records, shutdown.clone());
+            let participant = async {
+                let Some(machine) = local_machine else {
+                    return Ok(());
+                };
+                if shutdown.is_cancelled() {
                     return Ok(());
                 }
-                optional_plane(
-                    local_machine.clone().zip(link.clone()),
-                    &shutdown,
-                    |(machine, link)| {
-                        ingress::run(
-                            machine,
-                            link,
-                            ingress_data_dir,
-                            ingress_runtime_dir,
-                            match (config.containers, containers.as_ref()) {
-                                (ContainerMode::Absent, _) => CaddyHost::NoContainers,
-                                (ContainerMode::Auto, Some(runtime)) => {
-                                    CaddyHost::Docker(runtime.local_docker())
-                                }
-                                (ContainerMode::Auto, None) => CaddyHost::DockerUnavailable,
-                            },
-                            route_publishes,
-                            route_hints,
-                            shutdown.clone(),
-                        )
-                    },
-                )
-                .await
-            };
-            let login_gate = async {
-                if !participation.wait().await? {
-                    return Ok(());
-                }
-                optional_plane(local_machine.as_ref().and(link.as_ref()), &shutdown, |_| {
-                    ingress::login::run(login_gate_socket, serving_local.clone(), shutdown.clone())
-                })
-                .await
-            };
-            let certificates = async {
-                if !participation.wait().await? {
-                    return Ok(());
-                }
-                optional_plane(link.clone(), &shutdown, |link| async {
+                let host = match (config.containers, containers.as_ref()) {
+                    (ContainerMode::Absent, _) => CaddyHost::NoContainers,
+                    (ContainerMode::Auto, Some(runtime)) => {
+                        CaddyHost::Docker(runtime.local_docker())
+                    }
+                    (ContainerMode::Auto, None) => CaddyHost::DockerUnavailable,
+                };
+                let ingress = ingress::run(
+                    machine,
+                    link.clone(),
+                    ingress_data_dir,
+                    ingress_runtime_dir,
+                    host,
+                    route_publishes,
+                    route_hints,
+                    shutdown.clone(),
+                );
+                let login_gate =
+                    ingress::login::run(login_gate_socket, serving_local.clone(), shutdown.clone());
+                let certificates = async {
                     certificates::run(
-                        link.context.replicated,
-                        link.view,
+                        link.context.replicated.clone(),
+                        link.view.clone(),
                         certificate_data_dir,
                         acme_directory,
                         local_id,
@@ -595,15 +574,9 @@ impl Daemon {
                     )
                     .await;
                     Ok(())
-                })
-                .await
-            };
-            let boot_pass = async {
-                let passed = boot_passed;
-                if !participation.wait().await? {
-                    return Ok(());
-                }
-                optional_plane(link.clone(), &shutdown, |link| async {
+                };
+                let boot_pass = async {
+                    let passed = boot_passed;
                     let Some(runtime) = containers.clone() else {
                         return Ok(());
                     };
@@ -613,9 +586,9 @@ impl Daemon {
                     let boot = ployzd_core::boot_pass::DaemonHost {
                         machine_id: local_id,
                         machine,
-                        replicated: link.context.replicated,
-                        machines: link.view,
-                        admin: link.context.admin,
+                        replicated: link.context.replicated.clone(),
+                        machines: link.view.clone(),
+                        admin: link.context.admin.clone(),
                     };
                     let restores = serving_local.resume_restores();
                     tokio::select! {
@@ -632,30 +605,31 @@ impl Daemon {
                         } => {}
                     }
                     Ok(())
-                })
-                .await
-            };
-            // One pull, bounded by Docker's answer, that nothing waits on: a failure leaves
-            // the first ingest open to pull the helper as it always could.
-            let helper_image = async {
-                if let Some(prefetch) = before_other_pulls.clone() {
-                    prefetch.await;
-                }
-                if !participation.wait().await? {
-                    return Ok(());
-                }
-                tokio::select! {
-                    () = shutdown.cancelled() => {}
-                    prepared = prepulled_ingest.prepare() => {
-                        if let Err(error) = prepared {
-                            tracing::warn!(
-                                error = %ployz_core::error_chain::inline(&error),
-                                "could not pull the Image Ingest helper ahead of time; the first ingest pulls it"
-                            );
+                };
+                // One pull, bounded by Docker's answer, that nothing waits on: a failure leaves
+                // the first ingest open to pull the helper as it always could.
+                let helper_image = async {
+                    if let Some(prefetch) = before_other_pulls.clone() {
+                        prefetch.await;
+                    }
+                    if shutdown.is_cancelled() {
+                        return Ok(());
+                    }
+                    tokio::select! {
+                        () = shutdown.cancelled() => {}
+                        prepared = prepulled_ingest.prepare() => {
+                            if let Err(error) = prepared {
+                                tracing::warn!(
+                                    error = %ployz_core::error_chain::inline(&error),
+                                    "could not pull the Image Ingest helper ahead of time; the first ingest pulls it"
+                                );
+                            }
                         }
                     }
-                }
-                Ok(())
+                    Ok(())
+                };
+                tokio::try_join!(ingress, login_gate, certificates, boot_pass, helper_image)
+                    .map(|_| ())
             };
             tokio::try_join!(
                 async { rpc.await.map_err(io::Error::other) },
@@ -665,11 +639,7 @@ impl Daemon {
                 observer,
                 collector,
                 dns,
-                ingress,
-                login_gate,
-                certificates,
-                boot_pass,
-                helper_image,
+                participant,
             )
             .map(|_| ())
         });
@@ -988,8 +958,21 @@ mod tests {
             .set_backup_bucket(ployz_core::OpaquePayload::default())
             .await
             .unwrap_err();
-        for refusal in [roster, key, upgrade, bucket] {
+        for (refusal, path) in [
+            (roster, op::Leave::PATH),
+            (key, op::GenerateSealingKey::PATH),
+            (upgrade, op::RequestMachineUpgrade::PATH),
+            (bucket, op::SetBackupBucket::PATH),
+        ] {
             assert_eq!(refusal.code(), tonic::Code::FailedPrecondition, "{refusal}");
+            let details = ployz_core::status_details(refusal.details()).unwrap();
+            assert_eq!(
+                details
+                    .get("capability")
+                    .and_then(serde_json::Value::as_str),
+                ployz_core::capability_of(path),
+                "{path}"
+            );
         }
     }
 

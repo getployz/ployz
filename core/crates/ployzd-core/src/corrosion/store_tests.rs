@@ -248,7 +248,7 @@ async fn publisher_republishes_when_a_build_starts() {
     let mut machines = view.watch();
     let (building, observed) = tokio::sync::watch::channel(false);
     let publisher = tokio::spawn(crate::corrosion::run_machine_publisher(
-        Some((replicated.clone(), view)),
+        replicated.clone(),
         owner,
         crate::corrosion::LiveRuntime::new(
             observed,
@@ -314,9 +314,8 @@ async fn publisher_publishes_the_founders_sealing_public_key() {
         .public_key();
     let owner = RecordOwner::spawn(store).unwrap();
     let shutdown = tokio_util::sync::CancellationToken::new();
-    let view = crate::corrosion::MachineView::start(replicated.clone(), shutdown.clone());
     let publisher = tokio::spawn(crate::corrosion::run_machine_publisher(
-        Some((replicated, view)),
+        replicated,
         owner,
         crate::corrosion::LiveRuntime::unobserved(),
         shutdown.clone(),
@@ -371,9 +370,8 @@ async fn a_founder_awaiting_recovery_names_its_key_before_the_network_and_holds_
     );
     let owner = RecordOwner::spawn(store).unwrap();
     let shutdown = tokio_util::sync::CancellationToken::new();
-    let view = crate::corrosion::MachineView::start(replicated.clone(), shutdown.clone());
     let publisher = tokio::spawn(crate::corrosion::run_machine_publisher(
-        Some((replicated.clone(), view)),
+        replicated.clone(),
         owner,
         crate::corrosion::LiveRuntime::unobserved(),
         shutdown.clone(),
@@ -886,7 +884,7 @@ impl RunningPublisher {
         let shutdown = tokio_util::sync::CancellationToken::new();
         let view = crate::corrosion::MachineView::start(replicated.clone(), shutdown.clone());
         let task = tokio::spawn(crate::corrosion::run_machine_publisher(
-            Some((replicated.clone(), view.clone())),
+            replicated.clone(),
             RecordOwner::spawn(store).unwrap(),
             crate::corrosion::LiveRuntime::unobserved(),
             shutdown.clone(),

@@ -134,7 +134,7 @@ async fn the_published_row_follows_what_the_machine_holds_of_the_sealing_key() {
     let shutdown = tokio_util::sync::CancellationToken::new();
     let view = ployzd_core::corrosion::MachineView::start(replicated.clone(), shutdown.clone());
     let publisher = tokio::spawn(ployzd_core::corrosion::run_machine_publisher(
-        Some((replicated.clone(), view.clone())),
+        replicated.clone(),
         local.owner().clone(),
         ployzd_core::corrosion::LiveRuntime::unobserved(),
         shutdown.clone(),

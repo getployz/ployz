@@ -4,7 +4,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::Instrument as _;
 
 use super::{
-    Error, MachineView, MachinesSnapshot, ReplicatedStore,
+    Error, ReplicatedStore,
     store::{RuntimeOverlay, publishable_machine},
 };
 use crate::machine::{LocalMachineBody, LocalMachineRecord, RecordOwner};
@@ -61,17 +61,6 @@ impl LiveRuntime {
         }
     }
 
-    fn current(&self, sealing: Option<ployz_core::Sealing>) -> RuntimeOverlay {
-        RuntimeOverlay {
-            building: *self.building.borrow(),
-            storage: *self.storage.borrow(),
-            docker_disk: *self.docker_disk.borrow(),
-            health: self.health.borrow().clone(),
-            host_posture: self.host_posture.borrow().clone(),
-            sealing,
-        }
-    }
-
     async fn changed(&mut self) {
         // A closed channel (no Build runner, no storage observer) never changes again.
         tokio::select! {
@@ -112,101 +101,87 @@ pub async fn wait_for_catch_up(
     }
 }
 
-/// Publish this Machine now and every minute, and whenever its record (a
-/// policy edit) or what it observes of itself live changes: the one path that
-/// publishes this Machine. Another writer (an Entry's Register, a Forget) can
-/// replace this Machine's row, so a Machines view change that leaves the row
-/// unlike what this Machine would publish restores the row at once.
+/// Publish this Machine on startup, every minute and on local changes.
 pub async fn run_machine_publisher(
-    cluster: Option<(ReplicatedStore, MachineView)>,
+    replicated: ReplicatedStore,
     local: RecordOwner,
     mut live: LiveRuntime,
     shutdown: CancellationToken,
 ) -> io::Result<()> {
     let mut records = local.watch();
     let mut sealing = local.sealing();
-    // A closed channel (no Cluster store) never changes again.
-    let mut machines = cluster.as_ref().map_or_else(
-        || tokio::sync::watch::channel(None).1,
-        |(_, view)| view.watch(),
-    );
-    let replicated = cluster.map(|(replicated, _)| replicated);
-    let mut published_sealing = None;
-    if let Some(replicated) = &replicated {
-        let target = match local.record().body() {
-            LocalMachineBody::Joining {
-                min_store_version, ..
-            } => Some(min_store_version.clone()),
-            LocalMachineBody::Uninitialized { .. }
-            | LocalMachineBody::Participating { .. }
-            | LocalMachineBody::Resetting { .. } => None,
-        };
-        if target.is_none() {
-            crate::trace::forget_join_trace(local.data_dir());
+    let replicated = &replicated;
+    let target = match local.record().body() {
+        LocalMachineBody::Joining {
+            min_store_version, ..
+        } => Some(min_store_version.clone()),
+        LocalMachineBody::Uninitialized { .. }
+        | LocalMachineBody::Participating { .. }
+        | LocalMachineBody::Resetting { .. } => None,
+    };
+    if target.is_none() {
+        crate::trace::forget_join_trace(local.data_dir());
+    }
+    if let Some(target) = target {
+        let join = crate::trace::join(local.data_dir());
+        let step = |name: &'static str| tracing::info_span!(target: crate::trace::TARGET, parent: &join, "join", otel.name = name);
+        let catch_up = tracing::info_span!(
+            target: crate::trace::TARGET,
+            parent: &join,
+            "join",
+            otel.name = "join.catch_up",
+            ployz.bootstrap = local.record().bootstrap().len(),
+        );
+        tokio::select! {
+            result = wait_for_catch_up(replicated, &target).instrument(catch_up) => {
+                result.map_err(io::Error::other)?;
+            }
+            () = shutdown.cancelled() => {
+                return Ok(());
+            }
         }
-        if let Some(target) = target {
-            let join = crate::trace::join(local.data_dir());
-            let step = |name: &'static str| tracing::info_span!(target: crate::trace::TARGET, parent: &join, "join", otel.name = name);
-            let catch_up = tracing::info_span!(
-                target: crate::trace::TARGET,
-                parent: &join,
-                "join",
-                otel.name = "join.catch_up",
-                ployz.bootstrap = local.record().bootstrap().len(),
-            );
-            tokio::select! {
-                result = wait_for_catch_up(replicated, &target).instrument(catch_up) => {
-                    result.map_err(io::Error::other)?;
+        // A joiner under sealed trust participates only once its admitting Machine's
+        // restrictions arrive; until then it serves nothing.
+        let restricted = records.wait_for(|record| {
+            !matches!(
+                record.body(),
+                LocalMachineBody::Joining {
+                    awaits_restrictions: true,
+                    ..
                 }
-                () = shutdown.cancelled() => {
+            )
+        });
+        tokio::select! {
+            result = restricted.instrument(step("join.restrictions")) => {
+                if result.is_err() {
                     return Ok(());
                 }
             }
-            // A joiner under sealed trust participates only once its admitting Machine's
-            // restrictions arrive; until then it serves nothing.
-            let restricted = records.wait_for(|record| {
-                !matches!(
-                    record.body(),
-                    LocalMachineBody::Joining {
-                        awaits_restrictions: true,
-                        ..
-                    }
-                )
-            });
-            tokio::select! {
-                result = restricted.instrument(step("join.restrictions")) => {
-                    if result.is_err() {
-                        return Ok(());
-                    }
-                }
-                () = shutdown.cancelled() => {
-                    return Ok(());
-                }
+            () = shutdown.cancelled() => {
+                return Ok(());
             }
-            let completed = async {
-                replicated
-                    .machine_publication()
-                    .await
-                    .complete_catch_up(&local)
-                    .await
-            }
-            .instrument(step("join.complete"))
-            .await
-            .map_err(io::Error::other)?;
-            drop(join);
-            crate::trace::forget_join_trace(local.data_dir());
-            if completed {
-                // Join already restarted into Joining. The published Participating
-                // record starts DNS/ingress in-process; another process restart
-                // kills an in-flight Ingress Proxy Deploy against this Machine.
-                tracing::info!("catch-up complete");
-            }
+        }
+        let completed = async {
+            replicated
+                .machine_publication()
+                .await
+                .complete_catch_up(&local)
+                .await
+        }
+        .instrument(step("join.complete"))
+        .await
+        .map_err(io::Error::other)?;
+        drop(join);
+        crate::trace::forget_join_trace(local.data_dir());
+        if completed {
+            // Join already restarted into Joining. The published Participating
+            // record starts DNS/ingress in-process; another process restart
+            // kills an in-flight Ingress Proxy Deploy against this Machine.
+            tracing::info!("catch-up complete");
         }
     }
     loop {
-        if let Some(replicated) = &replicated
-            && awaited_sealing_key_published(replicated, &local.record()).await
-        {
+        if awaited_sealing_key_published(replicated, &local.record()).await {
             let record = local.record();
             if let Some(network) = record.cluster_network()
                 && let Err(error) = replicated.publish_cluster_network(network).await
@@ -217,7 +192,7 @@ pub async fn run_machine_publisher(
                 );
             }
             let observed = *sealing.borrow_and_update();
-            published_sealing = awaiting_recovery(replicated, observed, &record).await;
+            let published_sealing = awaiting_recovery(replicated, observed, &record).await;
             let overlay = live.mark_seen(published_sealing);
             if let Some(ployz_core::Sealing::Held { public_key }) = overlay.sealing
                 && held_key_publishable(replicated, public_key, &record).await
@@ -240,26 +215,12 @@ pub async fn run_machine_publisher(
                 );
             }
         }
-        let tick = tokio::time::Instant::now() + Duration::from_secs(60);
-        loop {
-            tokio::select! {
-                () = tokio::time::sleep_until(tick) => break,
-                () = live.changed() => break,
-                Ok(()) = sealing.changed() => break,
-                Ok(()) = records.changed() => break,
-                Ok(()) = machines.changed() => {
-                    let snapshot = machines.borrow_and_update().clone();
-                    let overlay = live.current(published_sealing);
-                    if let Some(replicated) = &replicated
-                        && row_is_stale(replicated, &snapshot, &records, overlay).await
-                    {
-                        break;
-                    }
-                }
-                () = shutdown.cancelled() => {
-                    return Ok(());
-                }
-            }
+        tokio::select! {
+            () = tokio::time::sleep(Duration::from_secs(60)) => {}
+            () = live.changed() => {}
+            Ok(()) = sealing.changed() => {}
+            Ok(()) = records.changed() => {}
+            () = shutdown.cancelled() => return Ok(()),
         }
     }
 }
@@ -343,24 +304,4 @@ async fn awaited_sealing_key_published(
             false
         }
     }
-}
-
-/// Whether the snapshot holds this Machine's row unlike what it would publish.
-/// Other Machines' rows changing leaves the publisher waiting.
-async fn row_is_stale(
-    replicated: &ReplicatedStore,
-    snapshot: &MachinesSnapshot,
-    records: &tokio::sync::watch::Receiver<Arc<LocalMachineRecord>>,
-    overlay: RuntimeOverlay,
-) -> bool {
-    let Some(snapshot) = snapshot else {
-        return false;
-    };
-    let record = Arc::clone(&records.borrow());
-    // Waits for a publication in flight, as this check always has.
-    let _publication = replicated.machine_publication().await;
-    let Some(machine) = publishable_machine(&record, overlay) else {
-        return false;
-    };
-    snapshot.get(&machine.id) != Some(&machine)
 }

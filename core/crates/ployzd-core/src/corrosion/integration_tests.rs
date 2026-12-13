@@ -116,7 +116,7 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
     let view = MachineView::start(store.clone(), shutdown.clone());
     let mut machines = view.watch();
     let publisher = tokio::spawn(run_machine_publisher(
-        Some((store.clone(), view)),
+        store.clone(),
         local.clone(),
         crate::corrosion::LiveRuntime::unobserved(),
         shutdown.clone(),
@@ -170,9 +170,8 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
     tokio::time::pause();
     let unavailable = super::fake_cluster::unavailable();
     let shutdown = CancellationToken::new();
-    let view = MachineView::start(unavailable.clone(), shutdown.clone());
     let publisher = tokio::spawn(run_machine_publisher(
-        Some((unavailable, view)),
+        unavailable,
         interrupted.clone(),
         crate::corrosion::LiveRuntime::unobserved(),
         shutdown.clone(),

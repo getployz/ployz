@@ -786,7 +786,7 @@ async fn replayed_enroll_republishes_runtime_over_a_register_row() {
     let shutdown = tokio_util::sync::CancellationToken::new();
     let view = MachineView::start(replicated.clone(), shutdown.clone());
     let publisher = tokio::spawn(run_machine_publisher(
-        Some((replicated.clone(), view.clone())),
+        replicated.clone(),
         target_store,
         ployzd_core::corrosion::LiveRuntime::unobserved(),
         shutdown.clone(),
@@ -794,7 +794,7 @@ async fn replayed_enroll_republishes_runtime_over_a_register_row() {
     // The founder publishes the Cluster network; a Machines view change for
     // another Machine's row must not make it write again.
     let entry_publisher = tokio::spawn(run_machine_publisher(
-        Some((replicated.clone(), view.clone())),
+        replicated.clone(),
         entry_store,
         ployzd_core::corrosion::LiveRuntime::unobserved(),
         shutdown.clone(),

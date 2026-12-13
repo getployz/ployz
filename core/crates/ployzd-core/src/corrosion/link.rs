@@ -39,7 +39,6 @@ impl ClusterLink {
         Self { context, view }
     }
 
-    /// The store and the Machines view read through it, as the publisher and the mesh take them.
     #[must_use]
     pub fn observed(&self) -> (ReplicatedStore, MachineView) {
         (self.context.replicated.clone(), self.view.clone())
