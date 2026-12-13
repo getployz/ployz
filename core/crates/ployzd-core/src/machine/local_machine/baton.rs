@@ -973,17 +973,18 @@ impl LocalMachine {
         }
     }
 
-    /// Reconciles the Baton records with Docker, then restarts each Service Container a
-    /// Held record names when it dies on its own, as its spec's restart policy would,
-    /// and stops any other Container that starts on Volumes a record names. Reconciles
-    /// again whenever Docker's events reconnect. Ends on `shutdown`.
-    pub async fn watch_batons(
-        self,
-        shutdown: CancellationToken,
-        boot_passed: crate::boot_pass::BootPassWait,
-    ) {
+    /// Supervise governed containers until shutdown. Dropping the returned
+    /// guard lets restarts check their peers after the boot pass.
+    #[must_use]
+    pub fn supervise_batons(self, shutdown: CancellationToken) -> tokio_util::sync::DropGuard {
+        let (hold, gate) = held_back::BootGate::new();
+        tokio::spawn(self.watch_batons(shutdown, gate));
+        hold
+    }
+
+    async fn watch_batons(self, shutdown: CancellationToken, gate: held_back::BootGate) {
         let restarts = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
-        let gate = std::sync::Arc::new(held_back::BootGate::new(boot_passed));
+        let gate = std::sync::Arc::new(gate);
         loop {
             let Ok(containers) = self.docker() else {
                 return;

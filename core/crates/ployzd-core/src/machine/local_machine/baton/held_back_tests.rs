@@ -9,7 +9,6 @@ use ployz_core::{
 };
 
 use super::{BootGate, Listing, PeersSay, first_skip, listing};
-use crate::boot_pass::boot_pass_signal;
 use crate::machine::local_machine::LocalMachine;
 
 type Ask =
@@ -154,22 +153,9 @@ fn a_hold_ends_once_this_server_takes_the_line_again() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_restart_at_daemon_start_waits_for_the_boot_pass() {
-    let (passed, boot) = boot_pass_signal();
-    let waiting = tokio::spawn(async move { boot.passed().await });
-    tokio::time::sleep(Duration::from_secs(60)).await;
-    assert!(!waiting.is_finished());
-    passed.pass();
-    waiting.await.unwrap();
-    let (gone, boot) = boot_pass_signal();
-    drop(gone);
-    boot.passed().await;
-}
-
-#[tokio::test(start_paused = true)]
 async fn every_supervisor_start_waits_for_the_real_boot_pass_and_asks_peers_first() {
-    let (passed, boot) = boot_pass_signal();
-    let gate = std::sync::Arc::new(BootGate::new(boot));
+    let (hold, gate) = BootGate::new();
+    let gate = std::sync::Arc::new(gate);
     let skipped = birth(21);
     let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let restart = {
@@ -187,7 +173,7 @@ async fn every_supervisor_start_waits_for_the_real_boot_pass_and_asks_peers_firs
     };
     tokio::time::sleep(crate::boot_pass::BOOT_PASS_WAIT * 2).await;
     assert!(!restart.is_finished());
-    drop(passed);
+    drop(hold);
     assert!(!restart.await.unwrap());
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
     let again = gate
