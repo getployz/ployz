@@ -207,76 +207,67 @@ pub(super) struct Summary {
     /// undo only themselves are absent.
     pub(super) linked: BTreeMap<String, usize>,
 }
-/// What one side of an effect depends on: the service lineages its values
-/// reference and the resources it mounts.
-#[derive(Default)]
-struct Uses {
-    lineages: BTreeSet<String>,
-    volumes: BTreeSet<String>,
-    configs: BTreeSet<String>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Resource<'a> {
+    Service(&'a str),
+    Volume(&'a str),
+    Config(&'a str),
 }
-impl Uses {
-    fn of_service(service: &SavedServiceIntent) -> Self {
-        Self {
-            lineages: service
-                .variables
-                .iter()
-                .flat_map(|variable| variable.value.referenced_lineages())
-                .map(str::to_owned)
-                .collect(),
-            volumes: service
-                .volume_attachments
-                .iter()
-                .map(|mount| mount.volume_resource_id.clone())
-                .collect(),
-            configs: service
-                .config_attachments
-                .iter()
-                .map(|mount| mount.config_resource_id.clone())
-                .collect(),
+
+#[derive(Default)]
+struct Claims<'a> {
+    slots: Vec<Slot<'a>>,
+    provides: Option<Resource<'a>>,
+    needs: Vec<Resource<'a>>,
+}
+impl<'a> Claims<'a> {
+    fn references(&mut self, lineages: impl Iterator<Item = &'a str>) {
+        self.needs.extend(lineages.map(Resource::Service));
+    }
+    fn needs(&self, other: &Self) -> bool {
+        other.provides.is_some_and(|id| self.needs.contains(&id))
+    }
+    fn blocks(&self, other: &Self) -> bool {
+        self.slots
+            .iter()
+            .any(|slot| other.slots.iter().any(|held| slot.blocks(held)))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Side {
+    Before,
+    After,
+}
+impl Side {
+    fn value<T>(self, delta: &Delta<T>) -> &T {
+        match self {
+            Self::Before => &delta.before,
+            Self::After => &delta.after,
         }
     }
-    fn of_config(config: &SavedConfigIntent) -> Self {
-        Self {
-            lineages: config
-                .files
-                .values()
-                .flat_map(SavedConfigFile::referenced_lineages)
-                .map(str::to_owned)
-                .collect(),
-            ..Self::default()
+    fn record<T>(self, change: &Lifecycle<T>) -> Option<&T> {
+        match (self, change) {
+            (Self::Before, Lifecycle::Removed(value)) | (Self::After, Lifecycle::Added(value)) => {
+                Some(value)
+            }
+            _ => None,
         }
     }
-    fn of_value(value: &VariableValue) -> Self {
-        Self {
-            lineages: value.referenced_lineages().map(str::to_owned).collect(),
-            ..Self::default()
-        }
-    }
-    fn of_file(file: Option<&SavedConfigFile>) -> Self {
-        Self {
-            lineages: file
-                .into_iter()
-                .flat_map(SavedConfigFile::referenced_lineages)
-                .map(str::to_owned)
-                .collect(),
-            ..Self::default()
-        }
-    }
-    fn names(&self, effect: &Effect) -> bool {
-        match effect {
-            Effect::ServiceLifecycle(change) => self.lineages.contains(&change.record().lineage_id),
-            Effect::VolumeLifecycle(change) => self.volumes.contains(&change.record().resource_id),
-            Effect::ConfigLifecycle(change) => self.configs.contains(&change.record().resource_id),
-            Effect::Service { .. }
-            | Effect::VariableLifecycle { .. }
-            | Effect::Variable { .. }
-            | Effect::Volume { .. }
-            | Effect::Config { .. }
-            | Effect::Route { .. }
-            | Effect::VolumeMount { .. }
-            | Effect::ConfigMount { .. } => false,
-        }
+}
+
+struct Undo<'a> {
+    effect: &'a Effect,
+    before: Claims<'a>,
+    after: Claims<'a>,
+}
+impl Undo<'_> {
+    fn drags(&self, other: &Self) -> bool {
+        self.effect.tied_to(other.effect)
+            || self.before.blocks(&other.after)
+            || other.before.blocks(&self.after)
+            || self.before.needs(&other.before)
+            || other.after.needs(&self.after)
     }
 }
 struct Row {
@@ -610,12 +601,15 @@ impl Plan {
                     .extend(row.effects.iter().filter(|other| *other != effect));
             }
         }
-        for (index, effect) in self.effects.iter().enumerate() {
-            for (other, candidate) in self.effects.iter().enumerate() {
-                if other != index && effect.drags(candidate, sides) {
-                    next.get_mut(index)
-                        .expect("effect belongs to plan")
-                        .insert(other);
+        let undo: Vec<_> = self
+            .effects
+            .iter()
+            .map(|effect| effect.undo(sides))
+            .collect();
+        for (index, (effect, edges)) in undo.iter().zip(&mut next).enumerate() {
+            for (other, candidate) in undo.iter().enumerate() {
+                if index != other && effect.drags(candidate) {
+                    edges.insert(other);
                 }
             }
         }
@@ -651,20 +645,6 @@ impl Links {
             .filter_map(|effect| *self.first_row.get(*effect).expect("effect belongs to plan"))
             .collect::<BTreeSet<_>>()
             .len()
-    }
-}
-
-#[derive(Clone, PartialEq, Eq)]
-struct MovedMount {
-    resource: String,
-    attached: bool,
-}
-impl MovedMount {
-    fn reversed(self) -> Self {
-        Self {
-            attached: !self.attached,
-            ..self
-        }
     }
 }
 
@@ -1067,110 +1047,171 @@ impl Effect {
             | Self::ConfigMount { .. } => None,
         }
     }
-    /// What the saved side of this effect depends on.
-    fn uses(&self) -> Uses {
-        match self {
-            Self::ServiceLifecycle(change) => match change.as_ref() {
-                Lifecycle::Added(service) => Uses::of_service(service),
-                Lifecycle::Removed(_) => Uses::default(),
-            },
-            Self::VariableLifecycle {
-                change: Lifecycle::Added(variable),
-                ..
-            } => Uses::of_value(&variable.value),
-            Self::Variable {
-                field: VariableField::Value(delta),
-                ..
-            } => Uses::of_value(&delta.after),
-            Self::ConfigLifecycle(Lifecycle::Added(config)) => Uses::of_config(config),
-            Self::Config {
-                field: ConfigField::File(_, delta),
-                ..
-            } => Uses::of_file(delta.after.as_ref()),
-            Self::VolumeMount {
-                resource,
-                delta: Delta { after: Some(_), .. },
-                ..
-            } => Uses {
-                volumes: BTreeSet::from([resource.clone()]),
-                ..Uses::default()
-            },
-            Self::ConfigMount {
-                resource,
-                delta: Delta { after: Some(_), .. },
-                ..
-            } => Uses {
-                configs: BTreeSet::from([resource.clone()]),
-                ..Uses::default()
-            },
-            Self::VariableLifecycle { .. }
-            | Self::Variable { .. }
-            | Self::ConfigLifecycle(_)
-            | Self::Config { .. }
-            | Self::VolumeMount { .. }
-            | Self::ConfigMount { .. }
-            | Self::Service { .. }
-            | Self::VolumeLifecycle(_)
-            | Self::Volume { .. }
-            | Self::Route { .. } => Uses::default(),
+    fn undo<'a>(&'a self, (earlier, later): Sides<'a>) -> Undo<'a> {
+        let mut before = self.claims(Side::Before, earlier);
+        let mut after = self.claims(Side::After, later);
+        let shared: Vec<_> = before
+            .slots
+            .iter()
+            .filter(|slot| after.slots.contains(slot))
+            .cloned()
+            .collect();
+        if !shared.is_empty() {
+            before.slots.retain(|slot| !shared.contains(slot));
+            after.slots.retain(|slot| !shared.contains(slot));
+        }
+        Undo {
+            effect: self,
+            before,
+            after,
         }
     }
-    /// What undoing this effect puts back, and so depends on again.
-    fn restores(&self) -> Uses {
+
+    fn claims<'a>(&'a self, side: Side, intent: &'a SavedEnvironmentIntent) -> Claims<'a> {
+        let mut held = Claims::default();
         match self {
-            Self::ServiceLifecycle(change) => match change.as_ref() {
-                Lifecycle::Removed(service) => Uses::of_service(service),
-                Lifecycle::Added(_) => Uses::default(),
-            },
+            Self::ServiceLifecycle(change) => {
+                if let Some(service) = side.record(change) {
+                    held.provides = Some(Resource::Service(&service.lineage_id));
+                    held.slots.push(Slot::Service(&service.slug));
+                    held.slots
+                        .push(Slot::Service(service.config.private_dns.as_str()));
+                    held.references(
+                        service
+                            .variables
+                            .iter()
+                            .flat_map(|v| v.value.referenced_lineages()),
+                    );
+                    held.needs.extend(
+                        service
+                            .volume_attachments
+                            .iter()
+                            .map(|m| Resource::Volume(&m.volume_resource_id)),
+                    );
+                    held.needs.extend(
+                        service
+                            .config_attachments
+                            .iter()
+                            .map(|m| Resource::Config(&m.config_resource_id)),
+                    );
+                }
+            }
+            Self::Service {
+                field: ServiceField::Name(name),
+                ..
+            } => held.slots.push(Slot::Service(side.value(name))),
+            Self::Service {
+                field: ServiceField::Compared(compared, dns),
+                ..
+            } if compared.setting == Setting::PrivateDns => {
+                if let Some(name) = side.value(dns).as_str() {
+                    held.slots.push(Slot::Service(name));
+                }
+            }
             Self::VariableLifecycle {
-                change: Lifecycle::Removed(variable),
-                ..
-            } => Uses::of_value(&variable.value),
+                service,
+                key,
+                change,
+            } => {
+                if let Some(variable) = side.record(change) {
+                    held.slots.push(Slot::Variable(service, key));
+                    held.slots.push(Slot::VariableId(&variable.id));
+                    held.references(variable.value.referenced_lineages());
+                }
+            }
             Self::Variable {
-                field: VariableField::Value(delta),
+                field: VariableField::Id(id),
                 ..
-            } => Uses::of_value(&delta.before),
-            Self::ConfigLifecycle(Lifecycle::Removed(config)) => Uses::of_config(config),
+            } => held.slots.push(Slot::VariableId(side.value(id))),
+            Self::Variable {
+                field: VariableField::Value(value),
+                ..
+            } => held.references(side.value(value).referenced_lineages()),
+            Self::VolumeLifecycle(change) => {
+                if let Some(volume) = side.record(change) {
+                    held.provides = Some(Resource::Volume(&volume.resource_id));
+                    held.slots.push(Slot::Volume(&volume.name));
+                }
+            }
+            Self::Volume {
+                field: VolumeField::Name(name),
+                ..
+            } => held.slots.push(Slot::Volume(side.value(name))),
+            Self::ConfigLifecycle(change) => {
+                if let Some(config) = side.record(change) {
+                    held.provides = Some(Resource::Config(&config.resource_id));
+                    held.slots.push(Slot::Config(config.name.as_str()));
+                    held.references(
+                        config
+                            .files
+                            .values()
+                            .flat_map(SavedConfigFile::referenced_lineages),
+                    );
+                }
+            }
             Self::Config {
-                field: ConfigField::File(_, delta),
+                field: ConfigField::Name(name),
                 ..
-            } => Uses::of_file(delta.before.as_ref()),
+            } => held.slots.push(Slot::Config(side.value(name).as_str())),
+            Self::Config {
+                id,
+                field: ConfigField::File(file, change),
+            } => {
+                if let Some(contents) = side.value(change) {
+                    held.references(contents.referenced_lineages());
+                    held.slots.push(Slot::File(id, file.as_str()));
+                    for service in &intent.services {
+                        for mount in &service.config_attachments {
+                            if mount.config_resource_id == *id {
+                                held.slots.push(Slot::MountedFile(
+                                    &service.id,
+                                    format!("{}/{file}", mount.mount_dir.as_str()),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
             Self::VolumeMount {
+                service,
                 resource,
-                delta: Delta {
-                    before: Some(_), ..
-                },
-                ..
-            } => Uses {
-                volumes: BTreeSet::from([resource.clone()]),
-                ..Uses::default()
-            },
+                delta,
+            } => {
+                if let Some(mount) = side.value(delta) {
+                    held.needs.push(Resource::Volume(resource));
+                    held.slots
+                        .push(Slot::Mount(service, mount.container_path()));
+                }
+            }
             Self::ConfigMount {
+                service,
                 resource,
-                delta: Delta {
-                    before: Some(_), ..
-                },
-                ..
-            } => Uses {
-                configs: BTreeSet::from([resource.clone()]),
-                ..Uses::default()
-            },
-            Self::VariableLifecycle { .. }
+                delta,
+            } => {
+                if let Some(mount) = side.value(delta) {
+                    held.needs.push(Resource::Config(resource));
+                    let dir = mount.mount_dir.as_str();
+                    held.slots.push(Slot::Mount(service, dir.to_owned()));
+                    held.slots.extend(
+                        intent
+                            .configs
+                            .iter()
+                            .filter(|config| config.resource_id == *resource)
+                            .flat_map(|config| config.files.keys())
+                            .map(|file| Slot::MountedFile(service, format!("{dir}/{file}"))),
+                    );
+                }
+            }
+            Self::Service { .. }
             | Self::Variable { .. }
-            | Self::ConfigLifecycle(_)
-            | Self::Config { .. }
-            | Self::VolumeMount { .. }
-            | Self::ConfigMount { .. }
-            | Self::Service { .. }
-            | Self::VolumeLifecycle(_)
             | Self::Volume { .. }
-            | Self::Route { .. } => Uses::default(),
+            | Self::Route { .. } => {}
         }
+        held
     }
-    /// Whether undoing `self` alone would leave `other`'s side of the same save
-    /// dangling, or split one authored change in two.
-    fn drags(&self, other: &Self, sides: Sides<'_>) -> bool {
-        let mounted = match (self, other) {
+
+    fn owns_mount(&self, other: &Self) -> bool {
+        match (self, other) {
             (Self::VolumeLifecycle(change), Self::VolumeMount { resource, .. }) => {
                 change.record().resource_id == *resource
             }
@@ -1178,8 +1219,11 @@ impl Effect {
                 change.record().resource_id == *resource
             }
             _ => false,
-        };
-        if mounted {
+        }
+    }
+
+    fn tied_to(&self, other: &Self) -> bool {
+        if self.owns_mount(other) {
             return true;
         }
         if let (
@@ -1189,172 +1233,17 @@ impl Effect {
                 field: other_field,
             },
         ) = (self, other)
-            && id == other_id
         {
             let source = |field: &ServiceField| {
                 matches!(field.setting(), Some(Setting::Source | Setting::Branch))
             };
-            if source(field) && source(other_field) {
-                return true;
-            }
+            return id == other_id && source(field) && source(other_field);
         }
-        if let Some(moved) = self.moved_mount()
-            && other.moved_mount() == Some(moved.reversed())
-        {
-            return true;
-        }
-        let (before, after) = self.slots(sides);
-        let (other_before, other_after) = other.slots(sides);
-        let blocks = |taken: &[Slot<'_>], held: &[Slot<'_>]| {
-            taken
-                .iter()
-                .any(|slot| held.iter().any(|other| slot.blocks(other)))
-        };
-        if blocks(&before, &other_after) || blocks(&other_before, &after) {
-            return true;
-        }
-        if self.lifecycle() == Some(ReviewLifecycleKind::Create) && other.uses().names(self) {
-            return true;
-        }
-        other.lifecycle() == Some(ReviewLifecycleKind::Delete) && self.restores().names(other)
+        self.moved_mount()
+            .is_some_and(|(resource, attached)| other.moved_mount() == Some((resource, !attached)))
     }
-    /// The names and paths this change gives up and the ones it takes, each
-    /// only on its own side: undoing it takes back the first and frees the second.
-    fn slots<'a>(&'a self, (earlier, later): Sides<'a>) -> (Vec<Slot<'a>>, Vec<Slot<'a>>) {
-        fn lifecycle<'a, T>(
-            change: &'a Lifecycle<T>,
-            slots: impl FnOnce(&'a T) -> Vec<Slot<'a>>,
-        ) -> (Vec<Slot<'a>>, Vec<Slot<'a>>) {
-            match change {
-                Lifecycle::Added(record) => (Vec::new(), slots(record)),
-                Lifecycle::Removed(record) => (slots(record), Vec::new()),
-            }
-        }
-        fn delta<'a, T>(
-            delta: &'a Delta<T>,
-            slot: impl Fn(&'a T) -> Option<Slot<'a>>,
-        ) -> (Vec<Slot<'a>>, Vec<Slot<'a>>) {
-            (
-                slot(&delta.before).into_iter().collect(),
-                slot(&delta.after).into_iter().collect(),
-            )
-        }
-        let (before, after) = match self {
-            Self::ServiceLifecycle(change) => lifecycle(change, |service| {
-                vec![
-                    Slot::Service(&service.slug),
-                    Slot::Service(service.config.private_dns.as_str()),
-                ]
-            }),
-            Self::Service {
-                field: ServiceField::Name(name),
-                ..
-            } => delta(name, |name| Some(Slot::Service(name))),
-            Self::Service {
-                field: ServiceField::Compared(compared, dns),
-                ..
-            } if compared.setting == Setting::PrivateDns => {
-                delta(dns, |dns| dns.as_str().map(Slot::Service))
-            }
-            Self::VariableLifecycle {
-                service,
-                key,
-                change,
-            } => lifecycle(change, |variable| {
-                vec![Slot::Variable(service, key), Slot::VariableId(&variable.id)]
-            }),
-            Self::Variable {
-                field: VariableField::Id(id),
-                ..
-            } => delta(id, |id| Some(Slot::VariableId(id))),
-            Self::VolumeLifecycle(change) => {
-                lifecycle(change, |volume| vec![Slot::Volume(&volume.name)])
-            }
-            Self::Volume {
-                field: VolumeField::Name(name),
-                ..
-            } => delta(name, |name| Some(Slot::Volume(name))),
-            Self::ConfigLifecycle(change) => {
-                lifecycle(change, |config| vec![Slot::Config(config.name.as_str())])
-            }
-            Self::Config {
-                field: ConfigField::Name(name),
-                ..
-            } => delta(name, |name| Some(Slot::Config(name.as_str()))),
-            Self::Config {
-                id,
-                field: ConfigField::File(file, change),
-            } => {
-                let side = |intent: &'a SavedEnvironmentIntent, held: &Option<SavedConfigFile>| {
-                    let mut slots = Vec::new();
-                    if held.is_some() {
-                        slots.push(Slot::File(id, file.as_str()));
-                        for service in &intent.services {
-                            for mount in &service.config_attachments {
-                                if mount.config_resource_id == *id {
-                                    slots.push(Slot::MountedFile(
-                                        &service.id,
-                                        format!("{}/{file}", mount.mount_dir.as_str()),
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                    slots
-                };
-                (side(earlier, &change.before), side(later, &change.after))
-            }
-            Self::VolumeMount {
-                service,
-                delta: change,
-                ..
-            } => delta(change, |mount| {
-                mount
-                    .as_ref()
-                    .map(|mount| Slot::Mount(service, mount.container_path()))
-            }),
-            Self::ConfigMount {
-                service,
-                resource,
-                delta: change,
-            } => {
-                let side = |intent: &'a SavedEnvironmentIntent,
-                            mount: &Option<ConfigAttachment>| {
-                    let Some(mount) = mount else {
-                        return Vec::new();
-                    };
-                    let dir = mount.mount_dir.as_str();
-                    let files = intent
-                        .configs
-                        .iter()
-                        .filter(|config| config.resource_id == *resource)
-                        .flat_map(|config| config.files.keys())
-                        .map(|file| Slot::MountedFile(service, format!("{dir}/{file}")));
-                    std::iter::once(Slot::Mount(service, dir.to_owned()))
-                        .chain(files)
-                        .collect()
-                };
-                (side(earlier, &change.before), side(later, &change.after))
-            }
-            Self::Service { .. }
-            | Self::Variable { .. }
-            | Self::Volume { .. }
-            | Self::Route { .. } => (Vec::new(), Vec::new()),
-        };
-        (
-            before
-                .iter()
-                .filter(|slot| !after.contains(slot))
-                .cloned()
-                .collect(),
-            after
-                .iter()
-                .filter(|slot| !before.contains(slot))
-                .cloned()
-                .collect(),
-        )
-    }
-    fn moved_mount(&self) -> Option<MovedMount> {
+
+    fn moved_mount(&self) -> Option<(&str, bool)> {
         let (resource, before, after) = match self {
             Self::VolumeMount {
                 resource, delta, ..
@@ -1372,34 +1261,11 @@ impl Effect {
             | Self::Config { .. }
             | Self::Route { .. } => return None,
         };
-        (before != after).then(|| MovedMount {
-            resource: resource.clone(),
-            attached: after,
-        })
+        (before != after).then_some((resource, after))
     }
+
     fn intersects(&self, other: &Self) -> bool {
-        let resource_descendant = match self {
-            Self::VolumeLifecycle(change) => {
-                matches!(other, Self::VolumeMount { resource, .. } if change.record().resource_id == *resource)
-            }
-            Self::ConfigLifecycle(change) => {
-                matches!(other, Self::ConfigMount { resource, .. } if change.record().resource_id == *resource)
-            }
-            Self::VolumeMount { resource, .. } => {
-                matches!(other, Self::VolumeLifecycle(change) if change.record().resource_id == *resource)
-            }
-            Self::ConfigMount { resource, .. } => {
-                matches!(other, Self::ConfigLifecycle(change) if change.record().resource_id == *resource)
-            }
-            Self::ServiceLifecycle(_)
-            | Self::Service { .. }
-            | Self::VariableLifecycle { .. }
-            | Self::Variable { .. }
-            | Self::Volume { .. }
-            | Self::Config { .. }
-            | Self::Route { .. } => false,
-        };
-        if resource_descendant {
+        if self.owns_mount(other) || other.owns_mount(self) {
             return true;
         }
         if self.node() != other.node() {
@@ -1726,7 +1592,7 @@ impl Plan {
         &self,
         before: &SavedEnvironmentIntent,
         after: &SavedEnvironmentIntent,
-    ) -> Result<(Summary, Vec<Row>), RpcError> {
+    ) -> Result<(Vec<NodeChange>, Vec<Row>), RpcError> {
         let mut changes: Vec<NodeChange> = Vec::new();
         let mut rows: Vec<Row> = Vec::new();
         let names = crate::config_item::names_in(&[after, before]);
@@ -1960,6 +1826,15 @@ impl Plan {
             change.data = super::data_effect(&change.node, change.lifecycle, before, after);
             change.restarts = super::restarts(&change.node, change.lifecycle, after, before)?;
         }
+        Ok((changes, rows))
+    }
+
+    fn summary(
+        &self,
+        before: &SavedEnvironmentIntent,
+        after: &SavedEnvironmentIntent,
+    ) -> Result<Summary, RpcError> {
+        let (changes, rows) = self.render(before, after)?;
         let total_count = changes
             .iter()
             .map(|change| {
@@ -1980,14 +1855,11 @@ impl Plan {
                 (units > 1).then(|| (row.path.clone(), units))
             })
             .collect();
-        Ok((
-            Summary {
-                changes,
-                total_count,
-                linked,
-            },
-            rows,
-        ))
+        Ok(Summary {
+            changes,
+            total_count,
+            linked,
+        })
     }
 }
 impl ServiceField {
@@ -2075,9 +1947,7 @@ pub(super) fn compare(
     after: &SavedEnvironmentIntent,
     recorded: &[(String, String)],
 ) -> Result<Summary, RpcError> {
-    Ok(Plan::recording(before, after, recorded)?
-        .render(before, after)?
-        .0)
+    Plan::recording(before, after, recorded)?.summary(before, after)
 }
 
 pub(super) struct Prepared {
@@ -2128,7 +1998,7 @@ impl Prepared {
             trusted,
         )?;
         let actual = Plan::between(&environment.working, &working.environment().working)?;
-        let (preview, _) = actual.render(&environment.working, &working.environment().working)?;
+        let preview = actual.summary(&environment.working, &working.environment().working)?;
         let mut overwritten = BTreeSet::new();
         if let Some(saved) = saved {
             let draft = Plan::between(saved, &environment.working)?;
@@ -2175,9 +2045,9 @@ pub(super) fn prepare_history(
         let plan = Plan::between(previous, selected)?;
         let selection: Vec<usize> = match change {
             Some(path) => {
-                let (summary, rows) = plan.render(previous, selected)?;
+                let (changes, rows) = plan.render(previous, selected)?;
                 let paths: Vec<String> = rows.iter().map(|row| row.path.clone()).collect();
-                let shown = NodeChange::shown_paths(&summary.changes, &paths);
+                let shown = NodeChange::shown_paths(&changes, &paths);
                 let row = (rows.iter().zip(&shown))
                     .find(|(row, shown)| row.path == path || *shown == path)
                     .map(|(row, _)| row)
@@ -3204,7 +3074,7 @@ mod tests {
         };
         for (left_path, left_family, left) in effects("svc") {
             for (right_path, right_family, right) in effects("svc") {
-                let drags = left.drags(&right, sides);
+                let drags = left.undo(sides).drags(&right.undo(sides));
                 if left_family && right_family {
                     assert!(drags, "{left_path} drags {right_path}");
                 } else if left_family != right_family {
@@ -3216,6 +3086,7 @@ mod tests {
             "one",
             ServiceField::Source(delta(ServiceSource::empty(), git("/", "main"))),
         )
+        .undo(sides)
         .drags(
             &effect(
                 "two",
@@ -3227,8 +3098,8 @@ mod tests {
                         name: "main".to_owned(),
                     },
                 )),
-            ),
-            sides,
+            )
+            .undo(sides),
         );
         assert!(!other_id);
     }
