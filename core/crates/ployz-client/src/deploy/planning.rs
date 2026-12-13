@@ -968,47 +968,33 @@ fn placed_on(
         .collect()
 }
 
-/// Each Service's copies that leave a Server for another: per Server, the copies a Deploy
-/// starts less the running copies it removes, with each Server that loses copies paired
-/// with one that gains them.
-fn moves(planned: &Planned, snapshot: &DeploySnapshot, namespace: &Namespace) -> Vec<CopyMove> {
-    let running = snapshot
-        .services_in(namespace)
-        .iter()
-        .flat_map(|observed| {
-            observed
-                .containers
-                .iter()
-                .map(ServiceContainer::as_observation)
-                .filter(|copy| super::is_active_runtime(&copy.runtime))
-                .map(|copy| (copy.container_id, observed.identity.name.clone()))
-        })
+fn copy_changes<'a>(
+    operations: &'a [DeployOperation],
+    observed: impl Iterator<Item = &'a ServiceContainer>,
+) -> BTreeMap<&'a ServiceName, BTreeMap<MachineId, isize>> {
+    let running = observed
+        .map(ServiceContainer::as_observation)
+        .filter(|copy| super::is_active_runtime(&copy.runtime))
+        .map(|copy| (copy.container_id, copy.service_name()))
         .collect::<BTreeMap<_, _>>();
-    let mut change = BTreeMap::<ServiceName, BTreeMap<MachineId, isize>>::new();
-    for operation in &planned.operations {
-        match operation {
-            DeployOperation::RunContainer {
-                machine_id, spec, ..
-            } => {
-                *change
-                    .entry(spec.name.clone())
-                    .or_default()
-                    .entry(*machine_id)
-                    .or_default() += 1;
+    let mut change = BTreeMap::<_, BTreeMap<_, _>>::new();
+    for operation in operations {
+        let (service, delta) = match operation {
+            DeployOperation::RunContainer { spec, .. } => (&spec.name, 1),
+            DeployOperation::ReplaceContainer(replacement)
+                if !running.contains_key(&replacement.old_container_id) =>
+            {
+                (&replacement.spec.name, 1)
             }
             DeployOperation::RemoveContainer {
-                machine_id,
                 container_id,
                 purpose: ployz_core::RemoveContainerPurpose::Rollout,
                 ..
             } => {
-                if let Some(service) = running.get(container_id) {
-                    *change
-                        .entry(service.clone())
-                        .or_default()
-                        .entry(*machine_id)
-                        .or_default() -= 1;
-                }
+                let Some(&service) = running.get(container_id) else {
+                    continue;
+                };
+                (service, -1)
             }
             DeployOperation::PrepareVolumes { .. }
             | DeployOperation::WaitHealthy { .. }
@@ -1018,9 +1004,23 @@ fn moves(planned: &Planned, snapshot: &DeploySnapshot, namespace: &Namespace) ->
             | DeployOperation::UpdateContainer(_)
             | DeployOperation::StopHook { .. }
             | DeployOperation::RunHook { .. }
-            | DeployOperation::RemoveVolume { .. } => {}
-        }
+            | DeployOperation::RemoveVolume { .. } => continue,
+        };
+        *change
+            .entry(service)
+            .or_default()
+            .entry(operation.machine_id())
+            .or_default() += delta;
     }
+    change
+}
+
+fn moves(planned: &Planned, snapshot: &DeploySnapshot, namespace: &Namespace) -> Vec<CopyMove> {
+    let services = snapshot.services_in(namespace);
+    let change = copy_changes(
+        &planned.operations,
+        services.iter().flat_map(|service| &service.containers),
+    );
     let mut moves = Vec::new();
     for (service, by_machine) in change {
         let repeat = |sign: isize| {
@@ -3027,43 +3027,11 @@ fn legacy_keeps(
 }
 
 fn transfers(operations: &[DeployOperation], current: &[ServiceContainer]) -> bool {
-    let running = |container_id: &ContainerId| {
-        current.iter().any(|container| {
-            let copy = container.as_observation();
-            copy.container_id == *container_id && super::is_active_runtime(&copy.runtime)
+    copy_changes(operations, current.iter())
+        .values()
+        .any(|change| {
+            change.values().any(|count| *count < 0) && change.values().any(|count| *count > 0)
         })
-    };
-    let mut change = BTreeMap::<MachineId, isize>::new();
-    for operation in operations {
-        match operation {
-            DeployOperation::RunContainer { machine_id, .. } => {
-                *change.entry(*machine_id).or_default() += 1;
-            }
-            DeployOperation::ReplaceContainer(replacement)
-                if !running(&replacement.old_container_id) =>
-            {
-                *change.entry(replacement.machine_id).or_default() += 1;
-            }
-            DeployOperation::RemoveContainer {
-                machine_id,
-                container_id,
-                purpose: ployz_core::RemoveContainerPurpose::Rollout,
-                ..
-            } if running(container_id) => {
-                *change.entry(*machine_id).or_default() -= 1;
-            }
-            DeployOperation::PrepareVolumes { .. }
-            | DeployOperation::WaitHealthy { .. }
-            | DeployOperation::StopContainer { .. }
-            | DeployOperation::RemoveContainer { .. }
-            | DeployOperation::ReplaceContainer(_)
-            | DeployOperation::UpdateContainer(_)
-            | DeployOperation::StopHook { .. }
-            | DeployOperation::RunHook { .. }
-            | DeployOperation::RemoveVolume { .. } => {}
-        }
-    }
-    change.values().any(|count| *count < 0) && change.values().any(|count| *count > 0)
 }
 
 pub fn place_one(
