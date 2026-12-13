@@ -96,7 +96,14 @@ impl Model for Policy {
                 }
             }
             Action::Restart if s.listener == Parked => next.listener = Successor,
-            _ => return None,
+            Action::Arrive
+            | Action::Receive
+            | Action::Reply
+            | Action::Stop
+            | Action::MeshClosed
+            | Action::Flush
+            | Action::Exit
+            | Action::Restart => return None,
         }
         Some(next)
     }
