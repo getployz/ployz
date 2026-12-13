@@ -96,7 +96,6 @@ mod enroll;
 mod membership;
 mod mirror;
 pub mod order;
-pub use membership::RuntimeTelemetry;
 use membership::machine_rtts;
 pub(crate) use order::Claims;
 mod consumption;

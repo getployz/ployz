@@ -22,11 +22,9 @@ use tokio_util::sync::CancellationToken;
 use tonic::Status;
 
 use super::{Producer, RuntimeChangesStream, Sources, serve};
-use crate::{
-    corrosion::{
-        MachinesSnapshot, ReplicatedObservations, ViewedMachines, fake_cluster::FakeCluster,
-    },
-    machine::RuntimeTelemetry,
+use crate::corrosion::{
+    MachinesSnapshot, MembershipStates, ReplicatedObservations, ViewedMachines,
+    fake_cluster::FakeCluster,
 };
 
 const ENTRY_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -136,7 +134,7 @@ fn delete_container(cluster: &FakeCluster, id: &str) {
 /// The sources a test drives: the Machine view, the telemetry sample and its ticks.
 struct Lab {
     machines: watch::Sender<MachinesSnapshot>,
-    sample: Arc<Mutex<Option<RuntimeTelemetry>>>,
+    sample: Arc<Mutex<Option<MembershipStates>>>,
     ticks: mpsc::UnboundedSender<()>,
     /// How many samples the producer has taken.
     taken: watch::Receiver<usize>,
@@ -235,7 +233,7 @@ impl Lab {
     }
 
     /// Returns once the producer has taken `telemetry`.
-    async fn set_sample(&self, telemetry: RuntimeTelemetry) {
+    async fn set_sample(&self, telemetry: MembershipStates) {
         let mut taken = self.taken.clone();
         let before = *taken.borrow_and_update();
         *self.sample.lock().unwrap() = Some(telemetry);
@@ -407,12 +405,11 @@ async fn a_telemetry_sample_sends_only_the_machine_rows_it_changed() {
     let peer = machine("peer", PEER_ID, 2);
     let other = machine("other", "abcdefabcdefabcdefabcdefabcdefab", 3);
     let lab = Lab::start(&cluster, vec![entry, peer.clone(), other.clone()]).await;
-    let states = |peer_state, other_state| RuntimeTelemetry {
-        states: BTreeMap::from([
+    let states = |peer_state, other_state| {
+        BTreeMap::from([
             (peer.management_address(), peer_state),
             (other.management_address(), other_state),
-        ]),
-        ..RuntimeTelemetry::default()
+        ])
     };
     lab.set_sample(states(MembershipEvidence::Up, MembershipEvidence::Up))
         .await;
@@ -548,14 +545,11 @@ fn heard(rows: &RuntimeRows, id: MachineId) -> Option<Heard> {
         .and_then(|row| row.heard)
 }
 
-fn membership_of(peers: &[(&Machine, MembershipEvidence)]) -> RuntimeTelemetry {
-    RuntimeTelemetry {
-        states: peers
-            .iter()
-            .map(|(machine, evidence)| (machine.management_address(), evidence.clone()))
-            .collect(),
-        ..RuntimeTelemetry::default()
-    }
+fn membership_of(peers: &[(&Machine, MembershipEvidence)]) -> MembershipStates {
+    peers
+        .iter()
+        .map(|(machine, evidence)| (machine.management_address(), evidence.clone()))
+        .collect()
 }
 
 #[tokio::test]
