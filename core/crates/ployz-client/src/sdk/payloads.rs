@@ -262,6 +262,7 @@ fn typescript_declarations() -> String {
     declarations.add::<super::PlacesQuery>();
     declarations.add::<super::Places>();
     declarations.add::<super::MirrorAdded>();
+    declarations.add::<super::MirrorRefresh>();
     declarations.add::<super::MirrorRemoved>();
     declarations.add::<ployz_core::baton::SnapshotVolumeRequest>();
     declarations.add::<ployz_core::baton::VolumeSnapshotTaken>();

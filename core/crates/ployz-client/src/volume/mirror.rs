@@ -329,22 +329,25 @@ pub async fn start(
             ));
         }
     };
-    let mirror = mirrors(
-        servers
-            .ask(
-                &servers.home.0,
-                docker,
-                MirrorAsk::Pull { to: target, slot },
-            )
-            .await?,
-    )
-    .into_iter()
-    .next();
+    let mirror = pull(&servers.client, &servers.home.0, docker, target, slot).await?;
     Ok(Started {
         target,
         slot,
         mirror,
     })
+}
+
+pub(crate) async fn pull(
+    client: &crate::connect::Client,
+    writer: &MachineId,
+    docker: &DockerVolumeName,
+    to: MachineId,
+    slot: SlotId,
+) -> Result<Option<VolumeMirror>, Error> {
+    let answer = asked(client, writer, docker, MirrorAsk::Pull { to, slot }, None).await?;
+    Ok(mirrors(answer)
+        .into_iter()
+        .find(|mirror| mirror.slot == slot && mirror.to == to))
 }
 
 /// Start a Mirror of `volume` on `to` over `client`, as `volume mirror` does without

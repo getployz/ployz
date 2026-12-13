@@ -173,6 +173,14 @@ pub struct PlacesQuery {
     pub moved_from: Option<ployz_core::DockerVolumeName>,
 }
 
+#[derive(serde::Deserialize, TS)]
+pub struct MirrorRefresh {
+    pub docker_volume: ployz_core::DockerVolumeName,
+    pub writer: ployz_core::MachineId,
+    pub to: ployz_core::MachineId,
+    pub slot: ployz_core::SlotId,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
 pub struct MirrorAdded {
     pub slot: ployz_core::SlotId,
@@ -1235,6 +1243,36 @@ impl Session {
                 .await
                 .map(|started| MirrorAdded { slot: started.slot })
                 .map_err(|failure| failure.report())
+        })
+        .await
+    }
+
+    /// Refresh the exact Mirror shown by `volume_places`. A stale slot cannot start a new copy.
+    ///
+    /// # Errors
+    /// Returns an error when the session is closed or a Server refuses or is silent.
+    pub async fn refresh_mirror(&self, mirror: MirrorRefresh) -> Result<(), RpcError> {
+        let client = self.client()?;
+        self.until_closed(async {
+            let seen = crate::volume::mirror::pull(
+                &client,
+                &mirror.writer,
+                &mirror.docker_volume,
+                mirror.to,
+                mirror.slot,
+            )
+            .await
+            .map_err(|failure| failure.report())?
+            .ok_or_else(|| RpcError::conflict("That Mirror no longer exists."))?;
+            if seen.silent.is_some() {
+                return Err(RpcError::unavailable(
+                    "The mirror's server didn't answer. Check the mirror before trying again.",
+                ));
+            }
+            if let Some(reason) = seen.failure {
+                return Err(RpcError::conflict(reason));
+            }
+            Ok(())
         })
         .await
     }

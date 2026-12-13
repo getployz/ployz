@@ -1018,6 +1018,21 @@ impl Client {
         to_json(&added)
     }
 
+    /// Ask the writer to refresh one existing Mirror. The copy continues in the background.
+    ///
+    /// # Errors
+    /// Returns a generated [`RpcError`] for an invalid Mirror or a refused refresh.
+    #[napi]
+    pub async fn refresh_mirror(
+        &self,
+        #[napi(ts_arg_type = "MirrorRefresh")] mirror: serde_json::Value,
+    ) -> Result<()> {
+        self.inner
+            .refresh_mirror(from_js(mirror).map_err(invalid_argument)?)
+            .await
+            .map_err(rpc_to_napi)
+    }
+
     /// Stop the Mirror of `volume` on the Server `server`, its Machine ID or else its name;
     /// its copy goes to that Server's Trash. `approval` is the person's signed removal step a Management Client
     /// needs; the Servers refuse a removal from one without it.
