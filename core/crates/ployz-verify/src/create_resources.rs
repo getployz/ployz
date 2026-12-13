@@ -40,7 +40,9 @@ impl Policy {
             used += usize::from(match self {
                 Self::DockerOnly => false,
                 Self::CountListedTwice => matches!(create, Submitted | Listed),
-                _ => create == Submitted,
+                Self::ActivePathsAndUnlisted | Self::SpecsOnly | Self::ReleaseAfterGc => {
+                    create == Submitted
+                }
             });
         }
         used < 2
@@ -77,14 +79,17 @@ impl Model for Policy {
 
     fn next_state(&self, s: &State, (i, stage): Self::Action) -> Option<State> {
         let mut next = *s;
-        next.creates[i] = stage;
+        let previous = std::mem::replace(next.creates.get_mut(i)?, stage);
         match stage {
             Materialized => next.file = true,
             Idle => {
                 let held = match self {
                     Self::SpecsOnly => next.creates.contains(&Recorded),
-                    Self::ReleaseAfterGc if s.creates[i] != Recorded => true,
-                    _ => next.creates.iter().any(|create| *create != Idle),
+                    Self::ReleaseAfterGc if previous != Recorded => true,
+                    Self::ActivePathsAndUnlisted
+                    | Self::DockerOnly
+                    | Self::CountListedTwice
+                    | Self::ReleaseAfterGc => next.creates.iter().any(|create| *create != Idle),
                 };
                 next.file &= held;
             }
