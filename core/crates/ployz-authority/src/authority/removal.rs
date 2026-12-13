@@ -6,7 +6,7 @@ use ts_rs::TS;
 use super::{
     canonical::Timestamp,
     keys::{Approver, Purpose, Signed, SignerKey, Statement},
-    open::the_signer,
+    open::standalone,
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
     scope::Ask,
     trusted_key::TrustedKeys,
@@ -79,15 +79,7 @@ pub fn verify(
     machine: MachineId,
     facts: &RemovalFacts<'_>,
 ) -> Result<Approver, AuthorityRefusal> {
-    let approvers = approval.approvers(facts.trusted)?;
-    if approval.proposal.is_some() {
-        return Err(AuthorityRefusal::Mismatch {
-            field: MismatchField::Proposal,
-        });
-    }
-    let body = approval.open()?;
-    let by = the_signer(approvers, body.signer)?;
-    facts.trusted.covers(&by, Ask::Removal)?;
+    let (body, by) = standalone(approval, facts.trusted, Ask::Removal, |body| body.signer)?;
     let cluster = facts.cluster.ok_or(AuthorityRefusal::NoClusterIdentity)?;
     first_mismatch([
         (MismatchField::Cluster, body.cluster == cluster),

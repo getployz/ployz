@@ -7,7 +7,6 @@ use ts_rs::TS;
 use super::{
     canonical::{self, Timestamp},
     keys::{Approver, Purpose, Signed, SignerKey, Statement, signing_input},
-    open::the_signer,
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
     scope::Ask,
     trusted_key::{PasskeyAssertion, TrustedKeys},
@@ -90,13 +89,7 @@ pub fn verify(
             Approver::Passkey(passkey.passkey.code())
         }
         BucketApproval::Signed(signed) => {
-            let approvers = signed.approvers(facts.trusted)?;
-            if signed.proposal.is_some() {
-                return Err(AuthorityRefusal::Mismatch {
-                    field: MismatchField::Proposal,
-                });
-            }
-            the_signer(approvers, record.signer)?
+            Approver::named(signed.unbundled_approvers(facts.trusted)?, record.signer)?
         }
     };
     if !by.signs_as(record.signer) {

@@ -365,6 +365,19 @@ impl<T: Statement> Signed<T> {
         signing_input(T::PURPOSE, &self.body)
     }
 
+    pub(super) fn unbundled_approvers(
+        &self,
+        trusted: &TrustedKeys,
+    ) -> Result<Vec<Approver>, AuthorityRefusal> {
+        let approvers = self.approvers(trusted)?;
+        if self.proposal.is_some() {
+            return Err(AuthorityRefusal::Mismatch {
+                field: MismatchField::Proposal,
+            });
+        }
+        Ok(approvers)
+    }
+
     /// Who signed this statement, each checked against `trusted`: a Device or grant it
     /// trusts or, on a statement that takes one, a trusted passkey's own answer to
     /// [`Self::challenge`]. What each may approve is [`TrustedKeys::covers`]'s to say.
@@ -449,6 +462,15 @@ pub enum Approver {
 }
 
 impl Approver {
+    pub(super) fn named(approvers: Vec<Self>, signer: SignerKey) -> Result<Self, AuthorityRefusal> {
+        approvers
+            .into_iter()
+            .find(|by| by.signs_as(signer))
+            .ok_or(AuthorityRefusal::Mismatch {
+                field: MismatchField::Signer,
+            })
+    }
+
     /// Whether this approver is the signer a statement names, vouched for the way the
     /// statement says: a signing key as that key, a passkey by its own prompt.
     #[must_use]

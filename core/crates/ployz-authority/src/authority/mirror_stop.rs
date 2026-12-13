@@ -4,7 +4,7 @@ use ts_rs::TS;
 use super::{
     canonical::Timestamp,
     keys::{Approver, Purpose, Signed, SignerKey, Statement},
-    open::open_one_shot,
+    open::{in_namespace, open_one_shot},
     proposal::{ProposalApproval, ProposalRef, StepBody, StepKind},
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
     scope::Ask,
@@ -160,9 +160,7 @@ pub fn verify(
         (MismatchField::ThisMachine, here == facts.machine),
         (
             MismatchField::Namespace,
-            Namespace::declared_volume_name(&body.volume)
-                .and_then(|declared| DockerVolumeName::parse(declared).ok())
-                .is_some_and(|declared| body.namespace.volume_name(&declared) == body.volume),
+            in_namespace(&body.namespace, &body.volume),
         ),
         (MismatchField::Mirror, mirror),
     ])?;
