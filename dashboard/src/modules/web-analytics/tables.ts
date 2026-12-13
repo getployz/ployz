@@ -39,7 +39,6 @@ export const analyticsGoal = pgTable(
   (table) => [uniqueIndex("analytics_goal_environment_path_idx").on(table.environmentId, table.pathPattern)],
 );
 
-/** Deleting an Environment deletes its analytics config. */
 export const analyticsForgetEnvironmentsTrigger = {
   table: "config_environment",
   name: "analytics_forget_environments",
