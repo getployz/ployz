@@ -99,7 +99,6 @@
   "src/modules/config-store/store-deployment.inngest.postgres.test.ts": 6.1,
   "src/modules/config-store/store-deployment.inngest.test.ts": 0.1,
   "src/modules/config-store/store-deployments.test.ts": 0,
-  "src/modules/config-store/store-diff.test.ts": 0,
   "src/modules/config-store/store-github-builds.postgres.test.ts": 11.1,
   "src/modules/config-store/store-github-dispatch.postgres.test.ts": 80,
   "src/modules/config-store/store-github-stop.postgres.test.ts": 3.3,

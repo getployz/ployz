@@ -198,18 +198,6 @@ export function redeployScope(
 /** The words for a switch's direction, as the page and the CLI name it. */
 export const wantWords = (want: DoorsWant) => (want === "tunnel" ? "Cloudflare" : "public ports");
 
-/** How the page words a switch under way, from what its row says. */
-export function switchProgress(change: LatestDoorsChange | null): { readonly label: string; readonly step: number } | null {
-  if (change === null || (change.state !== "pending" && change.state !== "running")) return null;
-  const to = wantWords(change.want);
-  if (change.state === "pending") return { label: `Starting the switch to ${to}`, step: 0 };
-  switch (change.stage) {
-    case "moving": return { label: change.want === "tunnel" ? "Moving addresses to your zone" : "Moving addresses back", step: 2 };
-    case "closing": return { label: change.want === "tunnel" ? "Closing the public ports" : "Closing the tunnel", step: 3 };
-    default: return { label: `Opening ${change.want === "tunnel" ? "the tunnel" : "the public ports"} on every server`, step: 1 };
-  }
-}
-
 export const holdingCount = (servers: ClusterIngressObservation["servers"], door: DoorName) => servers.filter((server) => server.doors.includes(door)).length;
 
 /**

@@ -17,7 +17,6 @@ import {
   redeployScope,
   routeKey,
   switchProblem,
-  switchProgress,
   unknownGap,
   unknownHostnames,
   unservedMoves,
@@ -363,15 +362,5 @@ describe("the Doors the Servers hold", () => {
     expect(doorWords(partial(["tunnel"]), "tunnel")).toBe("Open on 1 of 1 servers. Some servers didn't answer.");
     expect(doorWords(partial(["tunnel"]), "public")).toBe("Open on 0 of 1 servers. Some servers didn't answer.");
     expect(doorWords(partial(), "public")).toBe("Some servers didn't answer.");
-  });
-});
-
-describe("progress", () => {
-  it("says where a switch is, and nothing once it ended", () => {
-    const base = { attemptId: "a", want: "tunnel" as const };
-    expect(switchProgress(null)).toBeNull();
-    expect(switchProgress({ ...base, state: "finished", endedAt: "2026-11-08T00:00:00Z" })).toBeNull();
-    expect(switchProgress({ ...base, state: "running", startedAt: "2026-11-08T00:00:00Z", stage: "moving" })).toMatchObject({ step: 2 });
-    expect(switchProgress({ ...base, state: "running", startedAt: "2026-11-08T00:00:00Z", stage: null })).toMatchObject({ step: 1 });
   });
 });
