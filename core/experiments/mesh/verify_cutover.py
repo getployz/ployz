@@ -298,9 +298,15 @@ test "$(docker inspect --format '{{.State.Running}} {{.HostConfig.RestartPolicy.
 
 def rehearsal(run, backend, operator, args):
     servers = [Participant(backend, node, operator) for node in run["machines"]]
-    if args.action == "check":
-        return check(run, backend, servers, True)
     project = "recover" if len(servers) == 4 else "lab"
+    if args.action in ["check", "restart"]:
+        check(run, backend, servers, True)
+        if args.action == "restart":
+            with observe(servers, project):
+                for _ in range(8):
+                    parallel(lambda s: s.run("systemctl", "restart", "ployz-dns"), servers)
+                    check(run, backend, servers, True)
+        return
     decision = operator / "decision.json"
     if args.action == "resume" and not decision.exists():
         raise ValueError("no decision yet, abort or complete preparation")
@@ -337,7 +343,7 @@ def rehearsal(run, backend, operator, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
-    parser.add_argument("action", choices=["stage", "prepare", "abort", "switch", "resume", "check"])
+    parser.add_argument("action", choices=["stage", "prepare", "abort", "switch", "resume", "check", "restart"])
     parser.add_argument("--attempt", type=int, required=True, choices=range(1, 10))
     parser.add_argument("--stop-after", type=int, default=0)
     args = parser.parse_args()

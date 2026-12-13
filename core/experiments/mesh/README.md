@@ -199,6 +199,7 @@ rehearse resume  --attempt 1
 rehearse switch  --attempt 2 --stop-after 1
 rehearse resume  --attempt 2
 rehearse check   --attempt 2
+rehearse restart --attempt 2
 ```
 
 Use a quiet fixture. Finish deployments and transfers before preparing.
@@ -209,7 +210,8 @@ retry. The second stops immediately after installing the first participant.
 Once the commit is durable, use `resume`. Reverting that decision could let
 the old authority and the new authority diverge. Keep the legacy database
 and original binary through the rehearsal. Use `rehearse check` to check the
-active digest. A new `verify-cluster update` would install a different daemon.
+active digest. The restart check repeats the simultaneous DNS and mesh
+restart on every participant under continuous DNS and HTTP probes. A new `verify-cluster update` would install a different daemon.
 
 This experiment requires a pinned group of existing servers. It refuses to
 change membership, version, backup destination or sealing keys. The local

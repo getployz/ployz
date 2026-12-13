@@ -160,7 +160,8 @@ pub(crate) async fn serve_with(
         () = shutdown.cancelled() => return Ok(DnsExit::Stopped),
         exit = tick.until_exit(fixture.keeper,&listeners) => return Ok(exit),
     };
-    let serving = shutdown.child_token();
+    let mesh = shutdown.child_token();
+    let serving = CancellationToken::new();
     let answers = Answers::loaded(session.inputs.build(), spec.local_subnet);
     let handler = Handler::new(answers.clone(), upstreams);
     let (udp, tcp) = listeners.sockets()?;
@@ -172,23 +173,26 @@ pub(crate) async fn serve_with(
     #[cfg(not(test))]
     let dedicated = true;
     if dedicated {
-        tasks.spawn(run_mesh(spec.mesh, serving.clone()));
+        tasks.spawn(run_mesh(spec.mesh, mesh.clone()));
     }
-    let server = run_server(handler, udp, tcp, serving.clone());
-    tokio::pin!(server);
-    let (finished, result) = tokio::select! {
-        served = &mut server => (true,served.map(|()| DnsExit::Stopped)),
-        followed = session.follow(&answers,fixture.membership,&shutdown) => {
-            (false,followed.map(|()| DnsExit::Stopped))
-        }
-        exit = tick.until_exit(fixture.keeper, &listeners) => (false,Ok(exit)),
+    let watch = async {
+        let reason = tokio::select! {
+            result = session.follow(&answers,fixture.membership,&mesh) => result.map(|()| DnsExit::Stopped),
+            exit = tick.until_exit(fixture.keeper, &listeners) => Ok(exit),
+        };
+        mesh.cancel();
+        tasks.join_all().await;
+        serving.cancel();
+        reason
     };
-    serving.cancel();
-    if !finished {
-        server.await?;
-    }
-    tasks.join_all().await;
-    result
+    let serve = async {
+        let result = run_server(handler, udp, tcp, serving.clone()).await;
+        mesh.cancel();
+        result
+    };
+    let (reason, served) = tokio::join!(watch, serve);
+    served?;
+    reason
 }
 
 async fn run_mesh(mesh: super::spec::MeshEndpoint, stop: CancellationToken) {
