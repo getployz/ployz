@@ -11,10 +11,7 @@ use std::{
 
 use bollard::{
     exec::StartExecResults,
-    models::{
-        ContainerCreateBody, ExecConfig as DockerExecConfig, Ipam, IpamConfig, MountType,
-        NetworkCreateRequest,
-    },
+    models::{ContainerCreateBody, ExecConfig as DockerExecConfig, MountType},
     query_parameters::{
         CreateContainerOptionsBuilder, RemoveContainerOptionsBuilder,
         RenameContainerOptionsBuilder, StartContainerOptions,
@@ -28,6 +25,7 @@ use ployz_core::{
 };
 use tokio_util::sync::CancellationToken;
 
+use super::test_support::{cleanup_ployz_network, ensure_ployz_network};
 use super::*;
 
 use crate::test_dir::TestDir;
@@ -134,7 +132,7 @@ async fn l3_061_default_spec_creates_and_removes_from_docker_and_machine_db() {
         .unwrap();
     let docker = LocalDocker::connect().unwrap();
     let runtime = ContainerRuntime::new(docker.clone(), specs.clone());
-    let created_network = ensure_ployz_network(&docker.client).await;
+    let created_network = ensure_ployz_network(&docker.client, None).await;
     let machine_id = MachineId::random();
     let service_id = ServiceId::random();
     let service_name = ServiceName::parse("default-api").unwrap();
@@ -316,7 +314,7 @@ async fn update_limits_changes_a_running_container_in_place() {
         .unwrap();
     let docker = LocalDocker::connect().unwrap();
     let runtime = ContainerRuntime::new(docker.clone(), specs.clone());
-    let created_network = ensure_ployz_network(&docker.client).await;
+    let created_network = ensure_ployz_network(&docker.client, None).await;
     let machine_id = MachineId::random();
     let service_id = ServiceId::random();
     let service_name = ServiceName::parse("limited-api").unwrap();
@@ -479,8 +477,8 @@ async fn update_limits_changes_a_running_container_in_place() {
 async fn concurrent_runtime_creates_admit_only_one_last_bridge_endpoint() {
     let _lock = DOCKER_NETWORK_LOCK.lock().await;
     let docker = LocalDocker::connect().unwrap();
-    let created_network = ensure_small_ployz_network(&docker.client).await;
-    if !created_network {
+    let created_network = ensure_ployz_network(&docker.client, Some("10.210.0.2/32")).await;
+    if created_network.is_none() {
         return;
     }
     let root = TestDir::new("ployzd-docker-observer");
@@ -547,7 +545,7 @@ async fn l3_062_full_spec_reaches_docker_and_machine_db() {
         .unwrap();
     let docker = LocalDocker::connect().unwrap();
     let runtime = ContainerRuntime::new(docker.clone(), specs.clone());
-    let created_network = ensure_ployz_network(&docker.client).await;
+    let created_network = ensure_ployz_network(&docker.client, None).await;
     let machine_id = MachineId::random();
     let metadata = fs::metadata(&root.0).unwrap();
     let uid = metadata.uid();
@@ -745,68 +743,6 @@ async fn l3_062_full_spec_reaches_docker_and_machine_db() {
     cleanup_ployz_network(&docker.client, created_network).await;
 }
 
-async fn ensure_ployz_network(docker: &Docker) -> bool {
-    match docker
-        .inspect_network(crate::network::DOCKER_NETWORK_NAME, None)
-        .await
-    {
-        Ok(_) => false,
-        Err(bollard::errors::Error::DockerResponseServerError {
-            status_code: 404, ..
-        }) => {
-            docker
-                .create_network(NetworkCreateRequest {
-                    name: crate::network::DOCKER_NETWORK_NAME.into(),
-                    ..Default::default()
-                })
-                .await
-                .unwrap();
-            true
-        }
-        Err(error) => panic!("failed to inspect Ployz Docker network: {error}"),
-    }
-}
-
-async fn ensure_small_ployz_network(docker: &Docker) -> bool {
-    match docker
-        .inspect_network(crate::network::DOCKER_NETWORK_NAME, None)
-        .await
-    {
-        Ok(_) => false,
-        Err(bollard::errors::Error::DockerResponseServerError {
-            status_code: 404, ..
-        }) => {
-            docker
-                .create_network(NetworkCreateRequest {
-                    name: crate::network::DOCKER_NETWORK_NAME.into(),
-                    ipam: Some(Ipam {
-                        config: Some(vec![IpamConfig {
-                            subnet: Some("10.211.0.0/30".into()),
-                            ip_range: Some("10.211.0.2/32".into()),
-                            gateway: Some("10.211.0.1".into()),
-                            ..Default::default()
-                        }]),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                })
-                .await
-                .unwrap();
-            true
-        }
-        Err(error) => panic!("failed to inspect Ployz Docker network: {error}"),
-    }
-}
-
-async fn cleanup_ployz_network(docker: &Docker, created: bool) {
-    if created {
-        docker
-            .remove_network(crate::network::DOCKER_NETWORK_NAME)
-            .await
-            .unwrap();
-    }
-}
-
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn machine_local_volume_lifecycle_preserves_identity_and_labels() {
@@ -863,25 +799,7 @@ async fn container_creation_uses_bind_named_and_tmpfs_mounts() {
         .unwrap();
     let docker = LocalDocker::connect().unwrap();
     let runtime = ContainerRuntime::new(docker.clone(), specs);
-    let created_network = match docker
-        .client
-        .inspect_network(crate::network::DOCKER_NETWORK_NAME, None)
-        .await
-    {
-        Ok(_) => false,
-        Err(error) if crate::docker_image::is_not_found(&error) => {
-            docker
-                .client
-                .create_network(NetworkCreateRequest {
-                    name: crate::network::DOCKER_NETWORK_NAME.into(),
-                    ..Default::default()
-                })
-                .await
-                .unwrap();
-            true
-        }
-        Err(error) => panic!("inspect test network: {error}"),
-    };
+    let created_network = ensure_ployz_network(&docker.client, None).await;
     let published_port = unused_address().port();
     let machine_id = MachineId::random();
     let logical_name =
@@ -1054,13 +972,7 @@ async fn container_creation_uses_bind_named_and_tmpfs_mounts() {
         .await
         .unwrap();
     runtime.volumes().remove_volume(&name, false).await.unwrap();
-    if created_network {
-        docker
-            .client
-            .remove_network(crate::network::DOCKER_NETWORK_NAME)
-            .await
-            .unwrap();
-    }
+    cleanup_ployz_network(&docker.client, created_network).await;
 
     assert!(
         mounts

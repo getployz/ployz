@@ -1,4 +1,4 @@
-//! Stateful fake-Docker support for Volume tests.
+//! Docker fixtures for lifecycle, streaming and Volume tests.
 
 #![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
 
@@ -27,6 +27,48 @@ use super::*;
 #[cfg(test)]
 use ployz_core::{Machine, MachineGateway};
 use ployz_core::{MachineId, ResolvedServiceSpec, VolumeSource};
+
+/// # Panics
+///
+/// If Docker cannot inspect or create the test bridge.
+pub async fn ensure_ployz_network(docker: &Docker, range: Option<&str>) -> Option<String> {
+    use bollard::models::{Ipam, IpamConfig, NetworkCreateRequest};
+    let name = crate::network::DOCKER_NETWORK_NAME;
+    match docker.inspect_network(name, None).await {
+        Ok(_) => return None,
+        Err(error) if crate::docker_image::is_not_found(&error) => {}
+        Err(error) => panic!("inspect test network: {error}"),
+    }
+    let network = docker
+        .create_network(NetworkCreateRequest {
+            name: name.into(),
+            ipam: Some(Ipam {
+                config: Some(vec![IpamConfig {
+                    subnet: Some("10.210.0.0/24".into()),
+                    ip_range: range.map(str::to_owned),
+                    gateway: Some("10.210.0.1".into()),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .await
+        .expect("create test network");
+    Some(network.id)
+}
+
+/// # Panics
+///
+/// If Docker cannot remove the test's own bridge.
+pub async fn cleanup_ployz_network(docker: &Docker, created: Option<String>) {
+    if let Some(id) = created {
+        docker
+            .remove_network(&id)
+            .await
+            .expect("remove test network");
+    }
+}
 
 pub type StopHook = Box<dyn Fn(&str) + Send>;
 

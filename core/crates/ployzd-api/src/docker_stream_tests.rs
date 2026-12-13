@@ -7,51 +7,20 @@ use std::{sync::Arc, time::Duration};
 use futures_util::StreamExt;
 use ployz_core::{
     ContainerId, ExecConfig, ExecOptions, ExecRequestFrame, ExecResponseFrame, LiveLogTarget,
-    LogBody, LogEntry, LogsOptions, MachineName, MachineRpcClient, OpaquePayload, TailLogsRequest,
-    op,
+    LogBody, LogEntry, LogsOptions, MachineRpcClient, OpaquePayload, TailLogsRequest, op,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream};
 use tonic::{Request, Status, transport::Server};
 
 use ployz_core::{ContainerKind, Namespace, ResolvedServiceSpec};
+use ployzd_core::docker::test_support::{cleanup_ployz_network, ensure_ployz_network};
 use ployzd_core::docker::{ContainerRuntime, LocalDocker, MachineSpecStore};
 use ployzd_core::test_dir::TestDir;
 
 static DOCKER_NETWORK_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const TEST_GATEWAY: ployz_core::MachineGateway =
     ployz_core::MachineGateway(std::net::Ipv4Addr::new(10, 210, 0, 1));
-
-async fn ensure_ployz_network(docker: &bollard::Docker) -> bool {
-    match docker
-        .inspect_network(ployzd_core::network::DOCKER_NETWORK_NAME, None)
-        .await
-    {
-        Ok(_) => false,
-        Err(bollard::errors::Error::DockerResponseServerError {
-            status_code: 404, ..
-        }) => {
-            docker
-                .create_network(bollard::models::NetworkCreateRequest {
-                    name: ployzd_core::network::DOCKER_NETWORK_NAME.into(),
-                    ..Default::default()
-                })
-                .await
-                .unwrap();
-            true
-        }
-        Err(error) => panic!("failed to inspect Ployz Docker network: {error}"),
-    }
-}
-
-async fn cleanup_ployz_network(docker: &bollard::Docker, created: bool) {
-    if created {
-        docker
-            .remove_network(ployzd_core::network::DOCKER_NETWORK_NAME)
-            .await
-            .unwrap();
-    }
-}
 
 fn fixture_spec(service_id: &ServiceId, service_name: &ServiceName) -> ResolvedServiceSpec {
     serde_json::from_value(serde_json::json!({
@@ -1447,31 +1416,13 @@ async fn accept_docker_request(listener: &tokio::net::TcpListener) -> tokio::net
 async fn l3_015_through_l3_024_exec_and_l3_069_logs_cross_the_real_docker_endpoint() {
     let _lock = DOCKER_NETWORK_LOCK.lock().await;
     let root = TestDir::new("ployzd-docker-observer");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let mut machine_store = ployzd_core::machine::LocalMachineStore::open(&root.0).unwrap();
-    machine_store
-        .enroll(ployz_core::EnrollRequest {
-            role: ployz_core::EnrollAs::Founder {
-                initial_policy: Default::default(),
-                name: MachineName::parse("stream-test").unwrap(),
-                cluster_network: "10.210.0.0/16".parse().unwrap(),
-                public_ip: None,
-                advertised_endpoints: vec![ployz_core::AdvertisedEndpoint(address)],
-                grant: None,
-            },
-            wireguard_mtu: None,
-            pinned: Default::default(),
-        })
-        .unwrap();
-    let machine = machine_store.record().machine().unwrap().clone();
-    let machine_store = ployzd_core::machine::RecordOwner::spawn(machine_store).unwrap();
     let specs = MachineSpecStore::open(root.0.join("machine.db"))
         .await
         .unwrap();
     let docker = LocalDocker::connect().unwrap();
     let runtime = ContainerRuntime::new(docker.clone(), specs);
-    let created_network = ensure_ployz_network(&docker.client).await;
+    let created_network = ensure_ployz_network(&docker.client, None).await;
+    let (machine, _device, address, server) = device_exec_server(&root, runtime.clone()).await;
     let service_id = ServiceId::random();
     let service_name = ServiceName::parse("stream-api").unwrap();
     let mut spec = fixture_spec(&service_id, &service_name);
@@ -1483,7 +1434,7 @@ async fn l3_015_through_l3_024_exec_and_l3_069_logs_cross_the_real_docker_endpoi
     let created = runtime
         .lifecycle()
         .create_for_test(
-            &machine.id,
+            &machine.record().id(),
             TEST_GATEWAY,
             ContainerKind::ServiceContainer,
             &Namespace::parse("app").unwrap(),
@@ -1497,12 +1448,6 @@ async fn l3_015_through_l3_024_exec_and_l3_069_logs_cross_the_real_docker_endpoi
         .await
         .unwrap();
 
-    let api = MachineApi::from_local(crate::machine_api::MachineService::over(
-        ployzd_core::machine::LocalMachine::new(machine_store)
-            .with_containers(Some(runtime.clone())),
-    ));
-    let server =
-        tokio::spawn(Server::builder().serve_with_incoming(api, TcpListenerStream::new(listener)));
     let mut client = MachineRpcClient::connect(format!("http://{address}"))
         .await
         .unwrap();
