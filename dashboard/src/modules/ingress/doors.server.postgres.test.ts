@@ -227,7 +227,6 @@ const owning = (routes: Route[], domains: Route[] = routes): typeof storeViews =
   ? { domains: domains.map((route) => ({ ...route, service: "shop" })) }
   : noOwners({ query });
 
-/** What the switch asks a person to confirm: the generated names it moves and the custom domains that stay. */
 const review = async (to: "public" | "tunnel") => {
   const { preview } = await run(switchAsked(ORG, to));
   return { moves: preview.hostnames, kept: preview.kept, zone: preview.zone, hostedName: preview.hostedName };

@@ -245,7 +245,6 @@ export const runtimeRowOpSchema = Schema.Union([
 
 export type RuntimeRowOp = typeof runtimeRowOpSchema.Type;
 
-/** The hub snapshot and each tab keep the same last good row through an incomplete observation. */
 export function runtimeRowAfter(op: RuntimeRowOp, held: RuntimeCollectionRow | undefined): RuntimeRow | undefined {
   if (op.op === "del") return undefined;
   if (op.op === "put") {

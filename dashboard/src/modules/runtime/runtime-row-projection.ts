@@ -159,7 +159,6 @@ export function rowOpsForBrowser(ops: readonly RowOp[], derived: () => MachineDe
   });
 }
 
-/** Keep the snapshot a new tab receives when it attaches to the hub. */
 export function applyBrowserOps(rows: Map<string, RuntimeRow>, ops: readonly RuntimeRowOp[]) {
   for (const op of ops) {
     const key = runtimeRowKey(op);

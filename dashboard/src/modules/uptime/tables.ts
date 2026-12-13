@@ -217,7 +217,6 @@ export const uptimeResultHourly = pgTable(
   ],
 );
 
-/** Deleting a Service's Applied State row deletes its uptime check. */
 export const uptimeForgetServicesTrigger = {
   table: "config_applied",
   name: "uptime_check_forget_services",

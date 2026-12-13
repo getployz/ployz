@@ -59,10 +59,6 @@ const storeTriggers = [
   analyticsForgetEnvironmentsTrigger,
 ];
 
-/**
- * Check the Store before changing Cloud tables. Serialize the Cloud migration and the triggers
- * with other opens, so a failed installation rolls both back.
- */
 const attachChangeLog = (mode: "open" | "migrate") => Effect.gen(function* () {
   const database = yield* Database;
   yield* database.transaction(Effect.gen(function* () {
