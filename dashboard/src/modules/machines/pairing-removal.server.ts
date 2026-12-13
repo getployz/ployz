@@ -59,11 +59,6 @@ const foundingClaimLive = Effect.fn("PairingRemoval.foundingClaimLive")(function
   return live !== undefined;
 });
 
-/** A founding claim no token can finish, which the next Enroll drops before it plans a first server, unless that server made it. */
-export const isDeadFoundingClaim = Effect.fn("PairingRemoval.isDeadFoundingClaim")(function* (pairing: Pairing) {
-  return pairing.founderMachineId === null && pairing.removalStartedAt === null && !(yield* foundingClaimLive(pairing));
-});
-
 /**
  * How a removal treats an unfounded pairing's founding claim. `deadClaimOnly` (Enroll) removes the pairing only once no
  * token can finish the claim, keeping the Organization's tokens. `releaseClaim` (Reset, whose user confirmed the claiming

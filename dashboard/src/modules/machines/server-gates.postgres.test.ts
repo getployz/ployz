@@ -12,7 +12,6 @@ import { loadNamespaceDataLoss, removeNamespace } from "#/modules/machines/names
 import { requestServerDrain } from "#/modules/machines/server-drain.server";
 import { planKeyedServerPolicyChange, requestServerPolicyChange } from "#/modules/machines/server-policy.server";
 import { requestServerWebTraffic } from "#/modules/machines/server-web-traffic.server";
-import { mintMachineEnrollment } from "#/modules/machines/enrollment.server";
 import { SupportStaff, supportStaffOf } from "#/modules/organization/access.server";
 import { forgetServerFromDashboard } from "#/modules/operations/operations.server";
 import { provideServerAccess } from "#/modules/machines/server-access.server";
@@ -65,8 +64,6 @@ const gates: ReadonlyArray<readonly [string, Gated, string | RegExp, ReadonlyArr
   ["removeNamespace", (actor) => removeNamespace(actor, { organizationSlug: SLUG, namespace: "stray", confirmDataLoss: [] }) as never, "Error: Service not found: ployz/CloudStore", []],
   ["enqueueMachineRemove", (actor) => enqueueMachineRemove(actor, at) as never, "Error: Service not found: ployz/OrganizationRuntime", []],
   ["forgetServerFromDashboard", (actor) => forgetServerFromDashboard(caller(actor.userId), MACHINE as never, "forget", undefined) as never, "Error: Service not found: ployz/OrganizationRuntime", []],
-  ["mintMachineEnrollment", (actor) => mintMachineEnrollment(actor, { organizationSlug: SLUG }).pipe(
-    Effect.provideService(OrganizationRuntime, offlineCluster)) as never, /^\{"token":"pmet_[\w-]+","expiresAt":"[^"]+","ingressClosed":false\}$/, []],
   ["server_upgrade_policy_set", (actor) => runCommand(caller(actor.userId), "server_upgrade_policy_set", { automatic: true }, { approved: null, key: null }) as never, JSON.stringify({ ok: true, output: { channel: "stable", automatic: true } }), ["server/upgrade.requested"]],
 ];
 

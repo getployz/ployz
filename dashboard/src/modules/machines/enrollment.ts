@@ -25,12 +25,6 @@ export const CliMintMachineEnrollmentInput = Schema.Struct({
 export type CliMintMachineEnrollmentInput =
   typeof CliMintMachineEnrollmentInput.Type;
 
-export const MintMachineEnrollmentInput = Schema.Struct({
-  organizationSlug: StrictOrganizationSlug,
-});
-
-export type MintMachineEnrollmentInput = typeof MintMachineEnrollmentInput.Type;
-
 export const ReadMachineEnrollmentInput = Schema.Struct({
   organizationId: OrganizationId,
   id: Schema.String.check(Schema.isUUID()),

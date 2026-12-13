@@ -15,11 +15,11 @@ import {
 import { organizationPairing as schemaOrganizationPairing } from "#/modules/runtime/tables";
 import type { Actor } from "#/modules/identity/actor";
 import { requireAccess, requireAccessById } from "#/modules/organization/access.server";
-import { Ployz, PloyzProviderError, type PloyzSdkError, type PloyzSession, ployzVersion, predatesSealing, RpcError } from "#/modules/runtime/ployz.server";
+import { Ployz, PloyzProviderError, type PloyzSdkError, type PloyzSession, predatesSealing, RpcError } from "#/modules/runtime/ployz.server";
 import { compareVersions, releaseLine } from "#/modules/server-upgrade/server-upgrade";
 import { ClusterOutOfTime, clusterRead, OrganizationRuntime, SESSION_CLOSE_CLUSTER_MS, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { PostHog } from "#/modules/analytics/posthog.server";
-import { ENROLLMENT_TOKEN_TTL_MS, JoinApprovalRequired, MANAGEMENT_CAPABILITY_LENGTH, registerRequestFromEnrollmentIdentity, setupReportAccepted, setupReportProperties, type SetupReport, waitForFounder, type EnrollmentIdentity, type EnrollmentCallback, type EnrollmentCallbackSealing, type CliMintMachineEnrollmentInput, type MintMachineEnrollmentInput, type CliResetPendingEnrollmentInput, type EnrollResponse, type ReadMachineEnrollmentInput, type ResetPendingEnrollmentInput } from "#/modules/machines/enrollment";
+import { ENROLLMENT_TOKEN_TTL_MS, JoinApprovalRequired, MANAGEMENT_CAPABILITY_LENGTH, registerRequestFromEnrollmentIdentity, setupReportAccepted, setupReportProperties, type SetupReport, waitForFounder, type EnrollmentIdentity, type EnrollmentCallback, type EnrollmentCallbackSealing, type CliMintMachineEnrollmentInput, type CliResetPendingEnrollmentInput, type EnrollResponse, type ReadMachineEnrollmentInput, type ResetPendingEnrollmentInput } from "#/modules/machines/enrollment";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { joinCode } from "#/modules/machines/join-code.server";
 import {
@@ -198,16 +198,6 @@ const issueEnrollmentToken = Effect.fn("MachineEnrollment.issue")(
       properties: { source },
     });
     return { ...issued, ingressClosed };
-  },
-);
-
-/** The dashboard's install line: one token for one Server, which joins only under its own approval. */
-export const mintMachineEnrollment = Effect.fn("MachineEnrollment.mint")(
-  function* (actor: Actor, input: MintMachineEnrollmentInput) {
-    const { organization } = yield* authorizeEnrollmentOrganization(actor, input);
-    yield* refuseBehindCluster(organization.id, ployzVersion());
-    const { token, expiresAt, ingressClosed } = yield* issueEnrollmentToken(actor, input, "dashboard");
-    return { token, expiresAt: expiresAt.toISOString(), ingressClosed };
   },
 );
 
