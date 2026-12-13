@@ -1684,12 +1684,8 @@ impl RuntimeRows {
     }
 
     /// The current rows, with the Services, build concurrency and join times they derive.
-    ///
-    /// # Errors
-    ///
-    /// Returns when the view does not serialize.
     #[napi(ts_return_type = "RuntimeView")]
-    pub fn view(&self) -> Result<serde_json::Value> {
+    pub fn view(&self) -> serde_json::Value {
         let rows = self.rows();
         let view = rows.view();
         let incomplete: Vec<_> = [
@@ -1712,7 +1708,7 @@ impl RuntimeRows {
             .machines()
             .filter_map(|row| Some((row.machine.id, row.joined_at()?)))
             .collect();
-        to_json(&serde_json::json!({
+        serde_json::json!({
             "entry": view.entry(),
             "at": view.at(),
             "machines": view.machines().collect::<Vec<_>>(),
@@ -1723,7 +1719,7 @@ impl RuntimeRows {
             "services": view.services(),
             "effective_build_concurrency": effective_build_concurrency,
             "joined_at": joined_at,
-        }))
+        })
     }
 
     fn rows(&self) -> std::sync::MutexGuard<'_, ployz_core::RuntimeRows> {

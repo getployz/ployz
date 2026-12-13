@@ -13,7 +13,7 @@ use crate::boundary::{from_js, invalid_argument, rpc_to_napi, to_json, whole_num
 /// `published` listed after the compiled tools.
 ///
 /// # Errors
-/// Returns an error when the catalog fails to encode.
+/// Returns `invalid_argument` when a published command is malformed.
 #[napi(
     ts_return_type = "{ title: string; description: string; instructions: string; tools: ToolDef[] }"
 )]
@@ -21,7 +21,7 @@ pub fn agent_tools(
     #[napi(ts_arg_type = "readonly PublishedCommand[]")] published: serde_json::Value,
 ) -> Result<serde_json::Value> {
     let published: Vec<tools::PublishedCommand> = from_js(published).map_err(invalid_argument)?;
-    to_json(&serde_json::json!({
+    Ok(serde_json::json!({
         "title": tools::TITLE,
         "description": tools::DESCRIPTION,
         "instructions": tools::INSTRUCTIONS,
@@ -50,7 +50,7 @@ pub fn agent_start(
         reason = "whole numbers first, as `from_js`"
     )]
     let (step, state) = tools::start(&tool, whole_numbers(input), &place, &call_key, &published);
-    turn(&step, &state)
+    Ok(turn(&step, &state))
 }
 
 /// Resume a call with the answers to its last step, in order: `{ step, state }`.
@@ -65,7 +65,7 @@ pub fn agent_resume(
     let state: tools::State = from_js(state).map_err(invalid_argument)?;
     let answers: Vec<Answer> = from_js(answers).map_err(invalid_argument)?;
     let (step, state) = tools::resume(state, answers.into_iter().map(Into::into).collect());
-    turn(&step, &state)
+    Ok(turn(&step, &state))
 }
 
 /// Decode `{ ask: CloudQuery }` or `{ act: Act }` in full.
@@ -80,8 +80,8 @@ pub fn agent_cloud_call(
     to_json(&call)
 }
 
-fn turn(step: &tools::Step, state: &tools::State) -> Result<serde_json::Value> {
-    to_json(&serde_json::json!({ "step": step, "state": state }))
+fn turn(step: &tools::Step, state: &tools::State) -> serde_json::Value {
+    serde_json::json!({ "step": step, "state": state })
 }
 
 #[napi]
