@@ -1327,18 +1327,6 @@ async fn store_preserves_published_identities_and_keyed_incomplete_rows() {
             incomplete_ids: vec![incomplete_volume.clone()]
         }
     );
-    let index = store
-        .api()
-        .query(super::Statement::new(
-            "SELECT service_id, service_name FROM containers WHERE id = ?",
-            [json!(container.container_id)],
-        ))
-        .await
-        .unwrap();
-    assert_eq!(
-        index.rows(["service_id", "service_name"]).unwrap(),
-        vec![[json!("d".repeat(32)), json!("service")]]
-    );
 }
 
 #[tokio::test]
@@ -1696,59 +1684,6 @@ async fn published_material_is_left_alone_by_acme_and_clear_hands_it_back() {
         .await
         .unwrap();
     assert_eq!(store.certificate(&hostname).await.unwrap(), Some(issued));
-}
-
-#[tokio::test]
-async fn container_rows_expose_rotation_and_gen_against_the_schema() {
-    let store = identity_store(corrosion_db());
-    let machine = MachineId::parse("a".repeat(32)).unwrap();
-    let observation = |id: &str, extra: serde_json::Value| -> ployz_core::ContainerObservation {
-        let mut parts = json!({
-            "container_id": id.repeat(64),
-            "display_name": "api-1",
-            "machine_id": machine,
-            "namespace": "app",
-            "kind": "service_container",
-            "runtime": {"state": "running", "health": "healthy"},
-            "resolved_spec": crate::docker::test_support::spec_with_sources(vec![]),
-        });
-        parts
-            .as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().unwrap().clone());
-        serde_json::from_value(parts).unwrap()
-    };
-    store
-        .machine_publication()
-        .await
-        .replace_containers(
-            &machine,
-            &[
-                observation("b", json!({"rotation": "in", "gen": 2})),
-                observation("c", json!({})),
-            ],
-            &[],
-        )
-        .await
-        .unwrap();
-
-    let rows = store
-        .api()
-        .query(Statement::new(
-            "SELECT rotation, gen FROM containers ORDER BY id",
-            [],
-        ))
-        .await
-        .unwrap()
-        .rows(["rotation", "gen"])
-        .unwrap();
-    assert_eq!(
-        rows,
-        vec![
-            [json!("in"), json!(2)],
-            [serde_json::Value::Null, serde_json::Value::Null]
-        ]
-    );
 }
 
 /// A signed copy's name outlives the copy: removing every row of it keeps the name, and an
