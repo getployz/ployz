@@ -14,8 +14,11 @@ ployz deploy
 ```
 
 Without a [mirror](mirror-a-volume.md) on `web-2`, the deploy refuses the move and `db` keeps
-running on `web-1`. In Ployz Cloud, **Move** shows such a server as **No mirror** and
-doesn't let you pick it.
+running on `web-1`.
+
+In Ployz Cloud, open the volume, choose **Move to…**, then pick the server with the mirror.
+Review the new volume name, the downtime limit and whether to keep a mirror on the original
+server. Choose **Move**, then **Deploy** and confirm the changes.
 
 The service stops for about the time of one mirror pull, up to `--max-downtime` (20 s by default).
 If the new copy fails before it serves, the deploy starts the old one again. If `web-2` stops
@@ -70,30 +73,19 @@ A [drain](../servers/manage-servers.md#services-with-a-volume) doesn't move a se
 volume. It leaves the service where it is and says so. Move each one with `ployz service move`, then
 deploy, before or after the drain.
 
-If you staged a mirror change before the move, the next deploy refuses it: the change was made for
-the server the volume left. Discard it, edit the volume's mirrors again and deploy.
-
 ## The old copy a move leaves
 
-The old server keeps a read-only copy, like `data-web-1`, under **Elsewhere**. It serves nothing
-and never refreshes.
+After a service move, check the volume mounted by the service. For example, moving `db`
+from `web-1` to `web-2` can leave `data` read-only on `web-1` and start `db` with
+`data-2` on `web-2`. The old volume shows **Not in use**. It receives no further writes.
+If you chose to keep a mirror on `web-1`, that mirror follows `data-2` and is a separate
+copy.
 
-- Its × deletes it right away, after you click **Delete**. Its data waits in that server's
-  [trash](volumes.md#get-deleted-data-back) for 7 days.
-- Restoring its last point into a new volume is turned off in this version. See
-  [Restore a volume](restore-a-volume.md).
+Use `ployz volume inspect data` and `ployz volume inspect data-2` to check both volumes.
+For a move that leaves an old copy in a mirror slot, follow the cleanup command Ployz
+prints. Keep its `--if-old-copy` flag. It prevents removing a slot that has since become a
+mirror.
 
-A new mirror deletes old copies on other servers first, and Details says so.
-
-`ployz volume move`, `release`, `restore`, `mirror`, `mirror rm` and `sync --full` each start a run
-in Ployz Cloud and print its id. Add `--wait` to wait for it to finish. A volume takes one run at a
-time, and none while a deploy runs in its environment. `ployz volume runs data` lists what ran on
-the volume and how it ended. `ployz volume release data` stops a mirror that's still running.
-
-If a run stops partway or a command is refused, see
+For a move started with `ployz volume move`, use `ployz volume runs data` to see how
+the Cloud run ended. If a run stops partway or a command is refused, see
 [Troubleshooting volumes](../troubleshooting/volumes.md).
-
-## Good to know
-
-- **Old copies from earlier moves stay.** A copy a move left before this version is still under
-  **Elsewhere**, and you can restore from it or delete it.

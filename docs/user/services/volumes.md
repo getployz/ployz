@@ -166,15 +166,12 @@ again. A
 
 The services that mount the volume stop until the server is back. Nothing moves to another
 server on its own, and neither the CLI nor Ployz Cloud [moves](move-a-volume.md) a volume while
-its server is down: that server may still be writing to it. With a mirror, the volume's
-**Copies** says "web-1 is not answering", which changes are lost, like "Changes after 10:36
-lost", and that the mirror can take over once web-1 is forgotten. Under **Live**, web-1 reads **Not answering** instead of
-**Live**. It names no time: Ployz doesn't know when web-1 stopped.
+its server is down. It may still be writing to the volume. Check **Mirrors** for the last
+point each mirror received. Changes the writer made after that point can be lost in a failover.
 
 1. Wait if web-1 is coming back. When it answers again, its services start and nothing is lost.
 2. If it's gone for good, an owner or admin
    [forgets it](../servers/manage-servers.md#forget-a-server-that-is-gone) on its server page.
-   Copies links there.
 3. Fail over to the mirror:
 
    ```sh
@@ -274,8 +271,8 @@ It asks first, names the point it starts from, and says that anything the silent
 after it may be lost. It refuses while the server it moved to still answers. If no answer comes
 back, run it again: it sends the same signed Start anyway. Deploy next. While web-2 is away,
 a deploy holds back only the services that mount a volume web-2 may hold, and deploys the rest.
-A mirror the silent server holds from before the move shows under **Copies** as an old copy, not
-as a mirror.
+A copy on the silent server from before the move can be out of date. Check **Mirrors**
+after it reconnects.
 
 A failover and Start anyway take a service that mounts one managed volume. A service on two or
 more is refused before anything is signed.
@@ -372,36 +369,14 @@ snapshot and confirms. Cancel when it asks for your passkey and nothing changes.
 
 ## Copies
 
-A volume's copies are the places its data lives besides the server that writes it. With Ployz
-Cloud a volume can have a mirror, a read-only copy on a second server that refreshes on every
-deploy and every 15 minutes. A move leaves an old copy on the server it left. Open the volume and
-look under **Copies**. An old copy never refreshes, so it doesn't protect the data. Each server
-records which of its copies is a mirror and which is an old copy, so a mirror made with
-`ployz volume mirror` refreshes like any other, and a move from the CLI leaves an old copy too. A
-mirror's age turns amber with a **⚠** once it is more than an hour old. Copies lists a mirror only
-while its server reports it; see [Mirror a volume](mirror-a-volume.md).
+Open **Mirrors** to check where a managed volume's data lives. Each server reports the
+copy it holds. If a server can't report its copy, wait for it to answer before deciding
+what to keep.
 
-Copies names the server that holds the volume only when a server says so: the one that reports
-the writable copy, or a server that isn't answering whose last report held it. Ployz keeps a
-silent server's last report until the server answers again or is forgotten. When no server says
-it holds the volume, or two do, Copies doesn't guess. It says it can't tell which server holds
-the volume, names the servers it is waiting on or the ones that each report holding it, and
-offers no change to the volume's copies until that is settled. While any server's report is on
-its way, Copies offers no way to forget a server.
-
-When the server that holds the volume answers but can't report its copy, Copies says so, like
-"web-1 can't report this copy" or "web-1 needs a newer Ployz", and offers no Forget: web-1 is
-up, and still holds the volume.
-
-Under **Live**, the primary reads **Live** only while its server reports it writable. During a
-move, while writes pause on the server it leaves, it reads **Read-only**. A server whose Ployz is
-behind the latest release reads **Needs a newer Ployz**. One that can't report the copy for
-another reason reads **Can't report this copy**.
-
-Copy changes, like a new mirror or a restore, go out with your next deploy. **Redeploy** on a past
-deployment ships what that deployment froze, so it leaves them staged and says **Copies wait for
-Deploy**. A restore that failed is taken back, and that deployment can't be redeployed. Restore
-again instead.
+A [mirror](mirror-a-volume.md) pulls changes from the volume's writer every 15 minutes.
+You can add, refresh or remove a mirror without a deploy. An
+[old copy left by a move](move-a-volume.md#the-old-copy-a-move-leaves) stays at the
+point when the service moved.
 
 A restore, or discarding one, is refused with "A Deploy or restore is starting. Try again." while
 a deploy in the same environment is starting. Once a deploy has taken a restore, you can't discard
@@ -409,8 +384,8 @@ the restore until that deploy ends.
 
 ## Move a volume
 
-`ployz volume move data --to web-2` moves a volume and the service that mounts it to another
-server. See [Move a volume](move-a-volume.md).
+For a service with one container writing a managed volume, mirror the volume on the
+destination, stage the service move and deploy. See [Move a volume](move-a-volume.md).
 
 ## When a volume has no writer
 
@@ -453,11 +428,10 @@ When the surviving copy is a mirror of a service's volume, fail over to it with
 `ployz volume failover` instead, see [When its server goes down](#when-its-server-goes-down). While one of your servers is offline, the deploy can't tell whether that
 server holds the writer, so it names that server instead and suggests no restore. See
 [When its server goes down](#when-its-server-goes-down).
-If several servers hold copies, it names them. Keep the newest. In Ployz Cloud, the volume's
-**Copies** shows whether each is a mirror or an old copy. Delete an old copy with the × on its
-row, and a mirror with **Remove mirror**. The error prints
-no `ployz volume mirror rm` line for them, because such a line run later could delete a copy that
-has since become the mirror. A volume that is [mid-move](../troubleshooting/volumes.md#a-move-failed-partway) blocks its service too, and names the
+If several servers hold copies, it names them. Keep the newest. Review each copy in
+**Mirrors** before [removing a mirror](mirror-a-volume.md#remove-a-mirror) or following
+the [cleanup instructions for an old copy](move-a-volume.md#the-old-copy-a-move-leaves).
+A volume that is [mid-move](../troubleshooting/volumes.md#a-move-failed-partway) blocks its service too, and names the
 `ployz volume release` line that stops the move. A move that stopped before its first snapshot
 has nothing to release, so it names the `ployz volume move` line that runs the move again.
 Without Ployz Cloud, the error for several copies says to keep the newest, remove each other
