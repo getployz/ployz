@@ -224,11 +224,11 @@ test ! -e "$1/decision.json"
         self.shell(ABORT, self.attempt)
 
     def unchanged(self):
-        def serving(data):
-            # ImageIngest::shutdown drops the transient transfer helper on any daemon stop.
+        def without_ingest_helper(data):
             return [r for r in data.splitlines() if not r.endswith(b" ployz-unregistry")]
 
-        if serving(self.shell(IDENTITY)) != serving((self.operator / self.id).read_bytes()):
+        before = (self.operator / self.id).read_bytes()
+        if without_ingest_helper(self.shell(IDENTITY)) != without_ingest_helper(before):
             raise RuntimeError(f"{self.node['name']} changed workload, key or dataset")
 
 

@@ -9,7 +9,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
     net::SocketAddr,
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::Path,
 };
 
@@ -30,7 +30,7 @@ pub struct Plan {
 
 #[derive(Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct Ready {
+struct Ready {
     plan: String,
     machine: String,
     shared: String,
@@ -46,12 +46,36 @@ enum Decision {
 
 #[derive(Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct Signed<T> {
+struct Signed<T> {
     body: T,
     signature: Signature,
 }
 
-pub fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
+pub fn run(cmd: &str, dir: &Path) -> Result<()> {
+    let lock = File::open(dir)?;
+    let meta = lock.metadata()?;
+    ensure!(
+        meta.is_dir() && meta.permissions().mode() & 0o077 == 0,
+        "use a private directory"
+    );
+    lock.try_lock().context("directory already in use")?;
+    if cmd == "init" {
+        println!("{}", serde_json::to_string(&init(dir)?)?);
+        return Ok(());
+    }
+    let plan = Plan::load(dir)?;
+    match cmd {
+        "prepare" => plan.prepare(dir),
+        "commit" => plan.decide(dir, true),
+        "abort" => plan.decide(dir, false),
+        "install" => plan.install(dir),
+        "provision" => crate::catalog::provision(dir, &plan),
+        "check" => plan.verify_active(dir),
+        _ => anyhow::bail!("unknown command"),
+    }
+}
+
+fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
 
@@ -64,11 +88,11 @@ fn checkpoint(edge: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn sync(dir: &Path) -> Result<()> {
+fn sync(dir: &Path) -> Result<()> {
     Ok(File::open(dir)?.sync_all()?)
 }
 
-pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path.parent().context("missing parent")?;
     let tmp = dir.join(".writing");
     let mut f = OpenOptions::new()
@@ -90,7 +114,7 @@ pub fn key(dir: &Path) -> Result<SecretKey> {
     Ok(SecretKey::from_bytes(bytes.as_slice().try_into()?))
 }
 
-pub fn init(dir: &Path) -> Result<EndpointId> {
+fn init(dir: &Path) -> Result<EndpointId> {
     let path = dir.join("identity");
     if !path.try_exists()? {
         ensure!(
@@ -158,7 +182,6 @@ impl Plan {
                 }),
             "roster changed"
         );
-        // This digest represents the frozen, server-local authority record.
         let local: Member = read(&dir.join("local.json"))?;
         ensure!(local == *machine, "wrong local machine");
         let old_hash = hash(&fs::read(&old)?);
@@ -167,13 +190,13 @@ impl Plan {
         Ok(Ready {
             plan: self.digest()?,
             machine: machine.id.clone(),
-            shared: source::shared(db)?,
+            shared: source::shared_fact_digest(db)?,
             original: hash(&serde_json::to_vec(&(old_hash, authority))?),
             import: hash(&fs::read(db)?),
         })
     }
 
-    pub fn prepare(&self, dir: &Path) -> Result<()> {
+    fn prepare(&self, dir: &Path) -> Result<()> {
         let staged = dir.join("staged.db");
         let receipt = dir.join("ready.json");
         ensure!(
@@ -231,8 +254,7 @@ impl Plan {
         Ok(())
     }
 
-    // Only the supervised customer CLI calls this function. The caller holds the directory lock.
-    pub fn decide(&self, dir: &Path, commit: bool) -> Result<()> {
+    fn decide(&self, dir: &Path, commit: bool) -> Result<()> {
         let signer = key(dir)?;
         ensure!(
             signer.public() == self.customer,
@@ -264,7 +286,7 @@ impl Plan {
         checkpoint("decided")
     }
 
-    pub fn install(&self, dir: &Path) -> Result<()> {
+    fn install(&self, dir: &Path) -> Result<()> {
         let path = dir.join("decision.json");
         let decided = path.try_exists()?;
         let signed: Signed<Decision> = read(&if decided {
@@ -306,7 +328,7 @@ impl Plan {
         Ok(())
     }
 
-    pub fn verify_frozen(&self, dir: &Path) -> Result<()> {
+    pub(crate) fn verify_frozen(&self, dir: &Path) -> Result<()> {
         self.verify_active(dir)?;
         let signed: Signed<Decision> = read(&dir.join("decision.json"))?;
         let Decision::Commit(receipts) = signed.body else {

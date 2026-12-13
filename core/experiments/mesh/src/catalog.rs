@@ -117,7 +117,7 @@ pub(crate) fn stage(db: &Connection, plan: &Plan, owner: &str) -> Result<()> {
 
 /// The decision and its import stay immutable. Never recreate the live
 /// catalog after it has started accepting writes.
-pub fn provision(dir: &Path, plan: &Plan) -> Result<()> {
+pub(crate) fn provision(dir: &Path, plan: &Plan) -> Result<()> {
     plan.verify_active(dir)?;
     let owner = &plan.own(dir)?.member.id;
     let live = dir.join(DATABASE);

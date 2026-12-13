@@ -51,9 +51,7 @@ const WITHDRAWALS: &str = "
     UNION SELECT 'cluster', key FROM cluster__crsql_pks WHERE key NOT IN (SELECT key FROM cluster)
     UNION SELECT 'certificate', hostname FROM certificates__crsql_pks WHERE hostname NOT IN (SELECT hostname FROM certificates)";
 
-// Version clocks are local to each replica. The frozen recovery file keeps
-// them. Agreement is over effective values, durable membership and deletions.
-pub fn shared(path: &Path) -> Result<String> {
+pub(crate) fn shared_fact_digest(path: &Path) -> Result<String> {
     let db = readonly(path)?;
     let removed = if db.table_exists(None, "withdrawals")? {
         "SELECT kind,name FROM withdrawals"
@@ -79,8 +77,6 @@ pub(crate) fn stage(
     id: &str,
     plan: &crate::cutover::Plan,
 ) -> Result<()> {
-    // All files here are private to the original server. No local key or raw
-    // service spec goes into a receipt or publication.
     let mut db = Connection::open_in_memory()?;
     let uri = url::Url::from_file_path(source.canonicalize()?)
         .map_err(|_| anyhow::anyhow!("source must be an absolute path"))?;
@@ -92,7 +88,7 @@ pub(crate) fn stage(
     let image = db.serialize(rusqlite::MAIN_DB)?;
     fs::write(path, &*image)?;
     ensure!(
-        shared(path)? == shared(source)?,
+        shared_fact_digest(path)? == shared_fact_digest(source)?,
         "shared rows changed on import"
     );
     ensure!(
