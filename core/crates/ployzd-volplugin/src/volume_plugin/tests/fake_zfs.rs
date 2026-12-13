@@ -86,6 +86,11 @@ name=${{0##*/}}
 printf '%s %s\n' "$name" "$*" >> '{commands}'
 # props/pools, when a test writes it, stands for the Pools in place of the given ones.
 if [ "$name" = zpool ]; then
+  if [ "$1" = sync ]; then
+    [ ! -e '{props}/fail-sync' ] || exit 1
+    if [ -d '{props}/pending/'"$2" ]; then cp -R '{props}/pending/'"$2" '{props}/'; fi
+    exit 0
+  fi
   # A label scan finds what props/importable lists, and otherwise says so on stderr as ZFS does.
   if [ "$1" = import ]; then
     if [ -e '{props}/importable' ]; then cat '{props}/importable'; else echo 'no pools available to import' >&2; fi

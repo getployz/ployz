@@ -51,6 +51,19 @@ pub(super) struct PoolStorage {
 }
 
 impl VolumeStorage {
+    /// A completed fsync can still be in the ZFS intent log. A zero from
+    /// written@ only rules out newer writes after the pool commits them.
+    pub(super) async fn written_since(&self, dataset: &str, snapshot: &str) -> Result<bool> {
+        let property = format!("written@{snapshot}");
+        let query = &["get", "-Hp", "-o", "value", &property, dataset];
+        if self.zfs(query).await?.trim() != "0" {
+            return Ok(true);
+        }
+        let (pool, _) = dataset.split_once('/').ok_or("missing pool in dataset")?;
+        checked_command(&self.pool.zpool, &["sync", pool]).await?;
+        Ok(self.zfs(query).await?.trim() != "0")
+    }
+
     /// Grows the Pool for `commitment` after opting a managed Pool out of periodic trim.
     /// Growth counts live data only: a Pool that holds the request only once its Trash is
     /// emptied keeps its size and refuses, saying what the Trash holds, since a backing

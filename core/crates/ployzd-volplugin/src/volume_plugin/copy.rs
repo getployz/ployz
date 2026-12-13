@@ -16,8 +16,8 @@ use crate::{
 use axum::{Json, extract::State};
 use ployz_core::{
     CopyPlan, CopyRefusal, CopyTransition, DockerVolumeName as WireName, RpcError, SendSource,
-    SendStream, SetVolumeCopyRefused, SlotRole, SnapshotName, TrashPlace, VolumeCopy, VolumeGen,
-    WantedCopy, error_chain::inline,
+    SendStream, SetVolumeCopyRefused, SlotRole, TrashPlace, VolumeCopy, VolumeGen, WantedCopy,
+    error_chain::inline,
 };
 
 use super::{
@@ -246,24 +246,6 @@ impl VolumeStorage {
         }
     }
 
-    async fn written_since(
-        &self,
-        dataset: &str,
-        snapshot: &SnapshotName,
-    ) -> Result<bool, RpcError> {
-        let written = self
-            .zfs(&[
-                "get",
-                "-Hp",
-                "-o",
-                "value",
-                &format!("written@{snapshot}"),
-                dataset,
-            ])
-            .await?;
-        Ok(written.trim() != "0")
-    }
-
     async fn copy_inspect(&self, name: &WireName) -> Result<Copy, RpcError> {
         let Some(scope) = self.scope(name).await? else {
             return Ok(None);
@@ -297,7 +279,11 @@ impl VolumeStorage {
             .await?
             .iter()
             .any(|snapshot| snapshot.name == request.target);
-        if taken && self.written_since(&root_name, &request.target).await? {
+        if taken
+            && self
+                .written_since(&root_name, request.target.as_str())
+                .await?
+        {
             return Err(self
                 .refuse_found(
                     &scope,
@@ -352,7 +338,7 @@ impl VolumeStorage {
         {
             let take = match snapshots.first() {
                 None => true,
-                Some(newest) => self.written_since(&root, &newest.name).await?,
+                Some(newest) => self.written_since(&root, newest.name.as_str()).await?,
             };
             if take {
                 self.z(&["snapshot", &format!("{root}@{}", request.snapshot)])

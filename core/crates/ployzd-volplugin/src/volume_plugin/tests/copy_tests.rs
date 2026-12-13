@@ -433,6 +433,8 @@ async fn the_cut_converges_after_a_failure_at_every_step() {
 async fn the_cut_refuses_a_root_written_after_an_existing_target() {
     let test = test_dir();
     let (socket, server) = writer(&test, &[("f-1", 13), ("w-1-1", 11)]);
+    set_property(&test, ROOT, "written@f-1", "0");
+    set_property(&test, &format!("pending/{ROOT}"), "written@f-1", "4096");
 
     let reply = post(
         &socket,
@@ -526,6 +528,26 @@ async fn a_run_snapshot_is_skipped_when_nothing_was_written_since_the_newest() {
     .await;
     assert_eq!(reply.pointer("/Ok/newest/name"), Some(&json!("w-1-2")));
     assert!(effects(&commands(&test)).is_empty());
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_run_snapshot_keeps_a_write_still_in_the_log() {
+    let test = test_dir();
+    let (socket, server) = writer(&test, &[("w-1-2", 12)]);
+    set_property(&test, ROOT, "written@w-1-2", "0");
+    set_property(&test, &format!("pending/{ROOT}"), "written@w-1-2", "4096");
+
+    let request = json!({"name": "data", "snapshot": "w-1-3"});
+    let unavailable = test.0.join("props/fail-sync");
+    fs::write(&unavailable, "").unwrap();
+    let refused = post(&socket, "/Volume.Copy.Snapshot", request.clone()).await;
+    assert!(refused.get("Err").is_some(), "{refused}");
+    assert_eq!(snapshot_names(&test, ROOT), ["w-1-2"]);
+
+    fs::remove_file(unavailable).unwrap();
+    let reply = post(&socket, "/Volume.Copy.Snapshot", request).await;
+    assert_eq!(reply.pointer("/Ok/newest/name"), Some(&json!("w-1-3")));
     server.abort();
 }
 

@@ -140,10 +140,7 @@ impl VolumeStorage {
         let mut unwritten = None;
         let mut written_after_kept = Vec::new();
         for kept in listed.iter().filter(|s| request.keep.contains(&s.point)) {
-            if self
-                .written_since_name(&root.dataset.name, &kept.name)
-                .await?
-            {
+            if self.written_since(&root.dataset.name, &kept.name).await? {
                 written_after_kept.push(kept.point);
             } else {
                 unwritten = unwritten.or(Some(kept.point));
@@ -200,7 +197,7 @@ impl VolumeStorage {
                 .any(|listed| listed.name == snapshot && listed.point.get() == point.guid);
             since.push(if !here {
                 Since::Elsewhere
-            } else if self.written_since_name(&dataset.name, &snapshot).await? {
+            } else if self.written_since(&dataset.name, &snapshot).await? {
                 Since::Written
             } else {
                 Since::Quiet
@@ -407,7 +404,7 @@ impl VolumeStorage {
             let newest = self.listed(&dataset.name).await?.into_iter().next();
             let written = match &newest {
                 Some(newest) if newest.name == hourly => false,
-                Some(newest) => self.written_since_name(&dataset.name, &newest.name).await?,
+                Some(newest) => self.written_since(&dataset.name, &newest.name).await?,
                 None => true,
             };
             if written
@@ -506,20 +503,6 @@ impl VolumeStorage {
                 "{dataset} carries an unreadable usedbysnapshots {value:?}"
             ))
         })
-    }
-
-    async fn written_since_name(&self, dataset: &str, snapshot: &str) -> Result<bool> {
-        let written = self
-            .zfs(&[
-                "get",
-                "-Hp",
-                "-o",
-                "value",
-                &format!("written@{snapshot}"),
-                dataset,
-            ])
-            .await?;
-        Ok(written.trim() != "0")
     }
 }
 
