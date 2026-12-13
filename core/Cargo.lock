@@ -4827,7 +4827,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "hex",
- "hickory-proto",
  "iroh",
  "ployz-core",
  "rusqlite",

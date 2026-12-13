@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from continuity import observe
-from verify import BINARY, COPY, CORE, PUBLIC, VERIFY, Machine
+from verify import BINARY, COPY, CORE, VERIFY, Machine, fixture
 
 ROOT = "/var/lib/ployz/mesh"
 DAEMON = CORE / "target/debug/ployzd"
@@ -189,15 +189,6 @@ test ! -e "$1/decision.json"
     def wanted(self):
         return (self.operator / "candidate").read_text()
 
-    def pin(self):
-        key = json.loads(self.command("init"))
-        public = json.loads(self.run("python3", "-c", PUBLIC + "print(json.dumps(public))", ROOT))
-        if public["id"] != self.id:
-            raise RuntimeError("foreign Machine")
-        addrs = json.loads(self.run("ip", "-j", "-6", "address", "show", "ployz-wg"))
-        [ip] = [i["local"] for i in addrs[0]["addr_info"] if i["scope"] == "global"]
-        return self.id, dict(member=public, mesh=key, addr=f"[{ip}]:7570")
-
     def prepare(self):
         if not self.exists("ready.json"):
             self.run("python3", "-c", COPY, ROOT)
@@ -370,17 +361,9 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     manifest = args.manifest.resolve()
-    run = json.loads(manifest.read_text())
-    if not (manifest.is_relative_to(CORE / ".verify") and run["state"] == "ready"
-            and Path(run["manifest"]).resolve() == manifest and run["provider"] == "incus"
-            and len(run["machines"]) in [2, 4] and "cloud" not in run and not run.get("powered_off")
-            and all(m["daemon"]["source"] == "checkout" for m in run["machines"])
-            and 0 <= args.stop_after < len(run["machines"])):
-        raise ValueError("use a disposable local 2- or 4-Machine Incus checkout fixture")
-    backend = VERIFY["provider"](run, VERIFY["Commands"](run))
-    owner = backend.incus("project", "get", backend.project, "user.ployz.verify.run", project="default")
-    if owner.stdout.decode().strip() != run["id"]:
-        raise ValueError("wrong Incus project")
+    run, backend = fixture(manifest)
+    if not 0 <= args.stop_after < len(run["machines"]):
+        raise ValueError("stop after fewer than all participants")
     operator = manifest.parent / f"operator-{args.attempt}"
     operator.mkdir(exist_ok=True)
     with (manifest.parent / "pilot.lock").open("a") as lock:

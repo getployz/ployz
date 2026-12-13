@@ -142,7 +142,6 @@ pub fn provision(dir: &Path, plan: &Plan) -> Result<()> {
             "different catalog binding"
         );
     } else {
-        db.execute_batch("DROP TABLE IF EXISTS addresses;")?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         cutover::write(&marker, binding.as_bytes())?;
     }

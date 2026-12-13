@@ -39,16 +39,16 @@ cargo test --locked --manifest-path experiments/mesh/Cargo.toml --test cutover -
 python3 experiments/mesh/verify.py "$VERIFY_CLUSTER_MANIFEST"
 ```
 
-The Python driver accepts only a disposable two-Machine Incus run from
+The Python driver accepts disposable two- or four-Machine Incus checkout runs from
 `scripts/verify-cluster`. It makes a SQLite backup on each Machine and works on
-the backup. It never writes to the original database. The test keeps temporary
-data inside the disposable VMs until the verify run is torn down.
+the backup. It leaves the original database and running services alone.
+Temporary data stays inside the disposable VMs until teardown.
 
 The operator and each Machine generate separate keys. The supervised local
 channel pins the operator public key, the roster, and one fresh mesh key per
 Machine. No existing Machine key leaves its owner. The import keeps the local
-cluster rows, certificate bodies, Machine declarations and withdrawals. It
-derives a service address list with Ployz's serving and signed-name predicates.
+cluster rows, certificate bodies, Machine declarations and withdrawals. The
+installed DNS process derives service addresses from the catalog.
 Each participant builds and validates the catalog before signing. It imports
 redacted container rows and volume observations. A listed volume with the
 0.x empty-object marker remains incomplete. Any other unreadable volume
@@ -68,33 +68,6 @@ from preparation. The copy-only rehearsal simulates that freeze. The live
 fixture below gates activation on the actual test Machines. Neither can
 recover a lost operator journal. Reconcile any disagreement under supervision
 before deciding.
-
-## Shadow DNS
-
-Use a verify-server lab with a project named `lab`, environment `production`
-and an nginx service named `web` with a replica on each Machine. With the
-lab CLI, use `project new lab`, `service add web --image nginx:1.29-alpine`,
-`set web.replicas=2` and `deploy --yes`. The rehearsal starts two shadow
-processes, compares fully qualified A answers with the live container
-resolver, stops one daemon, checks HTTP directly to each workload and
-partitions the VMs. It kills the receiving mesh process while isolated,
-reconnects, restarts the sender after withdrawal and restores the observation.
-Finally it restarts the daemon and stops both shadow processes.
-
-Waypost binds one endpoint per fresh identity. The lab publishes the
-container ID, namespace, service, address and signed admission flag. It
-keeps observed name protections locally and republishes them. No
-observation grants trust. Each change wakes a rebuild of a small answer
-table. A local SIGHUP reads a new observation file. An incomplete listing
-retains a listed key, and a complete omission withdraws it.
-
-This experiment serves only on `127.0.0.1:15153`. It demonstrates replication,
-local persistence and the ownership boundary. It has no production DNS
-listener, caller-relative names, route carry, reachability filter, Caddy
-configuration writer, certificate channel or live Docker publisher. The
-withdrawal stimulus uses an observation copy so it never removes a workload.
-A missing initialized store needs supervised recovery. An older copy of
-the same store with reused sequence numbers requires separate detection.
 
 ## Can each writer refresh its own mirrors?
 

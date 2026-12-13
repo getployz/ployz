@@ -3620,7 +3620,6 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "hex",
- "hickory-proto",
  "iroh",
  "ployz-connect",
  "ployz-core",

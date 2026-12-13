@@ -27,10 +27,6 @@ fn main() -> Result<()> {
         "install" => plan.install(dir),
         "provision" => ployz_mesh_lab::catalog::provision(dir, &plan),
         "check" => plan.verify_active(dir),
-        "serve" => tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?
-            .block_on(ployz_mesh_lab::mesh::serve(&plan, dir)),
         _ => anyhow::bail!("unknown command"),
     }
 }

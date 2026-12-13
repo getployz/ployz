@@ -1,16 +1,8 @@
-//! Translate a frozen replica locally and derive the address-only shadow inventory.
-use anyhow::{Context, Result, ensure};
-use ployz_core::{
-    ContainerObservation, KeptNames, service_containers, serving_containers, signed_view,
-};
+use anyhow::{Result, ensure};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    path::Path,
-};
+use std::{collections::BTreeMap, fs, path::Path};
 
 #[derive(Serialize, Deserialize, Debug, Eq, PartialEq)]
 pub struct Member {
@@ -18,17 +10,6 @@ pub struct Member {
     pub public_key: [u8; 32],
     pub subnet: String,
 }
-
-#[derive(Serialize, Deserialize, Debug, Clone, Eq, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct Address {
-    pub namespace: String,
-    pub service: String,
-    pub ip: std::net::Ipv4Addr,
-    pub signed: bool,
-}
-
-pub type Inventory = BTreeMap<String, Option<String>>;
 
 pub fn hash(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
@@ -106,12 +87,7 @@ pub(crate) fn stage(
     db.execute("ATTACH ?1 AS old", [format!("{uri}?mode=ro")])?;
     let tx = db.transaction()?;
     crate::catalog::stage(&tx, plan, id)?;
-    tx.execute_batch("CREATE TABLE addresses(id TEXT PRIMARY KEY, address TEXT NOT NULL);")?;
     tx.execute_batch(&format!("CREATE TABLE withdrawals AS {WITHDRAWALS}"))?;
-    let addresses = inventory(source, id)?;
-    for (key, value) in &addresses {
-        tx.execute("INSERT INTO addresses VALUES (?1,?2)", (key, value))?;
-    }
     tx.commit()?;
     let image = db.serialize(rusqlite::MAIN_DB)?;
     fs::write(path, &*image)?;
@@ -123,72 +99,5 @@ pub(crate) fn stage(
         roster(path)? == roster(source)?,
         "membership changed on import"
     );
-    ensure!(seed(path)? == addresses, "inventory changed on import");
     Ok(())
-}
-
-pub fn seed(path: &Path) -> Result<Inventory> {
-    let db = readonly(path)?;
-    Ok(db
-        .prepare("SELECT id,address FROM addresses")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?)
-}
-
-pub fn protections(path: &Path) -> Result<Vec<String>> {
-    strings(
-        &readonly(path)?,
-        "SELECT key FROM cluster WHERE key LIKE 'signed-service:%'",
-    )
-}
-
-pub fn inventory(path: &Path, id: &str) -> Result<Inventory> {
-    let db = readonly(path)?;
-    let mut kept = KeptNames::default();
-    let guards = strings(&db, "SELECT key FROM cluster")?;
-    kept.keep_keys(guards.iter().map(String::as_str));
-    let mut copies = Vec::new();
-    let mut owners = BTreeSet::new();
-    for row in db
-        .prepare("SELECT id, machine_id, container FROM containers")?
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?
-    {
-        let (key, owner, text) = row?;
-        let copy: ContainerObservation =
-            serde_json::from_str(&text).context("unreadable copy, keep the old baseline")?;
-        ensure!(
-            copy.machine_id.to_string() == owner && copy.container_id.to_string() == key,
-            "misattributed copy"
-        );
-        if owner == id {
-            owners.insert(copy.container_id);
-        }
-        copies.push(copy);
-    }
-    kept.keep_signed(&copies);
-    let services = service_containers(copies);
-    let admitted = signed_view(&services, &kept);
-    let mut inventory = Inventory::new();
-    for serving in serving_containers(&admitted) {
-        let copy = serving.as_observation();
-        if owners.contains(&copy.container_id) {
-            let addr = Address {
-                namespace: copy.namespace.to_string(),
-                service: copy.resolved_spec.name.to_string(),
-                ip: serving.address().0,
-                signed: copy.signed(),
-            };
-            inventory.insert(
-                copy.container_id.to_string(),
-                Some(serde_json::to_string(&addr)?),
-            );
-        }
-    }
-    Ok(inventory)
 }
