@@ -234,11 +234,24 @@ async fn stays_silent_until_the_first_projection_load() {
         "answered before any projection was loaded"
     );
 
+    let stale = harness.cluster.hold_query(CONTAINERS, 1);
     harness.cluster.restart();
+    stale.wait().await;
+    harness
+        .publish(&[sent_out(replica_observations(2).pop().unwrap())])
+        .await;
+    let current = harness.cluster.hold_query(CONTAINERS, 1);
+    stale.wait().await;
+    tokio::time::timeout(SETTLE, current.wait()).await.unwrap();
+    assert!(
+        recv(&early, SILENCE).await.is_none(),
+        "served a withdrawn address at startup"
+    );
+    current.wait().await;
     let queued = recv(&early, SETTLE)
         .await
         .expect("the queued query is answered after load");
-    assert_eq!(a_records(&queued).len(), 2);
+    assert_eq!(a_records(&queued).len(), 1);
     assert!(
         harness
             .keeper

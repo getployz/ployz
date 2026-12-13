@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use futures_util::StreamExt;
+use futures_util::{FutureExt as _, StreamExt};
 use ployz_core::MachineId;
 use tokio::{
     signal::unix::{SignalKind, signal},
@@ -242,8 +242,7 @@ impl Session {
     ) -> io::Result<Option<(Answers, Connection)>> {
         loop {
             match self.connect().await {
-                Ok((connection, snapshot)) => {
-                    self.inputs.load(snapshot);
+                Ok(connection) => {
                     let answers = Answers::loaded(self.inputs.build(), local_subnet);
                     return Ok(Some((answers, connection)));
                 }
@@ -294,8 +293,7 @@ impl Session {
                     return Ok(());
                 }
                 match self.connect().await {
-                    Ok((connection, snapshot)) => {
-                        self.inputs.load(snapshot);
+                    Ok(connection) => {
                         answers.replace(self.inputs.build())?;
                         keeper.status("serving after reconnecting to Corrosion")?;
                         self.backoff.reset();
@@ -310,28 +308,33 @@ impl Session {
         }
     }
 
-    async fn connect(&self) -> Result<(Connection, Snapshot), Attempt> {
+    async fn connect(&mut self) -> Result<Connection, Attempt> {
         let token_stamp = FileStamp::of(&self.endpoint.token_file);
         let token = read_token(&self.endpoint.token_file).map_err(|_| Attempt::NoToken)?;
         let replicated = ReplicatedStore::new(ApiClient::new(self.endpoint.api, &token)?);
-        let (changes, kept, snapshot) = subscribe_then_snapshot(&replicated).await?;
+        let mut changes = replicated.subscribe_container_changes().await?;
+        let mut kept = replicated.subscribe_signed_service_changes().await?;
+        self.inputs.load(load_snapshot(&replicated).await?);
+        // Catch up once before serving queued queries. A busy table must not block startup.
+        if changes.changed().now_or_never().transpose()?.is_some()
+            || kept.changed().now_or_never().transpose()?.is_some()
+        {
+            self.inputs.load(load_snapshot(&replicated).await?);
+        }
         let view_shutdown = CancellationToken::new();
         let machines =
             MachineAddresses::start(replicated.clone(), self.refresh, view_shutdown.clone());
         let admin = AdminClient::new(&self.endpoint.admin_socket);
-        Ok((
-            Connection {
-                replicated,
-                changes,
-                kept,
-                machines,
-                admin,
-                token,
-                token_stamp,
-                view_shutdown,
-            },
-            snapshot,
-        ))
+        Ok(Connection {
+            replicated,
+            changes,
+            kept,
+            machines,
+            admin,
+            token,
+            token_stamp,
+            view_shutdown,
+        })
     }
 
     async fn pause(&mut self, shutdown: &CancellationToken) -> bool {
@@ -340,15 +343,6 @@ impl Session {
             () = shutdown.cancelled() => false,
         }
     }
-}
-
-async fn subscribe_then_snapshot(
-    replicated: &ReplicatedStore,
-) -> Result<(Subscription, Subscription, Snapshot), CorrosionError> {
-    let changes = replicated.subscribe_container_changes().await?;
-    let kept = replicated.subscribe_signed_service_changes().await?;
-    let snapshot = load_snapshot(replicated).await?;
-    Ok((changes, kept, snapshot))
 }
 
 async fn load_snapshot(replicated: &ReplicatedStore) -> Result<Snapshot, CorrosionError> {
