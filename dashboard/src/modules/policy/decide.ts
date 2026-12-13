@@ -32,8 +32,6 @@ export type Lands = "reads" | "store" | "organization" | { readonly environment:
 
 /** Who a caller is, by its credential: you, signed in (`full`), an agent acting for you, or a token a pipeline holds (`ci`). */
 export type Kind = "full" | "agent" | "ci";
-export const KINDS: ReadonlyArray<Kind> = ["full", "agent", "ci"];
-
 export const kindOf = (who: Pick<Who, "credential" | "via">): Kind =>
   throughAgent(who) ? "agent" : who.credential?.kind === "token" ? "ci" : "full";
 

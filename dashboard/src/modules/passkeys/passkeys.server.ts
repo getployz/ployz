@@ -52,13 +52,6 @@ const member = Effect.fn("Passkeys.member")(function* (actor: Actor, organizatio
   return { organizationId: access.organization.id };
 });
 
-/** Whether this person has filed a passkey, which every Organization page waits on. */
-export const hasPasskey = Effect.fn("Passkeys.has")(function* (userId: string) {
-  const { drizzle } = yield* Database;
-  const [row] = yield* drizzle.select({ code: passkey.code }).from(passkey).where(eq(passkey.userId, userId)).limit(1);
-  return row !== undefined;
-});
-
 export const filedPasskey = (row: { credentialId: string; algorithm: PasskeyKey["algorithm"]; publicKey: string; account: string }, rp: Passkey["relying_party"]): Passkey => ({
   credential_id: row.credentialId,
   public_key: { algorithm: row.algorithm, key: row.publicKey },
