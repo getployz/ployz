@@ -26,6 +26,9 @@ impl ReplicatedStore {
         &self,
         ids: &[MachineId],
     ) -> Result<BTreeSet<MachineId>, Error> {
+        if ids.is_empty() {
+            return Ok(BTreeSet::new());
+        }
         let mut removed = BTreeSet::new();
         let rows = self
             .api
