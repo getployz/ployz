@@ -239,6 +239,36 @@ async fn stays_silent_until_the_first_projection_load() {
 }
 
 #[tokio::test]
+async fn dns_starts_while_build_observations_keep_changing() {
+    let harness = Harness::new();
+    harness.publish_replicas(2).await;
+    let store = harness.cluster.store();
+    let mut peer = machine(1);
+    store.publish_local_machine(&peer).await.unwrap();
+    let mut held = harness.cluster.hold_query(CONTAINERS, 1);
+    let shutdown = CancellationToken::new();
+    let process = harness.spawn(&shutdown);
+    let building = async {
+        loop {
+            held.wait().await;
+            peer.runtime.building = Some(!peer.runtime.building.unwrap_or_default());
+            store.publish_local_machine(&peer).await.unwrap();
+            let next = harness.cluster.hold_query(CONTAINERS, 1);
+            held.wait().await;
+            held = next;
+        }
+    };
+    tokio::select! {
+        () = building => unreachable!(),
+        () = async {
+            harness.wait_for_answers(&[Ipv4Addr::new(10, 210, 1, 1), Ipv4Addr::new(10, 210, 1, 2)]).await;
+            shutdown.cancel();
+            assert_eq!(process.await.unwrap().unwrap(), DnsExit::Stopped);
+        } => {}
+    }
+}
+
+#[tokio::test]
 async fn a_copy_sent_out_leaves_the_answers() {
     let harness = Harness::new();
     harness.publish_replicas(3).await;

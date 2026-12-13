@@ -234,9 +234,7 @@ impl Session {
             version: None,
         };
         session.update_paths().await;
-        while session.version.is_none() {
-            session.reload().await?;
-        }
+        session.reload().await?;
         Ok(session)
     }
 
@@ -279,19 +277,15 @@ impl Session {
         if self.version.as_ref() == Some(&version) {
             return Ok(false);
         }
-        let Some(snapshot) = self.snapshot_at(&version).await? else {
-            return Ok(false);
+        let first = self.store.dns_snapshot().await?;
+        let observed = self.store.stamp().await?;
+        let (kept, containers, cluster) = if version == observed {
+            first
+        } else {
+            self.store.dns_snapshot().await?
         };
-        self.version = Some(version);
-        Ok(self.inputs.load(snapshot))
-    }
-
-    async fn snapshot_at(&self, version: &[i64]) -> Result<Option<Snapshot>, CorrosionError> {
-        let (kept, containers, cluster) = self.store.dns_snapshot().await?;
-        if self.store.stamp().await? != version {
-            return Ok(None);
-        }
-        Ok(Some(Snapshot {
+        self.version = Some(observed);
+        Ok(self.inputs.load(Snapshot {
             observations: containers.observations,
             incomplete: containers.incomplete_ids.into_iter().collect(),
             cluster,
