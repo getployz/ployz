@@ -326,11 +326,9 @@ fn bump(db: &Connection) -> Result<()> {
 }
 
 pub fn revision(db: &Connection) -> Result<i64> {
-    Ok(db.query_row(
-        "SELECT revision FROM versions WHERE owner=(SELECT id FROM local)",
-        [],
-        |r| r.get(0),
-    )?)
+    Ok(db
+        .prepare_cached("SELECT revision FROM versions WHERE owner=(SELECT id FROM local)")?
+        .query_row([], |r| r.get(0))?)
 }
 
 pub fn edit<T>(db: &mut Connection, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {

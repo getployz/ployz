@@ -20,7 +20,7 @@ use std::{
 use waypost::Node;
 
 const SAMPLE: Duration = Duration::from_secs(1);
-const REFRESH: Duration = Duration::from_millis(125);
+const REFRESH: Duration = Duration::from_millis(50);
 const MAX_AGE: Duration = Duration::from_secs(5);
 
 #[derive(Default, Serialize, Deserialize)]
@@ -153,6 +153,7 @@ async fn replicate(
         .map(|p| (&p.member, 0))
         .collect::<Vec<_>>();
     let mut tick = tokio::time::interval(REFRESH);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut heartbeat = tokio::time::interval(SAMPLE);
     loop {
         tokio::select! {
