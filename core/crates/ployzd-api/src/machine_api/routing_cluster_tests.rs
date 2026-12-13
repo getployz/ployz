@@ -1,12 +1,9 @@
-use std::{collections::BTreeSet, net::Ipv4Addr};
+use std::net::Ipv4Addr;
 
 use crate::machine_api::MachineProxy;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
-use ployz_core::{
-    FanoutOutcome, FanoutResponse, Machine, MachineId, MachineName, WireGuardPublicKey,
-    encode_grpc_frame, grpc_frames,
-};
+use ployz_core::{Machine, MachineId, MachineName, WireGuardPublicKey};
 use ployzd_core::corrosion::fake_cluster;
 use tokio::{net::TcpListener as TokioTcpListener, sync::oneshot, task::JoinHandle};
 use tokio_stream::wrappers::TcpListenerStream;
@@ -17,10 +14,10 @@ use tonic::{
     transport::{Error as TransportError, Server},
 };
 
-use super::echo_service::EchoService;
+use super::{echo_service::EchoService, proxy_tests::encode_grpc_frame};
 
 #[tokio::test]
-async fn catalog_entry_routes_and_returns_partial_fanout() {
+async fn catalog_entry_routes_one_target_calls() {
     let entry_store = fake_cluster::store();
     let local = machine('1', "entry", "::1");
     let remote = machine('2', "remote", "::ffff:127.0.0.2");
@@ -105,52 +102,8 @@ async fn catalog_entry_routes_and_returns_partial_fanout() {
         opaque
     );
 
-    let mut fanout = request("machines", local.name.as_str(), opaque.clone());
-    fanout
-        .headers_mut()
-        .append("machines", remote.name.as_str().parse().unwrap());
-    let response = Service::<http::Request<Body>>::call(&mut entry, fanout)
-        .await
-        .unwrap();
-    let outcomes = decode_outcomes(response).await;
-    assert_eq!(outcomes.len(), 2);
-    assert_eq!(
-        outcomes
-            .iter()
-            .map(|outcome| outcome.machine_id().unwrap())
-            .collect::<BTreeSet<_>>(),
-        BTreeSet::from([local.id, remote.id])
-    );
-    assert!(outcomes.iter().all(|outcome| {
-        matches!(
-            &outcome.outcome,
-            Some(FanoutOutcome::FramedPayload(payload)) if payload == &opaque
-        )
-    }));
-
     let _ = remote_shutdown.send(());
     remote_server.await.unwrap().unwrap();
-
-    let mut fanout = request("machines", local.name.as_str(), opaque.clone());
-    fanout
-        .headers_mut()
-        .append("machines", remote.name.as_str().parse().unwrap());
-    let outcomes = decode_outcomes(
-        Service::<http::Request<Body>>::call(&mut entry, fanout)
-            .await
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(outcomes.len(), 2);
-    assert!(outcomes.iter().any(|outcome| {
-        outcome.machine_id().unwrap() == local.id
-            && matches!(outcome.outcome, Some(FanoutOutcome::FramedPayload(_)))
-    }));
-    assert!(outcomes.iter().any(|outcome| {
-        outcome.machine_id().unwrap() == remote.id
-            && matches!(outcome.outcome, Some(FanoutOutcome::Failure(_)))
-    }));
-
     for (shutdown, server) in other_targets {
         let _ = shutdown.send(());
         server.await.unwrap().unwrap();
@@ -183,15 +136,6 @@ fn start_target(
         async { _ = shutdown_rx.await },
     ));
     (shutdown, server)
-}
-
-async fn decode_outcomes(response: http::Response<Body>) -> Vec<FanoutResponse> {
-    let merged = response.into_body().collect().await.unwrap().to_bytes();
-    grpc_frames(&merged)
-        .unwrap()
-        .into_iter()
-        .map(|frame| FanoutResponse::decode_grpc_frame(frame).unwrap())
-        .collect()
 }
 
 fn request(header: &str, target: &str, body: Vec<u8>) -> http::Request<Body> {
