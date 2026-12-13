@@ -842,18 +842,13 @@ fn a_command_is_the_wire_tag_of_its_request_except_a_bidi_stream() {
 }
 
 #[test]
-fn the_path_scope_capability_and_fanout_of_every_route_read_from_its_row() {
-    for (route, _, capability, _, scope, shape) in ROWS {
+fn the_path_scope_and_capability_of_every_route_read_from_its_row() {
+    for (route, _, capability, _, scope, _) in ROWS {
         let path = format!("/ployz.rpc.v1.MachineRpc/{route}");
         assert_eq!(capability_of(&path), Some(*capability), "{route}");
         assert_eq!(
             scope_of(&path).map(|scope| format!("{scope:?}")),
             Some((*scope).to_owned()),
-            "{route}"
-        );
-        assert_eq!(
-            supports_fanout(&path),
-            *shape != "BidiStreaming" && *route != "AwaitPeerPullSent",
             "{route}"
         );
     }
@@ -864,7 +859,6 @@ fn the_path_scope_capability_and_fanout_of_every_route_read_from_its_row() {
     ] {
         assert_eq!(capability_of(path), None);
         assert_eq!(scope_of(path), None);
-        assert!(!supports_fanout(path));
     }
 }
 

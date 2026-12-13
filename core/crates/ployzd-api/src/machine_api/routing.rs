@@ -8,16 +8,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use bytes::{Bytes, BytesMut};
-use http_body_util::{BodyExt, Full, StreamBody};
+use http_body_util::BodyExt;
 use ployz_core::{
-    FanoutFailure, FanoutResponse, FramingError, Machine, MachineId, MachineName,
-    ManagementAddress, NameMatches, clear_routing_headers, grpc_frame_length, grpc_frames,
-    resolve_machine_selectors, routing_from_metadata,
+    Machine, MachineId, MachineName, ManagementAddress, NameMatches, clear_routing_headers,
+    routing_from_metadata,
 };
 use thiserror::Error;
-use tokio::sync::mpsc;
-use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 use tonic::{
     Status,
     body::Body,
@@ -43,7 +39,7 @@ use ployz_core::MachineSelectorError as TargetResolutionError;
 use ployz_core::{RoutingMetadataError, RoutingRequest};
 
 /// What a forwarded call needs of its target: where to send it, and how to name it in a
-/// fan-out envelope or a silent target's status. The full Machine record stays in the
+/// silent target's status. The full Machine record stays in the
 /// shared snapshot, so a call in flight pins none of it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct RouteTarget {
@@ -66,7 +62,6 @@ impl From<&Machine> for RouteTarget {
 enum ProxyRoute {
     Local,
     One(RouteTarget),
-    Many(Vec<RouteTarget>),
 }
 
 fn resolve_route(
@@ -83,8 +78,6 @@ fn resolve_route(
                 matches: matches.iter().map(|machine| machine.id).collect(),
             }),
         },
-        RoutingRequest::Many(selectors) => resolve_machine_selectors(visible, selectors)
-            .map(|targets| ProxyRoute::Many(targets.iter().map(RouteTarget::from).collect())),
     }
 }
 
@@ -153,7 +146,7 @@ impl MachineProxy {
     }
 
     /// Where the router finds its targets: the daemon's shared Machines view, so a
-    /// fan-out through this Machine costs no store read per target.
+    /// forwarded call costs no store read.
     #[must_use]
     pub(crate) fn with_machines(mut self, machines: MachineView) -> Self {
         self.machines = Some(machines);
@@ -208,9 +201,6 @@ impl MachineProxy {
             Ok(routing) => routing,
             Err(error) => return invalid_routing(&error),
         };
-        if let Some(refused) = refuse_fanout(&request, &routing) {
-            return refused;
-        }
         match resolve_route(&routing, visible) {
             Ok(route) => self.dispatch(request, route).await,
             Err(error) => route_status(&error, visible).into_http(),
@@ -225,7 +215,6 @@ impl MachineProxy {
         match route {
             ProxyRoute::Local => self.call_local(request).await,
             ProxyRoute::One(target) => self.call_target(request, &target).await,
-            ProxyRoute::Many(targets) => self.call_many(request, targets).await,
         }
     }
 
@@ -277,37 +266,6 @@ impl MachineProxy {
                 target.name
             ),
         )
-    }
-
-    async fn call_many(
-        &self,
-        request: http::Request<Body>,
-        targets: Vec<RouteTarget>,
-    ) -> http::Response<Body> {
-        let (parts, body) = request.into_parts();
-        // ponytail: fan-out requests are bounded control messages; tee the body if a
-        // client-streaming fan-out command is ever added.
-        let request_body = match body.collect().await {
-            Ok(body) => body.to_bytes(),
-            Err(error) => {
-                return ployz_core::caused_status(tonic::Code::InvalidArgument, &error).into_http();
-            }
-        };
-        let (sender, receiver) = mpsc::channel(targets.len().max(1));
-        for target in targets {
-            let request = request_from_parts(&parts, request_body.clone());
-            let proxy = self.clone();
-            let sender = sender.clone();
-            tokio::spawn(
-                async move {
-                    let response = proxy.call_target(request, &target).await;
-                    stream_target(response, target, sender).await;
-                }
-                .in_current_span(),
-            );
-        }
-        drop(sender);
-        grpc_response(receiver)
     }
 
     async fn call_local(&self, request: http::Request<Body>) -> http::Response<Body> {
@@ -414,139 +372,6 @@ fn dial_failed(error: &(dyn std::error::Error + 'static)) -> bool {
         .any(|error| error.is::<tonic::ConnectError>())
 }
 
-fn request_from_parts(parts: &http::request::Parts, body: Bytes) -> http::Request<Body> {
-    let mut request = http::Request::new(Body::new(Full::new(body)));
-    *request.method_mut() = parts.method.clone();
-    *request.uri_mut() = parts.uri.clone();
-    *request.version_mut() = parts.version;
-    *request.headers_mut() = parts.headers.clone();
-    request
-}
-
-async fn stream_target(
-    response: http::Response<Body>,
-    target: RouteTarget,
-    sender: mpsc::Sender<Bytes>,
-) {
-    let (parts, body) = response.into_parts();
-    if let Some(status) = Status::from_header_map(&parts.headers)
-        && status.code() != tonic::Code::Ok
-    {
-        send_failure(&sender, &target, status).await;
-        return;
-    }
-    let mut body = std::pin::pin!(body);
-    let mut buffered = BytesMut::new();
-    let mut sent_payload = false;
-    while let Some(frame) = body.frame().await {
-        let frame = match frame {
-            Ok(frame) => frame,
-            Err(error) => {
-                send_failure(&sender, &target, error).await;
-                return;
-            }
-        };
-        match frame.into_data() {
-            Ok(data) => {
-                buffered.extend_from_slice(&data);
-                loop {
-                    match take_grpc_frame(&mut buffered) {
-                        Ok(Some(frame)) => {
-                            sent_payload = true;
-                            let envelope =
-                                FanoutResponse::success(&target.id, &target.name, frame.to_vec())
-                                    .expect("the extracted bytes are one complete gRPC frame");
-                            if sender
-                                .send(Bytes::from(envelope.encode_grpc_frame()))
-                                .await
-                                .is_err()
-                            {
-                                return;
-                            }
-                        }
-                        Ok(None) => break,
-                        Err(error) => {
-                            send_failure(
-                                &sender,
-                                &target,
-                                ployz_core::caused_status(tonic::Code::Internal, &error),
-                            )
-                            .await;
-                            return;
-                        }
-                    }
-                }
-            }
-            Err(frame) => {
-                if let Ok(trailers) = frame.into_trailers()
-                    && let Some(status) = Status::from_header_map(&trailers)
-                    && status.code() != tonic::Code::Ok
-                {
-                    send_failure(&sender, &target, status).await;
-                    return;
-                }
-            }
-        }
-    }
-    if !buffered.is_empty() {
-        let error = grpc_frames(&buffered).expect_err("an incomplete buffered frame must fail");
-        send_failure(
-            &sender,
-            &target,
-            ployz_core::caused_status(tonic::Code::Internal, &error),
-        )
-        .await;
-    } else if !sent_payload {
-        let _ = sender
-            .send(Bytes::from(
-                FanoutResponse::omission(&target.id, &target.name).encode_grpc_frame(),
-            ))
-            .await;
-    }
-}
-
-fn take_grpc_frame(buffered: &mut BytesMut) -> Result<Option<Bytes>, ployz_core::FramingError> {
-    let length = match grpc_frame_length(buffered) {
-        Ok(length) => length,
-        Err(FramingError::TruncatedHeader | FramingError::TruncatedMessage { .. }) => {
-            return Ok(None);
-        }
-        Err(error) => return Err(error),
-    };
-    Ok(Some(buffered.split_to(length).freeze()))
-}
-
-async fn send_failure(sender: &mpsc::Sender<Bytes>, target: &RouteTarget, status: Status) {
-    let _ = sender
-        .send(Bytes::from(
-            FanoutResponse::failure(&target.id, &target.name, status_failure(status))
-                .encode_grpc_frame(),
-        ))
-        .await;
-}
-
-fn status_failure(status: Status) -> FanoutFailure {
-    FanoutFailure {
-        code: status.code() as u32,
-        message: status.message().to_owned(),
-        details: status.details().to_vec(),
-    }
-}
-
-fn grpc_response(receiver: mpsc::Receiver<Bytes>) -> http::Response<Body> {
-    let stream = ReceiverStream::new(receiver)
-        .map(|bytes| Ok::<_, Infallible>(http_body::Frame::data(bytes)));
-    let mut response = http::Response::new(Body::new(StreamBody::new(stream)));
-    response.headers_mut().insert(
-        http::header::CONTENT_TYPE,
-        http::HeaderValue::from_static("application/grpc"),
-    );
-    response
-        .headers_mut()
-        .insert("grpc-status", http::HeaderValue::from_static("0"));
-    response
-}
-
 impl Service<http::Request<Body>> for MachineProxy {
     type Response = http::Response<Body>;
     type Error = Infallible;
@@ -568,9 +393,6 @@ impl Service<http::Request<Body>> for MachineProxy {
                 Ok(routing) => routing,
                 Err(error) => return Ok(invalid_routing(&error)),
             };
-            if let Some(refused) = refuse_fanout(&request, &routing) {
-                return Ok(refused);
-            }
             match proxy.route(&routing).await {
                 Ok(route) => Ok(proxy.dispatch(request, route).await),
                 Err(status) => Ok(status.into_http()),
@@ -588,21 +410,6 @@ pub(super) fn routing_of(
 
 fn invalid_routing(error: &RoutingMetadataError) -> http::Response<Body> {
     ployz_core::caused_status(tonic::Code::InvalidArgument, error).into_http()
-}
-
-fn refuse_fanout(
-    request: &http::Request<Body>,
-    routing: &RoutingRequest,
-) -> Option<http::Response<Body>> {
-    if !matches!(routing, RoutingRequest::Many(_))
-        || ployz_core::rpc::supports_fanout(request.uri().path())
-    {
-        return None;
-    }
-    Some(
-        Status::invalid_argument("this RPC requires one selected Machine; fan-out is unsupported")
-            .into_http(),
-    )
 }
 
 /// A call to a withdrawn route, refused naming its capability. An older CLI shows this

@@ -1,11 +1,13 @@
 use thiserror::Error;
 use tonic::metadata::{MetadataMap, MetadataValue};
 
-use crate::{FanoutSelector, MachineTarget};
+use crate::MachineTarget;
 
 pub const ONE_TARGET_HEADER: &str = "machine";
 pub const ONE_TARGET_BINARY_HEADER: &str = "machine-bin";
-pub const MANY_TARGETS_HEADER: &str = "machines";
+/// The 0.x fan-out header. A 1.0 Machine refuses any call that carries it, so an older
+/// client's fan-out never runs as a call to the entry Machine alone.
+pub const RETIRED_MANY_TARGETS_HEADER: &str = "machines";
 /// Marks a request that entered the mesh through the Ployz Cloud management tunnel.
 ///
 /// The entry Machine sets it and forwarding keeps it, so the target Machine can apply
@@ -31,13 +33,14 @@ pub fn is_ployz_client(user_agent: &str) -> bool {
 pub enum RoutingRequest {
     Local,
     One(MachineTarget),
-    Many(Vec<FanoutSelector>),
 }
 
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub enum RoutingMetadataError {
-    #[error("both one-target and fan-out routing metadata are set")]
-    ConflictingTargets,
+    #[error(
+        "this Server no longer fans one call out to several Servers: upgrade your Ployz client"
+    )]
+    FanoutRetired,
     #[error("both text and binary one-target routing metadata are set")]
     ConflictingSingleTargets,
     #[error("one-target routing metadata must contain exactly one Machine selector")]
@@ -63,7 +66,6 @@ pub fn apply_one_target(metadata: &mut MetadataMap, target: &MachineTarget) {
 pub fn clear_routing_headers(headers: &mut tonic::codegen::http::HeaderMap) {
     headers.remove(ONE_TARGET_HEADER);
     headers.remove(ONE_TARGET_BINARY_HEADER);
-    headers.remove(MANY_TARGETS_HEADER);
 }
 
 fn is_ascii_graphic(value: &str) -> bool {
@@ -73,15 +75,13 @@ fn is_ascii_graphic(value: &str) -> bool {
 pub fn routing_from_metadata(
     metadata: &MetadataMap,
 ) -> Result<RoutingRequest, RoutingMetadataError> {
+    if metadata.contains_key(RETIRED_MANY_TARGETS_HEADER) {
+        return Err(RoutingMetadataError::FanoutRetired);
+    }
     let has_text_target = metadata.get(ONE_TARGET_HEADER).is_some();
     let has_binary_target = metadata.get_bin(ONE_TARGET_BINARY_HEADER).is_some();
     if has_text_target && has_binary_target {
         return Err(RoutingMetadataError::ConflictingSingleTargets);
-    }
-    let has_one = has_text_target || has_binary_target;
-    let has_many = metadata.get(MANY_TARGETS_HEADER).is_some();
-    if has_one && has_many {
-        return Err(RoutingMetadataError::ConflictingTargets);
     }
     if has_binary_target {
         let encoded = metadata
@@ -102,14 +102,7 @@ pub fn routing_from_metadata(
         }
         return Ok(RoutingRequest::One(selectors.remove(0)));
     }
-    if has_many {
-        Ok(RoutingRequest::Many(ascii_parsed(
-            metadata,
-            MANY_TARGETS_HEADER,
-        )?))
-    } else {
-        Ok(RoutingRequest::Local)
-    }
+    Ok(RoutingRequest::Local)
 }
 
 fn ascii_parsed<T: std::str::FromStr>(
@@ -178,27 +171,12 @@ mod tests {
         );
     }
 
-    #[test]
-    fn one_target_and_fan_out_headers_conflict() {
-        let mut metadata = MetadataMap::new();
-        apply_one_target(&mut metadata, &MachineTarget::parse("edge-1").unwrap());
-        metadata.insert(
-            MANY_TARGETS_HEADER,
-            "edge-2".parse().expect("visible ASCII metadata"),
-        );
-
-        assert_eq!(
-            routing_from_metadata(&metadata).unwrap_err(),
-            RoutingMetadataError::ConflictingTargets
-        );
-    }
-
     /// What a 0.x client sends to fan one call out: the header once per selector.
     fn many_targets(selectors: &[&str]) -> MetadataMap {
         let mut metadata = MetadataMap::new();
         for selector in selectors {
             metadata.append(
-                MANY_TARGETS_HEADER,
+                RETIRED_MANY_TARGETS_HEADER,
                 selector.parse().expect("visible ASCII metadata"),
             );
         }
@@ -206,17 +184,21 @@ mod tests {
     }
 
     #[test]
-    fn many_targets_preserve_order() {
-        let targets = vec![
-            FanoutSelector::parse("edge-1").unwrap(),
-            FanoutSelector::All,
-        ];
-        let metadata = many_targets(&["edge-1", "*"]);
-
-        assert_eq!(
-            routing_from_metadata(&metadata).unwrap(),
-            RoutingRequest::Many(targets)
-        );
+    fn old_fan_out_metadata_is_refused_never_local() {
+        let mut with_one = many_targets(&["edge-2"]);
+        apply_one_target(&mut with_one, &MachineTarget::parse("edge-1").unwrap());
+        for metadata in [
+            many_targets(&["edge-1"]),
+            many_targets(&["*"]),
+            many_targets(&["edge-1", "edge-2"]),
+            many_targets(&[""]),
+            with_one,
+        ] {
+            assert_eq!(
+                routing_from_metadata(&metadata),
+                Err(RoutingMetadataError::FanoutRetired)
+            );
+        }
     }
 
     #[test]
@@ -240,18 +222,7 @@ mod tests {
     }
 
     #[test]
-    fn many_targets_accept_star_and_keep_all_as_identity() {
-        let targets = vec![FanoutSelector::All, FanoutSelector::parse("all").unwrap()];
-        let metadata = many_targets(&["*", "all"]);
-
-        assert_eq!(
-            routing_from_metadata(&metadata).unwrap(),
-            RoutingRequest::Many(targets)
-        );
-    }
-
-    #[test]
-    fn clear_routing_headers_drops_one_and_many_headers() {
+    fn clear_routing_headers_drops_one_target_headers() {
         let mut metadata = MetadataMap::new();
         apply_one_target(
             &mut metadata,
@@ -260,10 +231,6 @@ mod tests {
         metadata.insert(
             ONE_TARGET_HEADER,
             "edge-1".parse().expect("visible ASCII metadata"),
-        );
-        metadata.insert(
-            MANY_TARGETS_HEADER,
-            "edge-2".parse().expect("visible ASCII metadata"),
         );
         let mut headers = metadata.into_headers();
 

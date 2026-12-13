@@ -3,54 +3,34 @@ use super::{
 };
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
-use ployz_core::{
-    FanoutOutcome, FanoutResponse, FanoutSelector, Machine, MachineId, MachineName, MachineTarget,
-    WireGuardPublicKey, encode_grpc_frame, grpc_frames,
-};
+use ployz_core::{Machine, MachineId, MachineName, MachineTarget, WireGuardPublicKey};
 use tokio::{net::TcpListener, sync::oneshot};
 use tokio_stream::wrappers::TcpListenerStream;
-use tonic::{body::Body, codegen::http, service::Routes, transport::Server};
+use tonic::{
+    body::Body,
+    codegen::{Service, http},
+    service::Routes,
+    transport::Server,
+};
 
 use super::echo_service::EchoService;
 
 #[test]
 fn routing_resolves_visible_targets_without_repairing_ambiguity() {
-    let local = machine('1', "local", 1);
     let first = machine('2', "duplicate", 2);
     let second = machine('3', "duplicate", 3);
     let collision = machine('4', first.id.as_str(), 4);
-    let visible = vec![local.clone(), first.clone(), second.clone(), collision];
+    let visible = vec![
+        machine('1', "local", 1),
+        first.clone(),
+        second.clone(),
+        collision,
+    ];
 
     assert_eq!(
         resolve_route(&RoutingRequest::Local, &visible).unwrap(),
         ProxyRoute::Local
     );
-    let resolved = resolve_route(
-        &RoutingRequest::Many(vec![
-            fanout("local"),
-            fanout(first.id.as_str()),
-            fanout("local"),
-        ]),
-        &visible,
-    )
-    .unwrap();
-    assert_eq!(
-        resolved,
-        ProxyRoute::Many(vec![RouteTarget::from(&local), RouteTarget::from(&first)])
-    );
-
-    assert_eq!(
-        resolve_route(&RoutingRequest::Many(vec![FanoutSelector::All]), &visible).unwrap(),
-        ProxyRoute::Many(visible.iter().map(RouteTarget::from).collect())
-    );
-    assert_eq!(
-        resolve_route(
-            &RoutingRequest::Many(vec![FanoutSelector::All, fanout("missing")]),
-            &visible,
-        ),
-        Err(TargetResolutionError::NotFound(vec![target("missing")]))
-    );
-
     assert_eq!(
         resolve_route(&RoutingRequest::One(target("duplicate")), &visible),
         Err(TargetResolutionError::Ambiguous {
@@ -139,7 +119,7 @@ async fn one_to_one_forwards_unknown_bytes_unchanged() {
             .connect_lazy(),
     );
     let opaque = br#"{\"future_field\":{\"raw\":[0,255]}}"#;
-    let framed = ployz_core::encode_grpc_frame(opaque);
+    let framed = encode_grpc_frame(opaque);
     let request = http::Request::builder()
         .uri("/ployz.rpc.v1.MachineRpc/Inspect")
         .header("content-type", "application/grpc")
@@ -193,9 +173,7 @@ async fn forwarding_keeps_the_cloud_routed_and_operator_marks() {
         .header("machine", remote.name.as_str())
         .header(ployz_core::CLOUD_ROUTED_HEADER, "1")
         .header(ployz_core::OPERATOR_SCOPE_HEADER, "1")
-        .body(Body::new(Full::new(Bytes::from(
-            ployz_core::encode_grpc_frame(b"{}"),
-        ))))
+        .body(Body::new(Full::new(Bytes::from(encode_grpc_frame(b"{}")))))
         .unwrap();
 
     let response = proxy.dispatch_with_snapshot(request, &[remote]).await;
@@ -428,123 +406,14 @@ async fn read_until_request_headers(stream: &mut tokio::net::TcpStream) {
     }
 }
 
-#[tokio::test]
-async fn fanout_keeps_successes_and_target_failures_as_valid_frames() {
-    let listener = TcpListener::bind("[::1]:0").await.unwrap();
-    let remote_port = listener.local_addr().unwrap().port();
-    let (shutdown, shutdown_rx) = oneshot::channel();
-    let target_machine = machine('2', "reachable", 2);
-    let target_proxy = MachineProxy::new(
-        Routes::new(EchoService::default()),
-        target_machine.id,
-        remote_port,
-        None,
-    );
-    let server = tokio::spawn(Server::builder().serve_with_incoming_shutdown(
-        target_proxy,
-        TcpListenerStream::new(listener),
-        async { _ = shutdown_rx.await },
-    ));
-
-    let local = machine('1', "local", 1);
-    let reachable = target_machine;
-    let unreachable = machine('3', "unreachable", 3);
-    let proxy = MachineProxy::new(
-        Routes::new(EchoService::default()),
-        local.id,
-        remote_port,
-        None,
-    );
-    proxy.insert_backend(
-        reachable.management_address(),
-        tonic::transport::Endpoint::from_shared(format!("http://[::1]:{remote_port}"))
-            .unwrap()
-            .connect_lazy(),
-    );
-    let request_frames = [encode_grpc_frame(b"opaque"), encode_grpc_frame(b"future")];
-    let request_body = request_frames.concat();
-    let request = http::Request::builder()
-        .uri("/ployz.rpc.v1.MachineRpc/Inspect")
-        .header("content-type", "application/grpc")
-        .header("machines", local.name.as_str())
-        .header("machines", reachable.name.as_str())
-        .header("machines", unreachable.name.as_str())
-        .body(Body::new(Full::new(Bytes::from(request_body))))
-        .unwrap();
-
-    let response = proxy
-        .dispatch_with_snapshot(
-            request,
-            &[local.clone(), reachable.clone(), unreachable.clone()],
-        )
-        .await;
-    let merged = response.into_body().collect().await.unwrap().to_bytes();
-    let outcomes = grpc_frames(&merged)
-        .unwrap()
-        .into_iter()
-        .map(|frame| FanoutResponse::decode_grpc_frame(frame).unwrap())
-        .collect::<Vec<_>>();
-
-    assert_eq!(outcomes.len(), 5);
-    let local_payloads = outcomes
-        .iter()
-        .filter(|outcome| outcome.machine_id().unwrap() == local.id)
-        .filter_map(|outcome| match &outcome.outcome {
-            Some(FanoutOutcome::FramedPayload(payload)) => Some(payload.clone()),
-            Some(FanoutOutcome::Failure(_)) | None => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(local_payloads, request_frames);
-    let reachable_payloads = outcomes
-        .iter()
-        .filter(|outcome| outcome.machine_id().unwrap() == reachable.id)
-        .filter_map(|outcome| match &outcome.outcome {
-            Some(FanoutOutcome::FramedPayload(payload)) => Some(payload.clone()),
-            Some(FanoutOutcome::Failure(_)) | None => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(reachable_payloads, request_frames);
-    let unreachable_outcome = outcomes
-        .iter()
-        .find(|outcome| outcome.machine_id().unwrap() == unreachable.id)
-        .unwrap();
-    assert!(matches!(
-        unreachable_outcome.outcome,
-        Some(FanoutOutcome::Failure(_))
-    ));
-
-    let _ = shutdown.send(());
-    server.await.unwrap().unwrap();
-}
-
-#[tokio::test]
-async fn fanout_emits_an_omission_for_a_target_with_no_message() {
-    let local = machine('1', "local", 1);
-    let proxy = MachineProxy::new(Routes::new(EchoService::default()), local.id, 1, None);
-    let request = http::Request::builder()
-        .uri("/ployz.rpc.v1.MachineRpc/Inspect")
-        .header("content-type", "application/grpc")
-        .header("machines", local.name.as_str())
-        .body(Body::empty())
-        .unwrap();
-
-    let response = proxy
-        .dispatch_with_snapshot(request, std::slice::from_ref(&local))
-        .await;
-    let merged = response.into_body().collect().await.unwrap().to_bytes();
-    let frames = grpc_frames(&merged).unwrap();
-    assert_eq!(frames.len(), 1);
-    let omission = FanoutResponse::decode_grpc_frame(frames.first().unwrap()).unwrap();
-    assert_eq!(omission.machine_id().unwrap(), local.id);
-    assert_eq!(omission.outcome, None);
-}
-
 fn target(value: &str) -> MachineTarget {
     MachineTarget::parse(value).unwrap()
 }
 
-fn fanout(value: &str) -> FanoutSelector {
-    FanoutSelector::parse(value).unwrap()
+/// One uncompressed gRPC message frame holding `payload`.
+pub(super) fn encode_grpc_frame(payload: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(payload.len()).unwrap();
+    [&[0], &length.to_be_bytes()[..], payload].concat()
 }
 
 fn machine(id: char, name: &str, subnet: u8) -> Machine {
@@ -565,21 +434,55 @@ fn machine(id: char, name: &str, subnet: u8) -> Machine {
     }
 }
 
+/// A 0.x client's fan-out reaches a 1.0 Machine as the `machines` header. The router
+/// refuses it before any handler runs, alone or beside a one-target header, so it never
+/// runs as a call to this Machine alone.
 #[tokio::test]
-async fn client_streaming_methods_reject_fanout_before_reading_input() {
+async fn old_fan_out_metadata_is_refused_before_any_local_call() {
     let local = machine('1', "local", 1);
-    let proxy = MachineProxy::new(Routes::new(EchoService::default()), local.id, 1, None);
-    for method in ["Build", "Exec"] {
-        let request = http::Request::builder()
+    let echo = EchoService {
+        identity: Some(http::HeaderValue::from_static("local")),
+    };
+    let mut proxy = MachineProxy::new(Routes::new(echo), local.id, 1, None);
+    for (method, one_target) in [
+        ("Inspect", None),
+        ("Inspect", Some(local.name.as_str())),
+        ("Build", None),
+        ("Exec", None),
+        ("SetManagementClient", None),
+    ] {
+        let mut request = http::Request::builder()
             .uri(format!("/ployz.rpc.v1.MachineRpc/{method}"))
             .header("content-type", "application/grpc")
-            .header("machines", local.name.as_str())
-            .body(Body::empty())
+            .header("machines", local.name.as_str());
+        if let Some(target) = one_target {
+            request = request.header("machine", target);
+        }
+        let request = request
+            .body(Body::new(Full::new(Bytes::from(encode_grpc_frame(b"{}")))))
             .unwrap();
-        let response = proxy
-            .dispatch_with_snapshot(request, std::slice::from_ref(&local))
-            .await;
-        assert_eq!(response.headers().get("grpc-status").unwrap(), "3");
+
+        let response = Service::<http::Request<Body>>::call(&mut proxy, request)
+            .await
+            .unwrap();
+
+        let status = tonic::Status::from_header_map(response.headers()).unwrap();
+        assert_eq!(status.code(), tonic::Code::InvalidArgument, "{method}");
+        assert!(status.message().contains("upgrade"), "{status:?}");
+        assert!(
+            response.headers().get("test-machine-id").is_none(),
+            "{method}"
+        );
+        assert!(
+            response
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .is_empty(),
+            "{method} reached the local service"
+        );
     }
 }
 

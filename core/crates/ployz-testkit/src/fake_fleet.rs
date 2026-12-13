@@ -798,9 +798,6 @@ impl Fleet {
                 })
                 .map(|machine| machine.id)
                 .ok_or_else(|| Status::not_found(format!("no Machine matches {target}"))),
-            RoutingRequest::Many(_) => Err(Status::unimplemented(
-                "the fake fleet does not fan out requests",
-            )),
         }
     }
 

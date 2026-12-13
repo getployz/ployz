@@ -9,21 +9,19 @@ use ployz_core::{
     ContainerId, ContainerKind, ContainerLabels, ContainerRuntimeObservation, ContractDescription,
     DESCRIBE_CONTRACT_CAPABILITY, DescribeContractRequest, DiskSpace, DockerVolumeName,
     ENSURE_IMAGE_INGEST_CAPABILITY, EnsureImageIngestRequest, ExposedPort, ExtraHost,
-    FORGET_MACHINE_CAPABILITY, FanoutFailure, FanoutOutcome, FanoutResponse, ForgetRequest,
-    Forgotten, FramingError, HealthObservation, ImageDigest, ImageIngestDestination,
-    ImageIngestOpened, ImageIngestReason, ImagePulled, ImageRemoval, ImageRemovalOutcome,
-    ImageSummary, ImagesRemoved, IngressHost, InspectBuildGrantRequest, InspectRequest,
-    LEAVE_MACHINE_CAPABILITY, LIST_IMAGES_CAPABILITY, LeaveRequest, Left, LeftPhase,
-    ListImagesRequest, MachineFailure, MachineGateway, MachineId, MachineImages, MachineName,
-    MachineRelease, MachineSubnet, MachineSuccess, MachineUpdate, MachineUpgradeAttempt,
-    MachineUpgradeAttemptId, MachineUpgradeOutcome, MachineUpgradeStage, MachineVersion,
-    ManagementAddress, NameMatches, Namespace, OpaquePayload, PROTOCOL_MAJOR,
+    FORGET_MACHINE_CAPABILITY, ForgetRequest, Forgotten, HealthObservation, ImageDigest,
+    ImageIngestDestination, ImageIngestOpened, ImageIngestReason, ImagePulled, ImageRemoval,
+    ImageRemovalOutcome, ImageSummary, ImagesRemoved, IngressHost, InspectBuildGrantRequest,
+    InspectRequest, LEAVE_MACHINE_CAPABILITY, LIST_IMAGES_CAPABILITY, LeaveRequest, Left,
+    LeftPhase, ListImagesRequest, MachineFailure, MachineGateway, MachineId, MachineImages,
+    MachineName, MachineRelease, MachineSubnet, MachineSuccess, MachineUpdate,
+    MachineUpgradeAttempt, MachineUpgradeAttemptId, MachineUpgradeOutcome, MachineUpgradeStage,
+    MachineVersion, ManagementAddress, NameMatches, Namespace, OpaquePayload, PROTOCOL_MAJOR,
     PULL_IMAGE_FROM_MACHINE_CAPABILITY, PartialResult, PortPublication, PruneImagesRequest,
     PublicIpDiscovery, PublicIpUpdate, PublishCertificateMaterialRequest,
     PullImageFromMachineRequest, RequestMachineUpgradeRequest, ResolvedServiceSpec, ResponseKind,
     RpcError, RpcErrorCode, RpcRequestBody, RpcResponse, RpcResponseBody, RunRotation, ServiceId,
-    ServiceName, TokenRequest, UpdateMachineRequest, VolumeSource, encode_grpc_frame, grpc_frames,
-    labels, op,
+    ServiceName, TokenRequest, UpdateMachineRequest, VolumeSource, labels, op,
 };
 use prost::Message;
 use serde_json::{Value, json};
@@ -1083,47 +1081,6 @@ fn publish_certificate_material_contract_is_exact_and_never_prints_the_key() {
             .decode::<op::PublishCertificateMaterial>()
             .unwrap(),
         CertificateMaterialPublished {}
-    );
-}
-
-#[test]
-fn fanout_frames_preserve_opaque_messages_and_type_target_failures() {
-    let machine_id = MachineId::parse(MACHINE_ID).unwrap();
-    let machine_name = MachineName::parse("machine-a").unwrap();
-    let original = encode_grpc_frame(br#"{\"future\":true}"#);
-    let success = FanoutResponse::success(&machine_id, &machine_name, original.clone()).unwrap();
-    let encoded = success.encode_grpc_frame();
-
-    let frames = grpc_frames(&encoded).unwrap();
-    let [outer] = frames.as_slice() else {
-        panic!("expected one outer gRPC frame")
-    };
-    let decoded = FanoutResponse::decode_grpc_frame(outer).unwrap();
-    assert_eq!(decoded.machine_id().unwrap(), machine_id);
-    assert_eq!(decoded.machine_name().unwrap(), machine_name);
-    assert!(matches!(
-        decoded.outcome,
-        Some(FanoutOutcome::FramedPayload(ref payload)) if payload == &original
-    ));
-
-    let failure = FanoutFailure {
-        code: tonic::Code::Unavailable as u32,
-        message: "connection refused".into(),
-        details: vec![1, 2, 3],
-    };
-    let decoded = FanoutResponse::decode_grpc_frame(
-        &FanoutResponse::failure(&machine_id, &machine_name, failure.clone()).encode_grpc_frame(),
-    )
-    .unwrap();
-    assert_eq!(decoded.outcome, Some(FanoutOutcome::Failure(failure)));
-
-    assert_eq!(grpc_frames(&[0, 0]), Err(FramingError::TruncatedHeader));
-    assert_eq!(
-        grpc_frames(&[0, 0, 0, 0, 4, 1, 2, 3]),
-        Err(FramingError::TruncatedMessage {
-            declared: 4,
-            available: 3,
-        })
     );
 }
 
