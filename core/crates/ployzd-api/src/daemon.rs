@@ -2,7 +2,6 @@
 
 use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
-use futures_util::FutureExt as _;
 use ployz_core::{
     LocalMachinePhase, MachineLayout, VOLUME_SEND_PORT, startup_refusal::StartupRefusal,
 };
@@ -443,26 +442,9 @@ impl Daemon {
         }
         let endpoint = management_endpoint.clone();
         let socket_path = config.socket.clone();
-        let prepulled_ingest = Arc::clone(&ingest);
+        let ingest_helper = Arc::clone(&ingest);
         let local_for_servers = local.clone();
         let shutdown_for_servers = shutdown.clone();
-        // Spawned once the planes are, so a start that fails pulls nothing.
-        let prefetched = ployzd_core::images::prefetched(
-            &local_phase,
-            local_machine
-                .as_ref()
-                .is_some_and(|machine| machine.accepts_ingress),
-        );
-        let prefetch = containers
-            .as_ref()
-            .filter(|_| !prefetched.is_empty())
-            .map(|runtime| {
-                ployzd_core::images::prefetch(runtime.local_docker(), prefetched, shutdown.clone())
-                    .shared()
-            });
-        // The Collector and the Image Ingest helper pull only after the prefetch, so on a
-        // slow disk they don't hold up the images a join waits on.
-        let before_other_pulls = prefetch.clone();
         let servers = tokio::spawn(async move {
             let local = local_for_servers;
             let shutdown = shutdown_for_servers;
@@ -514,28 +496,19 @@ impl Daemon {
                     shutdown.clone(),
                 )
             });
-            let observer = optional_plane(containers.clone(), &shutdown, |runtime| {
-                let shutdown = shutdown.clone();
-                async move {
-                    runtime
-                        .publish_observations(shutdown)
-                        .await
-                        .map_err(io::Error::other)
-                }
-            });
-            let collector = async {
-                if let Some(prefetch) = before_other_pulls.clone() {
-                    prefetch.await;
-                }
+            let docker = optional_plane(containers.as_ref(), &shutdown, |runtime| async {
                 if shutdown.is_cancelled() {
                     return Ok(());
                 }
-                optional_plane(containers.clone(), &shutdown, |runtime| {
-                    let shutdown = shutdown.clone();
-                    async move { runtime.collector().run(shutdown).await }
-                })
-                .await
-            };
+                let observations = async {
+                    runtime
+                        .publish_observations(shutdown.clone())
+                        .await
+                        .map_err(io::Error::other)
+                };
+                tokio::try_join!(observations, runtime.collector().run(shutdown.clone()))
+                    .map(|_| ())
+            });
             let dns = dns_service.run(records, shutdown.clone());
             let participant = async {
                 let Some(machine) = local_machine else {
@@ -606,46 +579,26 @@ impl Daemon {
                     }
                     Ok(())
                 };
-                // One pull, bounded by Docker's answer, that nothing waits on: a failure leaves
-                // the first ingest open to pull the helper as it always could.
-                let helper_image = async {
-                    if let Some(prefetch) = before_other_pulls.clone() {
-                        prefetch.await;
-                    }
-                    if shutdown.is_cancelled() {
-                        return Ok(());
-                    }
-                    tokio::select! {
-                        () = shutdown.cancelled() => {}
-                        prepared = prepulled_ingest.prepare() => {
-                            if let Err(error) = prepared {
-                                tracing::warn!(
-                                    error = %ployz_core::error_chain::inline(&error),
-                                    "could not pull the Image Ingest helper ahead of time; the first ingest pulls it"
-                                );
-                            }
-                        }
-                    }
-                    Ok(())
-                };
-                tokio::try_join!(ingress, login_gate, certificates, boot_pass, helper_image)
-                    .map(|_| ())
+                tokio::try_join!(
+                    ingress,
+                    login_gate,
+                    certificates,
+                    boot_pass,
+                    planes::prefetch_ingest(&ingest_helper, &shutdown),
+                )
+                .map(|_| ())
             };
             tokio::try_join!(
                 async { rpc.await.map_err(io::Error::other) },
                 publisher,
                 network_rpc,
                 network_runner,
-                observer,
-                collector,
+                docker,
                 dns,
                 participant,
             )
             .map(|_| ())
         });
-        if let Some(prefetch) = prefetch {
-            tokio::spawn(prefetch);
-        }
         tracing::info!(
             phase = local_phase.as_str(),
             version = env!("CARGO_PKG_VERSION"),

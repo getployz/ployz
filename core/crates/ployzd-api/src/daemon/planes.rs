@@ -3,7 +3,7 @@ use tokio_util::sync::CancellationToken;
 
 use ployzd_core::{
     corrosion::ClusterLink,
-    docker::ContainerRuntime,
+    docker::{ContainerRuntime, ImageIngest},
     machine::{LocalMachine, RecordOwner},
 };
 
@@ -26,6 +26,19 @@ where
             Ok(())
         }
     }
+}
+
+pub(super) async fn prefetch_ingest(
+    ingest: &ImageIngest,
+    shutdown: &CancellationToken,
+) -> io::Result<()> {
+    if let Some(Err(error)) = shutdown.run_until_cancelled(ingest.prepare()).await {
+        tracing::warn!(
+            error = %ployz_core::error_chain::inline(&error),
+            "could not pull the Image Ingest helper ahead of time; the first ingest pulls it"
+        );
+    }
+    Ok(())
 }
 
 /// The Machine every serving plane is cloned from: Docker, the volume plugin and the

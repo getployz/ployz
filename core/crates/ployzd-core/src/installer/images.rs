@@ -15,7 +15,7 @@ pub(super) fn spawn_first_pulls() {
         }
     };
     tokio::spawn(async move {
-        for image in crate::images::FIRST {
+        for image in [crate::images::PAUSE, crate::images::CADDY] {
             let _ = crate::docker_image::prepare_image(
                 docker.client(),
                 docker.flights(),
