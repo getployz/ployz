@@ -705,7 +705,7 @@ pub fn publish(member: &Member, node: &waypost::Node) -> Result<i64> {
     node.publish(TOPIC, |tx, current| {
         let advertised: Option<String> =
             tx.query_row("SELECT advertised FROM local", [], |r| r.get(0))?;
-        let actual = current.get(INDEX).filter(|v| !v.deleted).map(|v| &v.value);
+        let actual = current.get(INDEX);
         ensure!(
             actual == advertised.as_ref(),
             "restored store requires supervised recovery"
