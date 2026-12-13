@@ -165,7 +165,6 @@ const ON_DEMAND_READS = {
   inboxNotificationsOptions: "polled by the top-bar Inbox button, which every Organization page mounts; no page owns it",
   proposalOptions: "a card's own proposal, named by the waiting list or this browser's Recent list",
   serviceMetricsQueryOptions: "asks every Server live, so a slow Server would hold the drawer open; the Monitoring tab waits on it instead",
-  runtimeServiceMetricsQueryOptions:"asks every Server live, so a slow Server would hold the page; each Running here row waits on its own",
   clusterIngressObservationQueryOptions: "asks every Server live for the doors it holds, so a slow Cluster never holds Settings; the section shows the stored state until it answers",
   lastAnswerOptions: "fetches nothing: it holds the Servers' last answer to a Connect or Turn off made in this tab",
   planDoorsSwitchQueryOptions: "the switch's own review of what changes, read when its Review step opens",

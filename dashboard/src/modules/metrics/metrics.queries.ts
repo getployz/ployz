@@ -1,8 +1,8 @@
 /** @data-source remote: one Service's or one Server's metrics for the shown range, read from Cloud's ClickHouse, which the Servers' pushes fill. Stale after 30s and polled every minute because a push brings no change to invalidate on. The canvas's OOM kills and exits in the last hour are one read for every card, stale after a minute and polled every 5 */
 import { queryOptions } from "@tanstack/react-query";
 import { DEFAULT_RANGE } from "#/lib/time-range";
-import type { ReadOrganizationServerMetersInput, ReadRuntimeServiceMetricsInput, ReadServerMetricsInput, ReadServerServiceUsageInput, ReadServiceMetricsInput } from "./metrics";
-import { readEnvironmentCrashesServerFn, readOrganizationServerMetersServerFn, readRuntimeServiceMetricsServerFn, readServerMetricsServerFn, readServerServiceUsageServerFn, readServiceMetricsServerFn } from "./metrics.functions";
+import type { ReadOrganizationServerMetersInput, ReadServerMetricsInput, ReadServerServiceUsageInput, ReadServiceMetricsInput } from "./metrics";
+import { readEnvironmentCrashesServerFn, readOrganizationServerMetersServerFn, readServerMetricsServerFn, readServerServiceUsageServerFn, readServiceMetricsServerFn } from "./metrics.functions";
 
 /** One Service's metrics over `from`..`to`, summed across its Servers. */
 export function serviceMetricsQueryOptions(input: ReadServiceMetricsInput) {
@@ -46,15 +46,6 @@ export function environmentCrashesQueryOptions(scope: { organizationSlug: string
     staleTime: 60_000,
     refetchInterval: 300_000,
     refetchOnWindowFocus: false,
-  });
-}
-
-/** A runtime Service's metrics over `from`..`to`, by the namespace and name it runs under. */
-export function runtimeServiceMetricsQueryOptions(input: ReadRuntimeServiceMetricsInput) {
-  return queryOptions({
-    queryKey: ["metrics", "runtime-service", input.organizationSlug, input.namespace, input.name, input.from, input.to] as const,
-    queryFn: () => readRuntimeServiceMetricsServerFn({ data: input }),
-    staleTime: 30_000,
   });
 }
 

@@ -19,16 +19,6 @@ export const ReadEnvironmentCrashesInput = Schema.Struct({
 });
 export type ReadEnvironmentCrashesInput = typeof ReadEnvironmentCrashesInput.Type;
 
-/** A Service by the namespace and name the Engine runs it under, for pages that list what runs on a Server. */
-export const ReadRuntimeServiceMetricsInput = Schema.Struct({
-  organizationSlug: Schema.NonEmptyString,
-  namespace: Schema.NonEmptyString,
-  name: Schema.NonEmptyString,
-  from: RangeEdge,
-  to: RangeEdge,
-});
-export type ReadRuntimeServiceMetricsInput = typeof ReadRuntimeServiceMetricsInput.Type;
-
 export const ReadServerMetricsInput = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
   machineId: rustMachineIdSchema,

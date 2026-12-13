@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
-import { emptyServerTrash, listOrganizationTrash, listServerTrash, restoreServerTrash, restoreServerTrashInto } from "#/modules/trash/trash.server";
+import { emptyServerTrash, listOrganizationTrash, listServerTrash, restoreServerTrashInto } from "#/modules/trash/trash.server";
 import { authenticated, OrganizationSlugInput, runActor, strictValidator } from "#/server/tanstack";
 
 const ServerInput = Schema.Struct({ ...OrganizationSlugInput.fields, machineId: rustMachineIdSchema });
@@ -30,11 +30,6 @@ export const listOrganizationTrashServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)
   .validator(strictValidator(OrganizationSlugInput))
   .handler(({ context, data }) => runActor(context, listOrganizationTrash(context.actor, data)));
-
-export const restoreServerTrashServerFn = createServerFn({ method: "POST" })
-  .middleware(authenticated)
-  .validator(strictValidator(ApprovedInput))
-  .handler(({ context, data }) => runActor(context, restoreServerTrash(context.actor, data)));
 
 export const restoreTrashIntoServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)

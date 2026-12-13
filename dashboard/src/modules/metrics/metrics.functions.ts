@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
-import { ReadEnvironmentCrashesInput, ReadOrganizationServerMetersInput, ReadRuntimeServiceMetricsInput, ReadServerMetricsInput, ReadServerServiceUsageInput, ReadServiceMetricsInput } from "#/modules/metrics/metrics";
-import { readEnvironmentCrashes, readOrganizationServerMeters, readRuntimeServiceMetrics, readServerMetrics, readServerServiceUsage, readServiceMetrics } from "#/modules/metrics/metrics.server";
+import { ReadEnvironmentCrashesInput, ReadOrganizationServerMetersInput, ReadServerMetricsInput, ReadServerServiceUsageInput, ReadServiceMetricsInput } from "#/modules/metrics/metrics";
+import { readEnvironmentCrashes, readOrganizationServerMeters, readServerMetrics, readServerServiceUsage, readServiceMetrics } from "#/modules/metrics/metrics.server";
 import { authenticated, runActor, strictValidator } from "#/server/tanstack";
 
 export const readServiceMetricsServerFn = createServerFn({ method: "GET" })
@@ -17,11 +17,6 @@ export const readOrganizationServerMetersServerFn = createServerFn({ method: "GE
   .middleware(authenticated)
   .validator(strictValidator(ReadOrganizationServerMetersInput))
   .handler(({ context, data }) => runActor(context, readOrganizationServerMeters(context.actor, data)));
-
-export const readRuntimeServiceMetricsServerFn = createServerFn({ method: "GET" })
-  .middleware(authenticated)
-  .validator(strictValidator(ReadRuntimeServiceMetricsInput))
-  .handler(({ context, data }) => runActor(context, readRuntimeServiceMetrics(context.actor, data)));
 
 export const readServerServiceUsageServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)

@@ -10,7 +10,7 @@ import { resolveRange } from "#/lib/time-range";
 import { hostHistory, markerOf, serviceHistory, servicePoints, type CrashEvent, type DiskRow, type MetricRow } from "./metrics-history";
 import { silentSince, stepFor } from "./metrics-series";
 import { readCrashEvents, readEachServiceCrashEvents, readHostReadings, readMachineServiceRows, readOrganizationHostMeterReadings, readServiceReadings, type StoreRange } from "./metrics-store.server";
-import { serverServiceUsageKey, type EnvironmentCrashes, type HostHistory, type MetricRead, type MetricWindow, type OrganizationServerMetersRead, type ReadEnvironmentCrashesInput, type ReadOrganizationServerMetersInput, type ReadRuntimeServiceMetricsInput, type ReadServerMetricsInput, type ReadServerServiceUsageInput, type ReadServiceMetricsInput, type ServerServiceUsageRead, type ServiceHistory, type ServicePoint } from "./metrics";
+import { serverServiceUsageKey, type EnvironmentCrashes, type HostHistory, type MetricRead, type MetricWindow, type OrganizationServerMetersRead, type ReadEnvironmentCrashesInput, type ReadOrganizationServerMetersInput, type ReadServerMetricsInput, type ReadServerServiceUsageInput, type ReadServiceMetricsInput, type ServerServiceUsageRead, type ServiceHistory, type ServicePoint } from "./metrics";
 
 /** Runs `reading` against this Cloud's ClickHouse, or answers that metrics aren't enabled. */
 const readStore = Effect.fn("Metrics.readStore")(function* <History, E, R>(
@@ -79,12 +79,6 @@ export const readEnvironmentCrashes = Effect.fn("Metrics.readEnvironmentCrashes"
   return yield* readStore(window, at, (range) => readEachServiceCrashEvents(organization.id, range, known.namespace, runtimes.map(([, runtime]) => runtime)).pipe(
     Effect.map(byId),
   ));
-});
-
-export const readRuntimeServiceMetrics = Effect.fn("Metrics.readRuntimeService")(function* (actor: Actor, input: ReadRuntimeServiceMetricsInput) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "metrics:read");
-  const at = yield* Clock.currentTimeMillis;
-  return yield* readService(organization.id, input.namespace, input.name, resolveRange(input, at), at);
 });
 
 export const readServerMetrics = Effect.fn("Metrics.readServer")(function* (actor: Actor, input: ReadServerMetricsInput) {

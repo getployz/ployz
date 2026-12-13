@@ -274,14 +274,6 @@ export const emptyTrashIn = <E>(organizationId: string, machineId: MachineId, ap
 const inWords = (error: PloyzSdkError) => refuse(refusalWords(error));
 const storeInWords = (error: StoreRefusal) => error.code === "conflict" ? conflict(error.message) : refuse(error.message);
 
-export const restoreServerTrash = Effect.fn("Trash.restore")(function* (
-  actor: Actor,
-  input: { readonly organizationSlug: string; readonly machineId: MachineId; readonly approval: string },
-) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
-  return yield* restoreTrashIn(organization.id, input.machineId, input.approval, inWords, conflict);
-});
-
 export const restoreServerTrashInto = Effect.fn("Trash.restoreInto")(function* (
   actor: Actor,
   input: {
