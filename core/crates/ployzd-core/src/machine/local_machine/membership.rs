@@ -9,17 +9,11 @@ use ployz_core::{
     Machine, MachineIdentity, MachineList, RttObservation, synthesize_membership,
 };
 
-use crate::corrosion::{
-    AdminClient, IO_TIMEOUT, MachinesSnapshot, MembershipStates, ReplicatedStore,
-};
+use crate::corrosion::{AdminClient, IO_TIMEOUT, ReplicatedStore};
 
 use super::{Error, LocalMachine, published_network};
 
 impl LocalMachine {
-    /// Membership Observation of Machines visible from this participating Machine, from
-    /// `viewed`, the daemon's shared Machines view, or from the store before the view's
-    /// first read.
-    ///
     /// # Errors
     ///
     /// Returns [`Error::NotParticipating`] when this Machine is not
@@ -28,14 +22,11 @@ impl LocalMachine {
     /// founder publishes the Cluster network, [`Error::ClusterStoreEmpty`] when
     /// this joined Machine's store never held another Machine, and [`Error::Cluster`] when
     /// replicated I/O fails.
-    pub async fn list_machines(
-        &self,
-        viewed: MachinesSnapshot,
-        request: ListMachinesRequest,
-    ) -> Result<MachineList, Error> {
+    pub async fn list_machines(&self, request: ListMachinesRequest) -> Result<MachineList, Error> {
         let local = self.record();
         local.require_participating()?;
-        let replicated = self.replicated()?;
+        let cluster = self.cluster_link()?;
+        let replicated = &cluster.replicated;
         let network = published_network(&local, replicated).await?;
         if request.projection == Some(ListedProjection::Versions) {
             return Ok(MachineList {
@@ -48,6 +39,7 @@ impl LocalMachine {
                 machines: Vec::new(),
             });
         }
+        let viewed = cluster.view.current();
         let observed: Cow<'_, [Machine]> = match &viewed {
             Some(viewed) => Cow::Borrowed(&viewed.observations),
             None => Cow::Owned(replicated.machines().await?.observations),
@@ -66,7 +58,7 @@ impl LocalMachine {
                 machines: Vec::new(),
             });
         }
-        let states = self.membership_states().await?;
+        let states = cluster.admin.membership(IO_TIMEOUT).await?;
         let overlay = |machines| {
             let mut rows = synthesize_membership(machines, &local.id(), &states);
             for row in &mut rows {
@@ -109,14 +101,6 @@ impl LocalMachine {
                 })
             }
         }
-    }
-
-    pub(crate) async fn membership_states(&self) -> Result<MembershipStates, Error> {
-        let cluster = self
-            .cluster
-            .as_ref()
-            .ok_or(Error::ClusterStoreUnavailable)?;
-        Ok(cluster.admin.membership(IO_TIMEOUT).await?)
     }
 }
 

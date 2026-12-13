@@ -14,15 +14,13 @@ use ployz_core::{
 };
 use tokio::sync::{Notify, mpsc, watch};
 use tokio_stream::wrappers::ReceiverStream;
-use tokio_util::sync::CancellationToken;
 use tonic::Status;
 
 use crate::{
     corrosion::{
-        Error, MembershipStates, ReplicatedObservations, ReplicatedStore, RuntimeSnapshot,
-        Subscription,
+        ClusterLink, Error, IO_TIMEOUT, MembershipStates, ReplicatedObservations, ReplicatedStore,
+        RuntimeSnapshot, Subscription,
     },
-    machine::LocalMachine,
     runtime_probe,
 };
 
@@ -51,8 +49,7 @@ impl RuntimeChanges {
     /// Returns when the first snapshot cannot be read.
     pub async fn subscribe(
         &self,
-        store: ReplicatedStore,
-        local: LocalMachine,
+        link: &ClusterLink,
         entry: MachineId,
         request: RuntimeChangesRequest,
     ) -> Result<RuntimeChangesStream, Error> {
@@ -63,24 +60,22 @@ impl RuntimeChanges {
             return Ok(serve(producer, request));
         }
         let dialer = Arc::new(runtime_probe::Dialer::new(ployz_core::MACHINE_API_PORT));
-        let producer = Producer::start(
-            Sources {
-                entry,
-                store,
-                sample: move || {
-                    let local = local.clone();
-                    async move { local.membership_states().await.unwrap_or_default() }
-                },
-                ticks: telemetry_ticks(),
-                probe_interval: runtime_probe::PROBE_INTERVAL,
-                reopen_patience: REOPEN_PATIENCE,
-                answers: move |address| {
-                    let dialer = dialer.clone();
-                    async move { dialer.answers(address).await }
-                },
+        let admin = link.admin.clone();
+        let producer = Producer::start(Sources {
+            entry,
+            store: link.replicated.clone(),
+            sample: move || {
+                let admin = admin.clone();
+                async move { admin.membership(IO_TIMEOUT).await.unwrap_or_default() }
             },
-            CancellationToken::new(),
-        )
+            ticks: telemetry_ticks(),
+            probe_interval: runtime_probe::PROBE_INTERVAL,
+            reopen_patience: REOPEN_PATIENCE,
+            answers: move |address| {
+                let dialer = dialer.clone();
+                async move { dialer.answers(address).await }
+            },
+        })
         .await?;
         *current = Arc::downgrade(&producer);
         Ok(serve(producer, request))
@@ -145,20 +140,10 @@ struct Outbox {
 struct Producer {
     shared: Arc<Mutex<Shared>>,
     failure: watch::Receiver<Option<Status>>,
-    stop: CancellationToken,
-}
-
-impl Drop for Producer {
-    fn drop(&mut self) {
-        self.stop.cancel();
-    }
 }
 
 impl Producer {
-    async fn start<S, SFut, T, P, PFut>(
-        sources: Sources<S, T, P>,
-        stop: CancellationToken,
-    ) -> Result<Arc<Self>, Error>
+    async fn start<S, SFut, T, P, PFut>(sources: Sources<S, T, P>) -> Result<Arc<Self>, Error>
     where
         S: Fn() -> SFut + Send + 'static,
         SFut: Future<Output = MembershipStates> + Send + 'static,
@@ -188,7 +173,6 @@ impl Producer {
         let producer = Arc::new(Self {
             shared: shared.clone(),
             failure,
-            stop: stop.clone(),
         });
         tokio::spawn(async move {
             let Sources {
@@ -218,7 +202,7 @@ impl Producer {
                 let mut tables = BTreeMap::new();
                 tokio::select! {
                     biased;
-                    () = stop.cancelled() => return,
+                    () = failed.closed() => return,
                     () = &mut prober => return,
                     Some(read) = snapshots.next() => match read {
                         Ok(next) => {
@@ -473,18 +457,15 @@ pub(crate) async fn open_fixed(
     for machine in machines {
         store.publish_local_machine(&machine).await?;
     }
-    let producer = Producer::start(
-        Sources {
-            entry,
-            store,
-            sample: || async { MembershipStates::new() },
-            ticks: futures_util::stream::pending(),
-            probe_interval: Duration::from_secs(3600),
-            reopen_patience: REOPEN_PATIENCE,
-            answers: |_| async { true },
-        },
-        CancellationToken::new(),
-    )
+    let producer = Producer::start(Sources {
+        entry,
+        store,
+        sample: || async { MembershipStates::new() },
+        ticks: futures_util::stream::pending(),
+        probe_interval: Duration::from_secs(3600),
+        reopen_patience: REOPEN_PATIENCE,
+        answers: |_| async { true },
+    })
     .await?;
     Ok(serve(producer, RuntimeChangesRequest::default()))
 }

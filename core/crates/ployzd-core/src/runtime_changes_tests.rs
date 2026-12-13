@@ -16,7 +16,6 @@ use ployz_core::{
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 use tokio_stream::wrappers::UnboundedReceiverStream;
-use tokio_util::sync::CancellationToken;
 use tonic::Status;
 
 use super::{Producer, RuntimeChangesStream, Sources, serve};
@@ -171,31 +170,28 @@ impl Lab {
         let silent: Arc<Mutex<BTreeSet<ManagementAddress>>> = Arc::default();
         let probed: Arc<Mutex<Vec<ManagementAddress>>> = Arc::default();
         let (silenced, probes) = (silent.clone(), probed.clone());
-        let producer = Producer::start(
-            Sources {
-                entry: MachineId::parse(ENTRY_ID).unwrap(),
-                store: cluster.store(),
-                sample: move || {
-                    let sampled = sampled.lock().unwrap().clone();
-                    took.send_modify(|taken| *taken += 1);
-                    async move {
-                        match sampled {
-                            Some(states) => states,
-                            None => std::future::pending().await,
-                        }
+        let producer = Producer::start(Sources {
+            entry: MachineId::parse(ENTRY_ID).unwrap(),
+            store: cluster.store(),
+            sample: move || {
+                let sampled = sampled.lock().unwrap().clone();
+                took.send_modify(|taken| *taken += 1);
+                async move {
+                    match sampled {
+                        Some(states) => states,
+                        None => std::future::pending().await,
                     }
-                },
-                ticks: UnboundedReceiverStream::new(ticks_rx),
-                probe_interval,
-                reopen_patience,
-                answers: move |address| {
-                    probes.lock().unwrap().push(address);
-                    let answers = !silenced.lock().unwrap().contains(&address);
-                    async move { answers }
-                },
+                }
             },
-            CancellationToken::new(),
-        )
+            ticks: UnboundedReceiverStream::new(ticks_rx),
+            probe_interval,
+            reopen_patience,
+            answers: move |address| {
+                probes.lock().unwrap().push(address);
+                let answers = !silenced.lock().unwrap().contains(&address);
+                async move { answers }
+            },
+        })
         .await
         .unwrap();
         Self {
@@ -669,18 +665,15 @@ async fn a_store_that_stays_away_ends_each_stream_with_one_unavailable_status() 
 #[tokio::test]
 async fn a_store_that_cannot_read_the_first_snapshot_refuses_the_stream() {
     let store = crate::corrosion::fake_cluster::unavailable();
-    let error = Producer::start(
-        Sources {
-            entry: MachineId::parse(ENTRY_ID).unwrap(),
-            store,
-            sample: || async { MembershipStates::new() },
-            ticks: futures_util::stream::pending(),
-            probe_interval: Duration::from_secs(3600),
-            reopen_patience: Duration::ZERO,
-            answers: |_| async { true },
-        },
-        CancellationToken::new(),
-    )
+    let error = Producer::start(Sources {
+        entry: MachineId::parse(ENTRY_ID).unwrap(),
+        store,
+        sample: || async { MembershipStates::new() },
+        ticks: futures_util::stream::pending(),
+        probe_interval: Duration::from_secs(3600),
+        reopen_patience: Duration::ZERO,
+        answers: |_| async { true },
+    })
     .await
     .err()
     .expect("no subscription, no producer");

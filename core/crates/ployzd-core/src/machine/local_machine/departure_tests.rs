@@ -300,9 +300,9 @@ async fn participating() -> (Harness, MachineId) {
     test.local = test
         .local
         .clone()
-        .with_machine_view(Some(MachineView::fixed(Some(std::sync::Arc::new(
+        .with_machine_view(MachineView::fixed(Some(std::sync::Arc::new(
             ViewedMachines::new(replicated.machines().await.unwrap()),
-        )))));
+        ))));
     test.plugin
         .reply("Storage.Prepare", json!({"Ok": ["app_data"]}));
     (test, other)

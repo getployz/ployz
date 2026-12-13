@@ -539,9 +539,7 @@ impl LocalMachine {
 
     pub(super) async fn machine_address(&self, id: &MachineId) -> Result<ManagementAddress, Error> {
         if let Some(address) = self
-            .machines
-            .as_ref()
-            .and_then(crate::corrosion::MachineView::current)
+            .viewed_machines()
             .and_then(|viewed| viewed.get(id).map(ployz_core::Machine::management_address))
         {
             return Ok(address);

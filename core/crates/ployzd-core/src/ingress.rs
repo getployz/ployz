@@ -21,8 +21,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     backoff::Doubling,
     corrosion::{
-        CertificateRow, ChangeWatch, ClusterContext, ClusterLink, Error as CorrosionError,
-        MachineView, MachinesSnapshot, ProxyState, ReplicatedStore, Wake,
+        CertificateRow, ChangeWatch, ClusterLink, Error as CorrosionError, MachineView,
+        MachinesSnapshot, ProxyState, ReplicatedStore, Wake,
     },
     filesystem::set_ployz_group,
     reach::Reach,
@@ -79,7 +79,8 @@ pub async fn run(
 ) -> io::Result<()> {
     let local = machine.id;
     let ClusterLink {
-        context: ClusterContext { replicated, admin },
+        replicated,
+        admin,
         view: machines,
     } = link;
     caddy::prepare_origin_directory(&runtime_dir.join("tunnel"))?;

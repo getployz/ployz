@@ -48,7 +48,10 @@ async fn catalog_entry_routes_one_target_calls() {
         Routes::new(EchoService::default()),
         local.id,
         remote_port,
-        Some(entry_store),
+        Some((
+            entry_store,
+            ployzd_core::corrosion::MachineView::fixed(None),
+        )),
     );
 
     for (machine, address) in [

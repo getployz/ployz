@@ -317,11 +317,7 @@ impl Daemon {
         let plugin = ployzd_core::storage::Plugin::at(plugin_socket.clone());
         let containers = containers.map(|runtime| {
             runtime
-                .replicating(
-                    link.context.replicated.clone(),
-                    local.clone(),
-                    plugin.clone(),
-                )
+                .replicating(link.replicated.clone(), local.clone(), plugin.clone())
                 .with_build_policy(build_policy.clone())
         });
         let (route_publishes, published_routes) =
@@ -375,7 +371,6 @@ impl Daemon {
             .with_local(serving_local.clone())
             .with_image_ingest(Arc::clone(&ingest))
             .with_published_routes(published_routes.clone())
-            .with_machines(link.view.clone())
             .build();
         let tcp_machine_api =
             EndsOnShutdown::new(machine_api.clone().on_listener(listener), shutdown.clone());
@@ -387,7 +382,7 @@ impl Daemon {
             shutdown.clone().cancelled_owned(),
         );
         let publisher = run_machine_publisher(
-            link.context.replicated.clone(),
+            link.replicated.clone(),
             local.clone(),
             LiveRuntime::new(
                 building,
@@ -534,7 +529,7 @@ impl Daemon {
                     ingress::login::run(login_gate_socket, serving_local.clone(), shutdown.clone());
                 let certificates = async {
                     certificates::run(
-                        link.context.replicated.clone(),
+                        link.replicated.clone(),
                         link.view.clone(),
                         certificate_data_dir,
                         acme_directory,
@@ -555,9 +550,9 @@ impl Daemon {
                     let boot = ployzd_core::boot_pass::DaemonHost {
                         machine_id: local_id,
                         machine,
-                        replicated: link.context.replicated.clone(),
+                        replicated: link.replicated.clone(),
                         machines: link.view.clone(),
-                        admin: link.context.admin.clone(),
+                        admin: link.admin.clone(),
                     };
                     let restores = serving_local.resume_restores();
                     tokio::select! {

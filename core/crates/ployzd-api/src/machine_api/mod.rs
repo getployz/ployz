@@ -52,7 +52,6 @@ pub enum Listener {
 /// Configure this Machine's Machine API before it becomes servable.
 pub struct MachineApiBuilder {
     service: local::MachineService,
-    machines: Option<ployzd_core::corrosion::MachineView>,
 }
 
 impl MachineApi {
@@ -62,7 +61,6 @@ impl MachineApi {
     pub fn builder(owner: RecordOwner) -> MachineApiBuilder {
         MachineApiBuilder {
             service: local::MachineService::over(LocalMachine::new(owner)),
-            machines: None,
         }
     }
 
@@ -135,14 +133,6 @@ impl MachineApiBuilder {
         self
     }
 
-    /// Route calls to other Machines, and list them, by the daemon's shared Machines view.
-    #[must_use]
-    pub(crate) fn with_machines(mut self, machines: ployzd_core::corrosion::MachineView) -> Self {
-        self.service.machines = Some(machines.clone());
-        self.machines = Some(machines);
-        self
-    }
-
     #[must_use]
     pub(crate) fn with_image_ingest(mut self, ingest: Arc<ImageIngest>) -> Self {
         self.service = self.service.with_image_ingest(ingest);
@@ -153,11 +143,7 @@ impl MachineApiBuilder {
     #[must_use]
     pub fn build(mut self) -> MachineApi {
         self.service.installed = true;
-        let mut api = wrap(self.service);
-        if let Some(machines) = self.machines {
-            api.proxy = api.proxy.with_machines(machines);
-        }
-        api
+        wrap(self.service)
     }
 }
 
@@ -165,8 +151,11 @@ fn wrap(service: local::MachineService) -> MachineApi {
     let local = service.local();
     let machine_id = local.record().id();
     let port = service.machine_api_port();
-    let replicated = local.replicated().ok().cloned();
-    let proxy = MachineProxy::new(routes(service.clone()), machine_id, port, replicated)
+    let observed = local
+        .cluster_link()
+        .ok()
+        .map(ployzd_core::corrosion::ClusterLink::observed);
+    let proxy = MachineProxy::new(routes(service.clone()), machine_id, port, observed)
         .with_paths(service.paths.clone());
     MachineApi {
         proxy,

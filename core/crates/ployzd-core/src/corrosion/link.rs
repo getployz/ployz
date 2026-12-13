@@ -4,25 +4,9 @@ use super::{AdminClient, MachineView, ReplicatedStore};
 use crate::machine::RecordOwner;
 
 #[derive(Clone)]
-pub struct ClusterContext {
+pub struct ClusterLink {
     pub replicated: ReplicatedStore,
     pub admin: AdminClient,
-}
-
-impl ClusterContext {
-    /// `replicated` and `admin` as one Machine's planes use them; `owner`'s record decides
-    /// which Machine rows the store accepts.
-    pub(crate) fn new(replicated: ReplicatedStore, admin: AdminClient, owner: RecordOwner) -> Self {
-        Self {
-            replicated: replicated.with_authority(owner),
-            admin,
-        }
-    }
-}
-
-#[derive(Clone)]
-pub struct ClusterLink {
-    pub context: ClusterContext,
     pub view: MachineView,
 }
 
@@ -34,8 +18,17 @@ impl ClusterLink {
         owner: RecordOwner,
         shutdown: CancellationToken,
     ) -> Self {
-        let context = ClusterContext::new(store, admin, owner);
-        let view = MachineView::start(context.replicated.clone(), shutdown);
-        Self { context, view }
+        let replicated = store.with_authority(owner);
+        let view = MachineView::start(replicated.clone(), shutdown);
+        Self {
+            replicated,
+            admin,
+            view,
+        }
+    }
+
+    #[must_use]
+    pub fn observed(&self) -> (ReplicatedStore, MachineView) {
+        (self.replicated.clone(), self.view.clone())
     }
 }
