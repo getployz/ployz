@@ -1,9 +1,5 @@
-//! Which Machines' Ingress Proxies must ack a route change, sampled from the
-//! replicated Machine rows and Corrosion membership.
-
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io,
     net::{IpAddr, SocketAddr},
 };
 
@@ -18,66 +14,53 @@ use crate::{
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Ackers {
-    Known(BTreeMap<MachineId, MachineName>),
-    Incomplete {
-        named: BTreeMap<MachineId, MachineName>,
-        unnamed: Vec<MachineId>,
-    },
-    NoneMustAck,
-    Unread,
-}
-
-impl Ackers {
-    pub(crate) fn must_ack(&self, spec: &ResolvedServiceSpec) -> bool {
-        *self != Self::NoneMustAck && spec.publishes_hostname()
-    }
-
-    pub(crate) fn complete(&self) -> bool {
-        matches!(self, Self::Known(machines) if !machines.is_empty()) || *self == Self::NoneMustAck
-    }
-
-    pub(crate) fn unacked(&self, acked: impl Fn(&MachineId) -> bool) -> Vec<String> {
-        let unacked_names = |machines: &BTreeMap<MachineId, MachineName>| {
-            machines
-                .iter()
-                .filter(|(machine, _)| !acked(machine))
-                .map(|(_, name)| name.to_string())
-                .collect::<Vec<_>>()
-        };
-        match self {
-            Self::Known(machines) => unacked_names(machines),
-            Self::Incomplete { named, unnamed } => {
-                let mut unacked = unacked_names(named);
-                unacked.extend(
-                    unnamed
-                        .iter()
-                        .filter(|machine| !acked(machine))
-                        .map(|machine| machine.as_str().to_owned()),
-                );
-                unacked
-            }
-            Self::NoneMustAck => Vec::new(),
-            Self::Unread => vec!["unknown, the Machine list was never read".to_owned()],
-        }
-    }
-}
-
-/// One round's membership: the Machines that must ack, and the Machines the
-/// sample reported Down, whose ingress routes no longer count.
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Membership {
-    pub ackers: Ackers,
+    required: BTreeMap<MachineId, (MachineName, ManagementAddress)>,
+    unnamed: Vec<MachineId>,
     pub down: BTreeSet<MachineId>,
-    pub(crate) addresses: BTreeMap<MachineId, ManagementAddress>,
+    any_up: bool,
 }
 
 impl Membership {
+    pub(crate) fn must_ack(&self, spec: &ResolvedServiceSpec) -> bool {
+        spec.publishes_hostname() && (!self.complete() || !self.required.is_empty())
+    }
+
+    pub(crate) fn complete(&self) -> bool {
+        self.any_up && self.unnamed.is_empty()
+    }
+
+    pub(crate) fn all_acked(&self, acked: impl Fn(&MachineId) -> bool) -> bool {
+        self.complete() && self.required.keys().all(acked)
+    }
+
+    pub(crate) fn unacked(&self, acked: impl Fn(&MachineId) -> bool) -> Vec<String> {
+        self.required
+            .iter()
+            .filter(|(id, _)| !acked(id))
+            .map(|(_, (name, _))| name.to_string())
+            .chain(
+                self.unnamed
+                    .iter()
+                    .filter(|id| !acked(id))
+                    .map(ToString::to_string),
+            )
+            .collect()
+    }
+
+    /// The route read lists unreachable and partly observed Machines too.
+    /// A complete list can still lack a live Machine to confirm a retirement.
+    #[must_use]
+    pub fn roster(&self) -> (BTreeSet<MachineId>, bool) {
+        let ids = self.required.keys().chain(&self.unnamed).chain(&self.down);
+        (ids.copied().collect(), self.unnamed.is_empty())
+    }
+
     #[must_use]
     pub fn proxies(&self) -> Vec<Proxy> {
-        self.addresses
+        self.required
             .iter()
-            .map(|(id, address)| Proxy {
+            .map(|(id, (_, address))| Proxy {
                 id: *id,
                 address: SocketAddr::new(IpAddr::V6(address.0), MACHINE_API_PORT),
             })
@@ -109,12 +92,7 @@ pub async fn load_down(
     admin: &AdminClient,
     local: &MachineId,
 ) -> Result<BTreeSet<MachineId>, CorrosionError> {
-    let machines = machines.current().ok_or_else(|| {
-        CorrosionError::Io(io::Error::new(
-            io::ErrorKind::NotConnected,
-            "the Machine view has not observed the store yet",
-        ))
-    })?;
+    let machines = machines.snapshot()?;
     let states = admin.sample_membership().await?;
     Ok(reported_down_at(
         machines
@@ -145,38 +123,27 @@ pub fn required_ackers(
     local: &MachineId,
     states: Option<&BTreeMap<ManagementAddress, MembershipEvidence>>,
 ) -> Membership {
-    let (down, up): (Vec<&Machine>, Vec<&Machine>) =
-        machines.observations.iter().partition(|machine| {
-            reported_down(&machine.id, machine.management_address(), local, states)
-        });
-    let any_up = !up.is_empty();
-    let acking = up
-        .into_iter()
-        .filter(|machine| machine.accepts_ingress || !disabled.contains(&machine.id))
-        .collect::<Vec<_>>();
-    let addresses = acking
-        .iter()
-        .map(|machine| (machine.id, machine.management_address()))
-        .collect();
-    let named = acking
-        .into_iter()
-        .map(|machine| (machine.id, machine.name.clone()))
-        .collect::<BTreeMap<_, _>>();
-    let ackers = if !machines.incomplete_ids.is_empty() {
-        Ackers::Incomplete {
-            named,
-            unnamed: machines.incomplete_ids.clone(),
-        }
-    } else if named.is_empty() && any_up {
-        Ackers::NoneMustAck
-    } else {
-        Ackers::Known(named)
+    let mut membership = Membership {
+        unnamed: machines.incomplete_ids.clone(),
+        required: BTreeMap::new(),
+        down: BTreeSet::new(),
+        any_up: false,
     };
-    Membership {
-        ackers,
-        down: down.into_iter().map(|machine| machine.id).collect(),
-        addresses,
+    for machine in &machines.observations {
+        let id = machine.id;
+        let address = machine.management_address();
+        if reported_down(&id, address, local, states) {
+            membership.down.insert(id);
+            continue;
+        }
+        membership.any_up = true;
+        if machine.accepts_ingress || !disabled.contains(&id) {
+            membership
+                .required
+                .insert(id, (machine.name.clone(), address));
+        }
     }
+    membership
 }
 
 /// Only explicit Down evidence counts: a Machine with no evidence is unknown, not Down.

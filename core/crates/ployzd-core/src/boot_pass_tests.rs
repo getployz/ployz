@@ -278,9 +278,10 @@ impl BootHost for FakeHost {
         let routes = self.routes.lock().unwrap().clone();
         let mut silent = self.silent.lock().unwrap();
         let answering = membership
-            .addresses
-            .keys()
-            .filter(|proxy| **proxy != self.local)
+            .proxies()
+            .into_iter()
+            .map(|proxy| proxy.id)
+            .filter(|proxy| *proxy != self.local)
             .filter(|proxy| match silent.get_mut(proxy) {
                 Some(left) if *left > 0 => {
                     *left -= 1;
@@ -288,7 +289,6 @@ impl BootHost for FakeHost {
                 }
                 _ => true,
             })
-            .copied()
             .collect::<Vec<_>>();
         asked
             .iter()
