@@ -43,10 +43,7 @@ pub(super) async fn confirm(
         .map(|success| success.machine_id)
         .collect();
     let mut services: Vec<_> = live
-        .containers
-        .successes
-        .iter()
-        .flat_map(|success| &success.value)
+        .observations()
         .filter(|container| {
             container.machine_id == target.id && container.kind == ContainerKind::ServiceContainer
         })

@@ -440,8 +440,7 @@ pub async fn open_exec(
     let gaps = &live.containers;
     // A named container gets its own error: "no running container of the Service"
     // would contradict a Server that answered with one.
-    let unanswered =
-        container_selector.is_none() && (!gaps.failures.is_empty() || !gaps.omissions.is_empty());
+    let unanswered = container_selector.is_none() && !gaps.all_targets_succeeded();
     let (service, container) = match selected {
         Ok((service, container))
             if !unanswered || container.as_observation().runtime.is_running() =>

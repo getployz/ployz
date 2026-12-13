@@ -925,11 +925,7 @@ impl Client {
         budget: Duration,
         found: impl Fn(&LiveServices<RpcError>) -> bool,
     ) -> Result<LiveServices<RpcError>, ConnectError> {
-        let mut live = derive_live_services(PartialResult {
-            successes: Vec::new(),
-            failures: Vec::new(),
-            omissions: Vec::new(),
-        });
+        let mut live = derive_live_services(PartialResult::empty());
         let mut tasks = JoinSet::new();
         for machine in machines {
             if machine.invites_rpc() {
@@ -943,8 +939,6 @@ impl Client {
                 live.containers.omissions.push(machine.machine.id);
             }
         }
-        // TODO: retain target failures and omissions beside successful container
-        // observations; an entry-relative answer remains partial evidence.
         while let Some(joined) = tasks.join_next().await {
             match joined {
                 Ok(Ok(success)) => live.containers.successes.push(success),

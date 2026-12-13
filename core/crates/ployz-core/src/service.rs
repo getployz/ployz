@@ -169,15 +169,17 @@ pub struct LiveServices<E> {
 }
 
 impl<E> LiveServices<E> {
-    /// Observer-derived Service groupings from successful container observations.
+    /// Includes hooks and stopped copies. Failures and omissions stay on `containers`.
+    pub fn observations(&self) -> impl Iterator<Item = &ContainerObservation> {
+        self.containers
+            .successes
+            .iter()
+            .flat_map(|success| &success.value)
+    }
+
     #[must_use]
     pub fn services(&self) -> Vec<ServiceObservation> {
-        derive_services(
-            self.containers
-                .successes
-                .iter()
-                .flat_map(|success| success.value.iter().cloned()),
-        )
+        derive_services(self.observations().cloned())
     }
 }
 
