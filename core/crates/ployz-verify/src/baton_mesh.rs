@@ -93,6 +93,7 @@ struct Host {
     boot_passed: bool,
     beside_at_boot: bool,
     held_back: bool,
+    interrupted_check: bool,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -207,6 +208,7 @@ enum Action {
     OtherStart(Server),
     Retire(Server),
     Restart(Server, bool),
+    CancelPeerCheck(Server),
     Reboot(Server),
     BootPass(Server),
 }
@@ -228,6 +230,7 @@ enum Mutation {
     ConfirmationForgetsTheMove,
     RestartBeforeBootPass,
     RestartIgnoresPeers,
+    RememberInterruptedCheck,
     StartAnywayUnrecorded,
 }
 
@@ -678,6 +681,7 @@ impl Model for BatonMesh {
             boot_passed: false,
             beside_at_boot: false,
             held_back: false,
+            interrupted_check: false,
         };
         vec![State {
             hosts: SERVERS.map(host),
@@ -853,6 +857,9 @@ impl Model for BatonMesh {
                     actions.push(Action::Restart(server, false));
                     if host.rebooted {
                         actions.push(Action::Restart(server, true));
+                        if host.boot_passed && !host.interrupted_check {
+                            actions.push(Action::CancelPeerCheck(server));
+                        }
                     }
                 }
             }
@@ -946,6 +953,7 @@ impl Model for BatonMesh {
                 host.running = false;
                 host.rebooted = true;
                 host.boot_passed = false;
+                host.interrupted_check = false;
             }
             Action::BootPass(server) => {
                 let newer = SERVERS.into_iter().any(|other| {
@@ -1068,6 +1076,9 @@ impl Model for BatonMesh {
                 }
                 state.retired = Some(server);
             }
+            Action::CancelPeerCheck(server) => {
+                state.host_mut(server).interrupted_check = true;
+            }
             Action::Restart(server, reached) => {
                 let start = Start {
                     service: Svc::S,
@@ -1094,7 +1105,9 @@ impl Model for BatonMesh {
                                     && held.skipped.iter().any(|skipped| skipped.machine == server)
                             })
                     });
-                if reached && listed && !self.has(Mutation::RestartIgnoresPeers) {
+                let ignores_holder = self.has(Mutation::RestartIgnoresPeers)
+                    || (host.interrupted_check && self.has(Mutation::RememberInterruptedCheck));
+                if reached && listed && !ignores_holder {
                     state.host_mut(server).held_back = true;
                     return Some(state);
                 }
@@ -1447,10 +1460,12 @@ mod tests {
 
     #[test]
     fn a_rebooted_server_keeps_its_copy_stopped_when_a_holder_lists_it() {
-        breaks(
-            mutated(Scenario::Away, Mutation::RestartIgnoresPeers),
-            PEERS_HOLD_BACK,
-        );
+        for mutation in [
+            Mutation::RestartIgnoresPeers,
+            Mutation::RememberInterruptedCheck,
+        ] {
+            breaks(mutated(Scenario::Away, mutation), PEERS_HOLD_BACK);
+        }
     }
 
     #[test]
