@@ -699,3 +699,38 @@ async fn a_store_that_cannot_open_its_subscriptions_refuses_the_stream() {
     assert!(error.to_string().contains("Corrosion"), "{error}");
     server.abort();
 }
+
+#[tokio::test]
+async fn subscriptions_that_open_but_never_send_a_snapshot_end_the_stream() {
+    use crate::corrosion::{ApiClient, ReplicatedStore};
+    use axum::{Router, body::Body, routing::post};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let app = Router::new().route(
+            "/v1/subscriptions",
+            post(|| async {
+                Body::from_stream(futures_util::stream::pending::<
+                    Result<bytes::Bytes, std::io::Error>,
+                >())
+            }),
+        );
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let store = ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap());
+    let entry = machine("edge", ENTRY_ID, 1);
+    let (mut stream, _machines) = super::open_fixed(store, entry.id, vec![entry])
+        .await
+        .unwrap();
+    tokio::time::pause();
+    let status = tokio::time::timeout(Duration::from_secs(90), stream.next())
+        .await
+        .expect("a store that sends only headers must not keep the first snapshot pending")
+        .expect("the stream reports its failure")
+        .expect_err("no snapshot can be served without the table rows");
+    assert_eq!(status.code(), tonic::Code::Unavailable, "{status:?}");
+    assert!(stream.next().await.is_none());
+    server.abort();
+}

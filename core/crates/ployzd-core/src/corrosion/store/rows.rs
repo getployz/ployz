@@ -1,7 +1,10 @@
 //! Runtime rows from Corrosion's change events: each observation table subscribed with
 //! its base read's query, its cells decoded by the base read's own functions.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Duration};
+
+use futures_util::Stream;
+use tokio::time::Instant;
 
 use ployz_core::{
     ContainerId, DockerVolumeId, DockerVolumeName, MachineId, Row, RowKind, RowOp, volume_key,
@@ -243,27 +246,60 @@ pub(crate) struct TableRows {
 }
 
 impl TableRows {
-    pub(crate) fn table(&self) -> RowTable {
-        self.table
+    pub(crate) fn follow(
+        self,
+        store: &ReplicatedStore,
+        patience: Duration,
+    ) -> impl Stream<Item = Result<(RowKind, TableChange), Error>> + '_ {
+        const RETRY: Duration = Duration::from_secs(1);
+
+        let table = self.table;
+        futures_util::stream::try_unfold((self, true), move |(mut rows, first)| async move {
+            let mut change = if first {
+                rows.initial().await
+            } else {
+                rows.next().await
+            };
+            let deadline = Instant::now() + patience;
+            while let Err(error) = change {
+                tracing::warn!(
+                    ?table,
+                    error = %ployz_core::error_chain::inline(&error),
+                    "runtime rows subscription dropped; reopening"
+                );
+                tokio::time::sleep(RETRY).await;
+                change = match store.subscribe_rows(table).await {
+                    Ok(reopened) => {
+                        rows = reopened;
+                        rows.initial().await
+                    }
+                    Err(error) => Err(error),
+                };
+                if Instant::now() >= deadline {
+                    break;
+                }
+            }
+            Ok(Some(((table.kind(), change?), (rows, false))))
+        })
     }
 
-    /// The next change. A snapshot is read whole, within the I/O timeout.
-    ///
-    /// # Errors
-    ///
-    /// Returns when the subscription ends or fails, a snapshot stalls, or its columns
-    /// are not the base read's.
-    pub(crate) async fn next(&mut self) -> Result<TableChange, Error> {
+    async fn initial(&mut self) -> Result<TableChange, Error> {
+        within_io_timeout(async {
+            let RowEvent::SnapshotBegan(columns) = self.subscription.next_row_event().await? else {
+                return Err(Error::Protocol(
+                    "missing initial subscription snapshot".into(),
+                ));
+            };
+            self.snapshot(columns).await
+        })
+        .await
+    }
+
+    async fn next(&mut self) -> Result<TableChange, Error> {
         loop {
             match self.subscription.next_row_event().await? {
                 RowEvent::SnapshotBegan(columns) => {
-                    if columns != self.table.columns() {
-                        return Err(Error::Protocol(format!(
-                            "unexpected columns: {}",
-                            columns.join(", ").escape_debug()
-                        )));
-                    }
-                    return within_io_timeout(self.snapshot()).await;
+                    return within_io_timeout(self.snapshot(columns)).await;
                 }
                 RowEvent::Upsert(cells) => match self.table.decode(&cells) {
                     Decoded::Row(op) => return Ok(TableChange::Row(op)),
@@ -292,7 +328,13 @@ impl TableRows {
         }
     }
 
-    async fn snapshot(&mut self) -> Result<TableChange, Error> {
+    async fn snapshot(&mut self, columns: Vec<String>) -> Result<TableChange, Error> {
+        if columns != self.table.columns() {
+            return Err(Error::Protocol(format!(
+                "unexpected columns: {}",
+                columns.join(", ").escape_debug()
+            )));
+        }
         let mut ops = Vec::new();
         loop {
             match self.subscription.next_row_event().await? {
