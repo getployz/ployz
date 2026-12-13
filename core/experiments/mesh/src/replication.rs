@@ -45,7 +45,20 @@ fn address(peer: &cutover::Peer) -> ManagementAddress {
     management_address(WireGuardPublicKey(peer.member.public_key))
 }
 
-async fn sample(node: &Node, plan: &Plan, seen: &mut BTreeMap<String, Instant>) -> Paths {
+fn previous_outages(path: &Path) -> BTreeMap<ManagementAddress, Option<Instant>> {
+    Paths::read(path)
+        .unwrap_or_default()
+        .membership
+        .into_iter()
+        .filter_map(|(addr, state)| (state == MembershipEvidence::Down).then_some((addr, None)))
+        .collect()
+}
+
+async fn sample(
+    node: &Node,
+    plan: &Plan,
+    seen: &mut BTreeMap<ManagementAddress, Option<Instant>>,
+) -> Paths {
     let mut paths = Paths::default();
     let live = node.peers(None).await;
     let rtt = node.rtts();
@@ -53,11 +66,13 @@ async fn sample(node: &Node, plan: &Plan, seen: &mut BTreeMap<String, Instant>) 
         if id == node.name() {
             continue;
         }
-        let at = seen.entry(id.clone()).or_insert_with(Instant::now);
+        let at = seen
+            .entry(address(peer))
+            .or_insert_with(|| Some(Instant::now()));
         let state = if live.contains(id) {
-            *at = Instant::now();
+            *at = Some(Instant::now());
             MembershipEvidence::Up
-        } else if at.elapsed() >= UNREACHABLE {
+        } else if at.is_none_or(|t| t.elapsed() >= UNREACHABLE) {
             MembershipEvidence::Down
         } else {
             MembershipEvidence::Suspect
@@ -80,7 +95,11 @@ async fn sample(node: &Node, plan: &Plan, seen: &mut BTreeMap<String, Instant>) 
     paths
 }
 
-pub async fn serve(dir: &Path, sample_path: &Path) -> Result<()> {
+pub async fn serve(
+    dir: &Path,
+    sample_path: &Path,
+    stop: impl std::future::Future<Output = ()>,
+) -> Result<()> {
     let plan = Plan::load(dir)?;
     plan.verify_active(dir)?;
     let own = plan.own(dir)?;
@@ -93,9 +112,34 @@ pub async fn serve(dir: &Path, sample_path: &Path) -> Result<()> {
     let store = dir.join("live/replicas");
     let mut db = catalog::connect(&dir.join(catalog::DATABASE))?;
     catalog::check_binding(dir, &plan, &db)?;
-    let node = Node::bind(&store, &own.member.id, cutover::key(dir)?, own.addr).await?;
-    catalog::resume(&db, &own.member, &node)?;
-    let mut published = catalog::publish(&db, &own.member, &node)?;
+    let ep = waypost::direct::endpoint(cutover::key(dir)?, own.addr, None).await?;
+    let node = match Node::attach(&store, &own.member.id, ep.clone()) {
+        Ok(node) => node,
+        Err(e) => {
+            ep.close().await;
+            return Err(e);
+        }
+    };
+    let router = iroh::protocol::Router::builder(ep)
+        .accept(waypost::ALPN, node.protocol())
+        .spawn();
+    let result = tokio::select! {
+        () = stop => Ok(()),
+        result = replicate(&plan, own, &mut db, &node, sample_path) => result,
+    };
+    router.shutdown().await?;
+    result
+}
+
+async fn replicate(
+    plan: &Plan,
+    own: &cutover::Peer,
+    db: &mut rusqlite::Connection,
+    node: &Node,
+    sample_path: &Path,
+) -> Result<()> {
+    catalog::resume(db, &own.member, node)?;
+    let mut published = catalog::publish(db, &own.member, node)?;
     node.set_peers(
         plan.peers
             .iter()
@@ -103,7 +147,7 @@ pub async fn serve(dir: &Path, sample_path: &Path) -> Result<()> {
             .collect(),
     )?;
 
-    let mut seen = BTreeMap::new();
+    let mut seen = previous_outages(sample_path);
     let mut views: BTreeMap<String, Entries> = BTreeMap::new();
     let mut cursor = 0;
     let mut members = None;
@@ -113,13 +157,13 @@ pub async fn serve(dir: &Path, sample_path: &Path) -> Result<()> {
     loop {
         tokio::select! {
             _ = heartbeat.tick() => {
-                let paths = sample(&node, &plan, &mut seen).await;
+                let paths = sample(node, plan, &mut seen).await;
                 cutover::write(sample_path, &serde_json::to_vec(&paths)?)?;
             }
             _ = tick.tick() => {
                 for owner in std::mem::take(&mut dirty) {
                     let member = &plan.peers.get(&owner).context("unbound publication")?.member;
-                    if let Err(error) = catalog::project(&mut db, member, views[&owner].clone()) {
+                    if let Err(error) = catalog::project(db, member, views[&owner].clone()) {
                         if busy(&error) {
                             dirty.insert(owner);
                         } else {
@@ -127,8 +171,8 @@ pub async fn serve(dir: &Path, sample_path: &Path) -> Result<()> {
                         }
                     }
                 }
-                if catalog::revision(&db)? != published {
-                    published = catalog::publish(&db, &own.member, &node)?;
+                if catalog::revision(db)? != published {
+                    published = catalog::publish(db, &own.member, node)?;
                 }
             }
             batch = node.changes(catalog::TOPIC, cursor, members.as_deref()) => {
