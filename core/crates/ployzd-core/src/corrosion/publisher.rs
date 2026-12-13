@@ -1,13 +1,12 @@
 use std::{collections::BTreeMap, io, sync::Arc, time::Duration};
 
 use tokio_util::sync::CancellationToken;
-use tracing::Instrument as _;
 
 use super::{
     Error, ReplicatedStore,
     store::{RuntimeOverlay, publishable_machine},
 };
-use crate::machine::{LocalMachineBody, LocalMachineRecord, RecordOwner};
+use crate::machine::{LocalMachineRecord, RecordOwner};
 use crate::sealing_key::KeyFile;
 
 /// What this Machine observes of itself live: published on its row, never held in
@@ -110,110 +109,22 @@ pub async fn run_machine_publisher(
 ) -> io::Result<()> {
     let mut records = local.watch();
     let mut sealing = local.sealing();
-    let replicated = &replicated;
-    let target = match local.record().body() {
-        LocalMachineBody::Joining {
-            min_store_version, ..
-        } => Some(min_store_version.clone()),
-        LocalMachineBody::Uninitialized { .. }
-        | LocalMachineBody::Participating { .. }
-        | LocalMachineBody::Resetting { .. } => None,
-    };
-    if target.is_none() {
-        crate::trace::forget_join_trace(local.data_dir());
-    }
-    if let Some(target) = target {
-        let join = crate::trace::join(local.data_dir());
-        let step = |name: &'static str| tracing::info_span!(target: crate::trace::TARGET, parent: &join, "join", otel.name = name);
-        let catch_up = tracing::info_span!(
-            target: crate::trace::TARGET,
-            parent: &join,
-            "join",
-            otel.name = "join.catch_up",
-            ployz.bootstrap = local.record().bootstrap().len(),
-        );
-        tokio::select! {
-            result = wait_for_catch_up(replicated, &target).instrument(catch_up) => {
-                result.map_err(io::Error::other)?;
-            }
-            () = shutdown.cancelled() => {
-                return Ok(());
-            }
-        }
-        // A joiner under sealed trust participates only once its admitting Machine's
-        // restrictions arrive; until then it serves nothing.
-        let restricted = records.wait_for(|record| {
-            !matches!(
-                record.body(),
-                LocalMachineBody::Joining {
-                    awaits_restrictions: true,
-                    ..
-                }
-            )
-        });
-        tokio::select! {
-            result = restricted.instrument(step("join.restrictions")) => {
-                if result.is_err() {
-                    return Ok(());
-                }
-            }
-            () = shutdown.cancelled() => {
-                return Ok(());
-            }
-        }
-        let completed = async {
-            replicated
+    loop {
+        let record = Arc::clone(&records.borrow_and_update());
+        let observed = *sealing.borrow_and_update();
+        let key = awaiting_recovery(&replicated, observed, &record).await;
+        let overlay = live.mark_seen(key);
+        if let Some(machine) = publishable_machine(&record, overlay)
+            && let Err(error) = replicated
                 .machine_publication()
                 .await
-                .complete_catch_up(&local)
+                .publish(&machine)
                 .await
-        }
-        .instrument(step("join.complete"))
-        .await
-        .map_err(io::Error::other)?;
-        drop(join);
-        crate::trace::forget_join_trace(local.data_dir());
-        if completed {
-            // Join already restarted into Joining. The published Participating
-            // record starts DNS/ingress in-process; another process restart
-            // kills an in-flight Ingress Proxy Deploy against this Machine.
-            tracing::info!("catch-up complete");
-        }
-    }
-    loop {
-        if awaited_sealing_key_published(replicated, &local.record()).await {
-            let record = local.record();
-            if let Some(network) = record.cluster_network()
-                && let Err(error) = replicated.publish_cluster_network(network).await
-            {
-                eprintln!(
-                    "failed to publish Cluster network: {error}",
-                    error = ployz_core::error_chain::inline(&error),
-                );
-            }
-            let observed = *sealing.borrow_and_update();
-            let published_sealing = awaiting_recovery(replicated, observed, &record).await;
-            let overlay = live.mark_seen(published_sealing);
-            if let Some(ployz_core::Sealing::Held { public_key }) = overlay.sealing
-                && held_key_publishable(replicated, public_key, &record).await
-                && let Err(error) = replicated.publish_sealing_public_key(public_key).await
-            {
-                eprintln!(
-                    "failed to publish Sealing public key: {error}",
-                    error = ployz_core::error_chain::inline(&error),
-                );
-            }
-            let publication = replicated.machine_publication().await;
-            let record = Arc::clone(&records.borrow_and_update());
-            let machine = publishable_machine(&record, overlay);
-            if let Some(machine) = machine
-                && let Err(error) = publication.publish(&machine).await
-            {
-                eprintln!(
-                    "failed to publish local Machine: {error}",
-                    error = ployz_core::error_chain::inline(&error),
-                );
-            }
+        {
+            eprintln!(
+                "failed to publish local Machine: {error}",
+                error = ployz_core::error_chain::inline(&error),
+            );
         }
         tokio::select! {
             () = tokio::time::sleep(Duration::from_secs(60)) => {}
@@ -249,59 +160,4 @@ async fn awaiting_recovery(
             );
         })
         .ok()
-}
-
-/// Whether to insert the held Sealing public key as the Cluster's: not while
-/// this Machine reads its Cluster awaiting recovery of another key, as
-/// [`ClusterSealing::awaits_another`](super::ClusterSealing::awaits_another)
-/// answers. [`KeyFile::sealing`] reads no Cluster row for a held key, so this
-/// read narrows only the insert, never what the row reports. A failed read is
-/// logged and the key is inserted.
-async fn held_key_publishable(
-    replicated: &ReplicatedStore,
-    held: ployz_core::SealingPublicKey,
-    record: &LocalMachineRecord,
-) -> bool {
-    match replicated.cluster_sealing(record.recovery_seed()).await {
-        Ok(cluster) => match cluster.awaits_another(held) {
-            None => true,
-            Some(awaited) => {
-                eprintln!(
-                    "not publishing Sealing public key {held}: this Machine reads that its Cluster awaits recovery of {awaited}",
-                );
-                false
-            }
-        },
-        Err(error) => {
-            eprintln!(
-                "failed to read whether the Cluster awaits recovery of another Sealing public key; publishing {held}: {error}",
-                error = ployz_core::error_chain::inline(&error),
-            );
-            true
-        }
-    }
-}
-
-/// A founder awaiting recovery names the Sealing public key before it publishes
-/// anything else, so no Machine that sees its Cluster misses it.
-async fn awaited_sealing_key_published(
-    replicated: &ReplicatedStore,
-    record: &LocalMachineRecord,
-) -> bool {
-    let Some(seed) = record.recovery_seed() else {
-        return true;
-    };
-    match replicated
-        .publish_sealing_awaits_recovery(seed.expected_public_key)
-        .await
-    {
-        Ok(()) => true,
-        Err(error) => {
-            eprintln!(
-                "failed to publish the Sealing public key awaiting recovery: {error}",
-                error = ployz_core::error_chain::inline(&error),
-            );
-            false
-        }
-    }
 }

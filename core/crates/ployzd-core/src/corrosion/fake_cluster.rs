@@ -2,13 +2,12 @@
 use super::{
     ApiClient, Error, ReplicatedStore,
     api::{QueryResult, Statement},
-    store::{SEALING_AWAITS_RECOVERY_CLUSTER_KEY, SEALING_PUBLIC_KEY_CLUSTER_KEY},
+    store::SEALING_AWAITS_RECOVERY_CLUSTER_KEY,
 };
 use rusqlite::Connection;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 
-const CLUSTER: &str = "cluster";
 const NETWORK_KEY: &str = "network";
 const DEFAULT_NETWORK: &str = "10.210.0.0/16";
 
@@ -79,9 +78,6 @@ type Inspect = Arc<dyn Fn(&Connection, &Statement) -> Result<(), Error> + Send +
 
 struct Cluster {
     db: Connection,
-    touched: Arc<Mutex<Vec<(String, i64)>>>,
-    network_written: tokio::sync::watch::Sender<Option<Option<String>>>,
-    sealing_public_key: tokio::sync::watch::Sender<Option<String>>,
     offline: bool,
     hold: QueryHold,
     snapshots_fail: bool,
@@ -92,17 +88,8 @@ struct Cluster {
 
 impl Cluster {
     fn new(db: Connection) -> Self {
-        let touched = Arc::new(Mutex::new(Vec::new()));
-        let hook = Arc::clone(&touched);
-        db.update_hook(Some(move |_, _: &str, table: &str, rowid| {
-            hook.lock().unwrap().push((table.to_owned(), rowid));
-        }))
-        .unwrap();
         Self {
             db,
-            touched,
-            network_written: tokio::sync::watch::Sender::new(None),
-            sealing_public_key: tokio::sync::watch::Sender::new(None),
             offline: false,
             hold: QueryHold::default(),
             snapshots_fail: false,
@@ -126,44 +113,11 @@ impl Cluster {
                 [NETWORK_KEY, DEFAULT_NETWORK],
             )
             .unwrap();
-        self.touched.lock().unwrap().clear();
         self
-    }
-
-    fn cluster_value(&self, key: &str) -> Option<String> {
-        self.db
-            .query_row("SELECT value FROM cluster WHERE key = ?", [key], |row| {
-                row.get(0)
-            })
-            .ok()
-    }
-
-    fn notify(&mut self) {
-        let touched = std::mem::take(&mut *self.touched.lock().unwrap());
-        let network_written = touched.iter().any(|(table, rowid)| {
-            table == CLUSTER
-                && self
-                    .db
-                    .query_row("SELECT key FROM cluster WHERE rowid = ?", [rowid], |row| {
-                        row.get::<_, String>(0)
-                    })
-                    .is_ok_and(|key| key == NETWORK_KEY)
-        });
-        if network_written {
-            let awaited = self.cluster_value(SEALING_AWAITS_RECOVERY_CLUSTER_KEY);
-            self.network_written.send_replace(Some(awaited));
-        }
-        let published = self.cluster_value(SEALING_PUBLIC_KEY_CLUSTER_KEY);
-        self.sealing_public_key.send_if_modified(|key| {
-            let changed = *key != published;
-            key.clone_from(&published);
-            changed
-        });
     }
 
     fn write(&mut self, sql: &str, params: impl rusqlite::Params) {
         self.db.execute(sql, params).unwrap();
-        self.notify();
     }
 }
 #[derive(Clone)]
@@ -205,7 +159,7 @@ impl FakeCluster {
     }
 
     pub(super) fn transaction(&self, batch: Vec<Statement>) -> Result<Vec<usize>, Error> {
-        let mut cluster = self.cluster.lock().unwrap();
+        let cluster = self.cluster.lock().unwrap();
         cluster.ensure_online()?;
         let tx = cluster.db.unchecked_transaction()?;
         let changes = batch
@@ -218,7 +172,6 @@ impl FakeCluster {
                 after(&cluster.db, s)?;
             }
         }
-        cluster.notify();
         Ok(changes)
     }
 
@@ -257,7 +210,6 @@ impl FakeCluster {
         let tx = cluster.db.transaction().unwrap();
         apply(&tx);
         tx.commit().unwrap();
-        cluster.notify();
     }
 
     #[cfg(test)]
@@ -298,31 +250,11 @@ impl FakeCluster {
         );
     }
 
-    pub async fn sealing_public_key(&self) -> String {
-        let mut published = self.cluster.lock().unwrap().sealing_public_key.subscribe();
-        let key = published.wait_for(Option::is_some).await.unwrap();
-        key.clone().unwrap()
-    }
-
     pub fn write_sealing_awaits_recovery(&self, key: &str) {
         self.cluster.lock().unwrap().write(
             "INSERT INTO cluster (key, value) VALUES (?, ?)",
             [SEALING_AWAITS_RECOVERY_CLUSTER_KEY, key],
         );
-    }
-
-    /// The awaited Sealing public key as it stood when the Cluster network was written.
-    pub async fn awaited_key_at_network(&self) -> Option<String> {
-        let mut written = self.cluster.lock().unwrap().network_written.subscribe();
-        let awaited = written.wait_for(Option::is_some).await.unwrap();
-        awaited.clone().unwrap()
-    }
-
-    pub fn clear_network(&self) {
-        self.cluster
-            .lock()
-            .unwrap()
-            .write("DELETE FROM cluster WHERE key = ?", [NETWORK_KEY]);
     }
 }
 

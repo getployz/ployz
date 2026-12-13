@@ -31,7 +31,7 @@ use super::{
     ApiClient, CertificateChallenge, CertificateMaterial, CertificateRow, Error, Statement,
     api::QueryResult,
 };
-use crate::machine::{LocalMachineBody, LocalMachineError, LocalMachineRecord, RecordOwner};
+use crate::machine::{LocalMachineBody, LocalMachineRecord, RecordOwner};
 
 /// The Cluster's declared Doors as this replica holds them.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -86,29 +86,6 @@ pub struct MachinePublicationGuard<'a> {
 }
 
 impl MachinePublicationGuard<'_> {
-    /// Persist catch-up completion while this publication guard is held.
-    ///
-    /// Returns `false` when the record was not joining, so nothing changed.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`LocalMachineError::RecordOwner`] when the record owner has stopped
-    /// and [`LocalMachineError::Store`] when the record cannot be written.
-    pub(crate) async fn complete_catch_up(
-        &self,
-        local: &RecordOwner,
-    ) -> Result<bool, LocalMachineError> {
-        let completed = local
-            .mutate(|store| {
-                if !matches!(store.record().body(), LocalMachineBody::Joining { .. }) {
-                    return Ok(false);
-                }
-                store.complete_catch_up().map(|()| true)
-            })
-            .await??;
-        Ok(completed)
-    }
-
     pub async fn publish(&self, machine: &Machine) -> Result<(), Error> {
         self.store.publish_local_machine_unlocked(machine).await
     }
@@ -423,22 +400,6 @@ impl ClusterSealing {
         }))
     }
 
-    /// `Some(awaited)` only for [`Self::AwaitsRecovery`] naming a key other
-    /// than `key`; `None` for [`Self::Unsealed`], for `AwaitsRecovery` naming
-    /// `key`, and for every [`Self::Published`].
-    ///
-    /// `AwaitsRecovery` already covers a seed with no marker on this replica
-    /// ([`Self::decide`]). Under `Published` this never bars: inserting a key
-    /// there is a no-op (`ON CONFLICT (key) DO NOTHING`), and whether a held
-    /// key beside another published key should be refused is not decided
-    /// here.
-    pub(crate) fn awaits_another(self, key: SealingPublicKey) -> Option<SealingPublicKey> {
-        match self {
-            Self::AwaitsRecovery(awaited) if awaited != key => Some(awaited),
-            Self::Unsealed | Self::AwaitsRecovery(_) | Self::Published { .. } => None,
-        }
-    }
-
     pub(crate) fn blocking_recovery(
         self,
         replaces: Option<SealingPublicKey>,
@@ -534,6 +495,7 @@ impl ReplicatedStore {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     /// Write the Cluster network unless the store already holds it, so a publisher's tick
     /// costs a read, not a Corrosion transaction.
     pub async fn publish_cluster_network(&self, network: Ipv4Net) -> Result<(), Error> {
@@ -640,6 +602,7 @@ impl ReplicatedStore {
             .collect()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     /// Name the Sealing public key a keyless founder waits to recover. The
     /// first write wins and nothing clears it; a published
     /// `sealing_public_key` supersedes it.

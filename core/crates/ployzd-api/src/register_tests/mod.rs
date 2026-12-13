@@ -742,7 +742,7 @@ async fn a_join_confirmation_waits_out_a_volume_step() {
 }
 
 #[tokio::test]
-async fn replayed_enroll_republishes_runtime_over_a_register_row() {
+async fn the_owner_publishes_its_capabilities_and_keeps_them_on_replay() {
     let replicated = fake_cluster::store();
     let cluster = || {
         Some((
@@ -783,6 +783,11 @@ async fn replayed_enroll_republishes_runtime_over_a_register_row() {
         .confirm_join(ployz_core::ConfirmJoinRequest { restrictions })
         .await
         .unwrap();
+    target_store
+        .mutate(LocalMachineStore::complete_catch_up)
+        .await
+        .unwrap()
+        .unwrap();
     let shutdown = tokio_util::sync::CancellationToken::new();
     let view = MachineView::start(replicated.clone(), shutdown.clone());
     let publisher = tokio::spawn(run_machine_publisher(
@@ -791,43 +796,8 @@ async fn replayed_enroll_republishes_runtime_over_a_register_row() {
         ployzd_core::corrosion::LiveRuntime::unobserved(),
         shutdown.clone(),
     ));
-    // The founder publishes the Cluster network; a Machines view change for
-    // another Machine's row must not make it write again.
-    let entry_publisher = tokio::spawn(run_machine_publisher(
-        replicated.clone(),
-        entry_store,
-        ployzd_core::corrosion::LiveRuntime::unobserved(),
-        shutdown.clone(),
-    ));
-    let network: ipnet::Ipv4Net = "10.210.0.0/16".parse().unwrap();
-    let marker: ipnet::Ipv4Net = "10.0.0.0/8".parse().unwrap();
-    replicated.publish_cluster_network(marker).await.unwrap();
-    eventually(|| async { replicated.cluster_network().await.unwrap() == Some(network) })
-        .await
-        .expect("the founder publishes the Cluster network");
     let served = ployzd_core::host_facts::installed_capabilities();
     assert!(!served.is_empty());
-    let capabilities = || async {
-        replicated
-            .machine(identity.machine_id.as_str())
-            .await
-            .unwrap()
-            .map(|machine| machine.runtime.capabilities)
-    };
-    let republished = || eventually(|| async { capabilities().await.as_ref() == Some(&served) });
-    republished()
-        .await
-        .expect("the joined Machine publishes itself");
-    let published = replicated
-        .machine(identity.machine_id.as_str())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(
-        !published.runtime.daemon_version.is_empty(),
-        "a self-published row names its daemon version; an empty one reads as Unarrived"
-    );
-    // Settle the way a live cluster has: the Machines view holds the served row.
     let mut settled = view.watch();
     tokio::time::timeout(
         std::time::Duration::from_secs(5),
@@ -842,13 +812,14 @@ async fn replayed_enroll_republishes_runtime_over_a_register_row() {
     .await
     .expect("the Machines view sees the served row")
     .unwrap();
+    let published = replicated
+        .machine(identity.machine_id.as_str())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!published.runtime.daemon_version.is_empty());
     assert_eq!(target.record().phase(), LocalMachinePhase::Participating);
-    assert!(
-        entry.record().pins_machine(&published),
-        "the entry trusts the joined Machine from the confirmation it answered"
-    );
-    replicated.publish_cluster_network(marker).await.unwrap();
-
+    assert!(entry.record().pins_machine(&published));
     // `ployz server add` registers through the entry with an empty runtime,
     // then resends Enroll to a Machine that already participates.
     let registration = register_published(&entry, &identity).await.unwrap();
@@ -861,43 +832,22 @@ async fn replayed_enroll_republishes_runtime_over_a_register_row() {
     );
     let replayed = target.enroll(enroll(registration)).await.unwrap();
     assert!(matches!(replayed, ployz_core::Enrolled::Enrolled { .. }));
-    assert!(
-        republished().await.is_ok(),
-        "the row kept the Register runtime: {:?}",
-        capabilities().await
-    );
-    // The founder saw the Register and restore as Machines view changes too.
-    // real-wait: gives the founder's publisher time to react over the fake Cluster's
-    // HTTP API; a rewrite that must not happen has no event to await.
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     assert_eq!(
-        replicated.cluster_network().await.unwrap(),
-        Some(marker),
-        "a Machines view change rewrote the Cluster network"
+        replicated
+            .machine(identity.machine_id.as_str())
+            .await
+            .unwrap()
+            .unwrap()
+            .runtime
+            .capabilities,
+        served
     );
-
     shutdown.cancel();
     publisher.await.unwrap().unwrap();
-    entry_publisher.await.unwrap().unwrap();
     drop(entry);
     drop(target);
     let _ = std::fs::remove_dir_all(entry_dir);
     let _ = std::fs::remove_dir_all(target_dir);
-}
-
-async fn eventually<F, Fut>(mut done: F) -> Result<(), tokio::time::error::Elapsed>
-where
-    F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = bool>,
-{
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while !done().await {
-            // real-wait: polls the fake Cluster store over its HTTP API, which signals no
-            // row write.
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
 }
 
 struct Joiner {

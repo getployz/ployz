@@ -17,7 +17,9 @@ use super::{
     AcmeWrite, CertificateMaterial, CertificateRow, MachineView, Statement, run_machine_publisher,
     wait_for_catch_up,
 };
-use crate::machine::{LocalMachineBody, LocalMachineRecord, LocalMachineStore, RecordOwner};
+use crate::machine::{
+    LocalMachineBody, LocalMachineRecord, LocalMachineStore, ParticipationOrigin, RecordOwner,
+};
 use crate::network::WireGuardPrivateKey;
 
 #[tokio::test]
@@ -100,11 +102,11 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
     write_record(
         &local_dir,
         &LocalMachineRecord::parse(
-            LocalMachineBody::Joining {
+            LocalMachineBody::Participating {
                 machine: published.clone(),
-                bootstrap: vec![machine("bootstrap", 8)],
-                min_store_version: store.version().await.unwrap(),
-                awaits_restrictions: false,
+                origin: ParticipationOrigin::Join {
+                    bootstrap: vec![machine("bootstrap", 8)],
+                },
             },
             WireGuardPrivateKey::from_bytes([3; 32]),
         )
@@ -149,42 +151,6 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
     assert_eq!(persisted.phase(), LocalMachinePhase::Participating);
     assert!(persisted.min_store_version().is_empty());
     assert_eq!(local.record().phase(), LocalMachinePhase::Participating);
-
-    let interrupted_dir = root.0.join("interrupted-machine");
-    let target = BTreeMap::from([("a".repeat(32), 1)]);
-    write_record(
-        &interrupted_dir,
-        &LocalMachineRecord::parse(
-            LocalMachineBody::Joining {
-                machine: machine("interrupted", 4),
-                bootstrap: vec![machine("bootstrap", 8)],
-                min_store_version: target.clone(),
-                awaits_restrictions: false,
-            },
-            WireGuardPrivateKey::from_bytes([4; 32]),
-        )
-        .unwrap(),
-    );
-    let interrupted =
-        RecordOwner::spawn(LocalMachineStore::open(&interrupted_dir).unwrap()).unwrap();
-    tokio::time::pause();
-    let unavailable = super::fake_cluster::unavailable();
-    let shutdown = CancellationToken::new();
-    let publisher = tokio::spawn(run_machine_publisher(
-        unavailable,
-        interrupted.clone(),
-        crate::corrosion::LiveRuntime::unobserved(),
-        shutdown.clone(),
-    ));
-    tokio::time::sleep(Duration::from_millis(700)).await;
-    assert!(!publisher.is_finished());
-    shutdown.cancel();
-    publisher.await.unwrap().unwrap();
-    let persisted: LocalMachineRecord =
-        serde_json::from_slice(&fs::read(interrupted_dir.join("machine.json")).unwrap()).unwrap();
-    assert_eq!(persisted.phase(), LocalMachinePhase::Joining);
-    assert_eq!(persisted.min_store_version(), &target);
-    assert_eq!(interrupted.record().phase(), LocalMachinePhase::Joining);
 }
 
 #[tokio::test]

@@ -18,48 +18,6 @@ use crate::machine::{
 };
 
 #[tokio::test]
-async fn catch_up_waits_for_removal_and_rechecks_phase() {
-    let store = super::fake_cluster::store();
-    let data_dir = std::env::temp_dir().join(format!(
-        "ployzd-catch-up-reset-{}",
-        ployz_core::MachineId::random()
-    ));
-    let mut local = LocalMachineStore::open(&data_dir).unwrap();
-    local
-        .enroll(crate::machine::test_support::ApprovingCluster::new(1).join(local.record()))
-        .unwrap();
-    let local = RecordOwner::spawn(local).unwrap();
-
-    let first = store.machine_publication().await;
-    let clone = store.clone();
-    let task_local = local.clone();
-    let (started, waiting) = tokio::sync::oneshot::channel();
-    let second = tokio::spawn(async move {
-        started.send(()).unwrap();
-        let publication = clone.machine_publication().await;
-        publication.complete_catch_up(&task_local).await
-    });
-    waiting.await.unwrap();
-    tokio::task::yield_now().await;
-    assert!(!second.is_finished());
-
-    local
-        .mutate(LocalMachineStore::begin_reset)
-        .await
-        .unwrap()
-        .unwrap();
-    drop(first);
-    let completed = tokio::time::timeout(std::time::Duration::from_secs(1), second)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    assert!(!completed);
-    drop(local);
-    std::fs::remove_dir_all(data_dir).unwrap();
-}
-
-#[tokio::test]
 async fn volume_publication_waits_for_removal() {
     let store = super::fake_cluster::store();
     let (machine, _local) = participating_record();
@@ -279,114 +237,6 @@ async fn publisher_republishes_when_a_build_starts() {
     building.send_replace(true);
     published(true).await;
 
-    shutdown.cancel();
-    publisher.await.unwrap().unwrap();
-    let _ = std::fs::remove_dir_all(data_dir);
-}
-
-#[tokio::test]
-async fn publisher_publishes_the_founders_sealing_public_key() {
-    use std::time::Duration;
-
-    let cluster = crate::corrosion::fake_cluster::FakeCluster::start();
-    let replicated = cluster.store();
-    let data_dir = std::env::temp_dir().join(format!("ployzd-sealing-{}", MachineId::random()));
-    let mut store = LocalMachineStore::open(&data_dir).unwrap();
-    store
-        .enroll(ployz_core::EnrollRequest {
-            role: ployz_core::EnrollAs::Founder {
-                initial_policy: Default::default(),
-                name: ployz_core::MachineName::parse("local").unwrap(),
-                cluster_network: "10.210.0.0/16".parse().unwrap(),
-                public_ip: None,
-                advertised_endpoints: vec![ployz_core::AdvertisedEndpoint(
-                    "192.0.2.1:51820".parse().unwrap(),
-                )],
-                grant: None,
-            },
-            wireguard_mtu: None,
-            pinned: Default::default(),
-        })
-        .unwrap();
-    let held = crate::sealing_key::SealingKey::load(&data_dir)
-        .unwrap()
-        .expect("the founder holds a Sealing Key")
-        .public_key();
-    let owner = RecordOwner::spawn(store).unwrap();
-    let shutdown = tokio_util::sync::CancellationToken::new();
-    let publisher = tokio::spawn(crate::corrosion::run_machine_publisher(
-        replicated,
-        owner,
-        crate::corrosion::LiveRuntime::unobserved(),
-        shutdown.clone(),
-    ));
-
-    let published = tokio::time::timeout(Duration::from_secs(5), cluster.sealing_public_key())
-        .await
-        .expect("the founder's Sealing public key was never published");
-    assert_eq!(published, held.to_string());
-
-    shutdown.cancel();
-    publisher.await.unwrap().unwrap();
-    let _ = std::fs::remove_dir_all(data_dir);
-}
-
-#[tokio::test]
-async fn a_founder_awaiting_recovery_names_its_key_before_the_network_and_holds_none() {
-    use std::time::Duration;
-
-    let cluster = crate::corrosion::fake_cluster::FakeCluster::start();
-    cluster.clear_network();
-    let replicated = cluster.store();
-    let data_dir = std::env::temp_dir().join(format!("ployzd-awaits-{}", MachineId::random()));
-    let expected = ployz_core::SealingPublicKey::from_bytes([4; 32]);
-    let mut store = LocalMachineStore::open(&data_dir).unwrap();
-    store
-        .enroll_for_recovery(
-            ployz_core::EnrollRequest {
-                role: ployz_core::EnrollAs::Founder {
-                    initial_policy: Default::default(),
-                    name: ployz_core::MachineName::parse("local").unwrap(),
-                    cluster_network: "10.210.0.0/16".parse().unwrap(),
-                    public_ip: None,
-                    advertised_endpoints: vec![ployz_core::AdvertisedEndpoint(
-                        "192.0.2.1:51820".parse().unwrap(),
-                    )],
-                    grant: None,
-                },
-                wireguard_mtu: None,
-                pinned: Default::default(),
-            },
-            ployz_core::RecoverySeed {
-                expected_public_key: expected,
-                backup: None,
-            },
-        )
-        .unwrap();
-    assert!(
-        crate::sealing_key::SealingKey::load(&data_dir)
-            .unwrap()
-            .is_none()
-    );
-    let owner = RecordOwner::spawn(store).unwrap();
-    let shutdown = tokio_util::sync::CancellationToken::new();
-    let publisher = tokio::spawn(crate::corrosion::run_machine_publisher(
-        replicated.clone(),
-        owner,
-        crate::corrosion::LiveRuntime::unobserved(),
-        shutdown.clone(),
-    ));
-
-    let awaited = tokio::time::timeout(Duration::from_secs(5), cluster.awaited_key_at_network())
-        .await
-        .expect("the founder never published its Cluster network");
-
-    assert_eq!(awaited, Some(expected.to_string()));
-    assert_eq!(
-        replicated.sealing_awaits_recovery().await.unwrap(),
-        Some(expected)
-    );
-    assert_eq!(replicated.sealing_public_key().await.unwrap(), None);
     shutdown.cancel();
     publisher.await.unwrap().unwrap();
     let _ = std::fs::remove_dir_all(data_dir);
@@ -807,32 +657,6 @@ async fn the_sealing_readers_report_the_clusters_key_and_its_recovery_marker() {
     );
 }
 
-#[test]
-fn the_cluster_sealing_awaits_another_key_only_while_none_is_published() {
-    use super::ClusterSealing::{AwaitsRecovery, Unsealed};
-
-    let k = ployz_core::SealingPublicKey::from_bytes([1; 32]);
-    let other = ployz_core::SealingPublicKey::from_bytes([2; 32]);
-    let third = ployz_core::SealingPublicKey::from_bytes([3; 32]);
-    let published = |key, superseded| super::ClusterSealing::Published { key, superseded };
-
-    for (sealing, expected) in [
-        (Unsealed, None),
-        (AwaitsRecovery(k), None),
-        (AwaitsRecovery(other), Some(other)),
-        (published(k, None), None),
-        (published(other, None), None),
-        (published(other, Some(k)), None),
-        (published(other, Some(third)), None),
-    ] {
-        assert_eq!(
-            sealing.awaits_another(k),
-            expected,
-            "{sealing:?} asked about {k}",
-        );
-    }
-}
-
 fn sealing_founder() -> ployz_core::EnrollRequest {
     ployz_core::EnrollRequest {
         role: ployz_core::EnrollAs::Founder {
@@ -873,121 +697,53 @@ fn founder_awaiting_recovery_holding(
     (data_dir, store)
 }
 
-struct RunningPublisher {
-    view: crate::corrosion::MachineView,
-    shutdown: tokio_util::sync::CancellationToken,
-    task: tokio::task::JoinHandle<std::io::Result<()>>,
-}
-
-impl RunningPublisher {
-    fn spawn(replicated: &ReplicatedStore, store: LocalMachineStore) -> Self {
+#[tokio::test]
+async fn local_key_observations_cannot_change_the_imported_network_or_recovery_policy() {
+    let held = crate::sealing_key::SealingKey::generate();
+    for awaited in [
+        held.public_key(),
+        crate::sealing_key::SealingKey::generate().public_key(),
+    ] {
+        let cluster = crate::corrosion::fake_cluster::FakeCluster::start();
+        cluster.write_sealing_awaits_recovery(&awaited.to_string());
+        let replicated = cluster.store();
+        let network = "10.44.0.0/16".parse().unwrap();
+        replicated.publish_cluster_network(network).await.unwrap();
+        let (data_dir, store) = founder_awaiting_recovery_holding(awaited, &held);
+        let id = store.record().id();
         let shutdown = tokio_util::sync::CancellationToken::new();
         let view = crate::corrosion::MachineView::start(replicated.clone(), shutdown.clone());
+        let mut machines = view.watch();
         let task = tokio::spawn(crate::corrosion::run_machine_publisher(
             replicated.clone(),
             RecordOwner::spawn(store).unwrap(),
             crate::corrosion::LiveRuntime::unobserved(),
             shutdown.clone(),
         ));
-        Self {
-            view,
-            shutdown,
-            task,
-        }
-    }
-
-    async fn stop(self) {
-        self.shutdown.cancel();
-        self.task.await.unwrap().unwrap();
-    }
-}
-
-#[tokio::test]
-async fn publisher_publishes_no_held_key_while_the_cluster_awaits_another() {
-    use std::time::Duration;
-
-    let cluster = crate::corrosion::fake_cluster::FakeCluster::start();
-    let replicated = cluster.store();
-    let awaited = crate::sealing_key::SealingKey::generate().public_key();
-    let held = crate::sealing_key::SealingKey::generate();
-    let (data_dir, store) = founder_awaiting_recovery_holding(awaited, &held);
-    let id = store.record().id();
-    let publisher = RunningPublisher::spawn(&replicated, store);
-
-    // One pass sends the Held publish before it publishes this row.
-    let expected = Some(ployz_core::Sealing::Held {
-        public_key: held.public_key(),
-    });
-    let mut machines = publisher.view.watch();
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        machines.wait_for(|snapshot| {
-            snapshot.as_ref().is_some_and(|snapshot| {
-                snapshot
-                    .observations
-                    .iter()
-                    .any(|machine| machine.id == id && machine.runtime.sealing == expected)
-            })
-        }),
-    )
-    .await
-    .unwrap_or_else(|_| panic!("{expected:?} was never published"))
-    .unwrap();
-
-    assert_eq!(replicated.sealing_public_key().await.unwrap(), None);
-    assert_eq!(
-        replicated.sealing_awaits_recovery().await.unwrap(),
-        Some(awaited)
-    );
-    publisher.stop().await;
-    let _ = std::fs::remove_dir_all(data_dir);
-}
-
-#[tokio::test]
-async fn publisher_publishes_a_held_key_the_cluster_awaits() {
-    use std::time::Duration;
-
-    let cluster = crate::corrosion::fake_cluster::FakeCluster::start();
-    let replicated = cluster.store();
-    let held = crate::sealing_key::SealingKey::generate();
-    let (data_dir, store) = founder_awaiting_recovery_holding(held.public_key(), &held);
-    let publisher = RunningPublisher::spawn(&replicated, store);
-
-    let published = tokio::time::timeout(Duration::from_secs(5), cluster.sealing_public_key())
+        let expected = Some(ployz_core::Sealing::Held {
+            public_key: held.public_key(),
+        });
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            machines.wait_for(|rows| {
+                rows.as_ref()
+                    .and_then(|view| view.get(&id))
+                    .is_some_and(|machine| machine.runtime.sealing == expected)
+            }),
+        )
         .await
-        .expect("the awaited Sealing public key was never published");
-
-    assert_eq!(published, held.public_key().to_string());
-    publisher.stop().await;
-    let _ = std::fs::remove_dir_all(data_dir);
-}
-
-#[tokio::test]
-async fn publisher_publishes_a_held_key_over_a_malformed_marker() {
-    use std::time::Duration;
-
-    let cluster = crate::corrosion::fake_cluster::FakeCluster::start();
-    let replicated = cluster.store();
-    let data_dir =
-        std::env::temp_dir().join(format!("ployzd-held-malformed-{}", MachineId::random()));
-    let mut store = LocalMachineStore::open(&data_dir).unwrap();
-    store.enroll(sealing_founder()).unwrap();
-    let held = crate::sealing_key::SealingKey::load(&data_dir)
-        .unwrap()
-        .expect("the founder holds a Sealing Key")
-        .public_key();
-    // With no key published, this marker decides, and it is not a key: any
-    // read of the Cluster's Sealing fails.
-    cluster.write_sealing_awaits_recovery("not a key");
-    let publisher = RunningPublisher::spawn(&replicated, store);
-
-    let published = tokio::time::timeout(Duration::from_secs(5), cluster.sealing_public_key())
-        .await
-        .expect("the held Sealing public key was never published");
-
-    assert_eq!(published, held.to_string());
-    publisher.stop().await;
-    let _ = std::fs::remove_dir_all(data_dir);
+        .expect("the owner never published its held key")
+        .unwrap();
+        shutdown.cancel();
+        task.await.unwrap().unwrap();
+        assert_eq!(replicated.sealing_public_key().await.unwrap(), None);
+        assert_eq!(
+            replicated.sealing_awaits_recovery().await.unwrap(),
+            Some(awaited)
+        );
+        assert_eq!(replicated.cluster_network().await.unwrap(), Some(network));
+        let _ = std::fs::remove_dir_all(data_dir);
+    }
 }
 
 pub(crate) fn participating_record() -> (Machine, LocalMachineRecord) {
