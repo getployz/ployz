@@ -124,6 +124,20 @@ impl ApiClient {
             })
     }
 
+    async fn buffered(
+        &self,
+        route: &'static str,
+        body: &impl Serialize,
+    ) -> Result<(reqwest::StatusCode, Bytes), Error> {
+        let response = self
+            .client
+            .post(self.base_url.join(route).expect("static path"))
+            .json(body)
+            .send()
+            .await?;
+        Ok((response.status(), response.bytes().await?))
+    }
+
     pub(crate) async fn execute(
         &self,
         statements: impl IntoIterator<Item = Statement>,
@@ -154,18 +168,9 @@ impl ApiClient {
     /// [`Self::execute_counted`], with Corrosion's own time for the transaction in seconds,
     /// its commit and fsync included.
     async fn execute_in(&self, statements: Vec<Statement>) -> Result<(Vec<usize>, f64), Error> {
-        // ponytail: finite query responses are buffered; stream events if store size makes this measurable.
         let (status, body) = Self::bounded(&self.transactions, async {
             crate::faults::slow(crate::faults::Slow::Fsync).await;
-            let response = self
-                .client
-                .post(self.base_url.join("v1/transactions").expect("static path"))
-                .json(&statements)
-                .send()
-                .await?;
-            let status = response.status();
-            let body = response.bytes().await?;
-            Ok::<_, Error>((status, body))
+            self.buffered("v1/transactions", &statements).await
         })
         .await?;
         let decoded = serde_json::from_slice::<ExecResponse>(&body);
@@ -203,18 +208,8 @@ impl ApiClient {
     }
 
     pub(crate) async fn query(&self, statement: Statement) -> Result<QueryResult, Error> {
-        let (status, body) = Self::bounded(&self.queries, async {
-            let response = self
-                .client
-                .post(self.base_url.join("v1/queries").expect("static path"))
-                .json(&statement)
-                .send()
-                .await?;
-            let status = response.status();
-            let body = response.bytes().await?;
-            Ok::<_, Error>((status, body))
-        })
-        .await?;
+        let (status, body) =
+            Self::bounded(&self.queries, self.buffered("v1/queries", &statement)).await?;
         if !status.is_success() {
             return Err(Error::Api(format!(
                 "HTTP {status}: {}",
@@ -268,41 +263,17 @@ impl ApiClient {
     /// failure.
     pub(crate) async fn subscribe(&self, statement: Statement) -> Result<Subscription, Error> {
         super::within_io_timeout(async {
-            let response = self
-                .client
-                .post(self.base_url.join("v1/subscriptions").expect("static path"))
-                .json(&statement)
-                .send()
-                .await?;
-            let status = response.status();
-            if !status.is_success() {
-                return Err(Error::Api(format!(
-                    "HTTP {status}: {}",
-                    response.text().await?
-                )));
-            }
-            let chunks: ByteStream = Box::pin(response.bytes_stream().map_err(io::Error::other));
-            let mut subscription = Subscription {
-                lines: FramedRead::new(
-                    StreamReader::new(chunks),
-                    LinesCodec::new_with_max_length(8 * 1024 * 1024),
-                ),
-                snapshot_in_progress: false,
-            };
-            match subscription.next_event().await? {
-                QueryEvent::Columns(_) => {
-                    subscription.snapshot_in_progress = true;
-                    subscription.finish_snapshot().await?;
-                    Ok(subscription)
-                }
-                QueryEvent::Change(..) => Err(Error::Protocol(
+            let mut subscription = self.open_subscription(statement).await?;
+            if !matches!(
+                subscription.next_row_event().await?,
+                RowEvent::SnapshotBegan(_)
+            ) {
+                return Err(Error::Protocol(
                     "subscription change preceded end-of-query".into(),
-                )),
-                QueryEvent::Error(error) => Err(Error::Api(error)),
-                QueryEvent::Row(_, _) | QueryEvent::EndOfQuery { .. } => Err(Error::Protocol(
-                    "subscription snapshot event arrived without columns".into(),
-                )),
+                ));
             }
+            subscription.changed().await?;
+            Ok(subscription)
         })
         .await
     }
@@ -316,30 +287,26 @@ impl ApiClient {
     ///
     /// Returns any request failure, or Corrosion's refusal of the query.
     pub(crate) async fn subscribe_rows(&self, statement: Statement) -> Result<Subscription, Error> {
-        super::within_io_timeout(async {
-            let response = self
-                .client
-                .post(self.base_url.join("v1/subscriptions").expect("static path"))
-                .json(&statement)
-                .send()
-                .await?;
-            let status = response.status();
-            if !status.is_success() {
-                return Err(Error::Api(format!(
-                    "HTTP {status}: {}",
-                    response.text().await?
-                )));
-            }
-            let chunks: ByteStream = Box::pin(response.bytes_stream().map_err(io::Error::other));
-            Ok(Subscription {
-                lines: FramedRead::new(
-                    StreamReader::new(chunks),
-                    LinesCodec::new_with_max_length(8 * 1024 * 1024),
-                ),
-                snapshot_in_progress: false,
-            })
-        })
-        .await
+        super::within_io_timeout(self.open_subscription(statement)).await
+    }
+
+    async fn open_subscription(&self, statement: Statement) -> Result<Subscription, Error> {
+        let response = self
+            .client
+            .post(self.base_url.join("v1/subscriptions").expect("static path"))
+            .json(&statement)
+            .send()
+            .await?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(Error::Api(format!(
+                "HTTP {status}: {}",
+                response.text().await?
+            )));
+        }
+        Ok(Subscription::streaming(
+            response.bytes_stream().map_err(io::Error::other),
+        ))
     }
 }
 
@@ -351,8 +318,6 @@ pub struct Subscription {
 }
 
 impl Subscription {
-    /// A subscription already past its snapshot that reads raw event lines from `chunks`.
-    #[cfg(test)]
     pub(crate) fn streaming(
         chunks: impl Stream<Item = Result<Bytes, io::Error>> + Send + 'static,
     ) -> Self {
@@ -371,19 +336,13 @@ impl Subscription {
     }
 
     pub async fn changed(&mut self) -> Result<(), Error> {
-        if self.snapshot_in_progress {
-            return self.finish_snapshot().await;
-        }
-        match self.next_event().await? {
-            QueryEvent::Change(..) => Ok(()),
-            QueryEvent::Error(error) => Err(Error::Api(error)),
-            QueryEvent::Columns(_) => {
-                self.snapshot_in_progress = true;
-                self.finish_snapshot().await
+        loop {
+            match self.next_row_event().await? {
+                RowEvent::SnapshotBegan(_) | RowEvent::SnapshotRow(_) => {}
+                RowEvent::SnapshotEnded | RowEvent::Upsert(_) | RowEvent::Delete(_) => {
+                    return Ok(());
+                }
             }
-            QueryEvent::Row(_, _) | QueryEvent::EndOfQuery { .. } => Err(Error::Protocol(
-                "subscription snapshot event arrived without columns".into(),
-            )),
         }
     }
 
@@ -422,24 +381,6 @@ impl Subscription {
             QueryEvent::Row(_, _) | QueryEvent::EndOfQuery { .. } => Err(Error::Protocol(
                 "subscription snapshot event arrived without columns".into(),
             )),
-        }
-    }
-
-    async fn finish_snapshot(&mut self) -> Result<(), Error> {
-        loop {
-            match self.next_event().await? {
-                QueryEvent::Row(_, _) => {}
-                QueryEvent::EndOfQuery { .. } => {
-                    self.snapshot_in_progress = false;
-                    return Ok(());
-                }
-                QueryEvent::Error(error) => return Err(Error::Api(error)),
-                QueryEvent::Columns(_) | QueryEvent::Change(..) => {
-                    return Err(Error::Protocol(
-                        "subscription snapshot events arrived out of order".into(),
-                    ));
-                }
-            }
         }
     }
 
