@@ -18,8 +18,8 @@ use crate::handlers::shared::disk::size;
 use crate::handlers::{Error, leaf_matches, store};
 use crate::ui::{Cell, Table};
 pub(crate) use crate::volume::mirror::{
-    Kind, Places, Servers, Started, mirrors, not_ready, places, seen_on, servers_on, start, state,
-    takes_over,
+    Kind, Places, Servers, Started, check_pull, listed, not_ready, places, seen_on, servers_on,
+    start, state, takes_over,
 };
 #[cfg(test)]
 pub(crate) use crate::volume::mirror::{add_on, hands_to, sort, state_at};
@@ -60,23 +60,29 @@ pub(super) fn add(
         if wait {
             let until = Instant::now() + WAIT_PATIENCE;
             while mirror.as_ref().is_none_or(|mirror| mirror.newest.is_none()) {
-                if let Some(failure) = mirror.as_ref().and_then(|mirror| mirror.failure.clone()) {
+                if let Some(seen) = mirror.as_ref()
+                    && seen.silent.is_none()
+                    && let Err(failure) = check_pull(seen)
+                {
                     return Err(Error::coded(
                         RpcErrorCode::Unavailable,
-                        format!("The Mirror of {volume} on {to} failed its first copy: {failure}"),
+                        format!(
+                            "The Mirror of {volume} on {to} failed its first copy: {}",
+                            failure.message
+                        ),
                     ));
                 }
                 if Instant::now() >= until {
                     break;
                 }
                 tokio::time::sleep(WAIT_POLL).await;
-                mirror = mirrors(
+                mirror = listed(
                     servers
                         .ask(&servers.home.0, &docker, MirrorAsk::List)
                         .await?,
-                )
-                .into_iter()
-                .find(|listed| listed.to == target && listed.slot == slot);
+                    target,
+                    slot,
+                );
             }
         }
         let shown = match &mirror {

@@ -12,7 +12,7 @@ use ployz_core::{
 use ployz_testkit::fake_fleet::{FakeFleet, FleetFile, Scenario};
 
 use super::super::restore::Seen;
-use super::{Kind, Places, add_on, hands_to, pull_now, remove_signed, sort, state_at};
+use super::{Kind, Places, add_on, check_pull, hands_to, pull_now, remove_signed, sort, state_at};
 use crate::connect::{SystemConnector, connect_selected_with};
 use crate::context::{Connection, ConnectionSource, SelectedConnections};
 use crate::failover::FailoverChoice;
@@ -33,6 +33,19 @@ fn pulled_at(created_unix_seconds: i64, failure: Option<&str>) -> VolumeMirror {
         silent: None,
         size_bytes: None,
     }
+}
+
+#[test]
+fn refreshing_a_lagging_mirror_distinguishes_a_retry_from_a_failed_pull() {
+    let mut seen = pulled_at(1_800_000_000, Some("out of space"));
+    assert_eq!(check_pull(&seen).unwrap_err().code, RpcErrorCode::Conflict);
+    seen.pulling = Some("w-3-2".parse().unwrap());
+    check_pull(&seen).unwrap();
+    seen.silent = Some("timed out".to_owned());
+    assert_eq!(
+        check_pull(&seen).unwrap_err().code,
+        RpcErrorCode::Unavailable
+    );
 }
 
 #[test]

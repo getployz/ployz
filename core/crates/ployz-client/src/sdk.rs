@@ -1264,15 +1264,7 @@ impl Session {
             .await
             .map_err(|failure| failure.report())?
             .ok_or_else(|| RpcError::conflict("That Mirror no longer exists."))?;
-            if seen.silent.is_some() {
-                return Err(RpcError::unavailable(
-                    "The mirror's server didn't answer. Check the mirror before trying again.",
-                ));
-            }
-            if let Some(reason) = seen.failure {
-                return Err(RpcError::conflict(reason));
-            }
-            Ok(())
+            crate::volume::mirror::check_pull(&seen)
         })
         .await
     }

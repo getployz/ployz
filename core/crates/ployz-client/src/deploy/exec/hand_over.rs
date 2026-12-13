@@ -18,6 +18,7 @@ use super::stop_first::{compensate, stop_old_copy};
 use super::{OperationFailure, Ran, Shared, machine_error};
 use crate::deploy::machine_calls::MachineOperations;
 use crate::deploy::progress::Progress;
+use crate::volume::mirror;
 
 const POLL: Duration = Duration::from_millis(500);
 
@@ -66,7 +67,7 @@ pub(super) async fn catch_up<C: MachineOperations>(
             ));
         }
     }
-    let mirrors = match client
+    let answer = client
         .mirror_volume(
             &hand_over.from,
             MirrorVolumeRequest {
@@ -76,12 +77,11 @@ pub(super) async fn catch_up<C: MachineOperations>(
             },
         )
         .await
-        .map_err(call)?
-    {
-        VolumeMirrors::Mirrors { mirrors, .. } => mirrors,
-        VolumeMirrors::Started { .. } | VolumeMirrors::Stopped => Vec::new(),
-    };
-    let Some(mirror) = mirrors.into_iter().find(|mirror| mirror.to == to) else {
+        .map_err(call)?;
+    let Some(mirror) = mirror::mirrors(answer)
+        .into_iter()
+        .find(|mirror| mirror.to == to)
+    else {
         return Err(failed(
             service,
             format!(
@@ -184,22 +184,14 @@ async fn pull<C: MachineOperations>(
             )
             .await
             .map_err(Pulled::Call)?;
-        match answer {
-            VolumeMirrors::Mirrors { mirrors, .. } => mirrors
-                .into_iter()
-                .find(|mirror| mirror.slot == slot)
-                .ok_or(Pulled::Gone),
-            VolumeMirrors::Started { .. } | VolumeMirrors::Stopped => Err(Pulled::Gone),
-        }
+        mirror::listed(answer, to, slot).ok_or(Pulled::Gone)
     };
     let newest = |mirror: &VolumeMirror| mirror.newest.as_ref().map(|newest| newest.guid);
     let first = ask().await?;
     let before = newest(&first);
     let mut seen = first;
     loop {
-        if let Some(why) = &seen.failure {
-            return Err(Pulled::Failed(why.clone()));
-        }
+        mirror::check_pull(&seen).map_err(|why| Pulled::Failed(why.message))?;
         let landed = newest(&seen);
         if seen.pulling.is_none() || landed != before {
             return Ok((began.elapsed(), landed));
