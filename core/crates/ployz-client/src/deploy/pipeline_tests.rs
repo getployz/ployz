@@ -55,14 +55,14 @@ fn deploy_warning_display_is_the_cli_line_body() {
     );
 }
 
-mod scoped {
+mod fleet_plans {
     use std::collections::{BTreeMap, BTreeSet};
 
     use ployz_core::{
         AdmittedPrune, CopyRotation, DeployIntent, MachineId, MachineName, Namespace, PlanOptions,
         PruneRefusal, PruneScope, RemoveContainerPurpose, RequestedServiceSpec,
     };
-    use ployz_testkit::fake_fleet::{FakeFleet, FleetFile, LedgerEntry, Scenario, container_id};
+    use ployz_testkit::fake_fleet::{FakeFleet, FleetFile, Scenario, container_id};
     use serde_json::{Value, json};
 
     use crate::deploy::{DeployOperation, DeployPlan, DeployWarning, ObservationKind};
@@ -129,7 +129,7 @@ mod scoped {
         servers: usize,
         scenario: Value,
         intent: DeployIntent,
-    ) -> (DeployPlan, Vec<LedgerEntry>, std::time::Duration) {
+    ) -> (DeployPlan, std::time::Duration) {
         let homes = homes(servers).await;
         assert_eq!(homes.len(), 3);
         plan_on(fleet(servers, &homes), scenario, &intent).await
@@ -139,7 +139,7 @@ mod scoped {
         file: FleetFile,
         scenario: Value,
         intent: &DeployIntent,
-    ) -> (DeployPlan, Vec<LedgerEntry>, std::time::Duration) {
+    ) -> (DeployPlan, std::time::Duration) {
         let sockets = tempfile::tempdir().unwrap();
         let fleet = FakeFleet::start(
             file,
@@ -150,7 +150,7 @@ mod scoped {
         .unwrap();
         let started = std::time::Instant::now();
         let plan = plan(&fleet, intent).await;
-        (plan, fleet.ledger().unwrap(), started.elapsed())
+        (plan, started.elapsed())
     }
 
     fn intent(admitted: AdmittedPrune) -> DeployIntent {
@@ -175,13 +175,9 @@ mod scoped {
     }
 
     async fn plan(fleet: &FakeFleet, intent: &DeployIntent) -> DeployPlan {
-        planned(fleet, intent).await.0
-    }
-
-    async fn planned(fleet: &FakeFleet, intent: &DeployIntent) -> (DeployPlan, super::CensusTail) {
         let mut client = entry(fleet).await;
         let machines = client.machines().await.unwrap();
-        super::plan_gathered(&mut client, machines, intent)
+        super::plan_namespace(&mut client, intent, machines)
             .await
             .unwrap()
     }
@@ -197,10 +193,6 @@ mod scoped {
         )
         .await
         .unwrap()
-    }
-
-    fn m7() -> MachineId {
-        MachineId::parse(format!("{:032x}", 8)).unwrap()
     }
 
     fn replaced(plan: &DeployPlan) -> usize {
@@ -227,39 +219,18 @@ mod scoped {
             .collect()
     }
 
-    fn asked(ledger: &[LedgerEntry], command: &str, namespaced: bool) -> BTreeSet<String> {
-        ledger
-            .iter()
-            .filter(|entry| {
-                entry.command == command
-                    && (entry
-                        .request
-                        .get("namespace")
-                        .is_some_and(|value| *value != Value::Null)
-                        == namespaced)
-            })
-            .map(|entry| entry.machine.to_string())
-            .collect()
-    }
-
     #[tokio::test]
-    async fn a_redeploy_on_256_servers_reads_only_what_it_touches_and_still_prunes() {
-        let (plan, ledger, _) = redeploy(256, json!({}), intent(AdmittedPrune::Unbound)).await;
+    async fn a_redeploy_on_256_servers_prunes_the_old_service() {
+        let (plan, _) = redeploy(256, json!({}), intent(AdmittedPrune::Unbound)).await;
 
         assert_eq!(replaced(&plan), 3);
-        assert_eq!(plan.preview().prune_refusal, None);
+        assert_eq!(
+            plan.preview().prune_refusal,
+            None,
+            "{:?}",
+            plan.preview().warnings
+        );
         assert_eq!(retired(&plan), [container_id("m1-old")]);
-        let touched = plan
-            .operations()
-            .iter()
-            .map(|operation| operation.machine_id())
-            .collect::<BTreeSet<_>>();
-        let read = asked(&ledger, "list_containers", false);
-        assert_eq!(read.len(), touched.len());
-        assert_eq!(asked(&ledger, "list_volumes", false), read);
-        let census = asked(&ledger, "list_containers", true);
-        assert!(census.is_disjoint(&read));
-        assert_eq!(census.len() + read.len(), 256);
     }
 
     #[tokio::test]
@@ -267,17 +238,16 @@ mod scoped {
         let stalled = json!({"faults": [
             {"fault": "stall", "machine": "m7", "command": "list_containers"},
         ]});
-        let (plan, ledger, took) =
-            redeploy(8, stalled.clone(), intent(AdmittedPrune::Unbound)).await;
+        let (plan, took) = redeploy(8, stalled.clone(), intent(AdmittedPrune::Unbound)).await;
 
-        assert!(took < crate::connect::TARGET_RPC_TIMEOUT);
+        assert!(took < crate::connect::TARGET_RPC_TIMEOUT, "{took:?}");
         assert_eq!(replaced(&plan), 3);
         assert_eq!(
             plan.preview().prune_refusal,
             Some(PruneRefusal::IncompleteSnapshot)
         );
         assert!(retired(&plan).is_empty());
-        assert!(asked(&ledger, "list_containers", true).contains("m7"));
+
         let only_names_m7 = |plan: &DeployPlan| {
             let warnings = &plan.preview().warnings;
             assert!(
@@ -297,8 +267,8 @@ mod scoped {
 
         let mut keep = intent(AdmittedPrune::Unbound);
         keep.options.prune = PruneScope::Removals;
-        let (plan, _, took) = redeploy(8, stalled, keep).await;
-        assert!(took < crate::connect::TARGET_RPC_TIMEOUT);
+        let (plan, took) = redeploy(8, stalled, keep).await;
+        assert!(took < crate::connect::TARGET_RPC_TIMEOUT, "{took:?}");
         assert_eq!(replaced(&plan), 3);
         assert_eq!(
             plan.preview().prune_refusal,
@@ -311,6 +281,12 @@ mod scoped {
                 .any(|warning| matches!(warning, DeployWarning::NotInStore { service } if service.name.as_str() == "old"))
         );
         only_names_m7(&plan);
+    }
+
+    fn delayed_once() -> Value {
+        json!({"faults": [
+            {"fault": "stall", "machine": "m7", "command": "list_containers", "nth": 1},
+        ]})
     }
 
     #[tokio::test]
@@ -334,25 +310,20 @@ mod scoped {
             })
             .unwrap()
             .ports = vec![serde_json::from_value(hostname).unwrap()];
-        let listed = |ledger: &[LedgerEntry]| asked(ledger, "list_containers", false).len();
+        let (plan, _) = plan_on(fleet(8, &homes), delayed_once(), &claim).await;
+        assert_eq!(retired(&plan), [container_id("m1-old")]);
 
-        let (_, ledger, _) = plan_on(fleet(8, &homes), json!({}), &claim).await;
-        assert_eq!(listed(&ledger), 8, "a copy that didn't publish it");
-
-        let (plan, ledger, _) = plan_on(published.clone(), json!({}), &claim).await;
+        let (plan, _) = plan_on(published.clone(), delayed_once(), &claim).await;
         assert_eq!(replaced(&plan), 3);
-        assert!(
-            listed(&ledger) < 8,
-            "a Free copy publishing it, claimed Free"
+        assert!(retired(&plan).is_empty());
+        assert_eq!(
+            plan.preview().prune_refusal,
+            Some(PruneRefusal::IncompleteSnapshot)
         );
 
         claim.options.signed.insert(claimant);
-        let (_, ledger, _) = plan_on(published, json!({}), &claim).await;
-        assert_eq!(
-            listed(&ledger),
-            8,
-            "a Free copy publishing it, claimed signed"
-        );
+        let (plan, _) = plan_on(published, delayed_once(), &claim).await;
+        assert_eq!(retired(&plan), [container_id("m1-old")]);
     }
 
     fn kept(service: &str, replicas: u32, port: Option<u16>) -> RequestedServiceSpec {
@@ -398,7 +369,7 @@ mod scoped {
     }
 
     #[tokio::test]
-    async fn a_scale_up_on_256_servers_reads_only_the_server_it_picks() {
+    async fn a_scale_up_adds_only_the_extra_copy() {
         let homes = homes(256).await;
         let grown = adding(&[
             kept("web", 2, None),
@@ -406,29 +377,17 @@ mod scoped {
             kept("worker", 1, None),
         ]);
 
-        let (plan, ledger, _) = plan_on(fleet(256, &homes), json!({}), &grown).await;
+        let (plan, _) = plan_on(fleet(256, &homes), json!({}), &grown).await;
 
-        let [(ref service, pick)] = started(&plan)[..] else {
+        let [(ref service, _)] = started(&plan)[..] else {
             panic!("{:?}", plan.operations());
         };
         assert_eq!(service, "web");
         assert_eq!(retired(&plan), [container_id("m1-old")]);
-        let read = homes
-            .values()
-            .copied()
-            .chain([pick])
-            .map(server)
-            .chain(["m1".to_owned()])
-            .collect::<BTreeSet<_>>();
-        assert_eq!(asked(&ledger, "list_volumes", false), read);
-        assert_eq!(asked(&ledger, "list_containers", false), read);
-        let census = asked(&ledger, "list_containers", true);
-        assert_eq!(census.union(&read).count(), 256);
-        assert!(!census.contains("m1"));
     }
 
     #[tokio::test]
-    async fn a_first_deploy_on_256_servers_reads_only_the_servers_it_picks() {
+    async fn a_first_deploy_places_all_six_copies() {
         let sockets = tempfile::tempdir().unwrap();
         let fleet = FakeFleet::start(
             fleet(256, &BTreeMap::new()),
@@ -445,14 +404,7 @@ mod scoped {
 
         let plan = plan(&fleet, &first).await;
 
-        let picks = started(&plan)
-            .into_iter()
-            .map(|(_, pick)| server(pick))
-            .collect::<BTreeSet<_>>();
         assert_eq!(started(&plan).len(), 6);
-        let ledger = fleet.ledger().unwrap();
-        assert_eq!(asked(&ledger, "list_containers", false), picks);
-        assert_eq!(asked(&ledger, "list_volumes", false), picks);
         assert!(
             plan.preview().warnings.iter().all(|warning| !matches!(
                 warning,
@@ -467,7 +419,6 @@ mod scoped {
             "{:?}",
             plan.preview().warnings
         );
-        assert_eq!(asked(&ledger, "list_containers", true).len(), 256);
     }
 
     #[tokio::test]
@@ -480,14 +431,11 @@ mod scoped {
         ];
         specs.push(kept("cart", 1, Some(8080)));
         let arrives = adding(&specs);
-        let listed = |ledger: &[LedgerEntry]| asked(ledger, "list_containers", false);
 
-        let (plan, ledger, _) = plan_on(fleet(256, &homes), json!({}), &arrives).await;
+        let (plan, _) = plan_on(fleet(256, &homes), json!({}), &arrives).await;
         let [(_, first)] = started(&plan)[..] else {
             panic!("{:?}", plan.operations());
         };
-        assert_eq!(listed(&ledger).len(), 5);
-        assert!(listed(&ledger).contains(&server(first)));
 
         let mut taken = fleet(256, &homes);
         taken
@@ -505,62 +453,46 @@ mod scoped {
             }))
             .unwrap(),
         ];
-        let (plan, ledger, _) = plan_on(taken, json!({}), &arrives).await;
+        let (plan, _) = plan_on(taken, json!({}), &arrives).await;
         let [(_, next)] = started(&plan)[..] else {
             panic!("{:?}", plan.operations());
         };
         assert_ne!(next, first);
-        assert_eq!(listed(&ledger).len(), 6);
-        assert!(listed(&ledger).is_superset(&[first, next].map(server).into()));
     }
 
     #[tokio::test]
-    async fn a_scale_up_while_a_server_is_silent_to_the_census_reads_every_server_but_a_new_service_does_not()
-     {
+    async fn a_missing_listing_matters_when_scaling_an_existing_service() {
         let homes = homes(8).await;
-        let grown = adding(&[
+        let mut specs = vec![
+            kept("web", 1, None),
+            kept("api", 1, None),
+            kept("worker", 1, None),
+        ];
+        specs.push(kept("cart", 1, None));
+        let (plan, _) = plan_on(fleet(8, &homes), delayed_once(), &adding(&specs)).await;
+        assert_eq!(started(&plan).len(), 1);
+        assert!(
+            started(&plan)
+                .iter()
+                .all(|(name, id)| name == "cart" && server(*id) != "m7")
+        );
+        assert_eq!(
+            plan.preview().prune_refusal,
+            Some(PruneRefusal::IncompleteSnapshot)
+        );
+
+        let scaled = adding(&[
             kept("web", 2, None),
             kept("api", 1, None),
             kept("worker", 1, None),
         ]);
-        let (plan, _, _) = plan_on(fleet(8, &homes), json!({}), &grown).await;
-        let [(_, pick)] = started(&plan)[..] else {
-            panic!("{:?}", plan.operations());
-        };
-        let read = homes
-            .values()
-            .copied()
-            .chain([pick])
-            .map(server)
-            .chain(["m1".to_owned()])
-            .collect::<BTreeSet<_>>();
-        let silent = (0..8)
-            .map(|index| format!("m{index}"))
-            .find(|name| !read.contains(name))
-            .unwrap();
-
-        let widen = scoped_while_silent(&homes, &silent, &grown)
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(&widen, super::planning::Widen::Unheard { machine, .. } if server(*machine) == silent),
-            "{widen}"
-        );
-
-        let arrives = adding(&[
-            kept("web", 1, None),
-            kept("api", 1, None),
-            kept("worker", 1, None),
-            kept("cart", 1, None),
-        ]);
-        let (plan, _) = scoped_while_silent(&homes, &silent, &arrives)
-            .await
-            .unwrap();
+        let (plan, _) = plan_on(fleet(8, &homes), delayed_once(), &scaled).await;
         assert_eq!(started(&plan).len(), 1);
+        assert_eq!(retired(&plan), [container_id("m1-old")]);
     }
 
     #[tokio::test]
-    async fn a_move_while_a_server_is_silent_to_the_census_reads_every_server() {
+    async fn a_move_waits_for_an_unrelated_listing_before_pruning() {
         let homes = homes(8).await;
         let holders = homes
             .values()
@@ -576,18 +508,14 @@ mod scoped {
             [ployz_core::PlacementConstraint::parse(format!("node.id == {to}")).unwrap()].into();
         let moved = adding(&[web, kept("api", 1, None), kept("worker", 1, None)]);
 
-        let (plan, ledger, _) = plan_on(fleet(8, &homes), json!({}), &moved).await;
+        let stalled = json!({"faults": [
+            {"fault": "stall", "machine": format!("m{silent}"), "command": "list_containers", "nth": 1},
+        ]});
+        let (plan, _) = plan_on(fleet(8, &homes), stalled, &moved).await;
+
         assert_eq!(started(&plan), [("web".to_owned(), to)]);
         assert_eq!(plan.preview().moves.len(), 1);
-        assert_eq!(asked(&ledger, "list_containers", false).len(), 5);
-
-        let widen = scoped_while_silent(&homes, &format!("m{silent}"), &moved)
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(&widen, super::planning::Widen::Unheard { machine, .. } if server(*machine) == format!("m{silent}")),
-            "{widen}"
-        );
+        assert_eq!(retired(&plan), [container_id("m1-old")]);
     }
 
     fn migrating(replicas: u32) -> DeployIntent {
@@ -611,66 +539,7 @@ mod scoped {
     }
 
     #[tokio::test]
-    async fn a_redeploy_that_runs_a_hook_reads_only_what_it_touches() {
-        let homes = homes(256).await;
-        let (scoped, ledger) = scoped_heard(fleet(256, &homes), &migrating(1)).await;
-        let (plan, _) = scoped.unwrap();
-
-        assert!(runs_a_hook(&plan), "{:?}", plan.operations());
-        let holders = homes
-            .values()
-            .copied()
-            .map(server)
-            .chain(["m1".to_owned()])
-            .collect::<BTreeSet<_>>();
-        assert_eq!(asked(&ledger, "list_containers", false), holders);
-        assert_eq!(asked(&ledger, "list_containers", true).len(), 256);
-    }
-
-    #[tokio::test]
-    async fn a_hook_while_a_server_is_silent_to_the_census_reads_every_server() {
-        let homes = homes(8).await;
-        let held = homes
-            .values()
-            .copied()
-            .map(server)
-            .chain(["m1".to_owned()])
-            .collect::<BTreeSet<_>>();
-        let silent = (0..8)
-            .map(|index| format!("m{index}"))
-            .find(|name| !held.contains(name))
-            .unwrap();
-
-        let widen = scoped_while_silent(&homes, &silent, &migrating(1))
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(&widen, super::planning::Widen::Unheard { does: "runs a hook", machine, .. } if server(*machine) == silent),
-            "{widen}"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_hook_whose_pick_failed_both_reads_reads_every_server() {
-        let homes = homes(8).await;
-        let grown = migrating(2);
-        let (plan, _, _) = plan_on(fleet(8, &homes), json!({}), &grown).await;
-        assert!(runs_a_hook(&plan), "{:?}", plan.operations());
-        let [(_, pick)] = started(&plan)[..] else {
-            panic!("{:?}", plan.operations());
-        };
-
-        let widen = scoped_while_silent(&homes, &server(pick), &grown)
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(&widen, super::planning::Widen::Unheard { does: "runs a hook", machine, .. } if *machine == pick),
-            "{widen}"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_hook_while_a_server_is_silent_reads_every_server_within_one_deadline() {
+    async fn one_silent_server_costs_a_migration_at_most_one_deadline() {
         let homes = homes(8).await;
         let held = homes
             .values()
@@ -686,7 +555,7 @@ mod scoped {
             {"fault": "stall", "machine": silent, "command": "list_containers"},
         ]});
 
-        let (plan, ledger, took) = plan_on(fleet(8, &homes), stalled, &migrating(1)).await;
+        let (plan, took) = plan_on(fleet(8, &homes), stalled, &migrating(1)).await;
 
         assert!(runs_a_hook(&plan), "{:?}", plan.operations());
         assert!(names(&plan, &silent), "{:?}", plan.preview().warnings);
@@ -694,11 +563,10 @@ mod scoped {
             took < crate::connect::TARGET_RPC_TIMEOUT * 3 / 2,
             "{took:?}"
         );
-        assert!(asked(&ledger, "list_containers", false).contains(&silent));
     }
 
     #[tokio::test]
-    async fn a_hook_widen_stops_a_hook_only_the_full_read_finds() {
+    async fn a_migration_retires_a_hook_even_after_one_late_answer() {
         let homes = homes(8).await;
         let mut file = fleet(8, &homes);
         let away = file
@@ -717,116 +585,22 @@ mod scoped {
             .unwrap(),
         );
         let away = away.id;
-        let stalled = json!({"faults": [
-            {"fault": "stall", "machine": server(away), "command": "list_containers", "nth": 1},
-        ]});
+        for fault in ["drop_reply", "stall"] {
+            let scenario = json!({"faults": [
+                {"fault": fault, "machine": server(away), "command": "list_containers", "nth": 1},
+            ]});
 
-        let (plan, _, _) = plan_on(file, stalled, &migrating(1)).await;
+            let (plan, _) = plan_on(file.clone(), scenario, &migrating(1)).await;
 
-        assert!(
-            plan.operations().iter().any(|operation| matches!(
-                operation,
-                DeployOperation::StopHook { machine_id, container_id: hook }
-                    if *machine_id == away && *hook == container_id("web-hook")
-            )),
-            "{:?}",
-            plan.operations()
-        );
-    }
-
-    #[tokio::test]
-    async fn a_hook_running_where_the_rows_miss_it_reads_every_server() {
-        let homes = homes(8).await;
-        let mut file = fleet(8, &homes);
-        let away = file
-            .machines
-            .iter_mut()
-            .find(|machine| {
-                !homes.values().any(|home| *home == machine.id)
-                    && !["m0", "m1"].contains(&machine.name.as_str())
-            })
-            .unwrap();
-        away.containers.push(
-            serde_json::from_value(json!({
-                "id": "web-hook", "namespace": "shop", "service": "web", "image": "web:1",
-                "state": "running", "hook": true, "unrowed": true,
-            }))
-            .unwrap(),
-        );
-        let away = away.id;
-
-        let widen = scoped_heard(file, &migrating(1)).await.0.unwrap_err();
-        assert!(
-            matches!(&widen, super::planning::Widen::Unrowed(machine) if *machine == away),
-            "{widen}"
-        );
-    }
-
-    async fn scoped_while_silent(
-        homes: &BTreeMap<String, MachineId>,
-        silent: &str,
-        intent: &DeployIntent,
-    ) -> Result<(DeployPlan, super::CensusTail), super::planning::Widen> {
-        let stalled = json!({"faults": [
-            {"fault": "stall", "machine": silent, "command": "list_containers"},
-        ]});
-        scoped_on(fleet(8, homes), stalled, intent).await
-    }
-
-    async fn scoped_on(
-        file: FleetFile,
-        scenario: Value,
-        intent: &DeployIntent,
-    ) -> Result<(DeployPlan, super::CensusTail), super::planning::Widen> {
-        let sockets = tempfile::tempdir().unwrap();
-        let fleet = FakeFleet::start(
-            file,
-            serde_json::from_value(scenario).unwrap(),
-            sockets.path(),
-            None,
-        )
-        .unwrap();
-        let mut client = entry(&fleet).await;
-        let machines = client.machines().await.unwrap();
-        let census = super::CensusLane::start(&client, &machines, &intent.namespace);
-        let rows = super::read_rows(&client).await;
-        super::plan_scoped(
-            &mut client,
-            &machines,
-            (intent, &BTreeMap::new()),
-            Some(census),
-            None,
-            &rows,
-        )
-        .await
-    }
-
-    async fn scoped_heard(
-        file: FleetFile,
-        intent: &DeployIntent,
-    ) -> (
-        Result<(DeployPlan, super::CensusTail), super::planning::Widen>,
-        Vec<LedgerEntry>,
-    ) {
-        let sockets = tempfile::tempdir().unwrap();
-        let fleet = FakeFleet::start(file, Scenario::default(), sockets.path(), None).unwrap();
-        let mut client = entry(&fleet).await;
-        let machines = client.machines().await.unwrap();
-        let census = super::CensusLane::start(&client, &machines, &intent.namespace);
-        for (end, _) in census.calls.values() {
-            end.clone().wait_for(Option::is_some).await.unwrap();
+            assert!(
+                plan.operations().iter().any(|operation| matches!(
+                    operation,
+                    DeployOperation::StopHook { machine_id, container_id: hook }
+                        if *machine_id == away && *hook == container_id("web-hook")
+                )),
+                "{fault} left the running hook behind"
+            );
         }
-        let rows = super::read_rows(&client).await;
-        let scoped = super::plan_scoped(
-            &mut client,
-            &machines,
-            (intent, &BTreeMap::new()),
-            Some(census),
-            None,
-            &rows,
-        )
-        .await;
-        (scoped, fleet.ledger().unwrap())
     }
 
     fn names(plan: &DeployPlan, server: &str) -> bool {
@@ -852,9 +626,9 @@ mod scoped {
             "faults": [{"fault": "stall", "machine": "m7", "command": "list_containers"}],
             "rows_membership": unsampled,
         });
-        let (plan, _, took) = redeploy(8, scenario, intent(AdmittedPrune::Unbound)).await;
+        let (plan, took) = redeploy(8, scenario, intent(AdmittedPrune::Unbound)).await;
 
-        assert!(took < crate::connect::TARGET_RPC_TIMEOUT);
+        assert!(took < crate::connect::TARGET_RPC_TIMEOUT, "{took:?}");
         assert_eq!(replaced(&plan), 3);
         assert_eq!(
             plan.preview().prune_refusal,
@@ -864,6 +638,73 @@ mod scoped {
         assert!(names(&plan, "m7"), "the first roster still requires it");
         assert!(names(&plan, "m0"), "the entry whose rows held no sample");
         assert!(whole(&plan));
+    }
+
+    #[tokio::test]
+    async fn a_late_listing_cannot_supply_a_missing_membership_sample() {
+        let homes = BTreeMap::from([
+            (
+                "web".into(),
+                MachineId::parse(format!("{:032x}", 4)).unwrap(),
+            ),
+            (
+                "api".into(),
+                MachineId::parse(format!("{:032x}", 5)).unwrap(),
+            ),
+            (
+                "worker".into(),
+                MachineId::parse(format!("{:032x}", 6)).unwrap(),
+            ),
+        ]);
+        let unsampled = (1..8)
+            .map(|index| (format!("m{index}"), "unknown"))
+            .collect::<BTreeMap<_, _>>();
+        let scenario = json!({
+            "faults": [{"fault": "stall", "machine": "m0", "command": "list_containers", "nth": 1}],
+            "rows_membership": unsampled,
+        });
+
+        let (plan, _) = plan_on(fleet(8, &homes), scenario, &migrating(1)).await;
+
+        assert_eq!(
+            plan.preview().prune_refusal,
+            Some(PruneRefusal::IncompleteSnapshot)
+        );
+        assert!(retired(&plan).is_empty());
+        assert!(names(&plan, "m0"));
+    }
+
+    #[tokio::test]
+    async fn only_an_unanswered_listing_leaves_a_late_proxy_gap() {
+        let homes = homes(8).await;
+        for answered in [true, false] {
+            let sockets = tempfile::tempdir().unwrap();
+            let fleet = FakeFleet::start(
+                fleet(8, &homes),
+                serde_json::from_value(json!({
+                    "faults": [{"fault": "stall", "machine": "m7", "command": "list_containers"}],
+                }))
+                .unwrap(),
+                sockets.path(),
+                None,
+            )
+            .unwrap();
+
+            let plan = plan(&fleet, &intent(AdmittedPrune::Unbound)).await;
+            assert_eq!(
+                plan.preview().prune_refusal,
+                Some(PruneRefusal::IncompleteSnapshot)
+            );
+            assert!(plan.facts().acks_unwritten.is_empty());
+
+            if answered {
+                fleet.release_stalls();
+            }
+            let mut gaps = plan.facts().late_gaps.clone().unwrap();
+            while gaps.changed().await.is_ok() {}
+            let ids: Vec<_> = gaps.borrow().iter().copied().map(server).collect();
+            assert_eq!(ids, if answered { vec![] } else { vec!["m7"] });
+        }
     }
 
     #[tokio::test]
@@ -882,7 +723,7 @@ mod scoped {
         let returned = returned.name.to_string();
         let scenario = json!({ "rows_membership": { returned.clone(): "up" } });
 
-        let (plan, _, _) = plan_on(file, scenario, &intent(AdmittedPrune::Unbound)).await;
+        let (plan, _) = plan_on(file, scenario, &intent(AdmittedPrune::Unbound)).await;
 
         assert_eq!(
             plan.preview().prune_refusal,
@@ -894,7 +735,7 @@ mod scoped {
     }
 
     #[tokio::test]
-    async fn a_copy_the_rows_miss_makes_the_plan_read_every_server() {
+    async fn a_copy_missing_from_the_cached_rows_is_still_replaced_or_retired() {
         let homes = homes(8).await;
         let mut file = fleet(8, &homes);
         let hidden = file
@@ -911,17 +752,18 @@ mod scoped {
             }))
             .unwrap(),
         );
-        let hidden = hidden.name.to_string();
 
-        let (_, ledger, _) = plan_on(file, json!({}), &intent(AdmittedPrune::Unbound)).await;
-
-        let read = asked(&ledger, "list_containers", false);
-        assert!(read.contains(&hidden), "{read:?}");
-        assert_eq!(read.len(), 8);
+        let (plan, _) = plan_on(file, json!({}), &intent(AdmittedPrune::Unbound)).await;
+        assert!(
+            plan.operations()
+                .iter()
+                .any(|op| op.container_id() == Some(container_id("hidden-web")))
+        );
+        assert_eq!(retired(&plan), [container_id("m1-old")]);
     }
 
     #[tokio::test]
-    async fn a_copy_out_of_rotation_makes_the_plan_read_every_server() {
+    async fn an_inactive_copy_needs_a_full_listing_before_replacement() {
         let homes = homes(8).await;
         let mut file = fleet(8, &homes);
         file.machines
@@ -931,387 +773,22 @@ mod scoped {
             .unwrap()
             .rotation = CopyRotation::Out;
 
-        let (_, ledger, _) = plan_on(file, json!({}), &intent(AdmittedPrune::Unbound)).await;
+        let (plan, _) = plan_on(file, delayed_once(), &intent(AdmittedPrune::Unbound)).await;
 
-        assert_eq!(asked(&ledger, "list_containers", false).len(), 8);
+        assert_eq!(retired(&plan), [container_id("m1-old")]);
+        assert!(plan.operations().iter().any(|op| op.container_id()
+            == Some(container_id(&format!(
+                "{}-web",
+                server(*homes.get("web").unwrap())
+            )))));
     }
 
     #[tokio::test]
-    async fn a_census_prunes_only_what_the_admission_named() {
-        let (plan, _, _) =
-            redeploy(8, json!({}), intent(AdmittedPrune::Names(BTreeSet::new()))).await;
+    async fn a_deploy_prunes_only_what_the_admission_named() {
+        let (plan, _) = redeploy(8, json!({}), intent(AdmittedPrune::Names(BTreeSet::new()))).await;
 
         assert_eq!(replaced(&plan), 3);
         assert_eq!(plan.preview().prune_refusal, Some(PruneRefusal::Unadmitted));
         assert!(retired(&plan).is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_census_call_that_times_out_after_the_plan_leaves_a_gap() {
-        let homes = homes(8).await;
-        let sockets = tempfile::tempdir().unwrap();
-        let fleet = FakeFleet::start(
-            fleet(8, &homes),
-            serde_json::from_value(json!({
-                "faults": [{"fault": "stall", "machine": "m7", "command": "list_containers"}],
-            }))
-            .unwrap(),
-            sockets.path(),
-            None,
-        )
-        .unwrap();
-        let (plan, census) = planned(&fleet, &intent(AdmittedPrune::Unbound)).await;
-        assert_eq!(
-            plan.preview().prune_refusal,
-            Some(PruneRefusal::IncompleteSnapshot)
-        );
-        assert!(plan.facts().acks_unwritten.is_empty());
-
-        assert_eq!(census.late_gaps().await, BTreeSet::from([m7()]));
-    }
-
-    #[tokio::test]
-    async fn a_census_call_answered_after_the_plan_leaves_no_gap() {
-        let homes = homes(8).await;
-        let sockets = tempfile::tempdir().unwrap();
-        let fleet = FakeFleet::start(
-            fleet(8, &homes),
-            serde_json::from_value(json!({
-                "faults": [{"fault": "stall", "machine": "m7", "command": "list_containers"}],
-            }))
-            .unwrap(),
-            sockets.path(),
-            None,
-        )
-        .unwrap();
-        let (plan, census) = planned(&fleet, &intent(AdmittedPrune::Unbound)).await;
-        assert_eq!(
-            plan.preview().prune_refusal,
-            Some(PruneRefusal::IncompleteSnapshot)
-        );
-
-        fleet.release_stalls();
-
-        assert!(census.late_gaps().await.is_empty());
-    }
-}
-
-mod picks {
-    use std::collections::{BTreeMap, BTreeSet};
-    use std::num::{NonZeroU16, NonZeroU32};
-
-    use ployz_core::{
-        BridgeEndpointCapacity, ContainerId, ContainerObservation, DeployIntent, HostBind,
-        MachineId, MachineObservation, MembershipObservation, Namespace, PlacementConstraint,
-        PlanOptions, PortPublication, Region, RequestedServiceSpec, ResolvedUpdateConfig,
-        ServiceMode, ServiceName, TransportProtocol,
-    };
-
-    use crate::deploy::{DeployPlan, DeploySnapshot, plan_deploy};
-    use crate::global_fixtures::{machine, requested, running_on, service_id};
-
-    struct Draw(u64);
-
-    impl Draw {
-        fn below(&mut self, n: u64) -> u64 {
-            self.0 = self
-                .0
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            (self.0 >> 33) % n
-        }
-
-        fn one_in(&mut self, n: u64) -> bool {
-            self.below(n) == 0
-        }
-    }
-
-    fn service(name: &str, replicas: u32, port: bool) -> RequestedServiceSpec {
-        let mut spec = requested(ServiceMode::Replicated {
-            replicas: NonZeroU32::new(replicas).unwrap(),
-        });
-        spec.name = ServiceName::parse(name).unwrap();
-        spec.container.image = format!("{name}:1");
-        if port {
-            spec.ports = vec![PortPublication::Host {
-                bind: HostBind::All,
-                published_port: NonZeroU16::new(8080).unwrap(),
-                container_port: NonZeroU16::new(8080).unwrap(),
-                transport_protocol: TransportProtocol::Tcp,
-            }];
-        }
-        spec
-    }
-
-    fn by_region(mut spec: RequestedServiceSpec, counts: &[(&str, u32)]) -> RequestedServiceSpec {
-        spec.regions = counts
-            .iter()
-            .map(|(region, count)| {
-                (
-                    Region::parse(*region).unwrap(),
-                    NonZeroU32::new(*count).unwrap(),
-                )
-            })
-            .collect();
-        spec.mode = ServiceMode::Replicated {
-            replicas: NonZeroU32::new(counts.iter().map(|(_, count)| count).sum()).unwrap(),
-        };
-        spec
-    }
-
-    fn copy(
-        id: u64,
-        on: &MachineObservation,
-        namespace: &str,
-        spec: &RequestedServiceSpec,
-    ) -> ContainerObservation {
-        let mut copy = running_on(&on.machine, 'a');
-        copy.try_update(|parts| {
-            parts.container_id = ContainerId::parse(format!("{id:064x}")).unwrap();
-            parts.namespace = Namespace::parse(namespace).unwrap();
-            parts.resolved_spec = spec
-                .to_resolved(service_id('b'), ResolvedUpdateConfig::default())
-                .unwrap();
-        })
-        .unwrap();
-        copy
-    }
-
-    fn world(seed: u64) -> (DeploySnapshot, DeployIntent) {
-        let mut draw = Draw(seed);
-        let machines = (1..=3 + draw.below(6))
-            .map(|n| {
-                let hex = char::from_digit(u32::try_from(n).unwrap(), 16).unwrap();
-                let mut server = machine(hex, &format!("server-{hex}"));
-                if let Some(region) = ["fsn", "syd"].get(usize::try_from(draw.below(3)).unwrap()) {
-                    server
-                        .labels
-                        .insert("region".parse().unwrap(), region.parse().unwrap());
-                }
-                if draw.one_in(3) {
-                    server
-                        .labels
-                        .insert("tier".parse().unwrap(), "edge".parse().unwrap());
-                }
-                server.accepts_services = !draw.one_in(5);
-                server.runtime.memory_total_bytes = Some((1 + draw.below(8)) << 30);
-                MachineObservation::new(server, MembershipObservation::Up)
-            })
-            .collect::<Vec<_>>();
-        let held = 1 + draw.below(2);
-        let mut web = service("web", u32::try_from(held).unwrap(), draw.one_in(2));
-        let mut containers = Vec::new();
-        for (index, server) in machines.iter().enumerate() {
-            if (index as u64) < held {
-                containers.push(copy(index as u64 + 1, server, "app", &web));
-            }
-            if draw.one_in(3) {
-                containers.push(copy(
-                    100 + index as u64,
-                    server,
-                    "other",
-                    &service("other", 1, true),
-                ));
-            }
-        }
-        let capacity = machines
-            .iter()
-            .map(|server| {
-                let free = [0, 1, 2, 8, 8]
-                    .get(usize::try_from(draw.below(5)).unwrap())
-                    .copied()
-                    .unwrap();
-                (server.machine.id, BridgeEndpointCapacity::new(free, 0))
-            })
-            .collect();
-        web = match draw.below(3) {
-            0 => by_region(web, &[("fsn", 1 + u32::from(draw.one_in(2))), ("syd", 1)]),
-            _ => {
-                web.mode = ServiceMode::Replicated {
-                    replicas: NonZeroU32::new(u32::try_from(held + 1 + draw.below(2)).unwrap())
-                        .unwrap(),
-                };
-                web
-            }
-        };
-        let mut cart = service(
-            "cart",
-            u32::try_from(1 + draw.below(2)).unwrap(),
-            draw.one_in(2),
-        );
-        match draw.below(3) {
-            0 => {
-                cart.placement.constraints =
-                    [PlacementConstraint::parse("node.labels.tier == edge").unwrap()].into();
-            }
-            1 => cart = by_region(cart, &[("syd", 1)]),
-            _ => {}
-        }
-        let snapshot = DeploySnapshot {
-            machines,
-            containers,
-            capacity: Some(capacity),
-            ..DeploySnapshot::default()
-        };
-        let intent = DeployIntent::apply_all(
-            Namespace::parse("app").unwrap(),
-            &[web, cart],
-            PlanOptions::default(),
-        );
-        (snapshot, intent)
-    }
-
-    fn scoped(full: &DeploySnapshot) -> DeploySnapshot {
-        let asked = full
-            .containers
-            .iter()
-            .filter(|copy| copy.namespace.as_str() == "app")
-            .map(|copy| copy.machine_id)
-            .collect::<BTreeSet<_>>();
-        let mut snapshot = read(full, &asked);
-        snapshot.machines.clone_from(&full.machines);
-        snapshot.unasked = full
-            .machines
-            .iter()
-            .map(|server| server.machine.id)
-            .filter(|id| !asked.contains(id))
-            .collect();
-        snapshot
-    }
-
-    fn read(full: &DeploySnapshot, servers: &BTreeSet<MachineId>) -> DeploySnapshot {
-        DeploySnapshot {
-            machines: full
-                .machines
-                .iter()
-                .filter(|server| servers.contains(&server.machine.id))
-                .cloned()
-                .collect(),
-            containers: full
-                .containers
-                .iter()
-                .filter(|copy| servers.contains(&copy.machine_id))
-                .cloned()
-                .collect(),
-            capacity: full.capacity.as_ref().map(|capacity| {
-                capacity
-                    .iter()
-                    .filter(|(id, _)| servers.contains(id))
-                    .map(|(id, free)| (*id, free.clone()))
-                    .collect()
-            }),
-            ..DeploySnapshot::default()
-        }
-    }
-
-    fn placed(plan: &DeployPlan) -> Vec<(String, MachineId, Option<ServiceName>)> {
-        plan.operations()
-            .iter()
-            .map(|operation| {
-                let kind = format!("{operation:?}");
-                (
-                    kind.split(|c: char| !c.is_alphanumeric())
-                        .next()
-                        .unwrap()
-                        .to_owned(),
-                    operation.machine_id(),
-                    operation.service_name().cloned(),
-                )
-            })
-            .collect()
-    }
-
-    #[test]
-    fn a_move_that_also_drops_a_copy_reads_every_server() {
-        let mut edge = machine('2', "server-2");
-        edge.labels
-            .insert("tier".parse().unwrap(), "edge".parse().unwrap());
-        let home = MachineObservation::new(machine('1', "server-1"), MembershipObservation::Up);
-        let two = service("web", 2, false);
-        let containers = vec![copy(1, &home, "app", &two), copy(2, &home, "app", &two)];
-        let machines = vec![
-            home,
-            MachineObservation::new(edge, MembershipObservation::Up),
-        ];
-        let capacity = machines
-            .iter()
-            .map(|server| (server.machine.id, BridgeEndpointCapacity::new(8, 0)))
-            .collect();
-        let snapshot = DeploySnapshot {
-            machines,
-            containers,
-            capacity: Some(capacity),
-            ..DeploySnapshot::default()
-        };
-        let mut web = service("web", 1, false);
-        web.placement.constraints =
-            [PlacementConstraint::parse("node.labels.tier == edge").unwrap()].into();
-        let intent = DeployIntent::apply_all(
-            Namespace::parse("app").unwrap(),
-            &[web],
-            PlanOptions::default(),
-        );
-
-        let plan = plan_deploy(&intent, &snapshot).unwrap();
-
-        assert_eq!(plan.preview().moves.len(), 1, "{:?}", plan.operations());
-        let widen = super::planning::witnessed(&plan, &snapshot, &intent).unwrap_err();
-        assert!(
-            matches!(
-                widen,
-                super::planning::Widen::Unwitnessed {
-                    operation: "it takes a copy out",
-                    ..
-                }
-            ),
-            "{widen}"
-        );
-    }
-
-    #[tokio::test]
-    async fn picks_read_live_place_copies_where_reading_every_server_would() {
-        let (mut picked, mut alternates, mut moved) = (0, 0, 0);
-        let mut differ = BTreeMap::new();
-        for seed in 0..600 {
-            let (full, intent) = world(seed);
-            let whole = plan_deploy(&intent, &full);
-            let mut snapshot = scoped(&full);
-            let mut rounds = 0;
-            let reading = |servers: Vec<MachineObservation>| {
-                rounds += 1;
-                let ids = servers.iter().map(|server| server.machine.id).collect();
-                std::future::ready(Ok(read(&full, &ids)))
-            };
-            let picks = super::read_picks(&mut snapshot, &intent, reading).await;
-            let (Ok(()), Ok(plan)) = (picks, plan_deploy(&intent, &snapshot)) else {
-                continue;
-            };
-            picked += usize::from(rounds > 0);
-            alternates += usize::from(rounds > 1);
-            if let Err(widen) = super::planning::witnessed(&plan, &snapshot, &intent) {
-                panic!("seed {seed}: {widen}");
-            }
-            moved += usize::from(!plan.preview().moves.is_empty());
-            let same = whole.as_ref().is_ok_and(|whole| {
-                placed(whole) == placed(&plan)
-                    && whole.preview().waiting == plan.preview().waiting
-                    && whole.preview().blocked.len() == plan.preview().blocked.len()
-            });
-            if !same {
-                differ.insert(
-                    seed,
-                    (
-                        whole
-                            .map(|whole| placed(&whole))
-                            .map_err(|error| error.to_string()),
-                        placed(&plan),
-                    ),
-                );
-            }
-        }
-        assert!(differ.is_empty(), "{differ:#?}");
-        assert!(picked > 150, "{picked} read picks");
-        assert!(alternates > 30, "{alternates} read alternates");
-        assert!(moved > 30, "{moved} moved a copy");
     }
 }

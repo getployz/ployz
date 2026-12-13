@@ -1376,7 +1376,6 @@ async fn stop_first_switch_and_cancel(cancel_first: bool) {
         &cancel,
         Some(events),
         Some(commit),
-        crate::deploy::pipeline::CensusTail::default(),
         super::super::test_start(),
     );
     let decide = async {
@@ -2381,8 +2380,8 @@ async fn an_undialed_servers_proxy_does_not_hold_the_switch_and_its_routes_keep_
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_census_call_that_times_out_makes_its_server_a_gap() {
-    let (outcome, warnings, took) = census_missed(
+async fn a_listing_that_times_out_makes_its_server_a_gap() {
+    let (outcome, warnings, took) = late_listing(
         Err(RpcError::unanswered_target(
             RpcErrorCode::Unavailable,
             "it didn't answer".into(),
@@ -2407,22 +2406,22 @@ async fn a_census_call_that_times_out_makes_its_server_a_gap() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_census_call_answered_late_leaves_its_server_waited_on() {
-    let (_, _, took) = census_missed(Ok(()), Ack::Never).await;
+async fn a_listing_answered_late_leaves_its_server_waited_on() {
+    let (_, _, took) = late_listing(Ok(()), Ack::Never).await;
 
     assert!(took >= cleanup::STRAGGLER_WAIT, "{took:?}");
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_census_call_still_out_holds_no_switch_its_proxy_confirmed() {
-    let (outcome, warnings, took) = census_missed(Ok(()), Ack::Prompt).await;
+async fn a_listing_still_out_holds_no_switch_its_proxy_confirmed() {
+    let (outcome, warnings, took) = late_listing(Ok(()), Ack::Prompt).await;
 
     assert!(took < crate::connect::TARGET_RPC_TIMEOUT, "{took:?}");
     assert_eq!(outcome.services(), ended(&[("api", ServiceResult::New)]));
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
-async fn census_missed(
+async fn late_listing(
     end: Result<(), RpcError>,
     ack: Ack,
 ) -> (
@@ -2446,20 +2445,19 @@ async fn census_missed(
         ..Scripted::new(steps)
     }
     .with_copy(&machine, &old, CopyRotation::In);
-    let (tail, ending) =
-        crate::deploy::pipeline::CensusTail::ending(ployz_core::MachineObservation::new(
-            super::silent::holder('2'),
-            ployz_core::MembershipObservation::Up,
-        ));
-    let plan = crate::deploy::DeployPlan::for_execution_test_with_groups(
+    let (ending, gaps) = tokio::sync::watch::channel(BTreeSet::new());
+    let mut plan = crate::deploy::DeployPlan::for_execution_test_with_groups(
         plan.clone(),
         test_namespace(),
         crate::deploy::planning::test_groups(&plan),
     )
     .with_machine_names(&[machine, missed]);
+    plan.watch_gaps(gaps);
     tokio::spawn(async move {
         tokio::time::sleep(crate::connect::TARGET_RPC_TIMEOUT).await;
-        ending.send_replace(Some(end.map(|()| Vec::new())));
+        if end.is_err() {
+            ending.send_replace(BTreeSet::from([missed]));
+        }
     });
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let began = tokio::time::Instant::now();
@@ -2471,7 +2469,6 @@ async fn census_missed(
         &CancellationToken::new(),
         Some(tx),
         None,
-        tail,
         super::super::test_start(),
     )
     .await;
@@ -4328,7 +4325,6 @@ async fn an_unconfirmed_unlisting_leaves_every_old_copy_of_the_group_running() {
         &cancel,
         Some(tx),
         Some(commit),
-        crate::deploy::pipeline::CensusTail::default(),
         super::super::test_start(),
     );
     tokio::pin!(work);
@@ -5865,7 +5861,6 @@ async fn a_listed_dependency_keeps_its_old_copy_until_the_whole_switch_is_acknow
         &cancel,
         Some(tx),
         Some(commit),
-        crate::deploy::pipeline::CensusTail::default(),
         super::super::test_start(),
     );
     let store = async {

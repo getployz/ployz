@@ -1877,27 +1877,6 @@ pub async fn list_on_machine(
         .map_err(|error| MachineFailure { machine_id, error })
 }
 
-pub async fn list_namespace_on(
-    mut client: Client,
-    machine_id: MachineId,
-    namespace: ployz_core::Namespace,
-) -> Result<Vec<ployz_core::ContainerObservation>, RpcError> {
-    let listed = client
-        .call::<op::ListContainers>(
-            ListContainersRequest {
-                environment: EnvironmentValues::Redacted,
-                namespace: Some(namespace.clone()),
-            },
-            Call::target_read(&MachineTarget::from(&machine_id)),
-        )
-        .await
-        .map_err(unanswered_kept)?;
-    Ok(listed_by(machine_id, listed.containers)?
-        .into_iter()
-        .filter(|container| container.namespace == namespace)
-        .collect())
-}
-
 fn listed_by(
     machine_id: MachineId,
     listed: Vec<ployz_core::ContainerObservation>,

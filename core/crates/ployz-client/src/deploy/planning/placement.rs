@@ -16,11 +16,11 @@ use super::{DeployOperation, PlanError, PlanOptions, ReplacementOperation};
 use ployz_core::{ContainerUpdateOperation, InPlaceChange, PlacementAdmission, admit_placement};
 
 #[derive(Clone)]
-pub(super) struct PlacementState<'unasked> {
+pub(super) struct PlacementState {
     unobserved: BTreeMap<MachineId, ployz_core::MachineObservation>,
     /// The copies this Deploy has placed on each Machine so far, across Services.
     occupancy: BTreeMap<MachineId, usize>,
-    capacity: CapacityBudget<'unasked>,
+    capacity: CapacityBudget,
     sockets: HostSockets,
     reservations: BTreeMap<ServiceName, ReplicatedReservation>,
     updaters: InPlaceUpdaters,
@@ -29,20 +29,17 @@ pub(super) struct PlacementState<'unasked> {
 }
 
 /// Shared Docker Volume trials own their budget and commit only accepted anchors.
-pub(super) struct PlacementReservations<'unasked> {
-    capacity: CapacityBudget<'unasked>,
+pub(super) struct PlacementReservations {
+    capacity: CapacityBudget,
     sockets: HostSockets,
     reservations: BTreeMap<ServiceName, ReplicatedReservation>,
     updaters: InPlaceUpdaters,
 }
 
-impl<'unasked> PlacementReservations<'unasked> {
-    pub(super) fn new(
-        snapshot: &super::DeploySnapshot,
-        unasked_weighed: &'unasked std::cell::RefCell<BTreeSet<MachineId>>,
-    ) -> Self {
+impl PlacementReservations {
+    pub(super) fn new(snapshot: &super::DeploySnapshot) -> Self {
         Self {
-            capacity: CapacityBudget::from_snapshot(snapshot, unasked_weighed),
+            capacity: CapacityBudget::from_snapshot(snapshot),
             sockets: HostSockets::from_snapshot(snapshot),
             reservations: BTreeMap::new(),
             updaters: InPlaceUpdaters::from_snapshot(snapshot),
@@ -82,7 +79,7 @@ impl<'unasked> PlacementReservations<'unasked> {
         self,
         snapshot: &super::DeploySnapshot,
         namespace: &Namespace,
-    ) -> PlacementState<'unasked> {
+    ) -> PlacementState {
         PlacementState {
             unobserved: snapshot
                 .machines
@@ -179,7 +176,7 @@ impl Steer {
     }
 }
 
-impl PlacementState<'_> {
+impl PlacementState {
     pub(super) fn can_update_in_place(
         &self,
         service_id: ServiceId,
@@ -1399,7 +1396,6 @@ fn select_replicated(
                     .get(cursor % machines.len())
                     .expect("eligible Machines are non-empty");
                 cursor += 1;
-                capacity.note_if_unasked(&machine_id);
                 if !quota.open(&machine_id) {
                     continue;
                 }

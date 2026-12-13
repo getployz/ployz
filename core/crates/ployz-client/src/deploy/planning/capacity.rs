@@ -1,9 +1,6 @@
 //! Address-capacity filtering and plan-wide budgeting.
 
-use std::{
-    cell::RefCell,
-    collections::{BTreeMap, BTreeSet},
-};
+use std::collections::BTreeMap;
 
 use ployz_core::MachineId;
 
@@ -47,37 +44,12 @@ impl EndpointDemand {
 }
 
 #[derive(Clone)]
-pub(super) struct CapacityBudget<'unasked> {
-    free: Option<BTreeMap<MachineId, Free>>,
-    unasked_weighed: &'unasked RefCell<BTreeSet<MachineId>>,
+pub(super) struct CapacityBudget {
+    free: Option<BTreeMap<MachineId, i64>>,
 }
 
-#[derive(Clone)]
-enum Free {
-    Read(i64),
-    Unasked,
-}
-
-impl Free {
-    fn room(&self) -> Option<i64> {
-        match self {
-            Self::Read(free) => Some(*free),
-            Self::Unasked => None,
-        }
-    }
-
-    fn add(&mut self, delta: i64) {
-        if let Self::Read(free) = self {
-            *free = free.saturating_add(delta);
-        }
-    }
-}
-
-impl<'unasked> CapacityBudget<'unasked> {
-    pub(super) fn from_snapshot(
-        snapshot: &DeploySnapshot,
-        unasked_weighed: &'unasked RefCell<BTreeSet<MachineId>>,
-    ) -> Self {
+impl CapacityBudget {
+    pub(super) fn from_snapshot(snapshot: &DeploySnapshot) -> Self {
         Self {
             free: snapshot.capacity.as_ref().map(|capacity| {
                 capacity
@@ -85,31 +57,19 @@ impl<'unasked> CapacityBudget<'unasked> {
                     .map(|(id, capacity)| {
                         (
                             *id,
-                            Free::Read(
-                                i64::try_from(capacity.free_endpoints()).unwrap_or(i64::MAX),
-                            ),
+                            i64::try_from(capacity.free_endpoints()).unwrap_or(i64::MAX),
                         )
                     })
-                    .chain(snapshot.unasked.iter().map(|id| (*id, Free::Unasked)))
                     .collect()
             }),
-            unasked_weighed,
-        }
-    }
-
-    pub(super) fn note_if_unasked(&self, machine_id: &MachineId) {
-        if let Some(Free::Unasked) = self.free.as_ref().and_then(|free| free.get(machine_id)) {
-            self.unasked_weighed.borrow_mut().insert(*machine_id);
         }
     }
 
     pub(super) fn fits(&self, machine_id: &MachineId, count: u64) -> bool {
         count == 0
             || self.free.as_ref().is_none_or(|free| {
-                free.get(machine_id).is_some_and(|free| {
-                    free.room()
-                        .is_none_or(|room| u64::try_from(room).is_ok_and(|room| room >= count))
-                })
+                free.get(machine_id)
+                    .is_some_and(|room| u64::try_from(*room).is_ok_and(|room| room >= count))
             })
     }
 
@@ -118,7 +78,6 @@ impl<'unasked> CapacityBudget<'unasked> {
     }
 
     pub(super) fn reserve(&mut self, machine_id: &MachineId, demand: EndpointDemand) -> bool {
-        self.note_if_unasked(machine_id);
         if !self.fits_demand(machine_id, demand) {
             return false;
         }
@@ -142,7 +101,7 @@ impl<'unasked> CapacityBudget<'unasked> {
 
     fn add(&mut self, machine_id: &MachineId, delta: i64) {
         if let Some(free) = self.free.as_mut().and_then(|free| free.get_mut(machine_id)) {
-            free.add(delta);
+            *free = free.saturating_add(delta);
         }
     }
 
@@ -175,11 +134,8 @@ impl<'unasked> CapacityBudget<'unasked> {
         let required = u64::try_from(required).unwrap_or(u64::MAX);
         let mut available = 0_u64;
         for machine_id in machine_ids {
-            let Some(room) = free.get(machine_id).map(Free::room) else {
+            let Some(&room) = free.get(machine_id) else {
                 continue;
-            };
-            let Some(room) = room else {
-                return true;
             };
             available = available.saturating_add(u64::try_from(room).unwrap_or(0));
             if available >= required {

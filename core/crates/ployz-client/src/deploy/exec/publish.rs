@@ -831,34 +831,20 @@ async fn wait_new_routes<C: MachineOperations>(
 ) -> Result<cleanup::Waited, RpcError> {
     let deadline = Instant::now() + cleanup::ACK_WAIT;
     let gaps = shared.plan.gaps();
-    let late_gaps = {
-        let waited = cleanup::wait_listed_until(
-            client,
-            Observer::Entry,
-            service,
-            ids,
-            gaps,
-            cancellation,
-            deadline,
-        );
-        tokio::pin!(waited);
-        tokio::select! {
-            biased;
-            waited = &mut waited => return waited,
-            late_gaps = shared.census.late_gaps() => {
-                if late_gaps.is_empty() {
-                    return waited.await;
-                }
-                late_gaps
-            }
-        }
-    };
     cleanup::wait_listed_until(
         client,
         Observer::Entry,
         service,
         ids,
-        &gaps.union(&late_gaps).copied().collect(),
+        |id| {
+            gaps.contains(id)
+                || shared
+                    .plan
+                    .facts
+                    .late_gaps
+                    .as_ref()
+                    .is_some_and(|late| late.borrow().contains(id))
+        },
         cancellation,
         deadline,
     )

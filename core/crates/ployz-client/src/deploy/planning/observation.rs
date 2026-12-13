@@ -164,7 +164,7 @@ pub(super) fn warnings(
             });
         }
     }
-    warnings.extend(snapshot.census_misses().map(|(machine_id, error)| {
+    warnings.extend(snapshot.prune_unread.iter().map(|(&machine_id, error)| {
         DeployWarning::ObservationFailed {
             gap: None,
             kind: ObservationKind::Container,

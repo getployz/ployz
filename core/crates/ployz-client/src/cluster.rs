@@ -389,8 +389,6 @@ pub fn snapshot_from_partial(
         container_omissions,
         capacity: Some(capacity),
         known_namespace_holders: None,
-        unasked: BTreeSet::new(),
-        census: None,
         prune_unread: BTreeMap::new(),
         down_with_full_disk: BTreeSet::new(),
         failover_holds: BTreeMap::new(),

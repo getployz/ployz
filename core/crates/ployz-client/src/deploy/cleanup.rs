@@ -267,7 +267,7 @@ pub async fn wait_listed_beside<C: CopyLifecycle>(
         observer,
         service,
         copies,
-        gaps,
+        |machine| gaps.contains(machine),
         cancellation,
         Instant::now() + ACK_WAIT,
     )
@@ -280,7 +280,7 @@ pub async fn wait_listed_until<C: CopyLifecycle>(
     observer: Observer,
     service: &QualifiedService,
     copies: &Listed,
-    gaps: &BTreeSet<MachineId>,
+    gaps: impl Fn(&MachineId) -> bool,
     cancellation: &CancellationToken,
     deadline: Instant,
 ) -> Result<Waited, RpcError> {
@@ -315,7 +315,7 @@ pub async fn wait_none_listed<C: CopyLifecycle>(
         service,
         &copies.ids,
         |routed| routes_none(routed, &copies.ids),
-        &BTreeSet::new(),
+        |_| false,
         cancellation,
         Instant::now() + ACK_WAIT,
     )
@@ -337,7 +337,7 @@ pub async fn wait_unlisted<C: CopyLifecycle>(
         &copy.service,
         &copies,
         |routed| routes_none(routed, &copies),
-        &BTreeSet::new(),
+        |_| false,
         cancellation,
         Instant::now() + ACK_WAIT,
     )
@@ -354,7 +354,7 @@ async fn wait_routes<C: CopyLifecycle>(
     service: &QualifiedService,
     copies: &BTreeSet<ContainerId>,
     satisfied: impl Fn(&BTreeMap<ContainerId, Routed>) -> bool,
-    gaps: &BTreeSet<MachineId>,
+    gaps: impl Fn(&MachineId) -> bool,
     cancellation: &CancellationToken,
     deadline: Instant,
 ) -> Result<Waited, RpcError> {
@@ -408,13 +408,7 @@ async fn wait_routes<C: CopyLifecycle>(
         // Some proxy took the change, so it replicated: the ones still silent past
         // their bound are stopped or wedged, not slow.
         let stragglers = !confirmed.is_empty() && progressed.elapsed() >= STRAGGLER_WAIT;
-        if read.complete
-            && (stragglers
-                || waiting
-                    .machines
-                    .iter()
-                    .all(|machine| gaps.contains(machine)))
-        {
+        if read.complete && (stragglers || waiting.machines.iter().all(&gaps)) {
             // A gap Server is away even when its stale row arrived.
             let away = waiting.machines.clone();
             return Ok(Waited::Gapped(Unconfirmed {
@@ -869,7 +863,7 @@ pub async fn retire_listed<C: CopyLifecycle>(
             ids: listed.clone(),
             publishes_hostname: copy.publishes_hostname,
         },
-        &BTreeSet::new(),
+        |_| false,
         cancellation,
         deadline,
     )

@@ -10,7 +10,7 @@ use std::future::Future;
 use futures_util::StreamExt;
 use ployz_core::{Machine, MachineId, MachineObservation, PartialResult};
 
-const MAX_IN_FLIGHT: usize = 64;
+pub const MAX_IN_FLIGHT: usize = 64;
 
 /// What a fan-out needs to know of a target before it calls it.
 pub trait Target {

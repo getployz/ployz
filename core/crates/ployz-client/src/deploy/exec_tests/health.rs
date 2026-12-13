@@ -1204,7 +1204,6 @@ async fn committed_warnings(
         &cancellation,
         Some(tx),
         Some(commit),
-        crate::deploy::pipeline::CensusTail::default(),
         super::super::test_start(),
     );
     tokio::pin!(work);

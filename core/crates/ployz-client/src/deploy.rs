@@ -202,14 +202,6 @@ impl VolumeSnapshot {
         Ok(())
     }
 
-    fn take_in(&mut self, read: Self) {
-        self.observations.extend(read.observations);
-        self.incarnations.extend(read.incarnations);
-        self.named_failures.extend(read.named_failures);
-        self.machine_failures.extend(read.machine_failures);
-        self.omissions.extend(read.omissions);
-    }
-
     /// Volumes a Machine could not inspect although it answered.
     #[must_use]
     pub fn named_failures(&self) -> &[VolumeObservationFailure] {
@@ -552,13 +544,6 @@ pub struct DeploySnapshot {
     /// Fresh telemetry by Machine, or `None` for snapshot paths that cannot create endpoints.
     pub capacity: Option<BTreeMap<MachineId, BridgeEndpointCapacity>>,
     pub known_namespace_holders: Option<BTreeSet<MachineId>>,
-    /// Servers of `machines` this snapshot didn't list because the Deploy touches nothing
-    /// on them. Neither empty nor a gap: no work is placed there, and what they hold is
-    /// unknown, so only a [`Census`] can show a Service absent from them.
-    pub unasked: BTreeSet<MachineId>,
-    /// The read of the Namespace on every Server, taken beside a snapshot with Servers
-    /// unasked. `None` when the snapshot listed every Server.
-    pub census: Option<Census>,
     /// Servers the entry's rows say take calls that this full snapshot's listing didn't
     /// cover, or the entry when those rows are unread. A prune skips on any.
     pub prune_unread: BTreeMap<MachineId, RpcError>,
@@ -598,19 +583,23 @@ pub struct FailoverHold {
     pub origins: Vec<ployz_core::VolumeOrigin>,
 }
 
-/// A read of a Namespace on every Server that invites a call, made alongside a plan that
-/// listed only the Servers it touches. The plan doesn't wait for it: a Server with
-/// neither an answer by the time the plan was made nor a listing of its own is
-/// unanswered, and the prune is skipped.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Census {
-    /// The Namespace's Containers, as each Server that answered listed them, redacted.
-    pub containers: Vec<ContainerObservation>,
-    /// Each Server whose Namespace the plan couldn't read, and why. A prune skips on any.
-    pub unanswered: BTreeMap<MachineId, RpcError>,
-}
-
 impl DeploySnapshot {
+    fn extend(&mut self, read: Self) {
+        self.containers.extend(read.containers);
+        self.container_failures.extend(read.container_failures);
+        self.container_omissions.extend(read.container_omissions);
+        if let (Some(capacity), Some(extra)) = (&mut self.capacity, read.capacity) {
+            capacity.extend(extra);
+        }
+        let dst = &mut self.volume_snapshot;
+        let src = read.volume_snapshot;
+        dst.observations.extend(src.observations);
+        dst.incarnations.extend(src.incarnations);
+        dst.named_failures.extend(src.named_failures);
+        dst.machine_failures.extend(src.machine_failures);
+        dst.omissions.extend(src.omissions);
+    }
+
     #[must_use]
     pub fn unheard_on(&self, machine: &MachineId) -> Option<ployz_core::Unheard> {
         if self.down_with_full_disk.contains(machine) {
@@ -638,28 +627,6 @@ impl DeploySnapshot {
         match unheard {
             None if reported_full => Some(ployz_core::Unheard::ReportedFull),
             unheard => unheard.map(|unheard| unheard.or_reported_full(reported_full)),
-        }
-    }
-
-    pub fn census_misses(&self) -> impl Iterator<Item = (MachineId, &RpcError)> {
-        self.census
-            .iter()
-            .flat_map(|census| &census.unanswered)
-            .chain(&self.prune_unread)
-            .map(|(machine, error)| (*machine, error))
-    }
-
-    pub fn take_in(&mut self, read: Self) {
-        for machine in &read.machines {
-            self.unasked.remove(&machine.machine.id);
-        }
-        self.containers.extend(read.containers);
-        self.container_failures.extend(read.container_failures);
-        self.container_omissions.extend(read.container_omissions);
-        self.volume_snapshot.take_in(read.volume_snapshot);
-        self.down_with_full_disk.extend(read.down_with_full_disk);
-        if let (Some(capacity), Some(read)) = (&mut self.capacity, read.capacity) {
-            capacity.extend(read);
         }
     }
 
@@ -695,10 +662,7 @@ impl DeploySnapshot {
     #[must_use]
     pub fn empty_ingress(&self) -> Vec<EmptyIngress<'_>> {
         self.ingress_eligible()
-            .filter(|machine| {
-                !self.unasked.contains(&machine.machine.id)
-                    && self.unobserved(machine.machine.id).is_none()
-            })
+            .filter(|machine| self.unobserved(machine.machine.id).is_none())
             .filter_map(|machine| {
                 let held: Vec<_> = self
                     .containers
