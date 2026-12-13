@@ -1,4 +1,4 @@
-import { createContext, memo, use, useMemo, useState, type ReactNode } from "react";
+import { memo, use } from "react";
 import { useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
 import { FolderIcon, HardDriveIcon, LinkIcon } from "lucide-react";
 import { listNames } from "#/lib/plural";
@@ -24,15 +24,6 @@ import {
   useIsLitVolume,
   type CanvasNodeStore,
 } from "./canvas-node-store";
-
-/** Fallback context when `VolumeTray` renders outside `CanvasNodeStoreProvider` (standalone tests / mobile list). */
-const LitVolume = createContext<[string | null, (id: string | null) => void]>([null, () => {}]);
-
-export function LitVolumeProvider({ children }: { children: ReactNode }) {
-  const [litVolumeId, setLitVolumeId] = useState<string | null>(null);
-  const value = useMemo<[string | null, (id: string | null) => void]>(() => [litVolumeId, setLitVolumeId], [litVolumeId]);
-  return <LitVolume value={value}>{children}</LitVolume>;
-}
 
 export const VolumeTray = memo(function VolumeTray({ tray, selected }: { tray: MountedVolume; selected: boolean }) {
   const nodeStore = use(CanvasNodeStoreContext);
@@ -62,10 +53,11 @@ function VolumeTrayFromStore({ tray, selected, nodeStore }: { tray: MountedVolum
   );
 }
 
+const noLit = () => {};
+
 function VolumeTrayStandalone({ tray, selected }: { tray: MountedVolume; selected: boolean }) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const navigate = useNavigate();
-  const [litVolumeId, setLitVolumeId] = use(LitVolume);
   const environment = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM }).store;
   const places = useVolumePlaces(params.organizationSlug, environment, tray.volume.id);
   const { name, leaving } = usePendingNode("volume", tray.volume.name);
@@ -79,8 +71,8 @@ function VolumeTrayStandalone({ tray, selected }: { tray: MountedVolume; selecte
       name={name}
       leaving={leaving}
       places={places}
-      lit={litVolumeId === tray.volume.id}
-      setLit={setLitVolumeId}
+      lit={false}
+      setLit={noLit}
     />
   );
 }
