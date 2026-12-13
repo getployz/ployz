@@ -85,7 +85,7 @@ mod tests {
     fn every_sqlite_table_is_swept_or_cascaded() {
         let dir = tempfile::tempdir().unwrap();
         let url = format!("sqlite:{}", dir.path().join("store.db").display());
-        let (storage, _) = Storage::open(&url).unwrap();
+        let storage = Storage::open(&url).unwrap();
         storage
             .read(|tx| {
                 let tables = names(&tx.query(
@@ -118,7 +118,7 @@ mod tests {
         let Some(url) = crate::storage::fresh_postgres("tables") else {
             return;
         };
-        let (storage, _) = Storage::open(&url).unwrap();
+        let storage = Storage::open(&url).unwrap();
         storage
             .read(|tx| {
                 let tables = names(&tx.query(

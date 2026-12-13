@@ -74,6 +74,15 @@ positive evidence of receipt, the client keeps the source slot until the pull
 finishes. These changes keep the single-target Machine RPC format and its
 protocol major. They apply only to the 1.0 branch.
 
+**Proposed 1.0 Config Store upgrade.** Existing Config Stores need the
+complete 0.4.0 migration history. For an older database, back it up and run
+the 0.4.4 migration with its original sealing key first. Finish that run
+before starting 1.0. A missing entry stops the upgrade before any later
+migration runs. New Stores install the 0.4.0 schema directly and record the
+same history so a 0.4 client can reopen them. Both paths apply later changes
+in the same transaction. The SDK drops the one-time Conditional Sync
+conversion report, `ConfigStore.converted()`.
+
 **Rules.** Frozen formats only gain optional fields with defaults. Nothing is
 renamed or repurposed, and readers ignore unknown fields. Replicated bodies
 never refuse unknown fields; only secret-bearing sections and

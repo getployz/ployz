@@ -188,7 +188,11 @@ docker compose up -d                             # migrate runs first, then web 
 docker compose ps                                # worker turns healthy once Connected
 ```
 
-The one-shot `migrate` service runs `db:migrate` on every `docker compose up`, before web and worker start. It applies Cloud's migrations, then opens the Config Store once so its own migrations run there too; a failure in either exits non-zero, and web and worker don't start. web and worker also refuse to start, naming the missing migrations, when the database lacks any migration their image ships. The worker's healthcheck is `/ready`:
+The one-shot `migrate` service runs `db:migrate` on every `docker compose up`, before web and worker start.
+It checks the Cloud schema, opens and upgrades the Config Store, then applies the Cloud migrations
+and attaches the change log in one transaction. If that transaction fails, fix the error and rerun
+`db:migrate`. The Store keeps its completed upgrade. A failed migration keeps web and worker stopped.
+Both also name any missing Cloud migrations when started separately. The worker's healthcheck is `/ready`.
 200 while its Inngest Connect connection is active, 503 otherwise. It is not a
 database, schema, or GitHub check. Compose gives the worker a 30-minute
 `stop_grace_period` so active steps drain.

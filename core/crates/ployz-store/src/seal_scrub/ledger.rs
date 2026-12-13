@@ -92,45 +92,6 @@ impl SealLedger {
             .collect();
         insert(tx, environment, &seals)
     }
-
-    /// Record each variable every Environment's Working State holds sealed: seals
-    /// made before the ledger existed.
-    pub(crate) fn record_working(tx: &mut dyn Tx) -> Result<(), RpcError> {
-        for row in tx.query("SELECT id, working FROM config_environment", &[])? {
-            Self::record(tx, row.text(0)?, &row.intent(1, "Working State")?)?;
-        }
-        Ok(())
-    }
-
-    /// Record each variable every Environment's Working State and saved versions
-    /// hold sealed: seals saved before every save recorded them. Each Environment's
-    /// seals are recorded once, however many saves repeat them.
-    pub(crate) fn record_saved(tx: &mut dyn Tx) -> Result<(), RpcError> {
-        for environment in tx.query("SELECT id, working FROM config_environment", &[])? {
-            let id = environment.text(0)?;
-            let mut seals = BTreeSet::new();
-            let mut hold = |intent: &SavedEnvironmentIntent| {
-                seals.extend(sealed_in(intent).map(|(service, variable)| {
-                    (
-                        service.to_owned(),
-                        variable.id.clone(),
-                        variable.key.clone(),
-                    )
-                }));
-            };
-            hold(&environment.intent(1, "Working State")?);
-            // One Environment's saves at a time, so a Store of many holds only one in memory.
-            for saved in saved::intents(tx, id)? {
-                hold(&saved);
-            }
-            let seals: Vec<_> = seals
-                .iter()
-                .map(|(service, variable, key)| (service.as_str(), variable.as_str(), key.as_str()))
-                .collect();
-            insert(tx, id, &seals)?;
-        }
-        Ok(())
-    }
 }
 
 /// Rows per `INSERT`: well under either database's limit on bound parameters.

@@ -9,14 +9,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::authority::{
-    AutoDeployRule, Births, BuiltImageDigest, CopyStep, KeptRule, PayloadDigest, ProposalRef,
-    Purpose, RuleProof, ServiceVersion, Signed, SignedSource, SignerKey, SourceBuilt, Statement,
-    Timestamp, deploy::content_addressed, version::MAX_PRESENTED,
+    AutoDeployRule, Births, BuiltImageDigest, CopyStep, KeptRule, PayloadDigest, RuleProof,
+    ServiceVersion, Signed, SignedSource, SourceBuilt, deploy::content_addressed,
+    version::MAX_PRESENTED,
 };
-use ployz_core::{
-    MachineId, Namespace, OperationId, RequestedServiceSpec, RpcError, SealingPublicKey,
-    ServiceName,
-};
+use ployz_core::{Namespace, RequestedServiceSpec, RpcError, ServiceName};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use ts_rs::TS;
@@ -1367,106 +1364,6 @@ pub(crate) fn applied_pin(
     (node, service): (&str, &ServiceName),
 ) -> Result<Option<TagPin>, RpcError> {
     Ok(last_applied(tx, environment, node, service)?.and_then(|(_, ran)| ran.pin))
-}
-
-/// A Device's deploy approval as `config_deployment.deploy_approval` kept it before signed
-/// versions, decoded as the claim then decoded it: a canonical body with every field, and
-/// Machines and Services sorted and distinct.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct KeptApproval {
-    cluster: SealingPublicKey,
-    operation: OperationId,
-    namespace: Namespace,
-    machines: Vec<MachineId>,
-    services: Vec<ApprovedService>,
-    issued_at: Timestamp,
-    expires_at: Timestamp,
-    signer: SignerKey,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    proposal: Option<ProposalRef>,
-}
-
-impl Statement for KeptApproval {
-    const PURPOSE: Purpose = Purpose::Workflow;
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ApprovedService {
-    name: ServiceName,
-    digest: PayloadDigest,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    image: Option<String>,
-}
-
-impl KeptApproval {
-    fn read(text: &str) -> Option<Self> {
-        let approval = serde_json::from_str::<Signed<Self>>(text)
-            .ok()?
-            .open()
-            .ok()?;
-        let sorted = approval.machines.is_sorted_by(|left, right| left < right)
-            && approval
-                .services
-                .is_sorted_by(|left, right| left.name < right.name);
-        sorted.then_some(approval)
-    }
-}
-
-/// Record in `ran`, for each Deployment a Device approved before the Store kept what
-/// each one ran, the digest and pin its approval named for each Service it ships, as a
-/// claim read them from the approval: a retry or rollback of it then runs that pin, not
-/// whatever its tag names now. A Service `ran` already names keeps what it names, so a
-/// second run changes nothing. A Deployment whose approval doesn't read or whose Saved
-/// revision no longer lowers keeps none, and runs its tag as before.
-///
-/// # Errors
-/// Returns a storage error.
-pub(crate) fn record_approved(tx: &mut dyn Tx) -> Result<(), RpcError> {
-    let rows = tx.query(
-        "SELECT id, deploy_approval FROM config_deployment WHERE deploy_approval IS NOT NULL",
-        &[],
-    )?;
-    for row in &rows {
-        let id = row.parse::<DeploymentId>(0, "Deployment")?;
-        let Some(approved) = KeptApproval::read(row.text(1)?) else {
-            continue;
-        };
-        let Some(target) = super::load(tx, &id).ok().and_then(|stored| {
-            let saved = super::held_revision(tx, &stored).ok()?;
-            super::lowered(tx, &stored, &saved).ok()
-        }) else {
-            continue;
-        };
-        let recorded = record_of(tx, &id)?;
-        let mut record = recorded.clone();
-        for spec in &target.intent.target {
-            let Some(approved) = approved
-                .services
-                .iter()
-                .find(|service| service.name == spec.name)
-            else {
-                continue;
-            };
-            record
-                .services
-                .entry(spec.name.clone())
-                .or_insert_with(|| RanService {
-                    digest: approved.digest,
-                    pin: approved.image.clone().map(|image| TagPin {
-                        tag: spec.container.image.clone(),
-                        image,
-                    }),
-                    source: None,
-                    built: None,
-                });
-        }
-        if record != recorded {
-            write_record(tx, &id, &record)?;
-        }
-    }
-    Ok(())
 }
 
 /// What a Deploy of its own Saved revision runs for `spec`: what the Deployment that last

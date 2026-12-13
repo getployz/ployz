@@ -516,36 +516,6 @@ pub(crate) fn withdraw_trust(
     Ok(())
 }
 
-/// Record each pull request's phase from the columns that held it before
-/// `0040_pull_request_phase`.
-pub(crate) fn record_phases(tx: &mut dyn Tx) -> Result<(), RpcError> {
-    let rows = tx.query(
-        &format!(
-            "SELECT organization_id, repository_id, number, {RECORD} FROM config_pull_request"
-        ),
-        &[],
-    )?;
-    for row in rows {
-        let phase = Record::read(&row, 3)?.phase;
-        ranked::unordered(Lock::pull_request_row(
-            row.text(0)?,
-            row.int(1)?,
-            row.int(2)?,
-        ));
-        tx.execute(
-            "UPDATE config_pull_request SET phase = ?4 \
-             WHERE organization_id = ?1 AND repository_id = ?2 AND number = ?3",
-            &[
-                row.text(0)?.into(),
-                row.int(1)?.into(),
-                row.int(2)?.into(),
-                json_text(&phase).as_str().into(),
-            ],
-        )?;
-    }
-    Ok(())
-}
-
 /// Store `phase` as the pull request's, and its standing in the column a Store from
 /// before `0040_pull_request_phase` reads.
 fn write_phase(
@@ -644,8 +614,7 @@ struct Reported {
 }
 
 /// Record Cloud's report `event` of a pull request. Its phase is written here, by
-/// [`approve`], by [`pull_request`] once the merge landed, by [`withdraw_trust`],
-/// and by the migration ([`record_phases`]). Newer facts replace older ones, but
+/// [`approve`], by [`pull_request`] once the merge landed and by [`withdraw_trust`]. Newer facts replace older ones, but
 /// never reopen a merge. The first merge reported, whatever the order, stays. The
 /// standing follows the facts the row holds and Cloud's latest look at the members:
 /// an older report still takes a Trusted standing from an author who left.

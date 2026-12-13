@@ -272,44 +272,11 @@ pub(crate) fn naming<'a>(
         .or_else(|| rules.iter().rev().find(names))
 }
 
-fn signed_key(signed: &Signed<AutoDeployRule>) -> Option<(AutoDeployRule, String)> {
-    let rule = opened(signed)?;
-    let key = source_key(&rule);
-    Some((rule, key))
-}
-
 fn source_key(rule: &AutoDeployRule) -> String {
     match &rule.source {
         RuleSource::Github(github) => format!("github:{}:{}", github.repository_id, github.branch),
         RuleSource::Registry(registry) => format!("registry:{}", registry.name()),
     }
-}
-
-pub(crate) fn move_kept_rules_to_rule_ids(tx: &mut dyn Tx) -> Result<(), RpcError> {
-    let rows = tx.query(
-        "SELECT environment_id, rule, generation, ended FROM config_auto_deploy_rule",
-        &[],
-    )?;
-    for row in &rows {
-        let signed: Signed<AutoDeployRule> = row.json(1, "Automatic deploy rule")?;
-        let Some((rule, source)) = signed_key(&signed) else {
-            continue;
-        };
-        tx.execute(
-            "INSERT INTO config_auto_deploy_rules \
-             (environment_id, rule_id, source, rule, generation, ended) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            &[
-                row.text(0)?.into(),
-                rule.rule.to_string().as_str().into(),
-                source.as_str().into(),
-                row.text(1)?.into(),
-                row.number::<i64>(2, "generation")?.into(),
-                row.number::<i64>(3, "ended")?.into(),
-            ],
-        )?;
-    }
-    Ok(())
 }
 
 pub(crate) fn end(tx: &mut dyn Tx, who: &Actor, c: &ApproveRule) -> Result<RuleView, RpcError> {
