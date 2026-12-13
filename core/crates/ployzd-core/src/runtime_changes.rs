@@ -326,8 +326,8 @@ async fn produce<S, SFut, T, P, PFut>(
     let (heard_tx, mut heard) = watch::channel(runtime_probe::Heard::default());
     let prober = runtime_probe::probe_peers(peers, heard_tx, probe_interval, answers);
     let mut prober = std::pin::pin!(prober);
-    let mut ticks = std::pin::pin!(ticks);
     let mut telemetry = sample().await;
+    let mut samples = std::pin::pin!(ticks.then(move |()| sample()));
     let mut snapshot = machines.borrow_and_update().clone();
     let mut missing = BTreeSet::from([RowKind::Machine]);
     missing.extend(RowTable::ALL.map(RowTable::kind));
@@ -335,8 +335,7 @@ async fn produce<S, SFut, T, P, PFut>(
         let change = tokio::select! {
             biased;
             () = &mut prober => return,
-            Some(()) = ticks.next() => {
-                let sampled = sample().await;
+            Some(sampled) = samples.next() => {
                 if sampled == telemetry {
                     continue;
                 }
