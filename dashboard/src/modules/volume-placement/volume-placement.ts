@@ -1,6 +1,6 @@
 import type { ChangeKind, MachineId, SlotRole, VolumeCopy } from "@ployz/sdk";
 import { Option, Schema } from "effect";
-import { type ConfirmedCopy, type MachineRef, STALE_AFTER_MS, VolumeInput } from "#/modules/volume-run/volume-run";
+import { type ConfirmedCopy, type MachineRef, STALE_AFTER_MS } from "#/modules/volume-run/volume-run";
 import { confirmedCopy, epochOf } from "#/modules/volume-run/plan";
 import { runWords } from "#/modules/volume-run/run-words";
 import { rustMachineIdSchema } from "#/lib/schema";
@@ -471,12 +471,6 @@ export function storageStep(deploymentId: string, rows: readonly PlacementRow[],
   const run = runs.find((candidate) => taken.has(candidate.volume_id));
   return run === undefined ? null : [run.volume_name, runWords(run), run.message].filter((part) => part !== null).join(" · ");
 }
-
-/** The copy a Delete showed, as its Server reported it: the delete deletes nothing once the copy is not this one. */
-export const ShownCopy = Schema.Struct({ slot: Schema.String, newest: Schema.String, written_here: Schema.NullOr(Schema.Boolean) });
-export type ShownCopy = typeof ShownCopy.Type;
-
-export const DeleteCopyInput = Schema.Struct({ ...VolumeInput.fields, server: Schema.NonEmptyString, copy: Schema.NullOr(ShownCopy) });
 
 /** Why several writers on one volume are a warning: said once, wherever it's warned. */
 export const SHARED_VOLUME_WHY = "These containers write to the same files at the same time. Databases like Postgres and MySQL expect to be the only writer, so their data can be corrupted. Run 1 replica, or give each service its own volume.";

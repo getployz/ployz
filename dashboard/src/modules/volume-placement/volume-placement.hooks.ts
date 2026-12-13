@@ -1,22 +1,20 @@
 import { useState } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import type { ConfigWritten, EnvironmentRef, MachineName, VolumeListing } from "@ployz/sdk";
+import type { ConfigWritten, EnvironmentRef, VolumeListing } from "@ployz/sdk";
 import { useMinute } from "#/hooks/use-minute";
 import { toErrorMessage } from "#/lib/error-message";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { invalidateViews } from "#/modules/config-store/store-view.queries";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import type { ChangeGroup } from "#/modules/config-store/store-deployments";
-import { useActiveVolumeRuns, useWatchVolumeRun, volumeMembersQueryOptions } from "#/modules/volume-run/volume-run.queries";
+import { useActiveVolumeRuns, volumeMembersQueryOptions } from "#/modules/volume-run/volume-run.queries";
 import {
-  appliedMirrors, observePlacement, placementChanges, placementLosses,
-  type PlacementVolume,
-  stagedOffServer, storageStep, undoPlacement,
-  type ShownCopy,
+  appliedMirrors, observePlacement, placementChanges, placementLosses, type PlacementVolume, stagedOffServer,
+  storageStep, undoPlacement,
 } from "./volume-placement";
 import { placementGroup, placementLoss, type PlacementLoss } from "./volume-placement.review";
-import { deleteCopyServerFn, discardPlacementServerFn, stagePlacementServerFn } from "./volume-placement.functions";
+import { discardPlacementServerFn, stagePlacementServerFn } from "./volume-placement.functions";
 import { useVolumePlacements, volumePlacementKeys } from "./volume-placement.queries";
 
 type PlacementResult = { readonly ok: true } | { readonly ok: false; readonly refusal: { readonly message: string } };
@@ -35,26 +33,6 @@ function useSettle(failure: string, organizationSlug: string, environment: Envir
       .finally(() => setPending(false));
   };
   return { settle, pending };
-}
-
-/** Delete an old copy now, and say how it ended once the Server finishes. */
-export function useDeleteCopy(organizationSlug: string, environment: EnvironmentRef, volume: PlacementVolume) {
-  const queryClient = useQueryClient();
-  const { watch } = useWatchVolumeRun(organizationSlug, (run) => {
-    if (run?.state === "done") toast.success("Copy deleted");
-    else toast.error(run?.message ?? `Could not delete the copy of ${volume.name}`);
-    void queryClient.invalidateQueries({ queryKey: volumePlacementKeys.all });
-  });
-  async function remove(server: MachineName, copy: ShownCopy | null) {
-    try {
-      const result = await deleteCopyServerFn({ data: { organizationSlug, volumeId: volume.id, environment, server, copy } });
-      if (result.ok) watch(result.run.id);
-      else toast.error(result.refusal.message);
-    } catch (error) {
-      toast.error(toErrorMessage(error, `Could not delete the copy of ${volume.name}`));
-    }
-  }
-  return (server: MachineName, copy: ShownCopy | null) => { void remove(server, copy); };
 }
 
 export type StagedPlacements = {

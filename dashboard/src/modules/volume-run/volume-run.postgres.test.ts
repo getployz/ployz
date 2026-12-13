@@ -42,7 +42,7 @@ import { configDeploymentAdmitted } from "#/modules/config-store/config-store.ev
 import { createCloseFinishedVolumeRun, createCloseStaleVolumeRuns, createRunVolume } from "#/modules/volume-run/volume-run.inngest";
 import { operationsOn } from "#/modules/operations/operation-history.server";
 import { askCopy, commitAndStart, commitMove, type CopyAnswer, observeVolumeMembers, planVolumeRun, releaseLanesOff, sendSwitch, setVolumeCopy, SwitchAttemptError } from "#/modules/volume-run/volume-run.cluster.server";
-import { type Caller as RunCaller, closeStaleVolumeRuns, closeVolumeRun, failAndRelease, insertRun, isVolumeOwed, listVolumeRuns, requestVolumeRun, requireOwner, resolveVolume, type RunContext, volumeBusyMessage } from "#/modules/volume-run/volume-run.rows.server";
+import { type Caller as RunCaller, closeStaleVolumeRuns, closeVolumeRun, commitment, failAndRelease, insertRun, listVolumeRuns, requestVolumeRun, requireOwner, resolveVolume, type RunContext, volumeBusyMessage } from "#/modules/volume-run/volume-run.rows.server";
 import { observeOrganization, observeOrganizationCopies, orphanSlotNames, startOrphanDeletes } from "#/modules/volume-run/volume-run.orphans.server";
 import { deleteLeftover, listLeftovers } from "#/modules/volume-run/volume-run.leftovers.server";
 import { PATIENCE_WAITS } from "#/modules/volume-run/patience";
@@ -4721,7 +4721,7 @@ describe("volume runs", () => {
         .toEqual([{ kind: "move", state: "failed" }, { kind: "release", state: "failed" }]);
       expect((await harness.pool.query("select id, volume_id from volume_run where organization_id = $1 and current = $2 and state <> 'done'",
         [organizationId, idOf("fsn-2")])).rows).toEqual([]);
-      expect(await runEffect(isVolumeOwed(organizationId, volumeId))).toBe(false);
+      expect((await runEffect(commitment(volumeId, organizationId))).owed !== null).toBe(false);
       expect((await harness.pool.query("select current from volume_run where id = $1", [other?.id])).rows).toEqual([{ current: null }]);
     });
 
@@ -4739,7 +4739,7 @@ describe("volume runs", () => {
         await runEffect(releaseLanesOff(organizationId, { id: idOf("fsn-2"), name: "fsn-2" }, []));
         machines = machines.filter((fake) => fake.name !== "fsn-2");
 
-        expect(await runEffect(isVolumeOwed(organizationId, volumeId))).toBe(false);
+        expect((await runEffect(commitment(volumeId, organizationId))).owed !== null).toBe(false);
         expect(await place()).toEqual([]);
         await finish();
       });
@@ -4788,7 +4788,7 @@ describe("volume runs", () => {
         }
 
         expect((await lanes()).filter((lane) => lane.id === release.id)).toMatchObject([{ state: "failed" }]);
-        expect(await runEffect(isVolumeOwed(organizationId, volumeId))).toBe(false);
+        expect((await runEffect(commitment(volumeId, organizationId))).owed !== null).toBe(false);
         expect((await harness.pool.query("select id from volume_run where current = $1", [idOf("fsn-2")])).rows).toEqual([]);
       });
 
@@ -4882,14 +4882,14 @@ describe("volume runs", () => {
         expect(placed).toMatchObject([{ kind: "follow", to: "fsn-2", ended: true }]);
         expect((await lanes()).filter((lane) => lane.kind === "deploy")).toMatchObject([{ state: "running", inngest_run_id: DEPLOY, args: { hold: true } }]);
         expect(await request({ kind: "move", args: { to: "fsn-3" } })).toMatchObject({ ok: false, refusal: { message: "data is deploying; the Deploy ends its run" } });
-        expect(await runEffect(isVolumeOwed(organizationId, volumeId))).toBe(true);
+        expect((await runEffect(commitment(volumeId, organizationId))).owed !== null).toBe(true);
         expect(await fence(placed[0])).toEqual({ on: "fsn-2" });
         expect(verbs).toEqual(["writer@fsn-2(none)"]);
 
         await finish();
 
         expect((await lanes()).filter((lane) => lane.kind === "deploy")).toEqual([]);
-        expect(await runEffect(isVolumeOwed(organizationId, volumeId))).toBe(true);
+        expect((await runEffect(commitment(volumeId, organizationId))).owed !== null).toBe(true);
         expect(await request({ kind: "move", args: { to: "fsn-3" } })).toMatchObject({ ok: false, refusal: { message: owes } });
       });
 

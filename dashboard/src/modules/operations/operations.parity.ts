@@ -10,7 +10,6 @@ import { RegionSchema } from "#/modules/machines/server-region-rules";
 import { BuildConcurrencyChangeSchema, RequestServerPolicyChangeInput } from "#/modules/machines/server-policy";
 import { CleanNamespace, DrainServer, ForgetServer, ForgetServers, RemoveServer, SetUpCloudflare, UpgradeServer, VOLUME_RUN_BODIES } from "#/modules/operations/cli-wire";
 import { RequestServerUpgradeInput } from "#/modules/server-upgrade/server-upgrade";
-import { DeleteCopyInput } from "#/modules/volume-placement/volume-placement";
 import { ResizeVolumeInput } from "#/modules/volume-run/resize";
 import { VolumeInput } from "#/modules/volume-run/volume-run";
 import { MoveServiceInput } from "#/modules/service-move/service-move";
@@ -333,20 +332,7 @@ export const OPERATION_PARITY = {
           acceptLoss: AGENT_LOSS,
         },
       },
-      ui: {
-        fn: "deleteCopyServerFn",
-        input: DeleteCopyInput,
-        ungated: "The human confirms in the page's own dialog.",
-        options: {
-          volume: { via: "volumeId" },
-          environment: { via: "environment" },
-          slot: { via: "server" },
-          confirmName: { omitted: "The page's own dialog confirms." },
-          ifOldCopy: { omitted: "The page deletes only an old copy, so Cloud always admits it as one." },
-          // The copy the dialog showed, which Cloud deletes only while its Server still reports it.
-          acceptLoss: { via: "copy" },
-        },
-      },
+      ui: { absent: "The dashboard removes a mirror on the Volume's Mirrors page and retires an old copy from the Deploy's timeline, each with the person's signed approval." },
     },
   }),
   "volume.restore": operation({

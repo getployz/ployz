@@ -1,6 +1,5 @@
 import { type ConfigCommand, type ConfigCommitted, type ConfigStore, type MachineId, RpcError } from "@ployz/sdk";
-import { ConfigProvider, Effect, Fiber, Layer } from "effect";
-import { TestClock } from "effect/testing";
+import { ConfigProvider, Effect, Layer } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { refusedPublicly } from "#/modules/config-store/store-refusal";
@@ -9,16 +8,12 @@ import { CloudStore } from "#/modules/config-store/store-sdk.server";
 import { GithubAuthority } from "#/modules/github/github-authority.server";
 import { GithubApi } from "#/modules/github/github-observation.api";
 import { InngestClient } from "#/modules/inngest/client";
-import { ClusterOutOfTime, clusterRead, type ConnectedRuntimeClient, OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
-import { requirements } from "#/modules/runtime/daemon-compat";
-import { RuntimeConnectionFailure } from "#/modules/runtime/runtime-connection-errors";
+import { OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
 import {
-  deleteOldCopy, discardPlacement, listPlacements, OLD_COPY_CLUSTER_BUDGET_MS, requestUnclaimedRun, restoreSettled, stageRestore, stampPlacements, writeAdmitted, writePlacement,
+  discardPlacement, listPlacements, restoreSettled, stageRestore, stampPlacements, writeAdmitted, writePlacement,
 } from "#/modules/volume-placement/volume-placement.server";
-import type { ShownCopy } from "#/modules/volume-placement/volume-placement";
 import type { Member } from "#/modules/volume-run/volume-run";
 import { VolumeCluster } from "#/modules/volume-run/volume-run.cluster.server";
-import { ClusterUnreachable, requestVolumeRun } from "#/modules/volume-run/volume-run.rows.server";
 import { answeringWith, member } from "#/modules/volume-run/volume-run.test-fixture";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
@@ -40,25 +35,6 @@ const web = (name: string) => name.padEnd(32, "0") as MachineId;
 const polling = { timeout: 20_000, interval: 10 };
 
 const NO_CLUSTER: OrganizationRuntimeService = withRows({ cancel: () => Effect.void, attach: () => Effect.void, open: () => Effect.die("no Cluster") });
-
-/** A Cluster whose Servers each answer the Volume's copy as `members` says, for a run's plan to read. */
-const clusterAnswering = (members: readonly Member[]) => asTestDouble<OrganizationRuntimeService>()(withRows({
-  cancel: () => Effect.void, attach: () => Effect.void,
-  open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({
-    runtimeRows: () => Effect.succeed({
-      machines: members.map(({ machine }) => ({
-        machine: { ...machine, public_key: Array.from({ length: 32 }, (_, index) => index), runtime: { daemon_version: "", capabilities: Object.values(requirements).map((requirement) => requirement.capability) } },
-        storage: { state: "pool" },
-      })),
-      volumes: [],
-      incomplete: [],
-    }),
-    volumeSwitch: (id: string) => Effect.succeed(members.flatMap((member) => member.machine.id === id && member.answered ? [member.view] : [])[0]),
-  }) }),
-}));
-
-/** Polls until `ready`, on the real clock, so a test's TestClock stays where the test put it. */
-const until = (ready: () => Promise<boolean>) => Effect.promise(() => expect.poll(ready, polling).toBe(true));
 
 /** Polls until `ready`, or until `settled` ends first. */
 const waitFor = async (ready: () => Promise<boolean>, settled: Promise<unknown>) => {
@@ -223,239 +199,7 @@ describe("volume placement", () => {
     expect(await run(listPlacements(organizationId))).toMatchObject([{ staged: { primary: web("web-2") }, deploymentId: "dep-1" }]);
   });
 
-  it("deletes only an old copy at once, never the writer or a mirror", async () => {
-    await stage("web-1", ["web-2", "web-4"]);
-    const members = [member("web-1", "writer"), member("web-2", "mirror"), member("web-3", "old"), member("web-4", "mirror")];
-    const deleting = (server: string) => run(deleteOldCopy(organizationId, null, { volumeId, environment, server, copy: null }), () => Effect.succeed(members));
-    for (const server of ["web-1", "web-2", "web-4"]) {
-      expect(await deleting(server)).toEqual({ ok: false, refusal: { message: "Not an old copy" } });
-    }
-    await expect(deleting("web-3")).rejects.toThrow("no Cluster");
-    expect((await harness.pool.query("select count(*)::int as runs from volume_run")).rows).toEqual([{ runs: 0 }]);
-  });
-
-  it("deletes the old copy the dialog showed, and nothing once its Server reports another", async () => {
-    await stage("web-1", ["web-2"]);
-    const members = [member("web-1", "writer"), member("web-2", "mirror"), member("web-3", "old")];
-    runtime = clusterAnswering(members);
-    const deleting = (copy: ShownCopy | null) =>
-      run(deleteOldCopy(organizationId, null, { volumeId, environment, server: "web-3", copy }), () => Effect.succeed(members));
-    const runs = async () => (await harness.pool.query("select count(*)::int as runs from volume_run")).rows;
-    // The dialog opened on the copy at 10, and a pull landed 11 before the person confirmed.
-    const opened = { slot: "1", newest: "10", written_here: false };
-    for (const copy of [opened, { ...opened, newest: "11", written_here: true }, null]) {
-      expect(await deleting(copy)).toEqual({
-        ok: false, refusal: { message: "web-3's copy changed since you opened Delete, so nothing was deleted. Look at it again before you delete it" },
-      });
-    }
-    expect(await runs()).toEqual([{ runs: 0 }]);
-    expect(await deleting({ ...opened, newest: "11" })).toMatchObject({ ok: true });
-    expect(await runs()).toEqual([{ runs: 1 }]);
-  });
-
-  it("refuses deleting an old copy staged back onto the Volume between the check and the run", async () => {
-    await stage("web-1", ["web-2"]);
-    between = { query: "volumes", run: async () => { await stage("web-1", ["web-2", "web-3"]); } };
-    const deleting = { volumeId, environment, kind: "delete_mirror", args: { slot: "web-3", confirmed_name: null, role: "any" } } as const;
-    expect(await run(requestUnclaimedRun({ userId: null, organizationId }, deleting, { server: web("web-3"), point: null })))
-      .toEqual({ ok: false, refusal: { message: "Not an old copy" } });
-    expect(between).toBeNull();
-    expect((await harness.pool.query("select count(*)::int as runs from volume_run")).rows).toEqual([{ runs: 0 }]);
-  });
-
-  describe("an old copy its Server reports", () => {
-    const deleting = { volumeId, environment, kind: "delete_mirror", args: { slot: "web-3", confirmed_name: null, role: "old_copy" } } as const;
-    const request = (inspect: (typeof VolumeCluster.Service)["inspect"]) =>
-      requestUnclaimedRun({ userId: null, organizationId }, deleting, { server: web("web-3"), point: null }).pipe(answeringWith({ inspect }));
-    const recorded = (mirrors: string[]) => harness.pool.query(
-      "insert into volume_placement (volume_id, organization_id, environment_id, mirrors, staged) values ($1, $2, 'env-1', $3, null) on conflict (volume_id) do update set mirrors = excluded.mirrors",
-      [volumeId, organizationId, JSON.stringify(mirrors.map(web))],
-    );
-    const runs = async () => (await harness.pool.query("select count(*)::int as runs from volume_run")).rows;
-    const events = async () => (await harness.pool.query("select count(*)::int as events from operation_outbox")).rows;
-    let copies: Member[];
-    beforeEach(() => { copies = [member("web-1", "writer"), member("web-2", "mirror"), member("web-3", "old")]; });
-
-    it("deletes it though the dashboard still records it as a mirror", async () => {
-      await recorded(["web-2", "web-3"]);
-      expect(await run(request(() => Effect.succeed(copies)))).toMatchObject({ ok: true });
-      expect(await runs()).toEqual([{ runs: 1 }]);
-    });
-
-    it.each([["the dashboard and its Server record", ["web-2", "web-3"]], ["its Server records", ["web-2"]]])(
-      "refuses deleting it once a Deploy makes it a mirror between the check and the run, as %s",
-      async (_, mirrors) => {
-        await recorded(["web-2"]);
-        between = { query: "volumes", run: async () => {
-          await recorded(mirrors);
-          copies = [member("web-1", "writer"), member("web-2", "mirror"), member("web-3", "mirror")];
-        } };
-        expect(await run(request(() => Effect.succeed(copies)))).toEqual({ ok: false, refusal: { message: "Not an old copy" } });
-        expect(between).toBeNull();
-        expect(await runs()).toEqual([{ runs: 0 }]);
-      },
-    );
-
-    it("refuses a mirror run that would adopt it while its Server's answer is on the way", async () => {
-      await recorded(["web-2"]);
-      const adopt = async () => {
-        const admitted = await run(requestVolumeRun({ userId: null, organizationId }, { volumeId, environment, kind: "mirror", args: { to: "web-3" } }));
-        if (admitted.ok) {
-          await harness.pool.query("update volume_run set state = 'done' where id = $1", [admitted.run.id]);
-          copies = [member("web-1", "writer"), member("web-2", "mirror"), member("web-3", "mirror")];
-        }
-        return admitted;
-      };
-      let adopting: ReturnType<typeof adopt> | undefined;
-      const deleted = await run(request(() => Effect.promise(async () => {
-        const answered = copies;
-        adopting = adopt();
-        await waitFor(async () => (await harness.pool.query(
-          "select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query like 'insert into \"volume_run\"%'",
-        )).rowCount === 1, adopting);
-        return answered;
-      })));
-      const adopted = await adopting;
-      expect({ deleted: deleted.ok, adopted: adopted?.ok, web3: copies[2] }).toEqual({ deleted: true, adopted: false, web3: member("web-3", "old") });
-      expect(adopted).toMatchObject({ refusal: { message: expect.stringContaining("busy with a mirror removal") } });
-      expect((await harness.pool.query("select kind, state from volume_run")).rows).toEqual([{ kind: "delete_mirror", state: "requested" }]);
-    });
-
-    it.each([
-      ["its Server doesn't answer", () => Effect.succeed([member("web-1", "writer"), member("web-3", "unanswered")])],
-      ["the Cluster can't be reached", () => Effect.fail(new ClusterUnreachable({ message: "The cluster is unreachable." }))],
-      ["the Cluster sends no frame in time", () => Effect.fail(new RuntimeConnectionFailure({ cause: "no frame", waitable: true }))],
-      ["the Cluster time runs out", () => Effect.fail(new ClusterOutOfTime({ inFlight: true }))],
-    ])("refuses deleting it when %s", async (_, inspect) => {
-      await recorded(["web-2"]);
-      const before = await events();
-      expect(await run(request(inspect))).toEqual({ ok: false, refusal: { code: "unavailable", message: "Your servers aren't answering. Try again once they are.", details: null } });
-      expect(await runs()).toEqual([{ runs: 0 }]);
-      expect(await events()).toEqual(before);
-    });
-
-    it("refuses deleting it when its pairing was removed before its Server is asked", async () => {
-      await recorded(["web-2"]);
-      const before = await events();
-      const unpaired = withRows({ cancel: () => Effect.void, attach: () => Effect.void, open: () => Effect.succeed({ status: "no_connection" as const }) });
-      const deleted = requestUnclaimedRun({ userId: null, organizationId }, deleting, { server: web("web-3"), point: null })
-        .pipe(Effect.provideService(OrganizationRuntime, unpaired));
-      expect(await run(deleted)).toEqual({ ok: false, refusal: { code: "unavailable", message: "Cloud has no connection to your servers. Try again once one is connected.", details: null } });
-      expect(await runs()).toEqual([{ runs: 0 }]);
-      expect(await events()).toEqual(before);
-    });
-
-    it("fails with what failed, not as servers not answering, when asking fails for another reason", async () => {
-      await recorded(["web-2"]);
-      await expect(run(request(() => Effect.fail(new Error("The cluster is pairing."))))).rejects.toThrow("The cluster is pairing.");
-      expect(await runs()).toEqual([{ runs: 0 }]);
-    });
-
-    it("refuses deleting it when its Server never answers, once the Cluster time is spent", async () => {
-      await recorded(["web-2"]);
-      const answer = await run(Effect.gen(function* () {
-        let asked = false;
-        const fiber = yield* Effect.forkDetach(request(() => Effect.sync(() => { asked = true; }).pipe(Effect.andThen(clusterRead(Effect.never)))));
-        yield* until(async () => asked);
-        yield* TestClock.adjust(OLD_COPY_CLUSTER_BUDGET_MS);
-        return yield* Fiber.join(fiber);
-      }).pipe(Effect.provide(TestClock.layer())));
-      expect(answer).toMatchObject({ ok: false, refusal: { code: "unavailable" } });
-      expect(await runs()).toEqual([{ runs: 0 }]);
-    });
-
-    it("spends no Cluster time waiting for the placement's lock", async () => {
-      await recorded(["web-2"]);
-      const holder = await harness.pool.connect();
-      try {
-        await holder.query("begin");
-        await holder.query("select 1 from volume_placement for update");
-        const answer = await run(Effect.gen(function* () {
-          const fiber = yield* Effect.forkDetach(request(() => clusterRead(Effect.succeed(copies))));
-          yield* until(async () => (await harness.pool.query("select 1 from pg_stat_activity where wait_event_type = 'Lock'")).rowCount === 1);
-          yield* TestClock.adjust(2 * OLD_COPY_CLUSTER_BUDGET_MS);
-          yield* Effect.promise(() => holder.query("commit"));
-          return yield* Fiber.join(fiber);
-        }).pipe(Effect.provide(TestClock.layer())));
-        expect(answer).toMatchObject({ ok: true });
-      } finally {
-        holder.release();
-      }
-      expect(await runs()).toEqual([{ runs: 1 }]);
-    }, 30_000);
-  });
-
-  describe("an old copy a staged restore reads", () => {
-    const deleting = () => run(requestUnclaimedRun({ userId: null, organizationId },
-      { volumeId, environment, kind: "delete_mirror", args: { slot: "web-3", confirmed_name: null, role: "old_copy" } }, { server: web("web-3"), point: "10" }),
-      () => Effect.succeed([member("web-1", "writer"), member("web-2", "mirror"), member("web-3", "old")]));
-    const restoring = (guid: string, deploymentId: string | null = null) => harness.pool.query(
-      "insert into volume_placement (volume_id, organization_id, environment_id, mirrors, staged, deployment_id) values ('vol3', $1, 'env-1', '[]', $2, $3)",
-      [organizationId, JSON.stringify({ primary: web("web-1"), mirrors: [], deletes: [], seed: {
-        sourceVolumeId: volumeId, sourceName: "data", dockerVolume: "shop-production_vol-vol3", point: { guid, name: "ployz-1", at: 1 },
-      } }), deploymentId],
-    );
-    const runs = async () => (await harness.pool.query("select count(*)::int as runs from volume_run")).rows;
-    beforeEach(async () => { await stage("web-1", ["web-2"]); });
-
-    it.each([["staged", null], ["taken by a Deploy", "dep-1"]])("refuses deleting it while the restore is %s", async (_, deploymentId) => {
-      await restoring("10", deploymentId);
-      expect(await deleting()).toMatchObject({ ok: false, refusal: { message: "A restore reads this copy." } });
-      expect(await runs()).toEqual([{ runs: 0 }]);
-    });
-
-    it("deletes it when the restore reads another point", async () => {
-      await restoring("11");
-      expect(await deleting()).toMatchObject({ ok: true });
-      expect(await runs()).toEqual([{ runs: 1 }]);
-    });
-
-    it("refuses deleting it when the restore is staged while the delete waits for the Environment", async () => {
-      const staging = await harness.pool.connect();
-      let deleted: Promise<unknown> | undefined;
-      try {
-        await staging.query("select pg_advisory_lock(hashtext('volume-environment:env-1'))");
-        deleted = deleting();
-        await waitFor(async () => (await harness.pool.query(
-          "select count(*)::int as waiting from pg_locks where locktype = 'advisory' and not granted and database = (select oid from pg_database where datname = current_database())",
-        )).rows[0].waiting > 0, deleted);
-        await restoring("10");
-      } finally {
-        await staging.query("select pg_advisory_unlock_all()");
-        staging.release();
-      }
-      expect(await deleted).toMatchObject({ ok: false, refusal: { message: "A restore reads this copy." } });
-      expect(await runs()).toEqual([{ runs: 0 }]);
-    });
-  });
-
-  it("says a Deploy is moving the Volume before it says a copy the Deploy takes is not old", async () => {
-    await stage("web-3", ["web-2"]);
-    await run(stampPlacements(organizationId, [volumeId], "dep-1"));
-    const members = [member("web-1", "writer"), member("web-2", "mirror"), member("web-3", "mirror")];
-    expect(await run(deleteOldCopy(organizationId, null, { volumeId, environment, server: "web-3", copy: null }), () => Effect.succeed(members)))
-      .toEqual({ ok: false, refusal: { message: "A Deploy is moving this Volume. Wait for it to finish." } });
-  });
-
-  it("requests a run once the Deploy that stamped the Volume has ended, as staging does, and not while it runs", async () => {
-    await stage("web-1", ["web-2"]);
-    await run(stampPlacements(organizationId, [volumeId], "dep-1"));
-    const request = () => run(requestUnclaimedRun({ userId: null, organizationId }, { volumeId, environment, kind: "delete_mirror", args: { slot: "web-3", confirmed_name: null, role: "any" } }));
-    expect(await request()).toMatchObject({ ok: false, refusal: { message: "A Deploy is moving this Volume. Wait for it to finish." } });
-    inFlight = false;
-    expect(await request()).toMatchObject({ ok: true });
-    expect((await harness.pool.query("select count(*)::int as runs from volume_run")).rows).toEqual([{ runs: 1 }]);
-  });
-
-  it("refuses a run when a Deploy stamps the Volume between the caller's check and the insert", async () => {
-    await stage("web-1", ["web-2"]);
-    between = { query: "volumes", run: () => run(stampPlacements(organizationId, [volumeId], "dep-1")) };
-    const requested = await run(requestUnclaimedRun({ userId: null, organizationId }, { volumeId, environment, kind: "delete_mirror", args: { slot: "web-3", confirmed_name: null, role: "any" } }));
-    expect(requested).toMatchObject({ ok: false, refusal: { message: "A Deploy is moving this Volume. Wait for it to finish." } });
-    expect((await harness.pool.query("select count(*)::int as runs from volume_run")).rows).toEqual([{ runs: 0 }]);
-  });
-
-  describe("admitting a Deploy", () => {
+                  describe("admitting a Deploy", () => {
     const members = [member("web-1", "writer"), member("web-2", "mirror")];
     let writes: ConfigCommand[];
     // Runs while the Store writes: an edit staged after the check, before the stamp.

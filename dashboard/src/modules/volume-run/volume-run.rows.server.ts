@@ -878,12 +878,6 @@ export const listVolumeRuns = Effect.fn("VolumeRun.list")(function* (organizatio
   return rows.map(volumeRunView);
 });
 
-/** Whether the Volume's committed Move is still owed its finish, so the Copies tab offers no move or mirror. */
-export const isVolumeOwed = Effect.fn("VolumeRun.isOwed")(function* (organizationId: string, volumeId: string) {
-  const { owed } = yield* commitment(volumeId, organizationId);
-  return owed !== null;
-});
-
 export const listActiveVolumeRuns = Effect.fn("VolumeRun.listActive")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
   const rows = yield* drizzle.select().from(volumeRun)

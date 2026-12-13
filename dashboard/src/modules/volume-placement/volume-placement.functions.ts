@@ -3,9 +3,7 @@ import { Effect, Schema } from "effect";
 import { refusedPublicly } from "#/modules/config-store/store-refusal";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { requireAccess } from "#/modules/organization/access.server";
-import { deleteCopy } from "#/modules/volume-placement/volume-placement.deploy.server";
 import { discardPlacement, listPlacements, stagePlacement } from "#/modules/volume-placement/volume-placement.server";
-import { DeleteCopyInput } from "#/modules/volume-placement/volume-placement";
 import { authenticated, OrganizationSlugInput, runActor, strictValidator } from "#/server/tanstack";
 import { VolumeInput } from "#/modules/volume-run/volume-run";
 
@@ -39,8 +37,3 @@ export const discardPlacementServerFn = createServerFn({ method: "POST" })
     Effect.flatMap((access) => discardPlacement(access.organization.id, access, data.volumeId, data.environment)),
     refusedPublicly,
   )));
-
-export const deleteCopyServerFn = createServerFn({ method: "POST" })
-  .middleware(authenticated)
-  .validator(strictValidator(DeleteCopyInput))
-  .handler(({ context, data }) => runActor(context, refusedPublicly(deleteCopy(context.actor, data))));

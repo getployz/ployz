@@ -6,14 +6,12 @@ import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { Effect } from "effect";
 import { readStore } from "#/modules/config-store/config-store.server";
 import { refusedWith } from "#/modules/config-store/store-sdk.server";
-import type { Actor } from "#/modules/identity/actor";
-import { requireAccess } from "#/modules/organization/access.server";
 import { failedRestore, volumePlacement } from "#/modules/volume-placement/tables";
-import { placementRefusal, unlessPlacementRefused } from "#/modules/volume-placement/volume-placement.gates.server";
-import { deleteOldCopy, discardPlacement, RESTORE_FAILED, restoreSettled, view } from "#/modules/volume-placement/volume-placement.server";
+import { placementRefusal } from "#/modules/volume-placement/volume-placement.gates.server";
+import { discardPlacement, RESTORE_FAILED, restoreSettled, view } from "#/modules/volume-placement/volume-placement.server";
 import {
-  appliedMirrors, changeKey, type DeleteCopyInput, dropChange, nextPlacementStep, observePlacement, type Placement, placementChanges, type PlacementStep, type PlacementVolume,
-  sameChange,
+  appliedMirrors, changeKey, dropChange, nextPlacementStep, observePlacement, type Placement, placementChanges,
+  type PlacementStep, type PlacementVolume, sameChange,
 } from "#/modules/volume-placement/volume-placement";
 import { ACTIVE_VOLUME_RUN_STATES } from "#/modules/volume-run/volume-run";
 import { dockerVolumeName } from "#/modules/runtime/naming";
@@ -300,15 +298,6 @@ export const advancePlacement = Effect.fn("VolumePlacement.advance")(function* (
   }
   if (replanning !== null) return yield* failStep(organizationId, deploymentId, environment, volumes, replanning.waited, replanning.message);
   return { kind: "done" } satisfies PlacementAdvance;
-});
-
-/** Delete on an old copy in the volume drawer. */
-export const deleteCopy = Effect.fn("VolumePlacement.deleteCopy")(function* (
-  actor: Actor,
-  input: typeof DeleteCopyInput.Type,
-) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "volumes:delete-copy");
-  return yield* unlessPlacementRefused(organization.id, deleteOldCopy(organization.id, actor.userId, input));
 });
 
 export type EnvironmentVolume = { readonly volumeId: string; readonly name: string; readonly environment: EnvironmentRef; readonly dockerVolume: string; readonly born: boolean };

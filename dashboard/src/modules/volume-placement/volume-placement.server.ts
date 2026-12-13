@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 import { randomUUID } from "node:crypto";
 import type { BatchCommand, ConfigCommand, ConfigCommitted, EnvironmentRef, MachineId } from "@ployz/sdk";
 import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
-import { Data, Effect, Option, Semaphore } from "effect";
+import { Effect, Option, Semaphore } from "effect";
 import { callStore, readStore } from "#/modules/config-store/config-store.server";
 import { refusedWith } from "#/modules/config-store/store-sdk.server";
 import { type StoreCall } from "#/modules/config-store/store.contract";
@@ -10,17 +10,18 @@ import { serversUnanswered, type StoreRefusal, StoreRefused } from "#/lib/refusa
 import { uniqueName } from "#/modules/config-store/store-services";
 import { mountChange } from "#/modules/config-store/store-volumes";
 import type { Access } from "#/modules/organization/access.server";
-import { ClusterOutOfTime, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { failedRestore, volumePlacement } from "#/modules/volume-placement/tables";
 import { UNANSWERED, unlessOriginRefused, unlessPlacementRefused } from "#/modules/volume-placement/volume-placement.gates.server";
-import { lossByVolume, oldCopies, observePlacement, placementChanges, serversAnswer, placementLosses, type Placement, type PlacementRow, type Seed, type ShownCopy } from "#/modules/volume-placement/volume-placement";
+import {
+  lossByVolume, placementChanges, serversAnswer, placementLosses, type Placement, type PlacementRow, type Seed,
+} from "#/modules/volume-placement/volume-placement";
 import { lossVersion, storeVersion } from "#/modules/volume-placement/volume-placement.review";
 import { lossTime } from "#/utils/relative-time";
-import { ACTIVE_VOLUME_RUN_STATES, type ConfirmedCopy, type VolumeRunInput } from "#/modules/volume-run/volume-run";
+import { ACTIVE_VOLUME_RUN_STATES, type ConfirmedCopy } from "#/modules/volume-run/volume-run";
 import { dockerVolumeName, parseDockerVolumeName } from "#/modules/runtime/naming";
 import { volumeRun } from "#/modules/volume-run/tables";
-import { admitRun, type Caller, ClusterNotConnected, heldStorage, nameRefusal, resolveVolume, storeRefusal, unreachable } from "#/modules/volume-run/volume-run.rows.server";
-import { planVolumeRun, VolumeCluster } from "#/modules/volume-run/volume-run.cluster.server";
+import { heldStorage, resolveVolume, storeRefusal } from "#/modules/volume-run/volume-run.rows.server";
+import { VolumeCluster } from "#/modules/volume-run/volume-run.cluster.server";
 import { planSeed } from "#/modules/volume-run/plan";
 import { type Held, whileLocked } from "#/server/advisory-lock.server";
 import { Database } from "#/server/database.server";
@@ -47,12 +48,9 @@ export const DEPLOYING: StoreRefusal = { code: "conflict", message: "A Deploy is
 const UNCHECKED: StoreRefusal = { code: "unavailable", message: "Couldn't check the Deploy that took this Volume. Try again.", details: null };
 const RESTORING: StoreRefusal = { code: "conflict", message: "This Volume is a staged restore. Deploy or discard it first.", details: null };
 const ELSEWHERE: StoreRefusal = { code: "conflict", message: "This restore belongs to another Environment.", details: null };
-const READ: StoreRefusal = { code: "conflict", message: "A restore reads this copy.", details: null };
 const DELETING: StoreRefusal = { code: "conflict", message: "This copy is being deleted.", details: null };
 const STARTING: StoreRefusal = { code: "conflict", message: "A Deploy or restore is starting. Try again.", details: null };
 const NO_ANSWER = serversUnanswered("unavailable");
-const NOT_CONNECTED: StoreRefusal = { code: "unavailable", message: "Cloud has no connection to your servers. Try again once one is connected.", details: null };
-
 /**
  * Held shared by each Deploy's admission, and exclusive by a restore being staged or discarded in the Environment: neither
  * sees the other half done, and one admission stalled in its Store write never holds up another. The exclusive side only
@@ -418,90 +416,4 @@ export const stampPlacements = Effect.fn("VolumePlacement.stamp")(function* (
       isNotNull(volumePlacement.staged),
       or(isNull(volumePlacement.deploymentId), inArray(volumePlacement.deploymentId, [...ended])),
     ));
-});
-
-const NOT_OLD = { message: "Not an old copy" };
-
-export const deleteOldCopy = Effect.fn("VolumePlacement.deleteOldCopy")(function* (
-  organizationId: string,
-  userId: string | null,
-  input: { readonly volumeId: string; readonly environment: EnvironmentRef; readonly server: string; readonly copy: ShownCopy | null },
-) {
-  const { inspect } = yield* VolumeCluster;
-  const row = yield* readRow(organizationId, input.volumeId);
-  const busy = yield* deployClaim(organizationId, row);
-  if (busy !== null) return { ok: false, refusal: { message: busy.message } } as const;
-  const members = yield* inspect(organizationId, input.environment, input.volumeId);
-  const old = oldCopies(observePlacement(members), row === undefined ? null : view(row)).find((copy) => copy.server.name === input.server);
-  if (old === undefined) return { ok: false, refusal: NOT_OLD } as const;
-  const run = {
-    volumeId: input.volumeId, environment: input.environment, kind: "delete_mirror",
-    args: { slot: input.server, confirmed_name: null, role: "old_copy" },
-  } as const;
-  const planned = yield* planVolumeRun(organizationId, run);
-  if (!planned.ok) return { ok: false, refusal: { message: planned.refusal.message } } as const;
-  const held = members.find((member) => member.machine.id === old.server.id);
-  const point = held?.answered === true ? held.view.copy?.newest?.guid ?? null : null;
-  // The person deletes the copy the dialog showed them, and nothing once its Server reports another.
-  const copies = "copies" in planned ? [...(planned.copies ?? [])] : [];
-  const shown = input.copy;
-  const same = shown !== null && copies.length === 1 && copies.every((copy) =>
-    copy.machine === old.server.id && copy.slot === shown.slot && copy.newest === shown.newest && copy.written_here === shown.written_here);
-  if (!same) return { ok: false, refusal: { message: `${input.server}'s copy changed since you opened Delete, so nothing was deleted. Look at it again before you delete it` } } as const;
-  const confirmed = { by: "person" as const, copies };
-  const requested = yield* requestUnclaimedRun({ userId, organizationId, confirmed }, { ...run, args: { ...run.args, machine: old.server.id } }, { server: old.server.id, point });
-  return requested.ok ? { ok: true, run: requested.run } as const : { ok: false, refusal: { message: requested.refusal.message } } as const;
-});
-
-/** The Cluster time an old copy's delete may spend asking its Server, with the Volume's placement and lane locked. */
-export const OLD_COPY_CLUSTER_BUDGET_MS = 10_000;
-
-/** An old copy's delete its Server refused after the run was inserted: the transaction rolls the run back. */
-class NotDeleted extends Data.TaggedError("NotDeleted")<{ readonly refusal: StoreRefusal | typeof NOT_OLD }> {}
-
-/**
- * Requests `run` unless a Deploy still runs the Volume's placement, or, for an old copy's delete, the staged placement
- * keeps the copy, a restore reads its `point`, or its Server no longer reports it as an old copy. The row lock makes the
- * check and the insert one step against writeAdmitted's stamp and staging: a Deploy stamped after it finds the run going
- * and waits for it. The Environment's lock, shared, does the same against stageRestore.
- */
-export const requestUnclaimedRun = Effect.fn("VolumePlacement.requestUnclaimedRun")(function* (
-  caller: Caller,
-  input: { readonly volumeId: string; readonly environment: EnvironmentRef } & Extract<VolumeRunInput, { kind: "delete_mirror" }>,
-  deletes: { readonly server: MachineId; readonly point: string | null } | null = null,
-) {
-  const { inspect } = yield* VolumeCluster;
-  const database = yield* Database;
-  const volume = yield* resolveVolume(caller.organizationId, input.environment, input.volumeId);
-  const admitted = yield* database.transaction(Effect.gen(function* () {
-    const { drizzle } = yield* Database;
-    if (deletes !== null) yield* drizzle.execute(sql`select pg_advisory_xact_lock_shared(${environmentLock(volume.environmentId)})`);
-    const [row] = yield* drizzle.select().from(volumePlacement)
-      .where(and(eq(volumePlacement.organizationId, caller.organizationId), eq(volumePlacement.volumeId, input.volumeId))).for("update");
-    const busy = yield* deployClaim(caller.organizationId, row);
-    if (busy !== null) return { ok: false, refusal: busy } as const;
-    const kept = row?.staged == null ? [] : [row.staged.primary, ...row.staged.mirrors];
-    if (deletes !== null && kept.includes(deletes.server)) return { ok: false, refusal: NOT_OLD } as const;
-    const [reading] = deletes?.point == null ? [] : yield* drizzle.select({ volumeId: volumePlacement.volumeId }).from(volumePlacement).where(and(
-      eq(volumePlacement.organizationId, caller.organizationId),
-      sql`${volumePlacement.staged} -> 'seed' ->> 'sourceVolumeId' = ${input.volumeId}`,
-      sql`${volumePlacement.staged} -> 'seed' -> 'point' ->> 'guid' = ${deletes.point}`));
-    if (reading !== undefined) return { ok: false, refusal: READ } as const;
-    const requested = yield* admitRun(caller, input, volume, randomUUID());
-    if (deletes === null || !requested.ok) return requested;
-    // Asked once this run holds the lane, so the Server's answer stands: only a run makes a copy a mirror, one still
-    // going refused this insert, and one admitted from here waits on it. The row's mirrors may be stale.
-    const members = yield* inspect(caller.organizationId, input.environment, input.volumeId).pipe(
-      withClusterBudget(OLD_COPY_CLUSTER_BUDGET_MS),
-      Effect.map(Option.some),
-      Effect.catch((error) => error instanceof ClusterOutOfTime || unreachable(error) ? Effect.succeedNone : Effect.fail(error)),
-      Effect.catchIf((error) => error instanceof ClusterNotConnected, () => Effect.fail(new NotDeleted({ refusal: NOT_CONNECTED }))),
-    );
-    const held = Option.isNone(members) ? undefined : members.value.find((member) => member.machine.id === deletes.server);
-    if (Option.isNone(members) || held?.answered !== true) return yield* new NotDeleted({ refusal: NO_ANSWER });
-    const old = oldCopies(observePlacement(members.value), row === undefined ? null : view(row)).some((copy) => copy.server.id === deletes.server);
-    if (!old) return yield* new NotDeleted({ refusal: NOT_OLD });
-    return requested;
-  })).pipe(Effect.catchIf((error) => error instanceof NotDeleted, ({ refusal }) => Effect.succeed({ ok: false, refusal } as const)));
-  return "owed" in admitted && !admitted.ok ? yield* nameRefusal(admitted) : admitted;
 });
