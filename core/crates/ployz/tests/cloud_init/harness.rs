@@ -951,19 +951,22 @@ impl FakeMachine for JoinDaemon {
         let target = request
             .metadata()
             .get(ployz_core::ONE_TARGET_HEADER)
-            .and_then(|value| value.to_str().ok());
-        if self
-            .inner
-            .fail_list_on
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|machine_id| target == Some(machine_id.as_str()))
-        {
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| MachineId::parse(value).ok())
+            .unwrap_or_else(|| self.id());
+        if *self.inner.fail_list_on.lock().unwrap() == Some(target) {
             return reply(RpcError::unavailable("unreachable"));
         }
         reply(ContainerList {
-            containers: self.inner.containers.lock().unwrap().clone(),
+            containers: self
+                .inner
+                .containers
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|container| container.machine_id == target)
+                .cloned()
+                .collect(),
         })
     }
     async fn inspect_container(
