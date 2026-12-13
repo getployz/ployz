@@ -1,7 +1,7 @@
-use std::{io, sync::Arc, time::Duration};
+use std::{fs, io, sync::Arc, time::Duration};
 
 use ployz_core::MachineId;
-use tokio::net::UnixListener;
+use rustix::fs::{CWD, Mode, mkfifoat};
 
 use super::load_down;
 use crate::corrosion::{
@@ -10,14 +10,14 @@ use crate::corrosion::{
 
 #[tokio::test(start_paused = true)]
 async fn membership_sample_times_out() {
-    let root = std::env::temp_dir().join(format!("ployzd-membership-{}", MachineId::random()));
-    std::fs::create_dir_all(&root).unwrap();
-    let path = root.join("admin.sock");
-    let listener = UnixListener::bind(&path).unwrap();
-    let admin_server = tokio::spawn(async move {
-        let (_stream, _) = listener.accept().await.unwrap();
-        std::future::pending::<()>().await;
-    });
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("paths.json");
+    mkfifoat(CWD, &path, Mode::RUSR | Mode::WUSR).unwrap();
+    let writer = fs::File::options()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
     let machines = MachineView::fixed(Some(Arc::new(ViewedMachines::new(
         ReplicatedObservations {
             observations: Vec::new(),
@@ -25,17 +25,16 @@ async fn membership_sample_times_out() {
         },
     ))));
 
-    let started = tokio::time::Instant::now();
-    let error = load_down(&machines, &AdminClient::new(path), &MachineId::random())
-        .await
-        .unwrap_err();
-
+    let local = MachineId::random();
+    let admin = AdminClient::new(&path);
+    let mut read = std::pin::pin!(load_down(&machines, &admin, &local));
+    assert!(futures_util::poll!(&mut read).is_pending());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let result = futures_util::poll!(read);
+    fs::remove_file(&path).unwrap();
+    drop(writer);
+    let std::task::Poll::Ready(Err(error)) = result else {
+        panic!("a stalled path sample should time out");
+    };
     assert!(matches!(error, CorrosionError::Io(error) if error.kind() == io::ErrorKind::TimedOut));
-    assert_eq!(
-        started.elapsed(),
-        Duration::from_secs(1),
-        "a route decision waits the production bound on a sample, then fails open"
-    );
-    admin_server.abort();
-    std::fs::remove_dir_all(root).unwrap();
 }
