@@ -822,9 +822,8 @@ pub(crate) fn participating_record() -> (Machine, LocalMachineRecord) {
     (machine, local)
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn catch_up_rejects_invalid_targets_without_retrying() {
-    use super::wait_for_catch_up;
     use std::time::Duration;
 
     let store = super::fake_cluster::store();
@@ -835,7 +834,7 @@ async fn catch_up_rejects_invalid_targets_without_retrying() {
     ] {
         tokio::time::timeout(
             Duration::from_millis(50),
-            wait_for_catch_up(&store, &BTreeMap::from([(actor, version)])),
+            store.catch_up(&BTreeMap::from([("0".repeat(32), 1), (actor, version)])),
         )
         .await
         .expect("invalid targets must fail without retrying")
@@ -889,14 +888,18 @@ async fn a_deleted_machine_row_reads_as_removed() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn catch_up_waits_for_a_complete_publication_from_each_owner() {
+    use std::time::Duration;
     let store = super::fake_cluster::store();
     let a = MachineId::random().to_string();
     let b = MachineId::random().to_string();
     let target = BTreeMap::from([(a.clone(), 2), (b.clone(), 4)]);
+    let mut caught_up = std::pin::pin!(store.catch_up(&target));
     for (id, version) in [(&a, 2), (&b, 3), (&b, 5)] {
-        assert!(!store.has_reached_version(&target).await.unwrap());
+        tokio::time::timeout(Duration::from_secs(2), &mut caught_up)
+            .await
+            .expect_err("one owner is still behind");
         store
             .api()
             .execute([Statement::bind(
@@ -906,7 +909,10 @@ async fn catch_up_waits_for_a_complete_publication_from_each_owner() {
             .await
             .unwrap();
     }
-    assert!(store.has_reached_version(&target).await.unwrap());
+    tokio::time::timeout(Duration::from_secs(2), caught_up)
+        .await
+        .expect("all publications arrived")
+        .unwrap();
 }
 
 #[tokio::test]

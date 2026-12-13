@@ -1,9 +1,9 @@
-use std::{collections::BTreeMap, io, sync::Arc, time::Duration};
+use std::{io, sync::Arc, time::Duration};
 
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Error, ReplicatedStore,
+    ReplicatedStore,
     store::{RuntimeOverlay, publishable_machine},
 };
 use crate::machine::{LocalMachineRecord, RecordOwner};
@@ -69,33 +69,6 @@ impl LiveRuntime {
             Ok(()) = self.health.changed() => {}
             Ok(()) = self.host_posture.changed() => {}
             else => std::future::pending().await,
-        }
-    }
-}
-
-/// Waits for replication through the target, retrying store failures.
-///
-/// # Errors
-/// Returns immediately if the target contains an invalid actor ID or negative version.
-pub async fn wait_for_catch_up(
-    store: &ReplicatedStore,
-    target: &BTreeMap<String, i64>,
-) -> Result<(), Error> {
-    let warning_interval = Duration::from_secs(5 * 60);
-    let mut warning_at = tokio::time::Instant::now() + warning_interval;
-    loop {
-        let status = match store.has_reached_version(target).await {
-            Ok(true) => return Ok(()),
-            Ok(false) => "target replication is incomplete".to_owned(),
-            Err(error @ Error::InvalidCatchUpTarget(_)) => return Err(error),
-            Err(error) => ployz_core::error_chain::inline(&error),
-        };
-        tokio::select! {
-            () = tokio::time::sleep(Duration::from_millis(500)) => {}
-            () = tokio::time::sleep_until(warning_at) => {
-                eprintln!("cluster store catch-up is still pending: {status}");
-                warning_at = tokio::time::Instant::now() + warning_interval;
-            }
         }
     }
 }

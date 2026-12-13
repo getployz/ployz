@@ -1,4 +1,3 @@
-//! A version denotes a complete owner publication already installed locally.
 use super::ReplicatedStore;
 use crate::corrosion::{Error, Statement};
 use ployz_core::MachineId;
@@ -11,16 +10,6 @@ pub(super) fn never_held_sql(id: &str) -> String {
 }
 
 impl ReplicatedStore {
-    pub(crate) async fn local_actor(&self) -> Result<String, Error> {
-        let row = self
-            .api
-            .query::<(String,)>(Statement::new("SELECT id FROM local", []))
-            .await?;
-        let [(id,)] = row.as_slice() else {
-            return Err(Error::Protocol("missing Machine identity".into()));
-        };
-        Ok(id.clone())
-    }
     pub(crate) async fn held_another_machine(&self, own: &MachineId) -> Result<bool, Error> {
         let query = self
             .api
@@ -32,6 +21,7 @@ impl ReplicatedStore {
             .await?;
         Ok(!query.is_empty())
     }
+
     pub(crate) async fn removed_machines(
         &self,
         ids: &[MachineId],
@@ -49,6 +39,7 @@ impl ReplicatedStore {
         }
         Ok(removed)
     }
+
     pub async fn version(&self) -> Result<BTreeMap<String, i64>, Error> {
         Ok(self
             .api
@@ -57,21 +48,30 @@ impl ReplicatedStore {
             .into_iter()
             .collect())
     }
-    pub(crate) async fn has_reached_version(
-        &self,
-        target: &BTreeMap<String, i64>,
-    ) -> Result<bool, Error> {
-        let installed = self.version().await?;
-        for (actor, version) in target {
-            let machine = MachineId::parse(actor)
+
+    pub(crate) async fn catch_up(&self, target: &BTreeMap<String, i64>) -> Result<(), Error> {
+        for (owner, version) in target {
+            MachineId::parse(owner)
                 .map_err(|_| Error::InvalidCatchUpTarget("invalid Machine id"))?;
             if *version < 0 {
                 return Err(Error::InvalidCatchUpTarget("negative publication version"));
             }
-            if installed.get(machine.as_str()).copied().unwrap_or_default() < *version {
-                return Ok(false);
-            }
         }
-        Ok(true)
+        loop {
+            match self.version().await {
+                Ok(here)
+                    if target
+                        .iter()
+                        .all(|(owner, needed)| here.get(owner).unwrap_or(&0) >= needed) =>
+                {
+                    return Ok(());
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::debug!(error = %ployz_core::error_chain::inline(&error), "reading owner revisions")
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
     }
 }

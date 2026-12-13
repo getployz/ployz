@@ -25,8 +25,7 @@ use crate::{
     route_acks::{Membership, required_ackers},
 };
 
-const ACTOR: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const LOCAL_ACTOR: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const PEER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 fn machine(name: &str, octet: u8) -> Machine {
     Machine {
@@ -190,8 +189,7 @@ impl Cluster {
 struct FakeHost {
     local: MachineId,
     targets: watch::Receiver<Peers>,
-    local_actor: &'static str,
-    /// The store's version per actor. `None` is a store already caught up to any target.
+    /// The store's version per Machine. `None` is a store already caught up to any target.
     versions: Option<watch::Receiver<BTreeMap<String, i64>>>,
     /// The views the store gives, in order; the last one stays.
     observed: Arc<Mutex<VecDeque<View>>>,
@@ -216,7 +214,6 @@ impl FakeHost {
         Self {
             local: local.id,
             targets: watch::channel(Peers::Answered(BTreeMap::new())).1,
-            local_actor: LOCAL_ACTOR,
             versions: None,
             routes: Arc::new(Mutex::new(view.routes.clone())),
             observed: Arc::new(Mutex::new(VecDeque::from([view]))),
@@ -240,10 +237,6 @@ impl BootHost for FakeHost {
 
     async fn peer_targets(&self) -> Peers {
         self.targets.borrow().clone()
-    }
-
-    async fn local_actor(&self) -> Result<String, CorrosionError> {
-        Ok(self.local_actor.to_owned())
     }
 
     async fn catch_up(&self, target: &BTreeMap<String, i64>) -> Result<(), CorrosionError> {
@@ -1189,9 +1182,9 @@ async fn a_proxy_that_never_answers_keeps_the_copy_in_and_leaves_the_out_margin(
     assert!(started.elapsed() <= BOOT_PASS_WAIT - Duration::from_secs(30));
 }
 
-/// A store at `version` for [`ACTOR`], so the test advances it as replication would.
+/// A store at `version` for [`PEER`], so the test advances it as replication would.
 fn store_at_version(version: i64) -> watch::Sender<BTreeMap<String, i64>> {
-    watch::Sender::new(BTreeMap::from([(ACTOR.to_owned(), version)]))
+    watch::Sender::new(BTreeMap::from([(PEER.to_owned(), version)]))
 }
 
 #[tokio::test(start_paused = true)]
@@ -1346,11 +1339,11 @@ async fn waits_for_peer_targets_and_catch_up() {
 
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert!(host.wants().is_empty(), "no peer has answered yet");
-    peer.send_replace(Peers::Answered(BTreeMap::from([(ACTOR.to_owned(), 5)])));
+    peer.send_replace(Peers::Answered(BTreeMap::from([(PEER.to_owned(), 5)])));
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert!(host.wants().is_empty(), "the store is behind the peer");
     store.send_modify(|versions| {
-        versions.insert(ACTOR.to_owned(), 5);
+        versions.insert(PEER.to_owned(), 5);
     });
     tokio::time::timeout(Duration::from_secs(5), running)
         .await
@@ -1371,7 +1364,7 @@ fn rendered_from(
     let (publishes, published) = watch::channel(PublishedRoutes::default());
     tokio::spawn(async move {
         while !publishes.is_closed() {
-            let version = versions.borrow().get(ACTOR).copied().unwrap();
+            let version = versions.borrow().get(PEER).copied().unwrap();
             let routes = if version >= caught_up_at {
                 &fresh
             } else {
@@ -1409,7 +1402,7 @@ async fn acks_only_from_a_publish_rendered_after_catch_up() {
         BTreeSet::from([cluster.old.container_id, cluster.new.container_id]),
     )]);
     let host = FakeHost {
-        targets: watch::channel(Peers::Answered(BTreeMap::from([(ACTOR.to_owned(), 5)]))).1,
+        targets: watch::channel(Peers::Answered(BTreeMap::from([(PEER.to_owned(), 5)]))).1,
         versions: Some(store.subscribe()),
         ..FakeHost::new(&cluster.local, observed)
     };
@@ -1420,7 +1413,7 @@ async fn acks_only_from_a_publish_rendered_after_catch_up() {
     tokio::time::sleep(Duration::from_millis(1550)).await;
     assert!(host.wants().is_empty(), "the store is behind the peer");
     store.send_modify(|versions| {
-        versions.insert(ACTOR.to_owned(), 5);
+        versions.insert(PEER.to_owned(), 5);
     });
     tokio::time::timeout(Duration::from_secs(5), running)
         .await
@@ -1431,23 +1424,16 @@ async fn acks_only_from_a_publish_rendered_after_catch_up() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn catch_up_skips_this_machines_own_actor() {
-    const PEER_ACTOR: &str = "cccccccccccccccccccccccccccccccc";
-    let store = store_at_version(25);
-    store.send_modify(|versions| {
-        versions.insert(PEER_ACTOR.to_owned(), 4);
-    });
+async fn catch_up_skips_this_machines_own_publication() {
     let cluster = Cluster::new();
+    let local = cluster.local.id.to_string();
+    let peer = cluster.peer.id.to_string();
+    let store = watch::Sender::new(BTreeMap::from([(local.clone(), 25), (peer.clone(), 4)]));
     let observed = cluster.acked_everywhere();
     let own = own_acks(&cluster.local, &observed);
     // A power cut lost this Machine's last two commits, which the peer still holds.
     let host = FakeHost {
-        targets: watch::channel(Peers::Answered(BTreeMap::from([
-            (ACTOR.to_owned(), 27),
-            (PEER_ACTOR.to_owned(), 4),
-        ])))
-        .1,
-        local_actor: ACTOR,
+        targets: watch::channel(Peers::Answered(BTreeMap::from([(local, 27), (peer, 4)]))).1,
         versions: Some(store.subscribe()),
         ..FakeHost::new(&cluster.local, observed)
     };

@@ -16,7 +16,6 @@ use tokio::{sync::watch, time::Instant};
 use crate::{
     corrosion::{
         AdminClient, Error as CorrosionError, MachineView, ReplicatedObservations, ReplicatedStore,
-        wait_for_catch_up,
     },
     ingress::PublishedRoutes,
     live_routes::{Heard, Question, READ_BOUND},
@@ -41,7 +40,6 @@ pub trait BootHost: Send + Sync {
     fn machine_id(&self) -> MachineId;
     /// One round over the peers. The first answer wins.
     fn peer_targets(&self) -> impl Future<Output = Peers> + Send;
-    fn local_actor(&self) -> impl Future<Output = Result<String, CorrosionError>> + Send;
     fn catch_up(
         &self,
         target: &BTreeMap<String, i64>,
@@ -341,10 +339,7 @@ async fn pass<H: BootHost>(
             Peers::Silent => tokio::time::sleep(PEER_RETRY).await,
         }
     };
-    // A power cut can lose this Machine's last commits, which only its own later
-    // writes would replace, so its own actor is never a target.
-    let local = actor_key(&host.local_actor().await?);
-    target.retain(|actor, _| actor_key(actor) != local);
+    target.remove(host.machine_id().as_str());
     host.catch_up(&target).await?;
     tracing::info!("boot pass caught up to the peer's store versions");
     // The publish in flight may have read the store before catch-up, so the one
@@ -442,10 +437,6 @@ async fn retire<H: BootHost>(
     }
 }
 
-fn actor_key(actor: &str) -> String {
-    actor.replace('-', "").to_ascii_lowercase()
-}
-
 fn alone(
     machines: &ReplicatedObservations<Machine, MachineId>,
     local: &MachineId,
@@ -504,12 +495,8 @@ impl BootHost for DaemonHost {
         Peers::Silent
     }
 
-    async fn local_actor(&self) -> Result<String, CorrosionError> {
-        self.replicated.local_actor().await
-    }
-
     async fn catch_up(&self, target: &BTreeMap<String, i64>) -> Result<(), CorrosionError> {
-        wait_for_catch_up(&self.replicated, target).await
+        self.replicated.catch_up(target).await
     }
 
     async fn observe(&self) -> Result<Observed, CorrosionError> {

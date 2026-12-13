@@ -15,7 +15,6 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     AcmeWrite, CertificateMaterial, CertificateRow, MachineView, Statement, run_machine_publisher,
-    wait_for_catch_up,
 };
 use crate::machine::{
     LocalMachineBody, LocalMachineRecord, LocalMachineStore, ParticipationOrigin, RecordOwner,
@@ -83,7 +82,6 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
     assert_eq!(containers.incomplete_ids, vec![incomplete_id]);
 
     let target = BTreeMap::from([(local.id.to_string(), 2)]);
-    assert!(!store.has_reached_version(&target).await.unwrap());
     let arrives = async {
         store
             .api()
@@ -94,7 +92,7 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
             .await
             .unwrap();
     };
-    let (result, ()) = tokio::join!(wait_for_catch_up(&store, &target), arrives);
+    let (result, ()) = tokio::join!(store.catch_up(&target), arrives);
     result.unwrap();
 
     let published = machine("publisher", 3);
