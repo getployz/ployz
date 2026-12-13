@@ -111,244 +111,163 @@ pub struct Observed {
     pub(crate) membership: Membership,
 }
 
-/// A local In copy, and the gen of the newest In siblings every live proxy routes.
-#[derive(Debug, Eq, PartialEq)]
-pub(crate) struct Superseded {
-    pub(crate) service: QualifiedService,
-    pub(crate) container: ContainerId,
-    pub(crate) by: Gen,
-}
-
-/// A local In copy and the other In copies of its Service that every live proxy
-/// routes.
-pub(crate) struct Candidate<'a> {
+/// One of this Machine's In copies and the siblings whose owners can confirm it
+/// has been replaced. A later view can change both the set and the newest gen.
+struct Candidate<'a> {
     copy: &'a ContainerObservation,
-    /// Those of the newest gen, newer than `copy`.
-    newest: Vec<&'a ContainerObservation>,
     routed: Vec<&'a ContainerObservation>,
+    newest: Gen,
+    needs_routes: bool,
 }
 
 impl<'a> Candidate<'a> {
-    /// Every copy whose full spec the judgement reads.
     fn rows(&self) -> impl Iterator<Item = &'a ContainerObservation> + '_ {
         std::iter::once(self.copy).chain(self.routed.iter().copied())
     }
 }
 
-fn serving(membership: &Membership, copy: &ContainerObservation) -> bool {
-    copy.kind == ContainerKind::ServiceContainer
-        && *copy.rotation() == CopyRotation::In
-        && !membership.down.contains(&copy.machine_id)
+/// A missing key needs a read. A failed read leaves an empty entry until the
+/// next retry. A confirmation belongs to just one owner, container and gen.
+type Inspections = BTreeMap<(MachineId, ContainerId, Gen), Option<Confirmed>>;
+
+struct Confirmed {
+    spec: ResolvedServiceSpec,
+    serves: bool,
 }
 
-fn pre_candidates<'a>(
-    local: &MachineId,
-    Observed {
-        containers,
-        membership,
-    }: &'a Observed,
-) -> Vec<&'a ContainerObservation> {
-    if !membership.ackers.complete() {
-        return Vec::new();
-    }
-    containers
-        .iter()
-        .filter(|copy| {
-            copy.machine_id == *local
-                && serving(membership, copy)
-                && membership.ackers.must_ack(&copy.resolved_spec)
-                && containers.iter().any(|sibling| {
-                    serving(membership, sibling)
-                        && sibling.container_id != copy.container_id
-                        && sibling.identity() == copy.identity()
-                        && sibling.copy_gen() > copy.copy_gen()
-                })
-        })
-        .collect()
+fn key(copy: &ContainerObservation) -> (MachineId, ContainerId, Gen) {
+    (copy.machine_id, copy.container_id, copy.copy_gen())
 }
 
 async fn ask<H: BootHost>(
     host: &H,
-    observed: &Observed,
-    route_publishes: &watch::Receiver<PublishedRoutes>,
+    membership: &Membership,
+    asked: Question,
+    publishes: &watch::Receiver<PublishedRoutes>,
 ) -> Answers {
-    let local = host.machine_id();
-    let asked: Question = pre_candidates(&local, observed)
-        .into_iter()
-        .map(|copy| {
-            let service = copy.identity();
-            let copies = observed
-                .containers
-                .iter()
-                .filter(|sibling| {
-                    serving(&observed.membership, sibling) && sibling.identity() == service
-                })
-                .map(|sibling| sibling.container_id)
-                .collect();
-            (service, Asked::Copies(copies))
-        })
-        .collect();
     if asked.is_empty() {
         return Answers::new();
     }
-    let own = Heard::of(route_publishes.borrow().evidence.answer(&asked));
-    let mut heard = host.routes(&observed.membership, asked.clone()).await;
+    let own = Heard::of(publishes.borrow().evidence.answer(&asked));
+    let mut heard = host.routes(membership, asked.clone()).await;
     for service in asked.keys() {
         heard
             .entry(service.clone())
             .or_default()
-            .insert(local, own.clone());
+            .insert(host.machine_id(), own.clone());
     }
     heard
 }
 
-fn routes_in(heard: &Answers, proxy: &MachineId, copy: &ContainerObservation) -> bool {
-    let service = copy.identity();
-    heard
-        .get(&service)
-        .and_then(|routes| routes.get(proxy))
-        .is_some_and(|heard| heard.routes_in(&service, &copy.container_id))
-}
-
-fn candidates<'a>(
-    local: &MachineId,
-    Observed {
-        containers,
-        membership,
-    }: &'a Observed,
-    heard: &Answers,
-) -> Vec<Candidate<'a>> {
-    if !membership.ackers.complete() {
-        return Vec::new();
-    }
-    let serving = |copy: &&ContainerObservation| serving(membership, copy);
-    containers
-        .iter()
-        .filter(serving)
-        .filter(|copy| copy.machine_id == *local)
-        .filter_map(|copy| {
-            let service = copy.identity();
-            let acked = |sibling: &ContainerObservation| {
-                if !membership.ackers.must_ack(&copy.resolved_spec) {
-                    return sibling.runtime.may_serve() && sibling.address.is_some();
-                }
-                membership
-                    .ackers
-                    .unacked(|proxy| routes_in(heard, proxy, sibling))
-                    .is_empty()
-            };
-            let routed = containers
-                .iter()
-                .filter(serving)
-                .filter(|sibling| {
-                    sibling.container_id != copy.container_id
-                        && sibling.identity() == service
-                        && acked(sibling)
-                })
-                .collect::<Vec<_>>();
-            let newest = routed.iter().map(|sibling| sibling.copy_gen()).max()?;
-            let newest = routed
-                .iter()
-                .copied()
-                .filter(|sibling| sibling.copy_gen() == newest && newest > copy.copy_gen())
-                .collect::<Vec<_>>();
-            (!newest.is_empty()).then_some(Candidate {
-                copy,
-                newest,
-                routed,
-            })
-        })
-        .collect()
-}
-
-fn unresolved(
-    local: &MachineId,
-    observed: &Observed,
-    heard: &Answers,
+/// Rebuild the candidates from one observation and one round of route answers.
+/// Only a missing answer calls for another round. A known missing route is final.
+async fn candidates<'a, H: BootHost>(
+    host: &H,
+    observed: &'a Observed,
+    publishes: &watch::Receiver<PublishedRoutes>,
     sent: &BTreeSet<ContainerId>,
-) -> usize {
-    pre_candidates(local, observed)
-        .into_iter()
-        .filter(|copy| !sent.contains(&copy.container_id))
-        .filter(|copy| {
-            let routes = heard.get(&copy.identity());
-            !observed
-                .membership
-                .ackers
-                .unacked(|proxy| {
-                    routes
-                        .and_then(|routes| routes.get(proxy))
-                        .is_some_and(Heard::answered)
+) -> (Vec<Candidate<'a>>, usize) {
+    let membership = &observed.membership;
+    let ackers = &membership.ackers;
+    if !ackers.complete() {
+        return (Vec::new(), 0);
+    }
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    for copy in &observed.containers {
+        if copy.kind == ContainerKind::ServiceContainer
+            && *copy.rotation() == CopyRotation::In
+            && !membership.down.contains(&copy.machine_id)
+        {
+            groups.entry(copy.identity()).or_default().push(copy);
+        }
+    }
+    let mut asked = Question::new();
+    let mut local = Vec::new();
+    for (service, copies) in &groups {
+        for &copy in copies {
+            if copy.machine_id != host.machine_id()
+                || sent.contains(&copy.container_id)
+                || !copies.iter().any(|other| {
+                    other.container_id != copy.container_id && other.copy_gen() > copy.copy_gen()
                 })
+            {
+                continue;
+            }
+            let needs_routes = ackers.must_ack(&copy.resolved_spec);
+            if needs_routes {
+                asked.entry(service.clone()).or_insert_with(|| {
+                    Asked::Copies(copies.iter().map(|other| other.container_id).collect())
+                });
+            }
+            local.push((service, copies, copy, needs_routes));
+        }
+    }
+    let heard = ask(host, membership, asked, publishes).await;
+    let mut missing = 0;
+    let mut ready = Vec::new();
+    for (service, copies, copy, needs_routes) in local {
+        let reply = |proxy: &MachineId| heard.get(service).and_then(|answers| answers.get(proxy));
+        if needs_routes
+            && !ackers
+                .unacked(|proxy| reply(proxy).is_some_and(Heard::answered))
                 .is_empty()
-        })
-        .count()
+        {
+            missing += 1;
+            continue;
+        }
+        let routed = copies
+            .iter()
+            .copied()
+            .filter(|sibling| sibling.container_id != copy.container_id)
+            .filter(|sibling| {
+                if needs_routes {
+                    ackers
+                        .unacked(|proxy| {
+                            reply(proxy).is_some_and(|routes| {
+                                routes.routes_in(service, &sibling.container_id)
+                            })
+                        })
+                        .is_empty()
+                } else {
+                    sibling.runtime.may_serve() && sibling.address.is_some()
+                }
+            })
+            .collect::<Vec<_>>();
+        if let Some(newest) = routed.iter().map(|sibling| sibling.copy_gen()).max()
+            && newest > copy.copy_gen()
+        {
+            ready.push(Candidate {
+                copy,
+                routed,
+                newest,
+                needs_routes,
+            });
+        }
+    }
+    (ready, missing)
 }
 
-/// The local In copies to set Out, and how many copies it could not judge. The
-/// candidates come from the view read just before the Outs, while `specs` holds
-/// each copy's full spec as its owner confirmed it, read since an earlier view, so a
-/// copy the fetch never read cannot decide anything.
+/// The newest routed generation must agree on one Deploy input. A Deploy that
+/// would recreate this copy supersedes it. Otherwise a replicated Service keeps
+/// its highest-ranked compatible copies. Every owner ranks by gen descending and
+/// id ascending. A missing confirmation can only lower the count above us.
 ///
-/// A local copy C is judged only when its newest siblings, all started by one
-/// Deploy, agree on that Deploy's input W, compared without the update order the
-/// planner resolves per copy. C goes Out when a Deploy of W would make a new
-/// Container in its place. Otherwise, when W is Replicated with R replicas, let M be
-/// C and every other routed In copy of the Service whose confirmed spec W would not
-/// recreate. C goes Out when more than R - 1 copies of M rank above it, by gen
-/// descending and then id ascending. Every Machine ranks the same view the same
-/// way, so two Machines never both drop a copy the other keeps. A Machine sets Out
-/// only its own copies, so a surplus copy on a Machine that is not restarting stays
-/// until it restarts or the next Deploy. A copy whose spec went unconfirmed leaves
-/// M, which only ever keeps C In. A Global Service uses only the first rule.
-///
-/// R is the replica count in W's spec. A replicas-only Deploy that starts no copy
-/// leaves every spec with the old count, so after scaling down without starting a
-/// copy, a returning Machine still counts the old R.
-pub(crate) fn superseded(
-    candidates: &[Candidate<'_>],
-    specs: &BTreeMap<ContainerId, ResolvedServiceSpec>,
-) -> (Vec<Superseded>, usize) {
-    let mut unjudged = 0;
-    let superseded = candidates
+/// A scale-down that starts no copy leaves the old count on every Container.
+fn superseded(candidate: &Candidate<'_>, fetched: &Inspections) -> Result<bool, &'static str> {
+    let copy = candidate.copy;
+    let read = |row: &ContainerObservation| fetched.get(&key(row)).and_then(Option::as_ref);
+    let current = read(copy).ok_or("this Machine could not read it")?;
+    // Without a proxy, check the owner's live runtime as well. If every newest
+    // sibling exited we must not fall back to an older generation.
+    let routed = candidate
+        .routed
         .iter()
-        .filter_map(|candidate| {
-            let copy = candidate.copy;
-            judge(candidate, specs)
-                .unwrap_or_else(|why| {
-                    tracing::info!(
-                        "boot pass left {}/{} in: {why}",
-                        copy.identity(),
-                        copy.container_id
-                    );
-                    unjudged += 1;
-                    false
-                })
-                .then(|| Superseded {
-                    service: copy.identity(),
-                    container: copy.container_id,
-                    by: candidate
-                        .newest
-                        .first()
-                        .map_or(copy.copy_gen(), |newest| newest.copy_gen()),
-                })
-        })
-        .collect();
-    (superseded, unjudged)
-}
-
-/// Whether [`superseded`] sets `copy` Out, or why it cannot decide.
-fn judge(
-    Candidate {
-        copy,
-        newest,
-        routed,
-    }: &Candidate<'_>,
-    specs: &BTreeMap<ContainerId, ResolvedServiceSpec>,
-) -> Result<bool, &'static str> {
-    let spec = |copy: &ContainerObservation| specs.get(&copy.container_id);
-    let current = spec(copy).ok_or("this Machine could not read it")?;
-    let mut newest = newest.iter().map(|sibling| spec(sibling).map(deploy_input));
+        .copied()
+        .filter(|row| candidate.needs_routes || read(row).is_none_or(|answer| answer.serves));
+    let mut newest = routed
+        .clone()
+        .filter(|row| row.copy_gen() == candidate.newest)
+        .map(|row| read(row).map(|answer| deploy_input(&answer.spec)));
     let wanted = newest
         .next()
         .flatten()
@@ -356,19 +275,17 @@ fn judge(
     if !newest.all(|sibling| sibling.as_ref() == Some(&wanted)) {
         return Err("its newest siblings disagree or did not answer");
     }
-    if recreates(&wanted, current) {
+    if recreates(&wanted, &current.spec) {
         return Ok(true);
     }
     let ServiceMode::Replicated { replicas } = wanted.mode else {
         return Ok(false);
     };
-    let rank =
-        |copy: &ContainerObservation| (std::cmp::Reverse(copy.copy_gen()), copy.container_id);
+    let rank = |row: &ContainerObservation| (std::cmp::Reverse(row.copy_gen()), row.container_id);
     let above = routed
-        .iter()
         .filter(|sibling| {
             rank(sibling) < rank(copy)
-                && spec(sibling).is_some_and(|spec| !recreates(&wanted, spec))
+                && read(sibling).is_some_and(|answer| !recreates(&wanted, &answer.spec))
         })
         .count();
     Ok(u32::try_from(above).is_ok_and(|above| above >= replicas.get()))
@@ -381,12 +298,12 @@ async fn confirmed<H: BootHost>(
     host: &H,
     row: &ContainerObservation,
     retry_until: Instant,
-) -> Option<(ResolvedServiceSpec, bool)> {
+) -> Option<Confirmed> {
     let (machine, container) = (row.machine_id, row.container_id);
     loop {
         if let Some(answer) = host.inspect(machine, container).await {
             let serves = answer.runtime.may_serve() && answer.address.is_some();
-            let spec = confirmed_row(row, answer).map(|spec| (spec, serves));
+            let spec = confirmed_row(row, answer).map(|spec| Confirmed { spec, serves });
             if spec.is_none() {
                 tracing::info!(
                     "boot pass trusts no row for {container}: {machine} no longer reports it In at gen {}",
@@ -469,34 +386,42 @@ async fn pass<H: BootHost>(
         return std::future::pending().await;
     }
     tracing::info!("boot pass saw this Machine's routes published after catch-up");
-    let local = host.machine_id();
     let retry_until = deadline.checked_sub(OUT_MARGIN).unwrap_or(deadline);
-    let mut fetched = BTreeMap::new();
-    let mut tried = BTreeSet::new();
+    let mut fetched = Inspections::new();
     let mut outs = BTreeSet::new();
     let mut backoff = ROUND_BACKOFF;
     loop {
-        let (observed, heard) = sweep(host, &route_publishes).await?;
-        let rows = candidates(&local, &observed, &heard)
+        let observed = host.observe().await?;
+        let (ready, left) = candidates(host, &observed, &route_publishes, &outs).await;
+        let unread = ready
             .iter()
             .flat_map(Candidate::rows)
-            .filter(|row| !fetched.contains_key(&row.container_id))
-            .map(|row| (row.container_id, row))
+            .map(|row| (key(row), row))
+            .filter(|(key, _)| !matches!(fetched.get(key), Some(Some(_))))
             .collect::<BTreeMap<_, _>>();
-        if rows.keys().any(|container| !tried.contains(container)) {
-            tried.extend(rows.keys().copied());
+        if unread.keys().any(|key| !fetched.contains_key(key)) {
             fetched.extend(
-                join_all(rows.into_iter().map(|(container, row)| async move {
-                    Some((container, confirmed(host, row, retry_until).await?))
+                join_all(unread.into_iter().map(|(key, row)| async move {
+                    (key, confirmed(host, row, retry_until).await)
                 }))
-                .await
-                .into_iter()
-                .flatten(),
+                .await,
             );
+            // Route answers from before the inspection cannot retire anything.
             continue;
         }
-        decide(host, &observed, &heard, &fetched, &mut outs, sent).await;
-        let left = unresolved(&local, &observed, &heard, &outs);
+        for candidate in ready {
+            let service = candidate.copy.identity();
+            let container = candidate.copy.container_id;
+            match superseded(&candidate, &fetched) {
+                Ok(true) => {
+                    outs.insert(container);
+                    *sent += 1;
+                    retire(host, &service, container, candidate.newest).await;
+                }
+                Ok(false) => {}
+                Err(why) => tracing::info!("boot pass left {service}/{container} in: {why}"),
+            }
+        }
         if left == 0 {
             return Ok(());
         }
@@ -512,89 +437,35 @@ async fn pass<H: BootHost>(
         );
         tokio::time::sleep(wait).await;
         backoff = (backoff * 2).min(ROUND_BACKOFF_MAX);
-        tried.clear();
+        fetched.retain(|_, answer| answer.is_some());
     }
 }
 
-async fn sweep<H: BootHost>(
+async fn retire<H: BootHost>(
     host: &H,
-    route_publishes: &watch::Receiver<PublishedRoutes>,
-) -> Result<(Observed, Answers), CorrosionError> {
-    let observed = host.observe().await?;
-    let heard = ask(host, &observed, route_publishes).await;
-    Ok((observed, heard))
-}
-
-async fn decide<H: BootHost>(
-    host: &H,
-    observed: &Observed,
-    heard: &Answers,
-    fetched: &BTreeMap<ContainerId, (ResolvedServiceSpec, bool)>,
-    outs: &mut BTreeSet<ContainerId>,
-    sent: &mut usize,
+    service: &QualifiedService,
+    container: ContainerId,
+    by: Gen,
 ) {
-    let not_serving = fetched
-        .iter()
-        .filter(|(_, (_, serves))| !*serves)
-        .map(|(container, _)| *container)
-        .collect::<BTreeSet<_>>();
-    let specs = fetched
-        .iter()
-        .map(|(container, (spec, _))| (*container, spec.clone()))
-        .collect();
-    let mut judged = candidates(&host.machine_id(), observed, heard);
-    for candidate in &mut judged {
-        if !observed
-            .membership
-            .ackers
-            .must_ack(&candidate.copy.resolved_spec)
-        {
-            candidate
-                .newest
-                .retain(|sibling| !not_serving.contains(&sibling.container_id));
-            candidate
-                .routed
-                .retain(|sibling| !not_serving.contains(&sibling.container_id));
+    let want = ContainerWant::Out {
+        container: ContainerLocator::Id(container),
+        allow_empty: false,
+        expect: Some(CopyRotation::In),
+    };
+    match host.ensure(want).await {
+        Ok(EnsuredContainer::Ensured { .. }) => {
+            tracing::info!(
+                "boot pass set {service}/{container} out, gen {by} is routed everywhere"
+            );
         }
-    }
-    let (superseded, unjudged) = superseded(&judged, &specs);
-    if unjudged > 0 {
-        tracing::info!(
-            "boot pass could not judge {unjudged} In copies here, their specs went unconfirmed"
-        );
-    } else if superseded.is_empty() {
-        tracing::info!("boot pass found no In copy here that a Deploy would replace");
-    }
-    for Superseded {
-        service,
-        container,
-        by,
-    } in superseded
-    {
-        if !outs.insert(container) {
-            continue;
+        Ok(EnsuredContainer::Refused { refusal, .. }) => {
+            tracing::info!(
+                "boot pass left {service}/{container} in: {}",
+                refusal.message
+            );
         }
-        let want = ContainerWant::Out {
-            container: ContainerLocator::Id(container),
-            allow_empty: false,
-            expect: Some(CopyRotation::In),
-        };
-        *sent += 1;
-        match host.ensure(want).await {
-            Ok(EnsuredContainer::Ensured { .. }) => {
-                tracing::info!(
-                    "boot pass set {service}/{container} out, gen {by} is routed everywhere"
-                );
-            }
-            Ok(EnsuredContainer::Refused { refusal, .. }) => {
-                tracing::info!(
-                    "boot pass left {service}/{container} in: {}",
-                    refusal.message
-                );
-            }
-            Err(error) => {
-                tracing::warn!(error = %ployz_core::error_chain::inline(&error), "boot pass could not set {service}/{container} out");
-            }
+        Err(error) => {
+            tracing::warn!(error = %ployz_core::error_chain::inline(&error), "boot pass could not set {service}/{container} out");
         }
     }
 }

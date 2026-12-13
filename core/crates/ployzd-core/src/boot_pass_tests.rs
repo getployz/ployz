@@ -942,27 +942,6 @@ async fn kept_when_the_newer_copys_owner_does_not_answer() {
     );
 }
 
-#[test]
-fn counts_a_copy_whose_newest_sibling_went_unconfirmed_as_unjudged() {
-    let cluster = Cluster::new();
-    let observed = cluster.acked_everywhere();
-    let heard = BTreeMap::from([(
-        api(),
-        observed
-            .routes
-            .iter()
-            .map(|(proxy, routed)| {
-                let routed = routed.iter().map(|copy| (*copy, Routed::In)).collect();
-                (*proxy, Heard::Answered(BTreeMap::from([(api(), routed)])))
-            })
-            .collect(),
-    )]);
-    let candidates = super::candidates(&cluster.local.id, &observed.observed, &heard);
-    let specs = BTreeMap::from([(cluster.old.container_id, cluster.old.resolved_spec.clone())]);
-
-    assert_eq!(super::superseded(&candidates, &specs), (Vec::new(), 1));
-}
-
 /// The boot pass and rotation's `confirm_newer` read an owner's answer through
 /// `confirmed_row`, so one row and answer decide alike in both.
 #[tokio::test(start_paused = true)]
@@ -1019,7 +998,7 @@ async fn a_row_and_an_answer_are_confirmed_alike_by_the_pass_and_the_predicate()
             .extend(answer.clone().map(|answer| (stored.container_id, answer)));
         let by_pass = super::confirmed(&host, &stored, Instant::now())
             .await
-            .map(|(spec, _)| spec);
+            .map(|answer| answer.spec);
         let by_predicate =
             answer.and_then(|answer| crate::mesh_peer::confirmed_row(&stored, answer));
         assert_eq!(by_pass.is_some(), confirmed);
