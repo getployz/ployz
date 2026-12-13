@@ -26,6 +26,10 @@ fn main() -> Result<()> {
         "abort" => plan.decide(dir, false),
         "install" => plan.install(dir),
         "check" => plan.verify_active(dir),
+        "serve" => tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(ployz_mesh_lab::mesh::serve(&plan, dir)),
         _ => anyhow::bail!("unknown command"),
     }
 }

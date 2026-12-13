@@ -59,3 +59,30 @@ customer, or handle restoring a lost journal. A real switch needs an enforced
 freeze through reboot, supervised reconciliation of any disagreement and a
 recovery procedure if an identity or the decision journal is lost. No
 production process opens the lab database.
+
+## Shadow DNS
+
+Use a verify-server lab with a project named `lab`, environment `production`
+and an nginx service named `web` with a replica on each Machine. With the
+lab CLI, use `project new lab`, `service add web --image nginx:1.29-alpine`,
+`set web.replicas=2` and `deploy --yes`. The rehearsal starts two shadow
+processes, compares fully qualified A answers with the live container
+resolver, stops one daemon, checks HTTP directly to each workload and
+partitions the VMs. It kills the receiving mesh process while isolated,
+reconnects, restarts the sender after withdrawal and restores the observation.
+Finally it restarts the daemon and stops both shadow processes.
+
+Waypost binds one endpoint per fresh identity. The lab publishes the
+container ID, namespace, service, address and signed admission flag. It
+keeps observed name protections locally and republishes them. No
+observation grants trust. Each change wakes a rebuild of a small answer
+table. A local SIGHUP reads a new observation file. An incomplete listing
+retains a listed key, and a complete omission withdraws it.
+
+This experiment serves only on `127.0.0.1:15153`. It demonstrates replication,
+local persistence and the ownership boundary. It has no production DNS
+listener, caller-relative names, route carry, reachability filter, Caddy
+configuration writer, certificate channel or live Docker publisher. The
+withdrawal stimulus uses an observation copy so it never removes a workload.
+A missing initialized store needs supervised recovery. An older copy of
+the same store with reused sequence numbers requires separate detection.
