@@ -148,13 +148,17 @@ async fn baton_status_on(address: SocketAddr) -> Result<ployz_core::baton::Baton
 }
 
 /// `row`'s full spec as its owner `answer`s for it. `None` unless the answer
-/// comes from the row's owner, which still reports the copy In at the gen the
-/// row shows.
+/// comes from the row's owner and still identifies this In copy at this gen.
 pub(crate) fn confirmed_row(
     row: &ContainerObservation,
     answer: ContainerObservation,
 ) -> Option<ResolvedServiceSpec> {
     (answer.machine_id == row.machine_id
+        && answer.container_id == row.container_id
+        && answer.kind == row.kind
+        && answer.namespace == row.namespace
+        && answer.service_name() == row.service_name()
+        && answer.service_id() == row.service_id()
         && *answer.rotation() == CopyRotation::In
         && answer.copy_gen() == row.copy_gen())
     .then(|| answer.into_parts().resolved_spec)

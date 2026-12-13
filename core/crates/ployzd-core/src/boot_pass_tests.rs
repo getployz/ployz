@@ -671,7 +671,13 @@ async fn kept_beside_a_raised_memory_limit() {
 
 #[tokio::test(start_paused = true)]
 async fn replaced_by_other_environment_values() {
-    assert!(replaced_by(|copy| greeting(copy, "old"), |copy| greeting(copy, "new")).await);
+    assert!(
+        replaced_by(
+            |copy| greeting(copy, "old"),
+            |copy| replicas(greeting(copy, "new"), 2)
+        )
+        .await
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -971,6 +977,15 @@ async fn a_row_and_an_answer_are_confirmed_alike_by_the_pass_and_the_predicate()
     };
     let answers = [
         (Some(newer.clone()), true),
+        (Some(copy(3, &cluster.peer, 2)), false),
+        (
+            Some(moved(|answer| {
+                answer
+                    .try_update(|parts| parts.namespace = Namespace::parse("other").unwrap())
+                    .unwrap();
+            })),
+            false,
+        ),
         (
             Some(moved(|answer| {
                 answer
