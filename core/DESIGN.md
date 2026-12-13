@@ -19,7 +19,8 @@ The [fixed-roster 1.0 pilot](experiments/mesh/README.md) makes a one-time
 exception to local progress for **conversion only**. All existing Machines
 must stop admitting changes, verify the same roster and attest to a durable
 import. An operator with local access records one customer decision outside
-Cloud. Running workloads and serving infrastructure stay up. A missing
+Cloud. Workloads, the WireGuard interface, Caddy and Internal DNS stay up.
+Login checks can fail closed while command daemons are stopped. A missing
 participant prevents the switch. No such barrier applies to a Deploy.
 
 **Bet.** From 0.3.0, a daemon keeps working and upgrades across every later

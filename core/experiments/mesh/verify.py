@@ -95,8 +95,8 @@ def fixture(manifest):
     if not (manifest.is_relative_to(CORE / ".verify") and run["state"] == "ready"
             and Path(run["manifest"]).resolve() == manifest and run["provider"] == "incus"
             and len(run["machines"]) in [2, 4] and "cloud" not in run and not run.get("powered_off")
-            and all(m["daemon"]["source"] == "checkout" for m in run["machines"])):
-        raise ValueError("use a disposable local 2- or 4-Machine Incus checkout fixture")
+            and {m["daemon"]["source"] for m in run["machines"]} in ({"checkout"}, {"0.4.4"})):
+        raise ValueError("use a disposable local 2- or 4-Machine Incus fixture on checkout or 0.4.4")
     backend = VERIFY["provider"](run, VERIFY["Commands"](run))
     owner = backend.incus("project", "get", backend.project, "user.ployz.verify.run", project="default")
     if owner.stdout.decode().strip() != run["id"]:

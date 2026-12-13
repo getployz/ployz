@@ -140,7 +140,7 @@ class Participant(Machine):
         self.root, self.binary = ROOT, ROOT + "/ctl"
         self.operator = operator
         self.attempt = operator.name
-        self.old = backend.run["binaries"]["ployzd"]
+        self.old = VERIFY["daemon_binaries"](backend.run, node["daemon"])["ployzd"]
 
     def shell(self, script, *args):
         return self.run("bash", "-euc", script, "verify", ROOT, *args)
@@ -255,6 +255,7 @@ def stage(servers, operator):
         persist(operator / "ctl", digest(BINARY).encode())
         persist(operator / "supervisor", BINARY.read_bytes(), executable=True)
     if not (operator / "candidate").exists():
+        persist(operator / "version", subprocess.check_output([DAEMON, "version"]).strip())
         persist(operator / "candidate", digest(DAEMON).encode())
     (operator / "receipts").mkdir(exist_ok=True)
     customer = json.loads(subprocess.check_output([supervisor(operator), "init", operator]))
@@ -287,7 +288,14 @@ test "$(docker inspect --format '{{.State.Running}} {{.HostConfig.RestartPolicy.
 """)
         forward = servers[0].operator / "forward"
         sha = forward.read_text() if forward.exists() else servers[0].wanted()
-        run = {**run, "binaries": {**run["binaries"], "ployzd": sha}}
+        version = (servers[0].operator / "version").read_text()
+
+        def active(node):
+            binaries = VERIFY["daemon_binaries"](run, node["daemon"])
+            daemon = {"source": "pilot", "version": version, "binaries": {**binaries, "ployzd": sha}}
+            return {**node, "daemon": daemon}
+
+        run = {**run, "machines": [active(node) for node in run["machines"]]}
     until = time.monotonic() + 60
     while True:
         try:

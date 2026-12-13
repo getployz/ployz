@@ -39,8 +39,9 @@ cargo test --locked --manifest-path experiments/mesh/Cargo.toml --test cutover -
 python3 experiments/mesh/verify.py "$VERIFY_CLUSTER_MANIFEST"
 ```
 
-The Python driver accepts disposable two- or four-Machine Incus checkout runs from
-`scripts/verify-cluster`. It makes a SQLite backup on each Machine and works on
+The Python driver accepts disposable two- or four-Machine Incus runs from
+`scripts/verify-cluster`. Every Machine must run 0.4.4 or every Machine must
+run the 0.x checkout build. The driver makes a SQLite backup and works on
 the backup. It leaves the original database and running services alone.
 Temporary data stays inside the disposable VMs until teardown.
 
@@ -159,13 +160,14 @@ allows the same sequence to name different data.
 
 ## Live Incus switch
 
-Use a fresh, disposable checkout fixture. Start it with the original 0.x
-build before switching the checkout to this branch. `run` is the absolute
+Start a fresh, disposable fixture on the published 0.4.4 daemon. To exercise
+a local 0.x build instead, start it with `--daemon checkout` from the 0.x
+branch before switching to this branch. `run` is the absolute
 manifest path printed by the project tool. Keep that file and the private
 operator directory beside it on the supervisor's machine. Run from `core/`.
 
 ```sh
-run=$(scripts/verify-cluster up --provider incus --machines 2 --daemon checkout)
+run=$(scripts/verify-cluster up --provider incus --machines 2 --daemon 0.4.4)
 test_cli() { scripts/verify-cluster cli "$run" -- --why "Exercise the disposable upgrade fixture" "$@"; }
 test_cli project new lab
 test_cli service add web --image nginx:1.29-alpine --project lab
@@ -177,7 +179,10 @@ test_cli deploy --yes --project lab
 A four-Machine fixture uses project `recover` with three web replicas. Leave
 the hostname as shown. The probe goes directly to the tunnel origin socket
 on each guest. This tests the real Caddy and nginx responses and the cluster's
-private DNS. It does not involve public certificates or a hosted tunnel.
+private DNS. The check covers an open hostname. A hostname that requires
+login can refuse requests while the command daemon is stopped. The bounded
+retry on a login check only covers short pauses. Neither public certificates
+nor a hosted tunnel participate in this rehearsal.
 
 Build the pilot with the matching Waypost revision. The original CLI keeps
 its own binary and test context inside the fixture.
