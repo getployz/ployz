@@ -97,30 +97,37 @@ fn preview(name: &VolumeName) -> bool {
         .is_some_and(|namespace| PreviewNamespace::of(&namespace).is_some())
 }
 
-struct Root<'a> {
-    dataset: &'a Dataset,
+struct Root {
+    dataset: Dataset,
     name: VolumeName,
     pressure: Pressure,
 }
 
 impl VolumeStorage {
-    async fn take_snapshot(&self, request: &SnapshotTakeRequest) -> Result<TakenSnapshot> {
-        let name = VolumeName::try_from(&request.name).map_err(PluginError::from)?;
-        let _held = self.admit_mutation().await?;
+    /// `name`'s writer root on this Server's one usable Machine Pool, with the pool's pressure.
+    async fn writer_root(&self, name: VolumeName) -> Result<Root> {
         let pool = self
             .pool
             .one_usable()
             .await?
             .ok_or_else(|| PluginError::from("this Server has no Machine Pool".to_owned()))?;
         let datasets = self.datasets(&pool).await?;
-        let dataset = VolumeStorage::dataset(&datasets, &pool, &name)?.ok_or_else(|| {
-            PluginError::from(format!("Volume {name} has no writer root on this Server"))
-        })?;
-        let root = Root {
+        let dataset = VolumeStorage::dataset(&datasets, &pool, &name)?
+            .ok_or_else(|| {
+                PluginError::from(format!("Volume {name} has no writer root on this Server"))
+            })?
+            .clone();
+        Ok(Root {
             dataset,
             pressure: pool_pressure(pool_used(&pool), pool.size_bytes().get()),
             name,
-        };
+        })
+    }
+
+    async fn take_snapshot(&self, request: &SnapshotTakeRequest) -> Result<TakenSnapshot> {
+        let name = VolumeName::try_from(&request.name).map_err(PluginError::from)?;
+        let _held = self.admit_mutation().await?;
+        let root = self.writer_root(name).await?;
         let mut taken = None;
         if let Some(snapshot) = &request.snapshot {
             let kind = Kind::of(snapshot).ok_or_else(|| {
@@ -155,33 +162,20 @@ impl VolumeStorage {
         let snapshot = backup_name(request.upload);
         let name = VolumeName::try_from(&request.name).map_err(PluginError::from)?;
         let _held = self.admit_mutation().await?;
-        let pool = self
-            .pool
-            .one_usable()
-            .await?
-            .ok_or_else(|| PluginError::from("this Server has no Machine Pool".to_owned()))?;
-        let datasets = self.datasets(&pool).await?;
-        let dataset = VolumeStorage::dataset(&datasets, &pool, &name)?.ok_or_else(|| {
-            PluginError::from(format!("Volume {name} has no writer root on this Server"))
-        })?;
-        let root = Root {
-            dataset,
-            pressure: pool_pressure(pool_used(&pool), pool.size_bytes().get()),
-            name,
-        };
+        let root = self.writer_root(name).await?;
         let guid = self.take_named(&root, Kind::Backup, &snapshot).await?;
         let origin = match guid {
             Some(_) => {
-                self.hold_backup(&dataset.name, &snapshot).await?;
-                self.point(&dataset.name, &snapshot).await?.origin
+                self.hold_backup(&root.dataset.name, &snapshot).await?;
+                self.point(&root.dataset.name, &snapshot).await?.origin
             }
             None => None,
         };
         Ok(BackupSnapped {
-            dataset: dataset.name.clone(),
+            bound: root.dataset.refquota,
+            dataset: root.dataset.name,
             guid,
             origin,
-            bound: dataset.refquota,
         })
     }
 
@@ -357,7 +351,7 @@ impl VolumeStorage {
 
     async fn take_named(
         &self,
-        root: &Root<'_>,
+        root: &Root,
         kind: Kind,
         snapshot: &str,
     ) -> Result<Option<SnapshotGuid>> {
@@ -406,7 +400,7 @@ impl VolumeStorage {
                 ticked.nearly_full.push(name.to_string());
             }
             let root = Root {
-                dataset,
+                dataset: dataset.clone(),
                 name,
                 pressure,
             };
@@ -431,7 +425,7 @@ impl VolumeStorage {
         Ok(ticked)
     }
 
-    async fn prune_root(&self, root: &Root<'_>, keep: &[SnapshotGuid]) -> Result<Vec<String>> {
+    async fn prune_root(&self, root: &Root, keep: &[SnapshotGuid]) -> Result<Vec<String>> {
         let dataset = &root.dataset.name;
         let pressure = match root.pressure {
             Pressure::Calm
