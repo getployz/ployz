@@ -4056,13 +4056,21 @@ fn a_replacement_on_an_unchanged_cluster_stays_on_its_seeded_server() {
         ..Default::default()
     };
 
-    let moved = plan_deploy([&web], &running_on(elsewhere), recreating()).unwrap();
-    assert_eq!(run_machine_ids(&moved), [seeded]);
-    assert_eq!(removed_from(&moved, elsewhere), [container_id('c')]);
-    let [copy] = moved.moves.as_slice() else {
-        panic!("{:?}", moved.moves)
-    };
-    assert_eq!((copy.from, copy.to), (machine_id(elsewhere), seeded));
+    let mut with_exited_copy = running_on(elsewhere);
+    let mut exited = container('e', hex(seeded), &web, &service_id('a'));
+    exited
+        .try_update(|parts| parts.runtime = ContainerRuntimeObservation::Exited { code: 0 })
+        .unwrap();
+    with_exited_copy.containers.push(exited);
+    for snapshot in [running_on(elsewhere), with_exited_copy] {
+        let moved = plan_deploy([&web], &snapshot, recreating()).unwrap();
+        assert_eq!(started_on(&moved).get(&web.name).unwrap(), &[seeded]);
+        assert_eq!(removed_from(&moved, elsewhere), [container_id('c')]);
+        let [copy] = moved.moves.as_slice() else {
+            panic!("{:?}", moved.moves)
+        };
+        assert_eq!((copy.from, copy.to), (machine_id(elsewhere), seeded));
+    }
 
     for _ in 0..2 {
         let again = plan_deploy([&web], &running_on(hex(seeded)), recreating()).unwrap();
