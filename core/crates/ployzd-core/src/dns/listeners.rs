@@ -11,11 +11,8 @@ use std::{
     os::fd::{AsFd, OwnedFd},
 };
 
-use hickory_server::{Server, server::RequestHandler};
 use sd_notify::NotifyState;
 use socket2::{Domain, SockAddr, Socket, Type};
-
-use super::{TCP_REQUEST_TIMEOUT, TCP_RESPONSE_BUFFER};
 
 const TCP_BACKLOG: i32 = 1024;
 
@@ -55,6 +52,7 @@ impl Listeners {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn listen(&self) -> SocketAddrV4 {
         self.listen
     }
@@ -71,18 +69,11 @@ impl Listeners {
         }
     }
 
-    /// Hand `server` duplicates. The originals stay here and in the fd store, so
-    /// the server closing its copies never closes the port.
-    ///
-    /// # Errors
-    ///
-    /// Returns the dup or tokio registration error.
-    pub(crate) fn register<H: RequestHandler>(&self, server: &mut Server<H>) -> io::Result<()> {
-        let udp = tokio::net::UdpSocket::from_std(self.udp.try_clone()?)?;
-        let tcp = tokio::net::TcpListener::from_std(self.tcp.try_clone()?)?;
-        server.register_socket(udp);
-        server.register_listener(tcp, TCP_REQUEST_TIMEOUT, TCP_RESPONSE_BUFFER);
-        Ok(())
+    pub(super) fn sockets(&self) -> io::Result<(tokio::net::UdpSocket, tokio::net::TcpListener)> {
+        Ok((
+            tokio::net::UdpSocket::from_std(self.udp.try_clone()?)?,
+            tokio::net::TcpListener::from_std(self.tcp.try_clone()?)?,
+        ))
     }
 
     pub(crate) fn names(&self) -> [String; 2] {

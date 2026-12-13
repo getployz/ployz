@@ -28,6 +28,8 @@ mod caddy_load;
 #[cfg(test)]
 mod copy_order;
 #[cfg(test)]
+mod dns_handoff;
+#[cfg(test)]
 mod drain_copy;
 #[cfg(test)]
 mod first_placement;

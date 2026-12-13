@@ -9,27 +9,19 @@ use std::{
     time::Duration,
 };
 
-use async_trait::async_trait;
-use hickory_server::proto::{
-    op::{Edns, Header, HeaderCounts, Message, Metadata, ResponseCode},
-    rr::Record,
-    serialize::binary::BinEncoder,
-};
-use hickory_server::{
-    Server,
-    net::{runtime::Time, xfer::Protocol},
-    server::{Request, RequestHandler, ResponseHandler, ResponseInfo},
-    zone_handler::MessageResponseBuilder,
+use hickory_proto::{
+    op::{Header, Message, MessageType, Metadata, ResponseCode},
+    serialize::binary::{BinDecodable, BinDecoder, BinEncodable, BinEncoder},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpStream, UdpSocket},
-    sync::watch,
+    net::{TcpListener, TcpStream, UdpSocket},
+    task::JoinSet,
 };
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    PORT,
+    PORT, TCP_REQUEST_TIMEOUT,
     projection::{Answers, ResponsePlan},
     spec::FileStamp,
 };
@@ -130,191 +122,173 @@ impl Upstreams {
 }
 
 #[derive(Clone)]
-pub(super) struct InFlight(watch::Sender<usize>);
-
-impl InFlight {
-    fn new() -> Self {
-        Self(watch::Sender::new(0))
-    }
-
-    fn enter(&self) -> InFlightGuard {
-        self.0.send_modify(|count| *count += 1);
-        InFlightGuard(self.0.clone())
-    }
-
-    async fn drained(&self) {
-        let _ = self.0.subscribe().wait_for(|count| *count == 0).await;
-    }
-}
-
-struct InFlightGuard(watch::Sender<usize>);
-
-impl Drop for InFlightGuard {
-    fn drop(&mut self) {
-        self.0.send_modify(|count| *count -= 1);
-    }
-}
-
 pub(super) struct Handler {
     answers: Answers,
     upstreams: Upstreams,
-    in_flight: InFlight,
+}
+
+#[derive(Clone, Copy)]
+enum Transport {
+    Tcp,
+    Udp,
 }
 
 impl Handler {
     pub(super) fn new(answers: Answers, upstreams: Upstreams) -> Self {
-        Self {
-            answers,
-            upstreams,
-            in_flight: InFlight::new(),
+        Self { answers, upstreams }
+    }
+
+    async fn reply(&self, bytes: &[u8], peer: SocketAddr, via: Transport) -> Option<Vec<u8>> {
+        let header = Header::read(&mut BinDecoder::new(bytes)).ok()?;
+        let meta = header.metadata;
+        if meta.message_type != MessageType::Query
+            || peer.port() == 0
+            || peer.ip().is_unspecified()
+            || matches!(peer.ip(), IpAddr::V4(ip) if ip.is_broadcast())
+        {
+            return None;
         }
-    }
-
-    pub(super) fn in_flight(&self) -> InFlight {
-        self.in_flight.clone()
-    }
-}
-
-#[async_trait]
-impl RequestHandler for Handler {
-    async fn handle_request<R: ResponseHandler, T: Time>(
-        &self,
-        request: &Request,
-        mut response_handle: R,
-    ) -> ResponseInfo {
-        let _guard = self.in_flight.enter();
-        let Ok(info) = request.request_info() else {
-            return send_error(request, response_handle, ResponseCode::FormErr).await;
+        let malformed = || {
+            Message::error_msg(meta.id, meta.op_code, ResponseCode::FormErr)
+                .to_vec()
+                .ok()
         };
+        if header.counts.queries != 1 {
+            return malformed();
+        }
+        let Ok(request) = Message::from_vec(bytes) else {
+            return malformed();
+        };
+        let question = request.queries.first()?;
+        let max = match via {
+            Transport::Tcp => u16::MAX,
+            Transport::Udp => request.max_payload(),
+        };
+        let mut reply = Message::response(meta.id, meta.op_code);
+        reply.metadata = Metadata::response_from_request(&meta);
         let plan = self
             .answers
-            .settled_plan(
-                info.query.original().name(),
-                info.query.query_type(),
-                info.src.ip(),
-            )
+            .settled_plan(question.name(), question.query_type(), peer.ip())
             .await;
-        let (code, answers) = match plan {
+        let (code, records) = match plan {
             ResponsePlan::Internal { code, answers } => (code, answers),
-            // No projection named the caller within CALLER_WAIT.
             ResponsePlan::UnknownCaller => (ResponseCode::NXDomain, Vec::new()),
-            ResponsePlan::Forward => return self.forwarded(request, response_handle).await,
+            ResponsePlan::Forward => match self.forward(bytes, via).await {
+                Ok(mut upstream) => {
+                    upstream.queries = request.queries;
+                    upstream.signature = None;
+                    return encode(&upstream, max);
+                }
+                Err(error) => {
+                    eprintln!("Internal DNS forwarding failed: {error}");
+                    reply.metadata.response_code = ResponseCode::ServFail;
+                    reply.queries = request.queries;
+                    return encode(&reply, max);
+                }
+            },
         };
-        let mut metadata = Metadata::response_from_request(&request.metadata);
-        metadata.authoritative = true;
-        metadata.recursion_available = true;
-        metadata.response_code = code;
-        let edns = request.edns.as_ref();
-        let (answers, truncated) = fit_udp_answers(request, &metadata, edns, &answers);
-        metadata.truncation = truncated;
-        let response = MessageResponseBuilder::new(&request.queries, edns).build(
-            metadata,
-            answers.iter(),
-            [].iter(),
-            [].iter(),
-            [].iter(),
-        );
-        response_handle
-            .send_response(response)
-            .await
-            .unwrap_or_else(|_| failed_response(request, ResponseCode::ServFail))
-    }
-}
-
-impl Handler {
-    async fn forwarded<R: ResponseHandler>(
-        &self,
-        request: &Request,
-        mut response_handle: R,
-    ) -> ResponseInfo {
-        match self.forward(request).await {
-            Ok(message) => {
-                let mut builder = MessageResponseBuilder::from_message_request(request);
-                if let Some(edns) = message.edns.as_ref() {
-                    builder.edns(edns);
-                }
-                let response = builder.build(
-                    message.metadata,
-                    message.answers.iter(),
-                    message.authorities.iter(),
-                    [].iter(),
-                    message.additionals.iter(),
-                );
-                response_handle
-                    .send_response(response)
-                    .await
-                    .unwrap_or_else(|_| failed_response(request, ResponseCode::ServFail))
-            }
-            Err(error) => {
-                eprintln!(
-                    "failed to forward DNS query: {error}",
-                    error = ployz_core::error_chain::inline(&error),
-                );
-                send_error(request, response_handle, ResponseCode::ServFail).await
-            }
-        }
+        reply.metadata.authoritative = true;
+        reply.metadata.recursion_available = true;
+        reply.metadata.response_code = code;
+        reply.queries = request.queries;
+        reply.edns = request.edns;
+        reply.answers = records;
+        encode(&reply, max)
     }
 
-    async fn forward(&self, request: &Request) -> io::Result<Message> {
-        let mut last_error = io::Error::other("no upstream DNS servers configured");
+    async fn forward(&self, bytes: &[u8], via: Transport) -> io::Result<Message> {
+        let mut last = io::Error::other("no upstream DNS servers configured");
         for upstream in self.upstreams.snapshot() {
-            let result = tokio::time::timeout(FORWARD_TIMEOUT, async {
-                match request.protocol() {
-                    Protocol::Udp => forward_udp(request.as_slice(), upstream).await,
-                    Protocol::Tcp => forward_tcp(request.as_slice(), upstream).await,
-                    protocol => Err(io::Error::other(format!(
-                        "unsupported forwarding transport {protocol}"
-                    ))),
+            let query = async {
+                match via {
+                    Transport::Udp => forward_udp(bytes, upstream).await,
+                    Transport::Tcp => forward_tcp(bytes, upstream).await,
                 }
-            })
-            .await;
-            match result {
-                Ok(Ok(message)) => return Ok(message),
-                Ok(Err(error)) => last_error = error,
-                Err(_) => {
-                    last_error = io::Error::new(io::ErrorKind::TimedOut, "DNS upstream timed out")
-                }
+            };
+            last = match tokio::time::timeout(FORWARD_TIMEOUT, query).await {
+                Ok(Ok(reply)) => return Ok(reply),
+                Ok(Err(error)) => error,
+                Err(_) => io::Error::new(io::ErrorKind::TimedOut, "DNS upstream timed out"),
+            };
+        }
+        Err(last)
+    }
+
+    async fn tcp(
+        &self,
+        mut stream: TcpStream,
+        peer: SocketAddr,
+        stop: CancellationToken,
+    ) -> io::Result<()> {
+        loop {
+            let bytes = tokio::select! {
+                biased;
+                () = stop.cancelled() => return Ok(()),
+                read = tokio::time::timeout(TCP_REQUEST_TIMEOUT, read_frame(&mut stream)) => read??,
+            };
+            if let Some(reply) = self.reply(&bytes, peer, Transport::Tcp).await {
+                tokio::time::timeout(TCP_REQUEST_TIMEOUT, write_frame(&mut stream, &reply))
+                    .await??;
             }
         }
-        Err(last_error)
     }
 }
 
-/// Hickory aborts request tasks when its loops stop, so the loops keep
-/// accepting during the bounded drain; arrivals in that window are answered too.
+fn encode(reply: &Message, max: u16) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut encoder = BinEncoder::new(&mut bytes);
+    encoder.set_max_size(max);
+    reply.emit(&mut encoder).ok()?;
+    Some(bytes)
+}
+
+// Stop accepting first. Queued datagrams stay on the inherited socket and
+// each accepted task owns its response all the way through send_to.
 pub(super) async fn run_server(
-    mut server: Server<Handler>,
-    in_flight: InFlight,
-    listen: SocketAddr,
+    handler: Handler,
+    udp: UdpSocket,
+    tcp: TcpListener,
     shutdown: CancellationToken,
 ) -> io::Result<()> {
-    tokio::select! {
-        result = server.block_until_done() => result.map_err(io::Error::other),
-        () = shutdown.cancelled() => {
-            let drained = async {
-                in_flight.drained().await;
-                flush_udp(listen).await
-            };
-            match tokio::time::timeout(DRAIN_TIMEOUT, drained).await {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => eprintln!("failed to flush Internal DNS UDP responses: {error}"),
-                Err(_) => eprintln!("stopping Internal DNS with responses still undelivered after {DRAIN_TIMEOUT:?}"),
+    let udp = Arc::new(udp);
+    let mut buffer = vec![0; usize::from(u16::MAX)];
+    let mut replies = JoinSet::new();
+    while !shutdown.is_cancelled() {
+        tokio::select! {
+            () = shutdown.cancelled() => break,
+            Some(done) = replies.join_next() => done.map_err(io::Error::other)?,
+            datagram = udp.recv_from(&mut buffer) => {
+                let (length, peer) = match datagram {
+                    Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => continue,
+                    result => result?,
+                };
+                let Some(bytes) = buffer.get(..length) else { continue };
+                let packet = bytes.to_vec();
+                let socket = Arc::clone(&udp);
+                let handler = handler.clone();
+                replies.spawn(async move {
+                    if let Some(reply) = handler.reply(&packet, peer, Transport::Udp).await {
+                        let _ = socket.send_to(&reply, peer).await;
+                    }
+                });
             }
-            server.shutdown_gracefully().await.map_err(io::Error::other)
+            accepted = tcp.accept() => {
+                let (stream, peer) = match accepted {
+                    Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => continue,
+                    result => result?,
+                };
+                let stop = shutdown.clone();
+                let handler = handler.clone();
+                replies.spawn(async move {
+                    let _ = handler.tcp(stream, peer, stop).await;
+                });
+            }
         }
     }
-}
-
-/// A finished handler has only queued its UDP response; Hickory's receive loop
-/// sends it later, and shutdown can stop that loop first. The loop sends its
-/// queue in order before reading the next datagram, and Hickory answers a
-/// header-only query itself, so that answer arriving proves the queue sent.
-async fn flush_udp(listen: SocketAddr) -> io::Result<()> {
-    const HEADER_ONLY_QUERY: [u8; 12] = [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
-    let socket = UdpSocket::bind(SocketAddr::new(listen.ip(), 0)).await?;
-    socket.connect(listen).await?;
-    socket.send(&HEADER_ONLY_QUERY).await?;
-    socket.recv(&mut [0; 512]).await?;
+    let drain = async { while replies.join_next().await.is_some() {} };
+    if tokio::time::timeout(DRAIN_TIMEOUT, drain).await.is_err() {
+        eprintln!("Internal DNS still has pending replies after {DRAIN_TIMEOUT:?}");
+    }
     Ok(())
 }
 
@@ -347,68 +321,25 @@ async fn forward_udp(request: &[u8], upstream: SocketAddr) -> io::Result<Message
 }
 
 async fn forward_tcp(request: &[u8], upstream: SocketAddr) -> io::Result<Message> {
-    let length = u16::try_from(request.len()).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "DNS request exceeds TCP framing",
-        )
-    })?;
     let mut stream = TcpStream::connect(upstream).await?;
-    stream.write_u16(length).await?;
-    stream.write_all(request).await?;
+    write_frame(&mut stream, request).await?;
+    decode_message(&read_frame(&mut stream).await?)
+}
+
+async fn read_frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
     let length = stream.read_u16().await?;
-    let mut response = vec![0; usize::from(length)];
-    stream.read_exact(&mut response).await?;
-    decode_message(&response)
+    let mut packet = vec![0; usize::from(length)];
+    stream.read_exact(&mut packet).await?;
+    Ok(packet)
+}
+
+async fn write_frame(stream: &mut TcpStream, packet: &[u8]) -> io::Result<()> {
+    let length = u16::try_from(packet.len())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "oversize TCP DNS message"))?;
+    stream.write_u16(length).await?;
+    stream.write_all(packet).await
 }
 
 fn decode_message(bytes: &[u8]) -> io::Result<Message> {
     Message::from_vec(bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
-}
-
-// Hickory encodes UDP with no response EDNS at 4096 bytes, so TC never fires
-// for a classic 512-byte client. Probe at request.max_payload() first.
-fn fit_udp_answers<'a>(
-    request: &Request,
-    metadata: &Metadata,
-    edns: Option<&Edns>,
-    answers: &'a [Record],
-) -> (&'a [Record], bool) {
-    if request.protocol() != Protocol::Udp {
-        return (answers, false);
-    }
-    let mut bytes = Vec::new();
-    let mut encoder = BinEncoder::new(&mut bytes);
-    encoder.set_max_size(request.max_payload());
-    let Ok(info) = MessageResponseBuilder::new(&request.queries, edns)
-        .build(*metadata, answers.iter(), [].iter(), [].iter(), [].iter())
-        .destructive_emit(&mut encoder)
-    else {
-        return (&[], true);
-    };
-    let n = usize::from(info.counts().answers).min(answers.len());
-    (answers.get(..n).unwrap_or(&[]), info.truncation)
-}
-
-async fn send_error<R: ResponseHandler>(
-    request: &Request,
-    mut response_handle: R,
-    code: ResponseCode,
-) -> ResponseInfo {
-    let response =
-        MessageResponseBuilder::from_message_request(request).error_msg(&request.metadata, code);
-    response_handle
-        .send_response(response)
-        .await
-        .unwrap_or_else(|_| failed_response(request, code))
-}
-
-fn failed_response(request: &Request, code: ResponseCode) -> ResponseInfo {
-    let mut metadata = Metadata::response_from_request(&request.metadata);
-    metadata.response_code = code;
-    Header {
-        metadata,
-        counts: HeaderCounts::default(),
-    }
-    .into()
 }

@@ -10,7 +10,7 @@ use std::{
 
 use futures_util::{SinkExt, StreamExt};
 
-use hickory_server::proto::{
+use hickory_proto::{
     op::{Message, Metadata, Query as WireQuery, ResponseCode},
     rr::{Name, RData, Record, RecordType, rdata::A},
 };
@@ -816,6 +816,11 @@ async fn inherited_sockets_carry_queries_queued_across_a_restart() {
         .await
         .expect("queued TCP query answered");
     assert_eq!(a_records(&over_tcp).len(), 2);
+    send_tcp(&mut tcp, &query(INTERNAL)).await;
+    let next = recv_tcp(&mut tcp, SETTLE)
+        .await
+        .expect("TCP connection reused");
+    assert_eq!(a_records(&next).len(), 2);
 
     shutdown.cancel();
     assert_eq!(second.await.unwrap().unwrap(), DnsExit::Stopped);
@@ -1040,4 +1045,37 @@ async fn held_upstream() -> (SocketAddr, Arc<Notify>, Arc<Notify>) {
         }
     });
     (address, asked, answer)
+}
+#[tokio::test]
+async fn a_query_arriving_at_shutdown_is_answered_by_either_listener() {
+    let mut harness = Harness::new();
+    let (upstream, asked, answer) = held_upstream().await;
+    harness.spec.upstreams = vec![upstream];
+    harness.spec_file.publish(Some(&harness.spec)).unwrap();
+    harness.publish_replicas(1).await;
+    let first = CancellationToken::new();
+    let exiting = harness.spawn(&first);
+    harness.wait_for_replicas(1).await;
+    let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    client.writable().await.unwrap();
+
+    tokio::spawn(async move {
+        asked.notified().await;
+        tokio::task::yield_now().await;
+        answer.notify_one();
+    });
+    first.cancel();
+    client
+        .try_send_to(&query(FORWARDED), harness.listen())
+        .unwrap();
+    assert_eq!(exiting.await.unwrap().unwrap(), DnsExit::Stopped);
+
+    let second = CancellationToken::new();
+    let serving = harness.spawn(&second);
+    let reply = recv(&client, SETTLE)
+        .await
+        .expect("UDP query lost on restart");
+    assert_eq!(a_records(&reply), [Ipv4Addr::new(192, 0, 2, 1)]);
+    second.cancel();
+    assert_eq!(serving.await.unwrap().unwrap(), DnsExit::Stopped);
 }

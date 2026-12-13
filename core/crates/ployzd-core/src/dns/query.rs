@@ -1,6 +1,6 @@
 //! Parse an Internal DNS name into a typed query.
 
-use hickory_server::proto::rr::Name;
+use hickory_proto::rr::Name;
 use ployz_core::domain::private_dns::Fqdn;
 use ployz_core::{ClusterName, MachineId, Namespace, QualifiedService, ServiceId, ServiceName};
 

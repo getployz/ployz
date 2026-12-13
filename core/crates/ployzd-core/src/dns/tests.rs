@@ -8,12 +8,9 @@ use std::{
     time::Duration,
 };
 
-use hickory_server::{
-    Server,
-    proto::{
-        op::{Edns, Message, Query as WireQuery, ResponseCode},
-        rr::{Name, RecordType},
-    },
+use hickory_proto::{
+    op::{Edns, Message, Query as WireQuery, ResponseCode},
+    rr::{Name, RecordType},
 };
 use ployz_core::{
     Admission, AdvertisedEndpoint, ClusterName, ContainerAddress, ContainerId, ContainerKind,
@@ -26,10 +23,10 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream, UdpSocket},
 };
+use tokio_util::sync::CancellationToken;
 
 use super::{
-    TCP_REQUEST_TIMEOUT, TCP_RESPONSE_BUFFER,
-    forward::{Handler, Upstreams, nameservers_from_resolv_conf},
+    forward::{Handler, Upstreams, nameservers_from_resolv_conf, run_server},
     projection::{Answers, CALLER_WAIT, Projection, ProjectionInputs, ResponsePlan, Snapshot},
 };
 use crate::corrosion::Error as CorrosionError;
@@ -1263,7 +1260,7 @@ fn a_name_that_never_ran_signed_answers_unsigned_copies_but_not_by_id() {
 
 #[tokio::test]
 async fn oversized_internal_udp_sets_tc_and_stays_within_client_limit() {
-    let (udp, tcp, mut server) = serve_internal(50).await;
+    let (udp, tcp, server) = serve_internal(50).await;
 
     let (no_edns_len, no_edns) = query_udp(udp, None).await;
     assert!(no_edns_len <= 512, "no-EDNS UDP was {no_edns_len} bytes");
@@ -1287,20 +1284,20 @@ async fn oversized_internal_udp_sets_tc_and_stays_within_client_limit() {
     assert!(!tcp_response.metadata.truncation);
     assert_eq!(tcp_response.answers.len(), 50);
 
-    server.shutdown_gracefully().await.unwrap();
+    server.cancel();
 }
 
 #[tokio::test]
 async fn small_internal_udp_answer_is_not_truncated() {
-    let (udp, _, mut server) = serve_internal(2).await;
+    let (udp, _, server) = serve_internal(2).await;
     let (len, response) = query_udp(udp, None).await;
     assert!(len <= 512, "small UDP was {len} bytes");
     assert!(!response.metadata.truncation);
     assert_eq!(response.answers.len(), 2);
-    server.shutdown_gracefully().await.unwrap();
+    server.cancel();
 }
 
-async fn serve_internal(count: u16) -> (SocketAddr, SocketAddr, Server<Handler>) {
+async fn serve_internal(count: u16) -> (SocketAddr, SocketAddr, CancellationToken) {
     let handler = Handler::new(
         Answers::loaded(
             unfiltered_projection(&replica_observations(count)),
@@ -1312,10 +1309,9 @@ async fn serve_internal(count: u16) -> (SocketAddr, SocketAddr, Server<Handler>)
     let udp_addr = udp.local_addr().unwrap();
     let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let tcp_addr = tcp.local_addr().unwrap();
-    let mut server = Server::new(handler);
-    server.register_socket(udp);
-    server.register_listener(tcp, TCP_REQUEST_TIMEOUT, TCP_RESPONSE_BUFFER);
-    (udp_addr, tcp_addr, server)
+    let shutdown = CancellationToken::new();
+    tokio::spawn(run_server(handler, udp, tcp, shutdown.clone()));
+    (udp_addr, tcp_addr, shutdown)
 }
 
 async fn query_udp(addr: SocketAddr, edns_payload: Option<u16>) -> (usize, Message) {

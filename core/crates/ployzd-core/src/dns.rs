@@ -16,7 +16,6 @@ pub use service::DnsService;
 
 pub const PORT: u16 = 53;
 const TCP_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-const TCP_RESPONSE_BUFFER: usize = 32;
 
 #[cfg(test)]
 mod tests;

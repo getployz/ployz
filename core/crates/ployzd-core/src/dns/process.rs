@@ -10,7 +10,6 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use hickory_server::Server;
 use ployz_core::MachineId;
 use tokio::{
     signal::unix::{SignalKind, signal},
@@ -165,30 +164,22 @@ pub(crate) async fn serve_with(
     };
 
     let handler = Handler::new(answers.clone(), upstreams);
-    let in_flight = handler.in_flight();
-    let mut server = Server::new(handler);
-    listeners.register(&mut server)?;
+    let (udp, tcp) = listeners.sockets()?;
     fixture.keeper.status(&format!("serving {}", spec.listen))?;
 
     let serving = shutdown.child_token();
-    let server = run_server(
-        server,
-        in_flight,
-        listeners.listen().into(),
-        serving.clone(),
-    );
+    let server = run_server(handler, udp, tcp, serving.clone());
     tokio::pin!(server);
     let exit = tokio::select! {
         served = &mut server => return served.map(|()| DnsExit::Stopped),
         followed = session.follow(&answers, connection, (fixture.membership, fixture.files), fixture.keeper, &shutdown) => {
-            followed?;
-            DnsExit::Stopped
+            followed.map(|()| DnsExit::Stopped)
         }
-        exit = tick.until_exit(fixture.keeper, &listeners) => exit,
+        exit = tick.until_exit(fixture.keeper, &listeners) => Ok(exit),
     };
     serving.cancel();
     server.await?;
-    Ok(exit)
+    exit
 }
 
 struct Session {

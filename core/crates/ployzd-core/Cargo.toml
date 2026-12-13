@@ -19,7 +19,7 @@ flate2 = "1.1.9"
 fs2 = "0.4.3"
 futures-util = { version = "0.3.34", features = ["sink"] }
 hex = "0.4.3"
-hickory-server = "0.26.1"
+hickory-proto = "0.26.1"
 hkdf = "0.12.4"
 hpke = { version = "0.13.0", default-features = false, features = ["x25519", "alloc"], optional = true }
 http = "1.4.0"

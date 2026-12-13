@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use hickory_server::proto::{
+use hickory_proto::{
     op::ResponseCode,
     rr::{Name, RData, Record, RecordType, rdata::A},
 };
