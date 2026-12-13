@@ -28,7 +28,7 @@ use tokio_util::{codec::LengthDelimitedCodec, sync::CancellationToken};
 use super::{BATCH_LIMIT, BATCH_QUIET, DnsExit, Fixture, InstalledExe, serve_with};
 use crate::{
     backoff::Doubling,
-    corrosion::fake_cluster::{ContainerFeed, FakeCluster, unclaimed_loopback},
+    corrosion::fake_cluster::{ContainerFeed, FakeCluster},
     dns::{
         listeners::{Keeper, Listeners, MemoryKeeper},
         spec::{CorrosionEndpoint, DnsSpec, SpecFile},
@@ -62,11 +62,14 @@ impl Harness {
         let dir = tempfile::tempdir().unwrap();
         let cluster = FakeCluster::start();
         let spec_file = SpecFile::in_run_dir(dir.path());
+        let keeper = MemoryKeeper::default();
+        let sockets = Listeners::bind_ephemeral();
+        keeper.keep(&sockets).unwrap();
         let token_file = dir.path().join("token");
         fs::write(&token_file, cluster.token()).unwrap();
         let spec = DnsSpec {
             machine: MachineId::random(),
-            listen: unclaimed_loopback(),
+            listen: sockets.listen(),
             local_subnet: "127.0.0.0/8".parse().unwrap(),
             upstreams: Vec::new(),
             corrosion: CorrosionEndpoint {
@@ -81,7 +84,7 @@ impl Harness {
         Self {
             dir,
             cluster,
-            keeper: MemoryKeeper::default(),
+            keeper,
             spec_file,
             spec,
             exe,
@@ -719,10 +722,12 @@ async fn a_changed_spec_ends_the_process_and_the_next_one_rebinds() {
     harness.wait_for_replicas(2).await;
     let old_names = harness.keeper.stored_names();
 
-    harness.spec.listen = unclaimed_loopback();
+    let new = Listeners::bind_ephemeral();
+    harness.spec.listen = new.listen();
     harness.spec_file.publish(Some(&harness.spec)).unwrap();
     assert_eq!(first.await.unwrap().unwrap(), DnsExit::SpecChanged);
     assert_eq!(harness.keeper.stored_names(), old_names);
+    drop(new);
 
     let shutdown = CancellationToken::new();
     let second = harness.spawn(&shutdown);

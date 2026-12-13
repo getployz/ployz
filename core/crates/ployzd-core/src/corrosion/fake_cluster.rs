@@ -4,8 +4,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     convert::Infallible,
-    hash::{BuildHasher, RandomState},
-    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
+    net::SocketAddr,
     sync::{Arc, Mutex},
 };
 
@@ -306,21 +305,6 @@ fn router(cluster: Shared) -> Router {
         .with_state(cluster)
 }
 
-/// A loopback address that stays free after a test releases it. The kernel
-/// autobinds ports only from the ephemeral range, which starts at 32768 on
-/// Linux, and the random 127/8 address keeps concurrent tests apart. Ports from
-/// 10000 up belong to the `ployz` probe tests' `free_port`, which binds every
-/// address.
-#[must_use]
-pub fn unclaimed_loopback() -> SocketAddrV4 {
-    let [a, b, c, low, high, ..] = RandomState::new().hash_one(()).to_le_bytes();
-    let port = 1024 + u16::from_le_bytes([low, high]) % (10_000 - 1024);
-    SocketAddrV4::new(
-        Ipv4Addr::new(127, a.clamp(1, 254), b, c.clamp(1, 254)),
-        port,
-    )
-}
-
 /// A Corrosion stand-in on its own runtime, so stopping it severs every open
 /// connection including subscription streams, and restarting it reuses the
 /// address.
@@ -335,7 +319,7 @@ pub struct FakeCluster {
 impl FakeCluster {
     #[must_use]
     pub fn start() -> Self {
-        let listener = std::net::TcpListener::bind(unclaimed_loopback()).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let mut fake = Self {
             address: listener.local_addr().unwrap(),
             cluster: Arc::new(Mutex::new(

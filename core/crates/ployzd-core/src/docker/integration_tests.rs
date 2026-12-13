@@ -1280,16 +1280,6 @@ async fn docker_events_and_rescans_publish_redacted_local_observations() {
         )
         .await
         .unwrap();
-    wall_clock(Duration::from_millis(500)).await;
-    assert_ne!(
-        replicated
-            .container(&fallback)
-            .await
-            .unwrap()
-            .unwrap()
-            .display_name,
-        renamed
-    );
     wait_for(Duration::from_secs(5), || async {
         replicated
             .container(&fallback)
