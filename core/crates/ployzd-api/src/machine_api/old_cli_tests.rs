@@ -78,5 +78,10 @@ async fn the_installed_pilot_names_the_disabled_backup_capability() {
     server.abort();
     assert_eq!(status.code(), tonic::Code::FailedPrecondition);
     let details = ployz_core::status_details(status.details()).unwrap();
-    assert_eq!(details["capability"], "ployz.backup.bucket.v1");
+    assert_eq!(
+        details
+            .get("capability")
+            .and_then(serde_json::Value::as_str),
+        Some("ployz.backup.bucket.v1")
+    );
 }
