@@ -79,13 +79,31 @@ enum Action {
 enum Policy {
     Verified,
     NoHash,
+    TrustOldHeader,
     LoseFloor,
     LoseProtection,
 }
 
 const COMPLETE: &str = "the published route and protection belong to one revision";
+const REENTRY: &str = "a returning peer is eligible only with a complete view";
 const MONOTONE: &str = "a withdrawal cannot be undone by stale delivery";
 const RETAINED: &str = "a known protection outlives the owner connection";
+impl Policy {
+    fn accept(self, s: &State) -> Option<Applied> {
+        if self == Self::TrustOldHeader && s.header == s.installed {
+            return Some(Applied::Same);
+        }
+        let mut header = View::summary(s.header);
+        let rows = s.pending.entries();
+        if self == Self::NoHash {
+            header.hash = hash(&serde_json::to_vec(&rows).unwrap());
+        }
+        let installed = View::summary(s.installed);
+        let held = (self != Self::LoseFloor).then_some((installed.revision, installed.hash));
+        assess(&header, held, &rows).ok()
+    }
+}
+
 impl Model for Policy {
     type State = State;
     type Action = Action;
@@ -141,15 +159,7 @@ impl Model for Policy {
             Header(v) => next.header = v,
             Install if s.header == 0 => return None,
             Install => {
-                let mut header = View::summary(s.header);
-                let rows = s.pending.entries();
-                if *self == Self::NoHash {
-                    header.hash = hash(&serde_json::to_vec(&rows).unwrap());
-                }
-                let installed = View::summary(s.installed);
-                let held =
-                    (*self != Self::LoseFloor).then_some((installed.revision, installed.hash));
-                if assess(&header, held, &rows).ok()? != Applied::Published {
+                if self.accept(s)? != Applied::Published {
                     return None;
                 }
                 next.installed = s.header;
@@ -162,6 +172,15 @@ impl Model for Policy {
     fn properties(&self) -> Vec<Property<Self>> {
         vec![
             Property::always(COMPLETE, |_, s: &State| s.serving == View::at(s.installed)),
+            Property::always(REENTRY, |policy, s: &State| {
+                if !s.connected || s.header == 0 {
+                    return true;
+                }
+                match policy.accept(s) {
+                    Some(Applied::Same | Applied::Published) => s.pending == View::at(s.header),
+                    _ => true,
+                }
+            }),
             Property::always(MONOTONE, |_, s: &State| s.installed == s.highest),
             Property::always(RETAINED, |_, s: &State| {
                 s.highest < 2 || s.serving.protected
@@ -188,6 +207,7 @@ fn old_or_incomplete_views_cannot_undo_an_installed_withdrawal() {
     );
     for (policy, property) in [
         (Policy::NoHash, COMPLETE),
+        (Policy::TrustOldHeader, REENTRY),
         (Policy::LoseFloor, MONOTONE),
         (Policy::LoseProtection, RETAINED),
     ] {

@@ -561,6 +561,7 @@ pub enum Applied {
 }
 
 fn assess(summary: &Summary, held: Option<(i64, String)>, entries: &Entries) -> Result<Applied> {
+    let mut applied = Applied::Published;
     if let Some((revision, digest)) = held {
         ensure!(
             summary.revision >= revision,
@@ -571,13 +572,13 @@ fn assess(summary: &Summary, held: Option<(i64, String)>, entries: &Entries) -> 
                 digest == summary.hash,
                 "different inventory at one generation"
             );
-            return Ok(Applied::Same);
+            applied = Applied::Same;
         }
     }
     if hash(&serde_json::to_vec(entries)?) != summary.hash {
         return Ok(Applied::Pending);
     }
-    Ok(Applied::Published)
+    Ok(applied)
 }
 
 /// Different entries can arrive separately. Keep the last complete projection

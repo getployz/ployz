@@ -361,7 +361,10 @@ fn half_a_publication_cannot_move_a_route_or_forget_its_protection() -> Result<(
     assert!(!serde_json::to_string(&valid)?.contains(SEALED));
     let mut partial = valid.clone();
     partial.remove("machine");
-    assert_eq!(catalog::project(&mut b, owner, partial)?, Applied::Pending);
+    assert_eq!(
+        catalog::project(&mut b, owner, partial.clone())?,
+        Applied::Pending
+    );
     assert_eq!(name(&b)?, before);
     assert_eq!(
         catalog::project(&mut b, owner, valid.clone())?,
@@ -369,6 +372,7 @@ fn half_a_publication_cannot_move_a_route_or_forget_its_protection() -> Result<(
     );
     assert_eq!(name(&b)?, "renamed");
     assert_eq!(catalog::project(&mut b, owner, valid)?, Applied::Same);
+    assert_eq!(catalog::project(&mut b, owner, partial)?, Applied::Pending);
     assert!(catalog::project(&mut b, owner, original).is_err());
     let retained = catalog::snapshot(&b, peer)?.1;
     assert!(serde_json::to_string(&retained)?.contains(guard));

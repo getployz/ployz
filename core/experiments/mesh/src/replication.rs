@@ -53,7 +53,15 @@ fn previous_outages(path: &Path) -> BTreeMap<ManagementAddress, Option<Instant>>
         .collect()
 }
 
+fn caught_up(db: &mut rusqlite::Connection, node: &Node, peer: &cutover::Peer) -> Result<bool> {
+    let Some(view) = node.view(&peer.member.id, catalog::TOPIC, 0)? else {
+        return Ok(false);
+    };
+    Ok(catalog::project(db, &peer.member, view.entries)? != catalog::Applied::Pending)
+}
+
 async fn sample(
+    db: &mut rusqlite::Connection,
     node: &Node,
     plan: &Plan,
     seen: &mut BTreeMap<ManagementAddress, Option<Instant>>,
@@ -68,10 +76,11 @@ async fn sample(
         let at = seen
             .entry(address(peer))
             .or_insert_with(|| Some(Instant::now()));
-        let state = if live.contains(id) {
+        let down = at.is_none_or(|t| t.elapsed() >= MAX_AGE);
+        let state = if live.contains(id) && (!down || caught_up(db, node, peer).unwrap_or(false)) {
             *at = Some(Instant::now());
             MembershipEvidence::Up
-        } else if at.is_none_or(|t| t.elapsed() >= MAX_AGE) {
+        } else if down {
             MembershipEvidence::Down
         } else {
             MembershipEvidence::Suspect
@@ -145,6 +154,7 @@ async fn replicate(
             .collect(),
     )?;
 
+    db.busy_timeout(Duration::ZERO)?;
     let mut seen = previous_outages(sample_path);
     let mut peers = plan
         .peers
@@ -158,7 +168,7 @@ async fn replicate(
     loop {
         tokio::select! {
             _ = heartbeat.tick() => {
-                let paths = sample(node, plan, &mut seen).await;
+                let paths = sample(db, node, plan, &mut seen).await;
                 cutover::write(sample_path, &serde_json::to_vec(&paths)?)?;
             }
             _ = tick.tick() => {
