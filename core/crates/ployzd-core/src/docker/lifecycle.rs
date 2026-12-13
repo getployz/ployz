@@ -313,16 +313,7 @@ impl Lifecycle {
             if !self.forgot_here(volume).await? {
                 continue;
             }
-            let copy = plugin
-                .call::<Option<ployz_core::VolumeCopy>>(
-                    crate::volume_copy::INSPECT_ROUTE,
-                    &crate::volume_copy::CopyRequest { name: name.clone() },
-                )
-                .await
-                .map_err(|source| Error::VolumeOriginUnread {
-                    name: name.clone(),
-                    source: Box::new(source),
-                })?;
+            let copy = super::volume::copy_here(plugin, name).await?;
             if copy.is_none() {
                 return Err(Error::VolumeNotWritable(name.clone()));
             }
@@ -349,16 +340,7 @@ impl Lifecycle {
             let Some(name) = volume.source.docker_volume_name() else {
                 continue;
             };
-            let copy = plugin
-                .call::<Option<ployz_core::VolumeCopy>>(
-                    crate::volume_copy::INSPECT_ROUTE,
-                    &crate::volume_copy::CopyRequest { name: name.clone() },
-                )
-                .await
-                .map_err(|source| Error::VolumeOriginUnread {
-                    name: name.clone(),
-                    source: Box::new(source),
-                })?;
+            let copy = super::volume::copy_here(plugin, name).await?;
             let carried = match copy {
                 None if name != moving && self.forgot_here(volume).await? => {
                     return Err(Error::VolumeNotWritable(name.clone()));

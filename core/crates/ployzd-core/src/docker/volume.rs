@@ -825,13 +825,15 @@ async fn adopt(
         })
 }
 
-/// The origin a Provisioned Volume's writable root carries, `None` for Legacy. A name with
-/// no root here has no data a Container could open, so it is refused as well.
-async fn provisioned_origin(
+/// The copy of `name` this Machine's plugin holds, a root or a slot, if any.
+///
+/// # Errors
+/// Returns [`Error::VolumeOriginUnread`] when the plugin doesn't answer.
+pub(super) async fn copy_here(
     plugin: &crate::storage::Plugin,
     name: &DockerVolumeName,
-) -> Result<Option<ployz_core::VolumeOrigin>, Error> {
-    let copy = plugin
+) -> Result<Option<ployz_core::VolumeCopy>, Error> {
+    plugin
         .call::<Option<ployz_core::VolumeCopy>>(
             crate::volume_copy::INSPECT_ROUTE,
             &crate::volume_copy::CopyRequest { name: name.clone() },
@@ -840,8 +842,16 @@ async fn provisioned_origin(
         .map_err(|source| Error::VolumeOriginUnread {
             name: name.clone(),
             source: Box::new(source),
-        })?;
-    match copy {
+        })
+}
+
+/// The origin a Provisioned Volume's writable root carries, `None` for Legacy. A name with
+/// no root here has no data a Container could open, so it is refused as well.
+async fn provisioned_origin(
+    plugin: &crate::storage::Plugin,
+    name: &DockerVolumeName,
+) -> Result<Option<ployz_core::VolumeOrigin>, Error> {
+    match copy_here(plugin, name).await? {
         Some(ployz_core::VolumeCopy::Root { origin, .. }) => Ok(origin),
         Some(ployz_core::VolumeCopy::Slot { .. }) | None => {
             Err(Error::VolumeNotWritable(name.clone()))
