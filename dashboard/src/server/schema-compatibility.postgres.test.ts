@@ -229,7 +229,7 @@ for (const command of ["start", "start:worker"]) {
 
 it("db:migrate's check before migrating accepts a database missing a migration", async () => {
   await withoutLastMigration(async () => {
-    await expect(execFile("node", ["scripts/check-schema.ts", "--before-migrate"], {
+    await expect(execFile("node", ["scripts/check-schema.ts", "--migrate"], {
       env: { ...process.env, DATABASE_URL: harness.databaseUrl },
     })).resolves.toBeDefined();
   });

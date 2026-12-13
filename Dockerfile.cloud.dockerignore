@@ -5,9 +5,9 @@
 !dashboard/node_modules/
 !dashboard/node_modules/**
 !dashboard/package.json
-!dashboard/drizzle.config.ts
 !dashboard/drizzle/
 !dashboard/drizzle/**
+dashboard/drizzle/*/snapshot.json
 !dashboard/scripts/
 !dashboard/scripts/check-schema.ts
 !dashboard/src/

@@ -5,491 +5,35 @@
 //! as written; the Postgres adapter rewrites `?N` to `$N`. Adding an adapter means a
 //! [`Storage`] variant and a [`Tx`] implementation; the Store's logic never changes.
 
-mod convert;
 pub(crate) mod counted;
 mod pg;
 pub(crate) mod ranked;
 mod sqlite;
-mod steps;
 pub(crate) mod tables;
 
-pub use convert::Converted;
 use ployz_core::RpcError;
 
 use crate::error;
 use crate::followup::FollowUp;
-use crate::seal_scrub::ledger::SealLedger;
 
-/// Migrations, applied once, in order: each a batch of SQL or a step in Rust.
-const MIGRATIONS: &[(&str, Step)] = &[
-    (
-        "0001_config_store",
-        Step::Sql(include_str!("migrations/0001_config_store.sql")),
-    ),
-    (
-        "0002_sync",
-        Step::Sql(include_str!("migrations/0002_sync.sql")),
-    ),
-    (
-        "0003_deployment_rows",
-        Step::Sql(include_str!("migrations/0003_deployment_rows.sql")),
-    ),
-    (
-        "0004_saved_history",
-        Step::Sql(include_str!("migrations/0004_saved_history.sql")),
-    ),
-    (
-        "0005_proposal",
-        Step::Sql(include_str!("migrations/0005_proposal.sql")),
-    ),
-    (
-        "0006_sync_receipt",
-        Step::Sql(include_str!("migrations/0006_sync_receipt.sql")),
-    ),
-    (
-        "0007_proposal_carried",
-        Step::Sql(include_str!("migrations/0007_proposal_carried.sql")),
-    ),
-    (
-        "0008_proposal_offer",
-        Step::Sql(include_str!("migrations/0008_proposal_offer.sql")),
-    ),
-    (
-        "0009_offer_conditional_syncs",
-        Step::Rust(|tx, backend| convert::step(tx, backend).map(Some)),
-    ),
-    (
-        "0010_drop_conditional_sync",
-        Step::Sql(include_str!("migrations/0010_drop_conditional_sync.sql")),
-    ),
-    (
-        "0011_retire_offers",
-        Step::Sql(include_str!("migrations/0011_retire_offers.sql")),
-    ),
-    (
-        "0012_on_merge",
-        Step::Sql(include_str!("migrations/0012_on_merge.sql")),
-    ),
-    (
-        "0013_removal_mark",
-        Step::Sql(include_str!("migrations/0013_removal_mark.sql")),
-    ),
-    (
-        "0014_merge_removed_services",
-        Step::Sql(include_str!("migrations/0014_merge_removed_services.sql")),
-    ),
-    (
-        "0015_sealed_variable",
-        Step::Rust(|tx, _| {
-            tx.batch(include_str!("migrations/0015_sealed_variable.sql"))?;
-            SealLedger::record_working(tx).map(|()| None)
-        }),
-    ),
-    (
-        "0016_saved_accepted_losses",
-        Step::Sql(include_str!("migrations/0016_saved_accepted_losses.sql")),
-    ),
-    (
-        "0017_pull_request_standing",
-        Step::Sql(include_str!("migrations/0017_pull_request_standing.sql")),
-    ),
-    (
-        "0018_deployment_timing",
-        Step::Sql(include_str!("migrations/0018_deployment_timing.sql")),
-    ),
-    (
-        "0019_environment_protected",
-        Step::Sql(include_str!("migrations/0019_environment_protected.sql")),
-    ),
-    (
-        "0020_environment_removed",
-        Step::Sql(include_str!("migrations/0020_environment_removed.sql")),
-    ),
-    (
-        "0021_deployment_waiting_for_ci",
-        Step::Rust(|tx, backend| {
-            match backend {
-                Backend::Postgres => tx.batch(include_str!(
-                    "migrations/0021_deployment_waiting_for_ci_postgres.sql"
-                ))?,
-                Backend::Sqlite => {
-                    tx.batch(include_str!(
-                        "migrations/0021_deployment_waiting_for_ci_sqlite.sql"
-                    ))?;
-                    // The rebuild kept every child row's Deployment.
-                    if !tx.query("PRAGMA foreign_key_check", &[])?.is_empty() {
-                        return Err(error::corrupt("Deployment references"));
-                    }
-                }
-            }
-            Ok(None)
-        }),
-    ),
-    (
-        "0022_deployment_service_uploads",
-        Step::Sql(include_str!(
-            "migrations/0022_deployment_service_uploads.sql"
-        )),
-    ),
-    (
-        "0023_build_server",
-        Step::Sql(include_str!("migrations/0023_build_server.sql")),
-    ),
-    (
-        "0024_deployment_admitted_by_user",
-        Step::Sql(include_str!(
-            "migrations/0024_deployment_admitted_by_user.sql"
-        )),
-    ),
-    (
-        "0025_sealed_variables",
-        Step::Sql(include_str!("migrations/0025_sealed_variables.sql")),
-    ),
-    (
-        "0026_saved_value_changes",
-        Step::Sql(include_str!("migrations/0026_saved_value_changes.sql")),
-    ),
-    (
-        "0027_drop_sealed_variables",
-        Step::Sql(include_str!("migrations/0027_drop_sealed_variables.sql")),
-    ),
-    (
-        "0028_unkept_arrival_was",
-        // Its Sync arrivals went with 0063_sync_gone.
-        Step::Rust(|_, _| Ok(None)),
-    ),
-    (
-        "0029_scrub_sealed_bases",
-        // What Branches were made with went with 0064_environments_stand_alone.
-        Step::Rust(|_, _| Ok(None)),
-    ),
-    (
-        "0030_scrub_sealed_arrivals",
-        // What Branches were made with went with 0064_environments_stand_alone.
-        Step::Rust(|_, _| Ok(None)),
-    ),
-    (
-        "0031_scrub_sealed_history",
-        Step::Rust(|tx, _| crate::seal_scrub::backfill::scrub_every_history(tx).map(|()| None)),
-    ),
-    (
-        "0032_node_copied_from",
-        Step::Sql(include_str!("migrations/0032_node_copied_from.sql")),
-    ),
-    (
-        "0033_record_saved_seals",
-        Step::Rust(|tx, _| SealLedger::record_saved(tx).map(|()| None)),
-    ),
-    (
-        // Each Deployment an older Store took out of flight without stamping its end.
-        // An Unknown one ended when its runner was lost, as a Store now reads it
-        // (`deployment::runner_lost`). A superseded one ended when a later admission
-        // superseded it (`deployment::lifecycle::queue`), a time no row stored, so it
-        // gets its own admission: the earliest it could have ended. Rows such a Store
-        // writes after this read the same way. Two statements, whatever the row count.
-        "0034_deployment_ended",
-        Step::Rust(|tx, _| {
-            tx.execute(
-                "UPDATE config_deployment SET ended = CASE WHEN lease < ?1 THEN lease ELSE ?1 END \
-                 WHERE status = 'unknown' AND ended IS NULL",
-                &[now().into()],
-            )?;
-            tx.execute(
-                "UPDATE config_deployment SET ended = admitted \
-                 WHERE status = 'superseded' AND ended IS NULL",
-                &[],
-            )?;
-            Ok(None)
-        }),
-    ),
-    (
-        // Each build its Servers held Building under a Deployment an older Store took
-        // out of flight: Failed, marked interrupted, as a Store now settles it when the
-        // Deployment leaves flight (`build::settle`). Only one that can't run any more
-        // and shows an end, as `deployment::Standing` reads it: one with `ended`, or a
-        // claimed one (a runner and a start) that is Unknown, or numbered and still
-        // `running` or `cancelling` past its runner lease. It finishes at that end:
-        // `ended`, else when its runner was lost (`deployment::runner_lost`). A build
-        // GitHub holds, and one whose Deployment shows no end, stay Building. One
-        // statement, whatever the row count.
-        "0035_build_interrupted",
-        Step::Rust(|tx, _| {
-            tx.batch(include_str!("migrations/0035_build_interrupted.sql"))?;
-            // The clock is read twice, as it was when this shipped: first for the
-            // in-flight test, then for the parameters. The reads may straddle a second.
-            let in_flight_at = now();
-            steps::interrupt_builds(tx, in_flight_at, now())?;
-            Ok(None)
-        }),
-    ),
-    (
-        "0036_merge_landing",
-        Step::Sql(include_str!("migrations/0036_merge_landing.sql")),
-    ),
-    (
-        "0037_arrival_checks",
-        Step::Rust(|tx, backend| {
-            // First: once a CHECK holds, a repair that leaves a row illegal fails.
-            steps::repair_arrivals(tx)?;
-            match backend {
-                Backend::Postgres => {
-                    tx.batch(include_str!("migrations/0037_arrival_checks_postgres.sql"))?
-                }
-                Backend::Sqlite => {
-                    tx.batch(include_str!("migrations/0037_arrival_checks_sqlite.sql"))?;
-                    // Every copied row still names its Environment and its proposal.
-                    if !tx
-                        .query("PRAGMA foreign_key_check(config_sync_arrival)", &[])?
-                        .is_empty()
-                    {
-                        return Err(error::corrupt("Sync arrivals"));
-                    }
-                }
-            }
-            Ok(None)
-        }),
-    ),
-    (
-        // Seals a Store from before 0033 saved after 0033 ran, during that rolling
-        // deploy: a review reads the ledger alone from here on.
-        "0038_record_late_saved_seals",
-        Step::Rust(|tx, _| SealLedger::record_saved(tx).map(|()| None)),
-    ),
-    (
-        // Each pull request's phase, from the facts, merge, landing and standing a
-        // Store before it read the phase from (`pull_request::record_phases`). One
-        // statement per pull request.
-        "0040_pull_request_phase",
-        Step::Rust(|tx, _| {
-            tx.batch(include_str!("migrations/0040_pull_request_phase.sql"))?;
-            crate::pull_request::record_phases(tx).map(|()| None)
-        }),
-    ),
-    (
-        // Where a Device's approval of a Deploy is kept, for the runner to send each Server.
-        "0041_deployment_deploy_approval",
-        Step::Sql(include_str!(
-            "migrations/0041_deployment_deploy_approval.sql"
-        )),
-    ),
-    (
-        // Each Environment's automatic deploy rule, signed by a Device.
-        "0042_auto_deploy_rule",
-        Step::Sql(include_str!("migrations/0042_auto_deploy_rule.sql")),
-    ),
-    (
-        // Each Environment's preview rule, signed by a Device.
-        "0043_preview_rule",
-        Step::Sql(include_str!("migrations/0043_preview_rule.sql")),
-    ),
-    (
-        // The review a person signed for a preview Deployment's commit.
-        "0044_deployment_preview_review",
-        Step::Sql(include_str!(
-            "migrations/0044_deployment_preview_review.sql"
-        )),
-    ),
-    (
-        // A build's receipt, image token and a person's approval of its commit, and a
-        // Deployment that waits for that approval again once its builds end.
-        "0045_commit_approvals",
-        Step::Sql(include_str!("migrations/0045_commit_approvals.sql")),
-    ),
-    (
-        // The teardown a person signed for what a Deployment or a removal takes off the
-        // Servers.
-        "0046_deployment_teardown",
-        Step::Sql(include_str!("migrations/0046_deployment_teardown.sql")),
-    ),
-    (
-        "0047_applied_region",
-        Step::Sql(include_str!("migrations/0047_applied_region.sql")),
-    ),
-    (
-        // The name each region shows as.
-        "0048_region_name",
-        Step::Sql(include_str!("migrations/0048_region_name.sql")),
-    ),
-    (
-        // Each signed version a client posted, and what each Deployment ran.
-        "0049_service_version",
-        Step::Sql(include_str!("migrations/0049_service_version.sql")),
-    ),
-    (
-        // For each Deployment a Device approved, the pins its approval named, as what it
-        // ran.
-        "0050_approved_pins",
-        Step::Rust(|tx, _| crate::deployment::versions::record_approved(tx).map(|()| None)),
-    ),
-    (
-        // Where each Volume's data began, as the approval that first mounted it minted it.
-        "0051_volume_birth",
-        Step::Sql(include_str!("migrations/0051_volume_birth.sql")),
-    ),
-    (
-        // What a Server issued once its online check of a rule build passed.
-        "0052_verified_build",
-        Step::Sql(include_str!("migrations/0052_verified_build.sql")),
-    ),
-    (
-        // The Server each Managed Volume's first copy goes to.
-        "0053_volume_first_copy",
-        Step::Sql(include_str!("migrations/0053_volume_first_copy.sql")),
-    ),
-    (
-        // The parent each signed version names, so its parentless versions are found.
-        "0054_service_version_parent",
-        Step::Sql(include_str!("migrations/0054_service_version_parent.sql")),
-    ),
-    (
-        // Registry logins sealed on a person's device, and none the Store can read.
-        "0055_registry_login",
-        Step::Rust(|tx, backend| {
-            tx.batch(include_str!("migrations/0055_registry_login.sql"))?;
-            tx.batch(match backend {
-                Backend::Postgres => include_str!("migrations/0055_registry_login_postgres.sql"),
-                Backend::Sqlite => include_str!("migrations/0055_registry_login_sqlite.sql"),
-            })?;
-            Ok(None)
-        }),
-    ),
-    (
-        // The Free receipt of each image a free Build loaded, which a copy of it carries.
-        "0056_free_receipt",
-        Step::Sql(include_str!("migrations/0056_free_receipt.sql")),
-    ),
-    (
-        // Drop the 0.4 preview rule's table: a PR plan keeps its preview rule.
-        "0057_preview_rule_gone",
-        Step::Sql(include_str!("migrations/0057_preview_rule_gone.sql")),
-    ),
-    (
-        "0058_deployment_step",
-        Step::Sql(include_str!("migrations/0058_deployment_step.sql")),
-    ),
-    (
-        "0059_deployment_cleanup",
-        Step::Rust(|tx, _| {
-            tx.batch(include_str!("migrations/0059_deployment_cleanup.sql"))?;
-            #[derive(serde::Deserialize)]
-            struct LegacyCleanup {
-                cleanup_until: Option<i64>,
-            }
-            for row in tx.query(
-                "SELECT id, run FROM config_deployment WHERE run LIKE '%\"cleanup_until\"%'",
-                &[],
-            )? {
-                let legacy: LegacyCleanup = row.json(1, "Deployment cleanup deadline")?;
-                if let Some(deadline) = legacy.cleanup_until {
-                    tx.execute(
-                        "UPDATE config_deployment SET cleanup_status = 'pending', cleanup_deadline = ?2
-                         WHERE id = ?1 AND cleanup_status IS NULL",
-                        &[row.text(0)?.into(), deadline.into()],
-                    )?;
-                }
-            }
-            Ok(None)
-        }),
-    ),
-    (
-        "0060_github_stop",
-        Step::Sql(include_str!("migrations/0060_github_stop.sql")),
-    ),
-    (
-        "0061_on_merge_gone",
-        Step::Sql(include_str!("migrations/0061_on_merge_gone.sql")),
-    ),
-    (
-        "0062_setup_commands_gone",
-        Step::Sql(include_str!("migrations/0062_setup_commands_gone.sql")),
-    ),
-    (
-        "0063_sync_gone",
-        Step::Sql(include_str!("migrations/0063_sync_gone.sql")),
-    ),
-    (
-        // Every Branch stands alone: it remembers its Parent's name as `copied_from`, a
-        // preview its start-from, and each Live Node it read becomes a staged plain
-        // value. Then the Branch table and Own Copies' sources go.
-        "0064_environments_stand_alone",
-        Step::Rust(|tx, _| {
-            crate::stand_alone::migrate(tx)?;
-            tx.batch(include_str!("migrations/0064_environments_stand_alone.sql"))?;
-            Ok(None)
-        }),
-    ),
-    (
-        "0065_image_observation",
-        Step::Sql(include_str!("migrations/0065_image_observation.sql")),
-    ),
-    (
-        "0066_github_cohort",
-        Step::Sql(include_str!("migrations/0066_github_cohort.sql")),
-    ),
-    (
-        "0067_auto_deploy_rules",
-        Step::Rust(|tx, _| {
-            tx.batch(include_str!("migrations/0067_auto_deploy_rules.sql"))?;
-            crate::auto_rule::move_kept_rules_to_rule_ids(tx)?;
-            tx.batch("DROP TABLE config_auto_deploy_rule;")?;
-            Ok(None)
-        }),
-    ),
-    (
-        "0068_tag_delivery",
-        Step::Sql(include_str!("migrations/0068_tag_delivery.sql")),
-    ),
-    (
-        "0069_selected_commit",
-        Step::Sql(include_str!("migrations/0069_selected_commit.sql")),
-    ),
-    (
-        "0070_free_receipt_gone",
-        Step::Sql(include_str!("migrations/0070_free_receipt_gone.sql")),
-    ),
-    (
-        "0071_environment_asks",
-        Step::Sql(include_str!("migrations/0071_environment_asks.sql")),
-    ),
-    (
-        "0072_removal_trash",
-        Step::Sql(include_str!("migrations/0072_removal_trash.sql")),
-    ),
-    (
-        "0073_environment_asks_inherit",
-        Step::Sql(include_str!("migrations/0073_environment_asks_inherit.sql")),
-    ),
-    (
-        // When its Organization last forgot its Cluster: a move staged before then has
-        // nothing left to move.
-        "0074_cluster_forgotten_at",
-        Step::Sql(include_str!("migrations/0074_cluster_forgotten_at.sql")),
-    ),
+/// Keep the migration names through 0.4.0 so a released client can
+/// reopen a fresh database without replaying the conversions.
+const BASELINE: &str = include_str!("migrations/0.4.txt");
+const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0075_volume_forgotten_birth",
-        Step::Sql(include_str!("migrations/0075_volume_forgotten_birth.sql")),
+        include_str!("migrations/0075_volume_forgotten_birth.sql"),
     ),
     (
         "0076_environment_applied",
-        Step::Sql(include_str!("migrations/0076_environment_applied.sql")),
+        include_str!("migrations/0076_environment_applied.sql"),
     ),
-    (
-        "0077_staged",
-        Step::Sql(include_str!("migrations/0077_staged.sql")),
-    ),
+    ("0077_staged", include_str!("migrations/0077_staged.sql")),
     (
         "0078_project_created",
-        Step::Sql(include_str!("migrations/0078_project_created.sql")),
+        include_str!("migrations/0078_project_created.sql"),
     ),
 ];
-
-enum Step {
-    /// A script of parameterless statements.
-    Sql(&'static str),
-    /// Rust run inside the migrating transaction, for what SQL alone cannot convert,
-    /// with what converting Conditional Syncs did when it is that step.
-    Rust(fn(&mut dyn Tx, Backend) -> Result<Option<Converted>, RpcError>),
-}
 
 /// Which database a migration runs on.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -520,54 +64,32 @@ pub(crate) enum Storage {
 }
 
 impl Storage {
-    /// Open `url` (`postgres://…`, `sqlite:PATH` or `sqlite::memory:`) and apply
-    /// pending migrations, with what converting Conditional Syncs did when this open
-    /// was the one that converted them.
-    pub(crate) fn open(url: &str) -> Result<(Self, Option<Converted>), RpcError> {
+    pub(crate) fn open(url: &str) -> Result<Self, RpcError> {
         Self::open_with(url, MIGRATIONS)
     }
 
-    /// Open `url` with only the migrations up to and including `last` applied, as a
-    /// Store from before the later ones was.
-    #[cfg(test)]
-    pub(crate) fn open_through(url: &str, last: &str) -> Result<Self, RpcError> {
-        let end = MIGRATIONS
-            .iter()
-            .position(|(name, _)| *name == last)
-            .expect("a known migration");
-        Self::open_with(url, MIGRATIONS.get(..=end).expect("a known migration"))
-            .map(|(storage, _)| storage)
-    }
-
-    fn open_with(
-        url: &str,
-        migrations: &[(&str, Step)],
-    ) -> Result<(Self, Option<Converted>), RpcError> {
-        if url.starts_with("postgres://") || url.starts_with("postgresql://") {
-            let storage = Self::Postgres(Box::new(pg::Postgres::open(url)?));
-            let converted = storage.write(|tx| {
-                // Processes opening one database at once migrate it one at a time.
+    fn open_with(url: &str, migrations: &[(&str, &str)]) -> Result<Self, RpcError> {
+        let (storage, backend) =
+            if url.starts_with("postgres://") || url.starts_with("postgresql://") {
+                (
+                    Self::Postgres(Box::new(pg::Postgres::open(url)?)),
+                    Backend::Postgres,
+                )
+            } else if let Some(path) = url.strip_prefix("sqlite:") {
+                (Self::Sqlite(sqlite::Sqlite::open(path)?), Backend::Sqlite)
+            } else {
+                return Err(error::invalid(
+                    "Expected a Config Store URL starting with postgres:// or sqlite:",
+                    serde_json::Value::Null,
+                ));
+            };
+        storage.write(|tx| {
+            if backend == Backend::Postgres {
                 tx.execute("SELECT pg_advisory_xact_lock(1225)", &[])?;
-                migrate(tx, Backend::Postgres, migrations)
-            })?;
-            return Ok((storage, converted));
-        }
-        let Some(path) = url.strip_prefix("sqlite:") else {
-            return Err(error::invalid(
-                "Expected a Config Store URL starting with postgres:// or sqlite:",
-                serde_json::Value::Null,
-            ));
-        };
-        let sqlite = sqlite::Sqlite::open(path)?;
-        // A migration may rebuild a table others reference: dropping the old one must
-        // cascade into none of them, and a pragma cannot change mid-transaction.
-        sqlite.foreign_keys(false)?;
-        let storage = Self::Sqlite(sqlite);
-        let converted = storage.write(|tx| migrate(tx, Backend::Sqlite, migrations));
-        if let Self::Sqlite(sqlite) = &storage {
-            sqlite.foreign_keys(true)?;
-        }
-        Ok((storage, converted?))
+            }
+            migrate(tx, backend, migrations)
+        })?;
+        Ok(storage)
     }
 
     /// Run `work` in one transaction that commits only when it returns `Ok`.
@@ -619,7 +141,10 @@ fn newer_store(sqlite: &sqlite::Sqlite, failed: sqlite::Failed, verb: &str) -> R
     let newer = applied
         .iter()
         .filter_map(|row| row.text(0).ok())
-        .filter(|name| MIGRATIONS.iter().all(|(known, _)| known != name))
+        .filter(|name| {
+            !BASELINE.lines().any(|known| known == *name)
+                && MIGRATIONS.iter().all(|(known, _)| known != name)
+        })
         .collect::<Vec<_>>();
     if newer.is_empty() {
         return failed;
@@ -858,74 +383,85 @@ impl Row {
     }
 }
 
-fn migrate(
-    tx: &mut dyn Tx,
-    backend: Backend,
-    migrations: &[(&str, Step)],
-) -> Result<Option<Converted>, RpcError> {
-    let mut converted = None;
+fn migrate(tx: &mut dyn Tx, backend: Backend, migrations: &[(&str, &str)]) -> Result<(), RpcError> {
     tx.execute(
         "CREATE TABLE IF NOT EXISTS config_migration (name TEXT PRIMARY KEY)",
         &[],
     )?;
-    for (name, step) in migrations {
-        let applied = tx.query(
-            "SELECT name FROM config_migration WHERE name = ?1",
-            &[(*name).into()],
-        )?;
-        if !applied.is_empty() {
-            continue;
+    let rows = tx.query("SELECT name FROM config_migration", &[])?;
+    let applied = rows
+        .iter()
+        .map(|row| row.text(0))
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
+    let mut pending = Vec::new();
+    if applied.is_empty() {
+        tx.batch(include_str!("migrations/0.4.sql"))?;
+        tx.batch(match backend {
+            Backend::Sqlite => include_str!("migrations/0.4-sqlite.sql"),
+            Backend::Postgres => include_str!("migrations/0.4-postgres.sql"),
+        })?;
+        pending.extend(BASELINE.lines());
+    } else if let Some(missing) = BASELINE.lines().find(|name| !applied.contains(name)) {
+        return Err(error::unsupported(
+            "This Config Store needs a complete Ployz 0.4 schema. Open it with Ployz 0.4 before upgrading to 1.0.",
+            serde_json::json!({ "missing": missing }),
+        ));
+    }
+    for &(name, sql) in migrations {
+        if !applied.contains(name) {
+            tx.batch(sql)?;
+            pending.push(name);
         }
-        match step {
-            Step::Sql(sql) => tx.batch(sql)?,
-            Step::Rust(step) => converted = step(tx, backend)?.or(converted),
-        }
+    }
+    if !pending.is_empty() {
+        let values = (1..=pending.len())
+            .map(|n| format!("(?{n})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let params = pending.into_iter().map(Param::from).collect::<Vec<_>>();
         tx.execute(
-            "INSERT INTO config_migration (name) VALUES (?1)",
-            &[(*name).into()],
+            &format!("INSERT INTO config_migration (name) VALUES {values}"),
+            &params,
         )?;
     }
-    Ok(converted)
+    Ok(())
 }
 
 #[cfg(test)]
 mod mixed_version_tests {
     use ployz_core::{RpcError, RpcErrorCode};
 
-    use super::{Step, Storage};
+    use super::Storage;
     use crate::error;
 
     /// A newer Ployz's migration that older SQL breaks on, as 0021's `listed` broke
     /// 0.3.0-beta.6's: every insert must now fill `future`.
-    const REQUIRED_COLUMN: &[(&str, Step)] = &[(
+    const REQUIRED_COLUMN: &[(&str, &str)] = &[(
         "9999_required_column",
-        Step::Sql(
-            "CREATE TABLE new_config_create (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, \
+        "CREATE TABLE new_config_create (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, \
              command TEXT NOT NULL, written TEXT NOT NULL, future TEXT NOT NULL); \
              INSERT INTO new_config_create SELECT id, organization_id, command, written, '' \
              FROM config_create; \
              DROP TABLE config_create; \
              ALTER TABLE new_config_create RENAME TO config_create;",
-        ),
     )];
 
     /// A newer Ployz's migration that drops a column older SQL still reads.
-    const DROPPED_COLUMN: &[(&str, Step)] = &[(
+    const DROPPED_COLUMN: &[(&str, &str)] = &[(
         "9999_dropped_column",
-        Step::Sql("ALTER TABLE config_create DROP COLUMN written;"),
+        "ALTER TABLE config_create DROP COLUMN written;",
     )];
 
     /// A newer Ployz's migration that drops a table older SQL still reads.
-    const DROPPED_TABLE: &[(&str, Step)] =
-        &[("9999_dropped_table", Step::Sql("DROP TABLE config_create;"))];
+    const DROPPED_TABLE: &[(&str, &str)] = &[("9999_dropped_table", "DROP TABLE config_create;")];
 
     /// A Store opened by this Ployz on a database `newer` migrated past it.
-    fn older_store(newer: &[(&str, Step)]) -> (tempfile::TempDir, Storage) {
+    fn older_store(newer: &[(&str, &str)]) -> (tempfile::TempDir, Storage) {
         let dir = tempfile::tempdir().unwrap();
         let url = format!("sqlite:{}", dir.path().join("store.db").display());
         drop(Storage::open(&url).unwrap());
         drop(Storage::open_with(&url, newer).unwrap());
-        let (older, _) = Storage::open(&url).unwrap();
+        let older = Storage::open(&url).unwrap();
         (dir, older)
     }
 
@@ -1072,7 +608,7 @@ mod mixed_version_tests {
     fn a_schema_failure_on_a_store_without_a_migration_table_stays_as_it_was() {
         let dir = tempfile::tempdir().unwrap();
         let url = format!("sqlite:{}", dir.path().join("store.db").display());
-        let (store, _) = Storage::open(&url).unwrap();
+        let store = Storage::open(&url).unwrap();
         store
             .write(|tx| tx.batch("DROP TABLE config_migration"))
             .unwrap();
@@ -1089,7 +625,7 @@ mod mixed_version_tests {
     fn a_store_no_newer_ployz_migrated_reports_a_constraint_failure_as_before() {
         let dir = tempfile::tempdir().unwrap();
         let url = format!("sqlite:{}", dir.path().join("store.db").display());
-        let (current, _) = Storage::open(&url).unwrap();
+        let current = Storage::open(&url).unwrap();
         let failed = create(&current, None).unwrap_err();
         assert_eq!(failed.code, RpcErrorCode::Internal);
         assert_eq!(
@@ -1099,81 +635,71 @@ mod mixed_version_tests {
         assert!(failed.cause.is_empty());
     }
 
-    /// A Cloud from before 0024 still running beside one that migrated their shared
-    /// database: its Store opens it, skipping the migration it doesn't know, and every
-    /// Deployment it admits leaves `admitted_by_user` NULL, which reads by name.
     #[test]
-    fn a_store_from_before_admitted_by_user_opens_a_database_migrated_past_it() {
+    fn a_failed_upgrade_rolls_back_the_whole_batch_and_a_retry_keeps_the_project() {
         let dir = tempfile::tempdir().unwrap();
         let url = format!("sqlite:{}", dir.path().join("store.db").display());
-        drop(Storage::open(&url).unwrap());
-        let older = Storage::open_through(&url, "0023_build_server").unwrap();
-        let migrated = older
+        let old = Storage::open_with(&url, &[]).unwrap();
+        old.write(|tx| {
+            tx.batch(
+                "INSERT INTO config_project VALUES ('p', 'org', 'shop', 'e');
+                 INSERT INTO config_environment
+                       (id, organization_id, project_id, name, working_revision, working)
+                 VALUES ('e','org','p','production',1,'{}');
+                 INSERT INTO config_saved
+                       (environment_id, revision, organization_id, intent, saved_at)
+                 VALUES ('e',1,'org','{}',902);",
+            )
+        })
+        .unwrap();
+        let mut steps = super::MIGRATIONS.to_vec();
+        steps.push(("9999_broken", "INSERT INTO absent VALUES (1);"));
+        assert!(Storage::open_with(&url, &steps).is_err());
+        let finished = old
             .read(|tx| {
                 tx.query(
-                    "SELECT name FROM config_migration WHERE name = ?1",
-                    &["0024_deployment_admitted_by_user".into()],
-                )
-            })
-            .unwrap();
-        assert_eq!(migrated.len(), 1);
-    }
-
-    #[test]
-    fn an_environment_that_allowed_agents_keeps_it_once_settings_follow_the_organization() {
-        let dir = tempfile::tempdir().unwrap();
-        let url = format!("sqlite:{}", dir.path().join("store.db").display());
-        let project = "00000000-0000-4000-8000-000000000001";
-        let (production, staging) = (
-            "00000000-0000-4000-8000-000000000002",
-            "00000000-0000-4000-8000-000000000003",
-        );
-        let older = Storage::open_through(&url, "0072_removal_trash").unwrap();
-        older
-            .write(|tx| {
-                tx.execute(
-                    "INSERT INTO config_project (id, organization_id, name, default_environment_id) \
-                     VALUES (?1, 'org', 'shop', ?2)",
-                    &[project.into(), production.into()],
-                )?;
-                for (id, name, agents) in [(production, "production", "allow"), (staging, "staging", "ask")] {
-                    tx.execute(
-                        "INSERT INTO config_environment (id, organization_id, project_id, name, \
-                         working_revision, working, agent_deploys) \
-                         VALUES (?1, 'org', ?2, ?3, 1, '{}', ?4)",
-                        &[id.into(), project.into(), name.into(), agents.into()],
-                    )?;
-                }
-                Ok(())
-            })
-            .unwrap();
-        drop(older);
-        let settings = Storage::open(&url)
-            .unwrap()
-            .0
-            .read(|tx| {
-                tx.query(
-                    "SELECT name, agent_deploys, destructive_deploys FROM config_environment \
-                     ORDER BY name",
+                    "SELECT name FROM config_migration WHERE name = '0078_project_created'",
                     &[],
                 )
             })
-            .unwrap()
-            .iter()
-            .map(|row| {
-                (
-                    row.text(0).unwrap().to_owned(),
-                    row.optional_text(1).unwrap().map(str::to_owned),
-                    row.optional_text(2).unwrap().map(str::to_owned),
+            .unwrap();
+        assert!(finished.is_empty());
+        for _ in 0..2 {
+            let upgraded = Storage::open(&url).unwrap();
+            let rows = upgraded
+                .read(|tx| tx.query("SELECT name, created_at FROM config_project", &[]))
+                .unwrap();
+            let [project] = rows.as_slice() else {
+                panic!("expected one project")
+            };
+            assert_eq!(project.text(0).unwrap(), "shop");
+            assert_eq!(project.int(1).unwrap(), 902);
+        }
+    }
+
+    #[test]
+    fn an_incomplete_baseline_cannot_skip_a_required_conversion() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite:{}", dir.path().join("store.db").display());
+        let old = Storage::open_with(&url, &[]).unwrap();
+        old.write(|tx| {
+            tx.batch("DELETE FROM config_migration WHERE name = '0033_record_saved_seals'")
+        })
+        .unwrap();
+        let Err(refusal) = Storage::open(&url) else {
+            panic!("accepted an incomplete seal ledger")
+        };
+        assert_eq!(refusal.code, RpcErrorCode::Unsupported);
+        assert!(refusal.message.contains("0.4"));
+        let missing = old
+            .read(|tx| {
+                tx.query(
+                    "SELECT name FROM config_migration \
+                     WHERE name IN ('0033_record_saved_seals', '0078_project_created')",
+                    &[],
                 )
             })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            settings,
-            [
-                ("production".to_owned(), Some("allow".to_owned()), None),
-                ("staging".to_owned(), None, None),
-            ]
-        );
+            .unwrap();
+        assert!(missing.is_empty());
     }
 }

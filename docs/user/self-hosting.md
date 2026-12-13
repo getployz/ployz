@@ -338,6 +338,17 @@ start and their logs name the missing migrations.
 `docker compose up -d` can take up to 30 minutes: `worker` finishes the work it's running
 before it stops.
 
+### Preparing a 0.x Cloud for 1.0
+
+Back up PostgreSQL and keep the original `APP_ENCRYPTION_SECRET`. If Cloud
+runs a version older than 0.4.0, use the upgrade steps above with v0.4.4
+first. Wait for the migration to finish and check that your projects open.
+Follow the resealing instructions below if you started on v0.3.4 or earlier.
+
+The 1.0 Config Store expects the full 0.4.0 migration history. If it reports
+a missing migration, stop the upgrade and check the v0.4.4 migration logs.
+Adding a history row by hand can skip a required data conversion.
+
 ### Upgrading from v0.3.4 or earlier
 
 Before v0.3.5, Ployz Cloud encrypted secret variables with `APP_ENCRYPTION_SECRET`. Now only your

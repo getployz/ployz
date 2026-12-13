@@ -1,10 +1,11 @@
-import { Data, Effect } from "effect";
+import { Data, Effect, Redacted } from "effect";
 import { createServer } from "node:http";
 import { connect, ConnectionState, type WorkerConnection } from "inngest/connect";
 import { InngestClient, type PloyzInngest } from "#/modules/inngest/client";
 import { createWorkerFunctions } from "#/worker/functions";
 import { requestResealAtStart } from "#/modules/sealing/reseal.inngest";
-import { cloudStore } from "#/modules/config-store/store-sdk.server";
+import { openCloudStore } from "#/modules/config-store/store-sdk.server";
+import { Database, DatabaseLive } from "#/server/database.server";
 import { AppConfig, type PolarConfiguration } from "#/server/config.server";
 import { AppRuntime } from "#/server/runtime.server";
 
@@ -27,17 +28,12 @@ const connectWorker = Effect.fn("Inngest.connectWorker")((
   }),
 );
 
-/**
- * Opens the Config Store once and exits, so `db:migrate` applies its migrations before a deploy goes on, and a
- * failing one fails the deploy instead of the worker's start.
- */
-export async function openStore() {
-  try {
-    await AppRuntime.runPromise(cloudStore);
-    console.info("Config Store migrations applied.");
-  } finally {
-    await AppRuntime.dispose();
-  }
+export async function migrateDatabase() {
+  await Effect.runPromise(Effect.gen(function* () {
+    const config = yield* AppConfig;
+    yield* openCloudStore(config.database.url.href, yield* Database, Redacted.value(config.encryptionSecret), "migrate");
+  }).pipe(Effect.provide(DatabaseLive), Effect.provide(AppConfig.layer)));
+  console.info("Config Store and Cloud migrations applied.");
 }
 
 /** Connect owns draining; application resources must outlive all active steps. */

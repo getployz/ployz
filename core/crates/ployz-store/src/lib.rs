@@ -49,7 +49,6 @@ mod sealing_targets;
 mod service;
 mod settings;
 mod staged;
-mod stand_alone;
 mod storage;
 mod tag_follow;
 mod teardown;
@@ -149,7 +148,6 @@ pub use settings::{
     Apply, NodeName, PlainValue, SecretCell, SecretInput, SettingPath, refuse_unknown_region,
 };
 pub use staged::{AgentVia, Staged, StagedBy, StagingAgent};
-pub use storage::Converted;
 pub use tag_follow::TagObserved;
 pub use teardown::{
     AppliedVolume, AskOrAllow, AskSetting, EnvironmentAsks, EnvironmentAsksView,
@@ -200,7 +198,6 @@ impl Actor {
 pub struct ConfigStore {
     storage: storage::Storage,
     sealing: SealingKey,
-    converted: Option<Converted>,
 }
 
 impl ConfigStore {
@@ -208,21 +205,13 @@ impl ConfigStore {
     /// creating and migrating its tables as needed. Secrets are sealed with `sealing`.
     ///
     /// # Errors
-    /// Returns `invalid_argument` for an unsupported URL, or a storage error.
+    /// Returns `invalid_argument` for an unsupported URL, `unsupported` for an
+    /// incomplete 0.4 migration history, or a storage error.
     pub fn open(url: &str, sealing: SealingKey) -> Result<Self, RpcError> {
-        let (storage, converted) = storage::Storage::open(url)?;
         Ok(Self {
-            storage,
+            storage: storage::Storage::open(url)?,
             sealing,
-            converted,
         })
-    }
-
-    /// What converting Conditional Syncs to offers did, when this open converted them:
-    /// the receipt its caller logs. `None` once an earlier open did.
-    #[must_use]
-    pub const fn converted(&self) -> Option<&Converted> {
-        self.converted.as_ref()
     }
 
     /// Answer `query` — a [`Query`], or one of its payloads for its own view —

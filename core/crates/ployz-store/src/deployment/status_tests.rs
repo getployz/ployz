@@ -52,7 +52,7 @@ fn the_statuses_that_may_still_run_are_claimed_or_ended_keep_their_names() {
 fn index_predicate() -> String {
     let dir = tempfile::tempdir().unwrap();
     let url = format!("sqlite:{}", dir.path().join("store.db").display());
-    let (storage, _) = Storage::open(&url).unwrap();
+    let storage = Storage::open(&url).unwrap();
     let rows = storage
         .read(|tx| {
             tx.query(

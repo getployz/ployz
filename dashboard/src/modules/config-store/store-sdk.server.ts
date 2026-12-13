@@ -1,6 +1,7 @@
 import "@tanstack/react-start/server-only";
 import { type ConfigStore, openConfigStore, RpcError } from "@ployz/sdk";
 import { type SQL, sql } from "drizzle-orm";
+import { migrate } from "drizzle-orm/effect-postgres/migrator";
 import { Context, Data, Effect, Layer, Redacted, Semaphore } from "effect";
 import { clusterExpectation, loadOrganizationConnections, logForeignServers } from "#/modules/runtime/connections.server";
 import { uptimeForgetServicesTrigger } from "#/modules/uptime/tables";
@@ -53,15 +54,15 @@ const FORGET_TRIGGERS: readonly {
 }[] = [uptimeForgetServicesTrigger, analyticsForgetEnvironmentsTrigger];
 
 /**
- * The Store creates its tables when it first opens, after Cloud's migrations have run, so Cloud attaches its
- * change log to them then, and the modules' triggers that forget what they keep for a deleted Store row. The lock
- * serializes processes opening the Store at once.
+ * Check the Store before changing Cloud tables. Serialize the Cloud migration and the triggers
+ * with other opens, so a failed installation rolls both back.
  */
-const attachChangeLog = Effect.gen(function* () {
+const attachChangeLog = (mode: "open" | "migrate") => Effect.gen(function* () {
   const database = yield* Database;
   yield* database.transaction(Effect.gen(function* () {
     const { drizzle } = yield* Database;
     yield* drizzle.execute(sql`select pg_advisory_xact_lock(${ADVISORY_LOCK.storeChangeLog})`);
+    if (mode === "migrate") yield* migrate(drizzle, { migrationsFolder: "drizzle" });
     for (const [table, { key }] of Object.entries(storeChangeSources)) {
       const keys = sql.join(key.map((column) => sql`${column}::text`), sql`, `);
       yield* drizzle.execute(sql`
@@ -85,21 +86,20 @@ export class ConfigStoreOpenFailure extends Data.TaggedError("ConfigStoreOpenFai
   readonly publicErrorCategory = "internal" as const;
 }
 
-/** The open that retired Conditional Syncs logs what it did, once. */
-const logConverted = (store: ConfigStore) => {
-  const converted = store.converted();
-  return converted === null ? Effect.void : Effect.logInfo("Conditional Syncs retired.", converted);
-};
-
 /**
  * The Config Store in `database`, whose URL is `url`, with Cloud's change log attached to its tables. It seals secrets
  * with Cloud's encryption secret, so its ciphertext stays readable by Cloud's own sealing.
  */
-export const openCloudStore = (url: string, database: DatabaseService, sealingSecret: string) =>
+export const openCloudStore = (
+  url: string,
+  database: DatabaseService,
+  sealingSecret: string,
+  mode: "open" | "migrate" = "open",
+) =>
   Effect.tryPromise({
     try: () => openConfigStore(url, sealingSecret),
     catch: (cause) => new ConfigStoreOpenFailure({ cause }),
-  }).pipe(Effect.tap(logConverted), Effect.tap(() => attachChangeLog.pipe(
+  }).pipe(Effect.tap(() => attachChangeLog(mode).pipe(
     Effect.provideService(Database, database),
     Effect.mapError((cause) => new ConfigStoreOpenFailure({ cause })),
   )));

@@ -48,15 +48,6 @@ impl Lock {
         }
     }
 
-    /// A pull request row as a migration reads it.
-    pub(crate) fn pull_request_row(organization: &str, repository: i64, number: i64) -> Self {
-        Self::PullRequest {
-            organization: organization.to_owned(),
-            repository: u64::try_from(repository).unwrap_or_default(),
-            number: u64::try_from(number).unwrap_or_default(),
-        }
-    }
-
     pub(crate) fn project(id: &ProjectId) -> Self {
         Self::Project(id.as_str().to_owned())
     }

@@ -1,12 +1,12 @@
-import { openStore, runWorker } from "#/worker/worker.server";
+import { migrateDatabase, runWorker } from "#/worker/worker.server";
 import { exitOnBadConfig } from "#/server/config.server";
 
 exitOnBadConfig();
-if (process.argv.includes("--open-store")) {
+if (process.argv.includes("--migrate")) {
   try {
-    await openStore();
+    await migrateDatabase();
   } catch (error) {
-    console.error("Opening the Config Store failed.", error);
+    console.error("Database migration failed.", error);
     process.exitCode = 1;
   }
 } else {
