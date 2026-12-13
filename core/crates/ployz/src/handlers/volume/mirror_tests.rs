@@ -105,15 +105,17 @@ fn a_slot_is_listed_as_a_mirror_only_when_a_move_could_land_on_it() {
         read: None,
         pinned: None,
     };
+    let replaced = [VolumeMirror {
+        slot: SlotId::new(8),
+        ..mirror.clone()
+    }];
     let tracked = [mirror];
+    let unfollowed = "web-2: not a Mirror its writer follows; a move can't land on it";
     for (listed, mirrors, not_in_use) in [
         (Some(&tracked[..]), vec!["data-web-2"], vec![]),
         (None, vec!["data-web-2"], vec![]),
-        (
-            Some(&[][..]),
-            vec![],
-            vec!["web-2: not a Mirror its writer follows; a move can't land on it"],
-        ),
+        (Some(&[][..]), vec![], vec![unfollowed]),
+        (Some(&replaced[..]), vec![], vec![unfollowed]),
     ] {
         let mut places = Places {
             server: Some("web-1".to_owned()),

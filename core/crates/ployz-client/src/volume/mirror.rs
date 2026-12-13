@@ -655,88 +655,76 @@ pub fn sort(
                         .to_owned(),
                 });
             }
-            Ok(Some(VolumeCopy::Slot { .. }))
-                if listed
-                    .is_some_and(|listed| !listed.iter().any(|mirror| mirror.to == seen.id)) =>
-            {
-                places.not_in_use.push(Kept {
-                    server: name,
-                    why: "not a Mirror its writer follows; a move can't land on it".to_owned(),
-                });
-            }
             Ok(Some(VolumeCopy::Slot { slot, newest, .. })) => {
                 let tracked = listed
                     .into_iter()
                     .flatten()
-                    .find(|mirror| mirror.to == seen.id);
-                let (state, tone, kind) = match tracked {
-                    Some(mirror) => state(mirror, &name),
-                    None => state(
-                        &VolumeMirror {
-                            to: seen.id,
-                            slot: *slot,
-                            newest: newest.clone(),
-                            copying: None,
-                            pulling: None,
-                            failure: None,
-                            silent: None,
-                            size_bytes: None,
-                        },
-                        &name,
-                    ),
-                };
-                places.mirrors.push(Placed {
-                    mirror: format!("{volume}-{name}"),
-                    server: name,
-                    machine: seen.id,
+                    .find(|mirror| mirror.to == seen.id && mirror.slot == *slot);
+                if listed.is_some() && tracked.is_none() {
+                    places.not_in_use.push(Kept {
+                        server: name,
+                        why: "not a Mirror its writer follows; a move can't land on it".to_owned(),
+                    });
+                    continue;
+                }
+                let mirror = tracked.cloned().unwrap_or_else(|| VolumeMirror {
+                    to: seen.id,
                     slot: *slot,
-                    newest_unix_seconds: tracked
-                        .and_then(|mirror| mirror.newest.as_ref())
-                        .or(newest.as_ref())
-                        .map(|point| point.created_unix_seconds),
-                    state,
-                    tone,
-                    kind,
-                    size_bytes: tracked.and_then(|mirror| mirror.size_bytes),
-                    ready_when: None,
+                    newest: newest.clone(),
+                    copying: None,
+                    pulling: None,
+                    failure: None,
+                    silent: None,
+                    size_bytes: None,
                 });
+                let status = state(&mirror, &name);
+                let mut copy = placed(volume, &mirror, name, status);
+                copy.newest_unix_seconds = copy
+                    .newest_unix_seconds
+                    .or_else(|| newest.as_ref().map(|point| point.created_unix_seconds));
+                places.mirrors.push(copy);
             }
         }
     }
     for mirror in listed.into_iter().flatten() {
-        if places
-            .mirrors
-            .iter()
-            .any(|placed| placed.slot == mirror.slot)
-        {
+        let target = seen.iter().find(|seen| seen.id == mirror.to);
+        // A copy reported by its own Server was already classified above, even
+        // when the writer still follows a previous slot on that Server.
+        if target.is_some_and(|seen| matches!(seen.copy, Ok(Some(_)))) {
             continue;
         }
-        let name = seen
-            .iter()
-            .find(|seen| seen.id == mirror.to)
-            .map_or_else(|| mirror.to.to_string(), |seen| seen.name.clone());
-        let (state, tone, kind) = match places.silent.iter().position(|kept| kept.server == name) {
+        let name = target.map_or_else(|| mirror.to.to_string(), |seen| seen.name.clone());
+        let status = match places.silent.iter().position(|kept| kept.server == name) {
             Some(at) => {
                 places.silent.remove(at);
                 ("Not answering".to_owned(), Tone::Bad, Kind::NotAnswering)
             }
             None => state(mirror, &name),
         };
-        places.mirrors.push(Placed {
-            mirror: format!("{volume}-{name}"),
-            server: name,
-            machine: mirror.to,
-            slot: mirror.slot,
-            newest_unix_seconds: mirror
-                .newest
-                .as_ref()
-                .map(|point| point.created_unix_seconds),
-            state,
-            tone,
-            kind,
-            size_bytes: mirror.size_bytes,
-            ready_when: None,
-        });
+        places.mirrors.push(placed(volume, mirror, name, status));
+    }
+}
+
+fn placed(
+    volume: &ployz_store::VolumeName,
+    mirror: &VolumeMirror,
+    name: String,
+    (state, tone, kind): (String, Tone, Kind),
+) -> Placed {
+    Placed {
+        mirror: format!("{volume}-{name}"),
+        server: name,
+        machine: mirror.to,
+        slot: mirror.slot,
+        newest_unix_seconds: mirror
+            .newest
+            .as_ref()
+            .map(|point| point.created_unix_seconds),
+        state,
+        tone,
+        kind,
+        size_bytes: mirror.size_bytes,
+        ready_when: None,
     }
 }
 
