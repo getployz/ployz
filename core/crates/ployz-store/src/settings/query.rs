@@ -330,7 +330,7 @@ fn collect_settings(
                 VariableKey::parse(&variable.key).map_err(|_| crate::error::corrupt("variable"))?;
             row(
                 Target::Variable(key.clone()),
-                variables::shown(variable, &shown_names),
+                variables::shown(&variable.value, &shown_names),
                 Value::Null,
                 Apply::Staged,
             )?;

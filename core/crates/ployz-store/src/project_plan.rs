@@ -314,7 +314,7 @@ fn holds_secret(
     service(working, service_name).is_some_and(|service| {
         service.variables.iter().any(|variable| {
             variable.key.eq_ignore_ascii_case(key)
-                && holds_sealed(&crate::variables::shown(variable, names))
+                && holds_sealed(&crate::variables::shown(&variable.value, names))
         })
     })
 }
