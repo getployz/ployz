@@ -19,7 +19,6 @@ use std::{
 };
 use waypost::Node;
 
-const UNREACHABLE: Duration = Duration::from_secs(20);
 const SAMPLE: Duration = Duration::from_secs(1);
 const REFRESH: Duration = Duration::from_millis(125);
 const MAX_AGE: Duration = Duration::from_secs(5);
@@ -72,7 +71,7 @@ async fn sample(
         let state = if live.contains(id) {
             *at = Some(Instant::now());
             MembershipEvidence::Up
-        } else if at.is_none_or(|t| t.elapsed() >= UNREACHABLE) {
+        } else if at.is_none_or(|t| t.elapsed() >= MAX_AGE) {
             MembershipEvidence::Down
         } else {
             MembershipEvidence::Suspect
