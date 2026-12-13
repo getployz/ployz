@@ -415,16 +415,15 @@ impl Daemon {
         let closes = serving_local.clone();
         tokio::spawn(async move { closes.resume_preview_closes().await });
         tokio::spawn(serving_local.clone().sweep_images_hourly(shutdown.clone()));
-        let (boot_passed, boot_wait) = ployzd_core::boot_pass::boot_pass_signal();
-        if !matches!(config.containers, ContainerMode::Absent) {
-            tokio::spawn(
-                serving_local
-                    .clone()
-                    .watch_batons(shutdown.clone(), boot_wait),
-            );
-            tokio::spawn(serving_local.clone().snapshot_hourly(shutdown.clone()));
-            tokio::spawn(serving_local.clone().mirror_pulls(shutdown.clone()));
-        }
+        let restart_hold = match config.containers {
+            ContainerMode::Absent => None,
+            ContainerMode::Auto => {
+                let hold = serving_local.clone().supervise_batons(shutdown.clone());
+                tokio::spawn(serving_local.clone().snapshot_hourly(shutdown.clone()));
+                tokio::spawn(serving_local.clone().mirror_pulls(shutdown.clone()));
+                Some(hold)
+            }
+        };
         tokio::spawn(ployzd_core::storage::sweep_trash_hourly(
             plugin.clone(),
             shutdown.clone(),
@@ -549,7 +548,7 @@ impl Daemon {
                     Ok(())
                 };
                 let boot_pass = async {
-                    let passed = boot_passed;
+                    let hold = restart_hold;
                     let Some(runtime) = containers.clone() else {
                         return Ok(());
                     };
@@ -571,7 +570,7 @@ impl Daemon {
                                 async {
                                     ployzd_core::boot_pass::run(boot, first_synced, published_routes)
                                         .await;
-                                    passed.pass();
+                                    drop(hold);
                                 },
                                 restores,
                             )

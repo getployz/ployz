@@ -8,8 +8,9 @@ use ployz_core::{
 };
 use ployz_decide::baton::{Listing, PeersSay, listing_line};
 use tokio::time::Instant;
+use tokio_util::sync::{CancellationToken, DropGuard};
 
-use crate::{boot_pass::BootPassWait, machine::local_machine::LocalMachine};
+use crate::machine::local_machine::LocalMachine;
 
 pub(super) const PEER_ASK: Duration = Duration::from_secs(3);
 
@@ -18,16 +19,21 @@ type Hold = (ServiceBirth, Option<StepDigest>, Number);
 static HELD_BACK: std::sync::Mutex<Vec<Hold>> = std::sync::Mutex::new(Vec::new());
 
 pub(crate) struct BootGate {
-    boot: BootPassWait,
+    boot_done: CancellationToken,
     asked: tokio::sync::Mutex<HashSet<ServiceBirth>>,
 }
 
 impl BootGate {
-    pub(crate) fn new(boot: BootPassWait) -> Self {
-        Self {
-            boot,
-            asked: tokio::sync::Mutex::new(HashSet::new()),
-        }
+    pub(super) fn new() -> (DropGuard, Self) {
+        let boot_done = CancellationToken::new();
+        let guard = boot_done.clone().drop_guard();
+        (
+            guard,
+            Self {
+                boot_done,
+                asked: Default::default(),
+            },
+        )
     }
 
     pub(super) async fn clear_to_restart<F: Future<Output = PeersSay<MachineIds>>>(
@@ -36,7 +42,7 @@ impl BootGate {
         own: &Record<MachineIds>,
         ask: impl FnOnce() -> F,
     ) -> bool {
-        self.boot.passed().await;
+        self.boot_done.cancelled().await;
         let mut asked = self.asked.lock().await;
         if LocalMachine::held_back(birth, own) {
             return false;
