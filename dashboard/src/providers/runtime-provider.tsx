@@ -110,14 +110,3 @@ export function useRuntimeService(identity: string) {
   const { services } = useRuntimeContext();
   return { runtime: useSyncExternalStore(services.subscribe, () => services.get(identity), () => null) };
 }
-
-/** The Servers that run any copy in the Environment `namespace`: what a passkey grant for it names. */
-export function useEnvironmentMachines(namespace: string | null) {
-  const { services } = useRuntimeContext();
-  const all = useSyncExternalStore(services.subscribe, services.all, () => NO_SERVICES);
-  if (namespace === null) return [];
-  const prefix = `${namespace}/`;
-  const copies = all.filter((service) => service.identity.startsWith(prefix))
-    .flatMap((service) => [...service.containers, ...service.hookContainers]);
-  return [...new Set(copies.map((copy) => copy.machineId))];
-}

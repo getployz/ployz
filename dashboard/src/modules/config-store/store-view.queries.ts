@@ -1,7 +1,7 @@
 /** @data-source remote: one bounded Config Store view per query (an Environment's Settings, its diff or plan, a Deployments page, one Deployment), prefetched by loaders; the change stream refetches the views each Store table family backs; a domains view polls every 30s while a domain is setting up or needs DNS (certificates and DNS change without a Store write); an in-flight Deployment polls every 5s in case the stream missed its progress; the sources view polls every 60s, since a push no Deploy follows changes no Store table; this tab's pending edits show over it until they commit */
 import { hashKey, infiniteQueryOptions, queryOptions, replaceEqualDeep, useQueries, useSuspenseInfiniteQuery, useSuspenseQueries, type Query, type QueryClient } from "@tanstack/react-query";
 import type {
-  AppliedQuery, BuildLogQuery, CanvasQuery, ConfigCommand, ConfigItemQuery, ConfigQuery, ConfigsQuery, ConfigView, HistoryAction, DeploymentQuery, DeploymentsQuery,
+  AppliedQuery, BuildLogQuery, CanvasQuery, ConfigCommand, ConfigItemQuery, ConfigQuery, ConfigView, HistoryAction, DeploymentQuery, DeploymentsQuery,
   DiffQuery, DomainsQuery, EnvironmentQuery, EnvironmentRef, EnvironmentsQuery, NamespaceQuery,
   ProjectsQuery, RemovalsQuery, RuleQuery, ServicesQuery, SyncQuery, TemplatePlanQuery, TrashQuery, VolumesQuery,
 } from "@ployz/sdk";
@@ -458,11 +458,6 @@ export function volumesQuery(environment: EnvironmentRef): { query: "volumes" } 
   return { query: "volumes", environment };
 }
 
-/** An Environment's Configs with their files (no text) and where Services mount them: the canvas's trays and nodes. */
-export function configsQuery(environment: EnvironmentRef): { query: "configs" } & ConfigsQuery {
-  return { query: "configs", environment };
-}
-
 export function configQuery(environment: EnvironmentRef, config: string): { query: "config" } & ConfigItemQuery {
   return { query: "config", environment, config };
 }
@@ -543,11 +538,6 @@ export function useStoreDeployments(organizationSlug: string, environment: Envir
   return useSuspenseInfiniteQuery(storeDeploymentsOptions(organizationSlug, useCollectionScope(), environment));
 }
 
-/** An Environment's Deployments in flight, newest number first: the view carries them, whatever page they fall on. */
-export function useInFlightDeployments(organizationSlug: string, environment: EnvironmentRef) {
-  return useStoreDeployments(organizationSlug, environment).data.pages[0]?.in_flight ?? [];
-}
-
 /** A view the page can't show without: a refusal fails the route, whose error component words it. */
 export function requireView<T>(result: StoreResult<T>): T {
   if (!result.ok) throw new Error(result.refusal.message);
@@ -620,9 +610,4 @@ function useCachedQuery<Q extends ConfigQuery>(organizationSlug: string, query: 
     if (view.view === "canvas") attachCompactDefaults(view.settings, view.service_defaults, view.services.services);
   }
   return read;
-}
-
-export function useUnstagedVersion(organizationSlug: string, environment: EnvironmentRef) {
-  const diff = useStoreView(organizationSlug, diffQuery(environment));
-  return { version: diff.ok && diff.value.holds_staged ? diff.value.version : null, staged: diff.ok && !diff.value.holds_staged };
 }
