@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { mirrorStatuses } from "#/modules/volume-copies/mirror-sync/mirror-sync.refresh.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 
 const organizationId = "00000000-0000-4000-8000-000000000f05";
@@ -9,6 +8,12 @@ const backfill = new URL("../../../../drizzle/20261014082609_volume_mirror_statu
 
 describe("the mirror status backfill", () => {
   let harness: PostgresTestHarness;
+
+  const statuses = async (volumeId: string) => (await harness.pool.query(
+    `select machine_id as machine, ok_at as "okAt", matched_at as "matchedAt", failed_at as "failedAt", failure
+       from volume_mirror_status where organization_id = $1 and volume_id = $2 order by machine_id`,
+    [organizationId, volumeId],
+  )).rows;
 
   const sync = (volumeId: string, state: string, createdAt: string, finishedAt: string | null, epoch: number | null = 1, message: string | null = null) =>
     harness.pool.query(
@@ -41,12 +46,11 @@ describe("the mirror status backfill", () => {
 
     await harness.pool.query(await readFile(backfill, "utf8"));
 
-    const statuses = await harness.runEffect(mirrorStatuses(organizationId, "vol1"));
-    expect([...statuses].sort((a, b) => a.machine.localeCompare(b.machine))).toEqual([
-      { machine: machine("web-2"), okAt: null, matchedAt: "2026-10-11T00:05:00.000Z", failedAt: null, failure: null },
-      { machine: machine("web-3"), okAt: "2026-10-13T00:00:00.000Z", matchedAt: "2026-10-13T00:00:00.000Z", failedAt: null, failure: null },
+    expect(await statuses("vol1")).toEqual([
+      { machine: machine("web-2"), okAt: null, matchedAt: new Date("2026-10-11T00:05:00.000Z"), failedAt: null, failure: null },
+      { machine: machine("web-3"), okAt: new Date("2026-10-13T00:00:00.000Z"), matchedAt: new Date("2026-10-13T00:00:00.000Z"), failedAt: null, failure: null },
     ]);
-    expect(await harness.runEffect(mirrorStatuses(organizationId, "vol2"))).toEqual([]);
+    expect(await statuses("vol2")).toEqual([]);
   });
 
   it("dates a mirror whose only row so far is a failed pull, and keeps the failure", async () => {
@@ -58,8 +62,8 @@ describe("the mirror status backfill", () => {
 
     await harness.pool.query(await readFile(backfill, "utf8"));
 
-    expect(await harness.runEffect(mirrorStatuses(organizationId, "vol2"))).toEqual([
-      { machine: machine("web-2"), okAt: null, matchedAt: "2026-10-11T00:05:00.000Z", failedAt: "2026-10-13T00:00:00.000Z", failure: "no space left" },
+    expect(await statuses("vol2")).toEqual([
+      { machine: machine("web-2"), okAt: null, matchedAt: new Date("2026-10-11T00:05:00.000Z"), failedAt: new Date("2026-10-13T00:00:00.000Z"), failure: "no space left" },
     ]);
   });
 
@@ -70,8 +74,8 @@ describe("the mirror status backfill", () => {
 
     await harness.pool.query(await readFile(backfill, "utf8"));
 
-    expect(await harness.runEffect(mirrorStatuses(organizationId, "vol2"))).toEqual([
-      { machine: machine("web-2"), okAt: null, matchedAt: "2026-10-11T00:05:00.000Z", failedAt: null, failure: null },
+    expect(await statuses("vol2")).toEqual([
+      { machine: machine("web-2"), okAt: null, matchedAt: new Date("2026-10-11T00:05:00.000Z"), failedAt: null, failure: null },
     ]);
   });
 
@@ -80,8 +84,8 @@ describe("the mirror status backfill", () => {
 
     await harness.pool.query(await readFile(backfill, "utf8"));
 
-    expect(await harness.runEffect(mirrorStatuses(organizationId, "vol2"))).toEqual([
-      { machine: machine("web-2"), okAt: null, matchedAt: "2026-10-11T00:05:00.000Z", failedAt: null, failure: null },
+    expect(await statuses("vol2")).toEqual([
+      { machine: machine("web-2"), okAt: null, matchedAt: new Date("2026-10-11T00:05:00.000Z"), failedAt: null, failure: null },
     ]);
   });
 
@@ -91,8 +95,8 @@ describe("the mirror status backfill", () => {
 
     await harness.pool.query(await readFile(backfill, "utf8"));
 
-    expect(await harness.runEffect(mirrorStatuses(organizationId, "vol2"))).toEqual([
-      { machine: machine("web-2"), okAt: null, matchedAt: "2026-10-11T00:05:00.000Z", failedAt: null, failure: null },
+    expect(await statuses("vol2")).toEqual([
+      { machine: machine("web-2"), okAt: null, matchedAt: new Date("2026-10-11T00:05:00.000Z"), failedAt: null, failure: null },
     ]);
   });
 });

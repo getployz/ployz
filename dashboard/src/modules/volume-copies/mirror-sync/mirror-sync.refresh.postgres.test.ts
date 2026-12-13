@@ -12,7 +12,7 @@ import { loadOrganizationConnections } from "#/modules/runtime/connections.serve
 import { clusterRead, makeOrganizationRuntimeLayer, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { makePloyzLayer, RpcError } from "#/modules/runtime/ployz.server";
 import { runtimeViewFixture, machineFixture, machineRowFixture } from "#/modules/runtime/runtime-rows.test-fixture";
-import { mirrorStatuses, refreshMirror, SYNC_CLUSTER_BUDGET_MS } from "#/modules/volume-copies/mirror-sync/mirror-sync.refresh.server";
+import { refreshMirror, SYNC_CLUSTER_BUDGET_MS } from "#/modules/volume-copies/mirror-sync/mirror-sync.refresh.server";
 import { stampPlacements, writePlacement } from "#/modules/volume-placement/volume-placement.server";
 import type { Member } from "#/modules/volume-run/volume-run";
 import { type CopyAnswer, type VolumeCluster } from "#/modules/volume-run/volume-run.cluster.server";
@@ -80,6 +80,10 @@ describe("Refresh now", () => {
     return Effect.succeed<CopyAnswer>(want.kind === "snapshot" ? { ok: true, copy: { ...COPIES.writer, newest } } : { ok: true, copy: COPIES.pulling });
   };
   const refresh = () => run(refreshMirror(caller, environment, volumeId), { ask });
+  const statuses = async () => (await harness.pool.query(
+    `select machine_id as machine, failure, ok_at as "okAt" from volume_mirror_status where organization_id = $1 and volume_id = $2`,
+    [organizationId, volumeId],
+  )).rows;
   const runs = async () => (await harness.pool.query(`select kind, state from volume_run order by created_at`)).rows;
   // The real askCopy, over a session to a paired Cluster whose SetVolumeCopy answers `answer`. `connecting` runs at each connect.
   const pairedCluster = async (answer: (want: WantedCopy) => Promise<{ readonly copy: VolumeCopy }>, connecting = () => {}) => {
@@ -288,7 +292,7 @@ describe("Refresh now", () => {
         details: null,
       },
     });
-    expect(await run(mirrorStatuses(organizationId, volumeId))).toMatchObject([{ machine: web("web-2"), failure: "no space" }]);
+    expect(await statuses()).toMatchObject([{ machine: web("web-2"), failure: "no space" }]);
   }, 30_000);
 
   it("opens each session's SQL outside the Cluster time, and answers once a SetVolumeCopy the mirror never answers spends it", async () => {
@@ -452,9 +456,9 @@ describe("Refresh now", () => {
   });
 
   it("reads what the syncs saw of each mirror", async () => {
-    expect(await run(mirrorStatuses(organizationId, volumeId))).toEqual([]);
+    expect(await statuses()).toEqual([]);
     members = [member("web-1", "writer"), member("web-2", "failed")];
     expect(await refresh()).toMatchObject({ ok: true, lines: ["data-web-2 could not receive w-1-4: no space", "data-web-2 is pulling w-1-5"] });
-    expect(await run(mirrorStatuses(organizationId, volumeId))).toMatchObject([{ machine: web("web-2"), failure: "no space", okAt: null }]);
+    expect(await statuses()).toMatchObject([{ machine: web("web-2"), failure: "no space", okAt: null }]);
   });
 });

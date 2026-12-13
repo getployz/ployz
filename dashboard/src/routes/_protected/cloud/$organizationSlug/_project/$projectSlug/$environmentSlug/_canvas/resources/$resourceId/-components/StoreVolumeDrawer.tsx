@@ -146,6 +146,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   const queryClient = useQueryClient();
   const owner = useSessionOwner(organizationSlug);
   const operateGate = useMemberGate(organizationSlug, "servers:operate", refusalFor("servers:operate"));
+  const refreshGate = useMemberGate(organizationSlug, "services:control", refusalFor("services:control"));
   const removeMirrorGate = useMemberGate(organizationSlug, "volumes:delete-copy", refusalFor("volumes:delete-copy"));
   const backups = useQuery({ ...volumeBackupsQuery(organizationSlug, environment, volume.id), enabled: managed && page === "backups" });
   const backedUp = backups.data?.state === "ready" && backups.data.backups.length > 0;
@@ -219,6 +220,8 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
                 place={`${diff.environment.project}/${diff.environment.name}`} /> : null}
               {managed ? <VolumeMirrors key={`mirrors:${volume.id}`} organizationSlug={organizationSlug} volumeName={volume.name} places={places} servers={storageServers}
                 addMirror={{ run: (to) => actions.addMirror.mutateAsync(to).then(() => undefined), pending: actions.addMirror.isPending }}
+                refresh={{ run: (writer, mirror) => actions.refreshMirror.mutateAsync({ writer, mirror }),
+                  pending: actions.refreshMirror.isPending, gate: refreshGate }}
                 removeGate={removeMirrorGate}
                 removeMirror={{
                   approve: actions.approveMirrorRemoval,

@@ -1,5 +1,6 @@
 /** @data-source remote: where each Volume's data lives and its snapshots, read from its Servers while a page shows them */
 import { queryOptions, skipToken, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import type { Placed, Places, Signed } from "@ployz/sdk";
 import type { RestoreTerms } from "./restore";
 import type { EnvironmentRef } from "@ployz/sdk";
@@ -15,7 +16,7 @@ import type { Approval } from "#/modules/passkeys/browser-session";
 import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import {
   addMirrorServerFn, confirmStartServerFn, readEnvironmentPlacesServerFn, recordStartServerFn, readFailoverChoicesServerFn, readFailoverTermsServerFn, readSnapshotsServerFn,
-  readStartAnywayTermsServerFn, removeMirrorServerFn, retireOldCopyServerFn, runRestoreServerFn, takeSnapshotServerFn,
+  readStartAnywayTermsServerFn, refreshMirrorServerFn, removeMirrorServerFn, retireOldCopyServerFn, runRestoreServerFn, takeSnapshotServerFn,
 } from "./volumes.functions";
 
 const placesKey = (organizationSlug: string, environment: EnvironmentRef) => ["volume-places", organizationSlug, environment.project, environment.environment] as const;
@@ -107,6 +108,12 @@ export function useVolumeActions(organizationSlug: string, environment: Environm
   const data = { organizationSlug, environment, volumeId };
   return {
     addMirror: useMutation({ mutationFn: (to: string) => addMirrorServerFn({ data: { ...data, to } }), onSettled: settled }),
+    refreshMirror: useMutation({
+      mutationFn: ({ writer, mirror }: { writer: MachineId; mirror: Placed }) =>
+        refreshMirrorServerFn({ data: { ...data, writer, to: mirror.machine, slot: mirror.slot } }),
+      onSuccess: (_, { mirror }) => { toast.success(`Refresh requested for ${mirror.mirror}.`); },
+      onSettled: () => { void settled(); },
+    }),
     approveMirrorRemoval: async (mirror: Placed) => {
       const read = queryClient.getQueryData(placesQuery(organizationSlug, environment).queryKey);
       const home = read?.kind === "read" ? read.places[volumeId]?.machine ?? null : null;

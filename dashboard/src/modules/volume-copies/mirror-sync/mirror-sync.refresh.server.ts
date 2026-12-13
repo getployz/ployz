@@ -1,25 +1,13 @@
 import "@tanstack/react-start/server-only";
-import type { EnvironmentRef, MachineId } from "@ployz/sdk";
-import { and, eq } from "drizzle-orm";
+import type { EnvironmentRef } from "@ployz/sdk";
 import { Effect, Result } from "effect";
 import type { StoreRefusal } from "#/lib/refusal";
 import { withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { failureLines, syncMirrors } from "#/modules/volume-copies/mirror-sync/mirror-sync.server";
 import { placementRefusal, UNANSWERED } from "#/modules/volume-placement/volume-placement.gates.server";
-import { volumeMirrorStatus } from "#/modules/volume-copies/mirror-sync/tables";
 import { unheardOf } from "#/modules/volume-run/volume-run";
 import { VolumeCluster } from "#/modules/volume-run/volume-run.cluster.server";
 import { resolveVolume } from "#/modules/volume-run/volume-run.rows.server";
-import { Database } from "#/server/database.server";
-
-/** What the mirror syncs last saw of one mirror. A pull that lands later never clears an older failure. */
-type MirrorStatusView = {
-  readonly machine: MachineId;
-  readonly okAt: string | null;
-  readonly matchedAt: string | null;
-  readonly failedAt: string | null;
-  readonly failure: string | null;
-};
 
 const silent = (names: readonly string[], failures: readonly string[] = []): StoreRefusal => ({
   code: "unanswered",
@@ -85,17 +73,3 @@ export const refreshMirror = Effect.fn("VolumeCopies.refreshMirror")(function* (
   if (!refused && unknown) return { ok: false, refusal: { code: "unanswered", message: lines.join("; "), details: null } satisfies StoreRefusal } as const;
   return { ok: false, refusal: { code: "conflict", message: lines.join("; "), details: null } satisfies StoreRefusal } as const;
 }, withClusterBudget(SYNC_CLUSTER_BUDGET_MS));
-
-/** What the mirror syncs saw of each of the Volume's mirrors. */
-export const mirrorStatuses = Effect.fn("VolumeCopies.mirrorStatuses")(function* (organizationId: string, volumeId: string) {
-  const { drizzle } = yield* Database;
-  const rows = yield* drizzle.select().from(volumeMirrorStatus)
-    .where(and(eq(volumeMirrorStatus.organizationId, organizationId), eq(volumeMirrorStatus.volumeId, volumeId)));
-  return rows.map((row): MirrorStatusView => ({
-    machine: row.machineId,
-    okAt: row.okAt?.toISOString() ?? null,
-    matchedAt: row.matchedAt?.toISOString() ?? null,
-    failedAt: row.failedAt?.toISOString() ?? null,
-    failure: row.failure,
-  }));
-});

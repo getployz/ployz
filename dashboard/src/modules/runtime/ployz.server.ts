@@ -19,6 +19,7 @@ import type {
   SessionSigned,
   SessionWitnessed,
   MirrorAdded,
+  MirrorRefresh,
   MirrorRemoved,
   Places,
   PlacesQuery,
@@ -167,6 +168,7 @@ export interface PloyzSession {
   readonly setPrivateAccess: (on: PrivateAccessOn | null) => Effect.Effect<AccessChanged, PloyzSdkError>;
   readonly volumePlaces: (volumes: readonly PlacesQuery[]) => Effect.Effect<Places[], PloyzSdkError>;
   readonly addMirror: (volume: PlacesQuery, to: MachineTarget) => Effect.Effect<MirrorAdded, PloyzSdkError>;
+  readonly refreshMirror: (mirror: MirrorRefresh) => Effect.Effect<void, PloyzSdkError>;
   readonly removeMirror: (volume: PlacesQuery, server: MachineTarget, approval: Signed) => Effect.Effect<MirrorRemoved, PloyzSdkError>;
   readonly failoverChoices: (volume: PlacesQuery) => Effect.Effect<FailoverChoice[], PloyzSdkError>;
   readonly startAnywayTerms: (server: MachineId, volumes: string[]) => Effect.Effect<ConfirmationTerms, PloyzSdkError>;
@@ -479,6 +481,7 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     setPrivateAccess: (on) => sdkPromise("set private access", () => client.setPrivateAccess(on)),
     volumePlaces: (volumes) => sdkPromise("volume places", () => client.volumePlaces(volumes)),
     addMirror: (volume, to) => sdkPromise("add mirror", () => client.addMirror(volume, to)),
+    refreshMirror: (mirror) => sdkPromise("refresh mirror", () => client.refreshMirror(mirror)),
     removeMirror: (volume, server, approval) => sdkPromise("remove mirror", () => client.removeMirror(volume, server, approval)),
     failoverChoices: (volume) => sdkPromise("failover choices", () => client.failoverChoices(volume)),
     startAnywayTerms: (server, volumes) => sdkPromise("start anyway terms", () => client.startAnywayTerms({ server, volumes })),

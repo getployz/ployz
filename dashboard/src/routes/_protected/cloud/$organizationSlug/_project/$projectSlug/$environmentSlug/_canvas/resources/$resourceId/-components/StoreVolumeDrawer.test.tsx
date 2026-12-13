@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { Schema } from "effect";
-import type { ConfigQuery, ConfigView, ConfigWritten, MachineId, ServiceListing, VolumeListing } from "@ployz/sdk";
+import type { ConfigQuery, ConfigView, ConfigWritten, MachineId, Placed, Places, ServiceListing, VolumeListing } from "@ployz/sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as scopes from "#/collections/use-collection-scope";
 import { asTestDouble } from "#/lib/test-double";
@@ -221,20 +221,42 @@ it("keeps a deployed Docker volume fixed", async () => {
   expect(screen.queryByRole("textbox", { name: "Storage limit" })).toBeNull();
 });
 
-it("does not fire holders, snapshots, or backups RPCs on the Mirrors tab", async () => {
-  const readSnapshots = vi.spyOn(volumesFns, "readSnapshotsServerFn").mockResolvedValue({ kind: "read", snapshots: [] });
-  const readBackups = vi.spyOn(backupsFns, "readVolumeBackupsServerFn").mockResolvedValue({ state: "no_bucket" });
-  const readPlaces = vi.spyOn(volumesFns, "readEnvironmentPlacesServerFn").mockResolvedValue({
+function readMirrors(mirrors: Placed[]) {
+  return vi.spyOn(volumesFns, "readEnvironmentPlacesServerFn").mockResolvedValue({
     kind: "read",
     namespace: "shop-prod",
-    places: { vol: asTestDouble<import("@ployz/sdk").Places>()({
-      machine: "1".repeat(32) as MachineId, server: "fsn-1", in_use: null, mirrors: [], warning: null, usage: null,
+    places: { vol: asTestDouble<Places>()({
+      machine: "1".repeat(32) as MachineId, server: "fsn-1", in_use: null, mirrors, warning: null, usage: null,
       handed_to: null, silent: [], not_in_use: [],
     }) },
   });
+}
+
+it("does not fire holders, snapshots, or backups RPCs on the Mirrors tab", async () => {
+  const readSnapshots = vi.spyOn(volumesFns, "readSnapshotsServerFn").mockResolvedValue({ kind: "read", snapshots: [] });
+  const readBackups = vi.spyOn(backupsFns, "readVolumeBackupsServerFn").mockResolvedValue({ state: "no_bucket" });
+  const readPlaces = readMirrors([]);
   await openDrawer("/cloud/acme/shop/production/resources/vol", deployed());
   await waitFor(() => expect(readPlaces).toHaveBeenCalledTimes(1));
   expect(copies.useVolumeStorageHolders).not.toHaveBeenCalled();
   expect(readSnapshots).not.toHaveBeenCalled();
   expect(readBackups).not.toHaveBeenCalled();
+});
+
+it("keeps refresh busy only until the server accepts the pull", async () => {
+  const mirror = asTestDouble<Placed>()({
+    machine: "2".repeat(32) as MachineId, server: "fsn-2", mirror: "data-fsn-2", slot: "9830943893733134651", kind: "live", ready_when: null, state: "Ready",
+  });
+  readMirrors([mirror]);
+  let answer!: () => void;
+  vi.spyOn(volumesFns, "refreshMirrorServerFn").mockImplementation(({ data }) => new Promise((resolve) => {
+    expect(data).toEqual({ organizationSlug: "acme", environment, volumeId: "vol", writer: "1".repeat(32), to: mirror.machine, slot: mirror.slot });
+    answer = () => resolve();
+  }));
+  await openDrawer("/cloud/acme/shop/production/resources/vol", deployed());
+  const button = await screen.findByRole("button", { name: "Refresh fsn-2 now" });
+  fireEvent.click(button);
+  await waitFor(() => expect(button.hasAttribute("disabled")).toBe(true));
+  await act(async () => { answer(); });
+  await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
 });

@@ -3,13 +3,13 @@ import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { authenticated, OrganizationSlugInput, runActor, strictValidator } from "#/server/tanstack";
 import {
-  addMirror, confirmStart, readEnvironmentPlaces, recordStart, readFailoverChoices, readFailoverTerms, readSnapshots, readStartAnywayTerms, removeMirror, retireOldCopy,
+  addMirror, confirmStart, readEnvironmentPlaces, recordStart, readFailoverChoices, readFailoverTerms, readSnapshots, readStartAnywayTerms, refreshMirror, removeMirror, retireOldCopy,
   runRestore, takeSnapshot,
 } from "./volumes.server";
+import { VolumeInput } from "#/modules/volume-run/volume-run";
 import { EnvironmentInput, RunRestoreInput, SignedJson } from "./volume-inputs";
 
 const ServerName = Schema.NonEmptyString.check(Schema.isMaxLength(63));
-const VolumeInput = Schema.Struct({ ...EnvironmentInput.fields, volumeId: Schema.NonEmptyString });
 const OnServer = Schema.Struct({ ...VolumeInput.fields, server: ServerName });
 
 export const readEnvironmentPlacesServerFn = createServerFn({ method: "GET" })
@@ -26,6 +26,13 @@ export const addMirrorServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
   .validator(strictValidator(Schema.Struct({ ...VolumeInput.fields, to: ServerName })))
   .handler(({ context, data }) => runActor(context, addMirror(context.actor, data)));
+
+export const refreshMirrorServerFn = createServerFn({ method: "POST" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({
+    ...VolumeInput.fields, writer: rustMachineIdSchema, to: rustMachineIdSchema, slot: Schema.String.check(Schema.isPattern(/^[0-9]{1,20}$/)),
+  })))
+  .handler(({ context, data }) => runActor(context, refreshMirror(context.actor, data)));
 
 export const removeMirrorServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)

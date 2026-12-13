@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { MachineId, Placed, Places } from "@ployz/sdk";
-import { MoreHorizontalIcon, PlusIcon } from "lucide-react";
+import { MoreHorizontalIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
 import { ConfirmDialog } from "#/components/confirm-dialog";
 import { Button } from "#/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "#/components/ui/dropdown-menu";
@@ -18,12 +18,13 @@ import type { VolumePlaces } from "#/modules/volumes/volumes.queries";
 
 export type VolumeServer = { readonly id: MachineId; readonly name: string; readonly offline: boolean };
 
-export function VolumeMirrors({ organizationSlug, volumeName, places, servers, addMirror, removeMirror, removeGate }: {
+export function VolumeMirrors({ organizationSlug, volumeName, places, servers, addMirror, refresh, removeMirror, removeGate }: {
   organizationSlug: string;
   volumeName: string;
   places: VolumePlaces;
   servers: readonly VolumeServer[];
   addMirror: { run: (to: string) => Promise<void>; pending: boolean };
+  refresh: { run: (writer: MachineId, mirror: Placed) => Promise<void>; pending: boolean; gate: RoleGate };
   removeMirror: { approve: (mirror: Placed) => Promise<Approved<string>>; send: (mirror: Placed, approval: string) => Promise<void> };
   removeGate: RoleGate;
 }) {
@@ -35,6 +36,7 @@ export function VolumeMirrors({ organizationSlug, volumeName, places, servers, a
   if (places.status === "unread") return <Empty variant="placeholder"><EmptyDescription>{places.message}</EmptyDescription></Empty>;
   if (places.places === null) return <Empty variant="placeholder"><EmptyDescription>Deploy first.</EmptyDescription></Empty>;
   const where = places.places;
+  const writer = where.machine;
   const held = new Set<string | null>([where.machine, ...where.mirrors.map((mirror) => mirror.machine)]);
   const offered = servers.filter((server) => !held.has(server.id));
   const run = (work: Promise<void>) => { setError(null); work.catch((failed: Error) => setError(failed.message)); };
@@ -54,6 +56,11 @@ export function VolumeMirrors({ organizationSlug, volumeName, places, servers, a
             <span className={cn("inline-flex items-center gap-1.5 text-sm", look.dot === "destructive" ? "text-destructive" : "text-muted-foreground")}>
               {look.busy ? <Spinner aria-hidden /> : null}{mirror.state}
             </span>
+            {writer === null ? null : <Button variant="ghost" size="icon-sm" aria-label={`Refresh ${mirror.server} now`}
+              title={refresh.gate.reason ?? "Refresh now"} disabled={!refresh.gate.allowed || refresh.pending}
+              onClick={() => run(refresh.run(writer, mirror))}>
+              <RefreshCwIcon />
+            </Button>}
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`${mirror.server} actions`} />}>
                 <MoreHorizontalIcon />

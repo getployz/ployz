@@ -210,6 +210,19 @@ export const addMirror = Effect.fn("Volumes.addMirror")(function* (
   return yield* withSession(organization.id, (session) => session.addMirror({ name: volume.name, docker_volume: volume.dockerVolume }, input.to));
 });
 
+export const refreshMirror = Effect.fn("Volumes.refreshMirror")(function* (
+  actor: Actor,
+  input: {
+    readonly organizationSlug: string; readonly environment: EnvironmentRef; readonly volumeId: string;
+    readonly writer: MachineId; readonly to: MachineId; readonly slot: string;
+  },
+) {
+  const { organization } = yield* requireAccess(actor, input.organizationSlug, "services:control");
+  const volume = yield* volumeNamed(organization.id, input.environment, input.volumeId);
+  return yield* withSession(organization.id, (session) =>
+    session.refreshMirror({ docker_volume: volume.dockerVolume, writer: input.writer, to: input.to, slot: input.slot }));
+});
+
 export const removeMirror = Effect.fn("Volumes.removeMirror")(function* (
   actor: Actor,
   input: { readonly organizationSlug: string; readonly environment: EnvironmentRef; readonly volumeId: string; readonly server: string; readonly approval: Signed },

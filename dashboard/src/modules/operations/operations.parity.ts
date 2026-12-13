@@ -11,7 +11,6 @@ import { BuildConcurrencyChangeSchema, RequestServerPolicyChangeInput } from "#/
 import { CleanNamespace, DrainServer, ForgetServer, ForgetServers, RemoveServer, SetUpCloudflare, UpgradeServer, VOLUME_RUN_BODIES } from "#/modules/operations/cli-wire";
 import { RequestServerUpgradeInput } from "#/modules/server-upgrade/server-upgrade";
 import { ResizeVolumeInput } from "#/modules/volume-run/resize";
-import { VolumeInput } from "#/modules/volume-run/volume-run";
 import { MoveServiceInput } from "#/modules/service-move/service-move";
 import { ActServiceInput } from "#/modules/service-act/service-act";
 import { BackUpVolumeInput } from "#/modules/backups/backups";
@@ -255,7 +254,7 @@ export const OPERATION_PARITY = {
         tool: "volume_mirror",
         options: { volume: { via: "volume" }, environment: AGENT_ENVIRONMENT, to: { via: "server" }, wait: { via: "wait_seconds" } },
       },
-      ui: STAGED,
+      ui: { absent: "Add mirror asks the target Server to start a mirror and its writer to send changes directly." },
     },
   }),
   "volume.sync": operation({
@@ -270,16 +269,7 @@ export const OPERATION_PARITY = {
         tool: "volume_mirror",
         options: { volume: { via: "volume" }, environment: AGENT_ENVIRONMENT, full: { via: "full" }, wait: { via: "wait_seconds" } },
       },
-      ui: {
-        fn: "refreshMirrorServerFn",
-        input: VolumeInput,
-        options: {
-          volume: { via: "volumeId" },
-          environment: { via: "environment" },
-          full: { omitted: "Sync now sends only what changed; a clean full send is a CLI or agent call." },
-          wait: UI_FOLLOWS,
-        },
-      },
+      ui: { absent: "Refresh now asks the writer to update one existing mirror. The Cloud sync operation manages older copies." },
     },
   }),
   "volume.move": operation({
