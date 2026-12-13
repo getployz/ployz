@@ -68,37 +68,56 @@ print(json.dumps(measurements), flush=True)
 '''
 
 
+def finish(name, process):
+    try:
+        output, _ = process.communicate("q", timeout=22)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.communicate()
+        raise
+    print(name, output.strip(), flush=True)
+    results = json.loads(output)
+    return (not process.returncode and results.keys() == {"dns", "http"}
+            and all(data["sent"] == data["ok"] > 0 for data in results.values()))
+
+
 @contextmanager
-def observe(servers, project):
+def observe(servers, project, *, recovering=False):
     jobs = {}
+    bad = set()
     addresses = None
     try:
         for server in servers:
             backend = server.backend
             name = server.node["name"]
-            process = subprocess.Popen(
-                [*backend.prefix, "--project", backend.project, "exec", name,
-                 "--mode=non-interactive", "--", "python3", "-u", "-c", PROBE, project],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-            jobs[name] = process
-            with selectors.DefaultSelector() as wait:
-                wait.register(process.stdout, selectors.EVENT_READ)
-                if not wait.select(15):
-                    raise TimeoutError("no response from " + name)
-            expected = json.loads(process.stdout.readline())
-            if addresses is not None and addresses != expected:
-                raise RuntimeError(f"{name} disagrees with {addresses}")
-            addresses = expected
+            try:
+                process = subprocess.Popen(
+                    [*backend.prefix, "--project", backend.project, "exec", name,
+                     "--mode=non-interactive", "--", "python3", "-u", "-c", PROBE, project],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                jobs[name] = process
+                with selectors.DefaultSelector() as wait:
+                    wait.register(process.stdout, selectors.EVENT_READ)
+                    if not wait.select(15):
+                        raise TimeoutError("no initial sample")
+                expected = json.loads(process.stdout.readline())
+                if addresses is not None and addresses != expected:
+                    raise ValueError(f"disagrees with {addresses}")
+                addresses = expected
+            except (OSError, ValueError) as error:
+                if not recovering:
+                    raise RuntimeError(f"{name} failed its initial probe") from error
+                print(name, "cannot verify continuity during recovery", error, flush=True)
+                bad.add(name)
         print("serving", addresses, flush=True)
         yield
     finally:
-        bad = []
         for name, process in jobs.items():
-            output, _ = process.communicate("q", timeout=22)
-            print(name, output.strip(), flush=True)
-            if process.returncode or not output or any(
-                data["sent"] != data["ok"] or not data["ok"] for data in json.loads(output).values()
-            ):
-                bad.append(name)
-        if bad:
-            raise RuntimeError(f"interrupted service on {bad}")
+            try:
+                if not finish(name, process):
+                    bad.add(name)
+            except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
+                print(name, "probe failed", error, flush=True)
+                bad.add(name)
+    if bad:
+        raise RuntimeError(f"interrupted or unverified service on {sorted(bad)}")

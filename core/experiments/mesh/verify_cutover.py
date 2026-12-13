@@ -113,13 +113,15 @@ def digest(path):
         return hashlib.file_digest(src, "sha256").hexdigest()
 
 
-def persist(path, data):
+def persist(path, data, *, executable=False):
     if path.exists():
         if path.read_bytes() != data:
             raise RuntimeError(f"attempt changed at {path.name}")
         return
     tmp = path.with_suffix(".writing")
     tmp.write_bytes(data)
+    if executable:
+        tmp.chmod(0o700)
     for entry in [tmp, path.parent]:
         fd = os.open(entry, os.O_RDONLY)
         try:
@@ -160,7 +162,7 @@ fi
 test "$(cat "$1/attempt")" = "$2"
 test ! -e "$1/decision.json"
 """, self.attempt)
-        self.stage(BINARY, "ctl", (self.operator / "ctl").read_text())
+        self.stage(self.operator / "supervisor", "ctl", (self.operator / "ctl").read_text())
         self.stage(DAEMON, "candidate", self.wanted())
         if (self.operator / self.id).exists():
             self.unchanged()
@@ -236,11 +238,19 @@ test ! -e "$1/decision.json"
             raise RuntimeError(f"{self.node['name']} changed workload, key or dataset")
 
 
+def supervisor(operator):
+    pinned = operator / "supervisor"
+    if digest(pinned) != (operator / "ctl").read_text():
+        raise RuntimeError("operator binary changed")
+    return pinned
+
+
 def operator_command(operator, mode):
-    subprocess.run([BINARY, mode, operator], check=True)
-    subprocess.run([BINARY, mode, operator], check=True)
+    binary = supervisor(operator)
+    subprocess.run([binary, mode, operator], check=True)
+    subprocess.run([binary, mode, operator], check=True)
     opposite = "abort" if mode == "commit" else "commit"
-    refused = subprocess.run([BINARY, opposite, operator], capture_output=True)
+    refused = subprocess.run([binary, opposite, operator], capture_output=True)
     if not refused.returncode or b"decision is final" not in refused.stderr:
         raise RuntimeError("operator could reverse a durable decision")
     print("operator", mode, "is final", flush=True)
@@ -249,10 +259,13 @@ def operator_command(operator, mode):
 def stage(servers, operator):
     if (operator / "decision.json").exists():
         raise ValueError("use resume")
-    persist(operator / "candidate", digest(DAEMON).encode())
-    persist(operator / "ctl", digest(BINARY).encode())
+    if not (operator / "supervisor").exists():
+        persist(operator / "ctl", digest(BINARY).encode())
+        persist(operator / "supervisor", BINARY.read_bytes(), executable=True)
+    if not (operator / "candidate").exists():
+        persist(operator / "candidate", digest(DAEMON).encode())
     (operator / "receipts").mkdir(exist_ok=True)
-    customer = json.loads(subprocess.check_output([BINARY, "init", operator]))
+    customer = json.loads(subprocess.check_output([supervisor(operator), "init", operator]))
     parallel(Participant.start_attempt, servers)
     peers = dict(parallel(Participant.pin, servers))
     if len(servers) != len(peers):
@@ -260,6 +273,7 @@ def stage(servers, operator):
     plan = json.dumps(dict(customer=customer, peers=peers))
     persist(operator / "plan.json", plan.encode())
     parallel(lambda s: s.write("plan.json", plan), servers)
+    persist(operator / "staged", digest(operator / "plan.json").encode())
 
 
 def freeze(servers):
@@ -311,12 +325,16 @@ def rehearsal(run, backend, operator, args):
     if args.action == "resume" and not decision.exists():
         raise ValueError("no decision yet, abort or complete preparation")
     if not decision.exists():
-        stage(servers, operator)
+        if args.action == "abort" and (operator / "staged").exists():
+            if digest(operator / "plan.json") != (operator / "staged").read_text():
+                raise ValueError("the cancellation plan changed")
+        else:
+            stage(servers, operator)
         if args.action == "stage":
             return
     elif args.action in ["prepare", "stage"]:
         raise ValueError("decision is final, use resume")
-    with observe(servers, project):
+    with observe(servers, project, recovering=decision.exists() or args.action == "abort"):
         if not decision.exists() and args.action in ["prepare", "switch"]:
             freeze(servers)
             if args.action == "prepare":

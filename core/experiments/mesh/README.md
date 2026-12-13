@@ -167,9 +167,9 @@ The publication model reorders owner changes, disconnects, withdraws a copy,
 and restarts with a partial view. Its controls disable the hash, forget the last
 version or drop a protection on disconnection. Tests also reopen old catalogs,
 redeliver withdrawals, race two declarations and resume after process death.
-The restart model interleaves four edits with one rollback of either store.
-It checks that a sequence never names different data. Rebuilding an interrupted
-batch from current rows or checking only the counters breaks that property.
+The restart model interleaves four edits with a partial restore of the catalog
+or the Waypost tables. Splitting the transaction or checking only the counters
+allows the same sequence to name different data.
 
 ## Live Incus switch
 
@@ -212,6 +212,9 @@ rehearse restart --attempt 2
 ```
 
 Use a quiet fixture. Finish deployments and transfers before preparing.
+Staging pins a copy of the supervisor beside the private decision journal.
+Each guest keeps its own verified candidate. Rebuilding the checkout leaves
+both available for cancellation and recovery. Keep the whole directory.
 The supervisor gates socket activation and the old daemon through systemd,
 stops Corrosion with restart disabled and checks the frozen files again
 before every activation. The first attempt proves cancellation, including
@@ -220,7 +223,10 @@ Once the commit is durable, use `resume`. Reverting that decision could let
 the old authority and the new authority diverge. Keep the legacy database
 and original binary through the rehearsal. Use `rehearse check` to check the
 active digest. The restart check repeats the simultaneous DNS and mesh
-restart on every participant under continuous DNS and HTTP probes. A new `verify-cluster update` would install a different daemon.
+restart on every participant under continuous DNS and HTTP probes. A failed
+probe prevents a new switch. Cancellation and recovery continue and report
+the gap in measurements afterward. A new `verify-cluster update` would
+install a different daemon.
 
 This experiment requires a pinned group of existing servers. It refuses to
 change membership, version, backup destination or sealing keys. The local
