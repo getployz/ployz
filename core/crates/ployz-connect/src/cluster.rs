@@ -12,9 +12,8 @@ use ployz_core::{
     EnsureContainerRequest, EnvironmentValues, ForgetRequest, Forgotten, IngressDoorsSet,
     InspectRequest, InspectStorageRequest, LeaveRequest, Left, ListContainersRequest,
     ListImagesRequest, ListMachinesRequest, ListVolumesRequest, ListedProjection, LiveServices,
-    LocalMachineRemoved, MACHINE_STORAGE_OBSERVATION_CAPABILITY, Machine, MachineFailure,
-    MachineId, MachineImages, MachineLabelKey, MachineName, MachineObservation,
-    MachineStorageObservation, MachineSuccess, MachineTarget, MachineUpdate, NameMatches,
+    LocalMachineRemoved, Machine, MachineFailure, MachineId, MachineImages, MachineLabelKey,
+    MachineName, MachineObservation, MachineSuccess, MachineTarget, MachineUpdate, NameMatches,
     ObservedDataLoss, ObservedVolume, OpaquePayload, PartialResult, PrivateAccessSet,
     REMOVE_VOLUME_EXACT_CAPABILITY, RUNTIME_CHANGES_CAPABILITY, RemoveVolumeRequest,
     RemoveVolumesRequest, Rpc, RpcError, RpcErrorCode, RuntimeChangesRequest,
@@ -859,8 +858,16 @@ impl Client {
             .into_iter()
             .filter(|machine| machine.invites_rpc())
             .map(|machine| async move {
-                if let Some(storage) =
-                    observe_machine_storage(self.clone(), machine.machine.id).await
+                let target = MachineTarget::from(&machine.machine.id);
+                let read = self.call_shared::<op::Inspect>(
+                    InspectRequest {
+                        include_storage: true,
+                        ..Default::default()
+                    },
+                    Call::once().to(&target),
+                );
+                if let Ok(Ok(reply)) = tokio::time::timeout(observe_read_timeout(), read).await
+                    && let Some(storage) = reply.storage
                 {
                     machine.storage = Some(storage);
                 }
@@ -1745,40 +1752,6 @@ fn volumes_lost(inventory: VolumeInventory) -> Vec<DataLoss> {
 
 fn server_did_not_respond(name: &MachineName) -> RpcError {
     RpcError::unavailable(format!("Server {name} did not respond"))
-}
-
-async fn observe_machine_storage(
-    client: Client,
-    machine_id: MachineId,
-) -> Option<MachineStorageObservation> {
-    let target = MachineTarget::from(&machine_id);
-    let observation = async {
-        let description = client
-            .call_shared::<op::DescribeContract>(
-                DescribeContractRequest {},
-                Call::once().to(&target),
-            )
-            .await
-            .ok()?;
-        if !description.supports(MACHINE_STORAGE_OBSERVATION_CAPABILITY) {
-            return None;
-        }
-        client
-            .call_shared::<op::Inspect>(
-                InspectRequest {
-                    include_storage: true,
-                    ..Default::default()
-                },
-                Call::once().to(&target),
-            )
-            .await
-            .ok()?
-            .storage
-    };
-    tokio::time::timeout(observe_read_timeout(), observation)
-        .await
-        .ok()
-        .flatten()
 }
 
 async fn list_volumes_on_machine(
