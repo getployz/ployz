@@ -19,7 +19,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{REVOKED, refusal, revoked};
+use super::{ProvenStream, REVOKED, refusal, revoked};
 use ipnet::Ipv4Net;
 
 use crate::machine::{Call, Caller, LocalMachine, LocalMachineError, LocalMachineRecord};
@@ -31,16 +31,12 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 /// is revoked, or `shutdown`.
 pub(super) async fn serve(
     connection: Connection,
+    stream: ProvenStream,
     local: LocalMachine,
     mut records: watch::Receiver<Arc<LocalMachineRecord>>,
     shutdown: CancellationToken,
 ) {
-    let Some((remote, (send, recv))) = (tokio::select! {
-        () = shutdown.cancelled() => return connection.close(VarInt::from_u32(0), b"shutdown"),
-        proven = super::authenticate(&connection) => proven,
-    }) else {
-        return connection.close(super::CLIENT_REFUSED, b"management access refused");
-    };
+    let remote = stream.client;
     let record = records.borrow_and_update().clone();
     // A pending candidate may only negotiate; tunnels are operational.
     if !record.accepts_management_client(&remote) {
@@ -69,37 +65,23 @@ pub(super) async fn serve(
         }
     };
     relay(
-        connection,
-        (send, recv),
-        &local,
-        records,
-        remote,
-        &record,
-        &bound,
-        shutdown,
+        connection, stream, &local, records, &record, &bound, shutdown,
     )
     .await;
     // `relay` dropped every socket the tunnel opened before it returned.
     bound.stopped(crate::machine::Seen::Joined);
 }
 
-/// Open the tunnel `bound` ties to `remote` and relay it until either side ends it, the key
-/// is revoked or its work ended, or `shutdown`, closing `connection` with why.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one admitted tunnel's parts, borrowed from `serve`"
-)]
 async fn relay(
     connection: Connection,
-    (send, recv): (iroh::endpoint::SendStream, iroh::endpoint::RecvStream),
+    ProvenStream { client, send, recv }: ProvenStream,
     local: &LocalMachine,
     records: watch::Receiver<Arc<LocalMachineRecord>>,
-    remote: ployz_core::ClientKey,
     record: &LocalMachineRecord,
     bound: &crate::machine::Bound,
     shutdown: CancellationToken,
 ) {
-    let revoked = revoked(records, remote);
+    let revoked = revoked(records, client);
     tokio::pin!(revoked);
     let opened = tokio::select! {
         () = &mut revoked => return connection.close(REVOKED, b"revoked"),
