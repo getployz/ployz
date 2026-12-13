@@ -91,12 +91,7 @@ impl Edit {
             let Some(sealed) = seal(secret)? else {
                 continue;
             };
-            let Some(slot) = found.origin.slot(&mut self.changes) else {
-                return Err(refuse(error::internal(
-                    "A secret's place in the edit moved",
-                )));
-            };
-            *slot = found.secret.sealed(&sealed);
+            *found.origin.slot(&mut self.changes).map_err(&refuse)? = found.secret.sealed(&sealed);
         }
         Ok(())
     }
@@ -129,12 +124,8 @@ impl Edit {
             let Some(variables::SealedGenerated { sealed, public }) = seal(secret)? else {
                 continue;
             };
-            let Some(slot) = found.origin.slot(&mut self.changes) else {
-                return Err(refuse(error::internal(
-                    "A secret's place in the edit moved",
-                )));
-            };
-            *slot = found.secret.sealed(&sealed, public.as_deref());
+            *found.origin.slot(&mut self.changes).map_err(&refuse)? =
+                found.secret.sealed(&sealed, public.as_deref());
         }
         Ok(())
     }
@@ -255,14 +246,27 @@ impl Edit {
     /// # Errors
     /// What the Store refuses in an edit that holds `{"secret": "…"}`, or in a
     /// variable's value that holds one.
-    fn plaintext_secrets(&self) -> Result<Vec<Found>, RpcError> {
-        let holds = self.changes.iter().any(|change| match change {
-            Change::Set { value, .. } | Change::Patch { value, .. } => {
-                variables::holds_secret_text(value)
-            }
+    fn plaintext_secrets(&self) -> Result<Vec<Found<variables::NewSecret>>, RpcError> {
+        self.secrets(variables::holds_secret_text, variables::new_secret)
+    }
+
+    fn generated_secrets(&self) -> Result<Vec<Found<variables::NewGeneratedSecret>>, RpcError> {
+        self.secrets(
+            variables::holds_generated_secret,
+            variables::new_generated_secret,
+        )
+    }
+
+    fn secrets<T>(
+        &self,
+        holds: fn(&Value) -> bool,
+        parse: fn(&VariableKey, &Value) -> Result<Option<T>, RpcError>,
+    ) -> Result<Vec<Found<T>>, RpcError> {
+        let present = self.changes.iter().any(|change| match change {
+            Change::Set { value, .. } | Change::Patch { value, .. } => holds(value),
             Change::Unset { .. } | Change::Rename { .. } => false,
         });
-        if !holds {
+        if !present {
             return Ok(Vec::new());
         }
         let mut found = Vec::new();
@@ -272,10 +276,10 @@ impl Edit {
             else {
                 continue;
             };
-            if !variables::holds_secret_text(value) {
+            if !holds(value) {
                 continue;
             }
-            let Some(secret) = variables::new_secret(key, value)? else {
+            let Some(secret) = parse(key, value)? else {
                 continue;
             };
             found.push(Found {
@@ -287,54 +291,12 @@ impl Edit {
         }
         Ok(found)
     }
-
-    fn generated_secrets(&self) -> Result<Vec<FoundGenerated>, RpcError> {
-        let holds = self.changes.iter().any(|change| match change {
-            Change::Set { value, .. } | Change::Patch { value, .. } => {
-                variables::holds_generated_secret(value)
-            }
-            Change::Unset { .. } | Change::Rename { .. } => false,
-        });
-        if !holds {
-            return Ok(Vec::new());
-        }
-        let mut found = Vec::new();
-        for (path, step, origin) in expand_from(&self.changes)? {
-            let (Some(Target::Variable(key)), Step::Set(value), Some(origin)) =
-                (path.target(), &step, origin)
-            else {
-                continue;
-            };
-            if !variables::holds_generated_secret(value) {
-                continue;
-            }
-            let Some(secret) = variables::new_generated_secret(key, value)? else {
-                continue;
-            };
-            found.push(FoundGenerated {
-                service: path.settings_of()?.clone(),
-                key: key.clone(),
-                secret,
-                origin,
-            });
-        }
-        Ok(found)
-    }
 }
 
-/// A generated secret request the Store reads from an edit, and where the edit holds it.
-struct FoundGenerated {
+struct Found<T> {
     service: ServiceName,
     key: VariableKey,
-    secret: variables::NewGeneratedSecret,
-    origin: Origin,
-}
-
-/// A new secret's plain text the Store reads from an edit, and where the edit holds it.
-struct Found {
-    service: ServiceName,
-    key: VariableKey,
-    secret: variables::NewSecret,
+    secret: T,
     origin: Origin,
 }
 
@@ -347,17 +309,23 @@ enum Origin {
 }
 
 impl Origin {
-    fn slot<'changes>(&self, changes: &'changes mut [Change]) -> Option<&'changes mut Value> {
-        match self {
-            Self::Set(change) => match changes.get_mut(*change)? {
-                Change::Set { value, .. } => Some(value),
-                Change::Patch { .. } | Change::Unset { .. } | Change::Rename { .. } => None,
+    fn slot<'changes>(
+        &self,
+        changes: &'changes mut [Change],
+    ) -> Result<&'changes mut Value, RpcError> {
+        let slot = match self {
+            Self::Set(change) => match changes.get_mut(*change) {
+                Some(Change::Set { value, .. }) => Some(value),
+                _ => None,
             },
-            Self::Env(change, key) => match changes.get_mut(*change)? {
-                Change::Patch { value, .. } => value.get_mut("env")?.get_mut(key),
-                Change::Set { .. } | Change::Unset { .. } | Change::Rename { .. } => None,
+            Self::Env(change, key) => match changes.get_mut(*change) {
+                Some(Change::Patch { value, .. }) => {
+                    value.get_mut("env").and_then(|env| env.get_mut(key))
+                }
+                _ => None,
             },
-        }
+        };
+        slot.ok_or_else(|| error::internal("A secret's place in the edit moved"))
     }
 }
 

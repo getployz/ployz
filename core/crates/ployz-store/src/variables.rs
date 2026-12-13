@@ -934,11 +934,15 @@ pub(crate) fn unset(
 /// field, whatever its other fields and however deep, whether or not [`set`] takes
 /// it.
 pub fn holds_secret_text(value: &Value) -> bool {
+    contains_secret(value, holds_text)
+}
+
+fn contains_secret(value: &Value, matches: fn(&Value) -> bool) -> bool {
     match value {
         Value::Object(fields) => fields.iter().any(|(field, value)| {
-            (field == "secret" && holds_text(value)) || holds_secret_text(value)
+            (field == "secret" && matches(value)) || contains_secret(value, matches)
         }),
-        Value::Array(items) => items.iter().any(holds_secret_text),
+        Value::Array(items) => items.iter().any(|value| contains_secret(value, matches)),
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => false,
     }
 }
@@ -955,14 +959,9 @@ fn holds_text(value: &Value) -> bool {
 /// Whether `value` holds a generated secret request (`{"secret": {"generate": true}}`),
 /// anywhere in the JSON value.
 pub(crate) fn holds_generated_secret(value: &Value) -> bool {
-    match value {
-        Value::Object(fields) => fields.iter().any(|(field, value)| {
-            (field == "secret" && matches!(SecretInput::of(value), Some(SecretInput::Generate(_))))
-                || holds_generated_secret(value)
-        }),
-        Value::Array(items) => items.iter().any(holds_generated_secret),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => false,
-    }
+    contains_secret(value, |field| {
+        matches!(SecretInput::of(field), Some(SecretInput::Generate(_)))
+    })
 }
 
 /// A generated secret request, as [`set`] reads it from a value, and the exported
