@@ -199,6 +199,25 @@ async fn every_supervisor_start_waits_for_the_real_boot_pass_and_asks_peers_firs
         gate.clear_to_restart(&other, &old_copy(), || async { PeersSay::NoAnswer })
             .await
     );
+
+    let interrupted = birth(23);
+    let waiting = tokio::time::timeout(
+        Duration::from_secs(1),
+        gate.clear_to_restart(&interrupted, &old_copy(), std::future::pending),
+    )
+    .await;
+    assert!(waiting.is_err());
+    assert!(
+        !gate
+            .clear_to_restart(&interrupted, &old_copy(), || async {
+                PeersSay::Skipped(vec![Listing {
+                    holder: machine('b'),
+                    line: StepDigest::of("later confirmation"),
+                }])
+            })
+            .await,
+        "interrupted peer check allowed a skipped writer to restart"
+    );
 }
 
 #[tokio::test(start_paused = true)]

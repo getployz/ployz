@@ -41,9 +41,13 @@ impl BootGate {
         if LocalMachine::held_back(birth, own) {
             return false;
         }
-        if asked.insert(birth.clone()) && matches!(ask().await, PeersSay::Skipped(_)) {
-            LocalMachine::hold_back(birth, own);
-            return false;
+        if !asked.contains(birth) {
+            let answer = ask().await;
+            asked.insert(birth.clone());
+            if matches!(answer, PeersSay::Skipped(_)) {
+                LocalMachine::hold_back(birth, own);
+                return false;
+            }
         }
         true
     }
