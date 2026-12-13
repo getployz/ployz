@@ -214,7 +214,7 @@ struct Session {
     admin: AdminClient,
     inputs: ProjectionInputs,
     addresses: Vec<(ployz_core::MachineId, ployz_core::ManagementAddress)>,
-    version: Vec<i64>,
+    version: Option<Vec<i64>>,
 }
 
 impl Session {
@@ -226,17 +226,17 @@ impl Session {
             .into_iter()
             .map(|m| (m.id, m.management_address()))
             .collect();
-        let mut inputs = ProjectionInputs::new(spec.machine);
-        let version = store.stamp().await?;
-        inputs.load(load_snapshot(&store).await?);
         let mut session = Self {
             admin: AdminClient::new(spec.mesh.sample.clone()),
             store,
-            inputs,
+            inputs: ProjectionInputs::new(spec.machine),
             addresses,
-            version,
+            version: None,
         };
         session.update_paths().await;
+        while session.version.is_none() {
+            session.reload().await?;
+        }
         Ok(session)
     }
 
@@ -275,27 +275,29 @@ impl Session {
     }
 
     async fn reload(&mut self) -> Result<bool, CorrosionError> {
-        let current = self.store.stamp().await?;
-        if self.version == current {
+        let version = self.store.stamp().await?;
+        if self.version.as_ref() == Some(&version) {
             return Ok(false);
         }
-        let snapshot = load_snapshot(&self.store).await?;
-        // Discard a superseded read so a slow query cannot restore a withdrawn answer.
-        if current != self.store.stamp().await? {
+        let Some(snapshot) = self.snapshot_at(&version).await? else {
             return Ok(false);
-        }
-        self.version = current;
+        };
+        self.version = Some(version);
         Ok(self.inputs.load(snapshot))
     }
-}
-async fn load_snapshot(replicated: &ReplicatedStore) -> Result<Snapshot, CorrosionError> {
-    let (kept, containers, cluster) = replicated.dns_snapshot().await?;
-    Ok(Snapshot {
-        observations: containers.observations,
-        incomplete: containers.incomplete_ids.into_iter().collect(),
-        cluster,
-        kept,
-    })
+
+    async fn snapshot_at(&self, version: &[i64]) -> Result<Option<Snapshot>, CorrosionError> {
+        let (kept, containers, cluster) = self.store.dns_snapshot().await?;
+        if self.store.stamp().await? != version {
+            return Ok(None);
+        }
+        Ok(Some(Snapshot {
+            observations: containers.observations,
+            incomplete: containers.incomplete_ids.into_iter().collect(),
+            cluster,
+            kept,
+        }))
+    }
 }
 
 struct Files {
