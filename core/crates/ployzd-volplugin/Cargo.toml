@@ -9,7 +9,6 @@ repository.workspace = true
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 bollard = { version = "0.21.0", features = ["json_data_content"] }
 chrono = { version = "0.4.41", default-features = false, features = ["clock"] }
-fs2 = "0.4.3"
 futures-util = { version = "0.3.34", features = ["sink"] }
 http = "1.4.0"
 hyper = { version = "1.11.0", features = ["http1", "server"] }

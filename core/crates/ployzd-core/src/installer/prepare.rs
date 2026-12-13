@@ -195,11 +195,11 @@ fn lock(paths: &InstallPaths, wait: Wait) -> Result<Option<File>, Error> {
     nix::fcntl::fcntl(file.as_raw_fd(), FcntlArg::F_SETFD(FdFlag::empty()))
         .map_err(|errno| io(errno.into()))?;
     match wait {
-        Wait::Yes => fs2::FileExt::lock_exclusive(&file).map_err(io)?,
-        Wait::No => match fs2::FileExt::try_lock_exclusive(&file) {
+        Wait::Yes => file.lock().map_err(io)?,
+        Wait::No => match file.try_lock() {
             Ok(()) => {}
-            Err(error) if error.kind() == fs2::lock_contended_error().kind() => return Ok(None),
-            Err(error) => return Err(io(error)),
+            Err(fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(fs::TryLockError::Error(error)) => return Err(io(error)),
         },
     }
     Ok(Some(file))

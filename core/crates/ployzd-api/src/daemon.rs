@@ -1,7 +1,6 @@
 //! Local Machine daemon lifecycle.
 
 use std::{
-    fs::File,
     io,
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
@@ -94,7 +93,7 @@ pub struct Daemon {
     observe: Option<JoinHandle<()>>,
     /// systemd runs this daemon, so a restart can ask it for one.
     supervised: bool,
-    _socket_lock: File,
+    _socket_lock: ployzd_volplugin::filesystem::ProcessLock,
     #[cfg(test)]
     builds_cleaned: watch::Receiver<bool>,
 }

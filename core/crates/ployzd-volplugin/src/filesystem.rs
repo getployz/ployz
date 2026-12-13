@@ -1,6 +1,6 @@
 use std::{
     fs, io,
-    os::unix::fs::{MetadataExt, chown},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, chown},
     path::Path,
 };
 
@@ -10,6 +10,37 @@ use ployz_core::private_fs::{Durability, Replace, TempName, replace_file};
 pub const MACHINE_API_SOCKET_MODE: u32 = 0o660;
 /// Mode of the Ployz runtime and data directories.
 pub const PLOYZ_DIR_MODE: u32 = 0o750;
+
+/// A single process owns this claim. A child between fork and exec can
+/// hold a duplicate descriptor when its parent releases the claim.
+#[derive(Debug)]
+pub struct ProcessLock(fs::File);
+
+impl ProcessLock {
+    /// Returns None when another process owns the file.
+    ///
+    /// # Errors
+    /// Returns any failure to open or lock the file.
+    pub fn claim(path: impl AsRef<Path>, mode: u32) -> io::Result<Option<Self>> {
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(mode)
+            .open(path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Self(file))),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(error)) => Err(error),
+        }
+    }
+}
+
+impl Drop for ProcessLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
 
 /// The file [`atomic_write`] writes before it renames it over `path`.
 #[must_use]
@@ -56,7 +87,23 @@ fn group_gid(name: &str) -> Option<u32> {
 mod tests {
     use std::{fs, os::unix::fs::MetadataExt as _};
 
-    use super::{atomic_write, temporary_path};
+    use super::{ProcessLock, atomic_write, temporary_path};
+
+    #[test]
+    fn a_childs_duplicate_descriptor_cannot_block_a_daemon_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("socket.lock");
+        let claim = || ProcessLock::claim(&path, 0o600).unwrap();
+        let owner = claim().unwrap();
+        let inherited = owner.0.try_clone().unwrap();
+        assert!(claim().is_none());
+        drop(owner);
+        let successor = claim().expect("the owner has finished");
+        drop(inherited);
+        assert!(claim().is_none());
+        drop(successor);
+        assert!(claim().is_some());
+    }
 
     #[test]
     fn an_atomic_write_replaces_the_file_at_its_mode_and_reuses_a_stale_sibling_temporary() {

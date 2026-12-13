@@ -239,10 +239,10 @@ impl PoolStorage {
         let waited = POOL_LOCK_WAIT;
         let until = tokio::time::Instant::now() + waited;
         loop {
-            match fs2::FileExt::try_lock_exclusive(&lock) {
+            match lock.try_lock() {
                 Ok(()) => return Ok(lock),
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                Err(error) => {
+                Err(fs::TryLockError::WouldBlock) => {}
+                Err(fs::TryLockError::Error(error)) => {
                     return Err(format!(
                         "could not lock Machine Pool mutations through {}: {error}",
                         lock_path.display(),
