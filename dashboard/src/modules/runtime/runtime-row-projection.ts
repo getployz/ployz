@@ -7,6 +7,8 @@ import {
   runtimeCertificateRecordSchema,
   runtimeContainerRowSchema,
   runtimeMachineRowSchema,
+  runtimeRowAfter,
+  runtimeRowKey,
   runtimeVolumeCopySchema,
   type RuntimeRow,
   type RuntimeRowOp,
@@ -157,21 +159,12 @@ export function rowOpsForBrowser(ops: readonly RowOp[], derived: () => MachineDe
   });
 }
 
-/**
- * The browser's rows after `ops`, applied to `rows`: what a tab that attaches now is sent as its snapshot. A put or a
- * delete replaces the key's row; an incomplete mark keeps the last good one.
- */
+/** Keep the snapshot a new tab receives when it attaches to the hub. */
 export function applyBrowserOps(rows: Map<string, RuntimeRow>, ops: readonly RuntimeRowOp[]) {
   for (const op of ops) {
-    const key = `${op.kind}:${op.key}`;
-    if (op.op === "put") {
-      // SAFETY: a put's kind tags its row, as the op schema pairs them.
-      rows.set(key, { kind: op.kind, key: op.key, incomplete: false, row: op.row } as RuntimeRow);
-    } else if (op.op === "del") {
-      rows.delete(key);
-    } else {
-      const held = rows.get(key);
-      rows.set(key, held === undefined ? { kind: op.kind, key: op.key, incomplete: true, row: null } : { ...held, incomplete: true });
-    }
+    const key = runtimeRowKey(op);
+    const next = runtimeRowAfter(op, rows.get(key));
+    if (next === undefined) rows.delete(key);
+    else rows.set(key, next);
   }
 }

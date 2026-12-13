@@ -245,6 +245,18 @@ export const runtimeRowOpSchema = Schema.Union([
 
 export type RuntimeRowOp = typeof runtimeRowOpSchema.Type;
 
+/** The hub snapshot and each tab keep the same last good row through an incomplete observation. */
+export function runtimeRowAfter(op: RuntimeRowOp, held: RuntimeCollectionRow | undefined): RuntimeRow | undefined {
+  if (op.op === "del") return undefined;
+  if (op.op === "put") {
+    const { op: _op, ...value } = op;
+    return { ...value, incomplete: false };
+  }
+  return held === undefined || held.kind === "status"
+    ? { kind: op.kind, key: op.key, incomplete: true, row: null }
+    : { ...held, incomplete: true };
+}
+
 /** What the runtime events stream sends, by event name. A snapshot's rows land at the `ready` after them. */
 export const runtimeEventSchemas = {
   "runtime.snapshot": Schema.Struct({ rows: Schema.Array(runtimeRowSchema), at: Schema.NullOr(Schema.String) }),
@@ -318,24 +330,15 @@ function createRuntimeRows(organizationSlug: string, scope: CollectionScope) {
       written.set(key, value);
     };
     return {
-      current,
       put,
       apply(op: RuntimeRowOp) {
         const key = runtimeRowKey(op);
         const held = current(key);
-        switch (op.op) {
-          case "put":
-            // SAFETY: a put's kind tags its row, as the op schema pairs them.
-            put({ kind: op.kind, key: op.key, incomplete: false, row: op.row } as RuntimeRow);
-            return;
-          case "del":
-            if (held === undefined) return;
-            sync.write({ type: "delete", key });
-            written.set(key, null);
-            return;
-          case "incomplete":
-            // SAFETY: the row held under this key has the op's kind.
-            put((held === undefined ? { kind: op.kind, key: op.key, incomplete: true, row: null } : { ...held, incomplete: true }) as RuntimeRow);
+        const next = runtimeRowAfter(op, held);
+        if (next !== undefined) put(next);
+        else if (held !== undefined) {
+          sync.write({ type: "delete", key });
+          written.set(key, null);
         }
       },
     };
