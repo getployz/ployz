@@ -1,4 +1,3 @@
-"""Sample actual DNS and Caddy listeners on a running verify-server fixture."""
 from contextlib import contextmanager
 import json
 import selectors

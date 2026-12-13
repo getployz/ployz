@@ -84,8 +84,6 @@ fn identity(db: &Connection) -> Result<String> {
     Ok(db.query_row("SELECT id FROM local", [], |row| row.get(0))?)
 }
 
-/// Build exactly the database the pilot will open. A malformed row must
-/// prevent a receipt while the operator can still abort.
 pub(crate) fn stage(db: &Connection, plan: &Plan, owner: &str) -> Result<()> {
     db.execute_batch(SCHEMA)?;
     db.execute_batch(
@@ -375,8 +373,6 @@ pub fn backup_key(generation: u64, digest: RecordDigest) -> String {
     format!("{BUCKET}{generation:020}/{digest}")
 }
 
-// Admission stays with the Machine that took the signed offer. Its signer
-// may have been removed since. Bind its accepted record to this Cluster.
 fn check_bucket(db: &Connection, name: &str, reg: &Register) -> Result<()> {
     let Some(Cell::Text(text)) = &reg.value else {
         bail!("an installed backup record cannot be withdrawn")

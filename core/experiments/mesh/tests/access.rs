@@ -1,4 +1,3 @@
-//! A disposable founder uses Ployz's actual key approval, removal and persistent Machine record.
 use anyhow::{Context, Result};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey, endpoint::presets};
@@ -59,7 +58,6 @@ fn founder(dir: &Path, passkey: &SecretKey) -> Result<(LocalMachine, SealingPubl
     ))
 }
 
-// A software authenticator answers exactly the Ployz device prompt in this isolated test.
 fn approval(
     local: &LocalMachine,
     cluster: SealingPublicKey,

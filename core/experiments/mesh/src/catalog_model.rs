@@ -1,5 +1,3 @@
-//! Any fragments may be delayed or redelivered, including an entire old snapshot
-//! after a newer withdrawal. The install step is one SQLite transaction.
 use super::{Applied, Entries, Summary, assess, hash};
 use stateright::{Checker, HasDiscoveries, Model, Property};
 use std::collections::BTreeSet;

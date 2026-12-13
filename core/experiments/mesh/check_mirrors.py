@@ -1,4 +1,3 @@
-"""Cross-check 0.x mirror ownership in a disposable verify-server project."""
 import ipaddress
 import json
 from pathlib import Path

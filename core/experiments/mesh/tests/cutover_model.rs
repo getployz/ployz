@@ -1,6 +1,3 @@
-//! Two Machines, a single supervised decision journal, arbitrary lost replies,
-//! restarts and partition order. A prepared Machine has frozen its old writers.
-//! Replacing or restoring a journal is outside this model.
 use stateright::{Checker, HasDiscoveries, Model, Property};
 use std::collections::BTreeSet;
 

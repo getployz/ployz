@@ -1,7 +1,5 @@
-//! A single database commits a new head and the owner's changed entries.
-//! An interrupted transaction exposes its previous state or its new state.
-//! Model a partial restore of either table as a fault. Restoring the entire
-//! database needs a supervised change of identity.
+//! Restoring an entire database can rewind both counters together. That requires
+//! a supervised identity change and is outside this partial-restore model.
 use stateright::{Checker, HasDiscoveries, Model, Property};
 use std::collections::BTreeSet;
 

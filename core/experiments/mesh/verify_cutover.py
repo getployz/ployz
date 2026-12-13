@@ -15,8 +15,6 @@ ROOT = "/var/lib/ployz/mesh"
 DAEMON = CORE / "target/debug/ployzd"
 parallel = VERIFY["parallel"]
 
-# Only the two units that can run the old writer are frozen. Serving units keep
-# their existing sockets and processes. Persist the guard before issuing votes.
 GATE = r"""
 cd "$1"
 test "$(cat attempt)" = "$2"
