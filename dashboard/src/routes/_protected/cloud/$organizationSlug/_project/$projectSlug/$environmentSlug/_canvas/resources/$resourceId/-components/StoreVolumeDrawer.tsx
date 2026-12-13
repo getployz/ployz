@@ -213,11 +213,11 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
           </TabsList>
           <TabsContent value="mirrors" className="mt-3 min-h-0 flex-1 overflow-clip">
             <TabBody>
-              <VolumeRestore key={volume.id} organizationSlug={organizationSlug} environment={environment} volume={volume} volumes={volumes} gate={operateGate} />
-              {managed && where !== null ? <VolumeRecovery key={volume.id} organizationSlug={organizationSlug} environment={environment} volumeId={volume.id} places={where}
+              <VolumeRestore key={`restore:${volume.id}`} organizationSlug={organizationSlug} environment={environment} volume={volume} volumes={volumes} gate={operateGate} />
+              {managed && where !== null ? <VolumeRecovery key={`recovery:${volume.id}`} organizationSlug={organizationSlug} environment={environment} volumeId={volume.id} places={where}
                 servers={storageServers} stage={stageFailover} unstage={undoRestore} gate={operateGate} volumeName={volume.name} service={recoveryService(volume, volumes)} deploy={deployAfter}
                 place={`${diff.environment.project}/${diff.environment.name}`} /> : null}
-              {managed ? <VolumeMirrors key={volume.id} organizationSlug={organizationSlug} volumeName={volume.name} places={places} servers={storageServers}
+              {managed ? <VolumeMirrors key={`mirrors:${volume.id}`} organizationSlug={organizationSlug} volumeName={volume.name} places={places} servers={storageServers}
                 addMirror={{ run: (to) => actions.addMirror.mutateAsync(to).then(() => undefined), pending: actions.addMirror.isPending }}
                 removeGate={removeMirrorGate}
                 removeMirror={{
@@ -254,9 +254,9 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
               </SettingsSection>
               {removing ? <SettingsSection id="mounts" title="Mounts">
                   <SettingsEmpty title="Removed on next deploy." />
-                </SettingsSection> : <StoreVolumeMounts key={volume.id} resourceId={volume.id} organizationSlug={organizationSlug} environment={environment}
+                </SettingsSection> : <StoreVolumeMounts key={`mounts:${volume.id}`} resourceId={volume.id} organizationSlug={organizationSlug} environment={environment}
                   services={services} volumes={volumes} diff={diff} replicas={replicasOf} split={split} />}
-              <StoreVolumeDanger key={volume.id} state={state} params={params} version={diff.version} environmentId={diff.environment.id} volumes={volumes} />
+              <StoreVolumeDanger key={`danger:${volume.id}`} state={state} params={params} version={diff.version} environmentId={diff.environment.id} volumes={volumes} />
             </TabBody>
           </TabsContent>
         </Tabs>
