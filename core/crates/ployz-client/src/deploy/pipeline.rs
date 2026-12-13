@@ -604,9 +604,20 @@ pub async fn plan_namespace(
         Some(Rows::Read(view)) => crate::image::ImageHints::of(view),
         Some(Rows::Unsupported | Rows::Unread(_)) | None => crate::image::ImageHints::unread(),
     };
-    let (mut snapshot, reads) =
-        Box::pin(read_live(client, machines, intent, rows.as_ref())).await?;
-    snapshot.failover_holds = holds;
+    let mut snapshot = DeploySnapshot {
+        machines,
+        failover_holds: holds,
+        capacity: Some(BTreeMap::new()),
+        ..DeploySnapshot::default()
+    };
+    if intent
+        .target
+        .iter()
+        .any(|spec| spec.volume_graph().has_mounted_provisioned_volume())
+    {
+        Box::pin(recover_pools(client, &mut snapshot)).await;
+    }
+    let reads = Box::pin(read_live(client, &mut snapshot, intent, rows.as_ref())).await?;
     let roster = uncovered(&snapshot, rows.as_ref(), pruning_through);
     let gaps = !snapshot.prune_unread.is_empty()
         || snapshot.listing_gaps().next().is_some()
@@ -796,36 +807,31 @@ fn late_gaps(
     gaps
 }
 
-async fn read_live(
-    client: &mut Client,
-    mut machines: Vec<MachineObservation>,
-    intent: &DeployIntent,
-    rows: Option<&Rows>,
-) -> Result<(DeploySnapshot, Reads), DeployError> {
-    // Import recovery must precede Docker volume reads, whose plugin Get needs the Pool.
-    let mut storage_capacity = BTreeMap::new();
-    if intent
-        .target
-        .iter()
-        .any(|spec| spec.volume_graph().has_mounted_provisioned_volume())
-    {
-        let inspected = client.inspect_storage(&machines).await;
-        storage_capacity.extend(
-            inspected
-                .successes
-                .into_iter()
-                .map(|s| (s.machine_id, Ok(s.value))),
-        );
-        storage_capacity.extend(
+async fn recover_pools(client: &Client, snapshot: &mut DeploySnapshot) {
+    let inspected = client.inspect_storage(&snapshot.machines).await;
+    snapshot.storage_capacity = inspected
+        .successes
+        .into_iter()
+        .map(|s| (s.machine_id, Ok(s.value)))
+        .chain(
             inspected
                 .failures
                 .into_iter()
                 .map(|f| (f.machine_id, Err(f.error))),
-        );
-        client.observe_machine_storage(&mut machines).await;
-    }
-    let down_with_full_disk = client.down_with_full_disk(&machines).await;
-    let holders = required_listings(rows, intent, &machines);
+        )
+        .collect();
+    client.observe_machine_storage(&mut snapshot.machines).await;
+}
+
+async fn read_live(
+    client: &Client,
+    data: &mut DeploySnapshot,
+    intent: &DeployIntent,
+    rows: Option<&Rows>,
+) -> Result<Reads, DeployError> {
+    let machines = &data.machines;
+    data.down_with_full_disk = client.down_with_full_disk(machines).await;
+    let holders = required_listings(rows, intent, machines);
     let (required, other): (Vec<_>, Vec<_>) = machines.iter().cloned().partition(|machine| {
         !machine.invites_rpc()
             || holders
@@ -855,13 +861,6 @@ async fn read_live(
         })
         .buffer_unordered(MAX_IN_FLIGHT)
         .boxed();
-    let mut data = DeploySnapshot {
-        machines,
-        storage_capacity,
-        down_with_full_disk,
-        capacity: Some(BTreeMap::new()),
-        ..DeploySnapshot::default()
-    };
     // A queued request gets no opportunity to answer during the previous batch.
     // Stop at the first quiet interval or the original RPC deadline.
     let batches = u32::try_from(pending.len().div_ceil(MAX_IN_FLIGHT)).unwrap_or(u32::MAX);
@@ -890,7 +889,7 @@ async fn read_live(
         data.extend(read);
     }
     data.prune_unread = pending;
-    Ok((data, reads))
+    Ok(reads)
 }
 
 fn required_listings(

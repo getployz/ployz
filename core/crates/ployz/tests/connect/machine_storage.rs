@@ -166,7 +166,15 @@ async fn machine_ls_does_not_warn_when_every_daemon_matches() {
 async fn deploy_preview_observes_storage_before_refusing_a_stateless_explicit_target() {
     let mut service = storage_service(true);
     service.storage = ployz_core::MachineStorageObservation::Stateless;
+    let descriptions = service.describe_outcomes.clone();
     let (mut client, server, _) = connected_client(service).await;
+    descriptions
+        .lock()
+        .unwrap()
+        .push_back(super::support::DescribeOutcome::Status(
+            tonic::Status::unavailable("description temporarily unavailable"),
+        ));
+
     let requested: RequestedServiceSpec = serde_json::from_value(serde_json::json!({
         "name": "api",
         "mode": { "mode": "replicated", "replicas": 1 },
