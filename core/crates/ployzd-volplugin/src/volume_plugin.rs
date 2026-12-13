@@ -114,7 +114,7 @@ struct MountResponse {
 /// The listener the plugin serves and, when it bound the path itself, its claim on it.
 #[derive(Debug)]
 pub struct PluginSocket {
-    pub claim: Option<fs::File>,
+    pub claim: Option<crate::filesystem::ProcessLock>,
     pub listener: StdUnixListener,
 }
 

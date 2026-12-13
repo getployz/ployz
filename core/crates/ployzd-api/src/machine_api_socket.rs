@@ -1,20 +1,19 @@
 //! The Machine API Unix socket: its claim lock and its listener.
 
 use std::{
-    fs::{self, File},
-    io,
+    fs, io,
     os::unix::{fs::PermissionsExt, net::UnixListener},
     path::Path,
 };
 
 use ployzd_volplugin::{
-    filesystem::{MACHINE_API_SOCKET_MODE, PLOYZ_DIR_MODE, set_ployz_group},
+    filesystem::{MACHINE_API_SOCKET_MODE, PLOYZ_DIR_MODE, ProcessLock, set_ployz_group},
     socket_activation::{claim_socket_path, inherited_unix_listener, remove_stale_socket},
 };
 
 /// The claim lock on the Machine API socket path and the listener it serves.
 pub(crate) struct MachineApiSocket {
-    pub(crate) lock: File,
+    pub(crate) lock: ProcessLock,
     pub(crate) listener: UnixListener,
 }
 
@@ -39,7 +38,7 @@ impl MachineApiSocket {
     }
 }
 
-fn claim_socket(path: &Path) -> io::Result<File> {
+fn claim_socket(path: &Path) -> io::Result<ProcessLock> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "socket path has no parent"))?;

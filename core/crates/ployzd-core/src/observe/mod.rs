@@ -20,15 +20,13 @@ mod signal;
 pub mod unit;
 
 use std::{
-    fs,
-    fs::File,
-    io,
+    fs, io,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
+use crate::filesystem::ProcessLock;
 use bollard::Docker;
-use fs2::FileExt;
 use layout::StoreRoot;
 
 const LEGACY_LOG_STORE: &str = "ployz-observe";
@@ -87,20 +85,12 @@ fn remove_legacy_log_store(docker_root: &Path) {
     }
 }
 
-fn lock_store(store: &StoreRoot) -> io::Result<File> {
+fn lock_store(store: &StoreRoot) -> io::Result<ProcessLock> {
     layout::create_store_dir(store.base())?;
-    // Never truncated: the claim on the data dir takes an empty lock for observe's, and a
-    // file of someone else's under its name must reach the claim as it was.
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(store.base().join(layout::LOCK_FILE))?;
-    lock.try_lock_exclusive().map_err(|error| {
+    ProcessLock::claim(store.base().join(layout::LOCK_FILE), 0o666)?.ok_or_else(|| {
         io::Error::new(
-            error.kind(),
+            io::ErrorKind::WouldBlock,
             "another ployzd observe is already running on this Machine",
         )
-    })?;
-    Ok(lock)
+    })
 }

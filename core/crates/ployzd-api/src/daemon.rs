@@ -1,6 +1,6 @@
 //! Local Machine daemon lifecycle.
 
-use std::{fs::File, io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use futures_util::FutureExt as _;
 use ployz_core::{
@@ -83,7 +83,7 @@ pub struct Daemon {
     observe: Option<JoinHandle<()>>,
     /// systemd runs this daemon, so a restart can ask it for one.
     supervised: bool,
-    _socket_lock: File,
+    _socket_lock: ployzd_volplugin::filesystem::ProcessLock,
     #[cfg(test)]
     builds_cleaned: watch::Receiver<bool>,
 }

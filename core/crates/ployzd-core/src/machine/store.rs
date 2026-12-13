@@ -40,7 +40,7 @@ pub struct LocalMachineStore {
     pub(super) data_dir: PathBuf,
     pub(super) run_dir: PathBuf,
     record: LocalMachineRecord,
-    _lock: File,
+    _lock: crate::filesystem::ProcessLock,
     // Lock order: admission, then publication/ingress/Docker. Record mutations queue
     // on the record owner and take no lock of their own.
     // Reset waits for admitted operations, including Docker streams with no total deadline.
@@ -200,13 +200,6 @@ impl Drop for PreparedReset {
     }
 }
 
-impl Drop for LocalMachineStore {
-    fn drop(&mut self) {
-        // A concurrently forked child can briefly inherit the flock before exec closes the fd.
-        let _ = fs2::FileExt::unlock(&self._lock);
-    }
-}
-
 /// A store opened by the daemon. A reset that stopped before clearing the data
 /// directory comes back as [`Opened::Resetting`], so the caller removes what
 /// still runs from that directory before it is deleted.
@@ -259,19 +252,8 @@ impl LocalMachineStore {
         claim_data_dir(&data_dir)?;
         fs::create_dir_all(&data_dir)?;
         fs::set_permissions(&data_dir, fs::Permissions::from_mode(0o711))?;
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .open(data_dir.join(LOCK_FILE_NAME))?;
-        fs2::FileExt::try_lock_exclusive(&lock).map_err(|error| {
-            if error.kind() == io::ErrorKind::WouldBlock {
-                StoreError::AlreadyRunning(data_dir.clone())
-            } else {
-                StoreError::Io(error)
-            }
-        })?;
+        let lock = crate::filesystem::ProcessLock::claim(data_dir.join(LOCK_FILE_NAME), 0o600)?
+            .ok_or_else(|| StoreError::AlreadyRunning(data_dir.clone()))?;
         let record = match fs::read(path(&data_dir)) {
             Ok(data) => vet_device_slots(&data_dir, serde_json::from_slice(&data)?)?,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
