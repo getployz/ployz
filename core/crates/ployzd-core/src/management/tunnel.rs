@@ -64,53 +64,31 @@ pub(super) async fn serve(
             );
         }
     };
-    relay(
-        connection, stream, &local, records, &record, &bound, shutdown,
-    )
-    .await;
-    // `relay` dropped every socket the tunnel opened before it returned.
-    bound.stopped(crate::machine::Seen::Joined);
-}
-
-async fn relay(
-    connection: Connection,
-    ProvenStream { client, send, recv }: ProvenStream,
-    local: &LocalMachine,
-    records: watch::Receiver<Arc<LocalMachineRecord>>,
-    record: &LocalMachineRecord,
-    bound: &crate::machine::Bound,
-    shutdown: CancellationToken,
-) {
-    let revoked = revoked(records, client);
-    tokio::pin!(revoked);
-    let opened = tokio::select! {
-        () = &mut revoked => return connection.close(REVOKED, b"revoked"),
-        () = bound.ended() => return connection.close(REVOKED, b"revoked"),
-        () = shutdown.cancelled() => return connection.close(VarInt::from_u32(0), b"shutdown"),
-        opened = tokio::time::timeout(OPEN_TIMEOUT, open(send, recv, record, local)) => opened
-            .unwrap_or(Err(TunnelError::Timeout)),
-    };
-    let (target, mut tcp, mut stream) = match opened {
-        Ok(opened) => opened,
-        Err(reason) => {
-            let reason = reason.to_string();
-            return connection.close(VarInt::from_u32(TUNNEL_FAILED), reason.as_bytes());
+    let relay = async {
+        let opening = open(stream.send, stream.recv, &record, &local);
+        let (target, mut tcp, mut channel) = tokio::time::timeout(OPEN_TIMEOUT, opening)
+            .await
+            .map_err(|_| TunnelError::Timeout)??;
+        bound.name(format!("a port-forward tunnel to {target}"));
+        if let Err(error) = tokio::io::copy_bidirectional(&mut tcp, &mut channel).await {
+            tracing::debug!(error = %ployz_core::error_chain::inline(&error), "tunnel ended");
         }
+        Ok::<_, TunnelError>((tcp, channel))
     };
-    bound.name(format!("a port-forward tunnel to {target}"));
     tokio::select! {
-        () = &mut revoked => connection.close(REVOKED, b"revoked"),
+        () = revoked(records, remote) => connection.close(REVOKED, b"revoked"),
         () = bound.ended() => connection.close(REVOKED, b"revoked"),
         () = shutdown.cancelled() => connection.close(VarInt::from_u32(0), b"shutdown"),
-        copied = tokio::io::copy_bidirectional(&mut tcp, &mut stream) => {
-            if let Err(error) = copied {
-                tracing::debug!(error = %ployz_core::error_chain::inline(&error), "tunnel ended");
+        result = relay => match result {
+            Err(reason) => connection.close(VarInt::from_u32(TUNNEL_FAILED), reason.to_string().as_bytes()),
+            Ok((_tcp, channel)) => {
+                // QUIC close can discard bytes the peer hasn't acknowledged.
+                let _ = tokio::time::timeout(OPEN_TIMEOUT, channel.writer().stopped()).await;
+                connection.close(VarInt::from_u32(0), b"tunnel closed");
             }
-            // Wait for the peer to hold the final bytes before the close discards them.
-            let _ = tokio::time::timeout(OPEN_TIMEOUT, stream.writer().stopped()).await;
-            connection.close(VarInt::from_u32(0), b"tunnel closed");
-        }
+        },
     }
+    bound.stopped(crate::machine::Seen::Joined);
 }
 
 /// Only the founder records the Cluster network locally; a joined Machine reads it from
