@@ -941,7 +941,6 @@ export const createCloseFinishedVolumeRun = (inngest: PloyzInngest, runEffect: E
   );
 
 export const createRunVolume = lifecycle.createRun;
-export const createCancelVolumeRun = lifecycle.createCancel;
 export const createCloseStaleVolumeRuns = lifecycle.createSweep;
 export const createVolumeRunFunctions = (inngest: PloyzInngest) =>
   [...lifecycle.createFunctions(inngest), createCloseFinishedVolumeRun(inngest)] as const;

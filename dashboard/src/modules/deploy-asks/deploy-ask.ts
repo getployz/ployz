@@ -50,16 +50,6 @@ export const standing = (
   return taken === undefined ? { status: "discarded", by: null, at: null } : { status: "discarded", by: stagerName(taken.by), at: taken.at };
 };
 
-const VIA_LABEL = {
-  local_mcp: "Local MCP",
-  remote_mcp: "Remote MCP",
-  cli: "CLI",
-  ci: "CI",
-  dashboard: "Ployz agent",
-} satisfies Record<AgentVia, string>;
-
-export const viaLabel = (via: AgentVia) => VIA_LABEL[via];
-
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
 const reasonText = (reason: DeployAskReason, environment: string) => {

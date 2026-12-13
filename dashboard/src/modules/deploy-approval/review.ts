@@ -12,12 +12,6 @@ type Reviewed = Pick<StoreReview, "effects"> & Partial<Pick<StoreReview, "diff" 
 /** A full Deploy that also removes every other Service its Environment runs, which only the Servers can name. */
 export const prunes = (review: Reviewed) => review.diff !== undefined && review.prunes === true;
 
-/** Why a pruning Deploy couldn't check every Server: the ones large packets don't reach. Null when it doesn't say. */
-export function droppedLine(review: Reviewed) {
-  if (!prunes(review) || review.dropped === undefined || review.dropped.length === 0) return null;
-  return `Couldn't check every server: large packets to ${review.dropped.join(", ")} are dropped on the mesh path`;
-}
-
 const destroys = {
   removes_service: { verb: "Removes", noun: "service", after: "" },
   deletes_volume: { verb: "Deletes", noun: "volume", after: ". Not recoverable." },

@@ -92,9 +92,6 @@ export const ChannelPointer = Schema.Union([
 ]);
 export type ChannelPointer = typeof ChannelPointer.Type;
 
-/** The installer's unscoped pointer: the only place a newer major line shows. */
-export const NEWEST_RELEASE = { channel: "stable", line: null } as const satisfies ChannelPointer;
-
 export function newerReleaseLine(line: string | null, newest: string | null) {
   const newestLine = newest === null ? null : releaseLine(newest);
   if (line === null || newest === null || newestLine === null || newestLine === line) return null;
@@ -322,9 +319,6 @@ export function upgradeProblem(attempt: {
 export const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 const details = (evidence: EndEvidence) => evidence.error ?? evidence.stage ?? null;
-
-export const newestAttempt = (latest: readonly LatestUpgrade[]) => latest.reduce<LatestUpgrade | null>((found, row) =>
-  found === null || Date.parse(row.startedAt) > Date.parse(found.startedAt) ? row : found, null);
 
 export type ServersUpgradeLine =
   | { readonly kind: "current"; readonly release: string }
