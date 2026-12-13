@@ -34,7 +34,7 @@ pub use store::{LocalMachineStore, StoreError};
 pub use local_machine::PeerInspect;
 pub use local_machine::{
     Admit, AdmittedBy, AdmittedSpec, BackupError, Call, Caller, KeyChangeHeld, RecoveryError,
-    RuntimeTelemetry, Scope, SealingError,
+    Scope, SealingError,
 };
 pub use local_machine::{
     Bound, Cause, Error as LocalMachineError, LocalMachine, LogUnavailable, Recheck, Seen, Tie,

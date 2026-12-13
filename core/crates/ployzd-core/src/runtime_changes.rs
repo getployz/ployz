@@ -17,9 +17,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::{Stream, StreamExt};
 use ployz_core::authority::{Signed, Timestamp, join::JoinApproval};
 use ployz_core::{
-    Heard, Machine, MachineId, MachineObservation, MachineRow, ManagementAddress,
-    MembershipObservation, OpaquePayload, Row, RowKind, RowOp, RuntimeChange,
-    RuntimeChangesRequest, RuntimeOutbox, RuntimeRows,
+    Heard, Machine, MachineId, MachineRow, ManagementAddress, OpaquePayload, Row, RowKind, RowOp,
+    RuntimeChange, RuntimeChangesRequest, RuntimeOutbox, RuntimeRows, synthesize_membership,
 };
 use tokio::sync::{Notify, mpsc, watch};
 use tokio_stream::wrappers::ReceiverStream;
@@ -27,8 +26,11 @@ use tokio_util::sync::CancellationToken;
 use tonic::Status;
 
 use crate::{
-    corrosion::{Error, ReplicatedObservations, ReplicatedStore, RuntimeSnapshot, Subscription},
-    machine::{LocalMachine, RuntimeTelemetry},
+    corrosion::{
+        Error, MembershipStates, ReplicatedObservations, ReplicatedStore, RuntimeSnapshot,
+        Subscription,
+    },
+    machine::LocalMachine,
     runtime_probe,
 };
 
@@ -76,7 +78,7 @@ impl RuntimeChanges {
                 store,
                 sample: move || {
                     let local = local.clone();
-                    async move { local.runtime_telemetry().await }
+                    async move { local.membership_states().await.ok() }
                 },
                 ticks: telemetry_ticks(),
                 probe_interval: runtime_probe::PROBE_INTERVAL,
@@ -188,7 +190,7 @@ impl Producer {
     ) -> Result<Arc<Self>, Error>
     where
         S: Fn() -> SFut + Send + 'static,
-        SFut: Future<Output = Option<RuntimeTelemetry>> + Send + 'static,
+        SFut: Future<Output = Option<MembershipStates>> + Send + 'static,
         T: Stream<Item = ()> + Send + 'static,
         P: Fn(ManagementAddress) -> PFut + Send + 'static,
         PFut: Future<Output = bool> + Send + 'static,
@@ -319,7 +321,7 @@ impl Shared {
         &mut self,
         machines: &ReplicatedObservations<Machine, MachineId>,
         mut tables: BTreeMap<RowKind, Vec<RowOp>>,
-        telemetry: Option<&RuntimeTelemetry>,
+        telemetry: Option<&MembershipStates>,
         heard: &runtime_probe::Heard,
         peers: &watch::Sender<Vec<(MachineId, ManagementAddress)>>,
     ) {
@@ -373,15 +375,15 @@ fn opened_approvals<'a>(
 fn machine_rows(
     snapshot: &ReplicatedObservations<Machine, MachineId>,
     entry: &MachineId,
-    telemetry: Option<&RuntimeTelemetry>,
+    telemetry: Option<&MembershipStates>,
     heard: &runtime_probe::Heard,
     opened: &BTreeMap<MachineId, OpenedApproval>,
 ) -> (Vec<RowOp>, Vec<(MachineId, ManagementAddress)>) {
-    let machines = snapshot.observations.clone();
-    let observed = match telemetry {
-        Some(telemetry) => telemetry.overlay(machines, entry),
-        None => unavailable_machine_observations(machines, entry),
-    };
+    let observed = synthesize_membership(
+        snapshot.observations.clone(),
+        entry,
+        telemetry.unwrap_or(&MembershipStates::new()),
+    );
     let mut ops = Vec::with_capacity(observed.len() + snapshot.incomplete_ids.len());
     let mut probed = Vec::new();
     for observation in observed {
@@ -420,24 +422,6 @@ fn machine_rows(
         key: id.to_string(),
     }));
     (ops, probed)
-}
-
-/// The Machines with no admin sample: the entry is Up and every other Machine Unknown.
-fn unavailable_machine_observations(
-    machines: Vec<Machine>,
-    entry: &MachineId,
-) -> Vec<MachineObservation> {
-    machines
-        .into_iter()
-        .map(|machine| {
-            let membership = if &machine.id == entry {
-                MembershipObservation::Up
-            } else {
-                MembershipObservation::Unknown
-            };
-            MachineObservation::new(machine, membership)
-        })
-        .collect()
 }
 
 /// One stream on `producer`: its snapshot, then its outbox as fast as the client takes it.
