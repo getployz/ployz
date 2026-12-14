@@ -17,8 +17,8 @@ host-builder = { max-threads = 1 }
 
 [[profile.default.overrides]]
 filter = """
-package(ployzd) & (
-  test(/^build::tests::/)
+package(ployzd-api) & (
+  test(/^build_tests::/)
   | test(=daemon::tests::startup_recovers_an_abandoned_builder_without_a_build_request)
 )
 | binary_id(ployz-build::killed_build)
