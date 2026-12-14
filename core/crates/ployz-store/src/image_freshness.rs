@@ -28,6 +28,7 @@ pub struct ImageFreshness {
     /// Cloud's last answer is older than it keeps one, or it has none: Cloud asks the
     /// registry again before it answers.
     pub stale: bool,
+    pub auto_update: bool,
 }
 
 /// The digest a tag pointed to, `sha256:…`, when Cloud last asked its registry, and
@@ -102,6 +103,7 @@ pub(crate) fn images(
                 .map(|(_, digest)| digest.to_owned())
         });
         let latest = observation(tx, organization, image)?;
+        let auto_update = crate::policy::load(tx, environment, &service.id)?.follow_tag;
         images.push(ImageFreshness {
             service: crate::scope::service_name(service)?,
             id: service.id.clone(),
@@ -111,6 +113,7 @@ pub(crate) fn images(
                 .as_ref()
                 .is_none_or(|latest| now() - latest.checked_at > STALE_AFTER_SECS),
             latest,
+            auto_update,
         });
     }
     Ok(images)

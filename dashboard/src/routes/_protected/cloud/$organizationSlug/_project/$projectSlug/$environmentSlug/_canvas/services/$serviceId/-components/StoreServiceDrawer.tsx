@@ -49,6 +49,7 @@ import { ServiceCommandField } from "./ServiceCommandField";
 import { StorePreDeployCommand, StoreStartAfter, StoreStartCommand } from "./StoreCommandFields";
 import { HealthcheckSettings } from "./HealthcheckField";
 import { StoreSourceRunning, StoreSourceStrip } from "./StoreSourceStrip";
+import { stagedUpdate } from "#/modules/config-store/store-freshness";
 import { DeployVersionDialog, StoreBranchField, StoreDockerfileField, StorePreferredBuilderField, useRepositoryRef } from "./StoreGitFields";
 import { useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
 import { admitDeploy } from "#/modules/config-store/admit-deploy";
@@ -779,6 +780,7 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
           : <span className={kind === "image" ? "truncate font-mono" : "truncate"} title={change ? deployed : undefined}>{value}</span>}
         hint={connecting ? "Connects on your next deploy." : (
           <StoreSourceRunning organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id}
+            staged={stagedUpdate(state.changes.get("update")?.after)}
             fallback={state.service.template ? `From the ${templateLabel(state.service.template, state.catalog)} template.` : undefined} />
         )}
         tone={connecting ? "new" : change ? "changed" : undefined}
@@ -842,8 +844,9 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
           </DropdownMenu>
         </>} />
     </SettingsList>
-    {change || state.changes.has("source") || state.changes.has("branch") ? null : (
-      <StoreSourceStrip organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id} />
+    {change || ["source", "branch", "update"].some((name) => state.changes.has(name)) || state.service.rollout ? null : (
+      <StoreSourceStrip organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id}
+        onUpdate={(update) => void state.set("update", update)} />
     )}
     {kind === "repository" ? (
       <>

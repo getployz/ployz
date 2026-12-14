@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, type RefObject, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
@@ -31,8 +31,6 @@ import type { DeployChoice, DeployReview } from "./useStoreChangeActions";
  */
 export const BottomBarSlot = createContext<HTMLElement | null>(null);
 
-export const OpenReview = createContext<RefObject<(() => void) | null>>({ current: null });
-
 const DEPLOYED_SHOWS_MS = 6_000;
 /** Far more Deployments than one bar shows, so the oldest ids it forgets are long ended. */
 const WATCHED_LIMIT = 100;
@@ -48,7 +46,6 @@ type BottomBarProps = {
   totalChanges: number;
   /** What the bar counts as changes: edits not yet saved. Defaults to `totalChanges`. */
   stagedChanges?: number;
-  moves?: number;
   waits?: ReviewProps["waits"];
   /** The latest Save when it is all there is to deploy: part of it is neither applied nor shipped by a Deploy in flight, which may ship the rest. */
   undeployedSave?: number | null;
@@ -105,7 +102,6 @@ export function BottomBar({
   groups,
   totalChanges,
   stagedChanges = totalChanges,
-  moves = 0,
   waits,
   undeployedSave = null,
   ranNothingSave = null,
@@ -135,7 +131,6 @@ export function BottomBar({
 }: BottomBarProps) {
   const slot = useContext(BottomBarSlot);
   const dock = useContext(AgentDock);
-  const opener = useContext(OpenReview);
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const [open, setOpen] = useState(false);
   const [typed, setMessage] = useState<string | null>(null);
@@ -220,11 +215,6 @@ export function BottomBar({
     setOpen(true);
   }
 
-  useEffect(() => {
-    opener.current = openReview;
-    return () => { opener.current = null; };
-  });
-
   const navigate = useNavigate();
   const linked = useSearch({ strict: false, select: (search) => search.details === true });
   useEffect(() => {
@@ -253,7 +243,7 @@ export function BottomBar({
     return () => document.removeEventListener("keydown", deployOnShiftEnter);
   });
 
-  const subject = toDeploy(stagedChanges > 0 || undeployedSave === null ? stagedChanges + moves : 0, undeployedSave, ranNothingSave !== null && ranNothingSave === undeployedSave, active);
+  const subject = toDeploy(stagedChanges > 0 || undeployedSave === null ? stagedChanges : 0, undeployedSave, ranNothingSave !== null && ranNothingSave === undeployedSave, active);
   // With only a Save left to deploy, Discard all returns to that Save: nothing would change.
   const nothingToDiscard = subject.kind === "save";
   const counted = countedWords(subject);

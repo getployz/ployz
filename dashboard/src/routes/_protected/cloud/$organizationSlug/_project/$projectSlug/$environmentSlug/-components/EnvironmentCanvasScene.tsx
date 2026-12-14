@@ -2,7 +2,7 @@ import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { effectiveVolumes } from "#/modules/config-store/store-volumes";
 import { replicaCount } from "#/modules/config-store/volume-sharing";
 import { CANVAS_FIT_VIEW, CANVAS_MIN_ZOOM } from "./canvas/constants";
-import { Suspense, memo, useMemo, useRef, useState } from "react";
+import { Suspense, memo, useMemo, useState } from "react";
 import type { SettingRow } from "@ployz/sdk";
 import {
   Background,
@@ -23,7 +23,7 @@ import { CanvasInspectorOverlay } from "./CanvasInspectorOverlay";
 import { selectedNodeIdFromMatches } from "./useCanvasInspectorSelection";
 import { LOADING_NODE, canvasNodeTypes } from "./canvas/canvas-node-types";
 import { useStorePendingNodes } from "#/modules/config-store/store-pending";
-import { BottomBarSlot, OpenReview } from "./canvas/BottomBar";
+import { BottomBarSlot } from "./canvas/BottomBar";
 import { CanvasFlow, CanvasSsrShell } from "./canvas/CanvasFlow";
 import { buildScopedServiceEdges } from "./canvas/group-layout";
 import { arrivingNodes, buildStoreNodes, canvasPlacements, volumeTrays } from "./canvas/nodes";
@@ -234,7 +234,6 @@ export function EnvironmentCanvasScene() {
   });
   const canvasKey = `${organizationSlug}/${projectSlug}/${environmentSlug}`;
   const [bottomBarSlot, setBottomBarSlot] = useState<HTMLElement | null>(null);
-  const openReview = useRef<(() => void) | null>(null);
 
   const canvas = useMemo(() => (
     <>
@@ -247,13 +246,11 @@ export function EnvironmentCanvasScene() {
 
   return (
     <RuntimeLensProvider organizationSlug={organizationSlug}>
-    <OpenReview.Provider value={openReview}>
     <BottomBarSlot.Provider value={bottomBarSlot}>
     <CanvasInspectorOverlay canvas={canvas}>
       <StoreRenameLock className="h-full"><Outlet /></StoreRenameLock>
     </CanvasInspectorOverlay>
     </BottomBarSlot.Provider>
-    </OpenReview.Provider>
     </RuntimeLensProvider>
   );
 }

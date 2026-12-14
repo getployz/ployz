@@ -142,6 +142,7 @@ fn an_image_service_shows_every_setting_with_its_default() {
             "web.startCommand",
             "web.stopGracePeriod",
             "web.stopSignal",
+            "web.update",
             "web.updateOrder",
         ]
     );
@@ -169,6 +170,7 @@ fn an_image_service_shows_every_setting_with_its_default() {
             { "path": "web.stopGracePeriod", "value": 30, "default": 30, "apply": "staged" },
             { "path": "web.stopSignal", "value": null, "default": null, "apply": "staged" },
             { "path": "web.template", "value": null, "default": null, "apply": "immediate" },
+            { "path": "web.update", "value": null, "default": null, "apply": "staged" },
             { "path": "web.updateOrder", "value": null, "default": null, "apply": "staged" },
             { "path": "web.autoDeploy", "value": false, "default": false, "apply": "immediate" },
         ])
@@ -198,7 +200,7 @@ fn the_whole_environment_shows_only_what_is_set_unless_all() {
         ..EnvironmentQuery::default()
     };
     let all = store.read(&who, &query).unwrap();
-    assert_eq!(all.settings.len(), 21);
+    assert_eq!(all.settings.len(), 22);
     assert_eq!(get(&store, &who, Some("web.cpuLimit")).settings.len(), 1);
 }
 
@@ -226,6 +228,9 @@ fn every_setting_round_trips_get_patch_get() {
         }
         if name == "registryCredential" {
             continue; // Needs a stored credential first: see tests/registry.rs.
+        }
+        if name == "update" {
+            continue; // A version of what the Service runs: see tests/image_pin.rs.
         }
         values.insert(name.clone(), setting["examples"][0].clone());
     }
@@ -768,6 +773,7 @@ fn wrong_paths_and_values_name_the_fix() {
             "stopGracePeriod",
             "stopSignal",
             "template",
+            "update",
             "updateOrder",
             "repository",
             "branch",

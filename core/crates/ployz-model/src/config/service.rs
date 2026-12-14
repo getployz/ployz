@@ -80,6 +80,22 @@ pub struct AuthoredServiceConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub template: Option<ServiceTemplate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub update: Option<ServiceUpdate>,
+}
+
+/// A version of a Service's source newer than the one it runs: an image Service's tag at
+/// another digest (`sha256:…`), or a Git Service's branch at another commit. It moves
+/// nothing once something else replaces `from`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceUpdate {
+    pub to: String,
+    /// What the Service ran when it was picked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub from: Option<String>,
 }
 
 /// Which Service Template, and which version and variant of it, a Service was created from.

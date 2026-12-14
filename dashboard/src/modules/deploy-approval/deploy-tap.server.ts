@@ -96,6 +96,15 @@ type TapInput = {
   readonly at?: AdmitDeploy["at"];
 };
 
+function splitTag(plan: PlanView, signs: ReadonlySet<string>): string | null {
+  const versions = new Map<string, Set<string>>();
+  for (const spec of (plan.target ?? []).filter((spec) => signs.has(spec.name) && !spec.container.image.includes("@sha256:"))) {
+    const tag = spec.container.image;
+    versions.set(tag, new Set([...versions.get(tag) ?? [], plan.pins?.[spec.name]?.image ?? ""]));
+  }
+  return [...versions].find(([, pinned]) => pinned.size > 1)?.[0] ?? null;
+}
+
 export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor: Actor, input: TapInput) {
   // The Store holds the read to an Environment-bound token's own Environment.
   const access = yield* requireAccess(actor, input.organizationSlug, "changes:deploy", "store");
@@ -114,11 +123,16 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
     if (refusal !== null) return { kind: "refused", message: refusal } satisfies DeployPlan;
   }
   const signs = new Set(unsigned.filter((entry) => entry.needs === "version").map((entry) => entry.service));
-  const tags = signs.size < unsigned.length ? [] : (plan.target ?? []).filter((spec) => signs.has(spec.name))
-    .map((spec) => spec.container.image).filter((image) => !image.includes("@sha256:"));
+  const signsEvery = signs.size === unsigned.length;
+  const pickedPins = signsEvery ? Object.entries(plan.pins ?? {}).filter(([name]) => signs.has(name)).map(([, pin]) => pin) : [];
+  const tagsToLookUp = signsEvery ? (plan.target ?? []).filter((spec) => signs.has(spec.name) && plan.pins?.[spec.name] === undefined)
+    .map((spec) => spec.container.image).filter((image) => !image.includes("@sha256:")) : [];
+  const split = signsEvery ? splitTag(plan, signs) : null;
+  if (split !== null) return { kind: "refused", message: `Services on ${split} would run different versions of it. Update each of them, or deploy them one at a time.` } satisfies DeployPlan;
   const signer = input.classify === true ? null : actor.userId;
-  const pins = signer === null || tags.length === 0 ? Effect.succeed([])
-    : Fiber.join(yield* Effect.forkScoped(pinImageDigests([...new Set(tags)])));
+  const looked = signer === null || tagsToLookUp.length === 0 ? Effect.succeed([])
+    : Fiber.join(yield* Effect.forkScoped(pinImageDigests([...new Set(tagsToLookUp)])));
+  const pins = looked.pipe(Effect.map((images) => [...images, ...pickedPins]));
   // The Store keeps each Service's last approved version with its Sealed values, so support never reads it. A Store that
   // can't say leaves each Service with nothing to compare with, so every mount of existing data asks.
   const parents = signs.size === 0 || access.kind === "support" ? Effect.succeed({}) : callStore(access.organization.id, actor.userId, {

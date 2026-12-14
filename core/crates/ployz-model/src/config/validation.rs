@@ -189,6 +189,7 @@ impl AuthoredServiceConfig {
             managed_hostnames,
             build,
             template,
+            update,
         } = self;
         let ServiceSettingInput::After(after) = ServiceSettingInput::After(after).normalized()?
         else {
@@ -269,6 +270,9 @@ impl AuthoredServiceConfig {
         else {
             variant_changed()
         };
+        if let Some(update) = &update {
+            update_versions(&source, update)?;
+        }
         let ServiceSettingInput::StartCommand(start_command) =
             ServiceSettingInput::StartCommand(start_command).normalized()?
         else {
@@ -318,8 +322,35 @@ impl AuthoredServiceConfig {
             managed_hostnames,
             build,
             template,
+            update,
         })
     }
+}
+
+fn update_versions(source: &ServiceSource, update: &ServiceUpdate) -> Result<(), ConfigError> {
+    let (version, expected): (fn(&str) -> bool, &str) = match source {
+        ServiceSource::Image { .. } => (
+            |text| crate::ImageDigest::parse(text).is_ok(),
+            "an image digest, sha256: and 64 hex digits",
+        ),
+        ServiceSource::Git { .. } => (
+            |text| crate::is_lower_hex(text, 40),
+            "a commit, 40 lowercase hex digits",
+        ),
+        ServiceSource::Empty { .. } | ServiceSource::ImageFrom { .. } => {
+            return Err(ConfigError::at(
+                "update",
+                "Only an image or Git Service takes an update.",
+            ));
+        }
+    };
+    if std::iter::once(&update.to)
+        .chain(&update.from)
+        .all(|text| version(text))
+    {
+        return Ok(());
+    }
+    Err(ConfigError::at("update", format!("expected {expected}")))
 }
 
 fn variant_changed() -> ! {

@@ -27,8 +27,9 @@ export function StoreAutoDeploy({ state }: { state: StoreService }) {
   const hint = paused === "unsigned" ? "Starts with your next deploy."
     : paused === "uncovered" ? WAITS[state.source]
     : (state.source === "git" && row.note) || FOLLOWS[state.source];
+  const label = state.source === "image" ? "Auto-update" : "Auto-deploy";
   return (
-    <CommitSwitchRow id="setting-autoDeploy" label="Auto-deploy" ariaLabel="Auto-deploy" hint={hint}
+    <CommitSwitchRow id="setting-autoDeploy" label={label} ariaLabel={label} hint={hint}
       checked={settingText(row.value ?? row.default) === "true"} onCommit={(next) => state.set("autoDeploy", next)} />
   );
 }

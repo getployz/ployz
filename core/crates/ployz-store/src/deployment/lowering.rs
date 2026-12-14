@@ -1255,6 +1255,7 @@ pub(super) fn built(config: &ServiceConfig) -> ServiceConfig {
         ServiceSource::Git { .. } | ServiceSource::Empty { .. } | ServiceSource::ImageFrom { .. }
     ) {
         config.settings.source = ServiceSource::pending(&config.settings.private_dns);
+        config.settings.update = None;
     }
     config
 }

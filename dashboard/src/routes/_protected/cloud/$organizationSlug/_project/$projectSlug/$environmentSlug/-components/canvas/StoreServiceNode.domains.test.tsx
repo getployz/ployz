@@ -9,6 +9,7 @@ import { asTestDouble } from "#/lib/test-double";
 import * as runtime from "#/providers/runtime-provider";
 import * as uptime from "#/modules/uptime/uptime.queries";
 import * as views from "#/modules/config-store/store-view.queries";
+import * as freshness from "#/modules/config-store/store-freshness";
 import * as removal from "../../_canvas/services/$serviceId/-components/useRemoveStoreService";
 import * as trouble from "./use-container-trouble";
 import { NodeContextMenu } from "./NodeContextMenu";
@@ -29,6 +30,8 @@ type DomainsRead = ReturnType<typeof views.useCachedStoreView>;
 
 async function showCard(read: () => DomainsRead) {
   vi.spyOn(views, "useCachedStoreView").mockImplementation(read);
+  vi.spyOn(freshness, "useSourceStates").mockReturnValue(new Map());
+  vi.spyOn(freshness, "useImageStates").mockReturnValue(new Map());
   vi.spyOn(runtime, "useRuntimeService").mockReturnValue(asTestDouble<ReturnType<typeof runtime.useRuntimeService>>()({ runtime: null }));
   vi.spyOn(uptime, "useUnreachableHost").mockReturnValue(null);
   vi.spyOn(trouble, "useContainerTrouble").mockReturnValue(null);

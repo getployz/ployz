@@ -251,15 +251,15 @@ fn sign_asking(
         Probe::Signing(enforcing) => enforcing,
     };
     admit(matches, &enforcing.behind, SIGNED_VERSION_CAPABILITY)?;
-    if !at.is_empty() && !enforcing.cannot_check_picks.is_empty() {
+    let mut plan = plan?;
+    let picks = std::mem::take(&mut plan.picks);
+    if (!at.is_empty() || !picks.is_empty()) && !enforcing.cannot_check_picks.is_empty() {
         return Err(outdated(
             matches,
             &enforcing.cannot_check_picks,
             SELECTED_COMMIT_CAPABILITY,
         ));
     }
-    let mut plan = plan?;
-    let picks = std::mem::take(&mut plan.picks);
     if !at.is_empty() && picks.is_empty() {
         return Err(Error::coded(
             RpcErrorCode::Unsupported,
@@ -308,7 +308,16 @@ fn sign_asking(
     );
     let mut target = ruled.building(plan.target)?.ok_or_else(unplanned)?;
     let sources = sourced(matches, store, environment, &ruled.sources, &target)?;
-    let pins = pin_tags(matches, &target)?;
+    let unpicked: Vec<RequestedServiceSpec> = (target.iter())
+        .filter(|spec| !plan.pins.contains_key(&spec.name))
+        .cloned()
+        .collect();
+    let mut pins = pin_tags(matches, &unpicked)?;
+    pins.extend(
+        (plan.pins.iter())
+            .filter(|(name, _)| target.iter().any(|spec| spec.name == **name))
+            .map(|(name, pin)| (name.clone(), pin.image.clone())),
+    );
     let namespace = plan.namespace;
     let mounts = target.iter().any(named_mounts);
     let parents = parents(store, environment, &target);
@@ -712,10 +721,11 @@ fn unruled(pick: &Pick) -> Error {
 /// Whether this Device's own `--at` named `pick`: its commit, for a Service it builds or
 /// runs.
 fn asked_for(pick: &Pick, at: &BTreeMap<ServiceName, CommitSha>) -> bool {
-    at.iter().any(|(service, commit)| {
-        *commit == pick.commit
-            && (pick.builder_service == *service || pick.run_services.contains(service))
-    })
+    pick.update
+        || at.iter().any(|(service, commit)| {
+            *commit == pick.commit
+                && (pick.builder_service == *service || pick.run_services.contains(service))
+        })
 }
 
 pub(super) fn picked(picks: &[Pick]) -> Vec<String> {
