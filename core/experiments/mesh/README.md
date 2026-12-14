@@ -2,15 +2,12 @@
 
 Use disposable data only. This branch builds a **fixed-roster pilot**.
 It uses the same binary for the command daemon and a separately supervised
-DNS process. Only the latter runs the Waypost router. Run `prepare` before
-any Cargo command in this checkout. Other branches build the 0.x daemon
-without this lab.
-
-From `core/`, stage the local Waypost revision and run the visitor tests.
+DNS process. Only the latter runs the Waypost router. Cargo pulls the same
+[Waypost revision](https://github.com/nick-potts/waypost/commit/8cf58a0cbaa3676dc893f67c32d95a03894f4080)
+for the pilot and its clients. From `core/`, run the visitor tests with
 
 ```sh
-experiments/mesh/prepare "$HOME/waypost"
-cargo test --manifest-path experiments/mesh/Cargo.toml --locked --test access
+cargo test --locked -p ployz-mesh-lab --test access
 ```
 
 The CLI, SDK and daemon use the same Waypost library to sign and verify
@@ -34,8 +31,8 @@ First build the binary, then exercise the journal in separate processes and in
 a two-Machine Stateright model. From `core/`, run
 
 ```sh
-cargo build --locked --manifest-path experiments/mesh/Cargo.toml
-cargo test --locked --manifest-path experiments/mesh/Cargo.toml --test cutover --test cutover_model
+cargo build --locked -p ployz-mesh-lab
+cargo test --locked -p ployz-mesh-lab --test cutover --test cutover_model
 python3 experiments/mesh/verify.py "$VERIFY_CLUSTER_MANIFEST"
 ```
 
@@ -147,7 +144,7 @@ membership change or recovery key rotation.
 Check the model and the real SQLite transactions from `core/`.
 
 ```sh
-cargo test --manifest-path experiments/mesh/Cargo.toml --locked --lib --test cutover --test cutover_model -- --nocapture
+cargo test --locked -p ployz-mesh-lab --lib --test cutover --test cutover_model -- --nocapture
 ```
 
 The publication model reorders owner changes, disconnects, withdraws a copy,
@@ -188,9 +185,7 @@ Build the pilot with the matching Waypost revision. The original CLI keeps
 its own binary and test context inside the fixture.
 
 ```sh
-experiments/mesh/prepare "$HOME/waypost"
-cargo build --locked --manifest-path experiments/mesh/Cargo.toml
-cargo build --locked -p ployzd
+cargo build --locked -p ployz-mesh-lab -p ployzd
 rehearse() { python3 -Bu experiments/mesh/verify_cutover.py "$run" "$@"; }
 rehearse stage   --attempt 1
 rehearse prepare --attempt 1

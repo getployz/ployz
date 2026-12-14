@@ -11,6 +11,7 @@ pub struct Member {
     pub subnet: String,
 }
 
+#[must_use]
 pub fn hash(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }

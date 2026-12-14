@@ -59,7 +59,9 @@ impl FromSql for Cell {
         match value {
             ValueRef::Integer(i) => Ok(Self::Integer(i)),
             ValueRef::Text(_) => String::column_result(value).map(Self::Text),
-            _ => Err(FromSqlError::InvalidType),
+            ValueRef::Null | ValueRef::Real(_) | ValueRef::Blob(_) => {
+                Err(FromSqlError::InvalidType)
+            }
         }
     }
 }
@@ -369,6 +371,7 @@ fn receipt(name: &str) -> bool {
 
 const BUCKET: &str = "backup_bucket/";
 
+#[must_use]
 pub fn backup_key(generation: u64, digest: RecordDigest) -> String {
     format!("{BUCKET}{generation:020}/{digest}")
 }
@@ -701,7 +704,8 @@ pub fn publish(member: &Member, node: &waypost::Node) -> Result<i64> {
             "restored store requires supervised recovery"
         );
         let (version, entries) = read_snapshot(tx, member)?;
-        if actual != entries.get(INDEX) {
+        let summary = entries.get(INDEX).context("publication has no summary")?;
+        if actual != Some(summary) {
             if let Some(record) = actual {
                 let previous: Summary = serde_json::from_str(record)?;
                 ensure!(
@@ -709,7 +713,7 @@ pub fn publish(member: &Member, node: &waypost::Node) -> Result<i64> {
                     "different publication at an old revision"
                 );
             }
-            tx.execute("UPDATE local SET advertised=?1", [&entries[INDEX]])?;
+            tx.execute("UPDATE local SET advertised=?1", [summary])?;
         }
         Ok((version, entries))
     })

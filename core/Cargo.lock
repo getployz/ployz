@@ -4826,13 +4826,18 @@ name = "ployz-mesh-lab"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "hex",
  "iroh",
+ "ployz-connect",
  "ployz-core",
+ "ployzd-core",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.11.0",
+ "stateright",
+ "tempfile",
  "tokio",
  "url",
  "waypost",
@@ -7759,6 +7764,7 @@ dependencies = [
 [[package]]
 name = "waypost"
 version = "0.1.0"
+source = "git+https://github.com/nick-potts/waypost?rev=8cf58a0cbaa3676dc893f67c32d95a03894f4080#8cf58a0cbaa3676dc893f67c32d95a03894f4080"
 dependencies = [
  "anyhow",
  "iroh",
@@ -7772,6 +7778,7 @@ dependencies = [
 [[package]]
 name = "waypost-readers"
 version = "0.1.0"
+source = "git+https://github.com/nick-potts/waypost?rev=8cf58a0cbaa3676dc893f67c32d95a03894f4080#8cf58a0cbaa3676dc893f67c32d95a03894f4080"
 dependencies = [
  "iroh",
  "tokio",

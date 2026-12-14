@@ -80,22 +80,30 @@ impl Model for Rule {
             None
         });
         match action {
-            Partition(i) => next.connected[i] = !last.connected[i],
-            Restart(i) if last.local[i] == Importing => next.local[i] = Old,
-            Advance(i) if last.local[i] == Accepted => next.local[i] = Active,
-            Advance(i) if last.connected[i] => match (verdict, last.local[i]) {
-                (Some(Abort), Old | Importing | Ready) => next.local[i] = Aborted,
-                (Some(Commit), Ready) => next.local[i] = Accepted,
-                (None, Old) => {
-                    next.local[i] = Importing;
-                    if matches!(self, Self::ReceiptBeforeSync) {
-                        next.receipts[i] = true;
+            Partition(i) => {
+                let connected = next.connected.get_mut(i)?;
+                *connected = !*connected;
+            }
+            Restart(i) if last.local.get(i)? == &Importing => *next.local.get_mut(i)? = Old,
+            Advance(i) => {
+                let local = next.local.get_mut(i)?;
+                let received = next.receipts.get_mut(i)?;
+                match (verdict, *local) {
+                    (_, Accepted) => *local = Active,
+                    _ if !*last.connected.get(i)? => return None,
+                    (Some(Abort), Old | Importing | Ready) => *local = Aborted,
+                    (Some(Commit), Ready) => *local = Accepted,
+                    (None, Old) => {
+                        *local = Importing;
+                        if matches!(self, Self::ReceiptBeforeSync) {
+                            *received = true;
+                        }
                     }
+                    (None, Importing) => *local = Ready,
+                    (None, Ready) => *received = true,
+                    _ => return None,
                 }
-                (None, Importing) => next.local[i] = Ready,
-                (None, Ready) => next.receipts[i] = true,
-                _ => return None,
-            },
+            }
             Decide(choice) if last.durable.is_none() && last.staging.is_none() => {
                 if choice == Commit
                     && !(last.receipts == [true; 2]
@@ -107,7 +115,7 @@ impl Model for Rule {
             }
             Save => next.durable = Some(next.staging.take()?),
             Recover => next.staging = None,
-            _ => return None,
+            Restart(_) | Decide(_) => return None,
         }
         (next != *last).then_some(next)
     }
@@ -125,7 +133,7 @@ impl Model for Rule {
                 s.local.iter().all(|l| match l {
                     Active | Accepted => s.durable == Some(Outcome::Commit),
                     Aborted => s.durable == Some(Outcome::Abort),
-                    _ => true,
+                    Old | Importing | Ready => true,
                 })
             }),
             Property::sometimes("both continue forward", |_, s: &State| {

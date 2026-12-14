@@ -238,7 +238,7 @@ impl Plan {
                 ensure!(receipts.keys().eq(self.peers.keys()), "incomplete receipts");
                 let mut shared = BTreeSet::new();
                 for (id, signed) in receipts {
-                    signed.verify(self.peers[id].mesh, IMPORT)?;
+                    signed.verify(self.peers.get(id).context("unknown signer")?.mesh, IMPORT)?;
                     ensure!(
                         signed.body.plan == expected && signed.body.machine == *id,
                         "wrong receipt"
@@ -289,11 +289,11 @@ impl Plan {
     fn install(&self, dir: &Path) -> Result<()> {
         let path = dir.join("decision.json");
         let decided = path.try_exists()?;
-        let signed: Signed<Decision> = read(&if decided {
-            path.clone()
+        let signed: Signed<Decision> = if decided {
+            read(&path)?
         } else {
-            dir.join("incoming.json")
-        })?;
+            read(&dir.join("incoming.json"))?
+        };
         signed.verify(self.customer, SWITCH)?;
         self.check(&signed.body)?;
         let live = dir.join("current.db");
@@ -310,7 +310,9 @@ impl Plan {
                 let active = live.try_exists()?;
                 let ready = self.inspect(dir, if active { &live } else { &staged })?;
                 ensure!(
-                    receipts[&ready.machine].body == ready,
+                    receipts
+                        .get(&ready.machine)
+                        .is_some_and(|receipt| receipt.body == ready),
                     "receipt no longer matches"
                 );
                 if !decided {
@@ -328,30 +330,31 @@ impl Plan {
         Ok(())
     }
 
-    pub(crate) fn verify_frozen(&self, dir: &Path) -> Result<()> {
-        self.verify_active(dir)?;
+    fn receipt(&self, dir: &Path) -> Result<Ready> {
         let signed: Signed<Decision> = read(&dir.join("decision.json"))?;
-        let Decision::Commit(receipts) = signed.body else {
+        signed.verify(self.customer, SWITCH)?;
+        self.check(&signed.body)?;
+        let Decision::Commit(mut receipts) = signed.body else {
             anyhow::bail!("cancelled")
         };
-        let ready = self.inspect(dir, &dir.join("current.db"))?;
+        let local = &self.own(dir)?.member.id;
+        Ok(receipts
+            .remove(local)
+            .context("no receipt for this Machine")?
+            .body)
+    }
+
+    pub(crate) fn verify_frozen(&self, dir: &Path) -> Result<()> {
         ensure!(
-            receipts[&ready.machine].body == ready,
+            self.receipt(dir)? == self.inspect(dir, &dir.join("current.db"))?,
             "frozen source changed"
         );
         Ok(())
     }
 
     pub fn verify_active(&self, dir: &Path) -> Result<()> {
-        let signed: Signed<Decision> = read(&dir.join("decision.json"))?;
-        signed.verify(self.customer, SWITCH)?;
-        self.check(&signed.body)?;
-        let Decision::Commit(receipts) = signed.body else {
-            anyhow::bail!("cancelled")
-        };
-        let local = &self.own(dir)?.member.id;
         ensure!(
-            receipts[local].body.import == hash(&fs::read(dir.join("current.db"))?),
+            self.receipt(dir)?.import == hash(&fs::read(dir.join("current.db"))?),
             "different imported data"
         );
         Ok(())

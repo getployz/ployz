@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use ployz_mesh_lab::{
     catalog::{self, Applied},
     cutover::{Peer, Plan},
@@ -128,12 +128,14 @@ impl Lab {
             )?;
             for (id, peer) in &plan.peers {
                 let mut info = serde_json::to_value(&peer.member)?;
-                info["name"] = format!("server-{}", peer.member.public_key[0]).into();
-                info["labels"] = serde_json::json!({});
-                for key in ["accepts_ingress", "accepts_builds", "accepts_services"] {
-                    info[key] = true.into();
-                }
-                info["runtime"] = serde_json::json!({"management_identity":hex::encode(peer.member.public_key),"building":index != 0});
+                info.as_object_mut().context("member fields")?.extend([
+                    ("name".to_owned(),format!("server-{}", peer.member.public_key[0]).into()),
+                    ("labels".to_owned(),serde_json::json!({})),
+                    ("accepts_ingress".to_owned(),true.into()),
+                    ("accepts_builds".to_owned(),true.into()),
+                    ("accepts_services".to_owned(),true.into()),
+                    ("runtime".to_owned(), serde_json::json!({"management_identity":hex::encode(peer.member.public_key),"building":index != 0})),
+                ]);
                 db.execute(
                     "INSERT INTO machines (id, info) VALUES (?1,?2)",
                     (id, info.to_string()),
@@ -418,7 +420,7 @@ fn concurrent_names_converge_and_a_later_delete_survives_redelivery() -> Result<
     }
     let one = catalog::snapshot(&a, left)?.1;
     let two = catalog::snapshot(&b, right)?.1;
-    catalog::project(&mut b, left, one.clone())?;
+    catalog::project(&mut b, left, one)?;
     catalog::project(&mut a, right, two)?;
     let current = |db: &Connection| {
         db.query_row("SELECT value FROM cluster WHERE key='name'", [], |r| {
@@ -601,7 +603,10 @@ async fn neither_half_of_an_owners_store_can_be_rewound_on_its_own() -> Result<(
     }
     assert!(catalog::revision(&db)? > newer);
     assert!(catalog::publish(owner, &node).is_err());
-    db.execute("UPDATE local SET advertised=?1", [&current["summary"]])?;
+    db.execute(
+        "UPDATE local SET advertised=?1",
+        [current.get("summary").context("published summary")?],
+    )?;
     node.replace(catalog::TOPIC, &old)?;
     assert!(catalog::publish(owner, &node).is_err());
     ep.close().await;
@@ -633,7 +638,13 @@ fn an_unreadable_volume_prevents_a_receipt_before_commit() -> Result<()> {
     let mut db = catalog::connect(&owner.join(catalog::DATABASE))?;
     let plan = Plan::load(owner)?;
     let member = &plan.own(owner)?.member;
-    assert_eq!(catalog::snapshot(&db, member)?.1["v/db"], "{}");
+    assert_eq!(
+        catalog::snapshot(&db, member)?
+            .1
+            .get("v/db")
+            .map(String::as_str),
+        Some("{}")
+    );
     catalog::edit(&mut db, |tx| {
         tx.execute("DELETE FROM volumes WHERE name='db'", [])?;
         Ok(())

@@ -88,7 +88,13 @@ fn approval(
     let mut message = authenticator_data.clone();
     message.extend_from_slice(&Sha256::digest(&data));
     let assertion = PasskeyAssertion {
-        credential_id: record.passkeys()[0].passkey.credential_id.clone(),
+        credential_id: record
+            .passkeys()
+            .first()
+            .context("missing test passkey")?
+            .passkey
+            .credential_id
+            .clone(),
         authenticator_data: Base64Url::new(authenticator_data),
         client_data_json: Base64Url::new(data),
         signature: Base64Url::new(signer.sign(&message).to_bytes().to_vec()),
@@ -125,7 +131,8 @@ async fn authenticate(
 )> {
     let server = endpoint().await?;
     let cli = endpoint().await?;
-    let addr = EndpointAddr::new(server.id()).with_ip_addr(server.bound_sockets()[0]);
+    let addr = EndpointAddr::new(server.id())
+        .with_ip_addr(*server.bound_sockets().first().context("no bound address")?);
     let (client, conn) = tokio::join!(cli.connect(addr, b"lab/read/1"), async {
         server
             .accept()

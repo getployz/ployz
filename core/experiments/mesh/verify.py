@@ -8,7 +8,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 CORE = HERE.parents[1]
-BINARY = HERE / "target/debug/ployz-mesh-lab"
+BINARY = CORE / "target/debug/ployz-mesh-lab"
 VERIFY = runpy.run_path(str(CORE / "scripts/verify-cluster"))
 PUBLIC = """
 import hashlib, json, sqlite3, sys

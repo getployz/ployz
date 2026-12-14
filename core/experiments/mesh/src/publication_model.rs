@@ -100,7 +100,7 @@ impl Model for Publisher {
                 }
                 next.peer = next.store;
             }
-            _ => return None,
+            Edit | Publish | SaveStore | SaveCatalog => return None,
         }
         Some(next)
     }
