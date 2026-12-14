@@ -14,9 +14,8 @@ use iroh::{
 };
 use ployz_core::{
     CLIENT_CLEARED_CLOSE, CLIENT_REFUSED_CLOSE, DEFAULT_RELAY_URL, DescribeContractRequest,
-    MANAGEMENT_ALPN, MANAGEMENT_PORT, MachineRpcClient, ManagementCapability, ManagementProof,
-    SEGMENTATION_OFFLOAD, TUNNEL_ALPN, TUNNEL_FAILED, TUNNEL_NEEDS_FULL, TUNNEL_OPEN, op,
-    separation,
+    MANAGEMENT_ALPN, MANAGEMENT_PORT, MachineRpcClient, ManagementCapability, SEGMENTATION_OFFLOAD,
+    TUNNEL_ALPN, TUNNEL_FAILED, TUNNEL_NEEDS_FULL, TUNNEL_OPEN, op, separation,
 };
 use std::{
     io,
@@ -223,7 +222,7 @@ fn dial_error(stage: &str, error: &iroh::endpoint::ConnectError) -> ConnectError
 pub fn management_proof(
     connection: &iroh::endpoint::Connection,
     capability: &ManagementCapability,
-) -> io::Result<[u8; ManagementProof::LEN]> {
+) -> io::Result<[u8; 96]> {
     let key = SecretKey::from_bytes(capability.client_secret());
     waypost_readers::Protocol(separation::MANAGEMENT_PROOF).proof(connection, &key)
 }

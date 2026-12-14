@@ -31,7 +31,7 @@ tracing = "0.1.44"
 ts-rs.workspace = true
 url = "2.5.8"
 uuid = { version = "1.24.0", features = ["v4", "v7"] }
-waypost-readers = { git = "https://github.com/nick-potts/waypost", rev = "c4322817fbfe62f885c11af1f72dd0636d7b347d" }
+waypost-readers.workspace = true
 
 [features]
 test-support = []

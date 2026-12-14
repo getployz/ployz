@@ -98,8 +98,8 @@ pub const BUILD_CACHE: &[u8] = b"ployz build cache v1\0";
 /// policy, Sealed record and attest key.
 pub const BUILD_CACHE_SERVICE: &[u8] = b"ployz build cache v2\0";
 
-/// TLS exporter label, and signature prefix, of a management client's proof of its transport
-/// key.
+/// TLS exporter label and signature prefix for the Management Client key proof.
+/// The signing key can differ from the connection's transport key.
 pub const MANAGEMENT_PROOF: &[u8] = b"ployz management client proof v1";
 
 /// Signature prefix of a statement a Device or passkey signs.

@@ -5200,6 +5200,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "waypost-readers",
  "x509-parser",
  "zeroize",
 ]
