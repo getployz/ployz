@@ -517,7 +517,9 @@ impl MismatchField {
             }
             Self::Environment => "The automatic deploy rule is for another environment.",
             Self::Cluster => "The automatic deploy rule is for another cluster.",
-            Self::HookRun => "This push already ran its pre-deploy command here.",
+            Self::HookRun => {
+                "This push already ran its pre-deploy command here. Push a new commit or image to deploy again."
+            }
             Self::ClaimActor => "The preview rule doesn't deploy pushes by this GitHub user.",
             Self::Hostname => {
                 "Each of a preview's domains names the preview, so no two previews share one."
