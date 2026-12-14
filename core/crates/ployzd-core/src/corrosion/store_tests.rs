@@ -931,6 +931,28 @@ async fn machine_reads_reject_document_identity_different_from_row_key() {
 }
 
 #[tokio::test]
+async fn a_removal_precedes_even_the_first_delivery_of_an_admission() {
+    let store = identity_store(corrosion_db());
+    let (machine, _) = participating_record();
+    store.forget_machine(&machine.id).await.unwrap();
+    store.forget_machine(&machine.id).await.unwrap();
+    store
+        .machine_publication()
+        .await
+        .register(machine.clone())
+        .await
+        .unwrap();
+    assert_eq!(store.machine(machine.id.as_str()).await.unwrap(), None);
+    assert!(
+        store
+            .removed_machines(&[machine.id])
+            .await
+            .unwrap()
+            .contains(&machine.id)
+    );
+}
+
+#[tokio::test]
 async fn a_forgotten_machine_still_running_cannot_publish_itself_back() {
     let store = identity_store(corrosion_db());
     let (machine, local) = participating_record();
@@ -1023,47 +1045,7 @@ async fn forget_of_a_registered_row_keeps_its_id_gone() {
     }
 }
 
-/// The guarded upsert of v0.3.11 to v0.3.16, verbatim (store.rs:297-301 at v0.3.16).
-const OLDER_GUARDED_UPSERT: &str = "INSERT INTO machines (id, info) SELECT ?1, ?2 \
-     WHERE EXISTS (SELECT 1 FROM machines WHERE id = ?1) \
-     OR NOT EXISTS (SELECT 1 FROM cluster \
-                    WHERE key LIKE 'forgotten:%' AND value = ?1) \
-     ON CONFLICT (id) DO UPDATE SET info = excluded.info";
-
 pub(crate) use super::fake_cluster::store_as_an_older_daemon;
-
-#[tokio::test]
-async fn an_older_entry_still_lists_a_forgotten_registered_row() {
-    let store = identity_store(corrosion_db());
-    let (machine, local) = cli_registered();
-    store.publish_local_machine(&machine).await.unwrap();
-    store.forget_machine(&machine.id).await.unwrap();
-
-    store
-        .api()
-        .execute([Statement::new(
-            OLDER_GUARDED_UPSERT,
-            [
-                machine.id.to_string(),
-                serde_json::to_string(&machine).unwrap(),
-            ],
-        )])
-        .await
-        .unwrap();
-
-    assert_eq!(
-        store.machine(machine.id.as_str()).await.unwrap(),
-        Some(machine.clone())
-    );
-    let publication = store.machine_publication().await;
-    let caught_up = publishable_machine(&local, RuntimeOverlay::default()).unwrap();
-    publication.publish(&caught_up).await.unwrap();
-    drop(publication);
-    assert_eq!(
-        store.machine(machine.id.as_str()).await.unwrap(),
-        Some(caught_up)
-    );
-}
 
 #[tokio::test]
 async fn a_forgotten_registered_id_keeps_only_itself_off_the_list() {
@@ -1115,7 +1097,7 @@ async fn a_register_does_not_take_back_the_forget_of_a_joined_row() {
 }
 
 #[tokio::test]
-async fn leave_writes_no_tombstone() {
+async fn a_departed_identity_cannot_reappear_from_a_late_publish() {
     let store = identity_store(corrosion_db());
     let (machine, local) = participating_record();
     let publication = store.machine_publication().await;
@@ -1123,7 +1105,7 @@ async fn leave_writes_no_tombstone() {
     publication.publish(&published).await.unwrap();
     drop(publication);
 
-    store.remove_machine(&machine.id).await.unwrap();
+    store.forget_machine(&machine.id).await.unwrap();
     assert_eq!(store.machine(machine.id.as_str()).await.unwrap(), None);
 
     store
@@ -1132,10 +1114,7 @@ async fn leave_writes_no_tombstone() {
         .publish(&published)
         .await
         .unwrap();
-    assert_eq!(
-        store.machine(machine.id.as_str()).await.unwrap(),
-        Some(published)
-    );
+    assert_eq!(store.machine(machine.id.as_str()).await.unwrap(), None);
 }
 
 fn identity_container(machine_id: MachineId) -> ployz_core::ContainerObservation {
@@ -2459,116 +2438,6 @@ async fn a_certificate_renewal_failure_lands_over_its_tried_material_and_moves_a
         super::AcmeWrite::Moved
     );
     assert_eq!(stored_certificate_body(&store, &hostname).await, renewed);
-}
-
-async fn cluster_rows(store: &ReplicatedStore) -> Vec<(String, String)> {
-    store
-        .api()
-        .query(Statement::new(
-            "SELECT key AS k, value AS v FROM cluster ORDER BY key",
-            [],
-        ))
-        .await
-        .unwrap()
-}
-
-#[tokio::test]
-async fn a_forget_writes_the_tombstone_rows_the_fence_and_the_guards_read() {
-    let (machine, local) = participating_record();
-    let identity = local.management_secret().public_key();
-    let id = machine.id.to_string();
-
-    let store = identity_store(corrosion_db());
-    let publication = store.machine_publication().await;
-    let published = publishable_machine(&local, RuntimeOverlay::default()).unwrap();
-    publication.publish(&published).await.unwrap();
-    drop(publication);
-    store.forget_machine(&machine.id).await.unwrap();
-    assert_eq!(
-        cluster_rows(&store).await,
-        vec![(format!("forgotten:{}", identity.to_hex()), id.clone())]
-    );
-    store
-        .machine_publication()
-        .await
-        .register(machine.clone())
-        .await
-        .unwrap();
-    assert_eq!(
-        cluster_rows(&store).await,
-        vec![(format!("forgotten:{}", identity.to_hex()), id.clone())],
-        "a Register keeps a tombstone keyed by a Management Identity"
-    );
-
-    let store = identity_store(corrosion_db());
-    store.publish_local_machine(&machine).await.unwrap();
-    store.forget_machine(&machine.id).await.unwrap();
-    assert_eq!(
-        cluster_rows(&store).await,
-        vec![(format!("forgotten-id:{id}"), id.clone())]
-    );
-    store
-        .machine_publication()
-        .await
-        .register(machine.clone())
-        .await
-        .unwrap();
-    assert_eq!(
-        cluster_rows(&store).await,
-        vec![(format!("forgotten-id:{id}"), id.clone())],
-        "a Register never takes back a forget"
-    );
-    assert_eq!(store.machine(machine.id.as_str()).await.unwrap(), None);
-
-    let store = identity_store(corrosion_db());
-    store.forget_machine(&machine.id).await.unwrap();
-    assert_eq!(cluster_rows(&store).await, vec![]);
-}
-
-/// A delete that reaches this store between the Entry's removal check and its write still
-/// wins: a Register writes no row over one this store deleted, tombstone or not.
-#[tokio::test]
-async fn a_register_writes_no_row_this_store_deleted() {
-    let store = identity_store(corrosion_db());
-    let (machine, _local) = participating_record();
-    store
-        .machine_publication()
-        .await
-        .register(machine.clone())
-        .await
-        .unwrap();
-    store.remove_machine(&machine.id).await.unwrap();
-    assert_eq!(cluster_rows(&store).await, vec![]);
-    store
-        .machine_publication()
-        .await
-        .register(machine.clone())
-        .await
-        .unwrap();
-    assert_eq!(store.machine(machine.id.as_str()).await.unwrap(), None);
-}
-
-#[tokio::test]
-async fn a_tombstone_key_of_any_letter_case_under_the_identity_prefix_keeps_an_id_off() {
-    let store = identity_store(corrosion_db());
-    let (machine, _local) = participating_record();
-    store
-        .api()
-        .execute([Statement::new(
-            "INSERT INTO cluster (key, value) VALUES ('FORGOTTEN:abc', ?)",
-            [machine.id.to_string()],
-        )])
-        .await
-        .unwrap();
-    store.publish_local_machine(&machine).await.unwrap();
-    assert_eq!(store.machine(machine.id.as_str()).await.unwrap(), None);
-    store
-        .machine_publication()
-        .await
-        .register(machine.clone())
-        .await
-        .unwrap();
-    assert_eq!(store.machine(machine.id.as_str()).await.unwrap(), None);
 }
 
 #[tokio::test]

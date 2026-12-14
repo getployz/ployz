@@ -114,7 +114,7 @@ impl Lab {
             db.execute_batch(
                 "
               CREATE TABLE machines__crsql_pks(id TEXT);
-              INSERT INTO machines__crsql_pks VALUES ('removed');
+              INSERT INTO machines__crsql_pks VALUES ('ffffffffffffffffffffffffffffffff');
               CREATE TABLE cluster__crsql_pks(key TEXT);
               INSERT INTO cluster__crsql_pks VALUES ('retired');
               CREATE TABLE certificates__crsql_pks(hostname TEXT);
@@ -411,6 +411,53 @@ fn half_a_publication_cannot_move_a_route_or_forget_its_protection() -> Result<(
         .is_err()
     );
     assert_eq!(name(&b)?, "renamed");
+    Ok(())
+}
+
+#[test]
+fn a_delayed_owner_cannot_publish_after_another_server_retired_it() -> Result<()> {
+    let lab = Lab::new()?;
+    let joined = "44444444444444444444444444444444";
+    let registered = "55555555555555555555555555555555";
+    for dir in &lab.servers {
+        Connection::open(dir.join("legacy.db"))?.execute(
+            "INSERT INTO cluster VALUES('FORGOTTEN:abc',?1),('forgotten-id:'||?2,?2)",
+            (joined, registered),
+        )?;
+    }
+    let [mut a, mut b] = install_pair(&lab)?;
+    let [one, two] = &lab.servers;
+    let plan = Plan::load(one)?;
+    let left = &plan.own(one)?.member;
+    let right = &plan.own(two)?.member;
+    let imported = catalog::snapshot(&a, left)?.1;
+    for id in [joined, registered, "ffffffffffffffffffffffffffffffff"] {
+        assert!(imported.contains_key(&format!("r/{id}")));
+    }
+    let stale = catalog::snapshot(&b, right)?.1;
+    let absent = "33333333333333333333333333333333";
+    catalog::only_local_writes(&a)?;
+    catalog::edit(&mut a, |tx| {
+        tx.execute("INSERT INTO removed VALUES(?1)", [absent])?;
+        Ok(())
+    })?;
+    catalog::project(&mut b, left, catalog::snapshot(&a, left)?.1)?;
+    assert!(b.query_row(
+        "SELECT EXISTS(SELECT 1 FROM removed WHERE id=?1)",
+        [absent],
+        |r| r.get::<_, bool>(0)
+    )?);
+    catalog::edit(&mut a, |tx| {
+        tx.execute("INSERT INTO removed VALUES(?1)", [&right.id])?;
+        Ok(())
+    })?;
+    assert!(catalog::project(&mut a, right, stale).is_err());
+    let known: bool = a.query_row(
+        "SELECT EXISTS(SELECT 1 FROM machines WHERE id=?1)",
+        [&right.id],
+        |r| r.get(0),
+    )?;
+    assert!(!known);
     Ok(())
 }
 

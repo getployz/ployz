@@ -95,8 +95,10 @@ pub(crate) fn stage(db: &Connection, plan: &Plan, owner: &str) -> Result<()> {
          INSERT INTO containers(id,container,machine_id) SELECT id,container,machine_id FROM old.containers;
          INSERT INTO volumes SELECT machine_id,name,volume FROM old.volumes;
          INSERT INTO removed SELECT id FROM old.machines__crsql_pks WHERE id NOT IN (SELECT id FROM machines);
-         CREATE TRIGGER frozen_install AFTER INSERT ON machines BEGIN SELECT RAISE(ABORT,'fixed roster'); END;
-         CREATE TRIGGER frozen_removal BEFORE DELETE ON machines BEGIN SELECT RAISE(ABORT,'fixed roster'); END;"
+         INSERT OR IGNORE INTO removed SELECT value FROM old.cluster
+            WHERE key LIKE 'forgotten:%' AND typeof(value)='text';
+         INSERT OR IGNORE INTO removed SELECT substr(key,14) FROM old.cluster
+            WHERE key LIKE 'forgotten-id:%';"
     )?;
     for (id, peer) in &plan.peers {
         db.execute(
@@ -109,13 +111,11 @@ pub(crate) fn stage(db: &Connection, plan: &Plan, owner: &str) -> Result<()> {
 
 fn initialize(db: &Connection, owner: &str, installation: &str) -> Result<()> {
     db.execute_batch(SCHEMA)?;
+    membership_schema(db)?;
     db.execute_batch(
-        "CREATE TABLE members(id TEXT PRIMARY KEY, mesh TEXT NOT NULL UNIQUE, allocation TEXT NOT NULL);
-         CREATE TABLE removed(id TEXT PRIMARY KEY);
-         CREATE TABLE local(id TEXT PRIMARY KEY, binding TEXT NOT NULL, advertised TEXT);
-         CREATE TABLE versions(owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, digest TEXT);
-         CREATE TABLE facts(kind TEXT, name TEXT, writer TEXT NOT NULL, revision INTEGER NOT NULL, value,
-                            PRIMARY KEY(kind,name));"
+        "CREATE TRIGGER require_retirement BEFORE DELETE ON machines
+         WHEN NOT EXISTS (SELECT 1 FROM removed WHERE id=old.id)
+         BEGIN SELECT RAISE(ABORT,'a Machine must be retired'); END;",
     )?;
     db.execute(
         "INSERT INTO local VALUES(?1,?2,NULL)",
@@ -123,6 +123,32 @@ fn initialize(db: &Connection, owner: &str, installation: &str) -> Result<()> {
     )?;
     db.execute("INSERT INTO versions VALUES(?1,1,NULL)", [owner])?;
     Ok(())
+}
+
+pub fn membership_schema(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "CREATE TABLE members(id TEXT PRIMARY KEY, mesh TEXT NOT NULL UNIQUE, allocation TEXT NOT NULL);
+         CREATE TABLE removed(id TEXT PRIMARY KEY);
+         CREATE TABLE local(id TEXT PRIMARY KEY, binding TEXT NOT NULL, advertised TEXT);
+         CREATE TABLE versions(owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, digest TEXT);
+         CREATE TABLE facts(kind TEXT, name TEXT, writer TEXT NOT NULL, revision INTEGER NOT NULL, value,
+                            PRIMARY KEY(kind,name));
+         CREATE TRIGGER retire AFTER INSERT ON removed BEGIN
+             DELETE FROM containers WHERE machine_id=new.id;
+             DELETE FROM volumes WHERE machine_id=new.id;
+             DELETE FROM machines WHERE id=new.id;
+             DELETE FROM cluster WHERE key='proxy:'||new.id;
+             DELETE FROM facts WHERE kind='cluster' AND name='proxy:'||new.id;
+         END;"
+    )
+}
+
+fn removed(db: &Connection, id: &str) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM removed WHERE id=?1)",
+        [id],
+        |row| row.get(0),
+    )?)
 }
 
 fn insert_member(db: &Connection, machine: &Machine, mesh: iroh::EndpointId) -> Result<()> {
@@ -358,6 +384,12 @@ fn inventory(db: &Connection, member: &Member) -> Result<Entries> {
 
 fn validate_import(db: &Connection, plan: &Plan) -> Result<()> {
     declarations(db).context("unreadable declaration in the import")?;
+    for id in db
+        .prepare("SELECT id FROM removed")?
+        .query_map([], |r| r.get::<_, String>(0))?
+    {
+        ployz_core::MachineId::parse(&id?).context("malformed retired Machine ID")?;
+    }
     let orphans: i64 = db.query_row(
         "SELECT count(*) FROM (SELECT machine_id FROM containers UNION SELECT machine_id FROM volumes)
          WHERE machine_id NOT IN (SELECT id FROM machines)",
@@ -455,6 +487,13 @@ pub fn edit<T>(db: &mut Connection, f: impl FnOnce(&Transaction<'_>) -> Result<T
             if previous == value {
                 continue;
             }
+            if kind == "cluster"
+                && let Some(id) = name.strip_prefix("proxy:")
+                && removed(&tx, id)?
+            {
+                ensure!(value.is_none(), "retired proxy");
+                continue;
+            }
             if kind == "cluster" && name == "sealing_public_key" {
                 let (None, Some(Value::Text(key))) = (previous, value) else {
                     bail!("cannot replace the Cluster's published key")
@@ -479,7 +518,9 @@ pub fn edit<T>(db: &mut Connection, f: impl FnOnce(&Transaction<'_>) -> Result<T
                 save(&tx, kind, name, &reg)?;
             }
         }
-        check_inventory(&tx, &serde_json::from_str(&machine(&tx, &owner)?)?)?;
+        if !removed(&tx, &owner)? {
+            check_inventory(&tx, &serde_json::from_str(&machine(&tx, &owner)?)?)?;
+        }
         bump(&tx)?;
     }
     tx.commit()?;
@@ -522,7 +563,7 @@ fn check_declaration(db: &Connection, kind: &str, name: &str, reg: &Register) ->
         reg.revision > 0
             && !name.is_empty()
             && db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM machines WHERE id=?1)",
+                "SELECT EXISTS(SELECT 1 FROM members WHERE id=?1 UNION ALL SELECT 1 FROM removed WHERE id=?1)",
                 [&reg.writer],
                 |r| r.get::<_, bool>(0)
             )?,
@@ -582,6 +623,12 @@ fn save(db: &Connection, kind: &str, name: &str, reg: &Register) -> Result<()> {
 }
 
 fn retain(db: &Connection, kind: &str, name: &str, new: &Register) -> Result<bool> {
+    if kind == "cluster"
+        && let Some(id) = name.strip_prefix("proxy:")
+        && removed(db, id)?
+    {
+        return Ok(false);
+    }
     check_declaration(db, kind, name, new)?;
     let already_admitted_earlier = kind == "cluster"
         && receipt(name)
@@ -648,7 +695,17 @@ pub fn snapshot(db: &Connection, member: &Member) -> Result<(i64, Entries)> {
 fn read_snapshot(tx: &Transaction<'_>, member: &Member) -> Result<(i64, Entries)> {
     let owner = identity(tx)?;
     ensure!(member.id == owner, "publishing as a different Machine");
-    let mut entries = inventory(tx, member)?;
+    let mut entries = if removed(tx, &owner)? {
+        Entries::new()
+    } else {
+        inventory(tx, member)?
+    };
+    for id in tx
+        .prepare("SELECT id FROM removed")?
+        .query_map([], |r| r.get::<_, String>(0))?
+    {
+        entries.insert(format!("r/{}", id?), String::new());
+    }
     for row in tx
         .prepare("SELECT kind,name,writer,revision,value FROM facts")?
         .query_map([], |r| {
@@ -717,6 +774,10 @@ pub fn project(db: &mut Connection, peer: &Member, mut entries: Entries) -> Resu
     ensure!(summary.revision > 0, "invalid generation");
     ensure!(summary.binding == binding(db)?, "different cutover");
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    ensure!(
+        !removed(&tx, owner)? && !removed(&tx, &identity(&tx)?)?,
+        "retired Machine"
+    );
     let held = tx
         .query_row(
             "SELECT revision,digest FROM versions WHERE owner=?1",
@@ -728,24 +789,35 @@ pub fn project(db: &mut Connection, peer: &Member, mut entries: Entries) -> Resu
     if assessment != Applied::Published {
         return Ok(assessment);
     }
+    let mut learned = false;
+    for key in entries.keys() {
+        if let Some(id) = key.strip_prefix("r/") {
+            ployz_core::MachineId::parse(id)?;
+            learned |= tx.execute("INSERT OR IGNORE INTO removed VALUES(?1)", [id])? != 0;
+        }
+    }
+    if removed(&tx, owner)? || removed(&tx, &identity(&tx)?)? {
+        bump(&tx)?;
+        tx.commit()?;
+        return Ok(Applied::Published);
+    }
     let info = entries.remove("machine").context("missing Machine")?;
     let previous: Machine = serde_json::from_str(&machine(&tx, owner)?)?;
     let updated: Machine = serde_json::from_str(&info)?;
     ensure!(
         serde_json::from_str::<Member>(&info)? == *peer
             && previous.runtime.management_identity == updated.runtime.management_identity
-            && previous.join_approval == updated.join_approval
-            && !updated.runtime.leaving,
+            && previous.join_approval == updated.join_approval,
         "a publication cannot change a binding"
     );
     tx.execute("UPDATE machines SET info=?2 WHERE id=?1", (owner, &info))?;
     tx.execute("DELETE FROM containers WHERE machine_id=?1", [owner])?;
     tx.execute("DELETE FROM volumes WHERE machine_id=?1", [owner])?;
     let mut guards = BTreeSet::new();
-    let mut learned = false;
     for (key, value) in &entries {
         let (kind, id) = key.split_once('/').context("unknown row")?;
         match kind {
+            "r" => {}
             "c" => {
                 if let Some(name) = check_copy(peer, id, value)? {
                     guards.insert(name);
@@ -797,6 +869,7 @@ pub fn only_local_writes(db: &Connection) -> Result<()> {
             db.execute_batch(&format!(
                 "CREATE TEMP TRIGGER guard_{table}_{verb}_{row} BEFORE {verb} ON main.{table}
                  WHEN {row}.{column} IS NOT (SELECT id FROM local)
+                   AND NOT ('{verb}' = 'DELETE' AND EXISTS (SELECT 1 FROM removed WHERE id={row}.{column}))
                  BEGIN SELECT RAISE(ABORT,'another Machine owns this row'); END;"
             ))?;
         }
@@ -808,7 +881,6 @@ pub fn only_local_writes(db: &Connection) -> Result<()> {
            OR json_extract(new.info,'$.subnet') IS NOT json_extract(old.info,'$.subnet')
            OR json_extract(new.info,'$.runtime.management_identity') IS NOT json_extract(old.info,'$.runtime.management_identity')
            OR json_extract(new.info,'$.join_approval') IS NOT json_extract(old.info,'$.join_approval')
-           OR json_extract(new.info,'$.runtime.leaving')
          BEGIN SELECT RAISE(ABORT,'a publication cannot change a binding'); END;")?;
     Ok(())
 }

@@ -127,45 +127,55 @@ pub async fn serve(
         .spawn();
     let result = tokio::select! {
         () = stop => Ok(()),
-        result = replicate(&roster, own, &mut db, &node, sample_path) => result,
+        result = replicate(own, &mut db, &node, sample_path) => result,
     };
     router.shutdown().await?;
     result
 }
 
-async fn replicate(
-    roster: &BTreeMap<String, Peer>,
-    own: &Peer,
-    db: &mut rusqlite::Connection,
+fn publish(
+    db: &rusqlite::Connection,
     node: &Node,
-    sample_path: &Path,
-) -> Result<()> {
-    let mut published = catalog::publish(&own.member, node)?;
+    own: &Peer,
+) -> Result<(i64, BTreeMap<String, Peer>)> {
+    let before = catalog::revision(db)?;
+    let mut roster = catalog::members(db)?;
+    catalog::publish(&own.member, node)?;
+    if !roster.contains_key(node.name()) {
+        roster.clear();
+    }
     node.set_peers(
         roster
             .iter()
             .map(|(id, p)| (id.clone(), (p.mesh, p.addr)))
             .collect(),
     )?;
+    Ok((before, roster))
+}
 
+async fn replicate(
+    own: &Peer,
+    db: &mut rusqlite::Connection,
+    node: &Node,
+    sample_path: &Path,
+) -> Result<()> {
+    let (mut published, mut roster) = publish(db, node, own)?;
     db.busy_timeout(Duration::ZERO)?;
     let mut seen = previous_outages(sample_path);
-    let mut peers = roster
-        .values()
-        .filter(|p| p.member.id != node.name())
-        .map(|p| (&p.member, 0))
-        .collect::<Vec<_>>();
+    let mut cursors = BTreeMap::<String, u64>::new();
     let mut tick = tokio::time::interval(REFRESH);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut heartbeat = tokio::time::interval(SAMPLE);
     loop {
         tokio::select! {
             _ = heartbeat.tick() => {
-                let paths = sample(db, node, roster, &mut seen).await;
+                let paths = sample(db, node, &roster, &mut seen).await;
                 cutover::write(sample_path, &serde_json::to_vec(&paths)?)?;
             }
             _ = tick.tick() => {
-                for (member, version) in &mut peers {
+                for peer in roster.values().filter(|p| p.member.id != node.name()) {
+                    let member = &peer.member;
+                    let version = cursors.entry(member.id.clone()).or_default();
                     let Some(view) = node.view(&member.id, catalog::TOPIC, *version)? else {
                         continue;
                     };
@@ -178,7 +188,9 @@ async fn replicate(
                     *version = view.version;
                 }
                 if catalog::revision(db)? != published {
-                    published = catalog::publish(&own.member, node)?;
+                    (published,roster) = publish(db,node,own)?;
+                    cursors.retain(|name,_|roster.contains_key(name));
+                    seen.retain(|address_before,_|roster.values().any(|peer|address(peer)==*address_before));
                 }
             }
         }

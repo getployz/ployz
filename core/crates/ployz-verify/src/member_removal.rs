@@ -1,41 +1,6 @@
-//! A Server S removed from a Cluster of three Members, and the one-way record each Member
-//! keeps of it.
-//!
-//! Each Member holds its own Corrosion replica of S's `machines` row and its own record
-//! (`machine.json`): whether it pins S (`trusted_machines`) and whether it holds S removed
-//! (`removed_members`). The record survives a crash; an observation in flight does not.
-//! M1 admits joins, M2 is any other Member, and M3 joined before S's row reached it, so
-//! it trusts S from its join while its replica holds no row.
-//!
-//! The actors, each step one `RecordOwner::mutate` or one store read of the code it copies:
-//!
-//! - Forget (`LocalMachine::forget`, local_machine/departure.rs): the denial, `remove_members`, then
-//!   `forget_machine`'s delete, which may fail and leave the row. Forget may run again.
-//! - An observation (`ReplicatedStore::machines`, corrosion/store.rs): the row read, then
-//!   `record_removed`, which records S only on `removed_machines`' deletion evidence, then
-//!   the accept filter (`accepts_machine`) and the pin commit (`pin_machines`), which runs
-//!   the filter again inside the record write.
-//! - A Register resent to M1, as Cloud or a rerun of `ployz server add` sends it after a
-//!   Forget, in two steps (`publish_assignment`): `refuse_removed` (join_approval.rs)
-//!   checks the local denial, then the deletion evidence; then `register` writes the row,
-//!   with gossip free to land in between. The write (`registration_upsert`,
-//!   corrosion/store.rs) inserts no row over one its replica deleted, and a write that
-//!   left no row refuses and records S removed. A Forget at M1 can't run between the two:
-//!   both are membership work, which takes M1's membership lock (`Work::Members`).
-//! - Gossip between replicas, and a crash of any Member.
-//!
-//! A row carries cr-sqlite's causal length: odd while it exists, even once deleted. A
-//! merge keeps the longer one, so a Register that upserts a row it still holds never
-//! outlives a delete; only an insert over a deleted row would, which is why the write
-//! refuses one.
-//!
-//! The properties: a Member that recorded S removed keeps the record, and never pins or
-//! accepts S again; no Member records S removed unless someone forgot S; a Member that
-//! read the deletion evidence records it before its observation applies; and a replica
-//! that held S's row deleted never holds it again.
-//!
-//! Out of scope: a Server other than S, the WireGuard peers an observation applies (the
-//! filter's answer stands for them), Leave, and a Register at a Member other than M1.
+//! Removal of one Server at three replicas. The third knows it only from a join.
+//! Approval is required when the customer requests removal. After acceptance
+//! each holder retains the removal even across an arbitrarily delayed delivery.
 
 use std::fmt::Write as _;
 
@@ -51,41 +16,16 @@ const ADMITTER: usize = 0;
 /// Forget whose delete failed and to resend a Register after it.
 const ATTEMPTS: u8 = 2;
 
-/// S's `machines` row in one replica.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 enum Row {
     Absent,
-    Present(u8),
-    Deleted(u8),
+    Present,
+    Deleted,
 }
 
 impl Row {
-    fn length(self) -> u8 {
-        match self {
-            Self::Absent => 0,
-            Self::Present(length) | Self::Deleted(length) => length,
-        }
-    }
-
-    fn merge(self, other: Self) -> Self {
-        if other.length() > self.length() {
-            other
-        } else {
-            self
-        }
-    }
-
-    /// What `forget_machine`'s delete leaves.
-    fn deleted(self) -> Self {
-        match self {
-            Self::Present(length) => Self::Deleted(length + 1),
-            Self::Absent | Self::Deleted(_) => self,
-        }
-    }
-
-    /// `removed_machines`: a key with no row.
     fn deleted_evidence(self) -> bool {
-        matches!(self, Self::Deleted(_))
+        self == Self::Deleted
     }
 }
 
@@ -168,7 +108,7 @@ enum Action {
         deletes: bool,
     },
     UnsignedForget(usize),
-    Gossip {
+    Deliver {
         from: usize,
         to: usize,
     },
@@ -213,7 +153,7 @@ impl MemberRemoval {
 
     /// `accepts_machine` for S's row as read, with the record as it stands.
     fn accepts(self, member: &Member, row: Row) -> bool {
-        matches!(row, Row::Present(_)) && (self.has(Mutation::PinIgnoresRemoved) || !member.removed)
+        matches!(row, Row::Present) && (self.has(Mutation::PinIgnoresRemoved) || !member.removed)
     }
 
     fn remove(member: &mut Member) {
@@ -242,8 +182,8 @@ impl Model for MemberRemoval {
         };
         vec![State {
             members: [
-                member(Row::Present(1)),
-                member(Row::Present(1)),
+                member(Row::Present),
+                member(Row::Present),
                 member(Row::Absent),
             ],
             forgets: 0,
@@ -273,9 +213,8 @@ impl Model for MemberRemoval {
                 actions.push(Action::UnsignedForget(at));
             }
             for to in 0..MEMBERS {
-                if to != at && state.member(at).replica.length() > state.member(to).replica.length()
-                {
-                    actions.push(Action::Gossip { from: at, to });
+                if to != at && state.member(at).replica > state.member(to).replica {
+                    actions.push(Action::Deliver { from: at, to });
                 }
             }
             actions.push(match state.member(at).observing {
@@ -306,7 +245,7 @@ impl Model for MemberRemoval {
                 Self::remove(member);
                 member.forgot = true;
                 if deletes {
-                    member.replica = member.replica.deleted();
+                    member.replica = Row::Deleted;
                 } else {
                     state.delete_failed = true;
                 }
@@ -318,15 +257,15 @@ impl Model for MemberRemoval {
                     let member = state.member_mut(at);
                     Self::remove(member);
                     member.forgot = true;
-                    member.replica = member.replica.deleted();
+                    member.replica = Row::Deleted;
                 } else {
                     state.refused_unsigned = true;
                 }
             }
-            Action::Gossip { from, to } => {
+            Action::Deliver { from, to } => {
                 let row = state.member(from).replica;
                 let member = state.member_mut(to);
-                member.replica = member.replica.merge(row);
+                member.replica = member.replica.max(row);
             }
             Action::Read(at) => {
                 let member = state.member_mut(at);
@@ -339,7 +278,7 @@ impl Model for MemberRemoval {
                 let Some(Observing::Read { row }) = member.observing else {
                     return None;
                 };
-                let unlisted = member.pins && !matches!(row, Row::Present(_));
+                let unlisted = member.pins && !matches!(row, Row::Present);
                 let evidence = if self.has(Mutation::RemovalFromAbsence) {
                     unlisted
                 } else {
@@ -375,7 +314,7 @@ impl Model for MemberRemoval {
                     state.accepted_in_flight = true;
                 }
                 let member = state.member_mut(at);
-                if !recheck || self.accepts(member, Row::Present(1)) {
+                if !recheck || self.accepts(member, Row::Present) {
                     member.pins = true;
                 }
                 member.observing = None;
@@ -403,9 +342,9 @@ impl Model for MemberRemoval {
                 let over_deleted = self.has(Mutation::RegisterWritesOverDeleted);
                 let member = state.member_mut(ADMITTER);
                 member.replica = match member.replica {
-                    Row::Absent => Row::Present(1),
-                    Row::Deleted(length) if over_deleted => Row::Present(length + 1),
-                    row @ (Row::Present(_) | Row::Deleted(_)) => row,
+                    Row::Absent => Row::Present,
+                    Row::Deleted if over_deleted => Row::Present,
+                    row @ (Row::Present | Row::Deleted) => row,
                 };
                 if member.replica.deleted_evidence() {
                     Self::remove(member);
@@ -460,7 +399,7 @@ impl Model for MemberRemoval {
                 state
                     .members
                     .iter()
-                    .all(|member| !member.saw_deleted || !matches!(member.replica, Row::Present(_)))
+                    .all(|member| !member.saw_deleted || !matches!(member.replica, Row::Present))
             }),
             Property::sometimes(
                 "after a Forget's delete failed, a Forget run again deletes the row",
@@ -542,7 +481,7 @@ fn reads_as(action: Action) -> String {
             "{}: Cloud's Forget arrives with no approval, and admit_removal weighs it",
             name(at)
         ),
-        Action::Gossip { from, to } => {
+        Action::Deliver { from, to } => {
             format!("gossip: {} merges {}'s row", name(to), name(from))
         }
         Action::Read(at) => format!("{}: machines() reads S's row", name(at)),

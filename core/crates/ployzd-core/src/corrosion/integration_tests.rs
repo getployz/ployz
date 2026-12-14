@@ -49,7 +49,7 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
     assert_eq!(machines.incomplete_ids.len(), 1);
     assert!(machines.observations.contains(&local));
     assert!(machines.observations.contains(&duplicate));
-    store.remove_machine(&incomplete_machine_id).await.unwrap();
+    store.forget_machine(&incomplete_machine_id).await.unwrap();
     assert!(store.machines().await.unwrap().incomplete_ids.is_empty());
 
     let mut container_changes = store.subscribe();
@@ -328,7 +328,7 @@ async fn replicated_volumes_round_trip_incomplete_additive_and_machine_removal()
     );
     assert!(store.volume(&incomplete_id).await.unwrap().is_none());
 
-    store.remove_machine(&gone.id).await.unwrap();
+    store.forget_machine(&gone.id).await.unwrap();
     let volumes = store.volumes().await.unwrap();
     assert_eq!(volumes.observations, vec![kept_volume.clone()]);
     assert!(volumes.incomplete_ids.is_empty());
@@ -336,8 +336,6 @@ async fn replicated_volumes_round_trip_incomplete_additive_and_machine_removal()
     assert!(store.volume(&incomplete_id).await.unwrap().is_none());
 }
 
-/// cr-sqlite keeps a deleted row's key, and a Register's insert reads it: a Register writes
-/// no row over one this store deleted, while one it never held still goes in.
 #[tokio::test]
 async fn a_register_writes_no_row_over_one_the_catalog_deleted() {
     let store = super::fake_cluster::store();
@@ -354,7 +352,7 @@ async fn a_register_writes_no_row_over_one_the_catalog_deleted() {
         store.machine(gone.id.as_str()).await.unwrap(),
         Some(gone.clone())
     );
-    store.remove_machine(&gone.id).await.unwrap();
+    store.forget_machine(&gone.id).await.unwrap();
     assert_eq!(
         store.removed_machines(&[gone.id]).await.unwrap(),
         std::collections::BTreeSet::from([gone.id])

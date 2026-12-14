@@ -3,12 +3,6 @@ use crate::corrosion::{Error, Statement};
 use ployz_core::MachineId;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn never_held_sql(id: &str) -> String {
-    format!(
-        "NOT EXISTS (SELECT 1 FROM removed WHERE id={id}) AND NOT EXISTS (SELECT 1 FROM machines WHERE id={id})"
-    )
-}
-
 impl ReplicatedStore {
     pub(crate) async fn held_another_machine(&self, own: &MachineId) -> Result<bool, Error> {
         let query = self

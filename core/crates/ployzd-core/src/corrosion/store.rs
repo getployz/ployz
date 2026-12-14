@@ -2,14 +2,12 @@
 
 mod decode;
 mod rows;
-pub(super) mod tombstone;
 mod versions;
 use decode::{
     INCOMPLETE_JSON_DOCUMENT, RowPolicy, decode_container, decode_machine, decode_observations,
     decode_volume, is_incomplete_document,
 };
 pub(crate) use rows::RuntimeSnapshot;
-use tombstone::Tombstone;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -89,19 +87,6 @@ impl MachinePublicationGuard<'_> {
         self.store.publish_local_machine_unlocked(machine).await
     }
 
-    /// Store a Register's row, as [`registration_upsert`] decides, and return the row
-    /// it sent. The call succeeds whether the row was written, kept, or held back by a
-    /// forget, and nothing tells the caller which: the returned row isn't read back, so
-    /// a kept row is not the one returned.
-    ///
-    /// The Entry refuses a Register of a Server it holds removed, or whose row the store
-    /// shows deleted, before it gets here. The write checks again, so a delete that reaches
-    /// this store in between still wins: a Register never writes a row this store deleted,
-    /// and never takes back a forget. A row a Register kept carries the mark, which outside
-    /// tests only a publish of [`publishable_machine`] writes, and that row names a
-    /// Management Identity. So forgetting a kept row leaves `forgotten:<identity>`, which
-    /// the #2927 fence reads, and a joined Server that was forgotten is still not listed
-    /// again (#3613).
     pub(crate) async fn register(&self, machine: Machine) -> Result<Machine, Error> {
         let row = RegisterRow::new(machine);
         self.store.api.execute([registration_upsert(&row)?]).await?;
@@ -109,7 +94,7 @@ impl MachinePublicationGuard<'_> {
     }
 
     pub(crate) async fn remove(&self, machine_id: &MachineId) -> Result<(), Error> {
-        self.store.api.execute(removal(machine_id)).await
+        self.store.api.execute([retire(machine_id)]).await
     }
 
     /// Say in `machine_id`'s row that it is leaving, or take that back, for a deploy
@@ -129,17 +114,6 @@ impl MachinePublicationGuard<'_> {
             .api
             .execute([Statement::new(statement, [machine_id.to_string()])])
             .await
-    }
-
-    /// Remove a Machine another Machine forgot, leaving a tombstone so no publish of
-    /// its own lists it again. A row with a Management Identity leaves one keyed by
-    /// that identity, so the forgotten Machine can learn it was forgotten (#2927). A
-    /// row without one, such as a Registered row, leaves `forgotten-id:<id>`. That key
-    /// is outside the `forgotten:` prefix older daemons' guards read, so an older
-    /// Machine lists the id again as before. One transaction, so no reader sees the
-    /// row gone and the tombstone absent.
-    pub(crate) async fn forget(&self, machine_id: &MachineId) -> Result<(), Error> {
-        self.store.api.execute(forget_statements(machine_id)).await
     }
 
     pub(crate) async fn replace_containers(
@@ -232,33 +206,12 @@ pub(crate) fn publishable_machine(
     }
 }
 
-/// Write `machine`'s row, as this Machine's own publish, unless its id is forgotten
-/// and not listed.
-///
-/// A forgotten id comes back only through a Register: a reset Machine rejoins under a
-/// new one. So neither the forgotten Machine's still-running publisher (#3418) nor an
-/// Entry's Register for a plain add of a joined Server (#3613) may write its row
-/// again. A joined row's tombstone is keyed by its identity and names the id in its
-/// value; a Registered row's is keyed `forgotten-id:<id>`, which only a Register
-/// clears.
-///
-/// The row gets `"self_published": true`, a key outside [`Machine`]'s fields that
-/// readers ignore. In the daemon only this statement writes it, and outside tests only
-/// the publisher reaches it, with [`publishable_machine`].
-/// [`MachinePublicationGuard::mark_leaving`] edits the row in place and keeps it. A
-/// Register under the same WireGuard key keeps a row that has it
-/// ([`registration_upsert`]), so keep the name out of [`Machine`]: a field by that name
-/// would let a Register write it.
 fn machine_upsert(machine: &Machine) -> Result<Statement, Error> {
     Ok(Statement::new(
-        format!(
-            "INSERT INTO machines (id, info) \
-             SELECT ?1, json_set(?2, '$.self_published', json('true')) \
-             WHERE EXISTS (SELECT 1 FROM machines WHERE id = ?1) \
-             OR ({}) \
-             ON CONFLICT (id) DO UPDATE SET info = excluded.info",
-            Tombstone::not_forgotten_sql("?1"),
-        ),
+        "INSERT INTO machines (id, info) \
+         SELECT ?1, json_set(?2,'$.self_published',json('true')) \
+         WHERE NOT EXISTS (SELECT 1 FROM removed WHERE id=?1) \
+         ON CONFLICT (id) DO UPDATE SET info=excluded.info",
         [machine.id.to_string(), serde_json::to_string(machine)?],
     ))
 }
@@ -276,31 +229,14 @@ impl RegisterRow {
     }
 }
 
-/// Write a Register's row unless its id is forgotten and not listed, as
-/// [`machine_upsert`] does, or this store held the row and deleted it: cr-sqlite keeps a
-/// deleted row's key, and an insert over it would outlive the delete on every replica. An
-/// existing row is kept only when this Entry's copy
-/// carries the `self_published` mark and names the Register's WireGuard key. Every
-/// other row is replaced: a Register's row, a marked row under another key, and a row
-/// whose whole body a daemon without the mark wrote, including one that names a
-/// Management Identity. So no Register keeps a row on the strength of an identity an
-/// older Entry stored from a Register request. The check reads only this Entry's
-/// replica: a self-publish that hasn't arrived is still overwritten, until that
-/// Machine's publisher writes its row back.
 fn registration_upsert(row: &RegisterRow) -> Result<Statement, Error> {
     let RegisterRow(machine) = row;
     Ok(Statement::new(
-        format!(
-            "INSERT INTO machines (id, info) SELECT ?1, ?2 \
-             WHERE EXISTS (SELECT 1 FROM machines WHERE id = ?1) \
-             OR (({}) AND {}) \
-             ON CONFLICT (id) DO UPDATE SET info = excluded.info \
-             WHERE json_extract(machines.info, '$.self_published') IS NULL \
-                OR json_extract(machines.info, '$.public_key') \
-                   IS NOT json_extract(excluded.info, '$.public_key')",
-            Tombstone::not_forgotten_sql("?1"),
-            versions::never_held_sql("?1"),
-        ),
+        "INSERT INTO machines (id, info) SELECT ?1, ?2 \
+         WHERE NOT EXISTS (SELECT 1 FROM removed WHERE id=?1) \
+         ON CONFLICT (id) DO UPDATE SET info=excluded.info \
+         WHERE json_extract(machines.info, '$.self_published') IS NULL \
+            OR json_extract(machines.info, '$.public_key') IS NOT json_extract(excluded.info, '$.public_key')",
         [machine.id.to_string(), serde_json::to_string(machine)?],
     ))
 }
@@ -439,19 +375,15 @@ impl ReplicatedStore {
         self.machine_publication().await.publish(machine).await
     }
 
-    pub async fn remove_machine(&self, machine_id: &MachineId) -> Result<(), Error> {
-        self.machine_publication().await.remove(machine_id).await
-    }
-
     pub async fn forget_machine(&self, machine_id: &MachineId) -> Result<(), Error> {
-        self.machine_publication().await.forget(machine_id).await
+        self.machine_publication().await.remove(machine_id).await
     }
 
     /// Apply another Member's forget of `machine_id` as gossip does: its writes land with
     /// no regard for this Machine's publication guard.
     #[cfg(any(test, feature = "test-support"))]
     pub async fn receive_forget(&self, machine_id: &MachineId) -> Result<(), Error> {
-        self.api.execute(forget_statements(machine_id)).await
+        self.api.execute([retire(machine_id)]).await
     }
 
     pub async fn machine_publication(&self) -> MachinePublicationGuard<'_> {
@@ -1750,15 +1682,6 @@ fn acme_written(counts: Vec<usize>) -> Result<AcmeWrite, Error> {
     }
 }
 
-/// The statements of a forget, in the order they run in one transaction: both tombstones,
-/// then the removal.
-fn forget_statements(machine_id: &MachineId) -> Vec<Statement> {
-    Tombstone::forget(machine_id)
-        .into_iter()
-        .chain(removal(machine_id))
-        .collect()
-}
-
 const PROXY_KEY_PREFIX: &str = "proxy:";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1786,21 +1709,9 @@ impl ProxyRow {
     }
 }
 
-/// The deletes that take a Machine and everything it published out of the Cluster.
-fn removal(machine_id: &MachineId) -> [Statement; 4] {
-    [
-        Statement::new("DELETE FROM cluster WHERE key = ?", [proxy_key(machine_id)]),
-        Statement::new(
-            "DELETE FROM volumes WHERE machine_id = ?",
-            [machine_id.to_string()],
-        ),
-        Statement::new(
-            "DELETE FROM containers WHERE machine_id = ?",
-            [machine_id.to_string()],
-        ),
-        Statement::new(
-            "DELETE FROM machines WHERE id = ?",
-            [machine_id.to_string()],
-        ),
-    ]
+fn retire(machine_id: &MachineId) -> Statement {
+    Statement::new(
+        "INSERT OR IGNORE INTO removed VALUES(?)",
+        [machine_id.to_string()],
+    )
 }

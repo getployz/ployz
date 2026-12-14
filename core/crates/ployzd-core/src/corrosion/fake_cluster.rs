@@ -13,7 +13,7 @@ pub fn corrosion_db() -> Connection {
     db.execute_batch(include_str!("schema.sql")).unwrap();
     versions(&db);
     db.execute_batch(
-        "CREATE TRIGGER remember AFTER DELETE ON machines BEGIN
+        "CREATE TRIGGER remember AFTER DELETE ON machines WHEN NOT EXISTS (SELECT 1 FROM removed WHERE id=old.id) BEGIN
         INSERT OR IGNORE INTO removed(id) VALUES(OLD.id);
     END;",
     )
@@ -22,12 +22,7 @@ pub fn corrosion_db() -> Connection {
 }
 
 pub fn versions(db: &Connection) {
-    db.execute_batch(
-        "CREATE TABLE removed(id TEXT PRIMARY KEY);
-        CREATE TABLE local(id TEXT PRIMARY KEY);
-        CREATE TABLE versions(owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, digest TEXT);",
-    )
-    .unwrap();
+    ployz_mesh_lab::catalog::membership_schema(db).unwrap();
 }
 
 /// Holds one answer of the fake, as `FakeCluster::hold_query` does.
