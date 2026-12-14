@@ -18,8 +18,8 @@ use crate::handlers::shared::disk::size;
 use crate::handlers::{Error, leaf_matches, store};
 use crate::ui::{Cell, Table};
 pub(crate) use crate::volume::mirror::{
-    Kind, Places, Servers, Started, check_pull, listed, not_ready, places, seen_on, servers_on,
-    start, state, takes_over,
+    Kind, Places, Servers, Started, not_ready, places, seen_on, servers_on, start, state,
+    takes_over,
 };
 #[cfg(test)]
 pub(crate) use crate::volume::mirror::{add_on, hands_to, sort, state_at};
@@ -62,7 +62,7 @@ pub(super) fn add(
             while mirror.as_ref().is_none_or(|mirror| mirror.newest.is_none()) {
                 if let Some(seen) = mirror.as_ref()
                     && seen.silent.is_none()
-                    && let Err(failure) = check_pull(seen)
+                    && let Err(failure) = seen.check_pull()
                 {
                     return Err(Error::coded(
                         RpcErrorCode::Unavailable,
@@ -76,13 +76,10 @@ pub(super) fn add(
                     break;
                 }
                 tokio::time::sleep(WAIT_POLL).await;
-                mirror = listed(
-                    servers
-                        .ask(&servers.home.0, &docker, MirrorAsk::List)
-                        .await?,
-                    target,
-                    slot,
-                );
+                mirror = servers
+                    .ask(&servers.home.0, &docker, MirrorAsk::List)
+                    .await?
+                    .listed(target, slot);
             }
         }
         let shown = match &mirror {

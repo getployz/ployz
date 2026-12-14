@@ -551,6 +551,23 @@ pub enum VolumeMirrors {
     },
 }
 
+impl VolumeMirrors {
+    #[must_use]
+    pub fn into_mirrors(self) -> Vec<VolumeMirror> {
+        match self {
+            Self::Mirrors { mirrors, .. } => mirrors,
+            Self::Started { .. } | Self::Stopped => Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn listed(self, to: crate::MachineId, slot: crate::SlotId) -> Option<VolumeMirror> {
+        self.into_mirrors()
+            .into_iter()
+            .find(|mirror| mirror.slot == slot && mirror.to == to)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 pub struct VolumeUsage {
     /// The data, as its size limit counts it.
@@ -582,6 +599,24 @@ pub struct VolumeMirror {
     pub silent: Option<String>,
     #[serde(default)]
     pub size_bytes: Option<u64>,
+}
+
+impl VolumeMirror {
+    /// # Errors
+    /// Returns the Server's refusal or a failure to reach the Mirror.
+    pub fn check_pull(&self) -> Result<(), crate::RpcError> {
+        if self.silent.is_some() {
+            return Err(crate::RpcError::unavailable(
+                "The mirror's server didn't answer. Check the mirror before trying again.",
+            ));
+        }
+        if self.pulling.is_none()
+            && let Some(reason) = &self.failure
+        {
+            return Err(crate::RpcError::conflict(reason));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

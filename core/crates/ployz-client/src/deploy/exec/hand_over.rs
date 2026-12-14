@@ -18,7 +18,6 @@ use super::stop_first::{compensate, stop_old_copy};
 use super::{OperationFailure, Ran, Shared, machine_error};
 use crate::deploy::machine_calls::MachineOperations;
 use crate::deploy::progress::Progress;
-use crate::volume::mirror;
 
 const POLL: Duration = Duration::from_millis(500);
 
@@ -78,7 +77,8 @@ pub(super) async fn catch_up<C: MachineOperations>(
         )
         .await
         .map_err(call)?;
-    let Some(mirror) = mirror::mirrors(answer)
+    let Some(mirror) = answer
+        .into_mirrors()
         .into_iter()
         .find(|mirror| mirror.to == to)
     else {
@@ -184,13 +184,14 @@ async fn pull<C: MachineOperations>(
             )
             .await
             .map_err(Pulled::Call)?;
-        mirror::listed(answer, to, slot).ok_or(Pulled::Gone)
+        answer.listed(to, slot).ok_or(Pulled::Gone)
     };
     let mut seen = ask(MirrorAsk::Pull { to, slot }).await?;
     let before = seen.newest.as_ref().map(|point| point.guid);
     let target = seen.pulling.clone();
     loop {
-        mirror::check_pull(&seen).map_err(|why| Pulled::Failed(why.message))?;
+        seen.check_pull()
+            .map_err(|why| Pulled::Failed(why.message))?;
         let landed = seen.newest.as_ref();
         if target.is_none()
             || landed.is_some_and(|point| {

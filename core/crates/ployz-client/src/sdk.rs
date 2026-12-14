@@ -1264,7 +1264,7 @@ impl Session {
             .await
             .map_err(|failure| failure.report())?
             .ok_or_else(|| RpcError::conflict("That Mirror no longer exists."))?;
-            crate::volume::mirror::check_pull(&seen)
+            seen.check_pull()
         })
         .await
     }

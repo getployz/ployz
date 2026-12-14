@@ -2,7 +2,7 @@
 
 use chrono::Utc;
 use ployz_core::{
-    DockerVolumeName, Hint, MachineId, MachineTarget, MirrorVolumeRequest, RpcError, RpcErrorCode,
+    DockerVolumeName, Hint, MachineId, MachineTarget, MirrorVolumeRequest, RpcErrorCode,
     SealingPublicKey, SlotId, SlotRole, VolumeCopy,
     authority::{MirrorStopStep, Signed},
     baton::{MirrorAsk, VolumeMirror, VolumeMirrors, VolumeUsage},
@@ -167,37 +167,6 @@ pub async fn seen_on(
         cluster,
     };
     Ok((servers, home))
-}
-
-#[must_use]
-pub fn mirrors(answer: VolumeMirrors) -> Vec<VolumeMirror> {
-    match answer {
-        VolumeMirrors::Mirrors { mirrors, .. } => mirrors,
-        VolumeMirrors::Started { .. } | VolumeMirrors::Stopped => Vec::new(),
-    }
-}
-
-#[must_use]
-pub fn listed(answer: VolumeMirrors, to: MachineId, slot: SlotId) -> Option<VolumeMirror> {
-    mirrors(answer)
-        .into_iter()
-        .find(|mirror| mirror.slot == slot && mirror.to == to)
-}
-
-/// # Errors
-/// Returns the Server's refusal or a failure to reach the Mirror.
-pub fn check_pull(seen: &VolumeMirror) -> Result<(), RpcError> {
-    if seen.silent.is_some() {
-        return Err(RpcError::unavailable(
-            "The mirror's server didn't answer. Check the mirror before trying again.",
-        ));
-    }
-    if seen.pulling.is_none()
-        && let Some(reason) = &seen.failure
-    {
-        return Err(RpcError::conflict(reason));
-    }
-    Ok(())
 }
 
 const LAGGING_AFTER_SECONDS: i64 = 3 * ployz_core::baton::MIRROR_PULL_EVERY.as_secs() as i64;
@@ -368,7 +337,7 @@ pub(crate) async fn pull(
     slot: SlotId,
 ) -> Result<Option<VolumeMirror>, Error> {
     let answer = asked(client, writer, docker, MirrorAsk::Pull { to, slot }, None).await?;
-    Ok(listed(answer, to, slot))
+    Ok(answer.listed(to, slot))
 }
 
 /// Start a Mirror of `volume` on `to` over `client`, as `volume mirror` does without
