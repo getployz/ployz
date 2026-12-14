@@ -210,6 +210,7 @@ const CALLS: &[Call] = &[
     call("template show", &["template", "show", "postgres"]),
     call("trash rm", &["trash", "rm", "shop", "--yes"]),
     call("unset", &["unset", "web.replicas"]),
+    call("update", &["update", "web"]),
     call("volume add", &["volume", "add", "data"]),
     call("volume failover", &["volume", "failover", "data"]),
     call("volume inspect", &["volume", "inspect", "data"]),

@@ -3612,6 +3612,62 @@ fn a_pick_that_signs_is_refused_without_its_statement_or_with_one_under_another_
 }
 
 #[test]
+fn a_staged_commit_update_is_the_pick_a_deploy_signs_and_builds() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    set(&store, &who, "web.autoDeploy", json!(false));
+    set(&store, &who, "web.update", json!(H2));
+    let plan: ployz_store::PlanView = store
+        .read_trusted(
+            &who,
+            &ployz_store::PlanQuery {
+                target: true,
+                ..ployz_store::PlanQuery::default()
+            },
+            &permitted(),
+        )
+        .unwrap();
+    let [pick] = plan.picks.as_slice() else {
+        panic!("one pick: {plan:?}");
+    };
+    assert_eq!(pick.commit.as_str(), H2);
+    assert!(pick.signs);
+
+    let deploy = |n: u8, selected| {
+        store.write_trusted(
+            &person(),
+            &ployz_store::Admit::Deploy(ployz_store::Deploy {
+                id: ployz_store::DeploymentId::parse(format!(
+                    "00000000-0000-4000-8000-0000000007{n:02}"
+                ))
+                .unwrap(),
+                environment: EnvironmentRef::default(),
+                services: Vec::new(),
+                version: None,
+                upload: None,
+                accept_volume_loss: Vec::new(),
+                message: None,
+                prune: false,
+                no_prune: false,
+                versions: Vec::new(),
+                copies: Vec::new(),
+                recreate: Vec::new(),
+                rule: None,
+                at: Default::default(),
+                selected,
+            }),
+            &permitted(),
+        )
+    };
+    let refused = deploy(1, Vec::new()).unwrap_err();
+    assert_eq!(refused.code, RpcErrorCode::InvalidArgument, "{refused:?}");
+    let deployed = deploy(2, vec![picked(&store, &who, H2)]).unwrap();
+    let built = store.github_input(&build_id(&deployed.id, "web")).unwrap();
+    assert_eq!(built.commit.as_str(), H2);
+}
+
+#[test]
 fn a_pick_a_verified_head_build_covers_asks_nothing_and_never_builds_again() {
     let (store, who) = shop();
     publish(&store, &who);

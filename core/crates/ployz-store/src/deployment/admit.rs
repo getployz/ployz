@@ -598,9 +598,7 @@ fn deploy(
     }
     deployment::versions::post(tx, &summary.id, (&admit.versions, &admit.copies))?;
     deployment::versions::recreate(tx, &summary.id, &admit.recreate)?;
-    if !admit.at.is_empty() {
-        pick(tx, (&environment, &summary), (&services, admit))?;
-    }
+    pick(tx, (&environment, &summary), (&services, admit))?;
     Ok(summary)
 }
 
@@ -770,12 +768,22 @@ fn pick(
     let stored = deployment::load(tx, &summary.id)?;
     let saved = deployment::held_revision(tx, &stored)?;
     let lowered = deployment::lowered(tx, &stored, &saved)?;
+    let target = &lowered.intent.target;
+    let updates = deployment::update::picked(tx, &environment.summary.id, &saved, |name| {
+        target.iter().any(|spec| spec.name == *name)
+    })?;
+    deployment::versions::record_picks(tx, &summary.id, updates.pins)?;
+    let mut at = updates.at;
+    at.extend(admit.at.clone());
+    if at.is_empty() {
+        return Ok(());
+    }
     let picked = deployment::pick::picks(
         tx,
         (&environment.summary.id, stored.namespace()),
         &saved,
-        &lowered.intent.target,
-        &admit.at,
+        target,
+        &at,
     )?;
     deployment::pick::pin(
         tx,

@@ -38,6 +38,7 @@ pub enum Setting {
     PreDeployTimeout,
     ReplaceEntrypoint,
     After,
+    Update,
 }
 
 type Write = fn(&mut AuthoredServiceConfig, &str, Value) -> Result<(), serde_json::Error>;
@@ -62,7 +63,7 @@ struct Def {
     write: Option<Write>,
 }
 
-const TABLE: &[Def; 24] = &[
+const TABLE: &[Def; 25] = &[
     Def {
         setting: Setting::Source,
         path: "source",
@@ -391,6 +392,18 @@ const TABLE: &[Def; 24] = &[
             Ok(())
         }),
     },
+    Def {
+        setting: Setting::Update,
+        path: "update",
+        carried: false,
+        owner: Some(Why::Version),
+        default: || Value::Null,
+        read: |config, _| json!(config.update),
+        write: Some(|config, _, value| {
+            config.update = serde_json::from_value(value)?;
+            Ok(())
+        }),
+    },
 ];
 
 impl Setting {
@@ -400,8 +413,8 @@ impl Setting {
         clippy::indexing_slicing,
         reason = "A const loop bounded by the table's length; the assertion is the check."
     )]
-    pub const ALL: [Self; 24] = {
-        let mut all = [Self::Source; 24];
+    pub const ALL: [Self; 25] = {
+        let mut all = [Self::Source; 25];
         let mut row = 0;
         while row < all.len() {
             assert!(
@@ -542,7 +555,7 @@ mod tests {
     use crate::config::{At, RowId, parse_service_config};
 
     /// The paths a row id and a Never sync mark have stored; they never change.
-    const PATHS: [&str; 24] = [
+    const PATHS: [&str; 25] = [
         "source",
         "source.branch",
         "privateDns",
@@ -567,6 +580,7 @@ mod tests {
         "preDeployTimeout",
         "replaceEntrypoint",
         "after",
+        "update",
     ];
 
     #[test]

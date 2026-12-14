@@ -1,6 +1,6 @@
-import type { EnvironmentRef, ImageFreshness, SourceCommit, SourceState, SourcesQuery } from "@ployz/sdk";
+import type { EnvironmentRef, ImageFreshness, JsonValue, SourceCommit, SourceState, SourcesQuery } from "@ployz/sdk";
+import { Option, Schema } from "effect";
 import { plural } from "#/lib/plural";
-import type { ChangeGroup, ChangeRow } from "./store-deployments";
 import { useCachedStoreView } from "./store-view.queries";
 
 export function sourcesQuery(environment: EnvironmentRef): { query: "sources" } & SourcesQuery {
@@ -33,46 +33,29 @@ export function offLatest(state: SourceState): boolean {
   return state.latest !== null && state.running !== null && state.latest.sha !== state.running.sha;
 }
 
-function moveWords(state: SourceState): string | null {
-  const behind = state.behind;
-  if (behind?.state === "commits") return plural(behind.count, "commit");
-  if (behind?.state === "older") return [plural(behind.count, "commit"), ...state.auto_deploy ? ["Next push replaces it"] : []].join(" · ");
-  return behind?.state === "changed" ? "Branch changed" : null;
+/** A newer version than what runs, while nothing follows it on its own: information until a person stages it. */
+export type Available = { from: string; to: string; words: string | null; update: { to: string; from: string } };
+
+export function availableUpdate(state: SourceState | undefined, image: ImageFreshness | undefined): Available | null {
+  if (state) {
+    if (state.auto_deploy || !state.running || !state.latest || !offLatest(state)) return null;
+    const count = commitsBehind(state);
+    return {
+      from: shortSha(state.running), to: shortSha(state.latest), words: count === null ? null : plural(count, "commit"),
+      update: { to: state.latest.sha, from: state.running.sha },
+    };
+  }
+  if (!image?.latest || !image.running || image.auto_update || !newImage(image)) return null;
+  return {
+    from: shortDigest(image.running), to: shortDigest(image.latest.digest), words: null,
+    update: { to: image.latest.digest, from: image.running },
+  };
 }
 
-export function withCommitRows(
-  groups: readonly ChangeGroup[], sources: ReadonlyMap<string, SourceState>, images: ReadonlyMap<string, ImageFreshness>,
-): ChangeGroup[] {
-  const sourceChanged = (group: ChangeGroup) => group.rows.some((row) =>
-    ["source", "branch", "repository", "image"].some((setting) => row.path === `${group.discardPath}.${setting}`)
-    || row.path.startsWith(`${group.discardPath}.source.`));
-  const commits = [...sources.values()].filter(offLatest).map((state): Moved => ({
-    id: state.id, service: state.service, row: {
-      changeKey: `commit:${state.id}`, label: "Commit", name: "Commit", variable: false, kind: "update", path: `${state.service}.commit`,
-      row: null, currentValue: state.running ? shortSha(state.running) : "", newValue: state.latest ? shortSha(state.latest) : "",
-      canDiscard: false, ...detailOf(moveWords(state)),
-    },
-  }));
-  const tags = [...images.values()].filter(newImage).map((image): Moved => ({
-    id: image.id, service: image.service, row: {
-      changeKey: `image:${image.id}`, label: "Image", name: "Image", variable: false, kind: "update", path: `${image.service}.image`,
-      row: null, currentValue: shortDigest(image.running ?? ""), newValue: shortDigest(image.latest?.digest ?? ""), canDiscard: false,
-    },
-  }));
-  const moved = [...commits, ...tags]
-    .filter((state) => !groups.some((group) => group.nodeId === state.id && (group.lifecycle === "delete" || sourceChanged(group))));
-  if (moved.length === 0) return [...groups];
-  const shown = groups.map((group) => {
-    const state = moved.find((candidate) => candidate.id === group.nodeId);
-    return state && group.lifecycle === "update" ? { ...group, rows: [state.row, ...group.rows], changeCount: group.changeCount + 1 } : group;
-  });
-  const alone = moved.filter((state) => !groups.some((group) => group.nodeId === state.id));
-  return [...shown, ...alone.map((state): ChangeGroup => ({
-    owner: "store", nodeType: "service", nodeId: state.id, nodeName: state.service, discardPath: state.service, row: null,
-    lifecycle: "update", rows: [state.row], changeCount: 1, restarts: [], canDiscard: false,
-  }))];
+const stagedSchema = Schema.Struct({ to: Schema.String });
+
+/** The short digest or commit a staged `update` moves a Service to. */
+export function stagedUpdate(after: JsonValue | undefined): string | undefined {
+  const staged = Option.getOrUndefined(Schema.decodeUnknownOption(stagedSchema)(after));
+  return staged === undefined ? undefined : staged.to.replace(/^sha256:/, "").slice(0, 7);
 }
-
-type Moved = { id: string; service: string; row: ChangeRow };
-
-const detailOf = (words: string | null) => words === null ? {} : { detail: words };

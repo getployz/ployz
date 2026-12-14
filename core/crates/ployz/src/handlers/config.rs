@@ -670,6 +670,38 @@ fn lowercase_first(text: &str) -> String {
     })
 }
 
+pub(super) fn update_command(command: Command) -> Command {
+    scoped(command.about("Stage a Service's update to its newest image or commit"))
+        .arg(positional("service", true).help("The Service to update"))
+        .arg(expect())
+}
+
+/// `ployz update SERVICE`: stage the newest image or commit as the version the next
+/// Deploy runs, as the dashboard's Update does.
+pub(super) fn update(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+    let matches = leaf_matches(root);
+    let named = matches
+        .get_one::<String>("service")
+        .map(String::as_str)
+        .unwrap_or_default();
+    let service = ployz_core::ServiceName::parse(named)?;
+    let view = store(root)?.read(&ployz_store::SourcesQuery {
+        environment: environment(matches)?,
+    })?;
+    let Some(available) = super::deploy::latest::available(&view, &service) else {
+        return Err(Error::detailed(
+            RpcErrorCode::Conflict,
+            format!("{service} has no update to stage."),
+            serde_json::json!({ "service": service }),
+        ));
+    };
+    let change = Change::Set {
+        path: SettingPath::parse(&format!("{service}.update"))?,
+        value: serde_json::json!({ "to": available.to, "from": available.from }),
+    };
+    edit(root, vec![change], out)
+}
+
 pub(super) fn unset(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let changes = matches

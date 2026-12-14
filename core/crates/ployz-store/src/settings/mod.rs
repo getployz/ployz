@@ -25,7 +25,7 @@ use ployz_core::config::{
     MEM_LIMIT_MAX, PRE_DEPLOY_TIMEOUT_DEFAULT, PRE_DEPLOY_TIMEOUT_MAX, REPLICAS_MAX,
     RESTART_POLICIES, Replicas, STOP_GRACE_PERIOD_DEFAULT, STOP_GRACE_PERIOD_MAX, STOP_SIGNALS,
     ServiceBuildConfig, ServiceHealthcheck, ServiceImageCredentials, ServiceRestartPolicy,
-    ServiceSource, Setting, UPDATE_ORDERS, default_max_retries, default_replicas,
+    ServiceSource, ServiceUpdate, Setting, UPDATE_ORDERS, default_max_retries, default_replicas,
     parse_service_setting,
 };
 use ployz_core::{Hint, RpcError, ServiceName};
@@ -151,6 +151,8 @@ pub(crate) enum ServiceSetting {
     /// The Service Template it was created from.
     Template,
     UpdateOrder,
+    /// A newer version of its image tag or branch a person picked for the next Deploy.
+    Update,
     StopSignal,
     StopGracePeriod,
     SnapshotBeforeStart,
@@ -162,7 +164,7 @@ pub(crate) enum ServiceSetting {
 
 impl ServiceSetting {
     /// Every Setting, in the order `get` lists them.
-    pub(crate) const ALL: [Self; 31] = [
+    pub(crate) const ALL: [Self; 32] = [
         Self::After,
         Self::CpuLimit,
         Self::Healthcheck,
@@ -183,6 +185,7 @@ impl ServiceSetting {
         Self::StopGracePeriod,
         Self::StopSignal,
         Self::Template,
+        Self::Update,
         Self::UpdateOrder,
         Self::Git(GitSetting::Repository),
         Self::Git(GitSetting::Branch),
@@ -417,6 +420,20 @@ impl ServiceSetting {
                 unset: Some("None"),
                 expected: || json!({ "type": "array", "items": { "type": "string" } }),
                 examples: || json!([["snuba-api"]]),
+            },
+            Self::Update => Spec {
+                name: "update",
+                label: "Update",
+                description: "Image digest or commit the next Deploy runs.",
+                field: "update",
+                access: Some(access!(update)),
+                core: Some(Setting::Update),
+                apply: Apply::Staged,
+                needs: Needs::Sourced,
+                default: |_| Value::Null,
+                unset: Some("None"),
+                expected: || json!({ "type": "string" }),
+                examples: || json!(["9f8e7d6c5b4a39281706f5e4d3c2b1a098f7e6d5"]),
             },
             Self::PreDeployTimeout => Spec {
                 name: "preDeployTimeout",
@@ -718,6 +735,7 @@ impl ServiceSetting {
             | Self::StartCommand
             | Self::Template
             | Self::UpdateOrder
+            | Self::Update
             | Self::StopSignal
             | Self::StopGracePeriod
             | Self::PreDeployTimeout
@@ -813,6 +831,7 @@ impl ServiceSetting {
                 | Self::StartCommand
                 | Self::Template
                 | Self::UpdateOrder
+                | Self::Update
                 | Self::StopSignal
                 | Self::StopGracePeriod
                 | Self::PreDeployTimeout
@@ -870,6 +889,7 @@ impl ServiceSetting {
             | Self::StartCommand
             | Self::Template
             | Self::UpdateOrder
+            | Self::Update
             | Self::StopSignal
             | Self::StopGracePeriod
             | Self::PreDeployTimeout
@@ -896,7 +916,12 @@ impl ServiceSetting {
             self.coerce(value)
         };
         if let Self::Git(git) = self {
-            return git.set(config, value, trusted);
+            let source = config.source.clone();
+            git.set(config, value, trusted)?;
+            if config.source != source {
+                config.update = None;
+            }
+            return Ok(());
         }
         if let Self::Policy(_) = self {
             return Err(self.invalid("the Deployment Policy is not in the config"));
@@ -918,7 +943,34 @@ impl ServiceSetting {
                     ServiceImageCredentials::None
                 }
             };
-            config.source = image_source(self.decode(value)?, credentials)?;
+            let source = image_source(self.decode(value)?, credentials)?;
+            if source != config.source {
+                config.update = None;
+            }
+            config.source = source;
+            return Ok(());
+        }
+        if self == Self::Update {
+            let value = match value {
+                Value::String(to) => json!({ "to": to.trim() }),
+                value => value,
+            };
+            let update: ServiceUpdate = self.decode(value)?;
+            let image = matches!(config.source, ServiceSource::Image { .. });
+            let version = |text: &str| match image {
+                true => ployz_core::ImageDigest::parse(text).is_ok(),
+                false => ployz_core::is_lower_hex(text, 40),
+            };
+            if !std::iter::once(&update.to)
+                .chain(&update.from)
+                .all(|text| version(text))
+            {
+                return Err(self.invalid(match image {
+                    true => "expected an image digest, sha256: and 64 hex digits",
+                    false => "expected a commit, 40 lowercase hex digits",
+                }));
+            }
+            config.update = Some(update);
             return Ok(());
         }
         if self == Self::Healthcheck {
@@ -1049,6 +1101,7 @@ impl ServiceSetting {
             | Self::RegistryCredential
             | Self::StartCommand
             | Self::Template
+            | Self::Update
             | Self::Git(_)
             | Self::Policy(_) => return false,
         };

@@ -114,11 +114,14 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
     if (refusal !== null) return { kind: "refused", message: refusal } satisfies DeployPlan;
   }
   const signs = new Set(unsigned.filter((entry) => entry.needs === "version").map((entry) => entry.service));
-  const tags = signs.size < unsigned.length ? [] : (plan.target ?? []).filter((spec) => signs.has(spec.name))
+  // A version a person picked pins its tag as staged; the registry pins the rest as they stand.
+  const picked = signs.size < unsigned.length ? [] : Object.entries(plan.pins ?? {}).filter(([name]) => signs.has(name)).map(([, pin]) => pin);
+  const tags = signs.size < unsigned.length ? [] : (plan.target ?? []).filter((spec) => signs.has(spec.name) && plan.pins?.[spec.name] === undefined)
     .map((spec) => spec.container.image).filter((image) => !image.includes("@sha256:"));
   const signer = input.classify === true ? null : actor.userId;
-  const pins = signer === null || tags.length === 0 ? Effect.succeed([])
+  const looked = signer === null || tags.length === 0 ? Effect.succeed([])
     : Fiber.join(yield* Effect.forkScoped(pinImageDigests([...new Set(tags)])));
+  const pins = looked.pipe(Effect.map((images) => [...images, ...picked]));
   // The Store keeps each Service's last approved version with its Sealed values, so support never reads it. A Store that
   // can't say leaves each Service with nothing to compare with, so every mount of existing data asks.
   const parents = signs.size === 0 || access.kind === "support" ? Effect.succeed({}) : callStore(access.organization.id, actor.userId, {

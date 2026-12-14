@@ -89,52 +89,68 @@ export const homesOf = (change: DiffView["region"], home: string | null): Homes 
  * Rows discard by their Store path (`web.replicas`), a Service by its name, a Volume by `volumes.VOLUME`.
  */
 export function changeGroups(diff: Pick<DiffView, "changes">, services: readonly ServiceListing[], homes: Homes = [DEFAULT_REGION, DEFAULT_REGION]): ChangeGroup[] {
-  return diff.changes.map((node) => ({
-    owner: "store",
-    nodeType: node.type,
-    nodeId: node.id,
-    nodeName: node.name,
-    discardPath: nodePath(node),
-    row: node.row,
-    lifecycle: node.lifecycle,
-    changeCount: node.settings.length + (node.lifecycle === "update" ? 0 : 1),
-    restarts: node.restarts,
-    canDiscard: true,
-    serviceSourceType: services.find((service) => service.id === node.id)?.source,
-    rows: node.settings.map((row) => {
-      const setting = settingWithin(node, row.path);
-      const title = settingTitle(setting);
-      const label = row.configName ? `Config mount ${row.configName}`
-        : isConfigMountSetting(setting) ? "Config mount"
-        : setting === "name" ? "Name" : setting === "source.branch" ? "Branch" : title ?? untitledLabel(node.type, setting);
-      const variable = node.type === "service" && isEnvSetting(setting);
-      const [before, after] = setting === "source" ? sourceChange(row.before, row.after)
-        : setting === "source.branch" ? [branchText(row.before), branchText(row.after)]
-        : setting === "memLimit" ? [memorySize(row.before), memorySize(row.after)]
-        : setting === "cpuLimit" ? [cpuCount(row.before), cpuCount(row.after)]
-        : node.type === "service" && setting === "replicas" ? replicaChange(row.before, row.after, homes)
-        : [shownValue(row.before), shownValue(row.after)];
-      const file = (value: JsonValue) => value === null ? null : Option.getOrThrowWith(decodeFile(value),
-        () => new Error(`Could not read Config file comparison for ${row.path}.`));
-      const configFile = node.type === "config" && setting.startsWith("files.") ? { before: file(row.before), after: file(row.after) } : undefined;
-      const publicDomains = (node.public_domains ?? []).filter((domain) => rowDomains(row).includes(domain));
-      return {
-        changeKey: `${node.id}:${row.path}`,
-        path: row.path,
-        row: row.row,
-        kind: row.kind,
-        label,
-        name: variable ? envKeyOf(setting) : label,
-        variable,
-        currentValue: configFile ? configFile.before === null ? "" : "File" : before,
-        newValue: configFile ? configFile.after === null ? "" : "File" : after,
-        configFile,
-        // Whether Discard takes this path alone is the Store's to say.
-        canDiscard: row.canRestore,
-        publicDomains,
-      };
-    }),
-  }));
+  return diff.changes.map((node) => {
+    const sourceType = services.find((service) => service.id === node.id)?.source;
+    return {
+      owner: "store",
+      nodeType: node.type,
+      nodeId: node.id,
+      nodeName: node.name,
+      discardPath: nodePath(node),
+      row: node.row,
+      lifecycle: node.lifecycle,
+      changeCount: node.settings.length + (node.lifecycle === "update" ? 0 : 1),
+      restarts: node.restarts,
+      canDiscard: true,
+      serviceSourceType: sourceType,
+      rows: node.settings.map((row) => {
+        const setting = settingWithin(node, row.path);
+        const title = settingTitle(setting);
+        const label = row.configName ? `Config mount ${row.configName}`
+          : isConfigMountSetting(setting) ? "Config mount"
+          : setting === "name" ? "Name" : setting === "source.branch" ? "Branch"
+          : setting === "update" ? sourceType === "git" ? "Commit" : "Image"
+          : title ?? untitledLabel(node.type, setting);
+        const variable = node.type === "service" && isEnvSetting(setting);
+        const [before, after] = setting === "source" ? sourceChange(row.before, row.after)
+          : setting === "source.branch" ? [branchText(row.before), branchText(row.after)]
+          : setting === "update" ? updateChange(row.before, row.after)
+          : setting === "memLimit" ? [memorySize(row.before), memorySize(row.after)]
+          : setting === "cpuLimit" ? [cpuCount(row.before), cpuCount(row.after)]
+          : node.type === "service" && setting === "replicas" ? replicaChange(row.before, row.after, homes)
+          : [shownValue(row.before), shownValue(row.after)];
+        const file = (value: JsonValue) => value === null ? null : Option.getOrThrowWith(decodeFile(value),
+          () => new Error(`Could not read Config file comparison for ${row.path}.`));
+        const configFile = node.type === "config" && setting.startsWith("files.") ? { before: file(row.before), after: file(row.after) } : undefined;
+        const publicDomains = (node.public_domains ?? []).filter((domain) => rowDomains(row).includes(domain));
+        return {
+          changeKey: `${node.id}:${row.path}`,
+          path: row.path,
+          row: row.row,
+          kind: setting === "update" && row.after !== null ? "update" : row.kind,
+          label,
+          name: variable ? envKeyOf(setting) : label,
+          variable,
+          currentValue: configFile ? configFile.before === null ? "" : "File" : before,
+          newValue: configFile ? configFile.after === null ? "" : "File" : after,
+          configFile,
+          // Whether Discard takes this path alone is the Store's to say.
+          canDiscard: row.canRestore,
+          publicDomains,
+        };
+      }),
+    };
+  });
+}
+
+const updateSchema = Schema.Struct({ to: Schema.String, from: Schema.optional(Schema.NullOr(Schema.String)) });
+
+/** A picked version as Details shows it: the short digest or commit it moves from, then the one it runs. */
+function updateChange(before: JsonValue, after: JsonValue): [string, string] {
+  const read = (value: JsonValue) => Option.getOrNull(Schema.decodeUnknownOption(updateSchema)(value));
+  const short = (version: string | null | undefined) => (version ?? "").replace(/^sha256:/, "").slice(0, 7);
+  const [was, next] = [read(before), read(after)];
+  return [short(next?.from ?? was?.to), short(next?.to)];
 }
 
 function rowDomains(row: NodeChange["settings"][number]): string[] {

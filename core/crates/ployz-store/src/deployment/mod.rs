@@ -31,6 +31,7 @@ mod status;
 mod status_tests;
 pub(crate) mod steps;
 mod targeting;
+pub(crate) mod update;
 pub(crate) mod uploads;
 pub(crate) mod versions;
 pub(crate) use claim::*;

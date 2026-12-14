@@ -66,11 +66,10 @@ import { ConfigCreatorDialog } from "./ConfigCreatorDialog";
 import { useDeployPlanAhead } from "#/modules/deploy-approval/deploy-plan.queries";
 import { useStoreChangeActions } from "./useStoreChangeActions";
 import { useEnvironmentAsks, useStagedAuthors } from "./useStagedAuthors";
-import { appliedQuery, canvasQuery, deploymentQuery, useCachedStoreView, useStoreDeployments } from "#/modules/config-store/store-view.queries";
+import { appliedQuery, deploymentQuery, useCachedStoreView, useStoreDeployments } from "#/modules/config-store/store-view.queries";
 import { appliedMessage } from "#/modules/config-store/store-applied";
 import { deployWaits } from "#/modules/config-store/deploy-waits";
 import { type ChangeGroup, nodeApplied, reviewGroups, shownNodeStatus } from "#/modules/config-store/store-deployments";
-import { useImageStates, useSourceStates, withCommitRows } from "#/modules/config-store/store-freshness";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import { mergeRestoreGroups } from "#/modules/volume-placement/volume-placement.review";
 import { useStagedPlacements, useStorageSteps } from "#/modules/volume-placement/volume-placement.hooks";
@@ -78,7 +77,6 @@ import { CanvasContextMenu } from "../../../../-components/service-create/Canvas
 import { useEnvironmentRenaming } from "../StoreRenameLock";
 import { CanvasFinder } from "./CanvasFinder";
 import { SyncButton } from "../sync/SyncButton";
-import { useStoreWriter } from "#/modules/config-store/store-write";
 import { useStoreBusy, useStoreDiscarding } from "#/modules/config-store/store-pending";
 import { VolumeCreatorDialog } from "./VolumeCreatorDialog";
 import { useKeyboardFocusModality } from "../keyboard-focus-modality";
@@ -1014,48 +1012,23 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
     services: store.services.map(({ service, replicas }) => ({ name: service.name, replicas })),
     home: store.region, volumes: store.volumes, copies: volumeCopies, servers: machines,
   });
-  const canvas = useCachedStoreView(params.organizationSlug, canvasQuery(ref));
-  const waiting = canvas?.ok ? [...canvas.value.rule.sources, ...canvas.value.rule.images ?? []].filter((source) => source.paused).map((source) => source.service) : [];
-  const waitingIds = store.services.flatMap(({ service }) => waiting.includes(service.private_dns) ? [service.id] : []);
-  const sources = new Map([...useSourceStates(params.organizationSlug, ref)]
-    .map(([id, state]): [string, typeof state] => [id, waitingIds.includes(id) ? { ...state, auto_deploy: false } : state]));
-  const images = useImageStates(params.organizationSlug, ref);
   const draftCount = diff.draft_count ?? (diff.holds_staged ? 0 : diff.total_count);
   const hasSomethingToSave = draftCount > 0;
   const staged = mergeRestoreGroups(storeGroups, placements.groups);
-  const deploysAnyway = hasSomethingToSave || staged.some((group) => group.changeCount > 0);
-  const notPushedSoon = new Map([...sources].filter(([, state]) => !state.auto_deploy));
   const { groups, authors } = useStagedAuthors({
     organizationSlug: params.organizationSlug, environmentId: diff.environment.id,
-    groups: withCommitRows(staged, deploysAnyway ? sources : notPushedSoon, images), staged: diff.staged_by ?? [], asks, discard: (paths) => actions.discardPaths(paths).then(() => undefined),
+    groups: staged, staged: diff.staged_by ?? [], asks, discard: (paths) => actions.discardPaths(paths).then(() => undefined),
   });
   const appliedView = useCachedStoreView(params.organizationSlug, appliedQuery(ref));
   const lastDeployedAt = deployments === undefined ? undefined
     : Math.max(-Infinity, ...[deployments.latest, ...deployments.in_flight].flatMap((deployment) => deployment ? [deployment.admitted_at] : []));
   const discardNode = (group: ChangeGroup) => group.owner === "placement" ? placements.discard(group.nodeId) : actions.discard(group.discardPath, group.discardTarget);
-  const writer = useStoreWriter(params.organizationSlug);
   const stagedCount = placements.groups.reduce((count, group) => count + group.changeCount, draftCount);
   const undeployedSave = draftCount === 0 && diff.total_count > 0 ? diff.saved : null;
-  const moved = groups.filter((group) => group.rows.some((row) => row.row === null && /^(commit|image):/.test(row.changeKey))).map((group) => group.nodeName);
   const busy = useStoreBusy(params.organizationSlug, ref);
   const discarding = useStoreDiscarding(params.organizationSlug, ref);
-  const shipping = useRef(false);
-  const plain = stagedCount > 0 || undeployedSave !== null || waiting.length > 0 || moved.length === 0
-    || (deployments?.in_flight ?? []).length > 0;
-  const warmDeployPlan = useDeployPlanAhead(params.organizationSlug, ref, diff.version, plain && (stagedCount > 0 || undeployedSave !== null || moved.length > 0));
-  const deploy: typeof actions.deploy = (message, choice) => {
-    if (plain) return actions.deploy(message, choice);
-    if (shipping.current) return;
-    shipping.current = true;
-    void Promise.all(moved.map((service) => {
-      const id = crypto.randomUUID();
-      return writer.commit({ command: "admit", admit: "latest", id, environment: ref, services: [service], message: message?.trim() || null })
-        .then(() => id, () => null);
-    })).then((ids) => {
-      const first = ids.find((id) => id !== null);
-      if (first) setAdmitted(first);
-    }).finally(() => { shipping.current = false; });
-  };
+  const warmDeployPlan = useDeployPlanAhead(params.organizationSlug, ref, diff.version, stagedCount > 0 || undeployedSave !== null);
+  const deploy = actions.deploy;
   if (onboarding) {
     const deployable = changes(groups) > 0 || undeployedSave !== null;
     return (
@@ -1083,7 +1056,6 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         groups={groups}
         totalChanges={changes(groups)}
         stagedChanges={stagedCount}
-        moves={changes(groups) - changes(staged)}
         waits={waits}
         undeployedSave={undeployedSave}
         ranNothingSave={diff.saved_ran_nothing ? diff.saved : null}

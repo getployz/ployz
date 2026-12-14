@@ -1115,6 +1115,13 @@ pub(crate) const UNSET: Verb = Verb::cloud(
     Run::Result(config::unset),
 )
 .docs("services/variables.md");
+pub(crate) const UPDATE: Verb = Verb::cloud(
+    "update",
+    Never,
+    config::update_command,
+    Run::Result(config::update),
+)
+.docs("deploy/docker-image.md");
 pub(crate) const UP: Verb = Verb::cloud("up", Depends, up::command, Run::Events(up::up));
 pub(crate) const VOLUME_ADD: Verb = Verb::cloud(
     "volume add",
@@ -1501,6 +1508,7 @@ pub(crate) const VERBS: &[Verb] = &[
     TRASH_RM,
     UNSET,
     UP,
+    UPDATE,
     VOLUME_ADD,
     VOLUME_FAILOVER,
     VOLUME_INSPECT,

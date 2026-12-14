@@ -1,7 +1,7 @@
 import { memo, use } from "react";
 import { Handle, Position } from "@xyflow/react";
 import { useHydrated, useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
-import { LockIcon } from "lucide-react";
+import { ArrowUpCircleIcon, LockIcon } from "lucide-react";
 import type { DomainRow } from "@ployz/sdk";
 import { Avatar, AvatarFallback } from "#/components/ui/avatar";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "#/components/ui/card";
@@ -15,6 +15,7 @@ import { CanvasServiceTrays } from "./VolumeTray";
 import { useIsCanvasNodeSelected } from "../useCanvasInspectorSelection";
 import type { StoreCanvasService } from "./types";
 import { domainsQuery, useCachedStoreView } from "#/modules/config-store/store-view.queries";
+import { availableUpdate, useImageStates, useSourceStates } from "#/modules/config-store/store-freshness";
 import { useRuntimeService } from "#/providers/runtime-provider";
 import { useUnreachableHost } from "#/modules/uptime/uptime.queries";
 import { useContainerTrouble } from "./use-container-trouble";
@@ -127,11 +128,20 @@ function StoreServiceCardView({
     </span>
   );
 
+  const { store } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
+  const sources = useSourceStates(params.organizationSlug, store);
+  const images = useImageStates(params.organizationSlug, store);
+  const update = chip === null && availableUpdate(sources.get(service.id), images.get(service.id)) !== null;
   const issues = nodeIssues(status, domains, { unreachable, trouble });
   const label = nodeLabel(name, domain?.hostname, chipWord(chip), chipWord(staged), statusWord(status), issues.length > 0 ? issuesLabel(issues) : null, unset);
   const statusLine = (lineClassName?: string) => (
     <StatusLine status={status} className={lineClassName}>
       {issues.length > 0 ? <IssuesBadge issues={issues} serviceId={service.id} params={params} navigate={navigate} /> : null}
+      {update ? (
+        <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground" title="Update available">
+          <ArrowUpCircleIcon className="size-3" /><span className={cn(compact && "sr-only")}>Update available</span>
+        </span>
+      ) : null}
     </StatusLine>
   );
 

@@ -195,25 +195,26 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
         }
     }
     let mut behind = Vec::new();
-    if let (Some(store), Some(_)) = (&store, &diff)
+    if let (Some(store), Some(diff)) = (&store, &diff)
         && let Ok(view) = store.try_read(&SourcesQuery {
             environment: scope.at(),
         })
     {
-        let commits = view
-            .sources
-            .iter()
-            .filter_map(|state| Some((&state.service, super::deploy::latest::behind(state)?)));
-        let images = view
-            .images
-            .iter()
-            .filter_map(|image| Some((&image.service, super::deploy::latest::new_image(image)?)));
-        behind = commits
-            .chain(images)
-            .map(|(service, message)| Behind {
-                message,
-                next: next(matches, &["deploy", service.as_str(), "--latest"]),
-                service: service.clone(),
+        let staged = |service: &ployz_core::ServiceName| {
+            let path = format!("{service}.update");
+            (diff.changes.iter()).any(|node| node.settings.iter().any(|row| row.path == path))
+        };
+        let services = (view.sources.iter().map(|state| &state.service))
+            .chain(view.images.iter().map(|image| &image.service));
+        behind = services
+            .filter(|service| !staged(service))
+            .filter_map(|service| {
+                let available = super::deploy::latest::available(&view, service)?;
+                Some(Behind {
+                    message: available.line,
+                    next: next(matches, &["update", service.as_str()]),
+                    service: service.clone(),
+                })
             })
             .collect();
     }

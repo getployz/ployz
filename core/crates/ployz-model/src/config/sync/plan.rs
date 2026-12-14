@@ -61,6 +61,8 @@ pub enum Why {
     GitBranch,
     /// A Volume's data stays where it is.
     Data,
+    /// Each Environment runs the versions it picked.
+    Version,
 }
 
 /// Whether a row moves, and how.

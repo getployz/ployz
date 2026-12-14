@@ -1506,10 +1506,14 @@ pub(crate) fn unsigned(
     keys: (&crate::id::EnvironmentId, &str, &Namespace),
     saved: &ployz_core::config::SavedEnvironmentIntent,
     (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
+    picked: &BTreeMap<ServiceName, TagPin>,
 ) -> Result<Vec<crate::Unsigned>, RpcError> {
     let (environment, _, namespace) = keys;
     uncovered(tx, keys, saved, (nodes, target), |tx, spec| {
-        reused(tx, environment.as_str(), (nodes, spec), namespace)
+        match picked.get(&spec.name) {
+            Some(pin) => runs_picked(spec, pin, namespace).map(Some),
+            None => reused(tx, environment.as_str(), (nodes, spec), namespace),
+        }
     })
 }
 

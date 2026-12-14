@@ -104,34 +104,32 @@ the data changed since, the push keeps it and your next deploy asks; see
 **Settings → Source** shows two rows for a service that builds from a Git branch:
 
 - **Running** is the commit the service runs, with its title. Click the commit to open it on GitHub.
-- **Latest** is the newest commit on the branch, with how far behind the service is and when it
-  was committed, such as `3 commits behind · 2 hours ago`. If the branch was rewritten so the
-  running commit isn't on it anymore, it says `Branch changed`.
+- With **Auto-deploy** off, **Update available** shows when the branch has a newer commit, with the
+  running and newest commits and how many commits apart they are, such as
+  `a1b2c3d → 9f8e7d6 · 3 commits`. The service's card says **Update available** too.
 
-**Deploy latest** builds and deploys the newest commit, using the service's last saved settings.
-Staged changes stay staged.
+An update is only information until you take it. **Update** stages the newest commit as a change:
+**Environment changes** lists it as `Commit a1b2c3d → 9f8e7d6`, and **Discard** drops it. Your next
+**Deploy** builds and runs that commit, and your passkey signs it as the pick. Changing the
+repository or branch drops a staged update. With **Auto-deploy** on, pushes deploy on their own and
+no update shows.
 
-**Deploy** builds the newest commit of every service it deploys, so **Environment changes** lists a
-`Commit 3f2a91c → 9c1d0e4` row for each one it moves, with how many commits that is. When a deploy
-takes a service back to an older commit and **Auto-deploy** is on, the row says
-`Next push replaces it`.
-
-From the CLI, `ployz status` adds a line for each service that runs behind its branch, and suggests
-the command that catches it up:
+From the CLI, `ployz status` adds a line for each service with an update, and suggests the command
+that stages it:
 
 ```text
 $ ployz status
 ...
-web = 3 commits behind main (9c1d0e4, 2h ago)
-next: ployz deploy web --latest
+web = Update available: a1b2c3d → 9f8e7d6 (3 commits)
+next: ployz update web
 ```
 
-`ployz deploy web --latest` deploys web's saved settings at the newest commit on its branch, and
-leaves staged changes staged. It prints the commits it moves between:
+`ployz deploy web --latest` still deploys web's saved settings at the newest commit on its branch
+right away, and leaves staged changes staged. It prints the commits it moves between:
 
 ```text
 $ ployz deploy web --latest
-web  Commit 3f2a91c → 9c1d0e4 (3 commits)
+web  Commit a1b2c3d → 9f8e7d6 (3 commits)
 ```
 
 Agents do the same with the `deploy` tool's `latest` option.

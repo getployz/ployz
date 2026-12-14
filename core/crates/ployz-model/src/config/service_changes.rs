@@ -98,8 +98,9 @@ fn named<'a>(path: &'a str, name: Option<&crate::ConfigName>) -> Option<(String,
 
 /// The order a review lists a Service's setting rows in, which Cloud and the CLI show as
 /// they come; the Settings in landing order are not it. Routes are listed apart.
-const REVIEW_ORDER: [Setting; 24] = [
+const REVIEW_ORDER: [Setting; 25] = [
     Setting::Source,
+    Setting::Update,
     Setting::Healthcheck,
     Setting::Branch,
     Setting::PreDeployCommand,

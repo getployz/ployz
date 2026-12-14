@@ -8,9 +8,11 @@ use std::collections::BTreeMap;
 use ployz_core::{ImageDigest, ServiceName};
 use ployz_store::{
     Actor, Admit, Claimed, ConfigStore, CreateProject, CreateService, Deploy, DeploymentId,
-    DiffQuery, EnvironmentId, EnvironmentRef, Latest, OrganizationId, ProjectId, ProjectName,
-    RenameService, Retry, RunEvidence, RunnerId, ServiceLineageId, SourcesQuery,
+    DiffQuery, EnvironmentId, EnvironmentRef, Latest, OrganizationId, PlanQuery, ProjectId,
+    ProjectName, RenameService, Retry, RunEvidence, RunnerId, ServiceLineageId, SettingPath,
+    SourcesQuery,
 };
+use ployz_store::{Change, Command, Edit};
 
 use ployz_store::testing::backend;
 use ployz_store::testing::shop::{registry_worker, set};
@@ -320,4 +322,115 @@ fn a_renamed_service_runs_the_digest_picked_by_its_new_name() {
         runs_of(&claimed, &worker()),
         Some(format!("ghcr.io/acme/worker@{picked}"))
     );
+}
+
+fn plan(store: &ConfigStore) -> ployz_store::PlanView {
+    store
+        .read(
+            &who(),
+            &PlanQuery {
+                target: true,
+                ..PlanQuery::default()
+            },
+        )
+        .unwrap()
+}
+
+fn staged_paths(store: &ConfigStore) -> Vec<String> {
+    store
+        .read(
+            &who(),
+            &DiffQuery {
+                environment: EnvironmentRef::default(),
+            },
+        )
+        .unwrap()
+        .changes
+        .into_iter()
+        .flat_map(|node| node.settings)
+        .map(|setting| setting.path)
+        .collect()
+}
+
+fn try_set(store: &ConfigStore, path: &str, value: serde_json::Value) -> bool {
+    store
+        .write(
+            &who(),
+            &Command::Edit(Edit {
+                environment: EnvironmentRef::default(),
+                expect: None,
+                changes: vec![Change::Set {
+                    path: SettingPath::parse(path).unwrap(),
+                    value,
+                }],
+            }),
+        )
+        .is_ok()
+}
+
+#[test]
+fn a_staged_update_is_a_change_the_next_deploy_runs_as_its_digest() {
+    let store = backend::open();
+    shop(&store);
+    set(&store, &who(), "web.update", json!(digest('d')));
+    assert!(staged_paths(&store).contains(&"web.update".to_owned()));
+    let runs = format!("ghcr.io/acme/web@{}", digest('d'));
+    let planned = plan(&store);
+    assert_eq!(planned.pins[&web()].tag, TAG);
+    assert_eq!(planned.pins[&web()].image, runs);
+    let id = deploy(&store, 1);
+    let claimed = store.claim(&id, &runner("a")).unwrap();
+    assert!(claimed.tags.is_empty());
+    assert_eq!(runs_of(&claimed, &web()), Some(runs));
+}
+
+#[test]
+fn an_update_picked_over_another_running_digest_is_ignored() {
+    let store = backend::open();
+    shop(&store);
+    set(
+        &store,
+        &who(),
+        "web.update",
+        json!({ "to": digest('d'), "from": digest('c') }),
+    );
+    assert!(plan(&store).pins.is_empty());
+    let id = deploy(&store, 1);
+    let claimed = store.claim(&id, &runner("a")).unwrap();
+    assert_eq!(claimed.tags, BTreeMap::from([(web(), TAG.to_owned())]));
+}
+
+#[test]
+fn an_update_that_is_not_a_digest_of_the_image_is_refused() {
+    let store = backend::open();
+    shop(&store);
+    assert!(!try_set(&store, "web.update", json!("a".repeat(40))));
+    assert!(!try_set(
+        &store,
+        "web.update",
+        json!({ "to": digest('d'), "extra": 1 })
+    ));
+    assert!(try_set(&store, "web.update", json!(digest('d'))));
+}
+
+#[test]
+fn another_image_drops_the_update() {
+    let store = backend::open();
+    shop(&store);
+    set(&store, &who(), "web.update", json!(digest('d')));
+    set(&store, &who(), "web.image", json!("ghcr.io/acme/web:2"));
+    assert!(!staged_paths(&store).contains(&"web.update".to_owned()));
+    assert!(plan(&store).pins.is_empty());
+}
+
+#[test]
+fn auto_update_runs_the_tag_and_not_the_update() {
+    let store = backend::open();
+    shop(&store);
+    set(&store, &who(), "web.update", json!(digest('d')));
+    set(&store, &who(), "web.autoDeploy", json!(true));
+    assert!(plan(&store).pins.is_empty());
+    let id = deploy(&store, 1);
+    let claimed = store.claim(&id, &runner("a")).unwrap();
+    assert_eq!(claimed.tags, BTreeMap::from([(web(), TAG.to_owned())]));
 }

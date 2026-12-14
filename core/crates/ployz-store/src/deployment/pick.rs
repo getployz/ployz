@@ -190,7 +190,7 @@ fn producer<'a>(
     }
 }
 
-fn running(
+pub(crate) fn running(
     tx: &mut dyn Tx,
     environment: &EnvironmentId,
     service: &SavedServiceIntent,

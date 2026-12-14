@@ -308,7 +308,16 @@ fn sign_asking(
     );
     let mut target = ruled.building(plan.target)?.ok_or_else(unplanned)?;
     let sources = sourced(matches, store, environment, &ruled.sources, &target)?;
-    let pins = pin_tags(matches, &target)?;
+    let unpicked: Vec<RequestedServiceSpec> = (target.iter())
+        .filter(|spec| !plan.pins.contains_key(&spec.name))
+        .cloned()
+        .collect();
+    let mut pins = pin_tags(matches, &unpicked)?;
+    pins.extend(
+        (plan.pins.iter())
+            .filter(|(name, _)| target.iter().any(|spec| spec.name == **name))
+            .map(|(name, pin)| (name.clone(), pin.image.clone())),
+    );
     let namespace = plan.namespace;
     let mounts = target.iter().any(named_mounts);
     let parents = parents(store, environment, &target);

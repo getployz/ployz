@@ -147,8 +147,8 @@ pub struct PlanView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<crate::Pick>>")]
     pub picks: Vec<crate::Pick>,
-    /// For a reapply: the image each Service's tag runs as now, which the versions a
-    /// Device signs pin it to.
+    /// For a reapply, the image each Service's tag runs as now; else the update a person
+    /// picked for it. The versions a client signs pin its tag to it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<BTreeMap<ServiceName, crate::TagPin>>")]
     pub pins: BTreeMap<ServiceName, crate::TagPin>,
@@ -429,12 +429,16 @@ pub(crate) fn plan(
         None,
         opening.as_ref(),
     )?;
-    let (lowered, volumes, unsigned, sources, picks) = match query.target {
+    let (lowered, volumes, unsigned, sources, picks, pins) = match query.target {
         true => {
             // The specs of the Services it ships, for a Device to approve before it
             // admits the Deploy.
             trusted.writes(&environment.summary.id)?;
             let lowered = saved_target(tx, who, trusted, (&environment, &target), &services)?;
+            let picked =
+                deployment::update::picked(tx, &environment.summary.id, &target, |name| {
+                    lowered.iter().any(|spec| spec.name == *name)
+                })?;
             let unsigned = deployment::versions::unsigned(
                 tx,
                 (
@@ -444,6 +448,7 @@ pub(crate) fn plan(
                 ),
                 &target,
                 (&frozen.nodes, &lowered),
+                &picked.pins,
             )?;
             let volumes = crate::volume::birth::planned(tx, &environment.summary.id, &target)?;
             let sources = deployment::versions::unsourced(
@@ -452,17 +457,26 @@ pub(crate) fn plan(
                 &target,
                 (&frozen.nodes, &lowered),
             )?;
+            let mut at = picked.at;
+            at.extend(query.at.clone());
             let picks = deployment::pick::picks(
                 tx,
                 (&environment.summary.id, &namespace),
                 &target,
                 &lowered,
-                &query.at,
+                &at,
             )?
             .into_iter()
             .map(|picked| picked.pick)
             .collect();
-            (Some(lowered), volumes, unsigned, sources, picks)
+            (
+                Some(lowered),
+                volumes,
+                unsigned,
+                sources,
+                picks,
+                picked.pins,
+            )
         }
         false => (
             None,
@@ -470,6 +484,7 @@ pub(crate) fn plan(
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            BTreeMap::new(),
         ),
     };
     let regions = target
@@ -539,7 +554,7 @@ pub(crate) fn plan(
         unsigned,
         sources,
         picks,
-        pins: BTreeMap::new(),
+        pins,
         sends: BTreeMap::new(),
     })
 }

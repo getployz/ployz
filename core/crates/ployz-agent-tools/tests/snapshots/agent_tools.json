@@ -977,6 +977,14 @@
                 "title": "Template",
                 "type": "object"
               },
+              "update": {
+                "description": "Image digest or commit the next Deploy runs.",
+                "examples": [
+                  "9f8e7d6c5b4a39281706f5e4d3c2b1a098f7e6d5"
+                ],
+                "title": "Update",
+                "type": "string"
+              },
               "updateOrder": {
                 "description": "How a Deploy replaces replicas; rolling stops one Server's at a time. Unset is stop-first with a Volume, start-first without.",
                 "enum": [
@@ -1057,6 +1065,7 @@
                     "stopGracePeriod",
                     "stopSignal",
                     "template",
+                    "update",
                     "updateOrder",
                     "waitForCi",
                     "watchPaths"
