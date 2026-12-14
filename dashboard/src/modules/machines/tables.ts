@@ -389,6 +389,8 @@ export const machineEnrollmentToken = pgTable(
     /** The name the claimant enrolled with; null for a claim from before Cloud kept names. */
     claimedName: text("claimed_name").$type<MachineName>(),
     claimedAt: timestamp("claimed_at", { mode: "date", withTimezone: true }),
+    /** The Server holding this claim's local join draft, scoped to the current pairing. */
+    joinDrafter: jsonb("join_drafter").$type<{ generation: string; machineId: MachineId }>(),
     /** Minted with Cloudflare Tunnel chosen: a Server that founds with it starts the Cluster with ports 80 and 443 closed. */
     ingressClosed: boolean("ingress_closed").default(false).notNull(),
     installCodeId: uuid("install_code_id").references(() => machineInstallCode.id, { onDelete: "cascade" }),

@@ -122,6 +122,7 @@ export interface PloyzSession {
   readonly inspect: () => Effect.Effect<MachineDetails, PloyzSdkError>;
   readonly inspectMachine: (machine: string) => Effect.Effect<MachineDetails, PloyzSdkError>;
   readonly machineSupports: (machine: MachineTarget, capability: string) => Effect.Effect<boolean, PloyzSdkError>;
+  readonly entryMachine: () => MachineId | null;
   /** What the connect confirmed about the entry's Cluster: null when it expected none. */
   readonly cluster: () => SessionCluster;
   /** Resolves to the secret `ployz1:` Management Capability for `label`. */
@@ -437,6 +438,7 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     inspect: () => sdkPromise("inspect", () => client.inspect()),
     inspectMachine: (machine) => sdkPromise("inspect machine", () => client.inspectMachine(machine)),
     machineSupports: (machine, capability) => sdkPromise("describe machine", () => client.machineSupports(machine, capability)),
+    entryMachine: () => client.entryMachine(),
     cluster: () => client.cluster(),
     setManagementClient: (label) => sdkPromise("set Management Client", () => client.setManagementClient(label)),
     clearManagementClient: (label) => sdkPromise("clear Management Client", () => client.clearManagementClient(label)),

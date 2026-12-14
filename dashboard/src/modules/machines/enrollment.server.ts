@@ -58,7 +58,7 @@ export const CLUSTER_UNREACHABLE = ENROLLMENT_REFUSALS.servers_unreachable;
 const unreachable = () => refuse("servers_unreachable");
 
 const admittingServerUnavailable = () => new Unavailable({
-  message: "Cloud can't reach the Server that approved this join. When it's back online, rerun the same command without --reset.",
+  message: "Cloud can't reach the Server handling this join. When it's back online, rerun the same command without --reset.",
   userFacing: true,
 });
 
@@ -314,6 +314,7 @@ const loadEnrollmentToken = Effect.fn("MachineEnrollment.loadToken")(
         claimedMachineId: schemaMachineEnrollmentToken.claimedMachineId,
         claimedPublicKey: schemaMachineEnrollmentToken.claimedPublicKey,
         claimedName: schemaMachineEnrollmentToken.claimedName,
+        joinDrafter: schemaMachineEnrollmentToken.joinDrafter,
         joinedMachineId: schemaMachineEnrollmentToken.joinedMachineId,
       })
       .from(schemaMachineEnrollmentToken)
@@ -343,6 +344,7 @@ const requireTokenClaimedBy = Effect.fn("MachineEnrollment.requireTokenClaim")(
       claimedPublicKey: row.claimedPublicKey,
       claimedName: row.claimedName,
       spent: row.joinedMachineId !== null,
+      joinDrafter: row.joinDrafter,
     };
   },
 );
@@ -588,7 +590,7 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
 
 /**
  * Open a session and read its enrollment snapshot within the CLI's request timeout.
- * An approved join must use the named Server even when another Server answers.
+ * A join in progress must use the named Server even when another Server answers.
  */
 export const observeClusterEnrollment = Effect.fn("MachineEnrollment.observeCluster")(function* (organizationId: string, admittingMachineId?: MachineId) {
   const entry = admittingMachineId === undefined ? undefined : { only: admittingMachineId };
@@ -631,21 +633,24 @@ export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
     const { pairing } = state;
     return yield* Effect.scoped(Effect.gen(function* () {
       const access = yield* loadOrganizationConnections(token.organizationId);
-      const { admittingMachineId } = input.identity;
       // A founder whose connection Cloud doesn't hold can't be joined through.
       if (access.kind === "missing" || access.connections.length === 0) return yield* unreachable();
       if (access.generation !== hashEnrollmentToken(pairing.secret)) {
         return yield* refuse("attempt_replaced");
       }
+      if (token.joinDrafter && token.joinDrafter.generation !== access.generation) return yield* refuse("attempt_replaced");
+      const admittingMachineId = input.identity.admittingMachineId ?? token.joinDrafter?.machineId;
       if (admittingMachineId !== undefined && !access.connections.some((connection) => connection.machine_id === admittingMachineId)) {
         return yield* admittingServerUnavailable();
       }
       const observed = yield* observeClusterEnrollment(token.organizationId, admittingMachineId);
-      if (observed.kind === "no_connection") return yield* refuse("attempt_replaced");
-      if (observed.kind === "unreachable") {
-        return yield* (admittingMachineId === undefined ? unreachable() : admittingServerUnavailable());
+      if (observed.kind !== "joined") {
+        if (admittingMachineId !== undefined) return yield* admittingServerUnavailable();
+        return yield* (observed.kind === "no_connection" ? refuse("attempt_replaced") : unreachable());
       }
       const { session, snapshot } = observed;
+      const drafter = admittingMachineId ?? session.entryMachine();
+      if (!drafter || !access.connections.some((connection) => connection.machine_id === drafter)) return yield* unreachable();
       const database = yield* Database;
       const assignment = yield* database.transaction(Effect.gen(function* () {
         const { drizzle } = yield* Database;
@@ -654,7 +659,20 @@ export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
         if (!current || current.removalStartedAt !== null || !credentialsMatch(yield* decryptPairingSecret(current.encryptedPairingSecret), pairing.secret)) {
           return yield* refuse("attempt_replaced");
         }
-        yield* requireUnspentClaim(input.token, input.identity.machineId);
+        const live = yield* requireUnspentClaim(input.token, input.identity.machineId);
+        if (live.organizationId !== token.organizationId || live.claimedPublicKey !== input.identity.publicKey) return yield* new Unauthorized();
+        if (live.joinDrafter && live.joinDrafter.generation !== access.generation) return yield* refuse("attempt_replaced");
+        if (!input.identity.admittingMachineId && live.joinDrafter && live.joinDrafter.machineId !== drafter) {
+          return yield* new Unavailable({
+            message: "Another request started this join. Rerun the same command without --reset.",
+            userFacing: true,
+          });
+        }
+        if (!live.joinDrafter) {
+          yield* drizzle.update(schemaMachineEnrollmentToken)
+            .set({ joinDrafter: { generation: access.generation, machineId: drafter } })
+            .where(eq(schemaMachineEnrollmentToken.tokenHash, hashEnrollmentToken(input.token)));
+        }
         return yield* reserveEnrollmentAssignment({
           organizationId: token.organizationId, pairing: pairing.secret,
           identity: request, snapshot,

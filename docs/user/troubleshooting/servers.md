@@ -350,6 +350,15 @@ it. Add a server that isn't in that Cluster instead, or manage it from the Organ
 it. On ployz.dev, to move the Cluster to this Organization, or if you don't recognize the other one,
 contact Ployz support. On a self-hosted Ployz Cloud, ask whoever runs it.
 
+## Cloud can't reach the server handling a join
+
+The existing server that took the request must be online to finish the join. Other servers can
+still be online while the request is missing from **Waiting for approval**.
+
+Bring that server back online. If the command stopped, rerun it with the same options and
+without `--reset`. If it asks you to [approve the join](../servers/add-a-server.md#approve-a-join),
+check that the code on the **Servers** page matches the code from the command.
+
 ## The server doesn't finish joining
 
 You'll see `the joined Server did not become ready`, or `the first Server did not become ready` on

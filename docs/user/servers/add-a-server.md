@@ -92,6 +92,10 @@ signs that approval with your device key. Meanwhile the **Servers** page lists t
 **Joining**. If the CLI stops before it approves, the server moves under **Waiting for approval**
 within a few minutes.
 
+Ployz Cloud sends the approval and confirmation to the existing server that took the join
+request. If that server goes offline, the request can disappear from **Waiting for approval**.
+If the command stops, [retry when the server is back](../troubleshooting/servers.md#cloud-cant-reach-the-server-handling-a-join).
+
 A server that joins with the line from `ployz server add --command` or the dashboard has no
 approved device key, so its first join stops and waits for a person to approve it. The line
 names the device or passkey the new server trusts to approve its join. The line from
