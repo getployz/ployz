@@ -431,6 +431,7 @@ pub(crate) fn remove_organization(
     }
     scope::lock_all(tx, members)?;
     for project in &trashed {
+        crate::removal::mark::finish_members(tx, project)?;
         crate::storage::ranked::take(crate::storage::ranked::Lock::project(project));
         tx.execute(
             "DELETE FROM config_project WHERE id = ?1",

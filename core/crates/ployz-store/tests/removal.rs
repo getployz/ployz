@@ -893,6 +893,25 @@ fn a_project_leaves_the_servers_with_its_default_last() {
 }
 
 #[test]
+fn an_organization_goes_with_a_trashed_project_whose_environment_was_still_leaving() {
+    let (store, who) = shop();
+    deploy(&store, &who, "staging", 1, &["web"]);
+    let leaving = confirmed(&store, &who, request(Some("staging")), &Trusted::default()).unwrap();
+    run(
+        &store,
+        &taking_off(&leaving, "staging"),
+        &["web"],
+        Vec::new(),
+    );
+
+    let trashed = confirmed(&store, &who, accepting_data(None), &trashing(observed())).unwrap();
+    assert!(matches!(trashed, Removal::Trashed { .. }), "{trashed:?}");
+
+    store.remove_organization(&who).unwrap();
+    assert!(in_trash(&store, &who).is_empty());
+}
+
+#[test]
 fn an_undeployed_project_goes_at_once_and_a_default_copy_comes_off_last() {
     let (store, who) = shop();
     assert!(residuals(store.write(&who, &request(None)).unwrap()).is_empty());
