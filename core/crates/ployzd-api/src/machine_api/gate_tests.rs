@@ -141,3 +141,27 @@ fn a_deploy_whose_build_token_expired_here_says_why_and_how_to_fix_it() {
         "Its image was built more than 5 minutes before this deploy could start it, so its proof expired. Deploy again, or split the rule so its Services build in separate runs"
     );
 }
+
+#[test]
+fn a_deploy_refused_for_a_pre_deploy_command_that_already_ran_says_to_push_again() {
+    use ployz_core::authority::MismatchField;
+    use ployz_core::deploy_progress::Failure;
+    use ployz_core::{ExecutionError, MachineAction, RpcError, RpcErrorCode};
+    use ployzd_core::machine::local_machine::rule_deploy::RuleDeployRefusal;
+
+    let (_, message, details) = written(Error::RuleDeployRefused(RuleDeployRefusal::Rule(
+        AuthorityRefusal::Mismatch {
+            field: MismatchField::HookRun,
+        },
+    )));
+    let error = ExecutionError::Machine {
+        action: MachineAction::CreateContainer,
+        error: RpcError::new(RpcErrorCode::from(ployz_core::FORBIDDEN_CODE), message)
+            .with_details(details),
+    };
+    let failure = Failure::of(&error, &[]);
+    let shown = std::iter::once(&failure.reason)
+        .chain(&failure.cause)
+        .any(|line| line.contains("Push a new commit or image to deploy again"));
+    assert!(shown, "{failure:?}");
+}
