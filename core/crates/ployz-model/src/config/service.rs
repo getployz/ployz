@@ -80,8 +80,6 @@ pub struct AuthoredServiceConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub template: Option<ServiceTemplate>,
-    /// A newer version of its source a person picked: Deploy runs it while the Service
-    /// still runs `from`. Skipped when unset, so documents without it hash the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub update: Option<ServiceUpdate>,

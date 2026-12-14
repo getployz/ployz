@@ -448,7 +448,7 @@ pub(crate) fn plan(
                 ),
                 &target,
                 (&frozen.nodes, &lowered),
-                &picked.pins,
+                &picked.pins_by_runtime_name,
             )?;
             let volumes = crate::volume::birth::planned(tx, &environment.summary.id, &target)?;
             let sources = deployment::versions::unsourced(
@@ -457,7 +457,7 @@ pub(crate) fn plan(
                 &target,
                 (&frozen.nodes, &lowered),
             )?;
-            let mut at = picked.at;
+            let mut at = picked.commits_by_slug;
             at.extend(query.at.clone());
             let picks = deployment::pick::picks(
                 tx,
@@ -475,7 +475,7 @@ pub(crate) fn plan(
                 unsigned,
                 sources,
                 picks,
-                picked.pins,
+                picked.pins_by_runtime_name,
             )
         }
         false => (

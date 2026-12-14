@@ -151,7 +151,6 @@ pub(crate) enum ServiceSetting {
     /// The Service Template it was created from.
     Template,
     UpdateOrder,
-    /// A newer version of its image tag or branch a person picked for the next Deploy.
     Update,
     StopSignal,
     StopGracePeriod,
@@ -953,7 +952,11 @@ impl ServiceSetting {
         if self == Self::Update {
             let value = match value {
                 Value::String(to) => json!({ "to": to.trim() }),
-                value => value,
+                value @ (Value::Null
+                | Value::Bool(_)
+                | Value::Number(_)
+                | Value::Array(_)
+                | Value::Object(_)) => value,
             };
             let update: ServiceUpdate = self.decode(value)?;
             let image = matches!(config.source, ServiceSource::Image { .. });

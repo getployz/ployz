@@ -676,8 +676,6 @@ pub(super) fn update_command(command: Command) -> Command {
         .arg(expect())
 }
 
-/// `ployz update SERVICE`: stage the newest image or commit as the version the next
-/// Deploy runs, as the dashboard's Update does.
 pub(super) fn update(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let named = matches

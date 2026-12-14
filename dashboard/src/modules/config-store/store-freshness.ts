@@ -33,7 +33,6 @@ export function offLatest(state: SourceState): boolean {
   return state.latest !== null && state.running !== null && state.latest.sha !== state.running.sha;
 }
 
-/** A newer version than what runs, while nothing follows it on its own: information until a person stages it. */
 export type Available = { from: string; to: string; words: string | null; update: { to: string; from: string } };
 
 export function availableUpdate(state: SourceState | undefined, image: ImageFreshness | undefined): Available | null {
@@ -54,7 +53,6 @@ export function availableUpdate(state: SourceState | undefined, image: ImageFres
 
 const stagedSchema = Schema.Struct({ to: Schema.String });
 
-/** The short digest or commit a staged `update` moves a Service to. */
 export function stagedUpdate(after: JsonValue | undefined): string | undefined {
   const staged = Option.getOrUndefined(Schema.decodeUnknownOption(stagedSchema)(after));
   return staged === undefined ? undefined : staged.to.replace(/^sha256:/, "").slice(0, 7);

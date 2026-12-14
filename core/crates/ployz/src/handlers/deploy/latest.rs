@@ -86,8 +86,6 @@ fn commit_move(state: &SourceState) -> Option<String> {
     ))
 }
 
-/// A newer version than what a Service runs, while Auto-deploy or Auto-update doesn't
-/// ship it on its own: what `ployz update` stages, and the line `ployz status` shows.
 pub(in crate::handlers) struct Available {
     pub(in crate::handlers) to: String,
     pub(in crate::handlers) from: String,

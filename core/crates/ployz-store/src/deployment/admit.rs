@@ -772,8 +772,8 @@ fn pick(
     let updates = deployment::update::picked(tx, &environment.summary.id, &saved, |name| {
         target.iter().any(|spec| spec.name == *name)
     })?;
-    deployment::versions::record_picks(tx, &summary.id, updates.pins)?;
-    let mut at = updates.at;
+    deployment::versions::record_picks(tx, &summary.id, updates.pins_by_runtime_name)?;
+    let mut at = updates.commits_by_slug;
     at.extend(admit.at.clone());
     if at.is_empty() {
         return Ok(());

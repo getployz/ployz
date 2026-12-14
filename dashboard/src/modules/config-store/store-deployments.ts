@@ -145,7 +145,6 @@ export function changeGroups(diff: Pick<DiffView, "changes">, services: readonly
 
 const updateSchema = Schema.Struct({ to: Schema.String, from: Schema.optional(Schema.NullOr(Schema.String)) });
 
-/** A picked version as Details shows it: the short digest or commit it moves from, then the one it runs. */
 function updateChange(before: JsonValue, after: JsonValue): [string, string] {
   const read = (value: JsonValue) => Option.getOrNull(Schema.decodeUnknownOption(updateSchema)(value));
   const short = (version: string | null | undefined) => (version ?? "").replace(/^sha256:/, "").slice(0, 7);

@@ -28,7 +28,6 @@ pub struct ImageFreshness {
     /// Cloud's last answer is older than it keeps one, or it has none: Cloud asks the
     /// registry again before it answers.
     pub stale: bool,
-    /// Whether Auto-update deploys each new image of the tag.
     pub auto_update: bool,
 }
 

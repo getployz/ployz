@@ -9,7 +9,6 @@ import { useGithubWebOrigin } from "#/modules/github/github.queries";
 
 type Source = { organizationSlug: string; environment: EnvironmentRef; serviceId: string };
 
-/** What runs now, and the version a staged update moves it to. */
 export function StoreSourceRunning({ organizationSlug, environment, serviceId, fallback, staged }: Source & { fallback?: ReactNode; staged?: string }) {
   const state = useSourceStates(organizationSlug, environment).get(serviceId);
   const image = useImageStates(organizationSlug, environment).get(serviceId);
