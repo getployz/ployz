@@ -298,6 +298,24 @@ fn active() -> Result<Lab> {
 }
 
 #[test]
+fn the_live_daemon_reopens_without_import_files_but_requires_its_identity() -> Result<()> {
+    use ployzd_core::corrosion::ApiClient;
+
+    let lab = active()?;
+    let [one, two] = &lab.servers;
+    let [local, other] = IDS.map(|id| ployz_core::MachineId::parse(id).unwrap());
+    run(one, "provision")?;
+    for name in ["legacy.db", "current.db", "plan.json", "decision.json"] {
+        fs::rename(one.join(name), one.join(format!("{name}.saved")))?;
+    }
+    drop(ApiClient::open(one, local)?);
+    assert!(ApiClient::open(one, other).is_err());
+    fs::copy(two.join("identity"), one.join("identity"))?;
+    assert!(ApiClient::open(one, local).is_err());
+    Ok(())
+}
+
+#[test]
 fn provisioning_restarts_without_reimporting_over_new_writes() -> Result<()> {
     for edge in ["temp-synced", "published"] {
         let lab = active()?;

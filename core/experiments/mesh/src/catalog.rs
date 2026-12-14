@@ -87,27 +87,42 @@ fn identity(db: &Connection) -> Result<String> {
 }
 
 pub(crate) fn stage(db: &Connection, plan: &Plan, owner: &str) -> Result<()> {
+    initialize(db, owner, &plan.digest()?)?;
+    db.execute_batch(
+        "INSERT INTO cluster SELECT key,value FROM old.cluster;
+         INSERT INTO certificates SELECT hostname,body FROM old.certificates;
+         INSERT INTO machines(id,info) SELECT id,info FROM old.machines;
+         INSERT INTO containers(id,container,machine_id) SELECT id,container,machine_id FROM old.containers;
+         INSERT INTO volumes SELECT machine_id,name,volume FROM old.volumes;
+         INSERT INTO removed SELECT id FROM old.machines__crsql_pks WHERE id NOT IN (SELECT id FROM machines);
+         CREATE TRIGGER frozen_install AFTER INSERT ON machines BEGIN SELECT RAISE(ABORT,'fixed roster'); END;
+         CREATE TRIGGER frozen_removal BEFORE DELETE ON machines BEGIN SELECT RAISE(ABORT,'fixed roster'); END;"
+    )?;
+    for (id, peer) in &plan.peers {
+        db.execute(
+            "INSERT INTO members(id,mesh,allocation) SELECT id,?2,info FROM machines WHERE id=?1",
+            (id, peer.mesh.to_string()),
+        )?;
+    }
+    validate_import(db, plan)
+}
+
+fn initialize(db: &Connection, owner: &str, installation: &str) -> Result<()> {
     db.execute_batch(SCHEMA)?;
     db.execute_batch(
-            "INSERT INTO cluster SELECT key,value FROM old.cluster;
-             INSERT INTO certificates SELECT hostname,body FROM old.certificates;
-             INSERT INTO machines(id,info) SELECT id,info FROM old.machines;
-             INSERT INTO containers(id,container,machine_id) SELECT id,container,machine_id FROM old.containers;
-             INSERT INTO volumes SELECT machine_id,name,volume FROM old.volumes;
-             CREATE TABLE removed AS SELECT id FROM old.machines__crsql_pks WHERE id NOT IN (SELECT id FROM machines);
-             CREATE TABLE local(id TEXT PRIMARY KEY, binding TEXT NOT NULL, advertised TEXT);
-             CREATE TABLE versions(owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, digest TEXT);
-             CREATE TABLE facts(kind TEXT, name TEXT, writer TEXT NOT NULL, revision INTEGER NOT NULL, value,
-                                PRIMARY KEY(kind,name));
-             CREATE TRIGGER frozen_install AFTER INSERT ON machines BEGIN SELECT RAISE(ABORT,'fixed roster'); END;
-             CREATE TRIGGER frozen_removal BEFORE DELETE ON machines BEGIN SELECT RAISE(ABORT,'fixed roster'); END;",
-        )?;
+        "CREATE TABLE members(id TEXT PRIMARY KEY, mesh TEXT NOT NULL UNIQUE, allocation TEXT NOT NULL);
+         CREATE TABLE removed(id TEXT PRIMARY KEY);
+         CREATE TABLE local(id TEXT PRIMARY KEY, binding TEXT NOT NULL, advertised TEXT);
+         CREATE TABLE versions(owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, digest TEXT);
+         CREATE TABLE facts(kind TEXT, name TEXT, writer TEXT NOT NULL, revision INTEGER NOT NULL, value,
+                            PRIMARY KEY(kind,name));"
+    )?;
     db.execute(
         "INSERT INTO local VALUES(?1,?2,NULL)",
-        (owner, plan.digest()?),
+        (owner, installation),
     )?;
     db.execute("INSERT INTO versions VALUES(?1,1,NULL)", [owner])?;
-    validate_import(db, plan)
+    Ok(())
 }
 
 /// The decision and its import stay immutable. Never recreate the live
@@ -130,16 +145,21 @@ pub(crate) fn provision(dir: &Path, plan: &Plan) -> Result<()> {
         cutover::write(&live, &bytes)?;
     }
     let db = connect(&live)?;
-    verify_binding(&db, owner, &plan.digest()?)?;
-    if marker.try_exists()? {
-        ensure!(
-            fs::read_to_string(marker)? == binding,
-            "different catalog binding"
-        );
-    } else {
+    if !marker.try_exists()? {
         db.pragma_update(None, "journal_mode", "WAL")?;
+        ensure!(
+            db.execute(
+                "UPDATE local SET binding=?1 WHERE id=?2 AND binding IN (?1,?3)",
+                (&binding, owner, plan.digest()?)
+            )? == 1,
+            "catalog belongs to a different cutover"
+        );
         cutover::write(&marker, binding.as_bytes())?;
     }
+    ensure!(
+        check_binding(dir, &db)? == *owner && self::binding(&db)? == binding,
+        "different catalog binding"
+    );
     Ok(())
 }
 
@@ -147,21 +167,44 @@ fn binding(db: &Connection) -> Result<String> {
     Ok(db.query_row("SELECT binding FROM local", [], |r| r.get(0))?)
 }
 
-fn verify_binding(db: &Connection, owner: &str, expected: &str) -> Result<()> {
+pub fn check_binding(dir: &Path, db: &Connection) -> Result<String> {
+    let owner = identity(db)?;
+    let held: String = db.query_row("SELECT mesh FROM members WHERE id=?1", [&owner], |r| {
+        r.get(0)
+    })?;
     ensure!(
-        identity(db)? == owner && binding(db)? == expected,
-        "catalog belongs to a different cutover"
-    );
-    Ok(())
-}
-
-pub fn check_binding(dir: &Path, plan: &Plan, db: &Connection) -> Result<()> {
-    let binding = hash(&fs::read(dir.join("decision.json"))?);
-    ensure!(
-        fs::read_to_string(dir.join("provisioned"))? == binding,
+        binding(db)? == fs::read_to_string(dir.join("provisioned"))?
+            && held == cutover::key(dir)?.public().to_string(),
         "unprovisioned catalog"
     );
-    verify_binding(db, &plan.own(dir)?.member.id, &plan.digest()?)
+    Ok(owner)
+}
+
+pub(crate) fn members(db: &Connection) -> Result<BTreeMap<String, cutover::Peer>> {
+    db.prepare_cached("SELECT id,mesh,allocation FROM members JOIN machines USING(id)")?
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?
+        .map(|row| {
+            let (id, mesh, allocation) = row?;
+            let member: Member = serde_json::from_str(&allocation)?;
+            ensure!(id == member.id, "wrong Machine in membership");
+            let ip =
+                ployz_core::management_address(ployz_core::WireGuardPublicKey(member.public_key));
+            Ok((
+                id,
+                cutover::Peer {
+                    member,
+                    mesh: mesh.parse()?,
+                    addr: (ip.0, 7570).into(),
+                },
+            ))
+        })
+        .collect()
 }
 
 fn machine(db: &Connection, owner: &str) -> Result<String> {

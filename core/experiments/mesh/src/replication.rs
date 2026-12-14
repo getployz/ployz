@@ -2,9 +2,9 @@
 //! only to management addresses on WireGuard. Absence never removes a peer.
 use crate::{
     catalog,
-    cutover::{self, Plan},
+    cutover::{self, Peer},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use ployz_core::{
     ManagementAddress, MembershipEvidence, RttObservation, WireGuardPublicKey, management_address,
     rtt_statistics,
@@ -13,7 +13,6 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs,
-    net::{IpAddr, SocketAddr},
     path::Path,
     time::{Duration, Instant},
 };
@@ -40,7 +39,7 @@ impl Paths {
     }
 }
 
-fn address(peer: &cutover::Peer) -> ManagementAddress {
+fn address(peer: &Peer) -> ManagementAddress {
     management_address(WireGuardPublicKey(peer.member.public_key))
 }
 
@@ -53,7 +52,7 @@ fn previous_outages(path: &Path) -> BTreeMap<ManagementAddress, Option<Instant>>
         .collect()
 }
 
-fn caught_up(db: &mut rusqlite::Connection, node: &Node, peer: &cutover::Peer) -> Result<bool> {
+fn caught_up(db: &mut rusqlite::Connection, node: &Node, peer: &Peer) -> Result<bool> {
     let Some(view) = node.view(&peer.member.id, catalog::TOPIC, 0)? else {
         return Ok(false);
     };
@@ -63,13 +62,13 @@ fn caught_up(db: &mut rusqlite::Connection, node: &Node, peer: &cutover::Peer) -
 async fn sample(
     db: &mut rusqlite::Connection,
     node: &Node,
-    plan: &Plan,
+    roster: &BTreeMap<String, Peer>,
     seen: &mut BTreeMap<ManagementAddress, Option<Instant>>,
 ) -> Paths {
     let mut paths = Paths::default();
     let live = node.peers(None).await;
     let rtt = node.rtts();
-    for (id, peer) in &plan.peers {
+    for (id, peer) in roster {
         if id == node.name() {
             continue;
         }
@@ -108,17 +107,12 @@ pub async fn serve(
     sample_path: &Path,
     stop: impl std::future::Future<Output = ()>,
 ) -> Result<()> {
-    let plan = Plan::load(dir)?;
-    plan.verify_active(dir)?;
-    let own = plan.own(dir)?;
-    ensure!(
-        plan.peers
-            .values()
-            .all(|peer| peer.addr == SocketAddr::new(IpAddr::V6(address(peer).0), 7570)),
-        "pilot requires the dedicated WireGuard socket"
-    );
     let mut db = catalog::connect(&dir.join(catalog::DATABASE))?;
-    catalog::check_binding(dir, &plan, &db)?;
+    let owner = catalog::check_binding(dir, &db)?;
+    let roster = catalog::members(&db)?;
+    let own = roster
+        .get(&owner)
+        .context("this Machine is no longer a member")?;
     let writer = catalog::connect(&dir.join(catalog::DATABASE))?;
     let ep = waypost::direct::endpoint(cutover::key(dir)?, own.addr, None).await?;
     let node = match Node::attach_database(writer, &own.member.id, ep.clone()) {
@@ -133,22 +127,22 @@ pub async fn serve(
         .spawn();
     let result = tokio::select! {
         () = stop => Ok(()),
-        result = replicate(&plan, own, &mut db, &node, sample_path) => result,
+        result = replicate(&roster, own, &mut db, &node, sample_path) => result,
     };
     router.shutdown().await?;
     result
 }
 
 async fn replicate(
-    plan: &Plan,
-    own: &cutover::Peer,
+    roster: &BTreeMap<String, Peer>,
+    own: &Peer,
     db: &mut rusqlite::Connection,
     node: &Node,
     sample_path: &Path,
 ) -> Result<()> {
     let mut published = catalog::publish(&own.member, node)?;
     node.set_peers(
-        plan.peers
+        roster
             .iter()
             .map(|(id, p)| (id.clone(), (p.mesh, p.addr)))
             .collect(),
@@ -156,8 +150,7 @@ async fn replicate(
 
     db.busy_timeout(Duration::ZERO)?;
     let mut seen = previous_outages(sample_path);
-    let mut peers = plan
-        .peers
+    let mut peers = roster
         .values()
         .filter(|p| p.member.id != node.name())
         .map(|p| (&p.member, 0))
@@ -168,7 +161,7 @@ async fn replicate(
     loop {
         tokio::select! {
             _ = heartbeat.tick() => {
-                let paths = sample(db, node, plan, &mut seen).await;
+                let paths = sample(db, node, roster, &mut seen).await;
                 cutover::write(sample_path, &serde_json::to_vec(&paths)?)?;
             }
             _ = tick.tick() => {

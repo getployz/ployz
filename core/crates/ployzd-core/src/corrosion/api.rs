@@ -51,13 +51,10 @@ enum Handle {
 
 impl ApiClient {
     pub fn open(path: &Path, expected: ployz_core::MachineId) -> Result<Self, Error> {
-        let plan = ployz_mesh_lab::cutover::Plan::load(path).map_err(failed)?;
-        plan.verify_active(path).map_err(failed)?;
-        if plan.own(path).map_err(failed)?.member.id != expected.as_str() {
+        let db = catalog::connect(&path.join(catalog::DATABASE)).map_err(failed)?;
+        if catalog::check_binding(path, &db).map_err(failed)? != expected.as_str() {
             return Err(Error::Protocol("wrong Machine for this catalog".into()));
         }
-        let db = catalog::connect(&path.join(catalog::DATABASE)).map_err(failed)?;
-        catalog::check_binding(path, &plan, &db).map_err(failed)?;
         catalog::only_local_writes(&db).map_err(failed)?;
         Ok(Self(Handle::Local(Arc::new(Mutex::new(db)))))
     }
