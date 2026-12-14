@@ -1457,30 +1457,32 @@ impl Run {
                 }
             }
             self.record_warnings(&mut warnings).await;
-            let client = session.client().ok();
-            let mut read = |machine, container| {
-                if let Some(client) = &client
-                    && asked.insert((machine, container))
-                {
-                    let client = client.clone();
-                    reading.push(async move {
-                        let log = self.failed_log(&client, scrub, machine, container).await;
-                        ((machine, container), log)
-                    });
+            let changes = {
+                let client = session.client().ok();
+                let mut read = |machine, container| {
+                    if let Some(client) = &client
+                        && asked.insert((machine, container))
+                    {
+                        let client = client.clone();
+                        reading.push(async move {
+                            let log = self.failed_log(&client, scrub, machine, container).await;
+                            ((machine, container), log)
+                        });
+                    }
+                    stopped.get(&(machine, container))
+                };
+                for row in &mut rows {
+                    if let ployz_core::OperationStatus::Failed { error } = &mut row.status
+                        && let Some((id, last_run)) = stopped_run(error)
+                        && let Some((_, run)) = read(row.machine_id, id)
+                    {
+                        fill_last_run(last_run, run);
+                    }
                 }
-                stopped.get(&(machine, container))
+                tracker
+                    .changes_with_logs(&rows, |machine, id| read(machine, id).map(|(log, _)| log))
             };
-            for row in &mut rows {
-                if let ployz_core::OperationStatus::Failed { error } = &mut row.status
-                    && let Some((id, last_run)) = stopped_run(error)
-                    && let Some((_, run)) = read(row.machine_id, id)
-                {
-                    fill_last_run(last_run, run);
-                }
-            }
-            for mut row in tracker
-                .changes_with_logs(&rows, |machine, id| read(machine, id).map(|(log, _)| log))
-            {
+            for mut row in changes {
                 seq += 1;
                 row.seq = Some(seq);
                 row.exec = Some(exec.clone());
