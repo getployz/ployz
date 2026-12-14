@@ -57,6 +57,11 @@ export const CLUSTER_UNREACHABLE = ENROLLMENT_REFUSALS.servers_unreachable;
 
 const unreachable = () => refuse("servers_unreachable");
 
+const admittingServerUnavailable = () => new Unavailable({
+  message: "Cloud can't reach the Server that approved this join. When it's back online, rerun the same command without --reset.",
+  userFacing: true,
+});
+
 /** The capability whose refusal says a joiner's Ployz can't keep a Cluster's declared Doors. */
 const DOORS_CAPABILITY = "ployz.cluster.doors.v1";
 
@@ -582,12 +587,12 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
 );
 
 /**
- * A session to the Organization's Cluster and its enrollment snapshot. Its Cluster time is bounded well inside the CLI's
- * request timeout, so a Cluster that never answers is reported, not waited on. Only a connection that fails or doesn't
- * come in time reads unreachable; anything else fails as itself.
+ * Open a session and read its enrollment snapshot within the CLI's request timeout.
+ * An approved join must use the named Server even when another Server answers.
  */
-export const observeClusterEnrollment = Effect.fn("MachineEnrollment.observeCluster")(function* (organizationId: string) {
-  const opened = yield* (yield* OrganizationRuntime).open(organizationId, undefined, { shared: true });
+export const observeClusterEnrollment = Effect.fn("MachineEnrollment.observeCluster")(function* (organizationId: string, admittingMachineId?: MachineId) {
+  const entry = admittingMachineId === undefined ? undefined : { only: admittingMachineId };
+  const opened = yield* (yield* OrganizationRuntime).open(organizationId, entry, { shared: true });
   if (opened.status === "unreachable") return { kind: "unreachable" as const };
   if (opened.status === "no_connection") return { kind: "no_connection" as const };
   return { kind: "joined" as const, session: opened.connected, snapshot: yield* opened.connected.observeEnrollment().pipe(clusterRead) };
@@ -626,15 +631,20 @@ export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
     const { pairing } = state;
     return yield* Effect.scoped(Effect.gen(function* () {
       const access = yield* loadOrganizationConnections(token.organizationId);
+      const { admittingMachineId } = input.identity;
       // A founder whose connection Cloud doesn't hold can't be joined through.
       if (access.kind === "missing" || access.connections.length === 0) return yield* unreachable();
       if (access.generation !== hashEnrollmentToken(pairing.secret)) {
         return yield* refuse("attempt_replaced");
       }
-      const observed = yield* observeClusterEnrollment(token.organizationId);
-      // The pairing went while connecting: Cloud access was removed.
+      if (admittingMachineId !== undefined && !access.connections.some((connection) => connection.machine_id === admittingMachineId)) {
+        return yield* admittingServerUnavailable();
+      }
+      const observed = yield* observeClusterEnrollment(token.organizationId, admittingMachineId);
       if (observed.kind === "no_connection") return yield* refuse("attempt_replaced");
-      if (observed.kind === "unreachable") return yield* unreachable();
+      if (observed.kind === "unreachable") {
+        return yield* (admittingMachineId === undefined ? unreachable() : admittingServerUnavailable());
+      }
       const { session, snapshot } = observed;
       const database = yield* Database;
       const assignment = yield* database.transaction(Effect.gen(function* () {

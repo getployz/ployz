@@ -127,15 +127,21 @@ pub async fn inspect_token(
     Ok((details, token))
 }
 
+/// The join this token can resume, if the inspected Server is still joining.
+#[must_use]
+pub fn joining<'a>(details: &'a MachineDetails, token: &MachineToken) -> Option<&'a Machine> {
+    details.machine.as_ref().filter(|machine| {
+        details.phase == LocalMachinePhase::Joining
+            && machine.id == token.id
+            && machine.public_key == token.public_key
+    })
+}
+
 /// A Server still joining asks for the addresses its join was approved with. Its token
 /// rediscovers them, and once its WireGuard is up they differ, so a rerun would ask the
 /// admitting Server for a join it never approved and be refused.
 fn joining_as_approved(details: &MachineDetails, mut token: MachineToken) -> MachineToken {
-    if details.phase == LocalMachinePhase::Joining
-        && let Some(machine) = details.machine.as_ref()
-        && machine.id == token.id
-        && machine.public_key == token.public_key
-    {
+    if let Some(machine) = joining(details, &token) {
         token.public_ip = machine.public_ip;
         token
             .advertised_endpoints

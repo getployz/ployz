@@ -200,12 +200,17 @@ where
             asked.settle(existing(&details), |args| plan.reach().rerun(args).line())?;
         let name = machine::machine_name(requested_name, &machine_token);
         tracing::Span::current().record("ployz.server", name.as_str());
-        let identity = EnrollIdentity::from_machine_token(
+        let mut identity = EnrollIdentity::from_machine_token(
             name.clone(),
             &machine_token,
             requested_storage,
             initial_policy.clone(),
         );
+        if let Some(approval) = machine::joining(&details, &machine_token)
+            .and_then(|machine| machine.join_approval.as_ref())
+        {
+            identity = identity.via(device::admitting_machine(approval)?);
+        }
         progress(EnrollStage::Enrolling);
         let config = plan.reach().config();
         let approves = device::key::load(&device::key::path(&config))?.is_some();
@@ -277,17 +282,19 @@ where
                                 } else {
                                     JoinEntry::relayed(&config).await?
                                 };
-                                if device::sign_waiting_join(&mut entry, &config, &expected, from)
-                                    .instrument(crate::trace::phase("approve"))
-                                    .await?
+                                if let Some(admitting) =
+                                    device::sign_waiting_join(&mut entry, &config, &expected, from)
+                                        .instrument(crate::trace::phase("approve"))
+                                        .await?
                                 {
-                                    return Ok(true);
+                                    return Ok(Some(admitting));
                                 }
                             }
-                            Ok(false)
+                            Ok(None)
                         })
                         .await?;
-                    if signed {
+                    if let Some(admitting) = signed {
+                        identity = identity.via(admitting);
                         cloud::enroll::enroll(&url, token, &identity)
                             .instrument(crate::trace::phase("cloud.enroll"))
                             .await?
@@ -406,17 +413,7 @@ where
             wireguard_mtu: plan.shaping().wg_mtu(),
             pinned,
         };
-        let confirmation = if local.is_some() {
-            report.step(Step::Join);
-            if relays {
-                enroll_pushing(&mut client, self.cloud_url, assigned.id, member)
-                    .instrument(crate::trace::phase("joiner.enroll"))
-                    .await?
-                    .1
-            } else {
-                None
-            }
-        } else {
+        if local.is_none() {
             unlisted_participation(&details, &assigned)?;
             client = ensure_uninitialized(plan, client).await.map_err(undoable)?;
             progress(EnrollStage::Storage);
@@ -424,14 +421,23 @@ where
                 .instrument(crate::trace::phase("joiner.storage"))
                 .await
                 .map_err(undoable)?;
-            report.step(Step::Join);
-            enroll_pushing(&mut client, self.cloud_url, assigned.id, member)
-                .instrument(crate::trace::phase("joiner.enroll"))
-                .await?
-                .1
+        }
+        report.step(Step::Join);
+        let confirmed = if local.is_none() || relays {
+            let (accepted, confirmation) =
+                enroll_pushing(&mut client, self.cloud_url, assigned.id, member)
+                    .instrument(crate::trace::phase("joiner.enroll"))
+                    .await?;
+            confirmation.map(|proof| (accepted.join_approval, proof))
+        } else {
+            None
         };
         if relays {
-            let confirmation = confirmation.ok_or_else(machine::confirmation_missing)?;
+            let (approval, confirmation) = confirmed.ok_or_else(machine::confirmation_missing)?;
+            let approval = approval.ok_or_else(|| {
+                Error::conflict("The joining Server returned a confirmation without its approval.")
+            })?;
+            let identity = identity.via(device::admitting_machine(&approval)?);
             let answered =
                 cloud::enroll::enroll(&enroll_url, token, &identity.confirming(confirmation))
                     .instrument(crate::trace::phase("cloud.confirm"))

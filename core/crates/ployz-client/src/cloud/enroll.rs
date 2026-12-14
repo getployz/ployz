@@ -240,6 +240,9 @@ pub struct EnrollIdentity {
     disk_total_bytes: Option<u64>,
     disk_available_bytes: Option<u64>,
     recovery_support: u8,
+    /// Routes a retry or confirmation to the Server holding the approved join.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    admitting_machine_id: Option<MachineId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     join_confirmation: Option<ployz_core::authority::join::JoinConfirmation>,
     /// What this client honors when it runs the joiner's catch-up. Cloud relays it in
@@ -285,11 +288,19 @@ impl EnrollIdentity {
             disk_total_bytes: token.disk_total_bytes,
             disk_available_bytes: token.disk_available_bytes,
             recovery_support: RECOVERY_SUPPORT,
+            admitting_machine_id: None,
             join_confirmation: None,
             capabilities: crate::enrollment::claims(&token.runtime),
             first_key: token.first_key,
             approves_join: false,
         }
+    }
+
+    /// Ask Cloud to use only this Server for the join.
+    #[must_use]
+    pub fn via(mut self, admitting: MachineId) -> Self {
+        self.admitting_machine_id = Some(admitting);
+        self
     }
 
     #[must_use]

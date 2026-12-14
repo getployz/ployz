@@ -182,7 +182,7 @@ async fn sign_relayed(
     devices: Vec<DeviceKey>,
     cluster: ployz_core::SealingPublicKey,
 ) -> (
-    Result<bool, Error>,
+    Result<Option<MachineId>, Error>,
     Vec<ployz_core::authority::Signed<ployz_core::authority::JoinApproval>>,
 ) {
     use std::sync::{Arc, Mutex};
@@ -248,6 +248,19 @@ async fn a_relayed_join_to_a_cluster_this_computer_never_pinned_is_refused_unsig
         sent.is_empty(),
         "nothing may be signed for an unknown Cluster"
     );
+}
+
+#[tokio::test]
+async fn a_signed_join_routes_back_to_the_server_named_in_the_approval() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = directory.path().join("config.yaml");
+    super::key::store(&super::key::path(&config), &[1; 32]).unwrap();
+    let own = super::key::public(&[1; 32]);
+    let cluster = ployz_core::SealingPublicKey::from_bytes([3; 32]);
+    pin_cluster(&config, cluster);
+
+    let (signed, _) = sign_relayed(&config, vec![own], cluster).await;
+    assert_eq!(signed.unwrap(), Some(id('b')));
 }
 
 /// One Device can be trusted in two Organizations. A join relayed while it is signed in to

@@ -100,6 +100,7 @@ pub struct MemberEnroll {
 
 #[derive(Clone)]
 pub struct JoinDaemon {
+    initial_phase: LocalMachinePhase,
     inner: Arc<JoinInner>,
 }
 
@@ -111,7 +112,6 @@ struct JoinInner {
     joined: AtomicBool,
     /// How this daemon reports its Machine came to its Cluster.
     founding: Mutex<ployz_core::Founding>,
-    resetting: AtomicBool,
     enrolled: Mutex<Option<(EnrollRequest, WireGuardPublicKey)>>,
     join_request: Mutex<Option<MemberEnroll>>,
     join_attempts: AtomicUsize,
@@ -160,6 +160,7 @@ struct JoinInner {
 impl JoinDaemon {
     pub fn new(registration: Registered) -> Self {
         Self {
+            initial_phase: LocalMachinePhase::Uninitialized,
             inner: Arc::new(JoinInner {
                 public_key: Mutex::new(registration.assigned_machine.public_key),
                 current_machine: Mutex::new(registration.assigned_machine.clone()),
@@ -167,7 +168,6 @@ impl JoinDaemon {
                 daemon_version: Mutex::new(env!("CARGO_PKG_VERSION").into()),
                 joined: AtomicBool::new(false),
                 founding: Mutex::new(ployz_core::Founding::Unrecorded),
-                resetting: AtomicBool::new(false),
                 enrolled: Mutex::new(None),
                 join_request: Mutex::new(None),
                 join_attempts: AtomicUsize::new(0),
@@ -286,6 +286,11 @@ impl JoinDaemon {
         self
     }
 
+    pub fn joining(mut self) -> Self {
+        self.initial_phase = LocalMachinePhase::Joining;
+        self
+    }
+
     /// Report `founding` for the Machine, as a daemon that kept it does.
     pub fn founded(self, founding: ployz_core::Founding) -> Self {
         *self.inner.founding.lock().unwrap() = founding;
@@ -293,8 +298,8 @@ impl JoinDaemon {
     }
 
     /// A Server still resetting, which Cloud enrolls as the identity it is about to drop.
-    pub fn resetting(self) -> Self {
-        self.inner.resetting.store(true, Ordering::SeqCst);
+    pub fn resetting(mut self) -> Self {
+        self.initial_phase = LocalMachinePhase::Resetting;
         self
     }
 
@@ -695,12 +700,11 @@ impl FakeMachine for JoinDaemon {
             id: self.id(),
             phase: if joined {
                 LocalMachinePhase::Participating
-            } else if self.inner.resetting.load(Ordering::SeqCst) {
-                LocalMachinePhase::Resetting
             } else {
-                LocalMachinePhase::Uninitialized
+                self.initial_phase.clone()
             },
-            machine: joined.then(|| self.inner.current_machine.lock().unwrap().clone()),
+            machine: (joined || self.initial_phase == LocalMachinePhase::Joining)
+                .then(|| self.inner.current_machine.lock().unwrap().clone()),
             public_key: self.public_key(),
             advertised_endpoints: self
                 .inner
