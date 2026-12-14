@@ -4826,6 +4826,7 @@ dependencies = [
  "ts-rs",
  "url",
  "uuid",
+ "waypost-readers",
 ]
 
 [[package]]
@@ -7772,6 +7773,15 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "waypost-readers"
+version = "0.1.0"
+source = "git+https://github.com/nick-potts/waypost?rev=c4322817fbfe62f885c11af1f72dd0636d7b347d#c4322817fbfe62f885c11af1f72dd0636d7b347d"
+dependencies = [
+ "iroh",
+ "tokio",
 ]
 
 [[package]]
